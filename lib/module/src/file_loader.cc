@@ -12,8 +12,8 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "module/error.hh"
 #include "ghoti/config.h"
+#include "module/error.hh"
 #include "support/path_utils.hh"
 
 namespace ghoti::mod {

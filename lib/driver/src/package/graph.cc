@@ -17,9 +17,9 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "module/module.hh"
 #include "driver/clap/error.hh"
 #include "driver/package/manifest.hh"
+#include "module/module.hh"
 #include "support/file_cache.hh"
 
 namespace ghoti::package {

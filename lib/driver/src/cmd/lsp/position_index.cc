@@ -14,8 +14,8 @@
 #include "ast/kind.hh"
 #include "module/module.hh"
 #include "module/sema/index.hh"
-#include "types/type.hh"
 #include "support/diagnostic.hh"
+#include "types/type.hh"
 
 namespace ghoti::lsp {
 

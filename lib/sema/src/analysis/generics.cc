@@ -21,14 +21,19 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "bounded_bodies.hh"
-#include "calls.hh"
-#include "support/arena.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "bounded_bodies.hh"
+#include "calls.hh"
+#include "conformance.hh"
+#include "decls.hh"
+#include "generators.hh"
 #include "gir/const_value.hh"
 #include "gir/instruction.hh"
+#include "impls.hh"
+#include "init.hh"
+#include "members.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -38,6 +43,10 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/arena.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/string_utils.hh"
 #include "syntax/builtins.hh"
 #include "syntax/token_type.hh"
 #include "types/aggregates.hh"
@@ -48,15 +57,6 @@
 #include "types/names.hh"
 #include "types/numbers.hh"
 #include "types/type.hh"
-#include "conformance.hh"
-#include "decls.hh"
-#include "generators.hh"
-#include "impls.hh"
-#include "init.hh"
-#include "members.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/string_utils.hh"
 #include "where.hh"
 
 namespace ghoti::sema::analysis {
@@ -757,8 +757,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         // A pack takes every argument left, each in a GIR parameter of its own
         if ((param_flags & flags::PARAM_PACK) != 0) {
             ASSERT(i + 1 == params.size(), "the parser keeps a pack last");
-            const bool                untyped{type_body.empty() ||
-                                              written_type(m, type_body) == well_known::auto_type};
+            const bool                 untyped{type_body.empty() ||
+                                               written_type(m, type_body) == well_known::auto_type};
             stdx::option<types::type&> declared;
             if (!untyped) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
 
@@ -843,9 +843,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             break;
         }
 
-        const auto&               arg{args[i].value};
-        const bool                is_auto{written_type(m, type_body) == well_known::auto_type ||
-                                          is_impl_fn(m, type_body)};
+        const auto&                arg{args[i].value};
+        const bool                 is_auto{written_type(m, type_body) == well_known::auto_type ||
+                                           is_impl_fn(m, type_body)};
         stdx::option<types::type&> declared;
         if (!is_auto) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
 
@@ -1549,7 +1549,7 @@ auto analyzer::matched_type(types::type& declared, const operand& arg, const sou
     const auto matched{match_auto(comp_, declared, given)};
     if (!matched) {
         // A pattern at the same depth of views says why the instance there doesn't fit
-        std::string               why;
+        std::string                why;
         stdx::option<types::type&> want{declared};
         stdx::option<types::type&> have{given};
         while (want && have) {

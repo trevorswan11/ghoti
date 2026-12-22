@@ -2,9 +2,9 @@
 
 #include <string>
 
-#include "module/module.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/rpc.hh"
+#include "module/module.hh"
 
 namespace ghoti::lsp {
 

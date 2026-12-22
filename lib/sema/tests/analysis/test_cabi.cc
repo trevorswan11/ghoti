@@ -6,9 +6,9 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
-#include "module/sema/error.hh"
 #include "ghoti/config.h"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 

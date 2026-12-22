@@ -108,8 +108,8 @@ auto addresses::read_address(const ip::address_value& address, types::type& want
     if (!width) { return stdx::none; }
     const auto size{heap_bytes{a_}.byte_size(want)};
     const bool little{a_.comp_.ctx().target_info.facts.endian == "little"};
-    big_int bits{};
-    u64     covered{0};
+    big_int    bits{};
+    u64        covered{0};
     for (const auto element : elements) {
         if (covered >= size) { break; }
         auto&      held{*pool.value_at(element).type};

@@ -22,9 +22,9 @@
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "types/type.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 

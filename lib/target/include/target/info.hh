@@ -24,7 +24,7 @@ enum class object_format : u8 {
 
 // Everything analysis asks about the target, resolved once per compilation
 struct target_info {
-    std::string                             triple; // normalized, as diagnostics name it
+    std::string                             triple; // normalized as diagnostics name it
     target_facts                            facts;
     type_layout                             layout;
     object_format                           format;

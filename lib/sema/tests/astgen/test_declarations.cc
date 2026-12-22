@@ -7,10 +7,10 @@
 #include <catch2/generators/catch_generators_range.hpp>
 #include <fmt/format.h>
 
-#include "module/sema/error.hh"
 #include "helpers/astgen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 

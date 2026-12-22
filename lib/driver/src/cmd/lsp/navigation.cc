@@ -10,13 +10,13 @@
 #include "ast/id.hh"
 #include "ast/primitive.hh"
 #include "ast/statement.hh"
-#include "module/module.hh"
-#include "module/sema/index.hh"
-#include "types/type.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/resolve.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
 #include "support/diagnostic.hh"
+#include "types/type.hh"
 
 namespace ghoti::lsp {
 

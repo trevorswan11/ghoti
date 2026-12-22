@@ -14,16 +14,16 @@
 #include <stdx/utility.hh>
 
 #include "ast/statement.hh"
-#include "module/module.hh"
-#include "module/overlay_loader.hh"
-#include "module/sema/error.hh"
-#include "types/type.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "helpers/json_read.hh"
+#include "module/module.hh"
+#include "module/overlay_loader.hh"
+#include "module/sema/error.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"
+#include "types/type.hh"
 
 namespace ghoti::tests {
 

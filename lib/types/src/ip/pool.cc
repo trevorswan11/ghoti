@@ -12,11 +12,11 @@
 #include <stdx/types.hh>
 
 #include "support/arena.hh"
-#include "types/ip/index.hh"
-#include "types/type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
+#include "types/ip/index.hh"
+#include "types/type.hh"
 
 namespace ghoti::ip {
 

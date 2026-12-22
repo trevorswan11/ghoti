@@ -13,10 +13,10 @@
 #include "ast/attributes.hh"
 #include "ast/handle.hh"
 #include "ast/id.hh"
+#include "support/diagnostic.hh"
 #include "syntax/error.hh"
 #include "syntax/token.hh"
 #include "syntax/token_type.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti {
 

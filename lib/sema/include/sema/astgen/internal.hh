@@ -28,9 +28,9 @@
 #include "sema/astgen/astgen.hh"
 #include "sema/cfg_evaluator.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "syntax/token_type.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema::astgen {
 
@@ -564,7 +564,7 @@ class generator {
     auto add_bin(tag t, stdx::option<ref> lhs, stdx::option<ref> rhs, source src) -> ref;
     auto add_str(tag t, std::string_view text, source src) -> ref;
     auto add_pl(tag t, record_writer& record, source src) -> ref;
-    auto add_pl(tag t, record_writer&& record, source src) -> ref { return add_pl(t, record, src); }
+    auto add_pl(tag t, record_writer&& record, source src) -> ref { return add_pl(t, record, std::move(src)); }
     // A placeholder bodies can refer to before its record is known
     [[nodiscard]] auto reserve(source src) -> inst_id;
     auto               fill_pl(inst_id inst, tag t, record_writer& record) -> void;

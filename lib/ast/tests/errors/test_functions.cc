@@ -6,11 +6,11 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/parser.hh"
-#include "syntax/error.hh"
 #include "helpers/ast.hh"
+#include "support/arena.hh"
+#include "syntax/error.hh"
 
 namespace ghoti::tests {
 
@@ -75,16 +75,16 @@ TEST_CASE("A function type cannot give a parameter a default value") {
 }
 
 TEST_CASE("An implementation of an interface can't write defaults") {
-    ast::parser    p{R"(const Shape = interface {
+    ast::parser  p{R"(const Shape = interface {
     pub const scaled = fn(&self, by: i32 = 2): i32;
 };
 impl Shape for Sq {
     pub const scaled = fn(&self, by: i32 = 2): i32 { return by; };
 }
 )"};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    const auto     errors{p.consume(ast, arena)};
+    ghoti::arena arena;
+    ast::AST     ast;
+    const auto   errors{p.consume(ast, arena)};
     REQUIRE(errors.size() == 1);
     CHECK(errors[0].get_error() == syntax::error::FN_PARAMETER_HAS_DEFAULT_VALUE);
 }

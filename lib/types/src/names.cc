@@ -21,10 +21,10 @@
 #include "ast/expression.hh"
 #include "ast/primitive.hh"
 #include "ast/type.hh"
+#include "support/string_utils.hh"
 #include "syntax/token_type.hh"
 #include "types/numbers.hh"
 #include "types/type.hh"
-#include "support/string_utils.hh"
 
 namespace ghoti::types {
 

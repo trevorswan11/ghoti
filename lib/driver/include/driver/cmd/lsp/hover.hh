@@ -5,10 +5,10 @@
 #include <gsl/pointers>
 #include <stdx/option.hh>
 
-#include "module/module.hh"
-#include "sema/context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/relations.hh"
+#include "module/module.hh"
+#include "sema/context.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

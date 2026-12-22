@@ -3,12 +3,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/parser.hh"
-#include "module/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
+#include "support/arena.hh"
 
 namespace ghoti::tests {
 
@@ -918,10 +918,10 @@ TEST_CASE("An unroll arm is one capture, after the arms it completes") {
     CHECK(rejected("return match (1.5) { unroll |x| => 0 };", ILLEGAL));
 
     const auto parse_fails{[](std::string_view arms) {
-        const auto     source{std::string{"pub const main = fn(): i32 { let c = 1; return match "
-                                          "(c) { "} +
-                              std::string{arms} + " }; };"};
-        ast::parser    parser{source};
+        const auto  source{std::string{"pub const main = fn(): i32 { let c = 1; return match "
+                                       "(c) { "} +
+                           std::string{arms} + " }; };"};
+        ast::parser parser{source};
         parser.enable_default_wrappers();
         ghoti::arena arena;
         ast::AST     ast;

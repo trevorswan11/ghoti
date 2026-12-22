@@ -378,20 +378,20 @@ class splitter {
   private:
     // A local the frame keeps, in the field of its space
     struct member {
-        u32                        field;
+        u32                         field;
         gsl::not_null<types::type*> type;
     };
 
     // Where a kept local is, read as its own type
     struct kept_place {
-        local_id                   address;
+        local_id                    address;
         gsl::not_null<types::type*> type;
     };
 
     struct space_member {
-        local_id                      id;
+        local_id                       id;
         gsl::not_null<types::type*>    type;
-        stdx::option<measured>        size;
+        stdx::option<measured>         size;
         stdx::option<types::alignment> align;
     };
 

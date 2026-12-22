@@ -31,8 +31,6 @@ enum class CodeGenOptLevel;
 
 namespace ghoti::codegen {
 
-
-
 enum class output_type : u8 {
     OBJECT,
     EXECUTABLE,
@@ -40,9 +38,8 @@ enum class output_type : u8 {
     DYNAMIC_LIBRARY,
 };
 
-
 // Initializes all LLVM target infos, targets, target MCs, and asm printers/parsers once.
-auto               initialize_all_targets() noexcept -> void;
+auto initialize_all_targets() noexcept -> void;
 
 // An architecture a linked LLVM backend generates code for, spelled as a triple's first part
 struct target_arch {
@@ -58,9 +55,6 @@ struct target_arch {
 
 // The version of the LLVM that builds code
 [[nodiscard]] auto llvm_version() -> std::string_view;
-
-
-
 
 // The COFF machine field of an object for `triple`
 [[nodiscard]] auto coff_machine(const llvm::Triple& triple) -> u16;

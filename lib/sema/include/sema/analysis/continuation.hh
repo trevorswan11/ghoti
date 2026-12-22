@@ -13,8 +13,8 @@
 #include "sema/analysis/instance.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
-#include "types/ip/index.hh"
 #include "support/stack_thread.hh"
+#include "types/ip/index.hh"
 
 namespace ghoti::sema::analysis {
 

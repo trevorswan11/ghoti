@@ -11,9 +11,9 @@
 
 #include "sema/analysis/operand.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "types/ip/index.hh"
 #include "types/type.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -29,18 +29,18 @@ constexpr u64 ENDED_ALLOC{std::numeric_limits<u64>::max()};
 
 // A value a byte-addressed block holds at an offset, in its own type
 struct heap_cell {
-    u64                        byte;
-    u64                        size;
+    u64                         byte;
+    u64                         size;
     gsl::not_null<types::type*> type;
-    comptime_contents          contents;
+    comptime_contents           contents;
 };
 
 // A field of the global a byte-addressed block becomes: one of its values, or bytes between them
 struct frozen_field {
-    u64                        byte;
-    u64                        size;
+    u64                         byte;
+    u64                         size;
     gsl::not_null<types::type*> type;
-    bool                       cell;
+    bool                        cell;
     // The frozen value, none while the block is being frozen or between values
     stdx::option<ip::index> value{};
 };
@@ -65,7 +65,7 @@ struct heap_block {
 struct comptime_alloc {
     // None until an untyped allocation's first store gives it one
     stdx::option<types::type&> type;
-    comptime_contents         contents;
+    comptime_contents          contents;
     // The analysis that owns it, which alone may store to it
     u32 frame;
     // The runtime branches around its declaration, which a store may not add to

@@ -20,12 +20,12 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "ast/statement.hh"
-#include "module/module.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "module/module.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

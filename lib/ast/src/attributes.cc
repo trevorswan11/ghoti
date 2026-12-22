@@ -16,10 +16,10 @@
 #include "ast/expression.hh"
 #include "ast/handle.hh"
 #include "ast/parser.hh"
+#include "support/string_utils.hh"
 #include "syntax/error.hh"
 #include "syntax/token.hh"
 #include "syntax/token_type.hh"
-#include "support/string_utils.hh"
 
 namespace ghoti::ast {
 

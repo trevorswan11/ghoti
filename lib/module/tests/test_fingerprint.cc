@@ -8,10 +8,10 @@
 #include <fmt/ranges.h>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "module/fingerprint.hh"
 #include "module/parse_cache.hh"
+#include "support/arena.hh"
 #include "support/diagnostic.hh"
 #include "support/source_file.hh"
 

@@ -3,11 +3,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "support/arena.hh"
 #include "ast/dumper.hh"
 #include "ast/parser.hh"
-#include "syntax/error.hh"
 #include "helpers/common.hh"
+#include "support/arena.hh"
+#include "syntax/error.hh"
 
 namespace ghoti::tests {
 
@@ -20,10 +20,10 @@ constexpr std::string_view expected{
 };
 
 TEST_CASE("Comprehensive dump") {
-    ast::parser    p{golden_input};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    auto           errors{p.consume(ast, arena)};
+    ast::parser  p{golden_input};
+    ghoti::arena arena;
+    ast::AST     ast;
+    auto         errors{p.consume(ast, arena)};
     helpers::check_errors<syntax::diagnostic>(errors);
 
     std::ostringstream oss;

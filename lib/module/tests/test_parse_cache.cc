@@ -8,11 +8,11 @@
 #include <stdx/memory.hh>
 #include <stdx/utility.hh>
 
+#include "helpers/analysis.hh"
+#include "helpers/sema.hh"
 #include "module/module.hh"
 #include "module/parse_cache.hh"
 #include "module/source_loader.hh"
-#include "helpers/analysis.hh"
-#include "helpers/sema.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {

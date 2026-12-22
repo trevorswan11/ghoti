@@ -6,21 +6,21 @@
 #include <stdx/types.hh>
 #include <string_view>
 
-#include "support/arena.hh"
 #include "gir/dumper.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "gir/segment.hh"
+#include "helpers/common.hh"
+#include "support/arena.hh"
 #include "types/type.hh"
 #include "types/type_pool.hh"
-#include "helpers/common.hh"
 
 namespace ghoti::tests {
 
 TEST_CASE("GIR dumper formatting") {
     using namespace gir;
 
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool pool{arena};
     auto&            i32_type{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
     auto&            bool_type{*pool[{types::type_kind::BOOL, types::mut::CONSTANT}]};

@@ -6,13 +6,13 @@
 #include <fmt/format.h>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/parser.hh"
-#include "module/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
+#include "support/arena.hh"
 
 namespace ghoti::tests {
 

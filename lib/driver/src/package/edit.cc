@@ -10,12 +10,12 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "ast/parser.hh"
 #include "ast/statement.hh"
+#include "support/arena.hh"
 #include "support/source_file.hh"
 
 namespace ghoti::package {
@@ -104,9 +104,9 @@ class written_manifest {
 
 auto with_dependency(std::string_view text, std::string_view name, std::string_view path)
     -> stdx::result<std::string, std::string> {
-    ast::parser    parser{text};
-    ghoti::arena   arena;
-    ast::AST       ast;
+    ast::parser  parser{text};
+    ghoti::arena arena;
+    ast::AST     ast;
     if (!parser.consume(ast, arena).empty()) {
         return stdx::err{std::string{"the manifest has syntax errors"}};
     }

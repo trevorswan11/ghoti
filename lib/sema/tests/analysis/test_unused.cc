@@ -7,12 +7,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "module/memory_loader.hh"
-#include "module/sema/error.hh"
-#include "sema/warnings.hh"
 #include "helpers/analysis.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "module/memory_loader.hh"
+#include "module/sema/error.hh"
+#include "sema/warnings.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::tests {

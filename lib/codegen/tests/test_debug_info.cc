@@ -38,12 +38,12 @@
 #include "codegen/llvm_scope.hh"
 #include "codegen/opt_level.hh"
 #include "codegen/target.hh"
-#include "target/options.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/options.hh"
 
 namespace ghoti::tests {
 
@@ -562,8 +562,8 @@ TEST_CASE("An image keeps its debug info where the target's debuggers look for i
                                    "x86_64-pc-windows-msvc",
                                    "wasm32-unknown-unknown")};
     CAPTURE(triple_str);
-    const llvm::Triple            triple{std::string{triple_str}};
-    const target::target_options  target_opts{.triple_str = std::string{triple_str}};
+    const llvm::Triple           triple{std::string{triple_str}};
+    const target::target_options target_opts{.triple_str = std::string{triple_str}};
 
     const auto build{[&](bool debug_info) {
         llvm::LLVMContext context;
@@ -593,10 +593,10 @@ TEST_CASE("A macOS object carries its DWARF for the link's debug map") {
     codegen::llvm_scope   scope;
     stdx::untracked_scope untracked_guard;
 
-    llvm::LLVMContext             context;
-    auto                          ctx{helpers::checked_program(MAIN, {{"helper.gh", HELPER}})};
-    const tempfile                object{"test_debug_macho.o"};
-    const target::target_options  target_opts{.triple_str = "arm64-apple-macos"};
+    llvm::LLVMContext            context;
+    auto                         ctx{helpers::checked_program(MAIN, {{"helper.gh", HELPER}})};
+    const tempfile               object{"test_debug_macho.o"};
+    const target::target_options target_opts{.triple_str = "arm64-apple-macos"};
     REQUIRE(helpers::emit_object(*ctx, context, object, target_opts, {.debug_info = true}));
     CHECK(std::ranges::contains(section_names(object.path), "__debug_info"));
     CHECK(std::ranges::contains(section_names(object.path), "__debug_line"));
@@ -606,10 +606,10 @@ TEST_CASE("The line table of an image leads back to the line a function's code i
     codegen::llvm_scope   scope;
     stdx::untracked_scope untracked_guard;
 
-    llvm::LLVMContext             context;
-    auto                          ctx{helpers::checked_program(MAIN, {{"helper.gh", HELPER}})};
-    const tempfile                exe{"test_debug_lines"};
-    const target::target_options  target_opts{.triple_str = "x86_64-unknown-linux-gnu"};
+    llvm::LLVMContext            context;
+    auto                         ctx{helpers::checked_program(MAIN, {{"helper.gh", HELPER}})};
+    const tempfile               exe{"test_debug_lines"};
+    const target::target_options target_opts{.triple_str = "x86_64-unknown-linux-gnu"};
     REQUIRE(helpers::emit_executable(*ctx, context, exe.path, target_opts, {.debug_info = true}));
 
     CHECK(has_line(exe.path, "helper.gh", 3));
@@ -624,8 +624,8 @@ TEST_CASE("A macOS image gets a dSYM beside it, which matches it and leads back 
     auto          bundle{exe};
     bundle += ".dSYM";
     const auto dwarf_file{bundle / "Contents" / "Resources" / "DWARF" / "program"};
-    const target::target_options  target_opts{.triple_str = "arm64-apple-macos"};
-    const auto                    build{[&](bool debug_info) {
+    const target::target_options target_opts{.triple_str = "arm64-apple-macos"};
+    const auto                   build{[&](bool debug_info) {
         llvm::LLVMContext context;
         auto              ctx{helpers::checked_program(MAIN, {{"helper.gh", HELPER}})};
         auto              linker_opts{helpers::default_linker_options()};

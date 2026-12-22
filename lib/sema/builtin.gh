@@ -115,7 +115,7 @@ pub const AtomicRmwOp = enum {
 };
 
 /// Metadata and entry point for a test executed by the test runner.
-pub const Test = struct {
+@[layout(.declared)] pub const Test = struct {
     pub name: []u8,
     pub loc: SourceLocation,
     pub func: extern fn(): bool,
@@ -1866,11 +1866,11 @@ pub const Inline = enum {
 
 /// How a struct's fields are placed in memory, specified by `@[layout(...)]`.
 pub const StructLayout = enum {
-    @"auto", /// ghoti may reorder the fields, and sorts them by alignment.
-    declared, /// Declaration order, with ghoti's alignment rules.
-    @"extern", /// Declaration order, with C's rules: an `extern struct`.
-    @"packed", /// Bit-packed into a backing integer: a `packed struct`.
-    extern_packed, /// Declaration order with no padding, as C's `packed`: an `extern packed struct`.
+    @"auto", /// The compiler may reorder the fields and sort them by alignment.
+    declared, /// Declaration order with ghoti's alignment rules.
+    @"extern", /// Declaration order with C's rules.
+    @"packed", /// Bit-packed into a backing integer.
+    extern_packed, /// Declaration order with no padding.
 };
 
 /// Symbol visibility outside the linked image, specified by `@[visibility(...)]`.
@@ -1992,7 +1992,7 @@ pub const StructFieldInfo = struct {
 /// Type descriptor for `@Struct(fields, layout, backing_bits)`.
 pub const StructInfo = struct {
     pub fields: []StructFieldInfo,
-    /// How the fields are placed in memory; a tuple is `.auto` or `.extern`.
+    /// How the fields are placed in memory. A tuple msut be either `.auto` or `.extern`.
     pub layout: StructLayout = .@"auto",
     /// Backing integer bit width for packed structs, or `.none` otherwise.
     pub backing_bits: Option(u32) = .none,

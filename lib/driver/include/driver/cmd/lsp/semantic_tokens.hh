@@ -5,8 +5,8 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "module/module.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "module/module.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

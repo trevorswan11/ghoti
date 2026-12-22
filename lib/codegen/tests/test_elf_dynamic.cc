@@ -14,13 +14,13 @@
 #include "codegen/linker.hh"
 #include "codegen/llvm_scope.hh"
 #include "codegen/target.hh"
-#include "target/options.hh"
-#include "target/triple.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/options.hh"
+#include "target/triple.hh"
 
 namespace ghoti::tests {
 
@@ -84,12 +84,12 @@ TEST_CASE("An executable that links a shared object names the dynamic linker tha
     codegen::llvm_scope   scope;
     stdx::untracked_scope untracked_guard;
 
-    const auto                    triple_str{GENERATE(as<std::string_view>{},
-                                                      "x86_64-unknown-linux-gnu",
-                                                      "aarch64-unknown-linux-gnu",
-                                                      "x86_64-unknown-linux-musl")};
-    const target::target_options  target_opts{.triple_str = std::string{triple_str}};
-    const llvm::Triple            triple{target::resolve_target_triple(triple_str)};
+    const auto                   triple_str{GENERATE(as<std::string_view>{},
+                                                     "x86_64-unknown-linux-gnu",
+                                                     "aarch64-unknown-linux-gnu",
+                                                     "x86_64-unknown-linux-musl")};
+    const target::target_options target_opts{.triple_str = std::string{triple_str}};
+    const llvm::Triple           triple{target::resolve_target_triple(triple_str)};
 
     llvm::LLVMContext context;
     tempdir           dir{"elf_shared_probe"};

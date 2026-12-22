@@ -21,13 +21,6 @@
 #include "ast/handle.hh"
 #include "ast/id.hh"
 #include "ast/statement.hh"
-#include "module/module.hh"
-#include "module/sema/index.hh"
-#include "sema/context.hh"
-#include "sema/declaration.hh"
-#include "types/aggregates.hh"
-#include "types/names.hh"
-#include "types/type.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
@@ -35,7 +28,14 @@
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "sema/context.hh"
+#include "sema/declaration.hh"
 #include "support/diagnostic.hh"
+#include "types/aggregates.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 
 namespace ghoti::lsp {
 
@@ -331,12 +331,12 @@ class member_list {
     }
 
   private:
-    const mod::module_manager& manager_;
+    const mod::module_manager&  manager_;
     const types::type_name_map& type_names_;
-    const mod::module_t&       from_;
-    member_reach               reach_;
-    std::vector<std::string>   seen_{};
-    json                       out_ = json::array();
+    const mod::module_t&        from_;
+    member_reach                reach_;
+    std::vector<std::string>    seen_{};
+    json                        out_ = json::array();
 };
 
 // A value's type with the references and pointers a member access reads through taken off
@@ -549,7 +549,7 @@ auto implicit_member_completions(const mod::module_manager&  manager,
                                  const completion_context&   context) -> json {
     PROFILE_FUNCTION();
     if (!context.dot) { return nullptr; }
-    const auto&               tree{module.ast};
+    const auto&                tree{module.ast};
     stdx::option<types::type&> expected;
     for (const auto id : tree.nodes_of<ast::implicit_access_expr>()) {
         if (tree.location_of(id) == *context.dot) { expected = module.get_sema_type_opt(id); }
@@ -621,11 +621,11 @@ auto struct_field_completions(const mod::module_t& module, const completion_cont
     const auto& tree{module.ast};
 
     // The innermost pattern around the `.` whose struct type analysis noted
-    const auto                                 before{[](source_location a, source_location b) {
+    const auto                           before{[](source_location a, source_location b) {
         return a.line < b.line || (a.line == b.line && a.column <= b.column);
     }};
-    stdx::option<const types::struct_t&>       found;
-    stdx::option<source_location>              found_start;
+    stdx::option<const types::struct_t&> found;
+    stdx::option<source_location>        found_start;
     for (const auto id : tree.nodes_of<ast::initializer_expr>()) {
         const auto start{tree.location_of(id)};
         if (!before(start, *context.dot) || !before(*context.dot, tree.end_location_of(id))) {

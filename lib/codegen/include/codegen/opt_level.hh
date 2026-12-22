@@ -12,7 +12,6 @@ namespace llvm { class TargetMachine; } // namespace llvm
 
 namespace ghoti::codegen {
 
-
 // A distributed compiler trusts its own lowering
 #ifdef GHOTI_DIST
 inline constexpr bool VERIFY_MODULES{false};

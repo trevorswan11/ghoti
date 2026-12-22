@@ -14,12 +14,12 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/code_actions.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "helpers/json_read.hh"
+#include "module/overlay_loader.hh"
 #include "support/diagnostic.hh"
 #include "support/path_utils.hh"
 #include "support/source_file.hh"

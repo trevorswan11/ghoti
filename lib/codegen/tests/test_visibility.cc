@@ -12,13 +12,13 @@
 #include <llvm/IR/Module.h>
 
 #include "codegen/target.hh"
-#include "module/sema/error.hh"
-#include "target/options.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/options.hh"
 
 namespace ghoti::tests {
 
@@ -109,16 +109,16 @@ TEST_CASE("Protected visibility is rejected outside ELF") {
 }
 
 TEST_CASE("A hidden symbol stays out of a shared library's exports") {
-    const auto                    triple{GENERATE(as<std::string_view>{},
-                                                  "x86_64-unknown-linux-gnu",
-                                                  "aarch64-unknown-linux-gnu",
-                                                  "x86_64-w64-windows-gnu",
-                                                  "x86_64-pc-windows-msvc",
-                                                  "arm64-apple-macos")};
-    const target::target_options  target_opts{.triple_str = std::string{triple}};
-    auto                          ctx{helpers::checked_program(visible_library, {}, triple)};
-    llvm::LLVMContext             context;
-    const tempfile                library{"visibility_library"};
+    const auto                   triple{GENERATE(as<std::string_view>{},
+                                                 "x86_64-unknown-linux-gnu",
+                                                 "aarch64-unknown-linux-gnu",
+                                                 "x86_64-w64-windows-gnu",
+                                                 "x86_64-pc-windows-msvc",
+                                                 "arm64-apple-macos")};
+    const target::target_options target_opts{.triple_str = std::string{triple}};
+    auto                         ctx{helpers::checked_program(visible_library, {}, triple)};
+    llvm::LLVMContext            context;
+    const tempfile               library{"visibility_library"};
     const auto emitted{helpers::emit_dynamic_lib(*ctx, context, library.path, target_opts)};
     if (!emitted) { fmt::println(std::cerr, "{}", emitted.error()); }
     REQUIRE(emitted);

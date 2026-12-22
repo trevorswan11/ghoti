@@ -1,8 +1,8 @@
 #pragma once
 
+#include "driver/cmd/lsp/json.hh"
 #include "module/module.hh"
 #include "sema/context.hh"
-#include "driver/cmd/lsp/json.hh"
 
 namespace ghoti::lsp {
 

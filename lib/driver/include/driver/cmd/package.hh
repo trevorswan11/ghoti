@@ -11,12 +11,12 @@
 #include <stdx/utility.hh>
 
 #include "codegen/target.hh"
-#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/command.hh"
 #include "driver/package/graph.hh"
 #include "driver/package/manifest.hh"
+#include "target/triple.hh"
 
 namespace ghoti::cmd {
 

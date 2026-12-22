@@ -16,10 +16,10 @@
 #include <stdx/types.hh>
 
 #include "codegen/target.hh"
-#include "target/cpu.hh"
-#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "target/cpu.hh"
+#include "target/triple.hh"
 
 namespace ghoti::cmd {
 

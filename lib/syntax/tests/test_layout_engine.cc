@@ -10,10 +10,10 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "syntax/doc.hh"
-#include "syntax/layout_engine.hh"
 #include "helpers/common.hh"
 #include "helpers/formatter.hh"
+#include "syntax/doc.hh"
+#include "syntax/layout_engine.hh"
 
 namespace ghoti::tests {
 

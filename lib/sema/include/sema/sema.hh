@@ -20,8 +20,8 @@
 #include "module/text_shift.hh"
 #include "sema/astgen/astgen.hh"
 #include "sema/context.hh"
-#include "types/ip/index.hh"
 #include "support/diagnostic.hh"
+#include "types/ip/index.hh"
 
 namespace ghoti::sema {
 

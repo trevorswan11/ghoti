@@ -14,9 +14,9 @@
 #include <gsl/span>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "gir/instruction.hh"
 #include "module/module.hh"
+#include "support/arena.hh"
 #include "support/test.hh" // IWYU pragma: export
 
 namespace ghoti::tests::helpers {

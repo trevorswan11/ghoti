@@ -660,7 +660,7 @@ auto entry::analyze_unused(inst_id inst) -> result<operand> {
     case types::type_kind::NORETURN:
     case types::type_kind::AUTO:
     case types::type_kind::UNDEFINED: return a_.void_value();
-    default:                         break;
+    default:                          break;
     }
     if (type.is_poison()) { return a_.void_value(); }
 

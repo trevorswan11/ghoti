@@ -6,9 +6,9 @@
 #include "module/memory_loader.hh"
 #include "module/module.hh"
 #include "sema/context.hh"
+#include "support/test.hh"
 #include "types/ip/pool.hh"
 #include "types/type.hh"
-#include "support/test.hh"
 
 namespace ghoti::tests {
 

@@ -21,6 +21,10 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "driver/cmd/build/options.hh"
+#include "driver/cmd/c_headers.hh"
+#include "driver/cmd/lsp/analysis_config.hh"
+#include "driver/cmd/lsp/carried.hh"
 #include "module/error.hh"
 #include "module/fingerprint.hh"
 #include "module/module.hh"
@@ -34,10 +38,6 @@
 #include "sema/sema.hh"
 #include "sema/unused.hh"
 #include "sema/warnings.hh"
-#include "driver/cmd/build/options.hh"
-#include "driver/cmd/c_headers.hh"
-#include "driver/cmd/lsp/analysis_config.hh"
-#include "driver/cmd/lsp/carried.hh"
 #include "support/diagnostic.hh"
 #include "support/env.hh"
 

@@ -23,11 +23,11 @@
 #include "codegen/backend.hh"
 #include "codegen/opt_level.hh"
 #include "codegen/target.hh"
-#include "target/options.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
+#include "target/options.hh"
 
 namespace ghoti::tests {
 

@@ -117,7 +117,7 @@ auto type_translator::translate(const types::type& type) -> llvm::Type* {
     case types::type_kind::UNDEFINED: return get_void_ty();
     // These should never survive to codegen; treat reaching here as an internal-compiler error.
     case types::type_kind::POISON:    UNREACHABLE("POISON type reached codegen");
-    default:                         UNREACHABLE("Unhandled type kind in codegen::type_translator");
+    default: UNREACHABLE("Unhandled type kind in codegen::type_translator");
     }
 }
 
@@ -266,8 +266,11 @@ auto type_translator::set_padded_body(llvm::StructType*            struct_ty,
 
     // Elements go in memory order, which ghoti may have chosen apart from declaration order
     std::vector<usize> order(element_types.size());
-    std::iota(order.begin(), order.end(), usize{0});
-    std::ranges::stable_sort(order, {}, [&](usize i) { return wanted.offsets[i]; });
+    std::ranges::iota(order, usize{0});
+    // A zero-sized element shares its offset with the next, so it goes before it
+    std::ranges::stable_sort(order, {}, [&](usize i) {
+        return std::pair{wanted.offsets[i], dl.getTypeAllocSize(element_types[i]).getFixedValue()};
+    });
     const bool reordered{!std::ranges::is_sorted(order)};
 
     // Plain elements while LLVM's own placement can reach every offset, else a packed struct
@@ -451,10 +454,11 @@ auto type_translator::with_scalar_type(llvm::Type* ty, u64 offset, llvm::Type* s
 
 auto type_translator::target_layout() const -> target::type_layout {
     const auto& triple{module_.getTargetTriple()};
-    if (triple.getArch() != llvm::Triple::UnknownArch) {
-        return target::type_layout::resolve(triple);
-    }
-    return target::type_layout::resolve(stdx::none);
+    auto        layout{triple.getArch() != llvm::Triple::UnknownArch
+                           ? target::type_layout::resolve(triple)
+                           : target::type_layout::resolve(stdx::none)};
+    layout.layout_seed = layout_seed_;
+    return layout;
 }
 
 auto type_translator::union_layout_of(const types::type& type) -> gir::union_layout {

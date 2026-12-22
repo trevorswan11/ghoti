@@ -13,11 +13,11 @@
 #include "sema/analysis/instance.hh"
 #include "sema/context.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/float128.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/type.hh"
-#include "support/big_int.hh"
-#include "support/float128.hh"
 
 namespace ghoti::sema::analysis {
 

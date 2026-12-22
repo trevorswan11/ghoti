@@ -6,13 +6,13 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/expression.hh"
 #include "ast/statement.hh"
-#include "syntax/error.hh"
 #include "helpers/ast.hh"
 #include "helpers/formatter.hh"
+#include "support/arena.hh"
+#include "syntax/error.hh"
 
 namespace ghoti::tests {
 

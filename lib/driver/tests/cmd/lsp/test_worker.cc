@@ -13,9 +13,6 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "module/overlay_loader.hh"
-#include "module/parse_cache.hh"
-#include "module/stdlib.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/event_queue.hh"
@@ -23,6 +20,9 @@
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/verify.hh"
 #include "driver/cmd/lsp/worker.hh"
+#include "module/overlay_loader.hh"
+#include "module/parse_cache.hh"
+#include "module/stdlib.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
 

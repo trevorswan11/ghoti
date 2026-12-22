@@ -45,10 +45,10 @@ class c_header_writer {
     // A named type the exports reach, and what its C name is built from
     struct reached_type {
         gsl::not_null<const types::type*> type;
-        std::string                      base;
-        std::string                      module_stem;
-        std::string                      module_path;
-        bool                             in_root;
+        std::string                       base;
+        std::string                       module_stem;
+        std::string                       module_path;
+        bool                              in_root;
     };
 
     // Why a type has no C spelling, as the rest of a sentence about the type
@@ -112,9 +112,9 @@ class c_header_writer {
     [[nodiscard]] auto is_va_list(const types::type& type) const -> bool;
 
   private:
-    compilation&         comp_;
-    target::type_layout  layout_;
-    u32                  c_longdouble_bits_;
+    compilation&        comp_;
+    target::type_layout layout_;
+    u32                 c_longdouble_bits_;
     // Whether C's `va_list` is an array of one, so a parameter of it is a pointer to the storage
     bool va_list_decays_{false};
     bool uses_va_list_{false};
@@ -126,7 +126,7 @@ class c_header_writer {
     std::vector<reached_type> reached_;
 
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, std::string> names_;
-    ankerl::unordered_dense::set<std::string>                                   taken_;
+    ankerl::unordered_dense::set<std::string>                                    taken_;
     ankerl::unordered_dense::set<gsl::not_null<const types::type*>>              forwarded_;
     ankerl::unordered_dense::set<gsl::not_null<const types::type*>>              completed_;
     ankerl::unordered_dense::set<gsl::not_null<const types::type*>>              completing_;

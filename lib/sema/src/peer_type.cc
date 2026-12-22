@@ -59,8 +59,8 @@ using peer_result = stdx::result<gsl::not_null<types::type*>, peer_error>;
 
 struct sequence_shape {
     types::type& element;
-    bool  null_terminated;
-    bool  is_array_value;
+    bool         null_terminated;
+    bool         is_array_value;
 };
 
 // An array, a reference to one, or a slice: everything that converts to a slice. A pointer to an
@@ -161,7 +161,7 @@ auto peer_type(context& ctx, gsl::span<const peer_operand> operands) -> peer_res
         return peer_type(ctx, values);
     }
 
-    std::vector<usize>                      live;
+    std::vector<usize>                             live;
     std::vector<gsl::not_null<const types::type*>> live_types;
     stdx::option<types::type&>                     placeholder;
     for (usize i{0}; i < operands.size(); ++i) {

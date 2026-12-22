@@ -42,10 +42,10 @@
 #include "sema/astgen/internal.hh"
 #include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
-#include "syntax/keywords.hh"
-#include "syntax/token_type.hh"
 #include "support/diagnostic.hh"
 #include "support/string_utils.hh"
+#include "syntax/keywords.hh"
+#include "syntax/token_type.hh"
 
 namespace ghoti::sema::astgen {
 

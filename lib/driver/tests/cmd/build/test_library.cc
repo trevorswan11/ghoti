@@ -8,13 +8,13 @@
 #include "codegen/llvm_scope.hh"
 #include "codegen/opt_level.hh"
 #include "codegen/target.hh"
-#include "target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/library.hh"
 #include "support/path_utils.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/options.hh"
 
 namespace ghoti::tests {
 

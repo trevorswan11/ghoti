@@ -27,6 +27,8 @@ struct type_layout {
     // The ABI alignment of a vector exactly `8 << k` bits wide, which a target may set apart from
     // its natural (size rounded up to a power of two) alignment
     std::array<usize, 11> vector_aligns;
+    // `--randomize-layout`: shuffles default-layout aggregates from this seed instead of sorting
+    stdx::option<u64> layout_seed{};
 
     // A `bits`-wide vector's ABI alignment and allocated size, as LLVM lays it out
     [[nodiscard]] auto vector_align(u64 bits) const noexcept -> usize;

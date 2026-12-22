@@ -15,12 +15,14 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "calls.hh"
-#include "support/arena.hh"
 #include "ast/attributes.hh"
 #include "ast/id.hh"
+#include "calls.hh"
+#include "entry.hh"
+#include "generics.hh"
 #include "gir/const_value.hh"
 #include "gir/instruction.hh"
+#include "gsl/pointers"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -30,14 +32,12 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/arena.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
-#include "entry.hh"
-#include "generics.hh"
-#include "gsl/pointers"
 
 namespace ghoti::sema::analysis {
 
@@ -150,8 +150,8 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
     // The environment is a type of its own, which the body takes by `&mut` first
     const types::key_t key{
         types::type_kind::CLOSURE, types::mut::CONSTANT, CLOSURE_MARKER, ctx_.declared_types++};
-    auto&                    env_type{*ctx_.pool[key]};
-    auto captures{make_uninit_span<types::closure_capture>(ctx_.arena, decl.env_captures.size())};
+    auto& env_type{*ctx_.pool[key]};
+    auto  captures{make_uninit_span<types::closure_capture>(ctx_.arena, decl.env_captures.size())};
     std::ranges::copy(decl.env_captures, captures.begin());
     auto& env{*arena_.make<closure_env>(closure_env{
         .type       = &env_type,
@@ -688,7 +688,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                                                    "'{}', which only compile-time code can change",
                                                    name));
             }
-            stdx::option<gir::value>  address;
+            stdx::option<gir::value>   address;
             stdx::option<types::type&> held;
             if (const auto at{target.as_opt<place>()}; at && at->is_mutable && !at->pending) {
                 address.emplace(at->address);
@@ -742,7 +742,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                                                    "'{0}' at runtime; list '{0}' to copy its value",
                                                    name));
             }
-            stdx::option<gir::value>  address;
+            stdx::option<gir::value>   address;
             stdx::option<types::type&> held;
             if (const auto at{target.as_opt<place>()}) {
                 address.emplace(at->address);

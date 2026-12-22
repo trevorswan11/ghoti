@@ -11,15 +11,15 @@
 
 #include "gir/instruction.hh"
 #include "module/sema/error.hh"
+#include "reflection.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "types/ip/pool.hh"
 #include "types/type.hh"
-#include "reflection.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 

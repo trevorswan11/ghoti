@@ -5,10 +5,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
-#include "module/sema/error.hh"
 #include "helpers/analysis.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 

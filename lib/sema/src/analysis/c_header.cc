@@ -448,8 +448,8 @@ auto c_header_writer::define_record(const types::type& type, std::string_view na
 auto c_header_writer::record_body(const types::type& type, bool packed) -> spelled {
     struct record_view {
         gsl::span<const stdx::option<types::type&>> fields;
-        gsl::span<const std::string_view>          names;
-        std::vector<u64>                           alignments;
+        gsl::span<const std::string_view>           names;
+        std::vector<u64>                            alignments;
     };
     auto view{type.get_data().visit(
         [](const types::struct_t& s) {

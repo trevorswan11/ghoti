@@ -141,9 +141,9 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
     }
 
     // `@atomicStore` names no `T`, which is the pointee of its `ptr`
-    const bool                has_type{names_type && !omits_type};
-    const usize               ptr_i{has_type ? 1UZ : 0UZ};
-    const auto                ptr_at{a_.arg_src(src, ptr_i).value_or(src)};
+    const bool                 has_type{names_type && !omits_type};
+    const usize                ptr_i{has_type ? 1UZ : 0UZ};
+    const auto                 ptr_at{a_.arg_src(src, ptr_i).value_or(src)};
     stdx::option<types::type&> named;
     if (has_type) { named.emplace(*TRY(a_.resolve_type(args[0], src))); }
     const auto ptr{TRY(a_.resolve_value(args[ptr_i], src))};

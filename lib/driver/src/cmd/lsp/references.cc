@@ -12,9 +12,9 @@
 #include <stdx/profiler.hh>
 
 #include "ast/id.hh"
+#include "driver/cmd/lsp/position_index.hh"
 #include "module/module.hh"
 #include "module/sema/index.hh"
-#include "driver/cmd/lsp/position_index.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

@@ -18,10 +18,6 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "module/module.hh"
-#include "module/overlay_loader.hh"
-#include "syntax/lexer.hh"
-#include "syntax/token_type.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/references.hh"
@@ -30,11 +26,15 @@
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "helpers/rename_edits.hh"
+#include "module/module.hh"
+#include "module/overlay_loader.hh"
 #include "support/diagnostic.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
 #include "support/string_utils.hh"
 #include "support/test.hh"
+#include "syntax/lexer.hh"
+#include "syntax/token_type.hh"
 
 namespace ghoti::tests {
 

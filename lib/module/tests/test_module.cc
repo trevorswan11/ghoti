@@ -9,13 +9,13 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "ghoti/config.h"
+#include "helpers/common.hh"
 #include "module/error.hh"
 #include "module/file_loader.hh"
 #include "module/memory_loader.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
-#include "ghoti/config.h"
-#include "helpers/common.hh"
 #include "support/tempfile.hh"
 
 namespace ghoti::tests {

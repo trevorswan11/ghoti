@@ -23,8 +23,8 @@
 #include "ast/statement.hh"
 #include "ast/traits.hh"
 #include "ast/type.hh"
-#include "syntax/doc.hh"
 #include "support/diagnostic.hh"
+#include "syntax/doc.hh"
 
 namespace ghoti::ast {
 

@@ -5,9 +5,9 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <stdx/utility.hh>
 
+#include "helpers/ast.hh"
 #include "support/arena.hh"
 #include "syntax/error.hh"
-#include "helpers/ast.hh"
 
 namespace ghoti::tests {
 

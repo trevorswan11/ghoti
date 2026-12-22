@@ -28,10 +28,10 @@ namespace ghoti::tests::helpers {
 
 // The build a program is analyzed for
 struct analysis_settings {
-    target::target_options  target_opts{};
-    bool                    runtime_safety{true};
-    bool                    testing{false};
-    sema::optimize_mode     build_mode{sema::optimize_mode::DEBUG};
+    target::target_options target_opts{};
+    bool                   runtime_safety{true};
+    bool                   testing{false};
+    sema::optimize_mode    build_mode{sema::optimize_mode::DEBUG};
     // The program's entry code is attached, for an executable or, with `testing`, its tests
     bool                entry{false};
     sema::warning_level deprecated_policy{sema::warning_level::WARN};
@@ -42,6 +42,8 @@ struct analysis_settings {
     stdx::option<u64> eval_step_limit{};
     // What `@comptimeSeed()` gives
     u64 comptime_seed{sema::DEFAULT_COMPTIME_SEED};
+    // `--randomize-layout`'s seed
+    stdx::option<u64> layout_seed{};
     // Records names and types into the modules' LSP tables, as the language server asks
     bool index{false};
     // Every declaration is analyzed, not only what the program's roots reach

@@ -2,11 +2,11 @@
 
 #include <string>
 
+#include "driver/cmd/lsp/json.hh"
 #include "module/module.hh"
+#include "support/diagnostic.hh"
 #include "types/names.hh"
 #include "types/type.hh"
-#include "driver/cmd/lsp/json.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
 

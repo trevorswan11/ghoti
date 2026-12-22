@@ -15,6 +15,9 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "driver/cmd/c_headers.hh"
+#include "driver/cmd/lsp/analysis_config.hh"
+#include "driver/cmd/lsp/diagnostics.hh"
 #include "module/error.hh"
 #include "module/fingerprint.hh"
 #include "module/module.hh"
@@ -23,9 +26,6 @@
 #include "sema/astgen/astgen.hh"
 #include "sema/context.hh"
 #include "sema/sema.hh"
-#include "driver/cmd/c_headers.hh"
-#include "driver/cmd/lsp/analysis_config.hh"
-#include "driver/cmd/lsp/diagnostics.hh"
 
 namespace ghoti::lsp {
 

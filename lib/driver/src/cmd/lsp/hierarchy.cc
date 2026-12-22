@@ -13,13 +13,13 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "ast/statement.hh"
-#include "module/module.hh"
-#include "module/sema/index.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

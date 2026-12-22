@@ -9,9 +9,9 @@
 
 #include <ankerl/unordered_dense.h>
 
-#include "module/module.hh"
 #include "driver/cmd/lsp/rename.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "module/module.hh"
 #include "support/diagnostic.hh"
 #include "support/path_utils.hh"
 

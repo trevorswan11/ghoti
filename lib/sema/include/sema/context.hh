@@ -84,13 +84,13 @@ struct context {
     // Frames made so far, which number each one
     u32 frames_made{0};
 
-    diagnostics             diags;
-    std::ostream&           error_stream;
-    target::target_options  target_opts;
+    diagnostics            diags;
+    std::ostream&          error_stream;
+    target::target_options target_opts;
     // The target `target_opts` names, resolved once
-    target::target_info     target_info;
-    std::string             user_main_name{"main"};
-    bool                    runtime_safety{true};
+    target::target_info target_info;
+    std::string         user_main_name{"main"};
+    bool                runtime_safety{true};
     // The types declared `@[move_only]`, whose values are never copied implicitly
     types::move_only_set move_only_types{};
     // Building an executable, which `std/start.gh`'s entry code joins
@@ -139,7 +139,7 @@ struct context {
 
     // The prelude's C types (`c_int`, `c_long`, ...), sized for the target
     ankerl::unordered_dense::map<std::string_view, gsl::not_null<types::type*>> c_types;
-    bool                                                                 prelude_injected{false};
+    bool prelude_injected{false};
 
     context(mod::module_manager&   modules,
             std::ostream&          error_stream,
@@ -160,8 +160,10 @@ struct context {
 
     // Retargets the context, resolving the target `options` names again
     auto set_target_options(target::target_options options) -> void {
-        target_opts = std::move(options);
-        target_info = target::target_info::resolve(target_opts.triple_str);
+        const auto seed{target_info.layout.layout_seed};
+        target_opts                    = std::move(options);
+        target_info                    = target::target_info::resolve(target_opts.triple_str);
+        target_info.layout.layout_seed = seed;
     }
 
     context(const context&)                          = delete;

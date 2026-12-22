@@ -6,8 +6,8 @@
 #include <stdx/types.hh>
 
 #include "sema/context.hh"
-#include "types/type.hh"
 #include "support/big_int.hh"
+#include "types/type.hh"
 
 namespace ghoti::sema::analysis {
 

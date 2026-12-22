@@ -21,13 +21,13 @@
 #include "codegen/llvm_scope.hh"
 #include "codegen/mingw_runtime.hh"
 #include "codegen/target.hh"
-#include "target/options.hh"
 #include "ghoti/config.h"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/subprocess.hh" // IWYU pragma: keep
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/options.hh"
 
 namespace ghoti::tests {
 
@@ -69,9 +69,9 @@ auto emit_object_for(std::string_view             source,
                      const std::filesystem::path& path,
                      std::string_view             triple,
                      bool                         archive) -> void {
-    llvm::LLVMContext             context;
-    auto                          ctx{helpers::checked_program(source, {}, triple, false)};
-    const target::target_options  target_opts{.triple_str = std::string{triple}};
+    llvm::LLVMContext            context;
+    auto                         ctx{helpers::checked_program(source, {}, triple, false)};
+    const target::target_options target_opts{.triple_str = std::string{triple}};
     if (archive) {
         REQUIRE(helpers::emit_static_lib(*ctx, context, path, target_opts));
     } else {

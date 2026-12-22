@@ -98,7 +98,7 @@ using syntax::builtin_t;
     case types::type_kind::F80:
     case types::type_kind::F128:
     case types::type_kind::POINTER: return true;
-    default:                       return false;
+    default:                        return false;
     }
 }
 

@@ -5,11 +5,11 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/parser.hh"
-#include "syntax/error.hh"
 #include "helpers/ast.hh"
+#include "support/arena.hh"
+#include "syntax/error.hh"
 
 namespace ghoti::tests {
 
@@ -74,10 +74,10 @@ TEST_CASE("`mut` on a sized array is an error, with a fix that drops it") {
     helpers::test_parser_fail("let mut a: [4]mut? u8 = undefined;", sized(14));
     helpers::test_parser_fail("let mut a = [_]mut u8{ 1, 2 };", sized(15));
 
-    ast::parser    p{"let mut a: [4]mut u8 = undefined;"};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    const auto     errors{p.consume(ast, arena)};
+    ast::parser  p{"let mut a: [4]mut u8 = undefined;"};
+    ghoti::arena arena;
+    ast::AST     ast;
+    const auto   errors{p.consume(ast, arena)};
     REQUIRE(errors.size() == 1);
     const auto fixes{errors[0].get_fixes()};
     REQUIRE(fixes.size() == 1);

@@ -31,22 +31,22 @@
 #include "codegen/llvm_scope.hh"
 #include "codegen/opt_level.hh"
 #include "codegen/target.hh"
-#include "module/file_loader.hh"
-#include "module/module.hh"
-#include "module/sema/error.hh"
-#include "module/stdlib.hh"
-#include "target/options.hh"
-#include "target/triple.hh"
 #include "ghoti/config.h"
 #include "helpers/analysis.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/file_loader.hh"
+#include "module/module.hh"
+#include "module/sema/error.hh"
+#include "module/stdlib.hh"
 #include "support/bin_utils.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/options.hh"
+#include "target/triple.hh"
 
 namespace ghoti::tests {
 
@@ -360,8 +360,8 @@ TEST_CASE("Windows entry wrapper with an args parameter emits valid, verifiable 
         };
     )")};
 
-    tempfile                out_file{"test_windows_args_obj"};
-    target::target_options  target_opts{.triple_str = "x86_64-w64-windows-gnu"};
+    tempfile               out_file{"test_windows_args_obj"};
+    target::target_options target_opts{.triple_str = "x86_64-w64-windows-gnu"};
     CHECK(helpers::emit_object(*ctx, context, out_file, target_opts));
     CHECK(path_utils::exists(out_file));
 }
@@ -448,9 +448,9 @@ TEST_CASE("Linux executables get a freestanding _start that calls main and exits
 
     // Run the whole `_start` InlineAsm -> MC -> object -> link path so a bad
     // mnemonic for this arch fails here rather than silently at `build-exe` time.
-    auto                    exe_ctx{helpers::program(source, {}, tc.triple)};
-    target::target_options  exe_target{.triple_str = std::string{tc.triple}};
-    tempfile                exe_file{"test_start_exe"};
+    auto                   exe_ctx{helpers::program(source, {}, tc.triple)};
+    target::target_options exe_target{.triple_str = std::string{tc.triple}};
+    tempfile               exe_file{"test_start_exe"};
     REQUIRE(helpers::emit_executable(*exe_ctx, context, exe_file, exe_target));
     CHECK(path_utils::exists(exe_file));
     CHECK(bin_utils::check_elf_header(exe_file));

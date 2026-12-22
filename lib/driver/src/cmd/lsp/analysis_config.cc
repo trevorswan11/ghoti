@@ -5,8 +5,8 @@
 #include <stdx/memory.hh>
 
 #include "codegen/target.hh"
-#include "target/options.hh"
 #include "driver/cmd/build/options.hh"
+#include "target/options.hh"
 
 namespace ghoti::lsp {
 

@@ -7,13 +7,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/types.hh>
 
-#include "module/sema/error.hh"
-#include "sema/context.hh"
-#include "sema/warnings.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/settings.hh"
 #include "helpers/json_read.hh"
 #include "helpers/lsp_session.hh"
+#include "module/sema/error.hh"
+#include "sema/context.hh"
+#include "sema/warnings.hh"
 #include "support/file_cache.hh"
 #include "support/path_utils.hh"
 #include "support/tempfile.hh"

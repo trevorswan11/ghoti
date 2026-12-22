@@ -12,12 +12,12 @@
 #include <stdx/types.hh>
 
 #include "gir/instruction.hh"
-#include "syntax/builtins.hh"
-#include "syntax/token_type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/float_math.hh"
 #include "support/int128.hh"
+#include "syntax/builtins.hh"
+#include "syntax/token_type.hh"
 
 namespace ghoti::gir::semantics {
 

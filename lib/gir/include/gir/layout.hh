@@ -6,10 +6,10 @@
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
 
+#include "support/int128.hh"
 #include "target/layout.hh"
 #include "types/type.hh"
 #include "types/valid_range.hh"
-#include "support/int128.hh"
 
 namespace ghoti::gir {
 
@@ -45,9 +45,9 @@ constexpr u64 ARRAY_PTR_FIELD_INDEX{0};
 
 // A scalar inside a type that has values to spare, which a tagged union can keep its tag in
 struct niche {
-    usize             offset; // of the scalar from the start of the type
+    usize              offset; // of the scalar from the start of the type
     types::valid_range valid;
-    bool              is_pointer;
+    bool               is_pointer;
 };
 
 // The scalar of `type` with the most spare values, the first of several that tie

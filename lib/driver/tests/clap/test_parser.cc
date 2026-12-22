@@ -16,8 +16,6 @@
 
 #include "codegen/opt_level.hh"
 #include "codegen/target.hh"
-#include "sema/context.hh"
-#include "target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/analyze.hh"
@@ -28,8 +26,10 @@
 #include "driver/cmd/build/test.hh"
 #include "driver/cmd/format/formatter.hh"
 #include "driver/cmd/repl/shell.hh"
+#include "sema/context.hh"
 #include "support/subprocess.hh"
 #include "support/test.hh"
+#include "target/options.hh"
 
 namespace ghoti::tests {
 

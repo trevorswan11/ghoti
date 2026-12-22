@@ -13,17 +13,17 @@
 #include <stdx/option.hh>
 
 #include "codegen/target.hh"
+#include "helpers/common.hh"
+#include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "sema/astgen/astgen.hh"
 #include "sema/context.hh"
 #include "sema/uir/dumper.hh"
+#include "support/test.hh"
 #include "syntax/error.hh"
 #include "target/triple.hh"
-#include "helpers/common.hh"
-#include "helpers/sema.hh"
-#include "support/test.hh"
 
 namespace ghoti::tests::helpers {
 

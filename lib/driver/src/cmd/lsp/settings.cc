@@ -12,11 +12,11 @@
 #include <stdx/utility.hh>
 
 #include "codegen/target.hh"
-#include "sema/warnings.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/c_headers.hh"
 #include "driver/cmd/lsp/inlay_hints.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "sema/warnings.hh"
 #include "support/file_cache.hh"
 
 namespace ghoti::lsp {

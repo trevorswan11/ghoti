@@ -14,16 +14,16 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/parser.hh"
+#include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/text_edit.hh"
+#include "support/arena.hh"
+#include "support/diagnostic.hh"
+#include "support/source_file.hh"
 #include "syntax/lexer.hh"
 #include "syntax/token.hh"
 #include "syntax/token_type.hh"
-#include "driver/cmd/lsp/json.hh"
-#include "driver/cmd/lsp/text_edit.hh"
-#include "support/diagnostic.hh"
-#include "support/source_file.hh"
 
 namespace ghoti::lsp {
 

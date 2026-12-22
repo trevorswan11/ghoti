@@ -10,11 +10,11 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/import_completion.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "module/overlay_loader.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"
 

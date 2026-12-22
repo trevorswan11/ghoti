@@ -14,11 +14,11 @@
 #include <stdx/types.hh>
 
 #include "codegen/llvm_scope.hh"
-#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/packages.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/package.hh"
+#include "module/overlay_loader.hh"
 #include "support/path_utils.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"

@@ -23,28 +23,28 @@
 #include "ast/parser.hh"
 #include "ast/primitive.hh"
 #include "ast/type.hh"
+#include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "syntax/error.hh"
 #include "syntax/precedence.hh"
 #include "syntax/token.hh"
 #include "syntax/token_type.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::ast {
 
 auto block_stmt::parse(ast::parser& parser, bool is_comptime)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
-    const auto                          start_token{parser.get_current_token()};
-    const ast::parser::pattern_scope    plain_scope{parser, false};
-    const ast::parser::block_scope      block_scope{parser};
+    const auto                       start_token{parser.get_current_token()};
+    const ast::parser::pattern_scope plain_scope{parser, false};
+    const ast::parser::block_scope   block_scope{parser};
 
     if (is_comptime && parser.current_token_is(syntax::token_type_t::COMPTIME)) {
         TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
     }
 
-    statements_t                             statements;
-    const ast::parser::compile_time_scope    cx_scope{parser, is_comptime};
+    statements_t                          statements;
+    const ast::parser::compile_time_scope cx_scope{parser, is_comptime};
     while (!parser.at_body_end(start_token)) {
         parser.advance();
         const auto statement_start{parser.mark_statement()};

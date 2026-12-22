@@ -16,11 +16,11 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "helpers/analysis.hh"
 #include "module/memory_loader.hh"
 #include "module/module.hh"
 #include "module/sema/index.hh"
 #include "sema/declaration.hh"
-#include "helpers/analysis.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"
 

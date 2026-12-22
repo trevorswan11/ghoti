@@ -16,14 +16,14 @@
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
 
-#include "support/arena.hh"
 #include "ast/expression.hh"
+#include "support/arena.hh"
+#include "support/diagnostic.hh"
 #include "types/alignment.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/type.hh"
 #include "types/valid_range.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::gir {
 
@@ -205,7 +205,7 @@ using nullptr_val   = ip::nullptr_value;
 struct value {
     using data_t = stdx::variant<local_id, ip::index>;
 
-    data_t                    data{local_id{}};
+    data_t                     data{local_id{}};
     stdx::option<types::type&> type{stdx::none};
 
     constexpr value() noexcept = default;
@@ -303,17 +303,17 @@ struct instruction {
     bool                            is_saturating{false}; // `+| -| *| <<|` clamp instead of wrap
     // A load's or store's alignment where it's less than its type's
     stdx::option<types::alignment> align{};
-    bool                          explicit_volatile{false};
+    bool                           explicit_volatile{false};
 
-    stdx::option<u8> atomic_op{stdx::none};            // `@atomicRmw`'s op
-    stdx::option<u8> atomic_order{stdx::none};         // `atomic_order` is the memory order
-    stdx::option<u8> atomic_fail_order{stdx::none};    // `@cmpxchgWeak`/`Strong`'s failure order
-    stdx::option<types::alignment> alignment{};        // an `@[align(n)]` stack slot
-    stdx::option<u8>              lane_op{stdx::none}; // `REDUCE`'s `builtin.ReduceOp`
-    stdx::option<u32>             variant{stdx::none}; // a tagged union's variant, by index
+    stdx::option<u8> atomic_op{stdx::none};             // `@atomicRmw`'s op
+    stdx::option<u8> atomic_order{stdx::none};          // `atomic_order` is the memory order
+    stdx::option<u8> atomic_fail_order{stdx::none};     // `@cmpxchgWeak`/`Strong`'s failure order
+    stdx::option<types::alignment> alignment{};         // an `@[align(n)]` stack slot
+    stdx::option<u8>               lane_op{stdx::none}; // `REDUCE`'s `builtin.ReduceOp`
+    stdx::option<u32>              variant{stdx::none}; // a tagged union's variant, by index
     // What a `LOAD` of an `@[excludes(...)]` field may read
     stdx::option<const types::valid_range&> valid{stdx::none};
-    stdx::option<ast::call_modifier>       call_modifier{stdx::none}; // `@call(modifier, ...)`
+    stdx::option<ast::call_modifier>        call_modifier{stdx::none}; // `@call(modifier, ...)`
 
     // A `@branchHint`ed `COND_GOTO`: relative weights of its true and false targets
     stdx::option<std::pair<u32, u32>> branch_weights{stdx::none};
@@ -355,31 +355,31 @@ class operand_draft {
 
 // An instruction as a builder is handed it, owning what the emitted one keeps in the arena
 struct instruction_draft {
-    instruction_kind              kind{instruction_kind::UNREACHABLE};
+    instruction_kind               kind{instruction_kind::UNREACHABLE};
     stdx::option<types::type&>     type{stdx::none};
-    stdx::option<local_id>        result{stdx::none};
-    operand_draft                 operands{};
-    stdx::option<segment_id>      target_segment{stdx::none};
-    stdx::option<segment_id>      true_segment{stdx::none};
-    stdx::option<segment_id>      false_segment{stdx::none};
-    stdx::option<std::string>     callee_name{stdx::none};
-    stdx::option<value>           destination{stdx::none};
-    stdx::option<source_location> location{stdx::none};
-    stdx::option<u32>             scope{stdx::none};
-    stdx::option<inline_asm>      asm_info{stdx::none};
-    bool                          is_const{false};
-    bool                          is_initializer{false};
-    bool                          is_checked{false};
-    bool                          is_saturating{false};
+    stdx::option<local_id>         result{stdx::none};
+    operand_draft                  operands{};
+    stdx::option<segment_id>       target_segment{stdx::none};
+    stdx::option<segment_id>       true_segment{stdx::none};
+    stdx::option<segment_id>       false_segment{stdx::none};
+    stdx::option<std::string>      callee_name{stdx::none};
+    stdx::option<value>            destination{stdx::none};
+    stdx::option<source_location>  location{stdx::none};
+    stdx::option<u32>              scope{stdx::none};
+    stdx::option<inline_asm>       asm_info{stdx::none};
+    bool                           is_const{false};
+    bool                           is_initializer{false};
+    bool                           is_checked{false};
+    bool                           is_saturating{false};
     stdx::option<types::alignment> align{};
-    bool                          explicit_volatile{false};
+    bool                           explicit_volatile{false};
 
-    stdx::option<u8>              atomic_op{stdx::none};
-    stdx::option<u8>              atomic_order{stdx::none};
-    stdx::option<u8>              atomic_fail_order{stdx::none};
+    stdx::option<u8>               atomic_op{stdx::none};
+    stdx::option<u8>               atomic_order{stdx::none};
+    stdx::option<u8>               atomic_fail_order{stdx::none};
     stdx::option<types::alignment> alignment{};
-    stdx::option<u8>              lane_op{stdx::none};
-    stdx::option<u32>             variant{stdx::none};
+    stdx::option<u8>               lane_op{stdx::none};
+    stdx::option<u32>              variant{stdx::none};
 
     // The emitted instruction, with what the draft owned copied into `arena`
     [[nodiscard]] auto settle(ghoti::arena& arena) const -> instruction;

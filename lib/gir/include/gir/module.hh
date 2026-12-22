@@ -12,12 +12,12 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "ast/attributes.hh"
 #include "gir/const_value.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "module/module.hh"
+#include "support/arena.hh"
 #include "types/alignment.hh"
 #include "types/ip/index.hh"
 #include "types/type.hh"
@@ -41,7 +41,7 @@ struct global_decl {
 };
 
 struct type_decl {
-    std::string name;
+    std::string  name;
     types::type& type;
 };
 

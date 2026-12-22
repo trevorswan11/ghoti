@@ -14,9 +14,9 @@
 #include "sema/astgen/astgen.hh"
 #include "sema/cfg_evaluator.hh"
 #include "sema/context.hh"
-#include "target/triple.hh"
 #include "support/path_utils.hh"
 #include "support/test.hh"
+#include "target/triple.hh"
 
 namespace ghoti::tests {
 

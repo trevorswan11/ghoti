@@ -15,11 +15,11 @@
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 
-#include "module/error.hh"
-#include "module/module.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/snapshot.hh"
+#include "module/error.hh"
+#include "module/module.hh"
 
 namespace ghoti::lsp {
 

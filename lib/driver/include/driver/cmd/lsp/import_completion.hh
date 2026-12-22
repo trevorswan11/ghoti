@@ -2,9 +2,9 @@
 
 #include <string_view>
 
-#include "module/module.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "module/module.hh"
 
 namespace ghoti::lsp {
 

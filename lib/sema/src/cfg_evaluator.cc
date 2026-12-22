@@ -30,9 +30,9 @@
 #include "module/sema/error.hh"
 #include "sema/cfg_atoms.hh"
 #include "sema/context.hh"
+#include "support/string_utils.hh"
 #include "syntax/builtins.hh"
 #include "syntax/token_type.hh"
-#include "support/string_utils.hh"
 
 namespace ghoti::sema {
 

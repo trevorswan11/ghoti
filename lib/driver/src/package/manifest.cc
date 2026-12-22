@@ -2,8 +2,8 @@
 
 #include "ast/primitive.hh"
 #include "codegen/target.hh"
-#include "target/triple.hh"
 #include "data_file.hh"
+#include "target/triple.hh"
 
 #include <algorithm>
 #include <filesystem>
@@ -28,17 +28,17 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "ast/statement.hh"
-#include "module/module.hh"
-#include "module/sema/error.hh"
-#include "sema/context.hh"
-#include "types/type.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/package/semver.hh"
 #include "ghoti/config.h"
+#include "module/module.hh"
+#include "module/sema/error.hh"
+#include "sema/context.hh"
 #include "support/diagnostic.hh"
 #include "support/file_cache.hh"
 #include "support/path_utils.hh"
+#include "types/type.hh"
 
 namespace ghoti::package {
 

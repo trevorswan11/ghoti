@@ -5,9 +5,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
+#include "helpers/common.hh"
 #include "module/error.hh"
 #include "module/overlay_loader.hh"
-#include "helpers/common.hh"
 
 namespace ghoti::tests {
 

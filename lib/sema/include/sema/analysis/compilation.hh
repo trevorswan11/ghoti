@@ -22,7 +22,6 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "ast/attributes.hh"
 #include "ast/id.hh"
 #include "gir/function.hh"
@@ -41,12 +40,13 @@
 #include "sema/sema.hh"
 #include "sema/suppressions.hh"
 #include "sema/uir/uir.hh"
-#include "types/ip/index.hh"
-#include "types/ip/pool.hh"
-#include "types/type.hh"
+#include "support/arena.hh"
 #include "support/diagnostic.hh"
 #include "support/float128.hh"
 #include "support/float_math.hh"
+#include "types/ip/index.hh"
+#include "types/ip/pool.hh"
+#include "types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -664,8 +664,8 @@ class compilation {
 
     // A declared type whose fields wait for the types resolving theirs to finish
     struct pending_fields {
-        gsl::not_null<const unit*> u;
-        source                     use;
+        gsl::not_null<const unit*>  u;
+        source                      use;
         gsl::not_null<types::type*> type;
     };
 
@@ -687,13 +687,13 @@ class compilation {
     // What a sealed generic's value was given here: its type and the number it is spelled with
     struct generic_value_entry {
         gsl::not_null<types::type*> type;
-        u32                        id;
+        u32                         id;
     };
 
     struct derived_requirement_entry {
-        gsl::not_null<const impl_entry*> base;
+        gsl::not_null<const impl_entry*>  base;
         gsl::not_null<const types::type*> required;
-        gsl::not_null<impl_entry*>       entry;
+        gsl::not_null<impl_entry*>        entry;
     };
 
     // A parent's unit and the unit that revises it here, with each one's declarations in the other
@@ -708,8 +708,8 @@ class compilation {
 
     // The type declarations `finish_indexes` sizes
     struct pending_layout {
-        gsl::not_null<mod::module_t*>    owner;
-        ast::node_id                     name;
+        gsl::not_null<mod::module_t*>     owner;
+        ast::node_id                      name;
         gsl::not_null<const types::type*> type;
     };
 

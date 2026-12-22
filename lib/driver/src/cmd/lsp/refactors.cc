@@ -20,17 +20,17 @@
 #include "ast/id.hh"
 #include "ast/kind.hh"
 #include "ast/statement.hh"
-#include "module/module.hh"
-#include "module/sema/index.hh"
-#include "sema/fixes.hh"
-#include "syntax/token_type.hh"
-#include "types/names.hh"
-#include "types/type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "sema/fixes.hh"
 #include "support/diagnostic.hh"
+#include "syntax/token_type.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 
 namespace ghoti::lsp {
 
@@ -461,12 +461,12 @@ class refactoring {
     }
 
   private:
-    const mod::module_manager& manager_;
+    const mod::module_manager&  manager_;
     const types::type_name_map& type_names_;
-    const mod::module_t&       module_;
-    const std::string&         uri_;
-    source_span                selection_;
-    json                       out_ = json::array();
+    const mod::module_t&        module_;
+    const std::string&          uri_;
+    source_span                 selection_;
+    json                        out_ = json::array();
 };
 
 } // namespace

@@ -10,17 +10,17 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "gir/const_value.hh"
 #include "gir/instruction.hh"
-#include "types/ip/pool.hh"
-#include "types/type.hh"
-#include "types/type_pool.hh"
 #include "helpers/analysis_run.hh"
+#include "support/arena.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
 #include "support/test.hh"
+#include "types/ip/pool.hh"
+#include "types/type.hh"
+#include "types/type_pool.hh"
 
 namespace ghoti::tests {
 
@@ -38,9 +38,9 @@ namespace {
 } // namespace
 
 TEST_CASE("A type is created once per key and found again by its index") {
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool types{arena};
-    auto&           pool{types.intern()};
+    auto&            pool{types.intern()};
 
     auto& i32_type{*types[int_key(32, true)]};
     CHECK(types[int_key(32, true)] == &i32_type);
@@ -50,11 +50,11 @@ TEST_CASE("A type is created once per key and found again by its index") {
 }
 
 TEST_CASE("Equal values share an index, and a different type or payload doesn't") {
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool types{arena};
-    auto&           pool{types.intern()};
-    auto&           i32_type{*types[int_key(32, true)]};
-    auto&           i64_type{*types[int_key(64, true)]};
+    auto&            pool{types.intern()};
+    auto&            i32_type{*types[int_key(32, true)]};
+    auto&            i64_type{*types[int_key(64, true)]};
 
     const auto five{pool.intern(i64{5}, i32_type)};
     CHECK(pool.intern(i64{5}, i32_type) == five);
@@ -69,9 +69,9 @@ TEST_CASE("Equal values share an index, and a different type or payload doesn't"
 }
 
 TEST_CASE("Floats are interned by bit pattern") {
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool types{arena};
-    auto&           pool{types.intern()};
+    auto&            pool{types.intern()};
 
     CHECK(pool.intern(f128::zero()) != pool.intern(f128::zero(true)));
     CHECK(pool.intern(f128::from_f64(1.5)) == pool.intern(f128::from_f64(1.5)));
@@ -80,10 +80,10 @@ TEST_CASE("Floats are interned by bit pattern") {
 }
 
 TEST_CASE("Strings, markers, and composite values each get their own entry") {
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool types{arena};
-    auto&           pool{types.intern()};
-    auto&           i32_type{*types[int_key(32, true)]};
+    auto&            pool{types.intern()};
+    auto&            i32_type{*types[int_key(32, true)]};
 
     CHECK(pool.intern(std::string{"ab"}) == pool.intern(std::string{"ab"}));
     CHECK(pool.intern(std::string{"ab"}) != pool.intern(std::string{"a"}));
@@ -101,10 +101,10 @@ TEST_CASE("Strings, markers, and composite values each get their own entry") {
 }
 
 TEST_CASE("A value read from the pool stays put while more are interned") {
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool types{arena};
-    auto&           pool{types.intern()};
-    auto&           u8_type{*types[int_key(8, false)]};
+    auto&            pool{types.intern()};
+    auto&            u8_type{*types[int_key(8, false)]};
 
     // Short enough to sit inline in the string, so a moved value would leave nothing behind
     const auto  text{pool.intern(std::string{"ABCDEFGH"})};
@@ -118,10 +118,10 @@ TEST_CASE("A value read from the pool stays put while more are interned") {
 }
 
 TEST_CASE("Evaluator values come back from the pool as they went in") {
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool types{arena};
-    auto&           pool{types.intern()};
-    auto&           i32_type{*types[int_key(32, true)]};
+    auto&            pool{types.intern()};
+    auto&            i32_type{*types[int_key(32, true)]};
     using gir::const_value;
 
     // Built on each run, since a generator keeps its values across runs and the types are per run
@@ -155,10 +155,10 @@ TEST_CASE("Evaluator values come back from the pool as they went in") {
 }
 
 TEST_CASE("A type as a value is the type's own entry") {
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool types{arena};
-    auto&           pool{types.intern()};
-    auto&           i32_type{*types[int_key(32, true)]};
+    auto&            pool{types.intern()};
+    auto&            i32_type{*types[int_key(32, true)]};
 
     CHECK(UNWRAP(gir::const_value{i32_type}.intern(pool)) == i32_type.get_ip_index());
 }
@@ -189,9 +189,9 @@ TEST_CASE("A struct value is held in field order, with unset fields left out") {
 }
 
 TEST_CASE("What the pool doesn't hold is refused rather than guessed at") {
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool types{arena};
-    auto&           pool{types.intern()};
+    auto&            pool{types.intern()};
 
     gir::const_struct untyped;
     untyped.fields.emplace("x", gir::const_value{i64{1}});
@@ -200,17 +200,17 @@ TEST_CASE("What the pool doesn't hold is refused rather than guessed at") {
 }
 
 TEST_CASE("A layer finds what its frozen parent holds and numbers its own entries after") {
-    ghoti::arena    base_arena;
+    ghoti::arena     base_arena;
     types::type_pool base{base_arena};
-    auto&           i32_type{*base[int_key(32, true)]};
+    auto&            i32_type{*base[int_key(32, true)]};
     i32_type.resolve<types::integer>(types::integer{.bits = 32, .is_signed = true});
     const auto seven{base.intern().intern(i64{7}, i32_type)};
     base.intern().freeze();
     const auto base_size{base.intern().size()};
 
-    ghoti::arena    layer_arena;
+    ghoti::arena     layer_arena;
     types::type_pool layer{layer_arena, base};
-    auto&           pool{layer.intern()};
+    auto&            pool{layer.intern()};
     CHECK(pool.base_size() == base_size);
     CHECK(pool.size() == base_size);
 
@@ -233,17 +233,17 @@ TEST_CASE("A layer finds what its frozen parent holds and numbers its own entrie
     CHECK(base.intern().size() == base_size);
 
     // A second layer over the same parent numbers the same way and never sees the first's
-    ghoti::arena    other_arena;
+    ghoti::arena     other_arena;
     types::type_pool other{other_arena, base};
-    auto&           other_u16{*other[int_key(16, false)]};
+    auto&            other_u16{*other[int_key(16, false)]};
     CHECK(std::to_underlying(other_u16.get_ip_index()) == base_size);
     CHECK_FALSE(other.intern().find_type(int_key(8, false)));
 }
 
 TEST_CASE("Freezing a pool seals its resolved types and forgets its unresolved ones") {
-    ghoti::arena    base_arena;
+    ghoti::arena     base_arena;
     types::type_pool base{base_arena};
-    auto&           resolved{*base[int_key(32, true)]};
+    auto&            resolved{*base[int_key(32, true)]};
     resolved.resolve<types::integer>(types::integer{.bits = 32, .is_signed = true});
     auto& unresolved{*base[int_key(64, true)]};
     CHECK_FALSE(resolved.is_sealed());
@@ -256,9 +256,9 @@ TEST_CASE("Freezing a pool seals its resolved types and forgets its unresolved o
     CHECK_FALSE(resolved.resolve_if<types::integer>(types::integer{.bits = 1, .is_signed = false}));
 
     // The layer makes its own type for the key the parent never resolved
-    ghoti::arena    layer_arena;
+    ghoti::arena     layer_arena;
     types::type_pool layer{layer_arena, base};
-    auto&           own{*layer[int_key(64, true)]};
+    auto&            own{*layer[int_key(64, true)]};
     CHECK(&own != &unresolved);
     CHECK(own.resolve_if<types::integer>(types::integer{.bits = 64, .is_signed = true}));
     // A `mut` twin of a parent's type is the layer's too, and takes the parent's data

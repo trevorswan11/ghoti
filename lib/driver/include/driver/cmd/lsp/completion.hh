@@ -7,13 +7,13 @@
 
 #include "ast/attributes.hh"
 #include "ast/statement.hh"
-#include "module/module.hh"
-#include "module/sema/index.hh"
-#include "types/names.hh"
-#include "types/type.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
 #include "support/diagnostic.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 
 namespace ghoti::lsp {
 

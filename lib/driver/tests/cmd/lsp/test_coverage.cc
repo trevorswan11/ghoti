@@ -12,14 +12,14 @@
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
-#include "module/overlay_loader.hh"
-#include "syntax/lexer.hh"
-#include "syntax/token_type.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "module/overlay_loader.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"
+#include "syntax/lexer.hh"
+#include "syntax/token_type.hh"
 
 namespace ghoti::tests {
 

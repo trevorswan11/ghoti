@@ -6,14 +6,14 @@
 #include <ankerl/unordered_dense.h>
 #include <catch2/catch_test_macros.hpp>
 
-#include "module/sema/error.hh"
-#include "types/names.hh"
-#include "types/type.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/common.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 #include "support/test.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 
 namespace ghoti::tests {
 

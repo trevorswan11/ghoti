@@ -14,12 +14,12 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "types/type.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
+#include "types/type.hh"
 
 namespace ghoti::lsp {
 

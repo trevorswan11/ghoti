@@ -67,6 +67,11 @@
 #include "gir/semantics.hh"
 #include "module/module.hh"
 #include "module/sema/side_tables.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/float128.hh"
+#include "support/float_math.hh"
+#include "support/int128.hh"
 #include "syntax/builtins.hh"
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
@@ -79,11 +84,6 @@
 #include "types/type.hh"
 #include "types/valid_range.hh"
 #include "types/vectors.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/float128.hh"
-#include "support/float_math.hh"
-#include "support/int128.hh"
 
 namespace ghoti::codegen {
 
@@ -1140,7 +1140,7 @@ auto llvm_lowering::is_aggregate_constant(ip::index at) const -> bool {
 }
 
 auto llvm_lowering::union_payload_bytes(ip::index at, usize size) const -> std::string {
-    if (constants().is_type(at)) { return std::string(size, '\0'); }
+    if (constants().is_type(at)) { return std::string(size, '\0'); } // NOLINT
     return ghoti::codegen::union_payload_bytes(constants().value_at(at), size);
 }
 
@@ -3354,9 +3354,9 @@ auto llvm_lowering::emit_neon_lookup(llvm::Value* table, llvm::Value* indices, u
         return builder_.CreateCall(tbl, {padded, indices}, "lookup");
     }
 
-    const auto id{len == 16   ? llvm::Intrinsic::aarch64_neon_tbl1
-                  : len == 32 ? llvm::Intrinsic::aarch64_neon_tbl2
-                              : llvm::Intrinsic::aarch64_neon_tbl4};
+    const auto                id{len == 16   ? llvm::Intrinsic::aarch64_neon_tbl1
+                                 : len == 32 ? llvm::Intrinsic::aarch64_neon_tbl2
+                                             : llvm::Intrinsic::aarch64_neon_tbl4};
     std::vector<llvm::Value*> quarters;
     for (u32 at{0}; at < len; at += 16) { quarters.emplace_back(slice(table, at, 16)); }
     auto* chunk_ty{llvm::FixedVectorType::get(builder_.getInt8Ty(), 16)};
@@ -3372,7 +3372,8 @@ auto llvm_lowering::emit_neon_lookup(llvm::Value* table, llvm::Value* indices, u
     while (parts.size() > 1) {
         std::vector<llvm::Value*> joined;
         for (usize i{0}; i < parts.size(); i += 2) {
-            const auto width{llvm::cast<llvm::FixedVectorType>(parts[i]->getType())->getNumElements()};
+            const auto width{
+                llvm::cast<llvm::FixedVectorType>(parts[i]->getType())->getNumElements()};
             llvm::SmallVector<i32, 64> both;
             for (u32 j{0}; j < 2 * width; ++j) { both.emplace_back(static_cast<i32>(j)); }
             joined.emplace_back(builder_.CreateShuffleVector(parts[i], parts[i + 1], both));
@@ -3823,7 +3824,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
         // Fused multiply add
         case syntax::builtin_t::MUL_ADD: {
             VERIFY(inst.operands.size() >= 3, "Arity mismatch not verified during resolution");
-            const usize base_idx{inst.operands.size() >= 4 ? 1u : 0u};
+            const usize base_idx{inst.operands.size() >= 4 ? 1U : 0U};
             auto*       a{lower_value(inst.operands[base_idx])};
             auto*       b{lower_value(inst.operands[base_idx + 1])};
             auto*       c{lower_value(inst.operands[base_idx + 2])};

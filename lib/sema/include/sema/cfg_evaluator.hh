@@ -51,12 +51,12 @@ using value = stdx::variant<bool, i64, member, text, diverges>;
 
 // Everything a `@cfg` predicate can observe about the build
 struct cfg_context {
-    target::target_options  target_opts;
-    target::target_facts    facts;
-    optimize_mode           build_mode{optimize_mode::DEBUG};
-    bool                    runtime_safety{true};
-    bool                    testing{false};
-    mod::module_manager&    modules;
+    target::target_options target_opts;
+    target::target_facts   facts;
+    optimize_mode          build_mode{optimize_mode::DEBUG};
+    bool                   runtime_safety{true};
+    bool                   testing{false};
+    mod::module_manager&   modules;
     // The features that are on, and every feature there is when a package declares them
     gsl::span<const std::string>               features{};
     stdx::option<gsl::span<const std::string>> declared_features{};

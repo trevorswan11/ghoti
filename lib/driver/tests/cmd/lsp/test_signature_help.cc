@@ -8,11 +8,11 @@
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
-#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/signature_help.hh"
 #include "helpers/json_read.hh"
+#include "module/overlay_loader.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"
 

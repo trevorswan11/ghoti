@@ -13,16 +13,16 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "ast/id.hh"
 #include "ast/kind.hh"
 #include "ast/traits.hh"
 #include "ast/visitor.hh"
+#include "support/arena.hh"
+#include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "syntax/interner.hh"
 #include "syntax/token.hh"
 #include "syntax/token_type.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::ast {
 

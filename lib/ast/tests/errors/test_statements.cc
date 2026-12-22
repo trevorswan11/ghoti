@@ -7,10 +7,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <stdx/types.hh>
 
-#include "syntax/error.hh"
-#include "syntax/keywords.hh"
 #include "helpers/ast.hh"
 #include "helpers/sema.hh"
+#include "syntax/error.hh"
+#include "syntax/keywords.hh"
 
 namespace ghoti::tests {
 

@@ -443,7 +443,7 @@ auto compilation::layout_settled(const types::type& type) -> bool {
             if (!anonymous && (!n || n->state != nominal_state::RESOLVED)) { return stdx::none; }
 
             std::vector<gsl::not_null<const types::type*>> parts;
-            const auto                                    add{[&](const auto& fields) {
+            const auto                                     add{[&](const auto& fields) {
                 for (const auto field : fields) {
                     if (!field) { return false; }
                     parts.emplace_back(&*field);
@@ -463,9 +463,9 @@ auto compilation::layout_settled(const types::type& type) -> bool {
     struct frame {
         gsl::not_null<const types::type*>              type;
         std::vector<gsl::not_null<const types::type*>> parts;
-        usize                                         next{0};
+        usize                                          next{0};
     };
-    std::vector<frame>                                             stack;
+    std::vector<frame>                                              stack;
     ankerl::unordered_dense::set<gsl::not_null<const types::type*>> open;
     ankerl::unordered_dense::set<gsl::not_null<const types::type*>> settled;
 

@@ -9,8 +9,10 @@
 #include <stdx/result.hh>
 #include <stdx/utility.hh>
 
-#include "attributes.hh"
 #include "ast/statement.hh"
+#include "attributes.hh"
+#include "decls.hh"
+#include "index.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -18,8 +20,6 @@
 #include "sema/analysis/result.hh"
 #include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
-#include "decls.hh"
-#include "index.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {

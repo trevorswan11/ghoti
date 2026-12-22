@@ -15,9 +15,9 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "ast/statement.hh"
+#include "driver/cmd/lsp/references.hh"
 #include "module/module.hh"
 #include "module/sema/index.hh"
-#include "driver/cmd/lsp/references.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

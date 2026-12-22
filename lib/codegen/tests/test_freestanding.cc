@@ -16,11 +16,11 @@
 #include "codegen/opt_level.hh"
 #include "codegen/runtime_libcalls.hh"
 #include "codegen/target.hh"
-#include "target/options.hh"
-#include "target/triple.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/tempfile.hh"
+#include "target/options.hh"
+#include "target/triple.hh"
 
 namespace ghoti::tests {
 

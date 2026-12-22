@@ -5,16 +5,16 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "gir/module.hh"
 #include "gir/segment.hh"
-#include "types/type.hh"
-#include "types/type_pool.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "support/arena.hh"
 #include "support/float128.hh"
+#include "types/type.hh"
+#include "types/type_pool.hh"
 
 namespace ghoti::tests {
 
@@ -61,9 +61,9 @@ TEST_CASE("GIR local_id representation") {
 TEST_CASE("GIR value types and operations") {
     using namespace gir;
 
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool types{arena};
-    auto&           pool{types.intern()};
+    auto&            pool{types.intern()};
 
     const auto  loc{local_id::make_temp(42)};
     const value v_loc{loc};
@@ -137,7 +137,7 @@ TEST_CASE("GIR segment terminator invariants") {
 TEST_CASE("GIR function management and local ID allocation") {
     using namespace gir;
 
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool pool{arena};
     auto&            i32_type{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
     auto&            fn_type{*pool[{types::type_kind::FUNCTION, types::mut::CONSTANT}]};

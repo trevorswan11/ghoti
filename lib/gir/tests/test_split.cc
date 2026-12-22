@@ -20,16 +20,16 @@
 #include "gir/module.hh"
 #include "gir/split.hh"
 #include "gir/verifier.hh"
+#include "helpers/analysis.hh"
+#include "helpers/codegen.hh"
+#include "helpers/common.hh"
+#include "helpers/gir.hh"
 #include "sema/context.hh"
 #include "sema/frame_types.hh"
 #include "target/layout.hh"
 #include "types/aggregates.hh"
 #include "types/ownership.hh"
 #include "types/type.hh"
-#include "helpers/analysis.hh"
-#include "helpers/codegen.hh"
-#include "helpers/common.hh"
-#include "helpers/gir.hh"
 
 namespace ghoti::tests {
 

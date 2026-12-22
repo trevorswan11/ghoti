@@ -108,17 +108,17 @@ struct generator_info {
 
 // A function's signature, and the GIR function its body is analyzed into
 struct instance {
-    gsl::not_null<const unit*> owner;
-    decl_id                    decl;
-    inst_id                    func;
-    std::string                symbol;
+    gsl::not_null<const unit*>  owner;
+    decl_id                     decl;
+    inst_id                     func;
+    std::string                 symbol;
     gsl::not_null<types::type*> type;
     // The GIR parameters' types
     std::vector<gsl::not_null<types::type*>> params;
     gsl::not_null<types::type*>              return_type;
-    gir::linkage                            linkage{gir::linkage::INTERNAL};
-    bool                                    weak{false};
-    bool                                    queued{false};
+    gir::linkage                             linkage{gir::linkage::INTERNAL};
+    bool                                     weak{false};
+    bool                                     queued{false};
     // Returns `type`, so every call runs at compile time and there is no runtime body
     bool comptime_only{false};
     // One per UIR parameter of a generic's instance, empty for a non-generic function
@@ -219,7 +219,7 @@ struct generic_fn {
     stdx::option<u32>                  env_frame{};
     // The type its value has, holding its environment when it captures, and its number there
     stdx::option<types::type&> value_type{};
-    u32                       value_id{0};
+    u32                        value_id{0};
     // The attributes no parameter decides, once `@typeInfo` asks
     stdx::option<sema::resolved_attributes> attributes{};
     // The capture slot of a local generic's own name, which its instances read as the generic
@@ -230,7 +230,7 @@ struct generic_fn {
     generic_growth growth{};
     // `I.f` used as a value: each call or signature takes the `f` of its receiver's impl of `I`
     stdx::option<types::type&> dispatch{};
-    std::string_view          dispatch_name{};
+    std::string_view           dispatch_name{};
     // A frozen analysis made it, so an analysis layered over that one must not write it
     bool sealed{false};
 };
@@ -239,7 +239,7 @@ struct generic_fn {
 struct member_context {
     std::vector<ip::index> captures{};
     // The captures holding a pack, as an array of its values
-    std::vector<u32>          pack_captures{};
+    std::vector<u32>           pack_captures{};
     stdx::option<types::type&> self_type{};
     // The prefix a ctor instance's members are named under: `Box__u8`
     std::string_view       symbol_prefix{};

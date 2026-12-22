@@ -12,16 +12,15 @@
 #include "codegen/opt_level.hh"
 #include "codegen/runtime_libcalls.hh"
 #include "codegen/soft_f80.hh"
-#include "codegen/target.hh"
-#include "module/sema/error.hh"
-#include "target/options.hh"
-#include "target/triple.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 #include "support/float128.hh"
 #include "support/float_math.hh"
 #include "support/test.hh"
+#include "target/options.hh"
+#include "target/triple.hh"
 
 namespace ghoti::tests {
 

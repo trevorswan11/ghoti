@@ -11,10 +11,10 @@
 #include <stdx/types.hh>
 
 #include "codegen/target.hh"
-#include "sema/context.hh"
-#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/package/semver.hh"
+#include "sema/context.hh"
+#include "target/triple.hh"
 
 namespace ghoti::package {
 

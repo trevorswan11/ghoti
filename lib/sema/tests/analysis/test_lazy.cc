@@ -9,10 +9,10 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "gir/module.hh"
-#include "module/memory_loader.hh"
 #include "helpers/analysis.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
+#include "module/memory_loader.hh"
 
 namespace ghoti::tests {
 

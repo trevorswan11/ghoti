@@ -15,11 +15,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "ast/attributes.hh"
 #include "gir/instruction.hh"
 #include "gir/segment.hh"
 #include "module/sema/side_tables.hh"
+#include "support/arena.hh"
 #include "types/ip/index.hh"
 #include "types/type.hh"
 
@@ -30,9 +30,9 @@ namespace ghoti::gir {
 class function {
   public:
     struct parameter {
-        std::string name;
+        std::string  name;
         types::type& type;
-        local_id    id;
+        local_id     id;
         // Which argument this is as the call was written, when erased `comptime` parameters or a
         // hidden environment move it from its slot here
         stdx::opt_size source_position{};
@@ -40,7 +40,7 @@ class function {
 
     // The source variable a local holds, for a debugger: its slot's address, else its value
     struct variable {
-        std::string name;
+        std::string  name;
         types::type& type;
         // Where it is declared, 1-based
         u32  line;

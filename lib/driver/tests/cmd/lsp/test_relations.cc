@@ -7,14 +7,14 @@
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 
-#include "module/module.hh"
-#include "module/overlay_loader.hh"
-#include "module/sema/index.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/symbol_record.hh"
+#include "module/module.hh"
+#include "module/overlay_loader.hh"
+#include "module/sema/index.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"
 

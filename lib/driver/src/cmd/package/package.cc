@@ -19,8 +19,6 @@
 #include <stdx/result.hh>
 
 #include "codegen/target.hh"
-#include "sema/context.hh"
-#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/library.hh"
@@ -31,7 +29,9 @@
 #include "driver/package/graph.hh"
 #include "driver/package/manifest.hh"
 #include "driver/package/script.hh"
+#include "sema/context.hh"
 #include "support/file_cache.hh"
+#include "target/triple.hh"
 
 namespace ghoti::cmd {
 

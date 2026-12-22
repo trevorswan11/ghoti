@@ -17,13 +17,13 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "helpers/analysis.hh"
+#include "helpers/common.hh"
 #include "module/memory_loader.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "sema/context.hh"
 #include "types/type.hh"
-#include "helpers/analysis.hh"
-#include "helpers/common.hh"
 
 namespace ghoti::tests::helpers {
 

@@ -3,10 +3,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "module/module.hh"
-#include "module/sema/error.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "module/module.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 

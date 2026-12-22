@@ -13,15 +13,15 @@
 #include <stdx/result.hh>
 
 #include "codegen/target.hh"
-#include "module/stdlib.hh"
-#include "runtime/compiler_rt.hh"
-#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "ghoti/config.h"
+#include "module/stdlib.hh"
+#include "runtime/compiler_rt.hh"
 #include "support/env.hh"
 #include "support/file_cache.hh"
 #include "support/subprocess.hh"
+#include "target/triple.hh"
 
 namespace ghoti::cmd {
 

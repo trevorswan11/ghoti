@@ -19,7 +19,11 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "conformance.hh"
+#include "entry.hh"
 #include "gir/instruction.hh"
+#include "impls.hh"
+#include "init.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -34,10 +38,6 @@
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
-#include "conformance.hh"
-#include "entry.hh"
-#include "impls.hh"
-#include "init.hh"
 #include "unwrap.hh"
 
 namespace ghoti::sema::analysis {
@@ -396,9 +396,9 @@ auto dyn_objects::analyze_bound_type(inst_id inst) -> result<operand> {
     auto&      iface{*bound.iface};
 
     // Kept in interface order under the interface's own names, so equal bounds intern alike
-    std::vector<std::string_view>           names;
+    std::vector<std::string_view>            names;
     std::vector<gsl::not_null<types::type*>> types;
-    const auto                              latest_first{std::views::reverse(bound.bindings)};
+    const auto                               latest_first{std::views::reverse(bound.bindings)};
     for (const auto name : iface.get_data().as<types::interface_t>().assoc_type_names) {
         const auto written{std::ranges::find(latest_first, name, &bound_interface::binding::first)};
         if (written == latest_first.end()) { continue; }
@@ -694,7 +694,7 @@ auto dyn_objects::super_dyn_type(types::type&  object_type,
     const auto& names{iface.get_data().as<types::interface_t>().assoc_type_names};
     const auto& from_dyn{from.get_data().as<types::dyn_t>()};
     const auto& from_names{from_dyn.interface.get_data().as<types::interface_t>().assoc_type_names};
-    auto bindings{ctx.pool.get_many_unsafe(names.size())};
+    auto        bindings{ctx.pool.get_many_unsafe(names.size())};
     for (usize i{0}; i < names.size(); ++i) {
         const auto at{std::ranges::find(from_names, names[i])};
         const auto index{static_cast<usize>(at - from_names.begin())};
@@ -921,7 +921,7 @@ auto dyn_objects::call_dyn(inst_id              call,
         return load_dyn_entry(object, *dyn, index, src);
     }()};
     if (!loaded) { return stdx::err{loaded.error()}; }
-    std::vector<gir::value>  values;
+    std::vector<gir::value>   values;
     std::vector<types::type*> param_types{&loaded->data.type.value()};
     values.emplace_back(loaded->data);
     // A later type may ask a parameter's type but never its value, `self`'s included
@@ -1085,9 +1085,9 @@ auto dyn_objects::dyn_cast_to(types::type&  target,
     const auto  mutability{from.is_poly()       ? types::mut::CONSTANT | types::mut::POLY
                            : from.is_constant() ? types::mut::CONSTANT
                                                 : types::mut::mutability_modifiers{}};
-    const bool reads_only{wanted && wanted->is_constant() && !wanted->is_poly()};
+    const bool  reads_only{wanted && wanted->is_constant() && !wanted->is_poly()};
     auto&       held{ctx.get_reference(reads_only ? types::mut::CONSTANT : mutability, *concrete)};
-    auto& option{*TRY(a_.option_of(held, src))};
+    auto&       option{*TRY(a_.option_of(held, src))};
     const auto& ut{option.get_data().as<types::union_t>()};
     const auto  variant{[&](std::string_view name) {
         return static_cast<usize>(std::ranges::find(ut.field_names, name) - ut.field_names.begin());

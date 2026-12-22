@@ -11,13 +11,13 @@
 #include <stdx/string.hh>
 
 #include "ast/dumper.hh"
+#include "driver/clap/error.hh"
 #include "module/memory_loader.hh"
 #include "module/module.hh"
 #include "sema/astgen/astgen.hh"
 #include "sema/cfg_evaluator.hh"
 #include "sema/context.hh"
 #include "sema/uir/dumper.hh"
-#include "driver/clap/error.hh"
 
 namespace ghoti::cmd {
 

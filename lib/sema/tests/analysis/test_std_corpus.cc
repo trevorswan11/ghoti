@@ -4,10 +4,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "module/file_loader.hh"
-#include "module/stdlib.hh"
 #include "helpers/analysis.hh"
 #include "helpers/common.hh"
+#include "module/file_loader.hh"
+#include "module/stdlib.hh"
 
 namespace ghoti::tests {
 

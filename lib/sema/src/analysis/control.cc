@@ -20,6 +20,8 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "conformance.hh"
+#include "generators.hh"
 #include "gir/instruction.hh"
 #include "gir/segment.hh"
 #include "module/sema/error.hh"
@@ -33,13 +35,11 @@
 #include "sema/analysis/result.hh"
 #include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/type.hh"
-#include "conformance.hh"
-#include "generators.hh"
-#include "support/diagnostic.hh"
 #include "unwrap.hh"
 
 namespace ghoti::sema::analysis {

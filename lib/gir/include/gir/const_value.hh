@@ -14,12 +14,12 @@
 
 #include "ast/id.hh"
 #include "gir/instruction.hh"
-#include "types/ip/index.hh"
-#include "types/numbers.hh"
-#include "types/type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
+#include "types/ip/index.hh"
+#include "types/numbers.hh"
+#include "types/type.hh"
 
 namespace ghoti {
 
@@ -227,7 +227,7 @@ class const_value {
     }
 
   private:
-    data_t                    data_{poison_val{}};
+    data_t                     data_{poison_val{}};
     stdx::option<types::type&> type_;
 };
 

@@ -12,8 +12,8 @@
 #include "ast/ast.hh"
 #include "ast/id.hh"
 #include "module/text_shift.hh"
-#include "syntax/token_type.hh"
 #include "support/source_file.hh"
+#include "syntax/token_type.hh"
 
 namespace ghoti::mod {
 

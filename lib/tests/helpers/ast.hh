@@ -5,21 +5,21 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/parser.hh"
-#include "syntax/error.hh"
 #include "helpers/common.hh"
+#include "support/arena.hh"
+#include "syntax/error.hh"
 
 namespace ghoti::tests::helpers {
 
 // Tests a syntactically failing input against the expected generated errors
 template <std::same_as<syntax::diagnostic>... Ds>
 auto test_parser_fail(std::string_view failing, Ds&&... expected_diagnostics) -> void {
-    ast::parser    p{failing};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    auto           errors{p.consume(ast, arena)};
+    ast::parser  p{failing};
+    ghoti::arena arena;
+    ast::AST     ast;
+    auto         errors{p.consume(ast, arena)};
     REQUIRE(ast.empty());
     helpers::check_errors_against<syntax::diagnostic>(errors,
                                                       std::forward<Ds>(expected_diagnostics)...);

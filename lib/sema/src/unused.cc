@@ -24,9 +24,9 @@
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "sema/suppressions.hh"
+#include "support/diagnostic.hh"
 #include "syntax/token.hh"
 #include "syntax/token_type.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema {
 

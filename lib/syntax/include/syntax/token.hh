@@ -7,8 +7,8 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "syntax/token_type.hh"
 #include "support/diagnostic.hh"
+#include "syntax/token_type.hh"
 
 namespace ghoti {
 

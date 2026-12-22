@@ -9,10 +9,10 @@
 #include <stdx/utility.hh>
 
 #include "gir/instruction.hh"
-#include "module/memory_loader.hh"
-#include "module/sema/error.hh"
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
+#include "module/memory_loader.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 

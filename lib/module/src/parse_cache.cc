@@ -9,12 +9,12 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 
-#include "support/arena.hh"
 #include "ast/parser.hh"
 #include "module/fingerprint.hh"
 #include "module/source_loader.hh"
-#include "syntax/error.hh"
+#include "support/arena.hh"
 #include "support/source_file.hh"
+#include "syntax/error.hh"
 
 namespace ghoti::mod {
 

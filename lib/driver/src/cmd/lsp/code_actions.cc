@@ -10,13 +10,13 @@
 
 #include <stdx/profiler.hh>
 
-#include "module/module.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/import_completion.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "module/module.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

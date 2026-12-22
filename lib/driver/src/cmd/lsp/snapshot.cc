@@ -22,10 +22,6 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "module/error.hh"
-#include "module/module.hh"
-#include "module/overlay_loader.hh"
-#include "module/parse_cache.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
@@ -35,6 +31,10 @@
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
+#include "module/error.hh"
+#include "module/module.hh"
+#include "module/overlay_loader.hh"
+#include "module/parse_cache.hh"
 #include "support/path_utils.hh"
 #include "support/source_file.hh"
 #include "support/string_utils.hh"

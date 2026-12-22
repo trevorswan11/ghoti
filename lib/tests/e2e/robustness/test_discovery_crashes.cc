@@ -5,12 +5,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/parser.hh"
-#include "module/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
+#include "support/arena.hh"
 
 // Crashes and hangs the discovery pass found; each must now be a clean diagnostic or run
 namespace ghoti::tests {
@@ -27,9 +27,9 @@ namespace {
 }
 
 [[nodiscard]] auto parse_fails(std::string_view source) -> bool {
-    ast::parser    parser{source};
-    ghoti::arena   arena;
-    ast::AST       ast;
+    ast::parser  parser{source};
+    ghoti::arena arena;
+    ast::AST     ast;
     return !parser.consume(ast, arena).empty();
 }
 

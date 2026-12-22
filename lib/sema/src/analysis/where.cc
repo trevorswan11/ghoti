@@ -12,6 +12,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "conformance.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -22,7 +23,6 @@
 #include "types/conversions.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
-#include "conformance.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -91,7 +91,7 @@ auto where::failed_where_item(gsl::span<const where_check> items)
 
 auto where::where_subjects(gsl::span<const inst_id> subject, const source& at)
     -> result<std::vector<gsl::not_null<types::type*>>> {
-    const auto                              value{TRY(a_.eval_comptime(subject))};
+    const auto                               value{TRY(a_.eval_comptime(subject))};
     std::vector<gsl::not_null<types::type*>> out;
     if (const auto pack{value.as_opt<pack_ref>()}) {
         for (const auto& element : a_.packs_[pack->index]) {

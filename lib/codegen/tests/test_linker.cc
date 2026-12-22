@@ -34,8 +34,6 @@
 #include "codegen/llvm_scope.hh"
 #include "codegen/opt_level.hh"
 #include "codegen/target.hh"
-#include "target/options.hh"
-#include "target/triple.hh"
 #include "ghoti/config.h"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
@@ -43,6 +41,8 @@
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/options.hh"
+#include "target/triple.hh"
 #include "translate_c/reader.hh"
 
 namespace ghoti::tests {
@@ -71,8 +71,8 @@ TEST_CASE("In-process LLD execution for main entry point across targets and opti
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input)};
 
-    tempfile                out_file{"test_e2e_exe"};
-    target::target_options  target_opts{
+    tempfile               out_file{"test_e2e_exe"};
+    target::target_options target_opts{
         .triple_str = std::string{triple_str},
         .level      = level,
     };
@@ -105,8 +105,8 @@ TEST_CASE("extern targets are forwarded to the real linker invocation") {
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input)};
 
-    tempfile                out_file{"test_extern_lib_link"};
-    target::target_options  target_opts{.triple_str = std::string{triple_str}};
+    tempfile               out_file{"test_extern_lib_link"};
+    target::target_options target_opts{.triple_str = std::string{triple_str}};
 
     // Windows writes the missing import library itself; elsewhere the linker names it
     const auto result{helpers::emit_executable(*ctx, context, out_file, target_opts)};
@@ -137,8 +137,8 @@ TEST_CASE("macOS targets link against libSystem from any host") {
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input)};
 
-    tempfile                out_file{"test_macos_libsystem_link"};
-    target::target_options  target_opts{.triple_str = std::string{triple_str}};
+    tempfile               out_file{"test_macos_libsystem_link"};
+    target::target_options target_opts{.triple_str = std::string{triple_str}};
 
     CHECK(helpers::emit_executable(*ctx, context, out_file, target_opts));
     CHECK(std::filesystem::file_size(out_file) > 0);
@@ -227,12 +227,12 @@ TEST_CASE("an executable starts at an entry its inputs define") {
                                    "x86_64-pc-windows-msvc")};
 
     // An object built on its own has none of ghoti's entry code
-    llvm::LLVMContext             context;
-    auto                          ctx{helpers::checked_program(R"(
+    llvm::LLVMContext            context;
+    auto                         ctx{helpers::checked_program(R"(
         export("ghoti_named_entry") const go = fn(): void {};
     )")};
-    tempfile                      object{"test_entry_object.o"};
-    const target::target_options  target_opts{.triple_str = std::string{triple_str}};
+    tempfile                     object{"test_entry_object.o"};
+    const target::target_options target_opts{.triple_str = std::string{triple_str}};
     REQUIRE(helpers::emit_object(*ctx, context, object, target_opts));
     tempfile out_file{"test_entry_exe"};
 
@@ -262,8 +262,8 @@ TEST_CASE("windows entry point argv link failure includes sysroot hint") {
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input)};
 
-    tempfile                out_file{"test_windows_argv_link"};
-    target::target_options  target_opts{.triple_str = "x86_64-w64-windows-gnu"};
+    tempfile               out_file{"test_windows_argv_link"};
+    target::target_options target_opts{.triple_str = "x86_64-w64-windows-gnu"};
 
     const auto result{helpers::emit_executable(*ctx, context, out_file, target_opts)};
     if (!result) {
@@ -359,8 +359,8 @@ TEST_CASE("Objects and static libraries with thread-locals carry their own Windo
                                        "i686-pc-windows-msvc",
                                        "i686-w64-windows-gnu")};
     CAPTURE(triple_str);
-    const llvm::Triple            triple{std::string{triple_str}};
-    const target::target_options  target_opts{.triple_str = std::string{triple_str}};
+    const llvm::Triple           triple{std::string{triple_str}};
+    const target::target_options target_opts{.triple_str = std::string{triple_str}};
 
     llvm::LLVMContext context;
     tempfile          object{"test_tls_object.o"};
@@ -489,9 +489,9 @@ TEST_CASE("An executable's stack is 16 MiB, 1 MiB on wasm, unless the options as
                                    "arm64-apple-darwin",
                                    "wasm32-unknown-unknown")};
     CAPTURE(triple_str);
-    const llvm::Triple            triple{std::string{triple_str}};
-    const target::target_options  target_opts{.triple_str = std::string{triple_str}};
-    const auto                    stack_of{[&](stdx::option<u64> asked) {
+    const llvm::Triple           triple{std::string{triple_str}};
+    const target::target_options target_opts{.triple_str = std::string{triple_str}};
+    const auto                   stack_of{[&](stdx::option<u64> asked) {
         llvm::LLVMContext context;
         auto              ctx{helpers::checked_program(input)};
         const tempfile    out_file{"test_stack_size_exe"};
@@ -602,10 +602,10 @@ TEST_CASE("Under link-time optimization a C function the program calls is inline
     dir.write("add.c", "int add(int a, int b) { return a + b; }\n");
 
     // An ELF image keeps a symbol table to look in, whichever machine builds it
-    constexpr std::string_view    ELF{"x86_64-unknown-linux-gnu"};
-    const target::target_options  target_opts{.triple_str = std::string{ELF},
-                                              .level      = target::opt_level::O2};
-    const auto                    links_add{[&](bool lto) {
+    constexpr std::string_view   ELF{"x86_64-unknown-linux-gnu"};
+    const target::target_options target_opts{.triple_str = std::string{ELF},
+                                             .level      = target::opt_level::O2};
+    const auto                   links_add{[&](bool lto) {
         const auto                      c_object{dir.path / (lto ? "add.bc" : "add.o")};
         const translate_c::read_options c_source{.header               = dir.path / "add.c",
                                                  .triple               = std::string{ELF},
@@ -649,8 +649,8 @@ TEST_CASE("Bitcode is read for the symbols and thread-locals a link looks for") 
     const auto     triple_str{
         GENERATE(as<std::string_view>{}, "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu")};
     CAPTURE(triple_str);
-    const llvm::Triple            triple{std::string{triple_str}};
-    const target::target_options  target_opts{.triple_str = std::string{triple_str}};
+    const llvm::Triple           triple{std::string{triple_str}};
+    const target::target_options target_opts{.triple_str = std::string{triple_str}};
 
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input, {}, triple_str, false)};

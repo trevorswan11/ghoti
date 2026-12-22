@@ -21,16 +21,16 @@
 #include "codegen/mingw_runtime.hh"
 #include "codegen/opt_level.hh"
 #include "codegen/target.hh"
+#include "driver/clap/error.hh"
+#include "driver/cmd/c_headers.hh"
 #include "gir/module.hh"
 #include "module/file_loader.hh"
 #include "module/module.hh"
 #include "sema/astgen/astgen.hh"
 #include "sema/context.hh"
 #include "sema/warnings.hh"
-#include "target/options.hh"
-#include "driver/clap/error.hh"
-#include "driver/cmd/c_headers.hh"
 #include "support/tempfile.hh"
+#include "target/options.hh"
 
 namespace CLI { class App; } // namespace CLI
 
@@ -89,6 +89,8 @@ struct raw_options {
     usize                    error_limit{0};
     // `--comptime-seed`: a number, `random`, or empty for the default
     std::string comptime_seed;
+    // `--randomize-layout`: a number, `random` when given bare, or empty when not given
+    std::string randomize_layout;
 
     // `--out-dir`: where an unnamed output and dumps go, `ghoti-out` when empty
     std::string               out_dir;
@@ -150,6 +152,8 @@ struct options {
     sema::warning_levels warnings{};
     stdx::option<usize>  error_limit{};
     u64                  comptime_seed{sema::DEFAULT_COMPTIME_SEED};
+    // `--randomize-layout`: default-layout aggregates are shuffled from this seed
+    stdx::option<u64> layout_seed{};
     bool output_explicit{false}; // `ghoti test` only: true when `-o/--output` was given
 
     stdx::option<std::filesystem::path> emit_gir_path{};
@@ -270,6 +274,9 @@ class compilation {
 // Helper to register standard build options into CLI subcommands
 // `-W family=warn|error|ignore`, shared by every subcommand that runs sema
 auto add_policy_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
+// The seed `--randomize-layout` names, if any, drawing one for `random` and printing it
+[[nodiscard]] auto layout_seed_of(std::string_view raw, std::ostream& error_stream)
+    -> stdx::result<stdx::option<u64>, clap::error>;
 // The seed `--comptime-seed` names, drawing one from the OS for `random` and printing it
 [[nodiscard]] auto comptime_seed_of(std::string_view raw, std::ostream& error_stream)
     -> stdx::result<u64, clap::error>;

@@ -6,8 +6,8 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/expression.hh"
+#include "support/arena.hh"
 #include "types/type.hh"
 
 namespace ghoti::types {

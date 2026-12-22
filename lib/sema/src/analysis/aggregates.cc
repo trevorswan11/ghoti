@@ -102,7 +102,7 @@ template <typename Item, typename Group>
     case types::type_kind::ENUM:      return "enum";
     case types::type_kind::INTERFACE: return "interface";
     case types::type_kind::OPAQUE:    return "opaque";
-    default:                         return "struct";
+    default:                          return "struct";
     }
 }
 
@@ -199,9 +199,9 @@ auto compilation::declare_nominal(const unit&            u,
         return *nominals_[found->second];
     }
 
-    const auto               id{static_cast<u32>(nominals_.size())};
+    const auto         id{static_cast<u32>(nominals_.size())};
     const types::key_t type_key{kind, types::mut::CONSTANT, NOMINAL_MARKER, ctx_.declared_types++};
-    auto& type{*ctx_.pool[type_key]};
+    auto&              type{*ctx_.pool[type_key]};
     type.set_symbol_table_idx(static_cast<usize>(NOMINAL_TABLE_BASE + nominal_base_ + id));
     ++ctx_.nominals_declared;
     auto& n{*nominals_.emplace_back(arena_.make<nominal>(nominal{
@@ -458,7 +458,7 @@ auto analyzer::resolve_fields(nominal& n) -> result<void> {
     switch (n.type->get_kind()) {
     case types::type_kind::STRUCT: return resolve_struct(n);
     case types::type_kind::UNION:  return resolve_union(n);
-    default:                      return resolve_enum(n);
+    default:                       return resolve_enum(n);
     }
 }
 
@@ -775,7 +775,7 @@ auto analyzer::field_valid_range(const stdx::option<sema::excluded_values>& excl
 
     // The field holds what lies past the excluded values, wrapping around its type
     const types::valid_range whole{.start = 0, .end = 0, .bits = domain.bits};
-    const auto              pattern{[&](const big_int& value) {
+    const auto               pattern{[&](const big_int& value) {
         const auto wide{value.to_i128()};
         return (wide ? static_cast<u128>(*wide) : *value.to_u128()) & whole.mask();
     }};
@@ -798,7 +798,7 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
     DISCARD(skip_captures(rec));
 
     stdx::option<types::type&> tag_enum;
-    bool                      void_tag{false};
+    bool                       void_tag{false};
     if (tag_kind == union_tag::EXPLICIT) {
         const auto& tag_src{tag_body.empty() ? src : src_of(tag_body.back())};
         auto&       tag{*TRY(eval_type(tag_body, tag_src))};

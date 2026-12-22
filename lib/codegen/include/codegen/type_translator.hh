@@ -58,6 +58,8 @@ class type_translator {
     [[nodiscard]] auto union_layout_of(const types::type& type) -> gir::union_layout;
     // The target's layout table: the module's triple, or the host's while it has none
     [[nodiscard]] auto target_layout() const -> target::type_layout;
+    // `--randomize-layout`'s seed, which the layout table carries to every layout question
+    auto set_layout_seed(stdx::option<u64> seed) noexcept -> void { layout_seed_ = seed; }
     [[nodiscard]] auto ptr_bits() const -> u32 {
         return static_cast<u32>(target_layout().ptr_bytes * 8);
     }
@@ -76,6 +78,16 @@ class type_translator {
         ankerl::unordered_dense::map<gsl::not_null<const types::type*>, llvm::Type*>;
     using aggregate_identity_cache_t = ankerl::unordered_dense::map<types::key_t, llvm::Type*>;
 
+    // Where `gir::layout` puts an aggregate's elements, and its whole size and alignment
+    struct placement {
+        gsl::span<const u64> offsets;
+        u64                  size;
+        u64                  alignment;
+    };
+
+    using union_layout_map_t =
+        ankerl::unordered_dense::map<gsl::not_null<const types::type*>, gir::union_layout>;
+
   private:
     auto translate_slice(const types::slice& s) -> llvm::Type*;
     auto translate_array(const types::array& a) -> llvm::Type*;
@@ -86,12 +98,6 @@ class type_translator {
                          const types::struct_t&       s,
                          const types::type&           original,
                          gsl::span<llvm::Type* const> element_types) -> void;
-    // Where `gir::layout` puts an aggregate's elements, and its whole size and alignment
-    struct placement {
-        gsl::span<const u64> offsets;
-        u64                  size;
-        u64                  alignment;
-    };
     // Lays `element_types` out at `gir::layout`'s offsets, padding where LLVM's would differ
     auto set_padded_body(llvm::StructType*            struct_ty,
                          gsl::span<llvm::Type* const> element_types,
@@ -118,9 +124,10 @@ class type_translator {
     aggregate_identity_cache_t struct_identity_cache_;
     aggregate_identity_cache_t union_identity_cache_;
 
-    padded_struct_map                                                  padded_structs_;
-    union_member_map                                                   union_members_;
-    ankerl::unordered_dense::map<const types::type*, gir::union_layout> union_layouts_;
+    padded_struct_map  padded_structs_;
+    stdx::option<u64>  layout_seed_;
+    union_member_map   union_members_;
+    union_layout_map_t union_layouts_;
 };
 
 } // namespace ghoti::codegen

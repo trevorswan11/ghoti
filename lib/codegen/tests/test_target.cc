@@ -20,14 +20,14 @@
 #include "codegen/llvm_scope.hh"
 #include "codegen/opt_level.hh"
 #include "codegen/target.hh"
-#include "target/options.hh"
-#include "target/triple.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/bin_utils.hh"
 #include "support/path_utils.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/options.hh"
+#include "target/triple.hh"
 
 namespace ghoti::tests {
 
@@ -132,8 +132,8 @@ TEST_CASE("Target machine creation across architectures") {
                                           "riscv64-unknown-linux-gnu",
                                           "wasm32-unknown-unknown")};
 
-        target::target_options  opts{.triple_str = triple};
-        auto                    tm{UNWRAP(codegen::create_target_machine(opts))};
+        target::target_options opts{.triple_str = triple};
+        auto                   tm{UNWRAP(codegen::create_target_machine(opts))};
         CHECK(tm->getTargetTriple().str().contains(stdx::string::substr(triple, 0, 4)));
     }
 
@@ -185,8 +185,8 @@ TEST_CASE("Object file emission") {
         llvm::LLVMContext   context;
         auto                ctx{helpers::checked_program(input)};
 
-        tempfile                f{"test_output_linux_x86_64.o"};
-        target::target_options  target_opts{
+        tempfile               f{"test_output_linux_x86_64.o"};
+        target::target_options target_opts{
             .triple_str = "x86_64-unknown-linux-gnu",
             .level      = target::opt_level::O2,
         };
@@ -202,8 +202,8 @@ TEST_CASE("Object file emission") {
         llvm::LLVMContext   context;
         auto                ctx{helpers::checked_program(input)};
 
-        tempfile                f{"test_output_windows_x86_64.o"};
-        target::target_options  target_opts{
+        tempfile               f{"test_output_windows_x86_64.o"};
+        target::target_options target_opts{
             .triple_str = "x86_64-w64-windows-gnu",
             .level      = target::opt_level::O1,
         };

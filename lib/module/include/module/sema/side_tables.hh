@@ -11,9 +11,9 @@
 #include "ast/attributes.hh"
 #include "ast/id.hh"
 #include "ast/traits.hh"
-#include "types/alignment.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
+#include "types/alignment.hh"
 
 namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
 namespace ghoti::types { class type; }    // namespace ghoti::types
@@ -69,7 +69,7 @@ struct resolved_attributes {
     stdx::option<types::alignment>       alignment{};
     // A field's `@[mark(M)]` types, in written order
     std::vector<gsl::not_null<types::type*>> markers{};
-    stdx::option<excluded_values>     excludes{};
+    stdx::option<excluded_values>            excludes{};
     // A field's `@[flatten]`
     bool flatten{false};
 

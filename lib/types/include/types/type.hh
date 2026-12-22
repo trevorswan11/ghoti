@@ -20,15 +20,15 @@
 #include <stdx/utility.hh>
 #include <stdx/variant.hh>
 
-#include "support/arena.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "support/arena.hh"
+#include "support/int128.hh"
 #include "types/alignment.hh"
 #include "types/instance_id.hh"
 #include "types/ip/index.hh"
 #include "types/valid_range.hh"
-#include "support/int128.hh"
 
 namespace ghoti::ast {
 
