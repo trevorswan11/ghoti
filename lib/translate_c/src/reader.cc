@@ -330,7 +330,8 @@ class every_file final : public clang::DependencyCollector {
                        collector&                      consumer,
                        const std::string&              probes_path,
                        const std::string& probes) -> stdx::option<std::vector<std::string>> {
-    std::vector<const char*> argv(args.size());
+    std::vector<const char*> argv;
+    argv.reserve(args.size());
     for (const auto& arg : args) { argv.emplace_back(arg.c_str()); }
 
     clang::DiagnosticOptions argument_options;
