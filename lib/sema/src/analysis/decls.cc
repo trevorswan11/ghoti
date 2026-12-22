@@ -21,6 +21,7 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "attributes.hh"
+#include "bounded_bodies.hh"
 #include "callables.hh"
 #include "conformance.hh"
 #include "dyn.hh"
@@ -272,7 +273,10 @@ auto comp::decls::analyze_members(const unit& u, types::type& owner) -> void {
             return entry->owner.get() == &u && written && node &&
                    node->get_index() == written->get_index() && is_derived(*entry);
         })};
-        if (derives) { DISCARD(comp::impls{c_}.scan_impls(owner)); }
+        if (derives) {
+            DISCARD(comp::impls{c_}.scan_impls(owner));
+            comp::impls{c_}.note_derived_defaults(owner);
+        }
     }
 
     const auto ns{u.uir->namespace_of(n->inst)};
@@ -282,6 +286,7 @@ auto comp::decls::analyze_members(const unit& u, types::type& owner) -> void {
         if (d.kind != decl_kind::VALUE || c_.is_deferred_error(u, d)) { continue; }
         const auto value{analyze_decl(u, decl, *d.node)};
         if (!value) { continue; }
+        comp::bounded_bodies{c_}.note_if_generic(*value);
         if (const auto nested{declared_type(u, d.value_body, *value)}) {
             analyze_members(u, *nested);
         }

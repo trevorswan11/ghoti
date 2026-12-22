@@ -416,8 +416,8 @@ auto heap_bytes::step_memory(ip::index ptr, const big_int& by, const source& src
     }
 
     auto stepped{*memory};
-    stepped.path.back() =
-        static_cast<u32>(TRY(moved(TRY(analyzer::known_length(arr->len)), memory->path.back(), by)));
+    stepped.path.back() = static_cast<u32>(
+        TRY(moved(TRY(analyzer::known_length(arr->len)), memory->path.back(), by)));
     return stdx::option<ip::index>{pool.intern(std::move(stepped), type)};
 }
 

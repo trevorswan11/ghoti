@@ -33,9 +33,7 @@ auto analyzer::usize_constant(u64 value) -> gir::value {
 
 auto analyzer::length_value(const types::element_count& len) -> ip::index {
     auto& usize_type{builtin(types::type_kind::USIZE)};
-    if (const auto known{len.known()}) {
-        return comp_.constants().intern(u64{*known}, usize_type);
-    }
+    if (const auto known{len.known()}) { return comp_.constants().intern(u64{*known}, usize_type); }
     return intern_length(comp_.constants(), len, usize_type);
 }
 

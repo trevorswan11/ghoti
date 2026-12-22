@@ -222,25 +222,39 @@ auto comp::impls::analyze_impl_roots(const unit& u, decl_id decl) -> void {
     for (const auto member : ns->decls) {
         const auto& d{m.decl_at(member)};
         if (d.kind != decl_kind::VALUE || c_.is_deferred_error(u, d)) { continue; }
-        DISCARD(comp::decls{c_}.analyze_impl_decl(impl, member, *d.node));
+        const auto value{comp::decls{c_}.analyze_impl_decl(impl, member, *d.node)};
+        if (value) { comp::bounded_bodies{c_}.note_if_generic(*value); }
     }
+    analyze_defaults(impl);
+}
 
-    // The interface's defaults the impl doesn't write are its members too
+auto comp::impls::analyze_defaults(impl_instance& impl) -> void {
     const auto iface{impl.interface ? c_.nominal_of(*impl.interface) : stdx::none};
     if (!iface) { return; }
+    const auto& m{*impl.entry->owner->uir};
+    const auto  ns{m.namespace_of(impl.entry->inst)};
     for (const auto& method : comp::dyn{c_}.interface_methods(*iface)) {
-        const bool written{std::ranges::any_of(ns->decls, [&](decl_id member) {
-            return m.string(m.decl_at(member).name) == method.name;
-        })};
+        const bool written{ns && std::ranges::any_of(ns->decls, [&](decl_id member) {
+                               return m.string(m.decl_at(member).name) == method.name;
+                           })};
         if (written) { continue; }
-        DISCARD(default_method(impl, method.name));
+        const auto value{default_method(impl, method.name)};
+        if (value && *value) { comp::bounded_bodies{c_}.note_if_generic(**value); }
+    }
+}
+
+auto comp::impls::note_derived_defaults(types::type& target) -> void {
+    const auto found{c_.impls_of(target)};
+    if (!found) { return; }
+    for (const auto impl : *found) {
+        if (is_derived(*impl->entry)) { analyze_defaults(*impl); }
     }
 }
 
 auto comp::impls::check_bounded_impl(const impl_entry& entry) -> void {
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
-    if (shape.params.empty() || impl_where(m, entry.inst).empty()) { return; }
+    if (shape.params.empty()) { return; }
     comp::bounded_bodies{c_}.run_bounded_check([&] { DISCARD(bounded_impl_methods(entry)); });
 }
 
@@ -289,6 +303,7 @@ auto comp::impls::bounded_impl_methods(const impl_entry& entry) -> result<void> 
     // Each type parameter gets a stand-in, each value parameter an unknown value
     analyzer                                 a{c_, u};
     std::vector<gsl::not_null<types::type*>> stand_ins;
+    std::vector<ip::index>                   values;
     for (const auto param : params_of(m, shape.params)) {
         record_reader p{m, m.data_of(param).pl.extra};
         const auto    name{p.str_field()};
@@ -311,14 +326,23 @@ auto comp::impls::bounded_impl_methods(const impl_entry& entry) -> result<void> 
             auto& stand_in{comp::bounded_bodies{c_}.make_stand_in(u, name, "impl")};
             a.bind(param, operand{stand_in.get_ip_index()});
             stand_ins.emplace_back(&stand_in);
+            values.emplace_back(stand_in.get_ip_index());
             continue;
         }
         if (type_body.empty() || written == well_known::auto_type) { return {}; }
         auto& declared{*TRY(a.signature_type(type_body, m.src_of(param)))};
-        a.bind(param, operand{comp::bounded_bodies{c_}.unknown_value(name, declared)});
+        values.emplace_back(comp::bounded_bodies{c_}.unknown_value(name, declared));
+        a.bind(param, operand{values.back()});
     }
-    if (stand_ins.empty()) { return {}; }
-    if (!TRY(bound_impl_stand_ins(a, entry, stand_ins, true))) { return {}; }
+
+    // With no bounds to hold it to, a duck-typed impl's body waits for a real target
+    const bool bounded{TRY(bound_impl_stand_ins(a, entry, stand_ins, true))};
+    const bool judged{bounded || stand_ins.empty()};
+    if (!judged) {
+        for (const auto stand_in : stand_ins) {
+            comp::bounded_bodies{c_}.stand_in_of(*stand_in)->dependent = true;
+        }
+    }
 
     // The impl applies to its target built over the stand-ins, as it would to any instance
     auto&      target{*TRY(a.eval_type(shape.target, src))};
@@ -333,8 +357,14 @@ auto comp::impls::bounded_impl_methods(const impl_entry& entry) -> result<void> 
     for (const auto stand_in : stand_ins) {
         comp::bounded_bodies{c_}.stand_in_of(*stand_in)->generic = generic;
     }
-    const auto applied{applied_impl(entry, target)};
-    if (!applied || !*applied) { return {}; }
+
+    // A builtin given unknown values makes a type no pattern matches, so its impl is made directly
+    const bool open{comp::bounded_bodies{c_}.stand_in_of(target) &&
+                    !std::ranges::contains(stand_ins, gsl::not_null{&target})};
+    const auto applied{open ? stdx::option<impl_instance&>{*TRY(
+                                  impl_over_unknown(entry, target, std::move(values)))}
+                            : TRY(applied_impl(entry, target))};
+    if (!applied) { return {}; }
 
     // Each method the impl writes is analyzed into a function nothing keeps
     const auto ns{m.namespace_of(entry.inst)};
@@ -342,10 +372,24 @@ auto comp::impls::bounded_impl_methods(const impl_entry& entry) -> result<void> 
     for (const auto member : ns->decls) {
         const auto& d{m.decl_at(member)};
         if (d.kind != decl_kind::VALUE || !d.node) { continue; }
-        const auto value{comp::decls{c_}.analyze_impl_decl(**applied, member, *d.node)};
-        if (value) { comp::bounded_bodies{c_}.check_method(*value); }
+        const auto value{comp::decls{c_}.analyze_impl_decl(*applied, member, *d.node)};
+        if (value) { comp::bounded_bodies{c_}.check_method(*value, judged); }
     }
     return {};
+}
+
+auto comp::impls::impl_over_unknown(const impl_entry&      entry,
+                                    types::type&           target,
+                                    std::vector<ip::index> params)
+    -> result<gsl::not_null<impl_instance*>> {
+    const auto interface{TRY(impl_interface(entry, params))};
+    return c_.arena_.make<impl_instance>(impl_instance{
+        .entry     = &entry,
+        .target    = &target,
+        .params    = std::move(params),
+        .interface = interface,
+        .prefix    = impl_symbol_prefix(entry, target),
+    });
 }
 
 auto comp::impls::plain_impl(const impl_entry& entry) -> result<stdx::option<impl_instance&>> {

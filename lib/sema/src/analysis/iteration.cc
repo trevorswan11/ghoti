@@ -975,7 +975,10 @@ auto iteration::index_unrolled(gsl::span<const ref>     iterables,
         const auto alias{modifier.is_ref() || modifier.is_ptr()
                              ? for_capture_type(src, i, modifier, *elem, false, false)
                              : result<gsl::not_null<types::type*>>{elem.get()}};
-        if (alias) { a_.values_.insert_or_assign(*bind, bounded_bodies{a_}.opaque_value(**alias)); }
+        if (!alias) { continue; }
+        if (auto value{a_.unjudged_value(std::array{stdx::option<types::type&>{**alias}})}) {
+            a_.values_.insert_or_assign(*bind, std::move(*value));
+        }
     }
     DISCARD(a_.index_unjudged(body));
 }
@@ -1008,7 +1011,11 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
 
     // An unrolled loop runs its body once per element where it stands, at runtime too
     if (a_.is_comptime()) {
-        return run_for(inst, iterables, {.binds = binds, .modifiers = modifiers}, body, else_body);
+        auto ran{
+            run_for(inst, iterables, {.binds = binds, .modifiers = modifiers}, body, else_body)};
+        if (ran || !a_.comp_.indexes_branches()) { return ran; }
+        index_unrolled(iterables, {.binds = binds, .modifiers = modifiers}, body, src);
+        return a_.void_value();
     }
     if (unrolled) {
         auto ran{[&] {

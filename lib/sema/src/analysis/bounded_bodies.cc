@@ -172,21 +172,55 @@ auto comp::bounded_bodies::add_stand_in_fact(types::type& subject, types::type& 
 }
 
 auto comp::bounded_bodies::check_bounded_body(generic_fn& g) -> void {
-    // Only a plain generic is checked here; impls, type members and closures come later
-    if (g.env || g.impl || g.scope || g.enclosing || g.self_type) { return; }
-    const auto&   m{*g.owner->uir};
-    record_reader rec{m, m.data_of(g.func).pl.extra};
-    rec.skip_body().skip_body().skip_body().skip_u32().skip_u32().skip_body();
-    const bool has_impl_bounds{!impl_bounds_of(rec).empty()};
-    if (func_where(m, g.func).empty() && !has_impl_bounds) { return; }
+    // A parameterized impl's or type's own check covers its methods
+    const bool made{g.impl    ? !g.impl->params.empty()
+                    : g.scope ? g.scope->in_call || !g.scope->symbol_prefix.empty()
+                              : false};
+    if (g.env || made) { return; }
     run_bounded_check([&] {
         analyzer checker{c_, *g.owner};
-        DISCARD(analysis::bounded_bodies{checker}.check_bounded_body(g));
+        DISCARD(analysis::bounded_bodies{checker}.check_bounded_body(g, false));
     });
 }
 
-auto comp::bounded_bodies::check_method(const operand& method) -> void {
-    if (const auto fn{method.as_opt<function_ref>()}) { return analyze_scratch(*fn->fn); }
+auto comp::bounded_bodies::dependent_type(std::string_view name) -> operand {
+    auto& type{make_stand_in(c_.root_unit(), name, {})};
+    stand_in_of(type)->dependent = true;
+    return operand{type.get_ip_index()};
+}
+
+auto comp::bounded_bodies::unknown_of(types::type& type) -> ip::index {
+    if (type.get_kind() == types::type_kind::TYPE) { return dependent_type("_").as<ip::index>(); }
+    return c_.constants().intern(ip::undefined_value{}, type);
+}
+
+auto comp::bounded_bodies::note_if_generic(const operand& method) -> void {
+    if (const auto g{method.as_opt<generic_ref>()}) { note_bounded_generic(*g->fn); }
+}
+
+auto comp::bounded_bodies::check_members(types::type& type, bool judged) -> void {
+    const auto n{c_.nominal_of(type)};
+    if (!n || type.get_kind() == types::type_kind::INTERFACE) { return; }
+    const auto& u{*n->owner};
+    const auto  ns{u.uir->namespace_of(n->inst)};
+    if (!ns) { return; }
+    for (const auto member : ns->decls) {
+        const auto& d{u.uir->decl_at(member)};
+        if (d.kind != decl_kind::VALUE || !d.node || c_.is_deferred_error(u, d)) { continue; }
+        const auto value{comp::decls{c_}.analyze_member(*n, member, *d.node)};
+        if (!value) { continue; }
+        check_method(*value, judged);
+        if (const auto nested{comp::decls{c_}.declared_type(u, d.value_body, *value)}) {
+            check_members(*nested, judged);
+        }
+    }
+}
+
+auto comp::bounded_bodies::check_method(const operand& method, bool judged) -> void {
+    if (const auto fn{method.as_opt<function_ref>()}) {
+        if (judged) { analyze_scratch(*fn->fn); }
+        return;
+    }
     const auto generic{method.as_opt<generic_ref>()};
     if (!generic) { return; }
 
@@ -195,7 +229,7 @@ auto comp::bounded_bodies::check_method(const operand& method) -> void {
     const usize facts{c_.stand_in_facts_.size()};
     auto&       g{*generic->fn};
     analyzer    checker{c_, *g.owner};
-    DISCARD(analysis::bounded_bodies{checker}.check_bounded_body(g));
+    DISCARD(analysis::bounded_bodies{checker}.check_bounded_body(g, judged));
     std::ranges::copy(stand_ins, c_.stand_ins_.begin());
     c_.stand_in_facts_.erase(c_.stand_in_facts_.begin() + static_cast<isize>(facts),
                              c_.stand_in_facts_.end());
@@ -225,13 +259,15 @@ auto comp::bounded_bodies::run_bounded_check(const std::function<void()>& check)
     c_.abandon(before);
     DISCARD(c_.warnings_.split_off(warnings_before));
     for (auto& d : produced) {
-        if (d.get_error() == sema::error::BODY_EXCEEDS_BOUNDS) {
+        // An interface's default is checked for each impl taking it, and reported once
+        if (d.get_error() == sema::error::BODY_EXCEEDS_BOUNDS &&
+            !std::ranges::contains(c_.diagnostics_, d)) {
             c_.diagnostics_.emplace_back(std::move(d));
         }
     }
 }
 
-auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
+auto bounded_bodies::check_bounded_body(generic_fn& g, bool judged) -> result<void> {
     const auto&   m{*g.owner->uir};
     const auto&   at_fn{m.src_of(g.func)};
     record_reader rec{m, m.data_of(g.func).pl.extra};
@@ -324,7 +360,6 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
         }
         args.emplace_back(call_arg{.value = a_.void_value()});
     }
-    if (stand_ins.empty() && !g.self_type) { return {}; }
 
     // A `where` bound on a stand-in comes first, since a later parameter's `impl` bound may need it
     const auto wheres{func_where(m, g.func)};
@@ -388,26 +423,21 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
         info.dependent = info.bounds.empty();
         any_bounded    = any_bounded || !info.dependent;
     }
-    // A method of a checked type is held to that type's bounds, whatever its own parameters say
-    if (!any_bounded && !g.self_type) { return {}; }
+    // A duck-typed body waits for a real type, though a type constructor's methods may have bounds
+    const bool constructs{written_type(m, ret) == well_known::type_type};
+    judged = judged || any_bounded || stand_ins.empty();
+    if (!judged && !constructs) { return {}; }
 
     // A type constructor runs over the stand-ins, and the methods of what it makes are checked
-    if (written_type(m, ret) == well_known::type_type) {
+    if (constructs) {
         const auto made{[&] -> result<operand> {
             const auto scope{a_.comptime_scope()};
+            const auto running{a_.comp_.constructor_scope()};
             return a_.call_generic(g, std::move(args), at_fn, at_fn);
         }()};
         const auto known{made ? a_.comptime_value(*made) : stdx::none};
         if (!known || !a_.comp_.constants().is_type(*known)) { return {}; }
-        const auto n{a_.comp_.nominal_of(a_.comp_.constants().type_at(*known))};
-        const auto ns{n ? n->owner->uir->namespace_of(n->inst) : stdx::none};
-        if (!ns) { return {}; }
-        for (const auto member : ns->decls) {
-            const auto& d{n->owner->uir->decl_at(member)};
-            if (d.kind != decl_kind::VALUE || !d.node) { continue; }
-            const auto value{comp::decls{a_.comp_}.analyze_member(*n, member, *d.node)};
-            if (value) { comp::bounded_bodies{a_.comp_}.check_method(*value); }
-        }
+        comp::bounded_bodies{a_.comp_}.check_members(a_.comp_.constants().type_at(*known), judged);
         return {};
     }
 
@@ -567,20 +597,67 @@ auto bounded_bodies::call_stand_in(const operand&             object,
     }
 
     // Each argument is analyzed, so what it uses is checked too
+    std::vector<gsl::not_null<types::type*>> given;
     for (usize i{0}; i < args.size(); ++i) {
         record_reader p{m, m.data_of(params[i + 1]).pl.extra};
         p.skip_str();
         auto&      written{*TRY(sig.signature_type(p.body_field(), m.src_of(params[i + 1])))};
         const auto arg{TRY(a_.resolve_value(args[i], src))};
         auto&      param_type{*TRY(a_.matched_type(written, arg, src))};
+        given.emplace_back(&param_type);
         sig.bind(params[i + 1], operand{gir::value{gir::local_id{}, param_type}});
         DISCARD(TRY(a_.coerce_to(
             arg, param_type, src, {.what = use_site::kind::ARGUMENT, .arg_index = i + 1})));
     }
 
+    TRY(check_argument_bounds(sig, *func, *info, given, name, src));
+
     auto& ret_type{*TRY(sig.signature_type(ret, m.src_of(*func)))};
     TRY(a_.require_runtime(src));
     return stdx::option<operand>{opaque_value(ret_type)};
+}
+
+auto bounded_bodies::check_argument_bounds(analyzer&                                    sig,
+                                           inst_id                                      func,
+                                           const stand_in_info&                         info,
+                                           gsl::span<const gsl::not_null<types::type*>> given_types,
+                                           std::string_view                             name,
+                                           const source& src) -> result<void> {
+    const auto&   m{sig.mod()};
+    record_reader rec{m, m.data_of(func).pl.extra};
+    const auto    param_body{rec.body_field()};
+    rec.skip_body().skip_body().skip_u32().skip_u32().skip_body();
+    const auto bounds{impl_bounds_of(rec)};
+    if (bounds.empty()) { return {}; }
+    for (const auto inst : param_body) {
+        if (m.tag_of(inst) != tag::param) { TRY(sig.prepare(inst)); }
+    }
+
+    // A bound counts the written parameters, which leave `self` out
+    const auto& at{m.src_of(func)};
+    for (const auto& bound : bounds) {
+        if (bound.param >= given_types.size()) { return stdx::err{stop::POISON}; }
+        const auto given{stand_in_behind(*given_types[bound.param])};
+        const auto held{given ? comp::bounded_bodies{a_.comp_}.stand_in_of(*given) : stdx::none};
+        if (!held || held->dependent) { continue; }
+        for (const auto written : bound.interfaces) {
+            auto& iface{*TRY(sig.resolve_type(written, at))};
+            if (!is_bound_kind(iface.get_kind()) ||
+                TRY(comp::conformance{a_.comp_}.implements(*given, iface))) {
+                continue;
+            }
+            const auto& ctx{a_.comp_.ctx()};
+            return exceeds_bounds(*given,
+                                  fmt::format("'{}' passes '{}' to `{}`, which requires '{}: {}'",
+                                              info.generic,
+                                              ctx.type_display_name(*given),
+                                              name,
+                                              ctx.type_display_name(*given),
+                                              ctx.type_display_name(iface)),
+                                  src);
+        }
+    }
+    return {};
 }
 
 auto bounded_bodies::stand_in_field(types::type& object, std::string_view name, const source& src)

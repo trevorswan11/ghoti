@@ -90,7 +90,8 @@ auto type_translator::translate(const types::type& type) -> llvm::Type* {
     }
     case types::type_kind::VECTOR: {
         const auto& vec{type.get_data().as<types::vector>()};
-        auto*       vector_ty{llvm::FixedVectorType::get(translate(vec.underlying), static_cast<unsigned>(vec.len.count()))};
+        auto*       vector_ty{llvm::FixedVectorType::get(translate(vec.underlying),
+                                                         static_cast<unsigned>(vec.len.count()))};
         check_layout(type, vector_ty);
         return vector_ty;
     }

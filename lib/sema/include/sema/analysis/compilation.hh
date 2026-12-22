@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <ranges>
 #include <string>
@@ -327,6 +328,16 @@ class compilation {
 
     // Whether a bounded-body check is running
     [[nodiscard]] auto checking_bounds() const noexcept -> bool { return checking_bounds_ > 0; }
+    // Whether a branch a check can't decide has its arms indexed here, which no call it makes does
+    [[nodiscard]] auto indexes_branches() const noexcept -> bool {
+        return checking_bounds() && calls_.size() <= checked_calls_;
+    }
+    // Counts the next compile-time call as the type constructor a check runs
+    [[nodiscard]] auto constructor_scope() {
+        return gsl::finally([this, outer = std::exchange(checked_calls_, calls_.size() + 1)] {
+            checked_calls_ = outer;
+        });
+    }
     // The call a check followed into a default wrapper, if it's inside one
     [[nodiscard]] auto check_site_here() const noexcept -> const stdx::option<check_site>& {
         return check_site_;
@@ -949,9 +960,11 @@ class compilation {
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
                                            requirements_;
     std::vector<derived_requirement_entry> derived_requirements_;
-    // Each stand-in's knowledge, by its id
-    std::vector<stand_in_info> stand_ins_;
+    // Each stand-in's knowledge, by its id, where adding one moves no other
+    std::deque<stand_in_info>  stand_ins_;
     u32                        checking_bounds_{0};
+    // How many compile-time calls deep a check still indexes branches, one inside a constructor
+    usize                      checked_calls_{0};
     stdx::option<check_site>   check_site_;
     std::vector<stand_in_fact> stand_in_facts_;
     // Generics waiting for their bounded-body check, and every one ever queued

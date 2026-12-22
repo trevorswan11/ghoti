@@ -317,11 +317,12 @@ auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
             element = builder_.createBasicType(
                 as_ref(name_of(vector.underlying)), lane->getIntegerBitWidth(), encoding);
         }
-        return builder_.createVectorType(size_bits(type),
-                                         align_bits(type),
-                                         element,
-                                         builder_.getOrCreateArray({static_cast<llvm::Metadata*>(
-                                             builder_.getOrCreateSubrange(0, static_cast<i64>(vector.len.count())))}));
+        return builder_.createVectorType(
+            size_bits(type),
+            align_bits(type),
+            element,
+            builder_.getOrCreateArray({static_cast<llvm::Metadata*>(
+                builder_.getOrCreateSubrange(0, static_cast<i64>(vector.len.count())))}));
     }
     case STRUCT:  return struct_type_of(type, type.get_data().as<types::struct_t>());
     case UNION:   return union_type_of(type, type.get_data().as<types::union_t>());

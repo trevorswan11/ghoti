@@ -2213,7 +2213,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `builtin.SourceLocation` and `builtin.Test` are laid out like any other struct (#1363)
 - Fixed: `@require` and `@skip` in a closure written in a test, or in a `@[testing]` generator, failed to compile or were rejected by the GIR verifier. They now end the test, as they do in a `@[testing]` function (#1363)
 - Fixed: renaming, finding references to, or going to the definition of an enum variant missed its uses through an enum that `||` merges it into
-- A generic body over an array of any length, as in `impl(T: type, n: usize) I for [n]T where T: I`, a function taking `xs: [n]T` or a type constructor with such a field, is checked against its bounds before anything uses it. Such an array shows as `[n]T`, or `[_]T` when its length is computed. Bounds aren't judged inside a compile-time branch on a value the check can't know
-- A generic method of a bounded `impl` or type constructor is checked against its bounds too, as is a parameter whose bound is on what it refers to, like `out: &mut impl Writer`
-- Fixed: rename, find references and go to definition missed the interface methods called in generic code over `[n]T`, in a generic method of a generic `impl` or type, and in a compile-time branch on a length or on `@typeInfo` or `@sizeOf` of a bounded type
+- A generic body over an array of any length, as in `impl(T: type, n: usize) I for [n]T where T: I`, a function taking `xs: [n]T` or a type constructor with such a field, is checked against its bounds before anything uses it. So is one over `@Vector(n, T)`. Such an array shows as `[n]T`, or `[_]T` when its length is computed. Bounds aren't judged inside a compile-time branch on a value the check can't know
+- A generic method of any `impl` or type is checked against its bounds too, those of a type declared inside another included, as is a parameter whose bound is on what it refers to, like `out: &mut impl Writer`
+- An argument given to a bounded type's method is checked against the `impl` bound the interface puts on it
+- Fixed: rename, find references and go to definition missed the interface methods called in generic code over `[n]T` or `@Vector(n, T)`, in a generic method, in an `impl` for `@Int(s, n)`, and in a compile-time branch on a length or on `@typeInfo` or `@sizeOf` of a bounded type
 - Fixed: a compile-time branch on an undefined `bool` had no error of its own
+- Fixed: `@backingInt` of an undefined value at compile time crashed the compiler

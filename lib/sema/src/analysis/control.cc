@@ -377,8 +377,12 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
     const auto  then_body{rec.body_field()};
     const auto  else_body{rec.body_field()};
     const auto  cond_src{as_inst(cond_ref).transform([&](inst_id i) { return src_of(i); })};
-    const auto  cond{TRY(resolve_value(cond_ref, src))};
+    const auto  given{resolve_value(cond_ref, src)};
 
+    if (is_comptime() && comp_.indexes_branches() && (!given || is_unknown(*given))) {
+        return index_branches(then_body, else_body);
+    }
+    const auto cond{TRY(given)};
     if (is_comptime()) {
         const bool taken{TRY(known_bool(cond, cond_src.value_or(src)))};
         const auto out{TRY(analyze_body(taken ? then_body : else_body))};
@@ -447,6 +451,13 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
     return finish_merge(arrivals, merge, src);
 }
 
+auto analyzer::index_unless_run(result<operand> ran, gsl::span<const inst_id> body)
+    -> result<operand> {
+    if (ran || !comp_.indexes_branches()) { return ran; }
+    DISCARD(index_unjudged(body));
+    return void_value();
+}
+
 auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
     auto        rec{record(inst)};
     const auto& src{src_of(inst)};
@@ -456,19 +467,16 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
     const auto body{rec.body_field()};
     const auto cont_body{rec.body_field()};
     const auto else_body{rec.body_field()};
+    if (is_comptime()) { return index_unless_run(run_loop(inst), body); }
+
     // An unrolled loop runs its control at compile time and copies its body per iteration
     if ((loop_flags & flags::UNROLL) != 0) {
-        if (is_comptime()) { return run_loop(inst); }
         const auto unrolled{unrolling(inst)};
-        auto       ran{run_loop(inst)};
-        if (ran || !comp_.checking_bounds()) { return ran; }
-        DISCARD(index_unjudged(body));
-        return void_value();
+        return index_unless_run(run_loop(inst), body);
     }
 
     // `while (x) |v|` runs `x.branch()` on every iteration
     const bool unwraps{(loop_flags & flags::UNWRAPS) != 0};
-    if (is_comptime()) { return run_loop(inst); }
     const auto                unwrapping{unwraps ? stdx::option<loop_captures>{captures_of(
                                                        u_.source->ast, *src.as_opt<ast::node_id>())}
                                                  : stdx::none};
@@ -1297,7 +1305,7 @@ auto analyzer::analyze_condbr_comptime(inst_id inst) -> result<operand> {
     }
 
     // An arm may be dead for the types and values really used, so neither is judged
-    if (!is_comptime() && comp_.checking_bounds() && (!cond || is_unknown(*cond))) {
+    if (comp_.indexes_branches() && (!cond || is_unknown(*cond))) {
         return index_branches(then_body, else_body);
     }
 
@@ -1311,16 +1319,8 @@ auto analyzer::analyze_condbr_comptime(inst_id inst) -> result<operand> {
 
 auto analyzer::index_branches(gsl::span<const inst_id> then_body,
                               gsl::span<const inst_id> else_body) -> result<operand> {
-    const auto taken{index_unjudged(then_body)};
-    const auto skipped{index_unjudged(else_body)};
-    const auto yielded{taken ? taken : skipped};
-    if (!yielded) { return void_value(); }
-
-    // The arms' value is known only by a type they share
-    if (taken && skipped && !types::is_same_unqualified(*taken, *skipped)) {
-        return stdx::err{stop::POISON};
-    }
-    return bounded_bodies{*this}.opaque_value(*yielded);
+    const std::array yielded{index_unjudged(then_body), index_unjudged(else_body)};
+    return unjudged_value(yielded);
 }
 
 auto analyzer::analyze_eval_branch(inst_id inst) -> result<operand> {

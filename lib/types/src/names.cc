@@ -148,7 +148,8 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
                                arr.underlying.to_string(names));
         },
         [names](types::vector vec) {
-            return fmt::format("@Vector({}, {})", vec.len.to_string(), vec.underlying.to_string(names));
+            return fmt::format(
+                "@Vector({}, {})", vec.len.to_string(), vec.underlying.to_string(names));
         },
         [this, names](const types::deferred_array& arr) {
             std::string dim;

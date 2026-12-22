@@ -46,7 +46,8 @@ auto vectors::vector_read(types::type& type) -> stdx::option<types::type&> {
     return types::is_vector(read) ? stdx::option<types::type&>{read} : stdx::none;
 }
 
-auto vectors::lanes_of(const operand& op, const types::element_count& len) -> stdx::option<std::vector<ip::index>> {
+auto vectors::lanes_of(const operand& op, const types::element_count& len)
+    -> stdx::option<std::vector<ip::index>> {
     const auto known{a_.built_value(op)};
     if (!known) { return stdx::none; }
     const auto& data{a_.comp_.constants().value_at(*known).data};
@@ -132,8 +133,10 @@ auto vectors::fill_array(gir::local_id slot, types::type& array, const gir::valu
     a_.switch_to(exit);
 }
 
-auto vectors::vector_operand(const operand& op, types::type& lane, const types::element_count& len, const source& src)
-    -> result<operand> {
+auto vectors::vector_operand(const operand&              op,
+                             types::type&                lane,
+                             const types::element_count& len,
+                             const source&               src) -> result<operand> {
     auto&      shape{a_.comp_.ctx().get_vector(types::mut::CONSTANT, len, lane)};
     const auto read{TRY(a_.read_through_reference(op, src))};
     if (vector_read(a_.type_of(read)) || read.is<anon_init>()) {
@@ -916,11 +919,12 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
     const auto  value_vec{types::vector_of(a_.type_of(given[value_i]))};
     if (!value_vec || !types::is_same_unqualified(value_vec->underlying, *lane) ||
         (ptrs && ptrs->len != value_vec->len)) {
-        return fail(value_i,
-                    fmt::format("expects a vector of '{}' lanes{}; found '{}'",
-                                ctx.type_display_name(*lane),
-                                ptrs ? fmt::format(" ({} of them)", ptrs->len.to_string()) : std::string{},
-                                display(given[value_i])));
+        return fail(
+            value_i,
+            fmt::format("expects a vector of '{}' lanes{}; found '{}'",
+                        ctx.type_display_name(*lane),
+                        ptrs ? fmt::format(" ({} of them)", ptrs->len.to_string()) : std::string{},
+                        display(given[value_i])));
     }
 
     const auto first{TRY(a_.as_runtime(given[0], src))};

@@ -25,7 +25,7 @@ class bounded_bodies {
     explicit bounded_bodies(analyzer& a) noexcept : a_{a} {}
 
     // Analyzes a bounded generic's body over stand-ins for its where-bounded type parameters
-    [[nodiscard]] auto check_bounded_body(generic_fn& g) -> result<void>;
+    [[nodiscard]] auto check_bounded_body(generic_fn& g, bool judged) -> result<void>;
     // A method call on a stand-in, through its bounds' signatures; none when it isn't one
     [[nodiscard]] auto call_stand_in(const operand&             object,
                                      std::string_view           name,
@@ -56,6 +56,15 @@ class bounded_bodies {
   private:
     using use_site = analyzer::use_site;
 
+    // Reports an argument that doesn't meet what the interface's method `func` requires of it
+    [[nodiscard]] auto
+    check_argument_bounds(analyzer&                                    sig,
+                          inst_id                                      func,
+                          const stand_in_info&                         info,
+                          gsl::span<const gsl::not_null<types::type*>> given_types,
+                          std::string_view                             name,
+                          const source&                                src) -> result<void>;
+
   private:
     analyzer& a_;
 };
@@ -82,10 +91,18 @@ class bounded_bodies {
     auto bound_stand_in(stand_in_info& info, types::type& iface) -> void;
     // Checks a generic's body against its `where` bounds, keeping only the uses they don't allow
     auto check_bounded_body(generic_fn& g) -> void;
-    // Checks a method of an impl or type built over stand-ins, which may be generic itself
-    auto check_method(const operand& method) -> void;
+    // A type the check knows nothing about, whose uses aren't judged
+    [[nodiscard]] auto dependent_type(std::string_view name) -> operand;
+    // A compile-time value of `type` the check doesn't know
+    [[nodiscard]] auto unknown_of(types::type& type) -> ip::index;
+    // Checks a method of a type built over stand-ins, needing bounds of its own unless `judged`
+    auto check_method(const operand& method, bool judged) -> void;
+    // Checks the methods `type` declares, and those of the types declared in it
+    auto check_members(types::type& type, bool judged) -> void;
     // Queues a generic for its bounded-body check, once
     auto note_bounded_generic(generic_fn& g) -> void;
+    // Queues a method that is generic itself
+    auto note_if_generic(const operand& method) -> void;
     // Queues a parameterized impl for its bounded-body check, once
     auto note_bounded_impl(const impl_entry& entry) -> void;
     // Analyzes a function's body into a GIR function nothing keeps, as a check's last step

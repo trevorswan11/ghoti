@@ -133,7 +133,7 @@ constexpr u64 UNKNOWN_LENGTH_MARKER{0x756e6b5f6c656e5f};
 
 auto context::get_array(types::mut::mutability_modifiers mutability,
                         bool                             null_terminated,
-                        types::element_count              size,
+                        types::element_count             size,
                         types::type&                     underlying) -> types::type& {
     const auto key{size.known() ? types::key_t{types::type_kind::ARRAY,
                                                mutability,

@@ -908,7 +908,9 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
 
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
         if (const auto len{arr->len.known()}) { TRY(out_of_bounds(*len, arr->null_terminated)); }
-        if (safety) { TRY(bounds_check(index, length_constant(arr->len), arr->null_terminated, src)); }
+        if (safety) {
+            TRY(bounds_check(index, length_constant(arr->len), arr->null_terminated, src));
+        }
 
         // An element is as writable as the path to its array
         auto&      elem{element_view(ctx, arr->underlying, !base.is_mutable)};

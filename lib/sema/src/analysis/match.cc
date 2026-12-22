@@ -2287,15 +2287,16 @@ auto match::run_match(const std::vector<match_arm>&                 arms,
         const auto value{literal ? a_.literal_value(*literal)
                                  : TRY(a_.require_comptime(scrutinee, src))};
         // Any arm may take a value a generic body's check leaves unknown, so none is judged
-        if (!a_.is_comptime() && a_.is_unknown(scrutinee)) {
+        if (a_.comp_.indexes_branches() && a_.is_unknown(scrutinee)) {
+            std::vector<stdx::option<types::type&>> yielded;
             for (const auto& arm : arms) {
                 bind_arm_names(arm, [&](std::string_view name) -> stdx::option<operand> {
                     auto constant{unrolled_constant(arm, name)};
                     return constant ? std::move(constant) : stdx::option<operand>{scrutinee};
                 });
-                DISCARD(a_.index_unjudged(arm.body));
+                yielded.emplace_back(a_.index_unjudged(arm.body));
             }
-            return stdx::err{stop::POISON};
+            return a_.unjudged_value(yielded);
         }
         // An undefined value matches no arm, not even `_`
         if (!pool.is_type(value) && pool.value_at(value).data.is<ip::undefined_value>()) {

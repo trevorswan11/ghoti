@@ -225,7 +225,7 @@ struct slice {
     stdx::option<types::alignment> alignment{};
 };
 
-// How many elements an array or vector has, unknown only while a generic body is checked for every length
+// An array's or vector's element count, unknown only while a body is checked for every length
 class element_count {
   public:
     // NOLINTNEXTLINE(google-explicit-constructor)

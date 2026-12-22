@@ -1416,7 +1416,8 @@ auto analyzer::call_generic(generic_fn&              g,
             auto&      type{known && comp_.constants().is_type(*known)
                                 ? comp_.constants().type_at(*known)
                                 : type_of(arg.value)};
-            return comp::bounded_bodies{comp_}.stand_in_within(type).has_value();
+            return is_unknown(arg.value) ||
+                   comp::bounded_bodies{comp_}.stand_in_within(type).has_value();
         })};
     if (!comp_.checking_bounds()) { comp::bounded_bodies{comp_}.note_bounded_generic(g); }
 
@@ -1478,6 +1479,7 @@ auto analyzer::call_generic(generic_fn&              g,
         if (binding.infers_return) { return stdx::err{stop::POISON}; }
         if (type.get_kind() != types::type_kind::TYPE &&
             !types::is_comptime_numeric(type.get_kind())) {
+            if (is_comptime()) { return operand{comp::bounded_bodies{comp_}.unknown_of(type)}; }
             TRY(require_runtime(src));
             return bounded_bodies{*this}.opaque_value(type);
         }

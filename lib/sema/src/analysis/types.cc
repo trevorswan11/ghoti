@@ -89,7 +89,8 @@ auto intern_int(ip::pool& pool, const big_int& value, types::type& type) -> ip::
     return pool.intern(value, type);
 }
 
-auto intern_length(ip::pool& pool, const types::element_count& len, types::type& type) -> ip::index {
+auto intern_length(ip::pool& pool, const types::element_count& len, types::type& type)
+    -> ip::index {
     if (const auto known{len.known()}) { return intern_int(pool, big_int{u128{*known}}, type); }
     return pool.intern(ip::undefined_value{.name = len.name(), .id = len.id()}, type);
 }
