@@ -192,6 +192,8 @@ class function {
         return stdx::none;
     }
     auto add_segment() -> segment&;
+    // Moves the instructions of `id` from `at` on into a new segment, which nothing yet branches to
+    auto split_segment(segment_id id, usize at) -> segment_id;
 
     [[nodiscard]] auto get_segment(this auto&& self, segment_id id) -> auto& {
         const auto idx{std::to_underlying(id)};
@@ -221,6 +223,8 @@ class function {
     //
     // Code after a diverging expression is still emitted into a segment nothing branches to.
     [[nodiscard]] auto reachable_segments() const -> std::vector<bool>;
+    // The reachable segments in reverse postorder, so what a local is read by follows what sets it
+    [[nodiscard]] auto ordered_segments() const -> std::vector<segment_id>;
 
   private:
     ghoti::arena&                                    arena_;
