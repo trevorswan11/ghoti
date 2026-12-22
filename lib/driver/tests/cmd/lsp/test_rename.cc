@@ -174,6 +174,28 @@ TEST_CASE("rename of an impl's method renames the interface member and every cal
     CHECK_FALSE(renamed.text.contains("area"));
 }
 
+TEST_CASE("rename takes a variant into the enums `||` merges it in") {
+    constexpr std::string_view source{"const Low = enum { gone };\n"
+                                      "const Error = Low || enum { full } || enum { late };\n"
+                                      "pub const main = fn(): i32 {\n"
+                                      "    let e: Error = .full;\n"
+                                      "    let f = Error.gone;\n"
+                                      "    return if (e == Error.full and f == .gone) 0 else 1;\n"
+                                      "};\n"};
+
+    const auto inlined{rename_in(source, "full", "stuffed")};
+    INFO(inlined.refusal);
+    INFO(inlined.text);
+    CHECK(inlined.diagnostics == 0);
+    CHECK_FALSE(inlined.text.contains("full"));
+
+    const auto named{rename_in(source, "gone", "missing")};
+    INFO(named.refusal);
+    INFO(named.text);
+    CHECK(named.diagnostics == 0);
+    CHECK_FALSE(named.text.contains("gone"));
+}
+
 TEST_CASE("rename refuses a name that would change what another name means") {
     // `b` renamed to `c` would make the later uses of `b` refer to the `c` declared after it
     CHECK_FALSE(rename("b", "c", 1).refusal.empty());

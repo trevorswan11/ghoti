@@ -335,7 +335,16 @@ auto lsp_index::note_variant(const source& src, types::type& enum_type, std::str
     if (!en) { return; }
     const auto at{std::ranges::find(en->variant_names, name)};
     const auto index{static_cast<usize>(at - en->variant_names.begin())};
-    if (index >= en->ast_enumerations.size()) { return; }
+    if (index >= en->ast_enumerations.size()) {
+        // An enum `||` makes declares nothing, so the variant is the one it was merged from
+        for (const auto source_enum : en->merged_from) {
+            const auto& names{source_enum->get_data().as<types::enum_t>().variant_names};
+            if (!std::ranges::contains(names, name)) { continue; }
+            note_variant(src, *source_enum, name);
+            return;
+        }
+        return;
+    }
     note_member(src, en->enclosing, ast::node_id{en->ast_enumerations[index].name}, enum_type);
 }
 
