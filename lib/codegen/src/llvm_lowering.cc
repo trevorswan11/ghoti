@@ -417,6 +417,11 @@ enum class atomic_rmw_op_t : u8 { // Mirrors builtin.gh.inc
 
 } // namespace
 
+// The alignment of a vector's lane, which masked and indexed memory operations keep
+auto llvm_lowering::lane_align(const types::type& vector) const -> llvm::Align {
+    return llvm::Align{gir::align_of(types::lane_type_of(vector), types_.target_layout())};
+}
+
 llvm_lowering::llvm_lowering(llvm::LLVMContext& context, std::string_view module_name) noexcept
     : context_{context}, llvm_module_{stdx::make_box<llvm::Module>(module_name, context_)},
       builder_{context_}, types_{context_, *llvm_module_} {}
@@ -1369,7 +1374,7 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
         if (packed && packed->is_bit_packed() && ty->isIntegerTy()) {
             const auto& dl{llvm_module_->getDataLayout()};
             const auto  width{ty->getIntegerBitWidth()};
-            const auto  ptr_bits{dl.getPointerSizeInBits()};
+            const auto  ptr_bits{types_.ptr_bits()};
             llvm::APInt bits{width, 0};
             u32         offset{0};
             for (usize i{0}; i < packed->fields.size(); ++i) {
@@ -1487,8 +1492,8 @@ auto llvm_lowering::lower_global(const gir::global_decl& g) -> llvm::GlobalVaria
                                                 : llvm::GlobalValue::GeneralDynamicTLSModel);
     }
     if (const auto wanted{types::stricter(g.alignment, types_.explicit_alignment_of(g.type))}) {
-        const auto natural{llvm_module_->getDataLayout().getPrefTypeAlign(g_type)};
-        gvar->setAlignment(std::max(natural, llvm::Align{types::to_bytes(*wanted)}));
+        const auto natural{gir::align_of(g.type, types_.target_layout())};
+        gvar->setAlignment(llvm::Align{std::max<u64>(natural, types::to_bytes(*wanted))});
     }
     apply_visibility(*gvar, g.visibility);
     globals_[g.name] = gvar;
@@ -3071,8 +3076,7 @@ auto llvm_lowering::enum_range(const types::type& type) -> stdx::option<llvm::Co
 auto llvm_lowering::with_reference_attributes(llvm::AttributeList    attrs,
                                               const types::function& fn,
                                               u32 first_param) -> llvm::AttributeList {
-    auto&       context{llvm_module_->getContext()};
-    const auto& layout{llvm_module_->getDataLayout()};
+    auto& context{llvm_module_->getContext()};
     // A reference is never null and its referent sits at its natural alignment
     const auto attributes{[&](const types::type& type) -> stdx::option<llvm::AttrBuilder> {
         // An enum that C never hands over holds only its declared values
@@ -3091,7 +3095,8 @@ auto llvm_lowering::with_reference_attributes(llvm::AttributeList    attrs,
         builder.addAttribute(llvm::Attribute::NonNull);
         auto* referent{types_.translate(reference->underlying)};
         if (referent->isSized() && !referent->isVoidTy()) {
-            builder.addAlignmentAttr(layout.getABITypeAlign(referent));
+            builder.addAlignmentAttr(
+                llvm::Align{gir::align_of(reference->underlying, types_.target_layout())});
         }
         return builder;
     }};
@@ -3739,8 +3744,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             auto*      mask{lower_value(inst.operands[1])};
             auto*      passthru{lower_value(inst.operands[2], inst.type)};
             auto*      vec_ty{types_.translate(*inst.type)};
-            const auto align{
-                llvm_module_->getDataLayout().getABITypeAlign(vec_ty->getScalarType())};
+            const auto align{lane_align(*inst.type)};
             if (*builtin_tok == syntax::builtin_t::GATHER) {
                 return builder_.CreateMaskedGather(vec_ty, ptr, align, mask, passthru, "gather");
             }
@@ -3757,8 +3761,8 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             auto*      stored{lower_value(inst.operands[is_scatter ? 0 : 1])};
             auto*      ptr{lower_value(inst.operands[is_scatter ? 1 : 0])};
             auto*      mask{lower_value(inst.operands[2])};
-            const auto align{
-                llvm_module_->getDataLayout().getABITypeAlign(stored->getType()->getScalarType())};
+            VERIFY(inst.operands[is_scatter ? 0 : 1].type, "A stored vector has a type");
+            const auto align{lane_align(*inst.operands[is_scatter ? 0 : 1].type)};
             if (is_scatter) {
                 builder_.CreateMaskedScatter(stored, ptr, align, mask);
             } else if (is_all_lanes(mask)) {
@@ -3884,17 +3888,14 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             if (!field_ptr || !inst.type) { return nullptr; }
             const auto ptr_data{inst.type->get_data().as_opt<types::pointer>()};
             if (!ptr_data) { return nullptr; }
-            auto* struct_ty{types_.translate(ptr_data->underlying)};
-            if (!struct_ty || !struct_ty->isStructTy()) { return nullptr; }
+            const auto parent{ptr_data->underlying.get_data().as_opt<types::struct_t>()};
+            if (!parent || parent->is_bit_packed()) { return nullptr; }
 
             auto* idx_val{lower_value(inst.operands[1])};
             auto* idx_const{llvm::dyn_cast_or_null<llvm::ConstantInt>(idx_val)};
             if (!idx_const) { return nullptr; }
-            const auto  field_idx{idx_const->getZExtValue()};
-            const auto& layout{llvm_module_->getDataLayout()};
-            const auto  elem_idx{types_.struct_field_index(struct_ty, static_cast<u32>(field_idx))};
-            const auto  offset{layout.getStructLayout(llvm::cast<llvm::StructType>(struct_ty))
-                                   ->getElementOffset(elem_idx)};
+            const auto offset{gir::struct_field_offset(
+                *parent, idx_const->getZExtValue(), types_.target_layout())};
 
             auto* field_int{builder_.CreatePtrToInt(field_ptr, types_.get_usize_ty(), "fpp.i")};
             auto* parent_int{builder_.CreateSub(field_int, usize_const(offset), "fpp.base")};

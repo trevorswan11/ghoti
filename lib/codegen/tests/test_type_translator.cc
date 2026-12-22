@@ -8,6 +8,7 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Type.h>
 #include <llvm/Support/Casting.h>
+#include <llvm/TargetParser/Triple.h>
 #include <stdx/types.hh>
 
 #include "support/arena.hh"
@@ -245,10 +246,11 @@ TEST_CASE("Type translate untagged extern union types") {
     CHECK(mod.getDataLayout().getTypeAllocSize(union_llvm) == 8);
 }
 
-TEST_CASE("Untagged union payload size follows the module's target data layout") {
+TEST_CASE("Untagged union payload size follows the module's target") {
     llvm::LLVMContext context;
     llvm::Module      mod{"test", context};
-    mod.setDataLayout("e-p:32:32"); // 32-bit pointers, unlike this host build
+    mod.setTargetTriple(llvm::Triple{"i386-unknown-linux-gnu"}); // 32-bit pointers, unlike the host
+    mod.setDataLayout("e-p:32:32");
     codegen::type_translator translator{context, mod};
 
     const helpers::analysis_run run{helpers::analyze_accepted(R"(
@@ -263,10 +265,11 @@ TEST_CASE("Untagged union payload size follows the module's target data layout")
     CHECK(mod.getDataLayout().getTypeAllocSize(union_llvm) == 4);
 }
 
-TEST_CASE("usize/isize/slice-length follow the module's target data layout") {
+TEST_CASE("usize/isize/slice-length follow the module's target") {
     llvm::LLVMContext context;
     llvm::Module      mod{"test", context};
-    mod.setDataLayout("e-p:32:32"); // 32-bit pointers, unlike this host build
+    mod.setTargetTriple(llvm::Triple{"i386-unknown-linux-gnu"}); // 32-bit pointers, unlike the host
+    mod.setDataLayout("e-p:32:32");
     codegen::type_translator translator{context, mod};
 
     ghoti::arena    arena;

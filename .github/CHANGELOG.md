@@ -2201,3 +2201,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a struct whose `@[align(n)]` field needed no padding lost that alignment in generated code, so its stack slots could be under-aligned (#1359)
 - Off x86, an `f80` is laid out as the 80-bit integer it is stored in, so it is 8-byte aligned on 32-bit Arm and RISC-V: `struct { a: u8, b: f80, c: u8 }` is 32 bytes there rather than 48. Structs and tagged unions holding one now agree (#1359)
 - Fixed: an integer wider than 128 bits whose byte count isn't a power of two, such as `u300`, was sized to the next power of two (64 bytes) by `@sizeOf` and layout, while generated code allocates its bytes rounded up to its alignment (48), so a packed aggregate backed by one disagreed between compile time and runtime (#1359)
+- Codegen places every struct field, closure capture and union payload where ghoti's own layout says, rather than where LLVM's data layout would (#1361)
+- Fixed: debug info gave an `@[align(n)]` struct LLVM's natural alignment, and a reference parameter to one the same `align` attribute, rather than `n` (#1361)

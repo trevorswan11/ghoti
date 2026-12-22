@@ -222,6 +222,7 @@ class llvm_lowering {
     // Loads a by-address aggregate argument (struct, slice, closure, callable) into a value
     [[nodiscard]] auto emit_pointer_offset(const gir::instruction& inst) -> llvm::Value*;
     [[nodiscard]] auto emit_va_arg(llvm::Value* list, llvm::Type* ty) -> llvm::Value*;
+    [[nodiscard]] auto lane_align(const types::type& vector) const -> llvm::Align;
     [[nodiscard]] auto promote_c_variadic_arg(llvm::Value* arg_val, stdx::option<types::type&> type)
         -> llvm::Value*;
     auto load_aggregate_arg(const gir::value& op, llvm::Value* arg_val) -> llvm::Value*;
