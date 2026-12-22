@@ -277,6 +277,24 @@ auto generator::pins_struct(const ast::decl_stmt& decl) -> bool {
     return false;
 }
 
+auto generator::keeps_declared_layout(const ast::decl_stmt& decl) -> bool {
+    const auto layout{decl.attributes ? decl.attributes->find(ast::attribute_kind::LAYOUT)
+                                      : stdx::none};
+    if (!layout) { return false; }
+    if (!decl.value || !decl.value->is<ast::struct_expr>() ||
+        ast_.get_as<ast::struct_expr>(*decl.value).is_tuple()) {
+        report(location_of(layout->name),
+               sema::error::ILLEGAL_ATTRIBUTE,
+               "Attribute 'layout' applies to a struct declaration");
+        return false;
+    }
+    // Analysis checks the argument names a layout this attribute can ask for
+    if (layout->args.empty()) { return false; }
+    const auto arg{layout->args.front()};
+    return arg.is<ast::implicit_access_expr>() &&
+           name_of(ast_.get_as<ast::implicit_access_expr>(arg).member) == "declared";
+}
+
 auto generator::marks_move_only(const ast::decl_stmt& decl) -> bool {
     const auto marked{decl.attributes ? decl.attributes->find(ast::attribute_kind::MOVE_ONLY)
                                       : stdx::none};
@@ -330,10 +348,12 @@ auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> voi
             if (is_aggregate_value(value)) { pending_type_name_ = name_of(decl.name); }
             pending_pinned_    = pins_struct(decl);
             pending_move_only_ = marks_move_only(decl);
+            pending_declared_  = keeps_declared_layout(decl);
             result             = expr(value);
             pending_type_name_ = {};
             pending_pinned_    = false;
             pending_move_only_ = false;
+            pending_declared_  = false;
         }
         yields(result, value);
     }

@@ -75,8 +75,8 @@ constexpr auto FN_FLAGS{std::to_array<std::string_view>({"variadic",
                                                          "async"})};
 constexpr auto ATTR_FLAGS{std::to_array<std::string_view>({"reads_params"})};
 constexpr auto IMPL_FLAGS{std::to_array<std::string_view>({"derived"})};
-constexpr auto AGG_FLAGS{
-    std::to_array<std::string_view>({"extern", "packed", "opaque", "pinned", "move_only"})};
+constexpr auto AGG_FLAGS{std::to_array<std::string_view>(
+    {"extern", "packed", "opaque", "pinned", "move_only", "declared"})};
 constexpr auto TUPLE_FLAGS{std::to_array<std::string_view>({"extern", "spread"})};
 constexpr auto AWAIT_FLAGS{std::to_array<std::string_view>({"", "", "", "", "place", "cleanup"})};
 constexpr auto ENUM_FLAGS{std::to_array<std::string_view>({"non_exhaustive", "move_only"})};

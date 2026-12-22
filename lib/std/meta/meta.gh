@@ -23,6 +23,7 @@ pub const CallModifier = builtin.CallModifier;
 pub const Inline = builtin.Inline;
 pub const BranchHint = builtin.BranchHint;
 pub const Visibility = builtin.Visibility;
+pub const StructLayout = builtin.StructLayout;
 pub const Linkage = builtin.Linkage;
 pub const ExportOptions = builtin.ExportOptions;
 

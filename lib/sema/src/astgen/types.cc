@@ -227,6 +227,7 @@ auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
     // Taken first, so a struct its fields name isn't pinned too
     const bool pinned{std::exchange(pending_pinned_, false)};
     const bool move_only{std::exchange(pending_move_only_, false)};
+    const bool declared{std::exchange(pending_declared_, false)};
     if (node.is_tuple()) {
         std::vector<ref> elements;
         for (const auto element : node.elements) { elements.emplace_back(type(element)); }
@@ -275,6 +276,7 @@ auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
     if (node.is_opaque) { bits |= flags::AGG_OPAQUE; }
     if (pinned) { bits |= flags::AGG_PINNED; }
     if (move_only) { bits |= flags::AGG_MOVE_ONLY; }
+    if (declared) { bits |= flags::AGG_DECLARED; }
     auto record{writer()};
     record.u32_field(bits).body_field(backing);
     write_captures(record, captures, outer);

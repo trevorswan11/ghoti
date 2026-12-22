@@ -149,13 +149,16 @@ TEST_CASE("Function-only attributes are validated") {
 }
 
 TEST_CASE("@[align(n)] raises a field's alignment in the aggregate layout") {
+    // Sorted by alignment, the over-aligned field leads and the rest follow it
     helpers::expect_accepted(R"(
         const S = struct { a: u8, @[align(16)] b: u8 };
         const Outer = struct { tag: u8, inner: S };
+        @[layout(.declared)] const Declared = struct { a: u8, @[align(16)] b: u8 };
         comptime {
             @assert(@alignOf(S) == 16);
-            @assert(@sizeOf(S) == 32);
-            @assert(@sizeOf(Outer) == 48);
+            @assert(@sizeOf(S) == 16);
+            @assert(@sizeOf(Outer) == 32);
+            @assert(@sizeOf(Declared) == 32);
         }
     )");
 }
@@ -164,7 +167,7 @@ TEST_CASE("An over-aligned field is laid out at its aligned offset") {
     llvm::LLVMContext context;
 
     auto ctx{helpers::checked_program(R"(
-        const S = struct { a: u8, @[align(16)] b: u8, c: u8 };
+        @[layout(.declared)] const S = struct { a: u8, @[align(16)] b: u8, c: u8 };
         pub let mut global_s: S = .{ .a = 1, .b = 2, .c = 3 };
         pub const main = fn(args: [][:0]u8): i32 {
             let mut s: S = .{ .a = 4, .b = 5, .c = 6 };
@@ -316,7 +319,7 @@ TEST_CASE("A type constructor's field attributes fold per instantiation") {
         comptime {
             @assert(@alignOf(Boxed(i32)) == 16);
             @assert(@alignOf(Boxed(u8)) == 4);
-            @assert(@sizeOf(Boxed(i32)) == 32);
+            @assert(@sizeOf(Boxed(i32)) == 16);
         }
     )");
 }

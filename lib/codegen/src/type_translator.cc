@@ -2,6 +2,7 @@
 #include "target/layout.hh"
 
 #include <algorithm>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -241,11 +242,8 @@ auto type_translator::set_struct_body(llvm::StructType*            struct_ty,
                                       const types::type&           original,
                                       gsl::span<llvm::Type* const> element_types) -> void {
     const auto       layout{target_layout()};
-    std::vector<u64> offsets;
-    offsets.reserve(element_types.size());
-    for (usize i{0}; i < element_types.size(); ++i) {
-        offsets.emplace_back(gir::struct_field_offset(s, i, layout));
-    }
+    const auto       placed{gir::struct_field_offsets(s, layout)};
+    std::vector<u64> offsets{placed.begin(), placed.end()};
     set_padded_body(struct_ty,
                     element_types,
                     {.offsets   = offsets,
@@ -266,13 +264,20 @@ auto type_translator::set_padded_body(llvm::StructType*            struct_ty,
         natural_alignment = std::max(natural_alignment, natural_of(elem_ty));
     }
 
+    // Elements go in memory order, which ghoti may have chosen apart from declaration order
+    std::vector<usize> order(element_types.size());
+    std::iota(order.begin(), order.end(), usize{0});
+    std::ranges::stable_sort(order, {}, [&](usize i) { return wanted.offsets[i]; });
+    const bool reordered{!std::ranges::is_sorted(order)};
+
     // Plain elements while LLVM's own placement can reach every offset, else a packed struct
     struct laid_out {
         padded_layout            layout;
         std::vector<llvm::Type*> elements;
     };
     const auto lay_out{[&](bool packed) -> stdx::option<laid_out> {
-        laid_out   out{.layout   = {.field_indices = {}, .alignment = wanted.alignment},
+        laid_out   out{.layout   = {.field_indices = std::vector<u32>(element_types.size(), 0),
+                                    .alignment     = wanted.alignment},
                        .elements = {}};
         u64        end{0};
         const auto pad_to{[&](u64 offset) {
@@ -281,7 +286,7 @@ auto type_translator::set_padded_body(llvm::StructType*            struct_ty,
             }
             end = offset;
         }};
-        for (usize i{0}; i < element_types.size(); ++i) {
+        for (const auto i : order) {
             auto*      elem_ty{element_types[i]};
             const auto natural{natural_of(elem_ty)};
             const auto placed{packed ? end : llvm::alignTo(end, natural)};
@@ -292,7 +297,7 @@ auto type_translator::set_padded_body(llvm::StructType*            struct_ty,
             }
             end = placed;
             pad_to(wanted.offsets[i]);
-            out.layout.field_indices.emplace_back(static_cast<u32>(out.elements.size()));
+            out.layout.field_indices[i] = static_cast<u32>(out.elements.size());
             out.elements.emplace_back(elem_ty);
             end = wanted.offsets[i] + dl.getTypeAllocSize(elem_ty).getFixedValue();
         }
@@ -310,9 +315,9 @@ auto type_translator::set_padded_body(llvm::StructType*            struct_ty,
     if (packed) { body = lay_out(true); }
     ASSERT(body, "gir::layout places every element after the one before it");
 
-    const bool padded{packed || body->elements.size() != element_types.size()};
+    const bool padded{packed || reordered || body->elements.size() != element_types.size()};
     struct_ty->setBody(body->elements, is_packed || packed);
-    // Recorded where padding moved the elements or an `@[align(n)]` raised what LLVM knows
+    // Recorded where order or padding moved the elements or an `@[align(n)]` raised what LLVM knows
     if (padded || wanted.alignment > natural_alignment) {
         padded_structs_.insert_or_assign(struct_ty, std::move(body->layout));
     }
@@ -554,16 +559,18 @@ auto type_translator::layout_disagreements(const types::type& type, llvm::Type* 
     if (!st) { return found; }
     const auto* placed{dl.getStructLayout(st)};
     if (const auto s{type.get_data().as_opt<types::struct_t>()}) {
+        const auto offsets{gir::struct_field_offsets(*s, layout)};
         for (u32 i{0}; i < s->fields.size(); ++i) {
             agree(fmt::format("offset of field {}", i),
                   placed->getElementOffset(struct_field_index(st, i)),
-                  gir::struct_field_offset(*s, i, layout));
+                  offsets[i]);
         }
     } else if (const auto c{type.get_data().as_opt<types::closure_t>()}) {
+        const auto offsets{gir::closure_capture_offsets(*c, layout)};
         for (u32 i{0}; i < c->captures.size(); ++i) {
             agree(fmt::format("offset of capture {}", i),
                   placed->getElementOffset(struct_field_index(st, i)),
-                  gir::closure_capture_offset(*c, i, layout));
+                  offsets[i]);
         }
     } else if (const auto u{type.get_data().as_opt<types::union_t>()};
                u && !u->is_untagged && st->getNumElements() == 2) {
@@ -606,14 +613,13 @@ auto type_translator::translate_closure(const types::closure_t& c, const types::
     closure_cache_[&original] = closure_ty;
 
     const auto               layout{target_layout()};
+    const auto               placed{gir::closure_capture_offsets(c, layout)};
+    std::vector<u64>         offsets{placed.begin(), placed.end()};
     std::vector<llvm::Type*> element_types;
-    std::vector<u64>         offsets;
     element_types.reserve(c.captures.size());
-    offsets.reserve(c.captures.size());
-    for (usize i{0}; i < c.captures.size(); ++i) {
-        // A `void` capture still takes its slot, as an empty struct, so the indices hold
-        element_types.emplace_back(translate_slot(*c.captures[i].storage_type));
-        offsets.emplace_back(gir::closure_capture_offset(c, i, layout));
+    // A `void` capture still takes its slot, as an empty struct, so the indices hold
+    for (const auto& capture : c.captures) {
+        element_types.emplace_back(translate_slot(*capture.storage_type));
     }
     set_padded_body(closure_ty,
                     element_types,

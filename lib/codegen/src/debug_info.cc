@@ -379,7 +379,7 @@ auto debug_info::struct_type_of(const types::type& type, const types::struct_t& 
                                                   type_of(*field)));
         }
     } else {
-        const auto layout{types_.target_layout()};
+        const auto offsets{gir::struct_field_offsets(s, types_.target_layout())};
         for (usize i{0}; i < s.fields.size(); ++i) {
             const auto field{s.fields[i]};
             if (!field) { continue; }
@@ -388,7 +388,7 @@ auto debug_info::struct_type_of(const types::type& type, const types::struct_t& 
             members.emplace_back(member(*composite,
                                         field_name(i),
                                         field_type,
-                                        gir::struct_field_offset(s, i, layout) * 8,
+                                        offsets[i] * 8,
                                         size_bits(*field),
                                         align_bits(*field)));
         }
@@ -555,7 +555,7 @@ auto debug_info::closure_type_of(const types::type& type, const types::closure_t
     made_.insert_or_assign(&type, composite);
 
     // What the closure captured, as it keeps each: a copy or a reference
-    const auto                   layout{types_.target_layout()};
+    const auto                   offsets{gir::closure_capture_offsets(c, types_.target_layout())};
     std::vector<llvm::Metadata*> members;
     for (usize i{0}; i < c.captures.size(); ++i) {
         const auto& capture{c.captures[i]};
@@ -564,7 +564,7 @@ auto debug_info::closure_type_of(const types::type& type, const types::closure_t
         members.emplace_back(member(*composite,
                                     capture.name,
                                     capture_type,
-                                    gir::closure_capture_offset(c, i, layout) * 8,
+                                    offsets[i] * 8,
                                     size_bits(*capture.storage_type),
                                     align_bits(*capture.storage_type)));
     }

@@ -99,7 +99,7 @@ TEST_CASE("Every public builtin declaration has a std home") {
     std::string      family_name;
     if (std::smatch m; std::regex_search(source, m, family)) { family_name = m[1].str(); }
 
-    const std::regex declaration{R"((?:^|\n)pub (?:weak )?const (\w+))"};
+    const std::regex declaration{R"((?:^|\n)(?:@\[[^\]]*\] )?pub (?:weak )?const (\w+))"};
     usize            seen{0};
     for (auto it{std::sregex_iterator{source.begin(), source.end(), declaration}};
          it != std::sregex_iterator{};

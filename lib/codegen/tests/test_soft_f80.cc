@@ -195,7 +195,7 @@ TEST_CASE("a conversion between any float and an integer wider than 128 bits com
 TEST_CASE("an aggregate holding an f80 keeps its layout off x86") {
     // 32-bit Arm and RISC-V align the `i80` an `f80` is stored as to 8, AArch64 to 16
     constexpr std::string_view source{R"(
-        const S = struct {{ a: u8, b: f80, c: u8 }};
+        @[layout(.declared)] const S = struct {{ a: u8, b: f80, c: u8 }};
         comptime {{ @assert(@sizeOf(S) == {} and @alignOf(S) == {} and @sizeOf([3]f80) == 48); }}
         export const middle = fn(s: ^S, i: usize): f80 {{
             let pair: [2]S = .{{ *s, *s }};

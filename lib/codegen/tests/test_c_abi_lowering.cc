@@ -74,7 +74,7 @@ constexpr std::string_view AGGREGATES{R"(
     const SUF = extern struct { u: UFD, y: f32 };
     const SFUD = extern struct { x: f32, u: UFD };
     const UPL = extern union { p: ^u8, x: i64 };
-    const SHF = struct { a: f16, b: f32 };
+    @[layout(.declared)] const SHF = struct { a: f16, b: f32 };
     const SQ = struct { x: f128 };
     const SQ2 = struct { s: SQ };
     const SI = struct { x: i128 };
@@ -98,7 +98,7 @@ constexpr std::string_view AGGREGATES{R"(
     const AG = extern struct { f: f32, @[align(16)] g: f32 };
     const Big72 = extern struct { a: [9]i64 };
     const Big80 = extern struct { a: [20]i32 };
-    const HF = struct { h: f16, f: f32 };
+    @[layout(.declared)] const HF = struct { h: f16, f: f32 };
 )"};
 
 // `extern` aggregates take an `f80` only where C has one; `extern` rejects `f16`, `f128`, and

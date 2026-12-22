@@ -319,6 +319,18 @@ auto attributes::fold_attributes(gsl::span<const inst_id> body, const attribute_
         case attribute_kind::DERIVE:
         case attribute_kind::PINNED:
         case attribute_kind::MOVE_ONLY: break;
+        // AstGen keeps a `.declared` struct's order; the other layouts have their own syntax
+        case attribute_kind::LAYOUT:
+            if (const auto variant{attribute_variant(item, item.args.front(), "StructLayout")};
+                variant && *variant != "auto" && *variant != "declared") {
+                DISCARD(a_.comp_.report(a_.u_,
+                                        item.src,
+                                        sema::error::ILLEGAL_ATTRIBUTE,
+                                        fmt::format("Attribute 'layout' takes '.auto' or "
+                                                    "'.declared'; declare a '{} struct' instead",
+                                                    *variant)));
+            }
+            break;
         case attribute_kind::MARK:
             resolved.markers.emplace_back(TRY(a_.resolve_type(item.args.front(), item.src)));
             break;

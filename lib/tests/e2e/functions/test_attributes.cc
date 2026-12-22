@@ -6,7 +6,7 @@ namespace ghoti::tests {
 
 TEST_CASE("An over-aligned struct field keeps its value and offset at runtime") {
     CHECK(helpers::compile_and_run(R"(
-        const S = struct { a: u8, @[align(16)] b: u8, c: u8 };
+        @[layout(.declared)] const S = struct { a: u8, @[align(16)] b: u8, c: u8 };
         const Outer = struct { tag: u8, inner: S };
 
         let mut global_s: S = .{ .a = 1, .b = 2, .c = 3 };
