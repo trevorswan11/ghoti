@@ -395,7 +395,11 @@ auto entry::analyze_test(gsl::span<const inst_id> body) -> result<void> {
         body = body.subspan(1);
     }
 
+    const auto reported{a_.comp_.report_count()};
     const auto out{a_.analyze_body(body)};
+    if (out && a_.comp_.report_count() == reported && a_.failed_.empty()) {
+        a_.check_definedness(body);
+    }
     if (a_.terminated()) { return {}; }
 
     // A test that reaches its end passes

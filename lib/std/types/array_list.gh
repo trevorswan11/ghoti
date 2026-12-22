@@ -564,7 +564,7 @@ test ArrayList "nested lists" {
     for (0uz..4uz) |i| {
         let mut inner: ArrayList(u8) = .new();
         inner.resize(allocator, i, 'n')?;
-        outer.push(allocator, inner)?;
+        outer.push(allocator, move inner)?;
     }
     testing.expect_equal(outer.items.len, 4)?;
     testing.expect_equal(outer.items[3].items.len, 3)?;
@@ -591,16 +591,15 @@ test ArrayList "is cloned on purpose, and never copied" {
     a.extend_from_slice(allocator, "abc")?;
 
     let mut b = a.clone(allocator)?;
-    defer b.deinit(allocator);
     b.push(allocator, 'd')?;
     testing.expect(mem.eql(u8, a.items, "abc"))?;
     testing.expect(mem.eql(u8, b.items, "abcd"))?;
     testing.expect(@implements(ArrayList(u8), std.Clone))?;
 
     let mut c = move b;
+    defer c.deinit(allocator);
     c.push(allocator, 'e')?;
-    b = move c;
-    testing.expect_equal(b.items.len, 5)?;
+    testing.expect_equal(c.items.len, 5)?;
 }
 
 test ArrayList "holds move-only items, handing each on once" {
