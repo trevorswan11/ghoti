@@ -16,6 +16,8 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/int128.hh"
 #include "types/aggregates.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
@@ -23,8 +25,6 @@
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
-#include "support/big_int.hh"
-#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 

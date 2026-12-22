@@ -8,10 +8,10 @@
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 
-#include "module/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 

@@ -14,13 +14,13 @@
 #include <stdx/types.hh>
 
 #include "analysis_config.hh"
+#include "diagnostics.hh"
+#include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/snapshot.hh"
 #include "module/error.hh"
 #include "module/module.hh"
 #include "module/overlay_loader.hh"
 #include "module/parse_cache.hh"
-#include "diagnostics.hh"
-#include "driver/cmd/lsp/json.hh"
-#include "driver/cmd/lsp/snapshot.hh"
 
 namespace ghoti::lsp {
 

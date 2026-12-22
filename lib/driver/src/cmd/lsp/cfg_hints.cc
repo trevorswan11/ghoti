@@ -12,12 +12,12 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "ast/statement.hh"
+#include "driver/cmd/lsp/diagnostics.hh"
+#include "driver/cmd/lsp/json.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "sema/cfg_evaluator.hh"
 #include "sema/context.hh"
-#include "driver/cmd/lsp/diagnostics.hh"
-#include "driver/cmd/lsp/json.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

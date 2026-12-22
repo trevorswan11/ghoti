@@ -4,11 +4,11 @@
 
 #include <gsl/span>
 
-#include "module/module.hh"
-#include "module/sema/index.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

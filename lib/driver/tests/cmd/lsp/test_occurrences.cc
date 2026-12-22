@@ -9,7 +9,6 @@
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
-#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/occurrences.hh"
 #include "driver/cmd/lsp/references.hh"
@@ -17,6 +16,7 @@
 #include "driver/cmd/lsp/session.hh"
 #include "helpers/json_read.hh"
 #include "helpers/lsp_session.hh"
+#include "module/overlay_loader.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"
 #include <catch2/catch_message.hpp>

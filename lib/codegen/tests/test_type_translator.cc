@@ -11,11 +11,11 @@
 #include <llvm/TargetParser/Triple.h>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "codegen/type_translator.hh"
+#include "helpers/analysis_run.hh"
+#include "support/arena.hh"
 #include "types/type.hh"
 #include "types/type_pool.hh"
-#include "helpers/analysis_run.hh"
 
 namespace ghoti::tests {
 
@@ -24,7 +24,7 @@ TEST_CASE("Type translate primitive types") {
     llvm::Module             mod{"test", context};
     codegen::type_translator translator{context, mod};
 
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool pool{arena};
 
     auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
@@ -57,7 +57,7 @@ TEST_CASE("Type translate pointer and reference types") {
     llvm::Module             mod{"test", context};
     codegen::type_translator translator{context, mod};
 
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool pool{arena};
 
     auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
@@ -81,7 +81,7 @@ TEST_CASE("Type translate array and slice types") {
     llvm::Module             mod{"test", context};
     codegen::type_translator translator{context, mod};
 
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool pool{arena};
 
     auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
@@ -110,7 +110,7 @@ TEST_CASE("Type translate function types") {
     llvm::Module             mod{"test", context};
     codegen::type_translator translator{context, mod};
 
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool pool{arena};
 
     auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
@@ -272,7 +272,7 @@ TEST_CASE("usize/isize/slice-length follow the module's target") {
     mod.setDataLayout("e-p:32:32");
     codegen::type_translator translator{context, mod};
 
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool pool{arena};
 
     auto& isize_t{*pool[{types::type_kind::ISIZE, types::mut::CONSTANT}]};

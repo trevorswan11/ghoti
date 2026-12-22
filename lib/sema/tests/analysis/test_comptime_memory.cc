@@ -8,12 +8,12 @@
 #include <fmt/format.h>
 #include <stdx/option.hh>
 
-#include "module/memory_loader.hh"
-#include "module/sema/error.hh"
-#include "types/ip/pool.hh"
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/sema.hh"
+#include "module/memory_loader.hh"
+#include "module/sema/error.hh"
+#include "types/ip/pool.hh"
 
 namespace ghoti::tests {
 

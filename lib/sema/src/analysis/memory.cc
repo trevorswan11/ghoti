@@ -154,11 +154,11 @@ auto analyzer::reject_untyped_undefined(const operand& value, const source& src)
 }
 
 auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result<operand> {
-    auto                      rec{record(inst)};
-    const auto&               src{src_of(inst)};
-    const auto                name{rec.str_field()};
-    const auto                type_ref{written_type_of(rec.ref_field())};
-    const auto                alignment{TRY(local_alignment(rec.body_field()))};
+    auto                       rec{record(inst)};
+    const auto&                src{src_of(inst)};
+    const auto                 name{rec.str_field()};
+    const auto                 type_ref{written_type_of(rec.ref_field())};
+    const auto                 alignment{TRY(local_alignment(rec.body_field()))};
     stdx::option<types::type&> type;
     if (type_ref) { type.emplace(*TRY(resolve_type(*type_ref, src))); }
 
@@ -1770,7 +1770,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
 
     if (!type_ref && init.is<slice_literal>()) { return stdx::err{concrete(init, src).error()}; }
 
-    auto                      value{init};
+    auto                       value{init};
     stdx::option<types::type&> declared;
     if (type_ref) {
         auto& written{*TRY(resolve_type(*type_ref, src))};
@@ -2082,7 +2082,7 @@ auto analyzer::check_range_copy(inst_id view, ref from_ref, const operand& from,
     const auto dest_elem{mem_views_.at(view).elem};
 
     // An untyped `.{...}` takes the range's element type
-    stdx::option<u64>               from_len;
+    stdx::option<u64>                from_len;
     stdx::option<const types::type&> from_elem;
     if (const auto init{from.as_opt<anon_init>()};
         init && mod().tag_of(init->inst) == tag::init_array) {

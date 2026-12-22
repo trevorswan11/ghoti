@@ -15,7 +15,6 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/handle.hh"
@@ -25,24 +24,25 @@
 #include "ast/primitive.hh"
 #include "ast/statement.hh"
 #include "ast/type.hh"
+#include "support/arena.hh"
+#include "support/indent.hh"
 #include "syntax/keywords.hh"
 #include "syntax/token_type.hh"
-#include "support/indent.hh"
 
 namespace ghoti::ast {
 
 auto dumper::compare_source_asts(std::string_view s1, std::string_view s2) -> bool {
-    ast::parser    p1{s1};
-    ghoti::arena   arena;
-    ast::AST       s1_ast;
+    ast::parser  p1{s1};
+    ghoti::arena arena;
+    ast::AST     s1_ast;
     if (!p1.consume(s1_ast, arena).empty()) { return false; }
     return compare_source_asts(s1_ast, s2);
 }
 
 auto dumper::compare_source_asts(const AST& s1_ast, std::string_view s2) -> bool {
-    ast::parser    p2{s2};
-    ghoti::arena   arena;
-    ast::AST       s2_ast;
+    ast::parser  p2{s2};
+    ghoti::arena arena;
+    ast::AST     s2_ast;
     if (!p2.consume(s2_ast, arena).empty()) { return false; }
 
     std::ostringstream s1_oss, s2_oss;

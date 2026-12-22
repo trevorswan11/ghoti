@@ -20,12 +20,20 @@
 
 #include "attributes.hh"
 #include "gir/instruction.hh"
+#include "index.hh"
 #include "module/sema/error.hh"
+#include "packed.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/float128.hh"
+#include "support/int128.hh"
+#include "support/string_utils.hh"
+#include "tuples.hh"
+#include "types.hh"
 #include "types/aggregates.hh"
 #include "types/callables.hh"
 #include "types/ip/index.hh"
@@ -33,14 +41,6 @@
 #include "types/kinds.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
-#include "index.hh"
-#include "packed.hh"
-#include "support/big_int.hh"
-#include "support/float128.hh"
-#include "support/int128.hh"
-#include "support/string_utils.hh"
-#include "tuples.hh"
-#include "types.hh"
 #include "vectors.hh"
 
 namespace ghoti::sema::analysis {
@@ -135,7 +135,7 @@ auto initializers::init_as(inst_id inst, types::type& type, const source& src) -
         if (a_.mod().tag_of(inst) != tag::init_struct) { break; }
         return init_union(inst, type, src);
     case types::type_kind::ARRAY: return init_array(inst, type, src);
-    default:                     break;
+    default:                      break;
     }
 
     // An enum has no members to set, and other types have no initializer list at all

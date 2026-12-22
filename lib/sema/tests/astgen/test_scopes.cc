@@ -6,9 +6,9 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "module/sema/error.hh"
 #include "helpers/astgen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 

@@ -12,7 +12,6 @@
 #include <stdx/types.hh>
 
 #include "codegen/llvm_scope.hh"
-#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/import_completion.hh"
@@ -21,6 +20,7 @@
 #include "driver/cmd/lsp/packages.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "helpers/lsp_session.hh"
+#include "module/overlay_loader.hh"
 #include "support/diagnostic.hh"
 #include "support/path_utils.hh"
 #include "support/tempfile.hh"

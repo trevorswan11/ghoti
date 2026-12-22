@@ -11,12 +11,12 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/formatter.hh"
 #include "ast/parser.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "support/arena.hh"
 
 namespace ghoti::lsp {
 
@@ -77,9 +77,9 @@ namespace {
 // Skips `ghoti fmt`'s post-format reparse check; the editor previews edits before saving
 [[nodiscard]] auto format_document(std::string_view source_code, formatting_options opts)
     -> stdx::option<std::string> {
-    ast::parser    parser{source_code};
-    ghoti::arena   arena;
-    ast::AST       ast;
+    ast::parser  parser{source_code};
+    ghoti::arena arena;
+    ast::AST     ast;
     if (!parser.consume(ast, arena).empty()) { return stdx::none; }
     return ast::formatter::settled(ast, source_code, opts.max_width, opts.indent_spaces);
 }
@@ -92,9 +92,9 @@ struct root_lines {
 
 // A parsed text and its top-level declarations' lines, or none when it doesn't parse
 [[nodiscard]] auto roots_of(std::string_view text) -> stdx::option<std::vector<root_lines>> {
-    ast::parser    parser{text};
-    ghoti::arena   arena;
-    ast::AST       ast;
+    ast::parser  parser{text};
+    ghoti::arena arena;
+    ast::AST     ast;
     if (!parser.consume(ast, arena).empty()) { return stdx::none; }
     std::vector<root_lines> roots;
     for (const auto root : ast) {

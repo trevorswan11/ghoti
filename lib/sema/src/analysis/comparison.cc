@@ -11,6 +11,7 @@
 #include <stdx/types.hh>
 
 #include "calls.hh"
+#include "conformance.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -20,14 +21,13 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 #include "types/aggregates.hh"
 #include "types/conversions.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
-#include "conformance.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 

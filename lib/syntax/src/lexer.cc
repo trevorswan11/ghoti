@@ -11,13 +11,13 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "support/string_utils.hh"
 #include "syntax/builtins.hh"
 #include "syntax/keywords.hh"
 #include "syntax/operators.hh"
 #include "syntax/token.hh"
 #include "syntax/token_type.hh"
 #include "syntax/trvia.hh"
-#include "support/string_utils.hh"
 
 namespace ghoti::syntax {
 

@@ -25,14 +25,14 @@
 #include "ast/primitive.hh"
 #include "ast/statement.hh"
 #include "ast/type.hh"
+#include "support/counter.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 #include "syntax/builtins.hh"
 #include "syntax/error.hh"
 #include "syntax/precedence.hh"
 #include "syntax/token.hh"
 #include "syntax/token_type.hh"
-#include "support/counter.hh"
-#include "support/diagnostic.hh"
-#include "support/int128.hh"
 
 namespace ghoti::ast {
 
@@ -1415,10 +1415,10 @@ struct capture_clause {
 auto function_expr::parse(ast::parser& parser, bool is_extern)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
-    const auto                           start_token{parser.get_current_token()};
-    const bool                           signature_defaults{parser.take_signature_defaults()};
-    const ast::parser::checkpoint        fn_start{parser};
-    const ast::parser::function_scope    fn_scope{parser};
+    const auto                        start_token{parser.get_current_token()};
+    const bool                        signature_defaults{parser.take_signature_defaults()};
+    const ast::parser::checkpoint     fn_start{parser};
+    const ast::parser::function_scope fn_scope{parser};
     auto [self, parameters, impl_bounds, variadic, params_force_break]{
         TRY(parse_function_header(parser))};
 
@@ -2253,8 +2253,8 @@ auto index_expr::parse(ast::parser& parser, expr_handle array)
     }
     parser.advance();
 
-    const ast::parser::pattern_scope    plain_scope{parser, false};
-    const auto                          idx_expr{TRY(parser.parse_expression())};
+    const ast::parser::pattern_scope plain_scope{parser, false};
+    const auto                       idx_expr{TRY(parser.parse_expression())};
     TRY(parser.expect_peek(syntax::token_type_t::RBRACKET));
     return parser.add_expr<index_expr>(start_token, array, idx_expr);
 }
@@ -2721,8 +2721,8 @@ auto parse_comptime_expr(ast::parser& parser) -> stdx::result<expr_handle, synta
         const identifier_handle ident{TRY(identifier_expr::parse(parser))};
         TRY(parser.expect_peek(syntax::token_type_t::COLON));
         parser.advance();
-        const ast::parser::compile_time_scope    cx_scope{parser, true};
-        const auto                               raw_stmt{TRY(parser.parse_statement())};
+        const ast::parser::compile_time_scope cx_scope{parser, true};
+        const auto                            raw_stmt{TRY(parser.parse_statement())};
         const auto body{TRY(label_expr::deconstruct_body(parser, raw_stmt))};
         if (!body.is<block_stmt>()) {
             return make_syntax_err("Comptime labels may only be applied to blocks",
@@ -2902,9 +2902,9 @@ namespace {
 // One arm pattern, with `|` opening captures
 auto parse_arm_pattern(ast::parser& parser)
     -> stdx::result<match_pattern_handle, syntax::diagnostic> {
-    const auto                          pattern_tok{parser.get_current_token()};
-    const ast::parser::pattern_scope    pattern_scope{parser, true};
-    const auto                          pattern{TRY(parser.parse_expression())};
+    const auto                       pattern_tok{parser.get_current_token()};
+    const ast::parser::pattern_scope pattern_scope{parser, true};
+    const auto                       pattern{TRY(parser.parse_expression())};
     if (!match_pattern_handle::any_compatible(pattern->get_kind())) {
         return make_syntax_err(
             fmt::format("Unmatchable expression '{}' used as a match arm pattern",
@@ -3854,8 +3854,8 @@ namespace {
 // infer one (an interface method's must be spelled out for `dyn`)
 [[nodiscard]] auto parse_signature_again(ast::parser& parser)
     -> stdx::result<std::pair<function_header, explicit_type_id>, syntax::diagnostic> {
-    const ast::parser::function_scope    fn_scope{parser};
-    auto                                 header{TRY(parse_function_header(parser))};
+    const ast::parser::function_scope fn_scope{parser};
+    auto                              header{TRY(parse_function_header(parser))};
     DISCARD(TRY(try_parse_callconv(parser)));
     TRY(parser.expect_peek(syntax::token_type_t::COLON));
     const auto return_type{TRY([&] {

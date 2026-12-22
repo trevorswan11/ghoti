@@ -10,12 +10,12 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "module/fingerprint.hh"
 #include "module/source_loader.hh"
-#include "syntax/error.hh"
+#include "support/arena.hh"
 #include "support/source_file.hh"
+#include "syntax/error.hh"
 
 namespace ghoti::mod {
 

@@ -19,12 +19,14 @@
 #include "arith.hh"
 #include "gir/instruction.hh"
 #include "gir/semantics.hh"
+#include "heap_bytes.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
 #include "syntax/builtins.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
@@ -33,8 +35,6 @@
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
-#include "heap_bytes.hh"
-#include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {
 

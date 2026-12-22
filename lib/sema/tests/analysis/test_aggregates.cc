@@ -8,11 +8,11 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "module/sema/error.hh"
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 #include "stdx/utility.hh"
 #include "support/test.hh"
 

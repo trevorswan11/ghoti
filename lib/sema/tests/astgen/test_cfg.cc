@@ -8,21 +8,21 @@
 #include <fmt/ranges.h>
 #include <stdx/types.hh>
 
-#include "catch2/catch_message.hpp"
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/expression.hh"
 #include "ast/parser.hh"
-#include "module/sema/error.hh"
-#include "sema/astgen/astgen.hh"
-#include "sema/uir/dumper.hh"
-#include "sema/uir/uir.hh"
-#include "syntax/error.hh"
+#include "catch2/catch_message.hpp"
 #include "helpers/ast.hh"
 #include "helpers/astgen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
+#include "sema/astgen/astgen.hh"
+#include "sema/uir/dumper.hh"
+#include "sema/uir/uir.hh"
+#include "support/arena.hh"
 #include "support/diagnostic.hh"
+#include "syntax/error.hh"
 
 namespace ghoti::tests {
 
@@ -63,10 +63,10 @@ TEST_CASE("A file's @cfg(...); gates every declaration after it") {
 
 TEST_CASE("A file's @cfg(...); comes before everything else in it") {
     // The declaration before it still parses
-    ast::parser    p{"const a = 1;\n@cfg (ptr_bits == 1);"};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    const auto     errors{p.consume(ast, arena)};
+    ast::parser  p{"const a = 1;\n@cfg (ptr_bits == 1);"};
+    ghoti::arena arena;
+    ast::AST     ast;
+    const auto   errors{p.consume(ast, arena)};
     helpers::check_errors_against<syntax::diagnostic>(
         errors, syntax::diagnostic{syntax::error::MISPLACED_FILE_CFG, 1, 0});
     helpers::test_parser_fail("const S = struct { @cfg (ptr_bits == 1); };",

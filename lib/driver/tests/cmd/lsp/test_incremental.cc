@@ -15,10 +15,6 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "module/fingerprint.hh"
-#include "module/module.hh"
-#include "module/parse_cache.hh"
-#include "module/stdlib.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/hover.hh"
@@ -27,6 +23,10 @@
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/snapshot.hh"
 #include "driver/cmd/lsp/verify.hh"
+#include "module/fingerprint.hh"
+#include "module/module.hh"
+#include "module/parse_cache.hh"
+#include "module/stdlib.hh"
 #include "support/diagnostic.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"

@@ -17,12 +17,12 @@
 #include "module/sema/side_tables.hh"
 #include "sema/analysis/result.hh" // IWYU pragma: keep
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
 #include "types/alignment.hh"
 #include "types/ip/index.hh"
 #include "types/type.hh"
 #include "types/valid_range.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -87,15 +87,15 @@ struct vector_lane_at {
 // A field with `@[excludes(...)]`, which every write is checked against
 struct ranged_field {
     types::valid_range valid;
-    std::string_view  name;
+    std::string_view   name;
 };
 
 // An addressable slot that loads read and stores write
 struct place {
-    gir::value                 address;
+    gir::value                  address;
     gsl::not_null<types::type*> pointee;
-    bool                       is_mutable;
-    stdx::option<union_field>  pending{};
+    bool                        is_mutable;
+    stdx::option<union_field>   pending{};
     // A bit-packed field, read and written as bits of its aggregate
     stdx::option<packed_bits> packed{};
     // A vector's lane, read and written through its whole vector
@@ -155,7 +155,7 @@ struct merge_ref {
 
 // A module-level `let mut`, which each use reaches through its GIR global's address
 struct global_ref {
-    std::string_view           symbol;
+    std::string_view            symbol;
     gsl::not_null<types::type*> type;
     // Field and element indices to the part of it a module initializer names, of type `type`
     std::vector<u64> path{};
@@ -163,7 +163,7 @@ struct global_ref {
 
 // One step from a comptime value into one of its elements or fields
 struct comptime_step {
-    u32                        index;
+    u32                         index;
     gsl::not_null<types::type*> type;
 };
 
@@ -178,18 +178,18 @@ struct comptime_place {
 
 // A run of a compile-time array's elements, which a slice of it views
 struct memory_view {
-    comptime_place             array;
-    u64                        offset;
-    u64                        len;
+    comptime_place              array;
+    u64                         offset;
+    u64                         len;
     gsl::not_null<types::type*> elem;
-    bool                       is_mutable;
+    bool                        is_mutable;
     // The bytes between elements in a byte-addressed block, where `offset` counts bytes
     u64 stride{0};
 };
 
 // An immutable runtime value kept in a slot, read by loading it and addressed where it lies
 struct slot_value {
-    gir::value                 address;
+    gir::value                  address;
     gsl::not_null<types::type*> type;
     // A parameter the body assigns to, whose slot stores may write
     bool is_mutable{false};
@@ -230,9 +230,9 @@ struct implicit_unwrap {
 
 // A module-level aggregate `const`, which runtime code reads through its GIR global
 struct global_const {
-    std::string_view           symbol;
+    std::string_view            symbol;
     gsl::not_null<types::type*> type;
-    ip::index                  value;
+    ip::index                   value;
 };
 
 // An imported module, which only names its declarations

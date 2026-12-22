@@ -15,11 +15,15 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "ast/id.hh"
 #include "bounded_bodies.hh"
 #include "callables.hh"
 #include "calls.hh"
-#include "ast/id.hh"
+#include "decls.hh"
+#include "dyn.hh"
 #include "gir/instruction.hh"
+#include "impls.hh"
+#include "index.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -36,10 +40,6 @@
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
-#include "decls.hh"
-#include "dyn.hh"
-#include "impls.hh"
-#include "index.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -945,7 +945,7 @@ auto analyzer::with_mutability(types::type&                     type,
     // A tuple or anonymous struct is the one with each element resolved the same way
     if (const auto st{types::structural_of(type)}) {
         std::vector<gsl::not_null<types::type*>> fields;
-        bool                                    changed{false};
+        bool                                     changed{false};
         for (const auto field : st->fields) {
             auto& resolved{*TRY(with_mutability(*field, mut, src, depth + 1))};
             changed = changed || &resolved != &*field;

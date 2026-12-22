@@ -27,11 +27,11 @@
 #include "sema/analysis/result.hh"
 #include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "types/ip/pool.hh"
 #include "types/ownership.hh"
 #include "types/type.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -1518,7 +1518,7 @@ class definedness {
     const module_t& mod_;
     // The types declared `@[move_only]`, none of which means no copy needs checking
     const types::move_only_set& marked_;
-    bool                       evaluated_;
+    bool                        evaluated_;
     // Each tracked `let mut` or `let`, and its index in a path's bindings
     ankerl::unordered_dense::map<inst_id, usize> tracked_;
     std::vector<inst_id>                         order_;
@@ -1529,7 +1529,7 @@ class definedness {
     ankerl::unordered_dense::set<inst_id> returned_;
     // Whether each type met so far can be copied, and whether any of them can't
     ankerl::unordered_dense::map<const types::type*, bool> copyable_;
-    bool                                                  copies_matter_{false};
+    bool                                                   copies_matter_{false};
     // What follows the instruction being stepped in its body
     gsl::span<const inst_id> rest_;
     // How each binding tracked by its parts numbers its leaves, which `written` sets hold

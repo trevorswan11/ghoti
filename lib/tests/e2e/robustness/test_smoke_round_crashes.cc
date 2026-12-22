@@ -1,8 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include "module/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 // Crashes the fuzzer's first smoke rounds (#594) found; each must now be a clean diagnostic
 namespace ghoti::tests {

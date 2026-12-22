@@ -5,11 +5,11 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "types/instance_id.hh"
-#include "types/type.hh"
 #include "support/big_int.hh"
 #include "support/float128.hh"
 #include "support/int128.hh"
+#include "types/instance_id.hh"
+#include "types/type.hh"
 
 namespace ghoti::types {
 

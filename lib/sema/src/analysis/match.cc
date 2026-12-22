@@ -24,7 +24,9 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "gir/instruction.hh"
+#include "index.hh"
 #include "module/sema/error.hh"
+#include "packed.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
 #include "sema/analysis/operand.hh"
@@ -32,6 +34,10 @@
 #include "sema/fixes.hh"
 #include "sema/pattern.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
+#include "support/string_utils.hh"
 #include "types/aggregates.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
@@ -39,12 +45,6 @@
 #include "types/kinds.hh"
 #include "types/numbers.hh"
 #include "types/type.hh"
-#include "index.hh"
-#include "packed.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/int128.hh"
-#include "support/string_utils.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -2180,9 +2180,9 @@ auto match::known_match(const pattern::node&                                 nod
         case pattern::node_kind::ARRAY:  {
             // A string's length, and its bytes one by one
             if (const auto text{data.as_opt<std::string>()}) {
-                const auto                           bytes{*text};
-                auto& usize_type{a_.builtin(types::type_kind::USIZE)};
-                auto&                                byte{a_.comp_.ctx().get_int(8, false)};
+                const auto bytes{*text};
+                auto&      usize_type{a_.builtin(types::type_kind::USIZE)};
+                auto&      byte{a_.comp_.ctx().get_int(8, false)};
                 std::vector<stdx::option<ip::index>> out;
                 for (const auto& c : node.children) {
                     if (node.kind == pattern::node_kind::ARRAY) {

@@ -12,8 +12,8 @@
 #include "ast/statement.hh"
 #include "module/module.hh"
 #include "module/sema/index.hh"
-#include "syntax/token_type.hh"
 #include "support/diagnostic.hh"
+#include "syntax/token_type.hh"
 
 namespace ghoti::lsp {
 

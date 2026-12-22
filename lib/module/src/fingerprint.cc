@@ -17,11 +17,11 @@
 #include "ast/statement.hh"
 #include "module/module.hh"
 #include "module/text_shift.hh"
+#include "support/source_file.hh"
+#include "support/string_utils.hh"
 #include "syntax/lexer.hh"
 #include "syntax/token.hh"
 #include "syntax/token_type.hh"
-#include "support/source_file.hh"
-#include "support/string_utils.hh"
 
 namespace ghoti::mod {
 

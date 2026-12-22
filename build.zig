@@ -427,9 +427,9 @@ const TestArtifacts = struct {
             if (!install_only) test_step.dependOn(&run.step);
         }
 
-        // The ghoti-side suites under shuffled field orders, to find code that depends on them: opt-in
+        // The ghoti-side suites under shuffled field orders, to find code that depends on them
         const layout_seeds = [_][]const u8{ "1", "2", "3", "4", "5" };
-        const layout_step = b.step("test-layout-seeds", "Run the std, core and compiler_rt tests with fields shuffled by several `--randomize-layout` seeds");
+        const layout_step = b.step("test-layout-seeds", "Run the std, core, and compiler_rt tests with fields shuffled by several `--randomize-layout` seeds");
         for (suites) |suite| {
             for (layout_seeds) |seed| {
                 const run = BuildHelper.runArtifactWithEnv(b, self.ghoti, base_env);

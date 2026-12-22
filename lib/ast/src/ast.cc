@@ -2,9 +2,9 @@
 
 #include <stdx/profiler.hh>
 
-#include "support/arena.hh"
 #include "ast/expression.hh"
 #include "ast/statement.hh"
+#include "support/arena.hh"
 
 namespace ghoti::ast {
 

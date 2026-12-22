@@ -15,7 +15,6 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/dumper.hh"
 #include "ast/formatter.hh"
@@ -24,6 +23,7 @@
 #include "driver/cmd/format/options.hh"
 #include "driver/platform/win32.hh"
 #include "ghoti/config.h"
+#include "support/arena.hh"
 #include "support/diagnostic_renderer.hh"
 #include "support/source_file.hh"
 #include "support/string_utils.hh"
@@ -33,10 +33,10 @@ namespace ghoti::cmd {
 namespace format {
 
 auto describe_ast_difference(const ast::AST& original, std::string_view formatted) -> std::string {
-    ast::parser    parser{formatted};
-    ghoti::arena   arena;
-    ast::AST       reparsed;
-    const auto     diagnostics{parser.consume(reparsed, arena)};
+    ast::parser  parser{formatted};
+    ghoti::arena arena;
+    ast::AST     reparsed;
+    const auto   diagnostics{parser.consume(reparsed, arena)};
     if (!diagnostics.empty()) {
         const auto& first{diagnostics[0]};
         const auto  message{first.get_message().value_or(GHOTI_UNKNOWN_ERROR)};
@@ -131,10 +131,10 @@ auto formatter::failed() -> stdx::result<void, clap::error> {
 auto formatter::process_target(std::string_view                           source_code,
                                const stdx::option<std::string>&           display_name,
                                stdx::option<const std::filesystem::path&> file_path) -> bool {
-    ast::parser    parser{source_code};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    const auto     diagnostics{parser.consume(ast, arena)};
+    ast::parser  parser{source_code};
+    ghoti::arena arena;
+    ast::AST     ast;
+    const auto   diagnostics{parser.consume(ast, arena)};
 
     if (!diagnostics.empty()) {
         const source_file    file{source_code};

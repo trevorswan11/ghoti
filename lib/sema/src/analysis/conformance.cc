@@ -15,9 +15,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "ast/id.hh"
 #include "attributes.hh"
 #include "bounded_bodies.hh"
-#include "ast/id.hh"
+#include "dyn.hh"
+#include "impls.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -28,15 +30,13 @@
 #include "sema/analysis/result.hh"
 #include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
+#include "types.hh"
 #include "types/aggregates.hh"
 #include "types/conversions.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
-#include "dyn.hh"
-#include "impls.hh"
-#include "support/diagnostic.hh"
-#include "types.hh"
 
 namespace ghoti::sema::analysis {
 

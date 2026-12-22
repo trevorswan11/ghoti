@@ -21,16 +21,16 @@
 #include "codegen/mingw_runtime.hh"
 #include "codegen/opt_level.hh"
 #include "codegen/target.hh"
+#include "driver/clap/error.hh"
+#include "driver/cmd/c_headers.hh"
 #include "gir/module.hh"
 #include "module/file_loader.hh"
 #include "module/module.hh"
 #include "sema/astgen/astgen.hh"
 #include "sema/context.hh"
 #include "sema/warnings.hh"
-#include "target/options.hh"
-#include "driver/clap/error.hh"
-#include "driver/cmd/c_headers.hh"
 #include "support/tempfile.hh"
+#include "target/options.hh"
 
 namespace CLI { class App; } // namespace CLI
 

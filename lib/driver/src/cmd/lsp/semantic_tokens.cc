@@ -14,15 +14,15 @@
 
 #include "ast/attributes.hh"
 #include "ast/statement.hh"
-#include "module/module.hh"
-#include "module/sema/index.hh"
-#include "types/type.hh"
 #include "driver/cmd/lsp/document_symbols.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
 #include "support/diagnostic.hh"
 #include "support/path_utils.hh"
+#include "types/type.hh"
 
 namespace ghoti::lsp {
 

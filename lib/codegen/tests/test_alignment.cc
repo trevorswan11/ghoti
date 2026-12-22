@@ -9,12 +9,12 @@
 #include <llvm/Support/raw_ostream.h>
 
 #include "codegen/opt_level.hh"
-#include "module/sema/error.hh"
-#include "target/options.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 #include "support/test.hh"
+#include "target/options.hh"
 
 namespace ghoti::tests {
 

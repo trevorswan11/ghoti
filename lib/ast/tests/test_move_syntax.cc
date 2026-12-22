@@ -2,13 +2,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
-#include "syntax/error.hh"
 #include "helpers/ast.hh"
 #include "helpers/formatter.hh"
+#include "support/arena.hh"
+#include "syntax/error.hh"
 
 namespace ghoti::tests {
 

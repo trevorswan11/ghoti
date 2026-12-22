@@ -9,9 +9,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "gir/dumper.hh"
+#include "helpers/analysis.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
-#include "helpers/analysis.hh"
 
 namespace ghoti::tests {
 

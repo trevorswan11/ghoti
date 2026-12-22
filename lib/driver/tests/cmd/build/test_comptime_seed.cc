@@ -3,9 +3,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
-#include "sema/context.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
+#include "sema/context.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {

@@ -9,11 +9,11 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
+#include "helpers/codegen.hh"
+#include "helpers/sema.hh"
 #include "module/sema/error.hh"
 #include "types/conversions.hh"
 #include "types/type.hh"
-#include "helpers/codegen.hh"
-#include "helpers/sema.hh"
 
 namespace ghoti::tests {
 

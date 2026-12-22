@@ -18,15 +18,15 @@
 #include <stdx/option.hh>
 
 #include "codegen/target.hh"
+#include "fmt/base.h"
 #include "gir/module.hh" // IWYU pragma: keep
+#include "helpers/analysis.hh"
+#include "helpers/common.hh"
 #include "module/memory_loader.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "syntax/error.hh"
 #include "target/options.hh"
-#include "fmt/base.h"
-#include "helpers/analysis.hh"
-#include "helpers/common.hh"
 
 namespace ghoti::tests::helpers {
 

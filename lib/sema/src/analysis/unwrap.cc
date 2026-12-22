@@ -15,10 +15,12 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "calls.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "calls.hh"
 #include "gir/instruction.hh"
+#include "impls.hh"
+#include "match.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
@@ -30,14 +32,12 @@
 #include "sema/pattern.hh"
 #include "sema/std_names.hh"
 #include "sema/uir/uir.hh"
+#include "synthesized.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
-#include "impls.hh"
-#include "match.hh"
-#include "synthesized.hh"
 
 namespace ghoti::sema::analysis {
 

@@ -16,8 +16,8 @@
 
 #include "ast/id.hh"
 #include "sema/uir/uir.hh"
-#include "syntax/builtins.hh"
 #include "support/diagnostic.hh"
+#include "syntax/builtins.hh"
 
 namespace ghoti::sema::uir {
 

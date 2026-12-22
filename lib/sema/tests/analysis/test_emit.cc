@@ -8,11 +8,11 @@
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "gir/segment.hh"
-#include "types/type.hh"
 #include "helpers/common.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
+#include "types/type.hh"
 
 namespace ghoti::tests {
 

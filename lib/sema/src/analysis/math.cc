@@ -1064,7 +1064,7 @@ auto math::fill_byte(ip::index value, const types::type& elem, const source& src
     case types::type_kind::F32:
     case types::type_kind::F64:
     case types::type_kind::F128:  break;
-    default:                     return stdx::option<u8>{};
+    default:                      return stdx::option<u8>{};
     }
 
     const auto width{a_.bit_width(elem)};

@@ -8,10 +8,10 @@
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 
-#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "module/overlay_loader.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {

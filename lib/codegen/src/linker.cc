@@ -499,7 +499,7 @@ auto add_lto_args(std::vector<std::string>& args,
         case target::opt_level::O0: return 0;
         case target::opt_level::O1: return 1;
         case target::opt_level::O3: return 3;
-        default:            return 2;
+        default:                    return 2;
         }
     }()};
     if (triple.isOSWindows() && !triple.isWindowsGNUEnvironment()) {

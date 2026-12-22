@@ -7,10 +7,10 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "module/memory_loader.hh"
-#include "module/sema/error.hh"
 #include "helpers/analysis.hh"
 #include "helpers/sema.hh"
+#include "module/memory_loader.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 

@@ -26,7 +26,6 @@
 #include <stdx/utility.hh>
 #include <stdx/variant.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
@@ -40,10 +39,11 @@
 #include "module/sema/side_tables.hh"
 #include "module/source_loader.hh"
 #include "module/text_shift.hh"
-#include "syntax/error.hh"
-#include "syntax/token.hh"
+#include "support/arena.hh"
 #include "support/diagnostic.hh"
 #include "support/source_file.hh"
+#include "syntax/error.hh"
+#include "syntax/token.hh"
 
 namespace ghoti::mod {
 

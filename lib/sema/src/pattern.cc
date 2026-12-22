@@ -18,11 +18,11 @@
 #include <stdx/types.hh>
 
 #include "ast/id.hh"
+#include "support/big_int.hh"
+#include "support/int128.hh"
 #include "types/aggregates.hh"
 #include "types/numbers.hh"
 #include "types/type.hh"
-#include "support/big_int.hh"
-#include "support/int128.hh"
 
 namespace ghoti::sema::pattern {
 

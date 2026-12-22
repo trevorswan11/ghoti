@@ -11,7 +11,6 @@
 
 #include "codegen/llvm_scope.hh"
 #include "codegen/target.hh"
-#include "target/options.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/analyze.hh"
@@ -22,6 +21,7 @@
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/options.hh"
 
 namespace ghoti::tests {
 
@@ -38,9 +38,9 @@ namespace {
 [[nodiscard]] auto header_of(std::string_view source,
                              std::string_view name   = "api.h",
                              std::string_view triple = {}) -> std::string {
-    codegen::llvm_scope     scope;
-    tempdir                 dir{"emit_h"};
-    target::target_options  target_opts{};
+    codegen::llvm_scope    scope;
+    tempdir                dir{"emit_h"};
+    target::target_options target_opts{};
     if (!triple.empty()) { target_opts.triple_str.emplace(triple); }
     dir.write("lib.gh", source);
     std::ostringstream err;

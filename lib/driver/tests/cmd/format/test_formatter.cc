@@ -6,12 +6,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/ostream.h>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/parser.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/format/formatter.hh"
 #include "driver/cmd/format/options.hh"
+#include "support/arena.hh"
 #include "support/string_utils.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
@@ -126,9 +126,9 @@ namespace {
 
 // What the formatter's meaning check says about `formatted` standing in for `source`
 [[nodiscard]] auto difference(std::string_view source, std::string_view formatted) -> std::string {
-    ast::parser    parser{source};
-    ghoti::arena   arena;
-    ast::AST       ast;
+    ast::parser  parser{source};
+    ghoti::arena arena;
+    ast::AST     ast;
     REQUIRE(parser.consume(ast, arena).empty());
     return cmd::format::describe_ast_difference(ast, formatted);
 }

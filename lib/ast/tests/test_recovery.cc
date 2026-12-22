@@ -15,7 +15,6 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/dumper.hh"
 #include "ast/expression.hh"
@@ -25,6 +24,7 @@
 #include "ast/primitive.hh"
 #include "ast/statement.hh"
 #include "module/stdlib.hh"
+#include "support/arena.hh"
 #include "support/string_utils.hh"
 #include "support/test.hh"
 

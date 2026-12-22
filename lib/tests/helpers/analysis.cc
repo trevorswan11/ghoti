@@ -28,9 +28,9 @@
 #include "sema/cfg_evaluator.hh"
 #include "sema/context.hh"
 #include "sema/sema.hh"
-#include "target/triple.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/triple.hh"
 
 namespace ghoti::tests::helpers {
 
@@ -47,7 +47,7 @@ auto configure(sema::context& ctx, const analysis_settings& settings) -> void {
     ctx.comptime_seed   = settings.comptime_seed;
     ctx.set_target_options(settings.target_opts);
     ctx.target_info.layout.layout_seed = settings.layout_seed;
-    ctx.runtime_safety  = settings.runtime_safety;
+    ctx.runtime_safety                 = settings.runtime_safety;
 }
 
 [[nodiscard]] auto make_manager(mod::source_loader& loader, library_list libraries)

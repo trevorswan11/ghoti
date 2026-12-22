@@ -6,10 +6,10 @@
 #include <fmt/format.h>
 #include <stdx/utility.hh>
 
-#include "module/sema/error.hh"
 #include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 

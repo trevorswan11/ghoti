@@ -4,9 +4,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "support/arena.hh"
 #include "ast/dumper.hh"
 #include "helpers/ast.hh"
+#include "support/arena.hh"
 
 namespace ghoti::tests {
 

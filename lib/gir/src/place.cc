@@ -67,7 +67,7 @@ struct access {
     case types::type_kind::ARRAY:
     case types::type_kind::FRAME:
     case types::type_kind::CLOSURE: return true;
-    default:                       return false;
+    default:                        return false;
     }
 }
 

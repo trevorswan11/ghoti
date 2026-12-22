@@ -21,6 +21,8 @@ Checks: >
   -readability-inconsistent-declaration-parameter-name,
   -readability-trailing-comma,
   -readability-avoid-nested-conditional-operator,
+  -readability-qualified-auto,
+  -readability-suspicious-call-argument,
   -misc-include-cleaner,
   -misc-no-recursion,
   -misc-non-private-member-variables-in-classes,
@@ -33,6 +35,7 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -bugprone-unchecked-optional-access,
   -bugprone-exception-escape,
+  - bugprone-branch-clone,
 
 WarningsAsErrors: "*"
 

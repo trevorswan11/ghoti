@@ -15,8 +15,8 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "syntax/doc.hh"
 #include "support/unicode.hh"
+#include "syntax/doc.hh"
 
 namespace ghoti::syntax {
 

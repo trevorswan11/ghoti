@@ -9,9 +9,9 @@
 #include "sema/analysis/helpers.hh"
 #include "sema/context.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
 #include "types/conversions.hh"
 #include "types/type.hh"
-#include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {
 

@@ -16,8 +16,9 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "attributes.hh"
 #include "ast/attributes.hh"
+#include "attributes.hh"
+#include "init.hh"
 #include "module/sema/error.hh"
 #include "module/sema/side_tables.hh"
 #include "sema/analysis/analyzer.hh"
@@ -26,6 +27,8 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/int128.hh"
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
 #include "types/ip/index.hh"
@@ -33,9 +36,6 @@
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/valid_range.hh"
-#include "init.hh"
-#include "support/big_int.hh"
-#include "support/int128.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -268,7 +268,7 @@ auto reflection::type_info(types::type&                                   type,
     case types::type_kind::ENUM:     return enum_info(type, src);
     case types::type_kind::STRUCT:   return struct_info(type, src);
     case types::type_kind::UNION:    return union_info(type, src);
-    default:                        return info_union("internal", stdx::none, src);
+    default:                         return info_union("internal", stdx::none, src);
     }
 }
 
@@ -373,8 +373,8 @@ auto reflection::struct_info(types::type& type, const source& src) -> result<ip:
     }
 
     // Only a packed struct has a backing integer
-    const auto       bits{st.is_packed ? types::packed_backing_bits(st, a_.comp_.ptr_bits())
-                                       : stdx::none};
+    const auto bits{st.is_packed ? types::packed_backing_bits(st, a_.comp_.ptr_bits())
+                                 : stdx::none};
     const auto backing{bits.transform([&](u32 b) { return info_int(b, ctx.get_int(32, false)); })};
     const std::array info{
         info_field{"fields", TRY(info_slice("StructFieldInfo", std::move(fields), src))},

@@ -20,11 +20,11 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "module/fingerprint.hh"
-#include "module/parse_cache.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "helpers/json_read.hh"
 #include "helpers/lsp_session.hh"
+#include "module/fingerprint.hh"
+#include "module/parse_cache.hh"
 #include "support/env.hh"
 #include "support/path_utils.hh"
 #include "support/subprocess.hh"

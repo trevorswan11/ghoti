@@ -3,17 +3,17 @@
 #include <catch2/catch_test_macros.hpp>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/expression.hh"
 #include "ast/parser.hh"
 #include "ast/primitive.hh"
 #include "ast/statement.hh"
-#include "syntax/token.hh"
-#include "syntax/token_type.hh"
 #include "helpers/ast.hh"
+#include "support/arena.hh"
 #include "support/diagnostic.hh"
 #include "support/test.hh"
+#include "syntax/token.hh"
+#include "syntax/token_type.hh"
 
 namespace ghoti::tests {
 

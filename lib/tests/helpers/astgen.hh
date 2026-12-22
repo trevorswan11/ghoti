@@ -9,12 +9,12 @@
 #include <stdx/memory.hh>
 #include <stdx/utility.hh>
 
+#include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "sema/astgen/astgen.hh"
 #include "sema/cfg_evaluator.hh"
-#include "helpers/sema.hh"
 
 namespace ghoti::tests::helpers {
 

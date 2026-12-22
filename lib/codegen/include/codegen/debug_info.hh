@@ -18,9 +18,9 @@
 #include "ast/id.hh"
 #include "codegen/type_translator.hh"
 #include "gir/function.hh"
+#include "support/diagnostic.hh"
 #include "types/names.hh"
 #include "types/type.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::mod { struct module_t; } // namespace ghoti::mod
 
@@ -110,13 +110,13 @@ class debug_info {
         -> llvm::DIType*;
 
   private:
-    llvm::Module&                                                  module_;
-    llvm::DIBuilder                                                builder_;
-    type_translator&                                               types_;
+    llvm::Module&                                                   module_;
+    llvm::DIBuilder                                                 builder_;
+    type_translator&                                                types_;
     stdx::option<const types::type_name_map&>                       names_;
-    ankerl::unordered_dense::map<std::string, llvm::DIFile*>       files_;
+    ankerl::unordered_dense::map<std::string, llvm::DIFile*>        files_;
     ankerl::unordered_dense::map<const types::type*, llvm::DIType*> made_;
-    llvm::DICompileUnit*                                           unit_{nullptr};
+    llvm::DICompileUnit*                                            unit_{nullptr};
     // A function's type when its signature isn't known, as for code the compiler made
     llvm::DISubroutineType* unknown_type_{nullptr};
     bool                    optimized_{false};

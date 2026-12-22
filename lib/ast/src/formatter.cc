@@ -20,7 +20,6 @@
 #include <stdx/utility.hh>
 #include <stdx/variant.hh>
 
-#include "support/arena.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/handle.hh"
@@ -30,6 +29,8 @@
 #include "ast/primitive.hh"
 #include "ast/statement.hh"
 #include "ast/type.hh"
+#include "support/arena.hh"
+#include "support/diagnostic.hh"
 #include "syntax/doc.hh"
 #include "syntax/keywords.hh"
 #include "syntax/layout_engine.hh"
@@ -38,7 +39,6 @@
 #include "syntax/precedence.hh"
 #include "syntax/token_type.hh"
 #include "syntax/trvia.hh"
-#include "support/diagnostic.hh"
 #include <gsl/span>
 
 namespace ghoti::ast {
@@ -481,9 +481,9 @@ auto formatter::settled_by_reparsing(const AST&       ast,
     std::string formatted{first.str()};
     std::string previous{source};
     for (usize pass{1}; pass < MAX_PASSES && formatted != previous; ++pass) {
-        ghoti::arena   arena;
-        AST            reparsed;
-        ast::parser    parser{formatted};
+        ghoti::arena arena;
+        AST          reparsed;
+        ast::parser  parser{formatted};
         // Output that doesn't parse is left for the caller's meaning check to report
         if (!parser.consume(reparsed, arena).empty()) { break; }
 

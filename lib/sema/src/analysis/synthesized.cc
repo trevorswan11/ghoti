@@ -18,7 +18,6 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "gir/instruction.hh"
@@ -34,6 +33,10 @@
 #include "sema/analysis/result.hh"
 #include "sema/context.hh"
 #include "sema/uir/uir.hh"
+#include "support/arena.hh"
+#include "support/big_int.hh"
+#include "support/int128.hh"
+#include "types.hh"
 #include "types/alignment.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
@@ -41,9 +44,6 @@
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/valid_range.hh"
-#include "support/big_int.hh"
-#include "support/int128.hh"
-#include "types.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -101,8 +101,8 @@ namespace {
 struct field_spans {
     gsl::span<stdx::option<types::type&>>     types;
     gsl::span<stdx::option<types::alignment>> alignments;
-    gsl::span<const std::string_view>        names;
-    gsl::span<const bool>                    publics;
+    gsl::span<const std::string_view>         names;
+    gsl::span<const bool>                     publics;
 };
 
 } // namespace
@@ -197,9 +197,9 @@ auto comp::synthesized::remember_merge(const merge_key& key, types::type& merged
 }
 
 auto synthesized::analyze_merge_enums(inst_id inst) -> result<operand> {
-    const auto&                               d{a_.mod().data_of(inst)};
-    const auto&                               src{a_.src_of(inst)};
-    auto&                                     ctx{a_.comp_.ctx()};
+    const auto&                                d{a_.mod().data_of(inst)};
+    const auto&                                src{a_.src_of(inst)};
+    auto&                                      ctx{a_.comp_.ctx()};
     std::array<gsl::not_null<types::type*>, 2> sides{&a_.builtin(types::type_kind::VOID_),
                                                      &a_.builtin(types::type_kind::VOID_)};
     for (usize i{0}; i < 2; ++i) {
@@ -665,7 +665,7 @@ auto synthesized::built_anonymous(gsl::span<const synthetic_field> fields,
     if (has_layout) { return failed("an anonymous struct's layout is '.auto'"); }
 
     // An anonymous struct's fields are public whatever the descriptor says
-    std::vector<std::string_view>           names;
+    std::vector<std::string_view>            names;
     std::vector<gsl::not_null<types::type*>> types;
     for (const auto& field : fields) {
         if (field.default_value || field.alignment || !field.markers.empty()) {
@@ -747,7 +747,7 @@ auto synthesized::builtin_union(inst_id inst, gsl::span<const ref> args, const s
 
     // `tag_type` defaults to empty, so a descriptor without it is a `union(enum)`
     stdx::option<types::type&> tag_enum;
-    const auto                tag_option{TRY(known_field(desc, "tag_type", src))};
+    const auto                 tag_option{TRY(known_field(desc, "tag_type", src))};
     const auto tag_index{tag_option ? option_payload(pool, *tag_option) : stdx::none};
     if (tag_index && pool.is_type(*tag_index)) {
         auto& tag{pool.type_at(*tag_index)};

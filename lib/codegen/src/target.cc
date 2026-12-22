@@ -68,7 +68,7 @@ auto to_llvm_codegen_opt_level(target::opt_level level) noexcept -> llvm::CodeGe
     case target::opt_level::O3: return llvm::CodeGenOptLevel::Aggressive;
     case target::opt_level::Os: return llvm::CodeGenOptLevel::Default;
     case target::opt_level::Oz: return llvm::CodeGenOptLevel::Default;
-    default:            return llvm::CodeGenOptLevel::None;
+    default:                    return llvm::CodeGenOptLevel::None;
     }
 }
 

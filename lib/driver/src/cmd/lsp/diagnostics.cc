@@ -18,17 +18,17 @@
 
 #include "ast/expression.hh"
 #include "ast/statement.hh"
-#include "module/module.hh"
-#include "module/sema/error.hh"
-#include "syntax/token.hh"
-#include "syntax/token_type.hh"
-#include "types/type.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "module/module.hh"
+#include "module/sema/error.hh"
 #include "support/diagnostic.hh"
 #include "support/path_utils.hh"
 #include "support/source_file.hh"
 #include "support/string_utils.hh"
+#include "syntax/token.hh"
+#include "syntax/token_type.hh"
+#include "types/type.hh"
 
 namespace ghoti::lsp {
 

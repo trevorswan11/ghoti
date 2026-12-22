@@ -8,8 +8,8 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "module/stdlib.hh"
 #include "helpers/formatter.hh"
+#include "module/stdlib.hh"
 #include "support/path_utils.hh"
 #include "support/test.hh"
 

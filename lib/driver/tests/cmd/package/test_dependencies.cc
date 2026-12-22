@@ -12,13 +12,13 @@
 
 #include "codegen/llvm_scope.hh"
 #include "codegen/target.hh"
-#include "target/triple.hh"
 #include "driver/cmd/package.hh"
 #include "driver/package/graph.hh"
 #include "driver/package/manifest.hh"
 #include "ghoti/config.h"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/triple.hh"
 
 namespace ghoti::tests {
 

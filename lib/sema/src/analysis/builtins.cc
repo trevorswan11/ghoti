@@ -306,16 +306,16 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::CONST_CAST:
     case builtin_t::VOLATILE_CAST:
     case builtin_t::SLICE_FROM_PTR:
-    case builtin_t::SPLAT:             return builtin_cast(inst, which, args);
-    case builtin_t::REDUCE:            return vectors{*this}.builtin_reduce(args, src);
-    case builtin_t::SELECT:            return vectors{*this}.builtin_select(args, src);
-    case builtin_t::SHUFFLE:           return vectors{*this}.builtin_shuffle(args, src);
-    case builtin_t::VECTOR_LOOKUP:     return vectors{*this}.builtin_vector_lookup(args, src);
+    case builtin_t::SPLAT:            return builtin_cast(inst, which, args);
+    case builtin_t::REDUCE:           return vectors{*this}.builtin_reduce(args, src);
+    case builtin_t::SELECT:           return vectors{*this}.builtin_select(args, src);
+    case builtin_t::SHUFFLE:          return vectors{*this}.builtin_shuffle(args, src);
+    case builtin_t::VECTOR_LOOKUP:    return vectors{*this}.builtin_vector_lookup(args, src);
     case builtin_t::MASKED_LOAD:
     case builtin_t::MASKED_STORE:
     case builtin_t::GATHER:
-    case builtin_t::SCATTER:           return vectors{*this}.builtin_masked(which, args, src);
-    default:                           break;
+    case builtin_t::SCATTER:          return vectors{*this}.builtin_masked(which, args, src);
+    default:                          break;
     }
 
     UNREACHABLE("AstGen lowers `@call` and `@TypeOf` to instructions of their own");
@@ -1239,7 +1239,7 @@ auto analyzer::builtin_field_query(syntax::builtin_t    which,
 
     // A name a `@[flatten]` field brings in is asked of the type that declares it
     gsl::not_null<types::type*> owner{&asked};
-    usize                      outer_bytes{0};
+    usize                       outer_bytes{0};
     while (name) {
         const auto hop{TRY(promoted_hop(*owner, *name, src))};
         if (!hop) { break; }
@@ -1973,11 +1973,11 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
                             fmt::format("'@Vector' needs a compile-time-known {}", what));
     }};
 
-    stdx::option<big_int>     len;
+    stdx::option<big_int>      len;
     stdx::option<types::type&> lane;
-    const auto                desc{TRY(descriptor(args, "@Vector", "VectorInfo", src))};
-    const auto                len_index{TRY(synthesized{*this}.known_field(desc, "len", src))};
-    const auto                child_index{TRY(synthesized{*this}.known_field(desc, "child", src))};
+    const auto                 desc{TRY(descriptor(args, "@Vector", "VectorInfo", src))};
+    const auto                 len_index{TRY(synthesized{*this}.known_field(desc, "len", src))};
+    const auto                 child_index{TRY(synthesized{*this}.known_field(desc, "child", src))};
     if (len_index) { len = int_of(pool, *len_index); }
     if (!len) { return unknown(0, "lane count"); }
     if (!child_index || !pool.is_type(*child_index)) { return unknown(1, "lane type"); }

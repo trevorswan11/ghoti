@@ -11,10 +11,10 @@
 #include <gsl/util>
 #include <stdx/option.hh>
 
-#include "module/overlay_loader.hh"
-#include "module/parse_cache.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/snapshot.hh"
+#include "module/overlay_loader.hh"
+#include "module/parse_cache.hh"
 #include "support/env.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"

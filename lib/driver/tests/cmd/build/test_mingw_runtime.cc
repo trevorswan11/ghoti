@@ -11,7 +11,6 @@
 #include "codegen/linker.hh"
 #include "codegen/llvm_scope.hh"
 #include "codegen/target.hh"
-#include "target/options.hh"
 #include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/library.hh"
 #include "driver/cmd/build/object.hh"
@@ -22,6 +21,7 @@
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/options.hh"
 
 namespace ghoti::tests {
 
@@ -86,9 +86,9 @@ auto run_with_runtime(const stdx::option<std::filesystem::path>& mingw_dir,
                       const std::filesystem::path&               c_include) -> void {
     const std::string_view counter{GENERATE(as<std::string_view>{}, "none", "object", "library")};
     CAPTURE(counter);
-    codegen::llvm_scope           scope;
-    tempdir                       dir{"mingw_runtime_e2e"};
-    const target::target_options  target_opts{.triple_str = std::string{TRIPLE}};
+    codegen::llvm_scope          scope;
+    tempdir                      dir{"mingw_runtime_e2e"};
+    const target::target_options target_opts{.triple_str = std::string{TRIPLE}};
     dir.write("fromc.c", LIBRARY);
     dir.write("main.gh", counter == "none" ? PROGRAM : COUNTED_PROGRAM);
     dir.write("counter.gh", COUNTER);

@@ -12,6 +12,7 @@
 
 #include "ast/id.hh"
 #include "ast/statement.hh"
+#include "entry.hh"
 #include "module/fingerprint.hh"
 #include "module/module.hh"
 #include "module/text_shift.hh"
@@ -20,7 +21,6 @@
 #include "sema/analysis/operand.hh"
 #include "sema/sema.hh"
 #include "sema/uir/uir.hh"
-#include "entry.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {

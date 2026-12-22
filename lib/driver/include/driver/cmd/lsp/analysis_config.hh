@@ -9,12 +9,12 @@
 #include <stdx/types.hh>
 
 #include "codegen/target.hh"
+#include "driver/cmd/build/options.hh"
+#include "driver/cmd/c_headers.hh"
 #include "module/module.hh"
 #include "sema/context.hh"
 #include "sema/warnings.hh"
 #include "target/options.hh"
-#include "driver/cmd/build/options.hh"
-#include "driver/cmd/c_headers.hh"
 
 namespace ghoti::lsp {
 

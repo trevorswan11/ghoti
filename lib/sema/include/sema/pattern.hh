@@ -12,8 +12,8 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
-#include "types/type.hh"
 #include "support/big_int.hh"
+#include "types/type.hh"
 
 namespace ghoti::sema {
 
@@ -61,16 +61,16 @@ struct capture_site {
 };
 
 struct node {
-    node_kind                  kind{node_kind::WILDCARD};
-    stdx::option<ast::node_id> source{};
+    node_kind                   kind{node_kind::WILDCARD};
+    stdx::option<ast::node_id>  source{};
     gsl::not_null<types::type*> value_type;
-    usize                      index{0};
-    std::string_view           name{};
-    std::vector<child>         children{};
-    big_int                    lo{};
-    big_int                    hi{};
-    bool                       boolean{false};
-    std::vector<capture_site>  captures{};
+    usize                       index{0};
+    std::string_view            name{};
+    std::vector<child>          children{};
+    big_int                     lo{};
+    big_int                     hi{};
+    bool                        boolean{false};
+    std::vector<capture_site>   captures{};
 };
 
 // One alternative of one arm, tried in the order given
@@ -95,12 +95,12 @@ enum class step_kind : u8 {
 
 // A location inside the scrutinee, reached from its parent by one step
 struct occurrence {
-    stdx::opt_size       parent{};
-    step_kind            step{step_kind::ROOT};
-    usize                index{0};
-    std::string_view     name{};
+    stdx::opt_size              parent{};
+    step_kind                   step{step_kind::ROOT};
+    usize                       index{0};
+    std::string_view            name{};
     gsl::not_null<types::type*> value_type;
-    bool                 bit_packed{false};
+    bool                        bit_packed{false};
 };
 
 struct binding {
@@ -158,7 +158,7 @@ struct decision_tree {
 // One of the values a match on several values lists, named when the list names them
 struct subject {
     gsl::not_null<types::type*> value_type;
-    std::string_view     name{};
+    std::string_view            name{};
 };
 
 // Compiles first-match-wins rows into a tree. A row no path reaches can never match, and a `FAIL`

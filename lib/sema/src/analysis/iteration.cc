@@ -16,28 +16,28 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "calls.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "calls.hh"
+#include "generators.hh"
 #include "gir/instruction.hh"
+#include "heap_bytes.hh"
+#include "index.hh"
+#include "match.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
-#include "types/ip/index.hh"
-#include "types/ip/pool.hh"
-#include "types/kinds.hh"
-#include "types/type.hh"
-#include "generators.hh"
-#include "heap_bytes.hh"
-#include "index.hh"
-#include "match.hh"
 #include "support/big_int.hh"
 #include "support/diagnostic.hh"
 #include "support/int128.hh"
 #include "tuples.hh"
+#include "types/ip/index.hh"
+#include "types/ip/pool.hh"
+#include "types/kinds.hh"
+#include "types/type.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -646,10 +646,10 @@ auto iteration::run_for(inst_id                  inst,
 
     // Each iterable's values: a range counts from its start, a container lists its elements
     struct source_values {
-        stdx::option<big_int>      start;
-        bool                       descending{false};
+        stdx::option<big_int>       start;
+        bool                        descending{false};
         gsl::not_null<types::type*> elem;
-        std::vector<operand>       elements;
+        std::vector<operand>        elements;
     };
     std::vector<source_values> sources;
     stdx::option<usize>        length;

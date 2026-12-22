@@ -7,13 +7,13 @@
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 
-#include "module/sema/error.hh"
-#include "syntax/error.hh"
 #include "helpers/ast.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 #include "stdx/utility.hh"
 #include "support/test.hh"
+#include "syntax/error.hh"
 
 // Inputs the mutation fuzzer turned into compiler crashes; each must now be a clean diagnostic
 namespace ghoti::tests {

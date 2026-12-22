@@ -506,9 +506,9 @@ auto explicit_type::parse(ast::parser& parser, bool allow_trailing_brace)
     }
 
     // Parse at TYPE precedence so a following `= <init>` is not  absorbed into an assignment
-    const ast::parser::type_expression_scope    type_scope{parser};
-    const ast::parser::compile_time_scope       cx_scope{parser, true};
-    stdx::option<explicit_type_id>              id;
+    const ast::parser::type_expression_scope type_scope{parser};
+    const ast::parser::compile_time_scope    cx_scope{parser, true};
+    stdx::option<explicit_type_id>           id;
     const auto user{TRY(parser.parse_expression(syntax::bind_precedence::TYPE))};
     switch (user->get_kind()) {
     case node_kind::STRUCT_EXPRESSION:

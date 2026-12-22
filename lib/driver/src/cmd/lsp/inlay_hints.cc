@@ -16,16 +16,16 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "ast/statement.hh"
+#include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/position_index.hh"
+#include "driver/cmd/lsp/text_edit.hh"
 #include "module/module.hh"
 #include "module/sema/index.hh"
 #include "module/sema/side_tables.hh"
 #include "sema/declaration.hh"
+#include "support/diagnostic.hh"
 #include "types/names.hh"
 #include "types/type.hh"
-#include "driver/cmd/lsp/json.hh"
-#include "driver/cmd/lsp/position_index.hh"
-#include "driver/cmd/lsp/text_edit.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
 
@@ -337,13 +337,13 @@ class hint_writer {
     }
 
   private:
-    const mod::module_t&       module_;
-    const ast::AST&            tree_;
+    const mod::module_t&        module_;
+    const ast::AST&             tree_;
     const types::type_name_map& type_names_;
-    source_span                range_;
-    inlay_hint_kinds           kinds_;
-    std::vector<source_span>   generic_;
-    std::vector<hint>          hints_;
+    source_span                 range_;
+    inlay_hint_kinds            kinds_;
+    std::vector<source_span>    generic_;
+    std::vector<hint>           hints_;
 };
 
 } // namespace

@@ -10,12 +10,12 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/dumper.hh"
 #include "ast/formatter.hh"
+#include "helpers/ast.hh"
+#include "support/arena.hh"
 #include "syntax/doc.hh"
 #include "syntax/layout_engine.hh"
-#include "helpers/ast.hh"
 
 namespace ghoti::tests::helpers {
 

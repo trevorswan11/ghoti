@@ -12,9 +12,9 @@
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "gir/segment.hh"
+#include "support/diagnostic.hh"
 #include "types/alignment.hh"
 #include "types/type.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::gir {
 

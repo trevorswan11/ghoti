@@ -11,6 +11,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "generators.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -20,10 +21,9 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/stack_thread.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
-#include "generators.hh"
-#include "support/stack_thread.hh"
 
 namespace ghoti::sema::analysis {
 

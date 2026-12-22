@@ -726,7 +726,7 @@ auto generators::builtin_resume(gsl::span<const ref> args, const source& src) ->
     if (a_.is_comptime()) { return comptime_resume(frame, *gen, args, src); }
     TRY(a_.require_runtime(src));
 
-    auto& ctx{a_.comp_.ctx()};
+    auto&                   ctx{a_.comp_.ctx()};
     auto&                   address{ctx.get_pointer(types::mut::MUTABLE, ctx.get_int(8, false))};
     std::vector<gir::value> values{gir::value{a_.builder_.emit_cast(gir::instruction_kind::PTR_CAST,
                                                                     TRY(a_.as_runtime(frame, src)),

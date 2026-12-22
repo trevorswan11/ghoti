@@ -27,11 +27,10 @@
 #include <stdx/utility.hh>
 
 #include "codegen/target.hh"
-#include "module/sema/error.hh"
-#include "target/triple.hh"
 #include "ghoti/config.h"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 #include "support/diagnostic.hh"
 #include "support/env.hh"
 #include "support/int128.hh"
@@ -39,6 +38,7 @@
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/triple.hh"
 
 namespace ghoti::tests::differential {
 

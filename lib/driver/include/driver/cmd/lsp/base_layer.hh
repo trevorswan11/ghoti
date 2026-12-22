@@ -17,15 +17,15 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "driver/cmd/lsp/analysis_config.hh"
+#include "driver/cmd/lsp/diagnostics.hh"
+#include "driver/cmd/lsp/session.hh"
+#include "driver/cmd/lsp/workspace_symbols.hh"
 #include "module/module.hh"
 #include "module/overlay_loader.hh"
 #include "module/parse_cache.hh"
 #include "module/source_loader.hh"
 #include "sema/astgen/astgen.hh"
-#include "driver/cmd/lsp/analysis_config.hh"
-#include "driver/cmd/lsp/diagnostics.hh"
-#include "driver/cmd/lsp/session.hh"
-#include "driver/cmd/lsp/workspace_symbols.hh"
 #include "support/stack_thread.hh"
 
 namespace ghoti::lsp {

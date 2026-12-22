@@ -21,17 +21,17 @@
 
 #include "ast/id.hh"
 #include "codegen/type_translator.hh"
+#include "ghoti/config.h"
 #include "gir/function.hh"
 #include "gir/layout.hh"
 #include "module/module.hh"
+#include "support/int128.hh"
 #include "types/aggregates.hh"
 #include "types/callables.hh"
 #include "types/kinds.hh"
 #include "types/names.hh"
 #include "types/numbers.hh"
 #include "types/type.hh"
-#include "ghoti/config.h"
-#include "support/int128.hh"
 
 namespace ghoti::codegen {
 

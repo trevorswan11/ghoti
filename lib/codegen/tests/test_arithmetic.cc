@@ -11,13 +11,13 @@
 #include <llvm/Support/Casting.h>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "codegen/llvm_lowering.hh"
 #include "gir/instruction.hh"
+#include "helpers/common.hh"
+#include "support/arena.hh"
+#include "support/float128.hh"
 #include "types/type.hh"
 #include "types/type_pool.hh"
-#include "helpers/common.hh"
-#include "support/float128.hh"
 
 namespace ghoti::tests {
 
@@ -25,7 +25,7 @@ TEST_CASE("LLVM lowering integer and float constants") {
     llvm::LLVMContext      context;
     codegen::llvm_lowering lowering{context, "test_consts"};
 
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool pool{arena};
     auto&            i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
     auto&            f64_t{*pool[{types::type_kind::F64, types::mut::CONSTANT}]};
@@ -53,7 +53,7 @@ TEST_CASE("LLVM lowering binary arithmetic instructions") {
     llvm::LLVMContext      context;
     codegen::llvm_lowering lowering{context, "test_binary"};
 
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool pool{arena};
     lowering.use_constants(pool.intern());
     auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
@@ -139,7 +139,7 @@ TEST_CASE("LLVM lowering unary and comparison instructions") {
     llvm::LLVMContext      context;
     codegen::llvm_lowering lowering{context, "test_unary_cmp"};
 
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool pool{arena};
     lowering.use_constants(pool.intern());
     auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
@@ -198,7 +198,7 @@ TEST_CASE("LLVM lowering cast instructions") {
     llvm::LLVMContext      context;
     codegen::llvm_lowering lowering{context, "test_casts"};
 
-    ghoti::arena    arena;
+    ghoti::arena     arena;
     types::type_pool pool{arena};
     lowering.use_constants(pool.intern());
     auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};

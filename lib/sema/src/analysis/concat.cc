@@ -28,7 +28,7 @@ namespace {
 // An array's or slice's element type and whether it ends in a sentinel
 struct sequence_shape {
     types::type& elem;
-    bool        null_terminated;
+    bool         null_terminated;
 };
 
 [[nodiscard]] auto sequence_of(types::type& t) -> stdx::option<sequence_shape> {

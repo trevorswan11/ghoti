@@ -14,17 +14,17 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/formatter.hh"
 #include "ast/parser.hh"
+#include "ghoti/config.h"
 #include "module/error.hh"
 #include "module/stdlib.hh"
-#include "syntax/keywords.hh"
-#include "ghoti/config.h"
+#include "support/arena.hh"
 #include "support/file_cache.hh"
 #include "support/string_utils.hh"
 #include "support/subprocess.hh"
+#include "syntax/keywords.hh"
 #include "translate_c/model.hh"
 #include "translate_c/reader.hh"
 #include "translate_c/writer.hh"
@@ -74,9 +74,9 @@ constexpr std::chrono::hours UNUSED_TRANSLATION_AGE{24 * 30};
 
 // The translation laid out as `ghoti fmt` would, none when it isn't valid ghoti
 [[nodiscard]] auto formatted(std::string_view source) -> stdx::option<std::string> {
-    ast::parser    parser{source};
-    ghoti::arena   arena;
-    ast::AST       ast;
+    ast::parser  parser{source};
+    ghoti::arena arena;
+    ast::AST     ast;
     if (!parser.consume(ast, arena).empty()) { return stdx::none; }
     return ast::formatter::settled(ast, source);
 }

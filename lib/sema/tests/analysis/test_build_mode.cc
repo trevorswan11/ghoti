@@ -3,8 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
-#include "sema/context.hh"
 #include "helpers/analysis.hh"
+#include "sema/context.hh"
 
 namespace ghoti::tests {
 

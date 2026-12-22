@@ -1045,7 +1045,7 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
     stdx::option<types::type&> declared;
     // An immutable `Ctor(auto)` binding takes the instance its value turns out to be
     stdx::option<types::type&> pattern;
-    bool                      infers{false};
+    bool                       infers{false};
     if (d.type_body) {
         auto& type{*TRY(a_.eval_type(a_.mod().body(d.type_body), src))};
         if (type.get_data().is<types::ctor_pattern>() && !d.has(decl_flags::MUT)) {

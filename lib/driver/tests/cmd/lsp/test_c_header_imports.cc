@@ -8,10 +8,10 @@
 #include <stdx/memory.hh>
 #include <stdx/option.hh>
 
-#include "module/overlay_loader.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/navigation.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "module/overlay_loader.hh"
 #include "support/diagnostic.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"

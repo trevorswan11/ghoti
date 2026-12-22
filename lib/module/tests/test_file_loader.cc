@@ -5,10 +5,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
-#include "module/error.hh"
-#include "module/file_loader.hh"
 #include "ghoti/config.h"
 #include "helpers/common.hh"
+#include "module/error.hh"
+#include "module/file_loader.hh"
 #include "support/tempfile.hh"
 
 namespace ghoti::tests {

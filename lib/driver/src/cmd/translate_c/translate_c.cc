@@ -15,18 +15,18 @@
 #include <stdx/result.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/formatter.hh"
 #include "ast/parser.hh"
 #include "codegen/target.hh"
-#include "module/stdlib.hh"
-#include "syntax/keywords.hh"
 #include "driver/clap/error.hh"
 #include "ghoti/config.h"
+#include "module/stdlib.hh"
+#include "support/arena.hh"
 #include "support/diagnostic.hh"
 #include "support/diagnostic_renderer.hh"
 #include "support/source_file.hh"
+#include "syntax/keywords.hh"
 
 #include "translate_c/model.hh"
 #include "translate_c/reader.hh"
@@ -77,10 +77,10 @@ class header_sources {
 } // namespace
 
 auto translate_c_cmd::formatted(std::string_view source) -> stdx::option<std::string> {
-    ast::parser    parser{source};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    const auto     diagnostics{parser.consume(ast, arena)};
+    ast::parser  parser{source};
+    ghoti::arena arena;
+    ast::AST     ast;
+    const auto   diagnostics{parser.consume(ast, arena)};
     if (diagnostics.empty()) { return ast::formatter::settled(ast, source); }
 
     // What was written is the translator's, so a parse error in it is a bug to report

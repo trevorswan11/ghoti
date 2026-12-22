@@ -28,9 +28,9 @@
 #include "sema/astgen/astgen.hh"
 #include "sema/cfg_evaluator.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "syntax/token_type.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema::astgen {
 

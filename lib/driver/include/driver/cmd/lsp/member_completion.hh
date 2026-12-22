@@ -2,14 +2,14 @@
 
 #include <stdx/option.hh>
 
-#include "module/module.hh"
-#include "sema/context.hh"
-#include "types/names.hh"
-#include "types/type.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/relations.hh"
+#include "module/module.hh"
+#include "sema/context.hh"
 #include "support/diagnostic.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 
 namespace ghoti::lsp {
 

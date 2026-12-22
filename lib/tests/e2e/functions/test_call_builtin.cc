@@ -11,9 +11,9 @@
 #include <llvm/IR/Module.h>
 #include <llvm/Support/Casting.h>
 
-#include "module/sema/error.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {

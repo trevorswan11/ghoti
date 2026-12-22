@@ -10,13 +10,13 @@
 #include <stdx/types.hh>
 
 #include "gir/instruction.hh"
-#include "module/memory_loader.hh"
-#include "module/sema/error.hh"
 #include "helpers/analysis.hh"
 #include "helpers/astgen.hh"
 #include "helpers/common.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
+#include "module/memory_loader.hh"
+#include "module/sema/error.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {

@@ -15,14 +15,14 @@
 #include <stdx/types.hh>
 
 #include "codegen/target.hh"
-#include "module/stdlib.hh"
-#include "target/triple.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/package/graph.hh"
 #include "driver/package/manifest.hh"
 #include "driver/package/script.hh"
+#include "module/stdlib.hh"
 #include "support/file_cache.hh"
+#include "target/triple.hh"
 
 namespace ghoti::lsp {
 

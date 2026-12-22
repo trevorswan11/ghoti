@@ -18,7 +18,14 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "conformance.hh"
+#include "decls.hh"
+#include "dyn.hh"
+#include "generics.hh"
 #include "gir/module.hh"
+#include "impls.hh"
+#include "index.hh"
+#include "members.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -29,17 +36,10 @@
 #include "sema/analysis/result.hh"
 #include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
-#include "conformance.hh"
-#include "decls.hh"
-#include "dyn.hh"
-#include "generics.hh"
-#include "impls.hh"
-#include "index.hh"
-#include "members.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -74,12 +74,12 @@ constexpr u64 STAND_IN_MARKER{0x73746e645f696e5f};
 auto comp::bounded_bodies::make_stand_in(const unit&      owner,
                                          std::string_view name,
                                          std::string_view generic) -> types::type& {
-    const types::key_t       key{types::type_kind::STAND_IN,
-                                 types::mut::CONSTANT,
-                                 STAND_IN_MARKER,
-                                 c_.ctx_.declared_types++};
-    auto&                    type{*c_.ctx_.pool[key]};
-    const auto               id{static_cast<u32>(c_.stand_ins_.size())};
+    const types::key_t key{types::type_kind::STAND_IN,
+                           types::mut::CONSTANT,
+                           STAND_IN_MARKER,
+                           c_.ctx_.declared_types++};
+    auto&              type{*c_.ctx_.pool[key]};
+    const auto         id{static_cast<u32>(c_.stand_ins_.size())};
     type.resolve<types::stand_in>(c_.lasting_name(name), id);
     c_.stand_ins_.emplace_back<stand_in_info>(
         {.owner = &owner, .generic = c_.lasting_name(generic)});
@@ -223,7 +223,7 @@ auto bounded_bodies::check_bounded_body(generic_fn& g) -> result<void> {
     // Each `comptime T: type` and `auto` parameter gets a stand-in; packs and patterns wait
     analyzer sig{a_.comp_, *g.owner};
     sig.enter(member_context{.captures = g.captures, .pack_captures = g.pack_captures});
-    std::vector<call_arg>                   args;
+    std::vector<call_arg>                    args;
     std::vector<gsl::not_null<types::type*>> stand_ins;
     std::vector<stdx::option<types::type&>>  param_stand_ins(params.size());
     for (usize i{0}; i < params.size(); ++i) {

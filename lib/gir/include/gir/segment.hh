@@ -12,8 +12,8 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "gir/instruction.hh"
+#include "support/arena.hh"
 
 namespace ghoti::gir {
 

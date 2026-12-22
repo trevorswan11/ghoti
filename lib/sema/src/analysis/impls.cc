@@ -22,12 +22,16 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "bounded_bodies.hh"
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/handle.hh"
 #include "ast/statement.hh"
+#include "bounded_bodies.hh"
+#include "conformance.hh"
+#include "decls.hh"
+#include "dyn.hh"
+#include "generics.hh"
 #include "module/sema/error.hh"
+#include "modules.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
@@ -39,6 +43,10 @@
 #include "sema/fixes.hh"
 #include "sema/std_names.hh"
 #include "sema/uir/uir.hh"
+#include "support/arena.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
+#include "support/int128.hh"
 #include "syntax/builtins.hh"
 #include "types/aggregates.hh"
 #include "types/conversions.hh"
@@ -47,14 +55,6 @@
 #include "types/kinds.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
-#include "conformance.hh"
-#include "decls.hh"
-#include "dyn.hh"
-#include "generics.hh"
-#include "modules.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
-#include "support/int128.hh"
 #include "where.hh"
 
 namespace ghoti::sema::analysis {
@@ -287,7 +287,7 @@ auto comp::impls::bounded_impl_methods(const impl_entry& entry) -> result<void> 
     const auto& src{m.src_of(entry.inst)};
 
     // Each type parameter gets a stand-in, each value parameter an unknown value
-    analyzer                                a{c_, u};
+    analyzer                                 a{c_, u};
     std::vector<gsl::not_null<types::type*>> stand_ins;
     for (const auto param : params_of(m, shape.params)) {
         record_reader p{m, m.data_of(param).pl.extra};
@@ -968,7 +968,7 @@ auto comp::impls::has_impls(const unit& user, types::type& target) -> result<boo
 
 auto comp::impls::impl_interfaces(types::type& target)
     -> result<std::vector<gsl::not_null<types::type*>>> {
-    const auto                              matched{TRY(match_impls(impl_subject(c_, target)))};
+    const auto                               matched{TRY(match_impls(impl_subject(c_, target)))};
     std::vector<gsl::not_null<types::type*>> interfaces;
     for (const auto& group : matched->groups) {
         if (group.interface) { interfaces.emplace_back(group.interface.raw()); }
@@ -1349,10 +1349,10 @@ auto comp::impls::check_impl_coherence() -> void {
             if (shape.interface.empty()) { continue; }
             const auto& src{m.src_of(entry->inst)};
 
-            analyzer                                a{c_, u};
-            type_set_t                              vars;
+            analyzer                                 a{c_, u};
+            type_set_t                               vars;
             std::vector<gsl::not_null<types::type*>> stand_ins;
-            bool                                    usable{true};
+            bool                                     usable{true};
             for (const auto param : shape.params) {
                 record_reader p{m, m.data_of(param).pl.extra};
                 const auto    name{p.str_field()};

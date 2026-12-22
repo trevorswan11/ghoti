@@ -7,13 +7,13 @@
 #include <llvm/IR/Module.h>
 #include <stdx/types.hh>
 
-#include "syntax/error.hh"
-#include "syntax/keywords.hh"
 #include "helpers/ast.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/formatter.hh"
 #include "helpers/sema.hh"
+#include "syntax/error.hh"
+#include "syntax/keywords.hh"
 
 namespace ghoti::tests {
 

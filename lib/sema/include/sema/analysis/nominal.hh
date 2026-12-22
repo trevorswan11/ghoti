@@ -13,11 +13,11 @@
 #include "sema/analysis/instance.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
 #include "types/alignment.hh"
 #include "types/ip/index.hh"
 #include "types/type.hh"
 #include "types/valid_range.hh"
-#include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -33,11 +33,11 @@ struct impl_instance;
 
 // A struct, union or enum type a `*_decl` instruction created
 struct nominal {
-    gsl::not_null<const unit*> owner;
-    inst_id                    inst;
+    gsl::not_null<const unit*>  owner;
+    inst_id                     inst;
     gsl::not_null<types::type*> type;
-    std::string                name;
-    nominal_state              state{nominal_state::DECLARED};
+    std::string                 name;
+    nominal_state               state{nominal_state::DECLARED};
     // Created inside a comptime call, whose instance its members would need
     bool in_call{false};
     // An enum's value for each variant, in declaration order
@@ -68,12 +68,12 @@ struct nominal {
 
 // One field of a struct or union a builtin builds
 struct synthetic_field {
-    std::string                   name;
+    std::string                    name;
     gsl::not_null<types::type*>    type;
     stdx::option<types::alignment> alignment{};
-    bool                          is_public{true};
+    bool                           is_public{true};
     // The value a `@Struct` descriptor's `default_value` points at
-    stdx::option<ip::index>                 default_value{};
+    stdx::option<ip::index>                  default_value{};
     std::vector<gsl::not_null<types::type*>> markers{};
     // What a `@Struct` descriptor's `excludes` leaves the field to hold
     stdx::option<types::valid_range> valid{};
@@ -109,7 +109,7 @@ struct impl_instance {
     gsl::not_null<const impl_entry*> entry;
     gsl::not_null<types::type*>      target;
     // One per impl parameter
-    std::vector<ip::index>    params;
+    std::vector<ip::index>     params;
     stdx::option<types::type&> interface;
     // The prefix a parameterized impl's methods are named under
     std::string prefix;
@@ -201,7 +201,7 @@ struct body_method {
 };
 
 struct impl_key {
-    gsl::not_null<const impl_entry*> entry;
+    gsl::not_null<const impl_entry*>  entry;
     gsl::not_null<const types::type*> target;
     // The interface asked for, when the impl has parameters only the interface fixes
     const types::type* interface{nullptr};

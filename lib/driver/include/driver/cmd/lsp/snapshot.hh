@@ -15,11 +15,6 @@
 #include <stdx/utility.hh>
 
 #include "analysis_config.hh"
-#include "module/module.hh"
-#include "module/overlay_loader.hh"
-#include "module/parse_cache.hh"
-#include "module/source_loader.hh"
-#include "sema/context.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
@@ -27,6 +22,11 @@
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/session.hh"
 #include "driver/cmd/lsp/workspace_symbols.hh"
+#include "module/module.hh"
+#include "module/overlay_loader.hh"
+#include "module/parse_cache.hh"
+#include "module/source_loader.hh"
+#include "sema/context.hh"
 #include "support/source_file.hh"
 
 namespace ghoti::lsp {

@@ -37,14 +37,14 @@
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "gir/module.hh"
+#include "support/float_math.hh"
+#include "support/int128.hh"
 #include "syntax/builtins.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/names.hh"
 #include "types/type.hh"
 #include "types/valid_range.hh"
-#include "support/float_math.hh"
-#include "support/int128.hh"
 
 namespace ghoti::codegen {
 

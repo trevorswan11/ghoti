@@ -14,11 +14,11 @@
 #include <stdx/types.hh>
 
 #include "support/arena.hh"
+#include "support/float128.hh"
+#include "support/string_utils.hh"
 #include "types/ip/pool.hh"
 #include "types/numbers.hh"
 #include "types/type.hh"
-#include "support/float128.hh"
-#include "support/string_utils.hh"
 
 namespace ghoti::gir {
 

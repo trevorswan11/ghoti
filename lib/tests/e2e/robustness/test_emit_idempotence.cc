@@ -6,10 +6,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "module/memory_loader.hh"
 #include "helpers/analysis.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/memory_loader.hh"
 
 namespace ghoti::tests {
 

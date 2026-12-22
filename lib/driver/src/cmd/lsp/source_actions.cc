@@ -17,9 +17,9 @@
 #include "ast/expression.hh"
 #include "ast/primitive.hh"
 #include "ast/statement.hh"
-#include "module/module.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "module/module.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {

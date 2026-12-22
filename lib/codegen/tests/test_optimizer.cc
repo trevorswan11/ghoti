@@ -14,10 +14,10 @@
 #include "codegen/backend.hh"
 #include "codegen/llvm_scope.hh"
 #include "codegen/opt_level.hh"
-#include "target/options.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
+#include "target/options.hh"
 
 namespace ghoti::tests {
 

@@ -9,10 +9,10 @@
 
 #include "codegen/opt_level.hh"
 #include "codegen/target.hh"
-#include "target/options.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
+#include "target/options.hh"
 
 namespace ghoti::tests {
 

@@ -12,10 +12,10 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
+#include "support/string_utils.hh"
 #include "syntax/operators.hh"
 #include "syntax/token.hh"
 #include "syntax/token_type.hh"
-#include "support/string_utils.hh"
 
 namespace ghoti::syntax {
 

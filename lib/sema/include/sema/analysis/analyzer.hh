@@ -16,6 +16,7 @@
 
 #include "ast/attributes.hh"
 #include "ast/id.hh"
+#include "comptime.hh"
 #include "gir/builder.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
@@ -30,15 +31,14 @@
 #include "sema/analysis/result.hh"
 #include "sema/pattern.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "types/alignment.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/type.hh"
 #include "types/valid_range.hh"
-#include "comptime.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -87,7 +87,7 @@ struct bound_interface {
     using binding = std::pair<std::string_view, gsl::not_null<types::type*>>;
 
     gsl::not_null<types::type*> iface;
-    std::vector<binding>       bindings{};
+    std::vector<binding>        bindings{};
 };
 
 class addresses;
@@ -278,22 +278,22 @@ class analyzer {
 
     // One `for` iterable while its loop is emitted: a range's counter, or an index into a container
     struct iterable {
-        bool                       is_range;
-        bool                       inclusive;
-        bool                       open_upper;
-        gir::value                 counter;
+        bool                        is_range;
+        bool                        inclusive;
+        bool                        open_upper;
+        gir::value                  counter;
         gsl::not_null<types::type*> elem;
-        gir::value                 end;
-        stdx::option<gir::value>   descending;
-        gir::value                 container;
-        bool                       is_slice;
-        stdx::option<value_range>  values{};
+        gir::value                  end;
+        stdx::option<gir::value>    descending;
+        gir::value                  container;
+        bool                        is_slice;
+        stdx::option<value_range>   values{};
     };
 
     // A method's `self` argument, and the mutability of the object it came from
     struct receiver_arg {
-        operand                                value;
-        types::mut::mutability_modifiers       mut;
+        operand                          value;
+        types::mut::mutability_modifiers mut;
         // The method may write the variable the receiver is stored in, not just what it points at
         bool writes_variable{false};
     };
@@ -313,10 +313,10 @@ class analyzer {
 
     // A name a `match` arm binds, held in its own slot
     struct capture_slot {
-        std::string_view           name;
+        std::string_view            name;
         gsl::not_null<types::type*> type;
-        gir::value                 address;
-        bool                       is_void;
+        gir::value                  address;
+        bool                        is_void;
         // A `&v` or `^v` capture holds the address of what it names
         bool is_alias;
         // A destructuring's name, declared again from its path after the match, so never stored
@@ -337,9 +337,9 @@ class analyzer {
         ref     operand_ref;
         operand given;
         // Read through a compile-time reference, unlike `given`
-        operand                    scrutinee;
+        operand                     scrutinee;
         gsl::not_null<types::type*> type;
-        bool                       through_ref;
+        bool                        through_ref;
         // Whether a `&mut` pattern can reach it, when it is reached through a reference
         stdx::option<bool> ref_mutable;
         source             src;

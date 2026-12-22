@@ -10,6 +10,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "init.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -17,12 +18,11 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/int128.hh"
+#include "types.hh"
 #include "types/aggregates.hh"
 #include "types/ip/pool.hh"
 #include "types/type.hh"
-#include "init.hh"
-#include "support/int128.hh"
-#include "types.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -122,7 +122,7 @@ auto tuples::tuple_slice(const types::struct_t& tuple,
                                            len == 1 ? "" : "s"));
     }
 
-    std::vector<operand>                    values;
+    std::vector<operand>                     values;
     std::vector<gsl::not_null<types::type*>> types;
     for (auto i{static_cast<usize>(lo)}; i < static_cast<usize>(hi); ++i) {
         values.emplace_back(TRY(a_.field_value(object_ref, tuple.field_names[i], src)));

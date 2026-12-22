@@ -20,17 +20,17 @@
 #include "ast/id.hh"
 #include "ast/kind.hh"
 #include "ast/statement.hh"
+#include "driver/clap/error.hh"
+#include "ghoti/config.h"
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "sema/astgen/astgen.hh"
 #include "sema/cfg_evaluator.hh"
 #include "sema/context.hh"
 #include "sema/sema.hh"
+#include "support/diagnostic.hh"
 #include "types/ip/pool.hh"
 #include "types/type.hh"
-#include "driver/clap/error.hh"
-#include "ghoti/config.h"
-#include "support/diagnostic.hh"
 
 namespace ghoti::package {
 

@@ -15,18 +15,18 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/handle.hh"
 #include "ast/id.hh"
 #include "ast/kind.hh"
+#include "support/arena.hh"
+#include "support/counter.hh"
+#include "support/diagnostic.hh"
 #include "syntax/error.hh"
 #include "syntax/lexer.hh"
 #include "syntax/precedence.hh"
 #include "syntax/token.hh"
 #include "syntax/token_type.hh"
-#include "support/counter.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::ast {
 

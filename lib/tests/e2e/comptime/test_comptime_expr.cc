@@ -7,12 +7,12 @@
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
-#include "module/sema/error.hh"
-#include "syntax/error.hh"
 #include "helpers/ast.hh"
 #include "helpers/codegen.hh"
 #include "helpers/formatter.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
+#include "syntax/error.hh"
 
 namespace ghoti::tests {
 

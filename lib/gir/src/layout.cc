@@ -1,4 +1,3 @@
-#include "target/layout.hh"
 #include "gir/layout.hh"
 
 #include <algorithm>
@@ -11,12 +10,13 @@
 #include <vector>
 
 #include <gsl/span>
-
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
+#include "support/string_utils.hh"
+#include "target/layout.hh"
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
 #include "types/callables.hh"
@@ -42,7 +42,7 @@ namespace {
 [[nodiscard]] auto int_abi_bytes(u16 bits, const target::type_layout& layout) -> usize {
     if (bits == 0) { return 0; }
     const auto align{int_abi_align(bits, layout)};
-    return ((static_cast<usize>(bits) + 7) / 8 + align - 1) / align * align;
+    return (((static_cast<usize>(bits) + 7) / 8) + align - 1) / align * align;
 }
 
 [[nodiscard]] auto is_tagged(const types::union_t& un) -> bool {
@@ -101,18 +101,12 @@ namespace {
     return z ^ (z >> 31U);
 }
 
-[[nodiscard]] auto name_hash(std::string_view name) noexcept -> u64 {
-    u64 hash{0xCBF29CE484222325ULL};
-    for (const auto c : name) { hash = (hash ^ static_cast<u8>(c)) * 0x100000001B3ULL; }
-    return hash;
-}
-
 // Field indices in memory order: by alignment, or shuffled from a seed, where `reorder` allows
 [[nodiscard]] auto memory_order(gsl::span<const usize> aligns,
                                 bool                   reorder,
                                 stdx::option<u64>      shuffle = stdx::none) -> std::vector<usize> {
     std::vector<usize> order(aligns.size());
-    std::iota(order.begin(), order.end(), usize{0});
+    std::ranges::iota(order, usize{0});
     if (!reorder) { return order; }
     if (!shuffle) {
         std::ranges::stable_sort(order, std::greater{}, [&](usize i) { return aligns[i]; });
@@ -133,7 +127,7 @@ namespace {
     if (!layout.layout_seed) { return stdx::none; }
     u64 seed{mix(*layout.layout_seed, aligns.size())};
     for (usize i{0}; i < aligns.size(); ++i) {
-        seed = mix(mix(seed, aligns[i]), name_hash(name_at(i)));
+        seed = mix(mix(seed, aligns[i]), string_utils::digest::of(name_at(i)));
     }
     return seed;
 }
@@ -173,8 +167,8 @@ struct field_niches {
         }
     }
 
-    const target::type_layout&  layout;
-    stdx::option<niche>         best{};
+    const target::type_layout& layout;
+    stdx::option<niche>        best;
 };
 
 } // namespace

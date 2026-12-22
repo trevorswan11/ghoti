@@ -12,11 +12,11 @@
 #include <stdx/types.hh>
 
 #include "codegen/target.hh"
-#include "sema/context.hh"
-#include "target/triple.hh"
 #include "driver/package/manifest.hh"
+#include "sema/context.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/triple.hh"
 
 namespace ghoti::tests {
 

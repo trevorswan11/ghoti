@@ -9,7 +9,6 @@
 #include <stdx/types.hh>
 
 #include "codegen/target.hh"
-#include "target/triple.hh"
 #include "driver/clap/error.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/object.hh"
@@ -19,6 +18,7 @@
 #include "ghoti/config.h"
 #include "support/subprocess.hh"
 #include "support/test.hh"
+#include "target/triple.hh"
 
 namespace ghoti::tests {
 

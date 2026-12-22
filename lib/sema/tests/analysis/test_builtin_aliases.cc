@@ -16,14 +16,14 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "helpers/analysis.hh"
+#include "helpers/common.hh"
 #include "module/file_loader.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
 #include "module/stdlib.hh"
 #include "sema/context.hh"
 #include "sema/std_names.hh"
-#include "helpers/analysis.hh"
-#include "helpers/common.hh"
 #include "support/tempfile.hh"
 
 namespace ghoti::tests {

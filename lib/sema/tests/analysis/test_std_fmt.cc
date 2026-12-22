@@ -7,11 +7,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "helpers/analysis.hh"
+#include "helpers/common.hh"
 #include "module/file_loader.hh"
 #include "module/sema/error.hh"
 #include "module/stdlib.hh"
-#include "helpers/analysis.hh"
-#include "helpers/common.hh"
 #include "support/diagnostic.hh"
 #include "support/tempfile.hh"
 

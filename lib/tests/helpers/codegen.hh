@@ -16,9 +16,9 @@
 #include "codegen/opt_level.hh"
 #include "codegen/target.hh"
 #include "gir/module.hh"
+#include "helpers/sema.hh"
 #include "sema/context.hh"
 #include "target/options.hh"
-#include "helpers/sema.hh"
 
 namespace ghoti::tests::helpers {
 

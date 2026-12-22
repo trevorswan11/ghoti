@@ -13,15 +13,15 @@
 #include <stdx/types.hh>
 
 #include "gir/dumper.hh"
+#include "helpers/analysis.hh"
 #include "module/sema/error.hh"
 #include "sema/sema.hh"
-#include "types/ip/index.hh"
-#include "types/ip/pool.hh"
-#include "types/type.hh"
-#include "helpers/analysis.hh"
 #include "support/big_int.hh"
 #include "support/int128.hh"
 #include "support/test.hh"
+#include "types/ip/index.hh"
+#include "types/ip/pool.hh"
+#include "types/type.hh"
 
 namespace ghoti::tests::helpers {
 

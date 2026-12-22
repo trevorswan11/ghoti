@@ -8,10 +8,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
-#include "module/memory_loader.hh"
-#include "module/sema/error.hh"
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
+#include "module/memory_loader.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 

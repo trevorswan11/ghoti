@@ -4,15 +4,15 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
-#include "support/arena.hh"
 #include "ast/ast.hh"
 #include "ast/expression.hh"
 #include "ast/handle.hh"
 #include "ast/id.hh"
 #include "ast/parser.hh"
 #include "ast/statement.hh"
-#include "syntax/error.hh"
 #include "helpers/ast.hh"
+#include "support/arena.hh"
+#include "syntax/error.hh"
 
 namespace ghoti::tests {
 
@@ -37,10 +37,10 @@ template <typename Expr> auto first_decl_value(const ast::AST& ast) -> const Exp
 
 // The `MISPLACED_DOC_COMMENT` errors parsing `source` reports.
 auto misplaced_docs(std::string_view source) -> usize {
-    ast::parser    p{source};
-    ghoti::arena   arena;
-    ast::AST       ast;
-    usize          count{0};
+    ast::parser  p{source};
+    ghoti::arena arena;
+    ast::AST     ast;
+    usize        count{0};
     for (const auto& diag : p.consume(ast, arena)) {
         if (diag.get_error() == syntax::error::MISPLACED_DOC_COMMENT) { ++count; }
     }

@@ -20,16 +20,16 @@
 #include "codegen/linker.hh"
 #include "codegen/runtime_libcalls.hh"
 #include "codegen/target.hh"
-#include "runtime/compiler_rt.hh"
-#include "target/options.hh"
-#include "target/triple.hh"
 #include "ghoti/config.h"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "runtime/compiler_rt.hh"
 #include "support/env.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
 #include "support/test.hh"
+#include "target/options.hh"
+#include "target/triple.hh"
 
 namespace ghoti::tests {
 
@@ -200,8 +200,8 @@ TEST_CASE("A builtin compiled into a call to itself trips the recursion guard") 
 
 TEST_CASE("The shipped compiler_rt builds for every tier-1 target") {
     for (const std::string_view triple : tier_one_triples) {
-        const target::target_options  target_opts{.triple_str = std::string{triple}};
-        const tempfile                object{"shipped_compiler_rt.o"};
+        const target::target_options target_opts{.triple_str = std::string{triple}};
+        const tempfile               object{"shipped_compiler_rt.o"};
         REQUIRE(emit_program_object(f128_program, object.path, target_opts));
         CHECK_FALSE(UNWRAP(runtime::compiler_rt_imports(object.path, target_opts)).empty());
 
@@ -221,8 +221,8 @@ TEST_CASE("A compiler_rt that uses std builds for every tier-1 target") {
         };
     )"};
     for (const std::string_view triple : tier_one_triples) {
-        const target::target_options  target_opts{.triple_str = std::string{triple}};
-        const tempfile                object{"std_compiler_rt.o"};
+        const target::target_options target_opts{.triple_str = std::string{triple}};
+        const tempfile               object{"std_compiler_rt.o"};
         REQUIRE(emit_program_object(f128_program, object.path, target_opts));
         const auto archive{UNWRAP(runtime::resolve_compiler_rt(
             target_opts, object.path, runtime::make_compiler_rt_options(rt.root)))};
@@ -232,8 +232,8 @@ TEST_CASE("A compiler_rt that uses std builds for every tier-1 target") {
 }
 
 TEST_CASE("compiler_rt imports are the runtime libcalls an object leaves undefined") {
-    const target::target_options  target_opts{.triple_str = "x86_64-unknown-linux-gnu"};
-    const tempfile                object{"compiler_rt_imports.o"};
+    const target::target_options target_opts{.triple_str = "x86_64-unknown-linux-gnu"};
+    const tempfile               object{"compiler_rt_imports.o"};
     REQUIRE(emit_program_object(f128_program, object.path, target_opts));
     const auto imports{UNWRAP(runtime::compiler_rt_imports(object.path, target_opts))};
     CHECK(std::ranges::contains(imports, "__addtf3"));
@@ -268,12 +268,12 @@ TEST_CASE("Runtime libcall names follow the target") {
 }
 
 TEST_CASE("Self-calling builtins are found in any target's assembly") {
-    const target::target_options  linux_opts{.triple_str = "x86_64-unknown-linux-gnu"};
-    constexpr std::string_view    self_call{"__addtf3:\n"
-                                            "# %bb.0:\n"
-                                            ".LBB0_1:\n"
-                                            "\tjmp\t__addtf3@PLT\n"
-                                            "\t.size\t__addtf3, .Lfunc_end0-__addtf3\n"};
+    const target::target_options linux_opts{.triple_str = "x86_64-unknown-linux-gnu"};
+    constexpr std::string_view   self_call{"__addtf3:\n"
+                                           "# %bb.0:\n"
+                                           ".LBB0_1:\n"
+                                           "\tjmp\t__addtf3@PLT\n"
+                                           "\t.size\t__addtf3, .Lfunc_end0-__addtf3\n"};
     CHECK(runtime::find_self_calling_libcalls(self_call, linux_opts) ==
           std::vector<std::string>{"__addtf3"});
 
@@ -285,10 +285,10 @@ TEST_CASE("Self-calling builtins are found in any target's assembly") {
                                           "\tcallq\thelper\n"};
     CHECK(runtime::find_self_calling_libcalls(other_call, linux_opts).empty());
 
-    const target::target_options  macos_opts{.triple_str = "arm64-apple-macos"};
-    constexpr std::string_view    macho{"___addtf3:\n"
-                                        "Ltmp0:\n"
-                                        "\tb\t___addtf3\n"};
+    const target::target_options macos_opts{.triple_str = "arm64-apple-macos"};
+    constexpr std::string_view   macho{"___addtf3:\n"
+                                       "Ltmp0:\n"
+                                       "\tb\t___addtf3\n"};
     CHECK(runtime::find_self_calling_libcalls(macho, macos_opts) ==
           std::vector<std::string>{"__addtf3"});
 }
@@ -357,10 +357,10 @@ TEST_CASE("A program's memory routines and stack probe come from compiler_rt") {
     )"};
 
     const auto imports{[&](std::string_view triple) {
-        auto                          ctx{helpers::checked_program(source)};
-        const tempfile                object{"rt_imports.o"};
-        llvm::LLVMContext             context;
-        const target::target_options  target_opts{.triple_str = std::string{triple}};
+        auto                         ctx{helpers::checked_program(source)};
+        const tempfile               object{"rt_imports.o"};
+        llvm::LLVMContext            context;
+        const target::target_options target_opts{.triple_str = std::string{triple}};
         REQUIRE(helpers::emit_object(*ctx, context, object.path, target_opts));
         return UNWRAP(runtime::compiler_rt_imports(object.path, target_opts));
     }};

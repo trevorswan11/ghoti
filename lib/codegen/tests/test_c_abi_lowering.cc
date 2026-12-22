@@ -30,11 +30,11 @@
 #include "codegen/c_abi.hh"
 #include "codegen/opt_level.hh"
 #include "codegen/target.hh"
-#include "target/options.hh"
 #include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
+#include "target/options.hh"
 
 // The expected signatures are what clang 23 emits for the same C prototypes (tests/ffi/cabi.c),
 // so these pin targets the suite can't run natively

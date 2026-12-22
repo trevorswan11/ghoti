@@ -22,19 +22,6 @@
 #include "ast/id.hh"
 #include "ast/primitive.hh"
 #include "ast/statement.hh"
-#include "module/module.hh"
-#include "module/sema/index.hh"
-#include "module/sema/side_tables.hh"
-#include "sema/declaration.hh"
-#include "sema/std_names.hh"
-#include "syntax/builtins.hh"
-#include "syntax/keyword_docs.hh"
-#include "syntax/keywords.hh"
-#include "syntax/lexer.hh"
-#include "syntax/token.hh"
-#include "syntax/token_type.hh"
-#include "types/names.hh"
-#include "types/type.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
@@ -44,7 +31,20 @@
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/symbol_record.hh"
 #include "driver/cmd/lsp/text_edit.hh"
+#include "module/module.hh"
+#include "module/sema/index.hh"
+#include "module/sema/side_tables.hh"
+#include "sema/declaration.hh"
+#include "sema/std_names.hh"
 #include "support/diagnostic.hh"
+#include "syntax/builtins.hh"
+#include "syntax/keyword_docs.hh"
+#include "syntax/keywords.hh"
+#include "syntax/lexer.hh"
+#include "syntax/token.hh"
+#include "syntax/token_type.hh"
+#include "types/names.hh"
+#include "types/type.hh"
 
 namespace ghoti::lsp {
 
@@ -300,7 +300,7 @@ auto render_hover_type(const types::type&                                     ty
                        const stdx::option<std::vector<sema::callable_param>>& names,
                        const types::type_name_map& type_names) -> std::string {
     gsl::not_null<const types::type*> target{&type};
-    std::string_view                 prefix;
+    std::string_view                  prefix;
     if (const auto p{type.get_data().as_opt<types::pointer>()}) {
         prefix = "^";
         target = &p->underlying;
@@ -333,10 +333,10 @@ auto capture_clause_of(const types::type& type) -> stdx::option<std::string> {
         const auto name{stdx::string::substr(capture.name, 0, capture.name.find('#'))};
         const auto prefix{[&] {
             switch (capture.mode) {
-            case types::capture_mode::OWNED:         return "mut ";
-            case types::capture_mode::REF:           return "&";
-            case types::capture_mode::MUT_REF:       return "&mut ";
-            default:                                 return "";
+            case types::capture_mode::OWNED:   return "mut ";
+            case types::capture_mode::REF:     return "&";
+            case types::capture_mode::MUT_REF: return "&mut ";
+            default:                           return "";
             }
         }()};
         auto       entry{fmt::format("{}{}", prefix, name)};

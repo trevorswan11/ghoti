@@ -117,7 +117,7 @@ auto type_translator::translate(const types::type& type) -> llvm::Type* {
     case types::type_kind::UNDEFINED: return get_void_ty();
     // These should never survive to codegen; treat reaching here as an internal-compiler error.
     case types::type_kind::POISON:    UNREACHABLE("POISON type reached codegen");
-    default:                         UNREACHABLE("Unhandled type kind in codegen::type_translator");
+    default: UNREACHABLE("Unhandled type kind in codegen::type_translator");
     }
 }
 
@@ -266,7 +266,7 @@ auto type_translator::set_padded_body(llvm::StructType*            struct_ty,
 
     // Elements go in memory order, which ghoti may have chosen apart from declaration order
     std::vector<usize> order(element_types.size());
-    std::iota(order.begin(), order.end(), usize{0});
+    std::ranges::iota(order, usize{0});
     // A zero-sized element shares its offset with the next, so it goes before it
     std::ranges::stable_sort(order, {}, [&](usize i) {
         return std::pair{wanted.offsets[i], dl.getTypeAllocSize(element_types[i]).getFixedValue()};

@@ -268,8 +268,8 @@ auto type_checks::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
         TRY(check_element(elem, src));
     }
 
-    auto&                         ctx{a_.comp_.ctx()};
-    const auto                    mut{container_mutability(bits)};
+    auto&                          ctx{a_.comp_.ctx()};
+    const auto                     mut{container_mutability(bits)};
     stdx::option<types::alignment> alignment;
     if (a_.mod().tag_of(inst) == tag::ptr_type_aligned ||
         a_.mod().tag_of(inst) == tag::slice_type_aligned) {
@@ -337,18 +337,17 @@ auto type_checks::analyze_fn_type(inst_id inst) -> result<operand> {
     }
 
     // Neither end of a function type may be inferred or have no size
-    const auto check{[&](types::type&     type,
-                         const source&    at,
-                         std::string_view end) -> result<void> {
-        if (type.get_kind() == types::type_kind::AUTO && !is_pattern) {
-            return a_.comp_.report(a_.u_,
-                                   at,
-                                   sema::error::ILLEGAL_AUTO_USAGE,
-                                   fmt::format("Function types cannot have 'auto' {}", end));
-        }
+    const auto check{
+        [&](types::type& type, const source& at, std::string_view end) -> result<void> {
+            if (type.get_kind() == types::type_kind::AUTO && !is_pattern) {
+                return a_.comp_.report(a_.u_,
+                                       at,
+                                       sema::error::ILLEGAL_AUTO_USAGE,
+                                       fmt::format("Function types cannot have 'auto' {}", end));
+            }
 
-        return check_passable(type, at);
-    }};
+            return check_passable(type, at);
+        }};
 
     auto& ctx{a_.comp_.ctx()};
     auto  param_types{ctx.pool.get_many_unsafe(params.size())};

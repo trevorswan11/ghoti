@@ -31,6 +31,7 @@
 #include "ast/attributes.hh"
 #include "gir/const_value.hh"
 #include "module/module.hh"
+#include "support/string_utils.hh"
 #include "syntax/keywords.hh"
 #include "syntax/token_type.hh"
 #include "types/aggregates.hh"
@@ -41,7 +42,6 @@
 #include "types/type.hh"
 #include "types/type_pool.hh"
 #include "types/vectors.hh"
-#include "support/string_utils.hh"
 
 namespace ghoti::sema {
 
@@ -398,7 +398,7 @@ const std::string_view BUILTIN_MODULE_SOURCE{reinterpret_cast<const char*>(g_bui
 [[nodiscard]] auto cpu_builtin_source(const target::target_options& target_opts) -> std::string {
     // Only the target's own family: code naming another architecture's features sits behind an
     // `@cfg` that removes it, and resolving every family's enum would slow every compilation
-    const auto cpu{target::resolve_target_cpu(target_opts)};
+    const auto  cpu{target::resolve_target_cpu(target_opts)};
     const auto  target_family{target::target_info::resolve(target_opts.triple_str).cpu_family};
     std::string out;
     if (target_family) {
@@ -534,7 +534,7 @@ auto context::default_concrete(types::type& t) -> types::type& {
         }
         return get_int(32, true);
     case types::type_kind::COMPTIME_FLOAT: return get_builtin_resolved_type(types::type_kind::F64);
-    default:                        return t;
+    default:                               return t;
     }
 }
 

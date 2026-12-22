@@ -19,6 +19,8 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "entry.hh"
+#include "frames.hh"
 #include "gir/instruction.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -28,14 +30,12 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
+#include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/type.hh"
-#include "entry.hh"
-#include "frames.hh"
-#include "support/big_int.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -500,7 +500,7 @@ auto analyzer::require_comptime_int(const operand& op, const source& src) -> res
 auto analyzer::at_comptime_boundary(result<operand> value, const source& src) -> result<operand> {
     // A `@skip` the evaluation ran skips the test here
     if (!value && value.error() == stop::SKIP) {
-        auto& ctx{comp_.ctx()};
+        auto&      ctx{comp_.ctx()};
         auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
         const auto message{comp_.constants().intern(comp_.take_skip(), text_type)};
         if (!gir_fn_) {
