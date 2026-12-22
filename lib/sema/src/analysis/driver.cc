@@ -333,7 +333,7 @@ auto compilation::run(bool keep) -> outcome {
         out.diagnostics = std::move(diagnostics_);
         return out;
     }
-    if (keep) { return out; }
+    if (keep || !opts_.emit) { return out; }
 
     mark_root_items();
     // Results and temporaries are written where they end up, never copied there

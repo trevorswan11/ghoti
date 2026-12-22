@@ -78,6 +78,8 @@ struct analyze_options {
     bool index{false};
     // Under `check_all`, a test build also analyzes the tests of every module it checks in full
     bool test_all{false};
+    // Whether the outcome holds the program's GIR, which checking alone has no use for
+    bool emit{true};
     // Modules an earlier analysis already checked, analyzed only where something reaches them
     ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> checked_before{};
     // Stops the analysis at its next declaration once set, leaving it incomplete
