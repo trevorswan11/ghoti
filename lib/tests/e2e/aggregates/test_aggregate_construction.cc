@@ -53,8 +53,6 @@ TEST_CASE("`@Struct` constructs a struct type from a `StructInfo` descriptor") {
                     .{ .name = "x", .@"type" = i32 },
                     .{ .name = "y", .@"type" = i32 },
                 },
-                .is_extern = false,
-                .is_packed = false,
                 .backing_bits = .none,
             });
             let mut v: T = .{ .x = 10, .y = 20 };
@@ -85,8 +83,6 @@ TEST_CASE("`@Struct` applies a field's own `default_value`") {
                     .{ .name = "x", .@"type" = i32 },
                     .{ .name = "y", .@"type" = i32, .default_value = .some(@ptrCast(^opaque, ^99)) },
                 },
-                .is_extern = false,
-                .is_packed = false,
                 .backing_bits = .none,
             });
             let mut v: T = .{ .x = 1 };
@@ -104,8 +100,6 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<module-scope const>`") {
                     .{ .name = "x", .@"type" = i32 },
                     .{ .name = "y", .@"type" = i32, .default_value = .some(@ptrCast(^opaque, ^DEFAULT_Y)) },
                 },
-                .is_extern = false,
-                .is_packed = false,
                 .backing_bits = .none,
             });
             let mut v: T = .{ .x = 1 };
@@ -125,8 +119,6 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<local const>`") {
                        .@"type" = i32,
                        .default_value = .some(@ptrCast(^opaque, ^local_default)) },
                 },
-                .is_extern = false,
-                .is_packed = false,
                 .backing_bits = .none,
             });
             let mut v: T = .{ .x = 1 };
@@ -164,8 +156,6 @@ TEST_CASE("`@Struct`'s `default_value` accepts a struct-typed value") {
                        .@"type" = Point,
                        .default_value = .some(@ptrCast(^opaque, ^Point{ .a = 3, .b = 4 })) },
                 },
-                .is_extern = false,
-                .is_packed = false,
                 .backing_bits = .none,
             });
             let mut v: T = .{ .x = 1 };
@@ -183,8 +173,6 @@ TEST_CASE("`@Struct`'s `default_value` accepts an array-typed value") {
                        .@"type" = [2]i32,
                        .default_value = .some(@ptrCast(^opaque, ^[2]i32{ 5, 6 })) },
                 },
-                .is_extern = false,
-                .is_packed = false,
                 .backing_bits = .none,
             });
             let mut v: T = .{};
@@ -205,8 +193,6 @@ TEST_CASE("`@Struct`'s `default_value` recurses through a nested aggregate") {
                        .default_value = .some(@ptrCast(
                            ^opaque, ^Outer{ .inner = .{ .n = 7 }, .tag = 2 })) },
                 },
-                .is_extern = false,
-                .is_packed = false,
                 .backing_bits = .none,
             });
             let mut v: T = .{};
@@ -231,8 +217,6 @@ TEST_CASE("`@Struct`'s `default_value` accepts `^<cross-module const>`") {
                            .@"type" = i32,
                            .default_value = .some(@ptrCast(^opaque, ^defaults.DEFAULT_Y)) },
                     },
-                    .is_extern = false,
-                    .is_packed = false,
                     .backing_bits = .none,
                 });
                 let mut v: T = .{ .x = 1 };
@@ -269,8 +253,6 @@ TEST_CASE("`@Struct` widens an unsuffixed float `default_value` to a narrower fi
                     .{ .name = "x", .@"type" = f32 },
                     .{ .name = "y", .@"type" = f32, .default_value = .some(@ptrCast(^opaque, ^1.0f32)) },
                 },
-                .is_extern = false,
-                .is_packed = false,
                 .backing_bits = .none,
             });
             let mut v: T = .{ .x = 2f32 };
@@ -286,8 +268,6 @@ TEST_CASE("`@Struct` diagnoses a field descriptor with a typo'd key instead of c
                 .fields = &.{
                     .{ .name = "x", .type_ = i32 },
                 },
-                .is_extern = false,
-                .is_packed = false,
                 .backing_bits = .none,
             });
             let mut v: T = .{ .x = 1 };
@@ -304,8 +284,6 @@ TEST_CASE("`@Struct`/`@Union`/`@Enum` infer an implicit `.{...}` descriptor's ty
                 .fields = &.{
                     .{ .name = "x", .@"type" = i32 },
                 },
-                .is_extern = false,
-                .is_packed = false,
                 .backing_bits = .none,
             });
             const U = @Union(.{

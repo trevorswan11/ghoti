@@ -188,7 +188,7 @@ TEST_CASE("`@typeInfo` shows what a field excludes and `@Struct` keeps it") {
             plain: u8 = 0,
         };
         const info = @typeInfo(N).@"struct";
-        const Built = @Struct(info.fields, false, false, .none);
+        const Built = @Struct(info.fields, .@"auto", .none);
 
         test "reflection" {
             const e = info.fields[0].excludes.unwrap();
@@ -205,7 +205,7 @@ TEST_CASE("`@typeInfo` shows what a field excludes and `@Struct` keeps it") {
     )") == 0);
     CHECK(helpers::raised(R"(
         const N = struct { @[excludes(0)] value: u8 };
-        const Built = @Struct(@typeInfo(N).@"struct".fields, false, false, .none);
+        const Built = @Struct(@typeInfo(N).@"struct".fields, .@"auto", .none);
         pub const main = fn(): i32 { let b: Built = .{ .value = 0 }; return @intCast(b.value); };
     )",
                           sema::error::VALUE_EXCLUDED));

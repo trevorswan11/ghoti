@@ -267,7 +267,7 @@ TEST_CASE("`@typeInfo` on a struct tags correctly and reads its own flags") {
         const Point = struct { x: i32, y: i32 };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(Point)) {
-                .@"struct"(|s|) => @intFromBool(s.is_packed),
+                .@"struct"(|s|) => @intFromBool(s.layout == .@"packed"),
                 _ => -1,
             };
         };
@@ -276,7 +276,7 @@ TEST_CASE("`@typeInfo` on a struct tags correctly and reads its own flags") {
         const P = extern struct { a: i32 };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(P)) {
-                .@"struct"(|s|) => @intFromBool(s.is_extern),
+                .@"struct"(|s|) => @intFromBool(s.layout == .@"extern"),
                 _ => -1,
             };
         };
@@ -285,7 +285,7 @@ TEST_CASE("`@typeInfo` on a struct tags correctly and reads its own flags") {
         const P = packed struct { a: u4, b: u4 };
         pub const main = fn(): i32 {
             return match comptime (@typeInfo(P)) {
-                .@"struct"(|s|) => @intCast(i32, s.backing_bits.unwrap()) + @intFromBool(s.is_packed) * 100,
+                .@"struct"(|s|) => @intCast(i32, s.backing_bits.unwrap()) + @intFromBool(s.layout == .@"packed") * 100,
                 _ => -1,
             };
         };

@@ -39,6 +39,17 @@
 
 namespace ghoti::sema::analysis {
 
+namespace {
+
+// The `builtin.StructLayout` variant `st` is laid out as
+[[nodiscard]] auto struct_layout_name(const types::struct_t& st) noexcept -> std::string_view {
+    if (st.is_c_abi) { return st.is_packed ? "extern_packed" : "extern"; }
+    if (st.is_packed) { return "packed"; }
+    return st.is_declared_order ? "declared" : "auto";
+}
+
+} // namespace
+
 auto reflection::info_struct(std::string_view            type_name,
                              gsl::span<const info_field> fields,
                              const source&               src) -> result<ip::index> {
@@ -367,8 +378,7 @@ auto reflection::struct_info(types::type& type, const source& src) -> result<ip:
     const auto backing{bits.transform([&](u32 b) { return info_int(b, ctx.get_int(32, false)); })};
     const std::array info{
         info_field{"fields", TRY(info_slice("StructFieldInfo", std::move(fields), src))},
-        info_field{"is_extern", info_bool(st.is_c_abi)},
-        info_field{"is_packed", info_bool(st.is_packed)},
+        info_field{"layout", TRY(info_variant("StructLayout", struct_layout_name(st), src))},
         info_field{"backing_bits", TRY(info_option("StructInfo", "backing_bits", backing, src))},
         info_field{"is_tuple", info_bool(st.is_tuple)},
         info_field{"is_anonymous", info_bool(st.is_anonymous)},

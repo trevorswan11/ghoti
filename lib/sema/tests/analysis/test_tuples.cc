@@ -201,11 +201,11 @@ TEST_CASE("@typeInfo and @Struct round-trip a tuple") {
 const P = struct { i32, bool };
 const info = @typeInfo(P).struct;
 test "reflection" {
-    @expect(info.is_tuple and !info.is_extern and info.fields.len == 2);
+    @expect(info.is_tuple and info.layout == .@"auto" and info.fields.len == 2);
     @expect(same(info.fields[1].name, "1"));
     @expect(info.fields[1].type == bool);
     @expect(@Struct(info) == P);
-    @expect(@typeInfo(extern struct { u8 }).struct.is_extern);
+    @expect(@typeInfo(extern struct { u8 }).struct.layout == .@"extern");
     @expect(!@typeInfo(struct { a: i32 }).struct.is_tuple);
     @expect(@Struct(.{ .fields = &.{ .{ .name = "0", .type = u8 } }, .is_tuple = true }) ==
         struct { u8 });

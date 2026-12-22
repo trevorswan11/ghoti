@@ -110,7 +110,8 @@ struct field_spans {
 auto comp::synthesized::synthesize_struct(nominal&                         n,
                                           gsl::span<const synthetic_field> fields,
                                           bool                             is_extern,
-                                          bool                             is_packed) -> void {
+                                          bool                             is_packed,
+                                          bool                             is_declared) -> void {
     if (n.state == nominal_state::RESOLVED) { return; }
     auto field_types{c_.ctx_.pool.get_many_pending(fields.size())};
     auto alignments{c_.ctx_.arena.make_span<stdx::option<types::alignment>>(fields.size())};
@@ -143,7 +144,10 @@ auto comp::synthesized::synthesize_struct(nominal&                         n,
                                      stdx::option<ast::node_id>{},
                                      false,
                                      false,
-                                     valid);
+                                     valid,
+                                     gsl::span<const bool>{},
+                                     false,
+                                     is_declared);
     n.state       = nominal_state::RESOLVED;
     n.synthesized = true;
 }
@@ -590,35 +594,37 @@ auto synthesized::builtin_struct(inst_id inst, gsl::span<const ref> args, const 
     -> result<operand> {
     const auto desc{TRY(a_.descriptor(args, "@Struct", "StructInfo", src))};
     auto&      pool{a_.comp_.constants()};
-    const auto is_extern_index{TRY(known_field(desc, "is_extern", src))};
-    const auto is_packed_index{TRY(known_field(desc, "is_packed", src))};
-    const auto is_extern{is_extern_index ? known_as<bool>(pool, *is_extern_index) : stdx::none};
-    const auto is_packed{is_packed_index ? known_as<bool>(pool, *is_packed_index) : stdx::none};
-    if (!is_extern || !is_packed) {
+    const auto layout_index{TRY(known_field(desc, "layout", src))};
+    const auto layout{layout_index ? a_.variant_name(*layout_index) : stdx::none};
+    if (!layout) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::COMPTIME_EVALUATION_FAILED,
-                               fmt::format("'@Struct': descriptor is missing '{}'",
-                                           is_extern ? "is_packed" : "is_extern"));
+                               "'@Struct': descriptor is missing 'layout'");
     }
+    const bool is_extern{*layout == "extern" || *layout == "extern_packed"};
+    const bool is_packed{*layout == "packed" || *layout == "extern_packed"};
+    const bool is_declared{*layout == "declared"};
 
     auto fields{TRY(descriptor_fields(desc, "@Struct", true, src))};
-    TRY(descriptor_excludes(desc, fields, !*is_extern && !*is_packed, src));
+    TRY(descriptor_excludes(desc, fields, !is_extern && !is_packed, src));
     const auto is_tuple_index{TRY(known_field(desc, "is_tuple", src))};
     const auto is_tuple{is_tuple_index ? known_as<bool>(pool, *is_tuple_index) : stdx::none};
-    if (is_tuple && *is_tuple) { return built_tuple(fields, *is_extern, *is_packed, src); }
+    if (is_tuple && *is_tuple) {
+        return built_tuple(fields, is_extern, is_packed || is_declared, src);
+    }
     const auto anonymous_index{TRY(known_field(desc, "is_anonymous", src))};
     const auto anonymous{anonymous_index ? known_as<bool>(pool, *anonymous_index) : stdx::none};
-    if (anonymous && *anonymous) { return built_anonymous(fields, *is_extern || *is_packed, src); }
+    if (anonymous && *anonymous) { return built_anonymous(fields, *layout != "auto", src); }
 
     auto& n{a_.comp_.declare_nominal(a_.u_, inst, types::type_kind::STRUCT, {desc})};
-    comp::synthesized{a_.comp_}.synthesize_struct(n, fields, *is_extern, *is_packed);
+    comp::synthesized{a_.comp_}.synthesize_struct(n, fields, is_extern, is_packed, is_declared);
     return a_.interned_type(*n.type);
 }
 
 auto synthesized::built_tuple(gsl::span<const synthetic_field> fields,
                               bool                             is_extern,
-                              bool                             is_packed,
+                              bool                             is_fixed,
                               const source&                    src) -> result<operand> {
     const auto failed{[&](std::string what) -> result<operand> {
         return a_.comp_.report(a_.u_,
@@ -626,7 +632,7 @@ auto synthesized::built_tuple(gsl::span<const synthetic_field> fields,
                                sema::error::COMPTIME_EVALUATION_FAILED,
                                fmt::format("'@Struct': {}", what));
     }};
-    if (is_packed) { return failed("a tuple can't be packed"); }
+    if (is_fixed) { return failed("a tuple's layout is '.auto' or '.extern'"); }
 
     // A tuple's fields are its elements in order, with nothing of their own
     std::vector<gsl::not_null<types::type*>> elements;
@@ -656,7 +662,7 @@ auto synthesized::built_anonymous(gsl::span<const synthetic_field> fields,
                                sema::error::COMPTIME_EVALUATION_FAILED,
                                fmt::format("'@Struct': {}", what));
     }};
-    if (has_layout) { return failed("an anonymous struct can't be extern or packed"); }
+    if (has_layout) { return failed("an anonymous struct's layout is '.auto'"); }
 
     // An anonymous struct's fields are public whatever the descriptor says
     std::vector<std::string_view>           names;

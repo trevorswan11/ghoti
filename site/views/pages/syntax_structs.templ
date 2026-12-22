@@ -27,6 +27,13 @@ templ SyntaxStructsPage() {
 			</ul>
 		</li>
 		<li>
+			A plain struct's byte layout is unspecified: ghoti places its fields in an order of its choosing, today sorted by alignment, largest first, with ties in declaration order. <code>{ "struct { a: u8, b: u64, c: u8 }" }</code> is 16 bytes, not 24. Only where fields sit in memory changes: initialization, <code>{ "@typeInfo" }</code>, comparison, formatting and patterns all keep declaration order, and <code>{ "@offsetOf" }</code> tells where a field is. Non-<code>extern</code> tuples and a closure's captures are laid out the same way.
+			<ul>
+				<li><code>{ "@[layout(.declared)]" }</code> on a struct declaration keeps its fields in declaration order with ghoti's own alignment rules, allowing any field type, for code that depends on where its fields sit: <code>{ "@[layout(.declared)] const Header = struct { tag: u8, len: u64 };" }</code></li>
+				<li><code>{ "builtin.StructLayout" }</code> names every layout, and is what <code>{ "@typeInfo(T).struct.layout" }</code> reports and <code>{ "@Struct" }</code> takes: <code>.auto</code>, <code>.declared</code>, <code>.extern</code>, <code>.packed</code> and <code>.extern_packed</code></li>
+			</ul>
+		</li>
+		<li>
 			Structs can be annotated with layout modifiers:
 			<ul>
 				<li>

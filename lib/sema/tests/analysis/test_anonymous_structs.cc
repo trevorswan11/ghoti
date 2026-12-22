@@ -165,7 +165,7 @@ test "reflection" {
 )"));
 
     const auto layout{first_error(R"(
-const T = @Struct(.{ .fields = &.{ .{ .name = "a", .type = u8 } }, .is_extern = true,
+const T = @Struct(.{ .fields = &.{ .{ .name = "a", .type = u8 } }, .layout = .@"extern",
     .is_anonymous = true });
 pub const main = fn(): i32 { const t: T = undefined; _ = t; return 0; };
 )",
