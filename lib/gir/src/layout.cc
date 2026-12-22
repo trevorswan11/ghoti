@@ -25,15 +25,18 @@ namespace ghoti::gir {
 
 namespace {
 
-[[nodiscard]] auto int_abi_bytes(u16 bits) -> usize {
-    if (bits == 0) { return 0; }
-    return std::bit_ceil((static_cast<usize>(bits) + 7) / 8);
+// Integers wider than 32 bits take the target's 64-bit or, past 64 bits, its 128-bit alignment
+[[nodiscard]] auto int_abi_align(u16 bits, const target::type_layout& layout) -> usize {
+    if (bits > 64) { return layout.i128_align; }
+    if (bits > 32) { return layout.i64_align; }
+    return std::max<usize>(std::bit_ceil((static_cast<usize>(bits) + 7) / 8), 1);
 }
 
-// Integers wider than 32 bits and at most 64 take the target's 64-bit alignment
-[[nodiscard]] auto int_abi_align(u16 bits, const target::type_layout& layout) -> usize {
-    if (bits > 32 && bits <= 64) { return layout.i64_align; }
-    return std::max<usize>(int_abi_bytes(bits), 1);
+// An integer's bytes rounded up to its alignment, as LLVM allocates it: an `i300` takes 48, not 64
+[[nodiscard]] auto int_abi_bytes(u16 bits, const target::type_layout& layout) -> usize {
+    if (bits == 0) { return 0; }
+    const auto align{int_abi_align(bits, layout)};
+    return ((static_cast<usize>(bits) + 7) / 8 + align - 1) / align * align;
 }
 
 [[nodiscard]] auto is_tagged(const types::union_t& un) -> bool {
@@ -128,6 +131,18 @@ auto struct_field_offset(const types::struct_t& st, usize idx, const target::typ
         if (i < idx) { offset += size_of(*st.fields[i], layout); }
     }
 
+    return offset;
+}
+
+auto closure_capture_offset(const types::closure_t&    closure,
+                            usize                      idx,
+                            const target::type_layout& layout) -> usize {
+    usize offset{0};
+    for (usize i{0}; i <= idx; ++i) {
+        offset =
+            round_up(offset, std::max<usize>(capture_field_align(closure.captures[i], layout), 1));
+        if (i < idx) { offset += capture_field_size(closure.captures[i], layout); }
+    }
     return offset;
 }
 
@@ -227,7 +242,7 @@ auto union_layout_of(const types::union_t& un, const target::type_layout& layout
     }
 
     const auto tag_bits{tag_bits_of(un, layout)};
-    const auto tag_bytes{int_abi_bytes(tag_bits)};
+    const auto tag_bytes{int_abi_bytes(tag_bits, layout)};
     const auto tag_align{int_abi_align(tag_bits, layout)};
     const auto [max_size, max_align]{payload_extent(un, layout)};
     const auto align{std::max(tag_align, max_align)};
@@ -341,7 +356,7 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
     switch (type.get_kind()) {
     case types::type_kind::FRAME:          return size_of(settled_frame(type), layout);
     case types::type_kind::VOID_:          return 0;
-    case types::type_kind::INT:            return int_abi_bytes(types::int_width(type));
+    case types::type_kind::INT:            return int_abi_bytes(types::int_width(type), layout);
     case types::type_kind::BOOL:           return 1;
     case types::type_kind::F16:            return 2;
     case types::type_kind::F32:            return 4;
@@ -382,7 +397,7 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
             if (st->is_bit_packed()) {
                 if (const auto bits{
                         types::packed_backing_bits(*st, static_cast<u32>(layout.ptr_bytes) * 8)}) {
-                    return int_abi_bytes(static_cast<u16>(*bits));
+                    return int_abi_bytes(static_cast<u16>(*bits), layout);
                 }
             }
             usize current_offset{0};
@@ -407,7 +422,7 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
             if (un->is_bit_packed()) {
                 if (const auto bits{types::packed_union_backing_bits(
                         *un, static_cast<u32>(layout.ptr_bytes) * 8)}) {
-                    return int_abi_bytes(static_cast<u16>(*bits));
+                    return int_abi_bytes(static_cast<u16>(*bits), layout);
                 }
             }
             if (is_tagged(*un)) { return union_layout_of(*un, layout).size; }
