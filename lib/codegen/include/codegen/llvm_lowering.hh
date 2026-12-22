@@ -178,11 +178,11 @@ class llvm_lowering {
     auto emit_cast(const gir::instruction& inst) -> llvm::Value*;
     auto emit_const(const gir::instruction& inst) -> llvm::Value*;
 
-    auto emit_call(const gir::instruction& inst) -> llvm::Value*;
+    auto        emit_call(const gir::instruction& inst) -> llvm::Value*;
     static auto apply_call_modifier(ast::call_modifier modifier,
-                             llvm::BasicBlock&  block,
-                             llvm::Instruction* before) -> void;
-    auto emit_make_callable(const gir::instruction& inst) -> llvm::Value*;
+                                    llvm::BasicBlock&  block,
+                                    llvm::Instruction* before) -> void;
+    auto        emit_make_callable(const gir::instruction& inst) -> llvm::Value*;
     // `SPLAT`, `EXTRACT_LANE`, ... `REDUCE`
     auto emit_vector_op(const gir::instruction& inst) -> llvm::Value*;
     auto emit_repack(llvm::Value* from, llvm::Type* to) -> llvm::Value*;
@@ -209,7 +209,8 @@ class llvm_lowering {
     [[nodiscard]] static auto constant_range(const types::valid_range& valid)
         -> stdx::option<llvm::ConstantRange>;
     // The values an exhaustive enum's backing integer may hold
-    [[nodiscard]] static auto enum_range(const types::type& type) -> stdx::option<llvm::ConstantRange>;
+    [[nodiscard]] static auto enum_range(const types::type& type)
+        -> stdx::option<llvm::ConstantRange>;
     // `attrs` with `nonnull` and the referent's `align` on each `&T` / `&mut T` parameter/result
     [[nodiscard]] auto with_reference_attributes(llvm::AttributeList    attrs,
                                                  const types::function& fn,

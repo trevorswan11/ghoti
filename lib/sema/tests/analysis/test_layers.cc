@@ -505,8 +505,7 @@ pub const run = fn(): i32 {
     return out;
 }
 
-// `shapes` analyzed over `whole` only where its bodies changed reports what a fresh analysis does,
-// which is handed back
+// `shapes` analyzed over `whole` only where its bodies changed reports what a fresh analysis does
 auto check_revised(mod::overlay_loader&         loader,
                    analysis&                    whole,
                    const std::filesystem::path& shapes,
