@@ -107,7 +107,7 @@ pub const AtomicRmwOp = enum {
 };
 
 /// A location in source code.
-@[layout(.declared)] pub const SourceLocation = struct {
+pub const SourceLocation = struct {
     pub file: []u8,
     pub line: u32,
     pub column: u32,
@@ -115,7 +115,7 @@ pub const AtomicRmwOp = enum {
 };
 
 /// Metadata and entry point for a test executed by the test runner.
-@[layout(.declared)] pub const Test = struct {
+pub const Test = struct {
     pub name: []u8,
     pub loc: SourceLocation,
     pub func: extern fn(): bool,
