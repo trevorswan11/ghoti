@@ -26,6 +26,7 @@
 #include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "gir/segment.hh"
+#include "markers.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -816,7 +817,8 @@ auto analyzer::check_return_bound(types::type& ret, const source& src) -> result
                                             ctx.type_display_name(iface)));
         }
         if (TRY(comp::conformance{comp_}.implements(ret, iface))) { continue; }
-        const auto why{TRY(comp::conformance{comp_}.unmet_binding(ret, iface))};
+        auto why{TRY(comp::conformance{comp_}.unmet_binding(ret, iface))};
+        if (!why) { why = TRY(comp::markers{comp_}.explained(ret, iface)); }
         const auto name{fn_->source_name.empty() ? std::string{m.string(m.decl_at(fn_->decl).name)}
                                                  : fn_->source_name};
         return comp_.report(u_,

@@ -20,6 +20,7 @@
 #include "bounded_bodies.hh"
 #include "dyn.hh"
 #include "impls.hh"
+#include "markers.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -566,6 +567,9 @@ auto comp::conformance::denial_of(types::type& target, types::type& iface)
     -> result<stdx::option<denial>> {
     // A stand-in has only the impls its bounds name
     if (comp::bounded_bodies{c_}.stand_in_of(target)) { return stdx::option<denial>{}; }
+    // A borrow's impls are its pointee's, which don't say what the borrow itself may do
+    const bool borrows{target.get_kind() == types::type_kind::REFERENCE};
+    if (borrows && comp::markers{c_}.marker_of(iface)) { return stdx::option<denial>{}; }
     if (const auto bound{iface.get_data().as_opt<types::bound_t>()}) {
         return denial_of(target, bound->interface);
     }
@@ -625,6 +629,9 @@ auto comp::conformance::implements(types::type& target, types::type& iface) -> r
         return !TRY(unmet_binding(target, iface));
     }
 
+    // What may cross threads or outlive its maker is read off the type, borrows included
+    if (comp::markers{c_}.marker_of(iface)) { return comp::markers{c_}.holds(target, iface); }
+
     // A negative impl is the answer whatever else would give the interface
     if (TRY(denial_of(target, iface))) { return false; }
 
@@ -675,10 +682,11 @@ auto comp::conformance::implements(types::type& target, types::type& iface) -> r
         }
         const bool direct{TRY(comp::impls{c_}.impl_for(target, wanted)).has_value()};
 
-        // A required comparison interface may hold with no impl, as `Equatable` does for `u8`
+        // A required interface the compiler answers may hold with no impl, as `Equatable` does
+        // for `u8` and `Send` for any plain data
         if (!direct) {
-            const bool computed{&wanted != &iface && comparison_of(wanted) &&
-                                TRY(implements(target, wanted))};
+            const bool answered{comparison_of(wanted) || comp::markers{c_}.marker_of(wanted)};
+            const bool computed{&wanted != &iface && answered && TRY(implements(target, wanted))};
             if (!computed) { return false; }
             continue;
         }
@@ -785,6 +793,24 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
                                   never));
                 continue;
             }
+            const auto requires_note{
+                c_.located_note(*iface->owner,
+                                required.at,
+                                fmt::format("`{}` requires `{}` here", iface_name, required_name))};
+            // What the compiler answers from a type's parts is explained by the part in the way
+            const auto shape{comp::markers{c_}.explained(*applied.target, *required.type)};
+            if (shape && *shape) {
+                DISCARD(c_.report(u,
+                                  site,
+                                  sema::error::MISSING_REQUIRED_IMPL,
+                                  fmt::format("`{}` implements `{}`, which requires `{}`: {}",
+                                              target_name,
+                                              iface_name,
+                                              required_name,
+                                              **shape),
+                                  requires_note));
+                continue;
+            }
             DISCARD(
                 c_.report(u,
                           site,
@@ -797,10 +823,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
                                       required_name,
                                       target_name,
                                       types::negated_interface(*required.type) ? " {}" : ""),
-                          c_.located_note(
-                              *iface->owner,
-                              required.at,
-                              fmt::format("`{}` requires `{}` here", iface_name, required_name))));
+                          requires_note));
         }
     }
 

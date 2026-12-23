@@ -22,6 +22,9 @@ pub const Generator = iter.Generator;
 
 pub const SourceLocation = builtin.SourceLocation;
 pub const Clone = builtin.Clone;
+pub const Send = builtin.Send;
+pub const Sync = builtin.Sync;
+pub const Owned = builtin.Owned;
 
 test {
     import "types/result.gh";

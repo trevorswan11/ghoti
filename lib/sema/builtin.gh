@@ -138,6 +138,29 @@ pub const Unwrappable = interface {
     pub const branch = fn(&mut? self): Flow(&mut? Output, Residual);
 };
 
+/// A value that may be moved to another thread.
+///
+/// The compiler answers this from what a type is made of: plain data is `Send`, an aggregate is
+/// when every field is, and a raw pointer never is. A type that owns what it points to says so
+/// with `impl Send for T {}`, a promise the compiler doesn't check, and one bound to its thread
+/// opts out with `impl !Send for T {}`.
+pub const Send = interface {};
+
+/// A type whose `&T` may be used from two threads at once.
+///
+/// Answered like `Send`. A type that guards its own state, as a lock does, declares it with
+/// `impl Sync for T {}`.
+pub const Sync = interface {};
+
+/// A value that holds no reference or slice, so it can outlive what made it.
+///
+/// Answered like `Send`. A raw pointer is `Owned`, since nothing checks what it points to.
+pub const Owned = interface {};
+
+impl(T: type) !Send for ^T {}
+
+impl(T: type) !Sync for ^T {}
+
 /// Interface for types that duplicate themselves on purpose.
 pub const Clone = interface {
     /// What a clone needs, such as an allocator. `void` for a type that needs nothing.
