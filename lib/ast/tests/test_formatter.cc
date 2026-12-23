@@ -248,6 +248,14 @@ TEST_CASE("formatter round-trips types") {
           "let mut m: &dyn Map(Key = []u8, Value = i32) = undefined;\n");
 }
 
+TEST_CASE("formatter keeps a negative impl's `!` beside its interface") {
+    CHECK(format_source("impl  ! Show for P {\n}") == "impl !Show for P {}\n");
+    CHECK(format_source("impl(T: type) !a.Send for Box(T) where T: Marked {}") ==
+          "impl(T: type) !a.Send for Box(T) where T: Marked {}\n");
+    CHECK(format_source("const b = @implements(P, ! Show);") ==
+          "const b = @implements(P, !Show);\n");
+}
+
 TEST_CASE("formatter keeps `impl` bounds with associated types, and `impl` return types") {
     CHECK(format_source("const f = fn(s: &impl Src(Item = i32)): void {};") ==
           "const f = fn(s: &impl Src(Item = i32)): void {};\n");

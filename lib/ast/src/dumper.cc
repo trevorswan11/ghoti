@@ -1213,7 +1213,9 @@ auto dumper::visit(node_id, const impl_stmt& node) -> void {
         fmt::println(out_,
                      "{}Kind: {}",
                      indent_.current_branch(),
-                     node.interface_type ? "trait" : "inherent");
+                     node.negative         ? "negative trait"
+                     : node.interface_type ? "trait"
+                                           : "inherent");
     }
 
     if (has_params) {

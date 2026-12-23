@@ -2804,6 +2804,7 @@ auto formatter::visit(node_id, const impl_stmt& node) -> syntax::doc_id {
     head.emplace_back(doc_manager_.text(" "));
     const auto outer{std::exchange(in_impl_head_, true)};
     if (node.interface_type) {
+        if (node.negative) { head.emplace_back(doc_manager_.text("!")); }
         head.emplace_back(format(*node.interface_type));
         head.emplace_back(doc_manager_.text(" for "));
     }

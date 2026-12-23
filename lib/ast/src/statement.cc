@@ -888,6 +888,11 @@ auto impl_stmt::parse(ast::parser&                  parser,
     bool impl_params_force_break{false};
     auto impl_params{TRY(parse_impl_params(parser, impl_params_force_break))};
 
+    // `impl !I for T {}` promises that `T` never implements `I`
+    const bool negative{parser.peek_token_is(tt::BANG)};
+    if (negative) { parser.advance(); }
+    const auto negation{parser.get_current_token()};
+
     const auto first_type{TRY(explicit_type::parse(parser))};
 
     stdx::option<explicit_type_id> interface_type;
@@ -896,6 +901,13 @@ auto impl_stmt::parse(ast::parser&                  parser,
         parser.advance(); // current == for
         interface_type.emplace(first_type);
         target_type = TRY(explicit_type::parse(parser));
+    }
+
+    if (negative && !interface_type) {
+        return make_syntax_err("A negative impl names the interface its target never "
+                               "implements: `impl !I for T {}`",
+                               syntax::error::NEGATIVE_IMPL_MISSING_INTERFACE,
+                               negation);
     }
 
     std::vector<where_item> where_clause;
@@ -907,6 +919,12 @@ auto impl_stmt::parse(ast::parser&                  parser,
                                parser.get_peek_token());
     }
     auto members{TRY(parse_member_block(parser))};
+    if (negative && !members.empty()) {
+        return make_syntax_err("A negative impl implements nothing, so its body is empty",
+                               syntax::error::NEGATIVE_IMPL_HAS_MEMBERS,
+                               parser.get_span_of(*members.front()));
+    }
+
     // An interface's defaults are the only ones its methods take, through `dyn` or not, so an
     // implementation inherits them instead of writing its own
     if (interface_type) {
@@ -934,6 +952,7 @@ auto impl_stmt::parse(ast::parser&                  parser,
         target_type,
         std::move(members),
         impl_params_force_break,
+        negative,
         std::move(where_clause),
         std::move(attributes));
 }
