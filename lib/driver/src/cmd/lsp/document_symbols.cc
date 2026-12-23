@@ -236,7 +236,8 @@ class outliner {
 
     // `impl Shape for Box`, holding its members
     auto impl(ast::node_id id, const ast::impl_stmt& block) -> outline_node {
-        const auto name{block.interface_type ? fmt::format("impl {} for {}",
+        const auto name{block.interface_type ? fmt::format("impl {}{} for {}",
+                                                           block.negative ? "!" : "",
                                                            written(*block.interface_type),
                                                            written(block.target_type))
                                              : fmt::format("impl {}", written(block.target_type))};
