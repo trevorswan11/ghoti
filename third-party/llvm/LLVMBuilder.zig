@@ -1890,6 +1890,8 @@ fn buildFrontend(self: *Self) LLVMTargetArtifacts.Frontend {
             self.target_artifacts.object,
             self.target_artifacts.text_api.core_lib,
             self.target_artifacts.target_backends.parser.core_lib,
+            atomic,
+            offloading,
         },
     });
 

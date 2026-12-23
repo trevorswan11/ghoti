@@ -237,6 +237,8 @@ pub const ProjectPaths = struct {
     const clang_include = "clang/include";
     const ghoti = "ghoti/main.cc";
     const ghoti_dir = "ghoti/";
+    // Where the C++ that clang-tidy checks lives, as prefixes of paths from the build root
+    const tidied = [_][]const u8{ "lib/", ghoti_dir };
     const stack_trace = "tools/fuzz_stack_trace.zig";
 
     const support: Project = .{
@@ -260,6 +262,7 @@ pub const ProjectPaths = struct {
                 "build.zig.zon",
                 stack_trace,
                 "tools/build_helper.zig",
+                "tools/clang_tidy.zig",
                 site ++ "rebuild.zig",
                 third_party ++ "go/SiteBuilder.zig",
             },
@@ -625,6 +628,23 @@ pub const BuildHelper = struct {
         const dir = run.addOutputDirectoryArg("include");
         run.addArg(include_path);
         for (defines) |pair| addPair(run, pair);
+        return dir;
+    }
+
+    /// A run of the helper's command `name`, whose arguments go on the returned step
+    pub fn command(b: *std.Build, name: []const u8) *std.Build.Step.Run {
+        const helper = b.addRunArtifact(compile(b));
+        helper.addArg(name);
+        return helper;
+    }
+
+    /// An include directory holding `include_path`, which defines a string per file named after it
+    pub fn bundle(b: *std.Build, include_path: []const u8, files: []const std.Build.LazyPath) std.Build.LazyPath {
+        const run = b.addRunArtifact(compile(b));
+        run.addArg("bundle");
+        const dir = run.addOutputDirectoryArg("include");
+        run.addArg(include_path);
+        for (files) |file| run.addFileArg2(file, .{ .make_absolute = true });
         return dir;
     }
 
@@ -1208,6 +1228,34 @@ fn addArtifacts(
     };
 }
 
+/// clang-tidy over the sources under `ProjectPaths.tidied`, as the compilation database builds them
+fn addClangTidy(
+    b: *std.Build,
+    clang: *ClangBuilder,
+    cdb_gen: *CDBGenerator,
+    mode: enum { check, fix },
+    jobs: ?usize,
+) *std.Build.Step.Run {
+    const run = BuildHelper.command(b, "tidy");
+    run.setName(if (mode == .fix) "clang-tidy --fix" else "clang-tidy");
+    run.addArtifactArg(clang.clang_tools.clang_tidy);
+    run.addFileArg(cdb_gen.getCdbPath());
+    run.addArg(stdx.utils.buildRootPath(b));
+    // Results are cached per translation unit here, since the step itself always reruns
+    run.addArg(b.pathJoin(&.{ stdx.utils.buildRootPath(b), ".zig-cache", "clang-tidy" }));
+    run.addFileArg(b.path(".clang-tidy"));
+    if (mode == .fix) run.addArtifactArg2(clang.clang_tools.clang_apply_replacements, .{ .prefix = "--fix-with=" });
+    // Zig's clang is a version behind, and its builtin headers name builtins clang-tidy's lacks
+    run.addDirectoryArg2(clang.metadata.root.path(b, ProjectPaths.clang_headers), .{ .prefix = "--resource-headers=", .make_absolute = true });
+    if (jobs) |count| run.addArg(b.fmt("--jobs={d}", .{count}));
+    run.addArgs(&ProjectPaths.tidied);
+
+    // Header edits don't reach the step's inputs, and the progress lines are worth seeing live
+    run.has_side_effects = true;
+    run.stdio = .inherit;
+    return run;
+}
+
 const counted_extensions = [_][]const u8{
     ".cc", ".hh",    ".inc",  ".zig", ".gh",
     ".go", ".templ", ".html", ".css", ".py",
@@ -1257,6 +1305,14 @@ fn addTooling(b: *std.Build, config: struct {
             "--suppress=*:*CLI/*",
         },
     });
+
+    const tidy_jobs = b.option(usize, "tidy-jobs", "How many clang-tidy processes run at once (default: one per core)");
+    const tidy_step = b.step("tidy", "Run clang-tidy on the compiler, the driver and their tests");
+    tidy_step.dependOn(&addClangTidy(b, config.clang, config.cdb_gen, .check, tidy_jobs).step);
+    check_step.dependOn(tidy_step);
+
+    const tidy_fix_step = b.step("tidy-fix", "Apply clang-tidy's fix-its to the files it has findings in");
+    tidy_fix_step.dependOn(&addClangTidy(b, config.clang, config.cdb_gen, .fix, tidy_jobs).step);
 
     if (config.site_builder) |site| {
         const go_vet = b.addSystemCommand(&.{ site.go_exe_path, "vet", "./..." });

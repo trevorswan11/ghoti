@@ -8,6 +8,7 @@ Checks: >
   google-*,
   bugprone-*,
   -performance-no-int-to-ptr,
+  -performance-unnecessary-copy-initialization,
   -portability-avoid-pragma-once,
   -readability-identifier-length,
   -readability-magic-numbers,
@@ -32,8 +33,10 @@ Checks: >
   -modernize-avoid-c-arrays,
   -modernize-use-designated-initializers,
   -modernize-use-trailing-return-type,
+  -modernize-use-emplace,
   -google-build-using-namespace,
   -google-explicit-constructor,
+  -misc-explicit-constructor,
   -bugprone-easily-swappable-parameters,
   -bugprone-unchecked-optional-access,
   -bugprone-exception-escape,
@@ -43,6 +46,8 @@ Checks: >
 WarningsAsErrors: "*"
 
 CheckOptions:
+  - { key: bugprone-signed-bitwise.IgnorePositiveIntegerLiterals,     value: true }
+  - { key: misc-const-correctness.AllowedTypes,                       value: 'stdx::timer$' }
   - { key: readability-identifier-naming.FunctionCase,                value: lower_case  }
   - { key: readability-identifier-naming.VariableCase,                value: lower_case }
   - { key: readability-identifier-naming.MacroDefinitionCase,         value: UPPER_CASE }

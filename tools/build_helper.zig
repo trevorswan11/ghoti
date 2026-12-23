@@ -7,8 +7,12 @@
 //!   build_helper builtins <out-dir> <include-path> <table.json>
 //!   build_helper keywords <out-dir> <include-path> <table.json>
 //!   build_helper attributes <out-dir> <include-path> <table.json>
+//!   build_helper bundle <out-dir> <include-path> <file>...
+//!   build_helper tidy <clang-tidy> <compile_commands.json> <build-root> <cache-dir> <config-file> [--fix-with=<clang-apply-replacements>] [--jobs=N] [--resource-headers=<dir>] <dir>...
 const std = @import("std");
 const Io = std.Io;
+
+const clang_tidy = @import("clang_tidy.zig");
 
 pub fn main(init: std.process.Init) !void {
     const gpa = init.arena.allocator();
@@ -32,6 +36,12 @@ pub fn main(init: std.process.Init) !void {
     } else if (std.mem.eql(u8, command, "attributes")) {
         if (rest.len != 3) usage();
         try writeAttributeRows(gpa, io, rest[0], rest[1], rest[2]);
+    } else if (std.mem.eql(u8, command, "bundle")) {
+        if (rest.len < 3) usage();
+        try writeBundle(gpa, io, rest[0], rest[1], rest[2..]);
+    } else if (std.mem.eql(u8, command, "tidy")) {
+        if (rest.len < 6) usage();
+        try runClangTidy(gpa, io, rest);
     } else usage();
 }
 
@@ -355,6 +365,58 @@ fn linkAt(text: []const u8) ?struct { text: []const u8, len: usize } {
     return .{ .text = text[1..close], .len = end + 1 };
 }
 
+/// Writes `<out-dir>/<include-path>` defining `const char <file_name>[]` per file, dots as underscores
+fn writeBundle(gpa: std.mem.Allocator, io: Io, out_dir: []const u8, include_path: []const u8, files: []const []const u8) !void {
+    var contents: std.Io.Writer.Allocating = .init(gpa);
+    const w = &contents.writer;
+    for (files) |file| {
+        const name = try gpa.dupe(u8, std.fs.path.basename(file));
+        std.mem.replaceScalar(u8, name, '.', '_');
+        try w.print("const char {s}[] =\n", .{name});
+
+        // One raw literal per line keeps each under the length some compilers cap a literal at
+        const text = try Io.Dir.cwd().readFileAlloc(io, file, gpa, .unlimited);
+        var lines = std.mem.splitScalar(u8, text, '\n');
+        while (lines.next()) |line| {
+            try w.print("  R\"x({s})x\" \"\\n\"\n", .{std.mem.trimEnd(u8, line, "\r")});
+        }
+        try w.writeAll("  ;\n");
+    }
+
+    var dir = try Io.Dir.cwd().createDirPathOpen(io, out_dir, .{});
+    defer dir.close(io);
+    if (std.fs.path.dirname(include_path)) |parent| try dir.createDirPath(io, parent);
+    try dir.writeFile(io, .{ .sub_path = include_path, .data = contents.written() });
+}
+
+/// Checks every translation unit under each `<dir>`, a path prefix relative to the build root
+fn runClangTidy(gpa: std.mem.Allocator, io: Io, args: []const []const u8) !void {
+    var options: clang_tidy.Options = .{
+        .clang_tidy = args[0],
+        .database = args[1],
+        .build_root = args[2],
+        .cache_dir = args[3],
+        .config_file = args[4],
+        .scopes = &.{},
+    };
+
+    var scopes: std.ArrayList([]const u8) = .empty;
+    for (args[5..]) |arg| {
+        if (std.mem.startsWith(u8, arg, "--fix-with=")) {
+            options.apply_replacements = arg["--fix-with=".len..];
+        } else if (std.mem.startsWith(u8, arg, "--resource-headers=")) {
+            options.resource_headers = arg["--resource-headers=".len..];
+        } else if (std.mem.startsWith(u8, arg, "--jobs=")) {
+            options.jobs = std.fmt.parseInt(usize, arg["--jobs=".len..], 10) catch
+                std.process.fatal("expected a job count, found '{s}'", .{arg});
+        } else try scopes.append(gpa, arg);
+    }
+    if (scopes.items.len == 0) usage();
+    options.scopes = scopes.items;
+
+    try clang_tidy.run(gpa, io, options);
+}
+
 fn writeCxxString(w: *std.Io.Writer, text: []const u8) !void {
     try w.writeByte('"');
     for (text) |c| switch (c) {
@@ -373,5 +435,7 @@ fn usage() noreturn {
         \\  build_helper builtins <out-dir> <include-path> <table.json>
         \\  build_helper keywords <out-dir> <include-path> <table.json>
         \\  build_helper attributes <out-dir> <include-path> <table.json>
+        \\  build_helper bundle <out-dir> <include-path> <file>...
+        \\  build_helper tidy <clang-tidy> <compile_commands.json> <build-root> <cache-dir> <config-file> [--fix-with=<clang-apply-replacements>] [--jobs=N] [--resource-headers=<dir>] <dir>...
     , .{});
 }
