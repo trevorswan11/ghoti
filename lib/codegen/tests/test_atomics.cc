@@ -1,11 +1,16 @@
 #include <string>
+#include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Target/TargetMachine.h>
 
 #include "codegen/llvm_scope.hh"
 #include "codegen/opt_level.hh"
+#include "codegen/target.hh"
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "support/test.hh"
@@ -112,6 +117,39 @@ TEST_CASE("@fence lowers to a standalone fence instruction") {
         UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("fence acq_rel"));
+}
+
+TEST_CASE("@spinLoopHint lowers to the target's pause instruction, or to nothing") {
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
+    const auto [triple, pause]{GENERATE(table<std::string_view, std::string_view>({
+        {"x86_64-unknown-linux-gnu", R"(asm sideeffect "pause")"},
+        {"i686-unknown-linux-gnu", R"(asm sideeffect "pause")"},
+        {"aarch64-unknown-linux-gnu", R"(asm sideeffect "isb")"},
+        {"arm-unknown-linux-gnueabihf", R"(asm sideeffect "yield")"},
+        {"riscv64-unknown-linux-gnu", R"(asm sideeffect ".insn i 0x0F, 0, x0, x0, 0x010")"},
+        {"wasm32-unknown-unknown", ""},
+    }))};
+    CAPTURE(triple);
+
+    auto ctx{helpers::checked_program(R"(
+        pub const spin = fn(): void {
+            @spinLoopHint();
+        };
+    )",
+                                      {},
+                                      triple,
+                                      false)};
+    codegen::initialize_all_targets();
+    auto       machine{UNWRAP(codegen::create_target_machine({.triple_str = std::string{triple}}))};
+    const auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(
+        *ctx, context, {.target_machine = machine.get(), .level = target::opt_level::O0}))};
+    const auto ir{helpers::ir_text(*llvm_mod)};
+    if (pause.empty()) {
+        CHECK_FALSE(ir.contains("asm sideeffect"));
+    } else {
+        CHECK(ir.contains(pause));
+    }
 }
 
 } // namespace ghoti::tests

@@ -82,6 +82,18 @@ TEST_CASE("@fence compiles and runs without effect on a single thread") {
     )") == 2);
 }
 
+TEST_CASE("@spinLoopHint runs in a loop and at compile time") {
+    CHECK(helpers::compile_and_run(R"(
+        const spun = fn(n: i32): i32 {
+            let mut turns: i32 = 0;
+            while (turns < n) : (turns += 1) { @spinLoopHint(); }
+            return turns;
+        };
+        const AT_COMPILE_TIME = spun(3);
+        pub const main = fn(): i32 { return spun(4) + AT_COMPILE_TIME; };
+    )") == 7);
+}
+
 TEST_CASE("An untyped literal operand of an atomic takes the location's type") {
     CHECK(helpers::compile_and_run(R"(
         const Pair = extern struct { lo: u16, hi: u16 };
