@@ -664,17 +664,24 @@ auto compilation::run_astgen(bool for_test_executable)
         (*root)->state = mod::module_state::PARSED;
     }
 
-    auto cfg{sema::cfg_context::from(ctx_)};
-    cfg.testing = cfg.testing || for_test_executable;
-    auto lowered{sema::astgen::lower_reachable(
-        **root, {.cfg = cfg, .modules = manager_, .lenient = opts_.recover_syntax})};
+    const auto lower{[&]() -> stdx::result<std::vector<sema::astgen::lowered_module>, clap::error> {
+        auto cfg{sema::cfg_context::from(ctx_)};
+        cfg.testing = cfg.testing || for_test_executable;
+        auto made{sema::astgen::lower_reachable(
+            **root, {.cfg = cfg, .modules = manager_, .lenient = opts_.recover_syntax})};
 
-    if (for_test_executable || ctx_.entry_point) {
-        if (auto attached{sema::astgen::lower_start({.cfg = cfg, .modules = manager_}, lowered)};
-            !attached) {
-            return clap::fatal(error_stream_, attached.error(), clap::error::COMPILATION_FAILED);
+        if (for_test_executable || ctx_.entry_point) {
+            if (auto attached{sema::astgen::lower_start({.cfg = cfg, .modules = manager_}, made)};
+                !attached) {
+                return clap::fatal(
+                    error_stream_, attached.error(), clap::error::COMPILATION_FAILED);
+            }
         }
-    }
+        return made;
+    }};
+    auto       lowered{TRY(lower())};
+    // A library only the source names can bring the C library too, which `@cfg` then has to say
+    if (TRY(settle_source_libraries(lowered))) { lowered = TRY(lower()); }
 
     if (opts_.emit_uir_path) {
         std::string text;
@@ -825,6 +832,33 @@ auto compilation::settle_c_library() -> stdx::result<void, clap::error> {
     ctx_.link_libc = chosen->linked;
     link_libc_     = chosen->linked;
     return {};
+}
+
+auto compilation::settle_source_libraries(gsl::span<const sema::astgen::lowered_module> lowered)
+    -> stdx::result<bool, clap::error> {
+    if (link_libc_.value_or(false)) { return false; }
+    auto libraries{opts_.libraries};
+    for (const auto& item : lowered) {
+        const auto& uir{item.result.uir};
+        for (const auto& decl : uir.decls()) {
+            if (decl.extern_target.len == 0) { continue; }
+            std::string named{uir.string(decl.extern_target)};
+            // `extern("c")` names the target's default ABI, not a library to link
+            if (named != "c" && !std::ranges::contains(libraries, named)) {
+                libraries.emplace_back(std::move(named));
+            }
+        }
+    }
+    if (libraries.size() == opts_.libraries.size()) { return false; }
+
+    auto linker_opts{linker_options()};
+    linker_opts.libraries = libraries;
+    const auto chosen{codegen::choose_c_library(opts_.target_opts, linker_opts)};
+    if (!chosen) { return report_codegen_error(error_stream_, chosen.error()); }
+    if (!chosen->linked) { return false; }
+    ctx_.link_libc = true;
+    link_libc_     = true;
+    return true;
 }
 
 auto compilation::compile_c(const std::filesystem::path& source)

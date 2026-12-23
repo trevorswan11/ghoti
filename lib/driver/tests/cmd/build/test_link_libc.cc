@@ -6,10 +6,12 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "codegen/llvm_scope.hh"
 #include "codegen/mingw_runtime.hh"
 #include "driver/clap/error.hh"
+#include "driver/cmd/build/library.hh"
 #include "driver/cmd/build/object.hh"
 #include "driver/cmd/build/options.hh"
 #include "support/tempfile.hh"
@@ -87,6 +89,45 @@ TEST_CASE("A library the build names as the C library turns `link_libc` on") {
         CHECK(without.said.contains("--c-runtime none leaves the C library out"));
         CHECK(without.said.contains("`-lc`"));
     }
+}
+
+TEST_CASE("A library only the source names turns `link_libc` on when it loads the C library") {
+    const codegen::llvm_scope    scope;
+    constexpr std::string_view   linux_gnu{"x86_64-unknown-linux-gnu"};
+    const tempdir                dir{"link_libc_source"};
+    const target::target_options target_opts{.triple_str = std::string{linux_gnu}};
+    dir.write("probe.gh", "export(\"ghoti_probe\") const probe = fn(): i32 { return 7; };\n");
+    // A stand-in C library, and a library that loads it
+    cmd::build_lib libc{{.input_path  = dir.path / "probe.gh",
+                         .output_path = dir.path / "libc.so",
+                         .target_opts = target_opts,
+                         .dynamic     = true}};
+    REQUIRE(libc.execute());
+    cmd::build_lib user{{.input_path    = dir.path / "probe.gh",
+                         .output_path   = dir.path / "libuser.so",
+                         .target_opts   = target_opts,
+                         .library_paths = {dir.path},
+                         .libraries     = {"c"},
+                         .dynamic       = true}};
+    REQUIRE(user.execute());
+
+    // Only an `extern("user")` declaration names the library, which the build reads before it
+    // decides what `@cfg` says
+    const auto named{GENERATE(as<std::string_view>{}, "user", "nothing_by_this_name")};
+    CAPTURE(named);
+    dir.write("main.gh",
+              fmt::format("extern(\"{}\", \"ghoti_probe\") const probe: fn(): i32;\n"
+                          "@cfg (link_libc) {{ pub const with_libc = true; }}\n"
+                          "export const answer = fn(): i32 {{ _ = with_libc; return probe(); }};\n",
+                          named));
+    std::ostringstream said;
+    cmd::build_obj     build{{.input_path    = dir.path / "main.gh",
+                              .output_path   = dir.path / "main.o",
+                              .target_opts   = {.triple_str = std::string{linux_gnu}},
+                              .library_paths = {dir.path}},
+                             said};
+    INFO(said.str());
+    CHECK(build.execute().has_value() == (named == "user"));
 }
 
 TEST_CASE("Asking for a C library where the target has none fails the build") {

@@ -236,6 +236,10 @@ class compilation {
     [[nodiscard]] auto prepare_link_inputs() -> stdx::result<void, clap::error>;
     // Decides from the link's inputs whether it brings a C library, which `@cfg` then reports
     [[nodiscard]] auto settle_c_library() -> stdx::result<void, clap::error>;
+    // Decides again with the libraries `extern("lib")` declarations name: whether it changed
+    [[nodiscard]] auto
+    settle_source_libraries(gsl::span<const sema::astgen::lowered_module> lowered)
+        -> stdx::result<bool, clap::error>;
     // The object the C source `source` compiles to, optimized as the rest of the build is
     [[nodiscard]] auto compile_c(const std::filesystem::path& source)
         -> stdx::result<std::filesystem::path, clap::error>;

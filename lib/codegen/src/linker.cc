@@ -729,11 +729,14 @@ auto add_lto_args(std::vector<std::string>& args,
 
 constexpr std::string_view ELF_C_LIBRARY{"c"};
 
-// Code compiled with `@cfg (link_libc)` false can't have a C library arrive at its link
-[[nodiscard]] auto check_expected_c_library(const c_library_choice&     chosen,
+// Code compiled with `@cfg (link_libc)` false can't have a C library arrive at its link where
+// that decides how std makes a thread
+[[nodiscard]] auto check_expected_c_library(const llvm::Triple&         triple,
+                                            const c_library_choice&     chosen,
                                             const extra_linker_options& linker_opts)
     -> stdx::result<void, diagnostic> {
-    const bool surprised{chosen.linked && linker_opts.link_libc == false};
+    const bool hosted_elf{triple.isOSBinFormatELF() && triple.getOS() != llvm::Triple::UnknownOS};
+    const bool surprised{hosted_elf && chosen.linked && linker_opts.link_libc == false};
     if (!surprised) { return {}; }
     return make_codegen_err(
         fmt::format("the link brings the C library ({}), which the build did not know when it "
@@ -762,7 +765,7 @@ constexpr std::string_view ELF_C_LIBRARY{"c"};
     std::vector<std::string> libraries{linker_opts.libraries.begin(), linker_opts.libraries.end()};
     const auto               mingw{TRY(resolve_mingw_runtime(triple, linker_opts))};
     const auto               c_library{TRY(choose_c_library(triple, linker_opts))};
-    TRY(check_expected_c_library(c_library, linker_opts));
+    TRY(check_expected_c_library(triple, c_library, linker_opts));
     // Nothing else on the link line holds the library the inputs or the options call for
     if (c_library.names_library && triple.isOSBinFormatELF()) {
         libraries.emplace_back(ELF_C_LIBRARY);
