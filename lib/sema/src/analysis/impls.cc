@@ -273,9 +273,7 @@ auto comp::impls::bound_impl_stand_ins(analyzer&                                
         for (const auto subject_type : TRY(where{a}.where_subjects(item.subject, at))) {
             auto& subject{*subject_type};
             if (const auto info{comp::bounded_bodies{c_}.stand_in_of(subject)}) {
-                comp::bounded_bodies{c_}.bound_stand_in(*info, iface);
-                info->written.emplace_back(&iface);
-                if (!info->bound_at) { info->bound_at.emplace(at); }
+                comp::bounded_bodies{c_}.add_bound(*info, iface, at);
                 continue;
             }
             if (comp::bounded_bodies{c_}.stand_in_within(subject)) {

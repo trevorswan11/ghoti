@@ -87,8 +87,8 @@ class bounded_bodies {
     [[nodiscard]] auto stand_in_within(types::type& t, u32 depth = 0) -> stdx::option<types::type&>;
     // Records that a type built from a stand-in implements `iface` and what it requires
     auto add_stand_in_fact(types::type& subject, types::type& iface) -> void;
-    // Adds `iface` and every interface it requires to a stand-in's bounds
-    auto bound_stand_in(stand_in_info& info, types::type& iface) -> void;
+    // Bounds a stand-in by `iface`, written at `at`, until `undo_bounds` takes it back
+    auto add_bound(stand_in_info& info, types::type& iface, const source& at) -> void;
     // Checks a generic's body against its `where` bounds, keeping only the uses they don't allow
     auto check_bounded_body(generic_fn& g) -> void;
     // A type the check knows nothing about, whose uses aren't judged
@@ -111,6 +111,12 @@ class bounded_bodies {
     auto run_bounded_check(const std::function<void()>& check) -> void;
     // Runs every queued bounded-body check, once nothing else is being analyzed
     auto check_bounded_generics() -> void;
+
+  private:
+    // Adds `iface` and every interface it requires to `info`'s bounds, unlogged
+    auto add_required(stand_in_info& info, types::type& iface) -> void;
+    // Takes back every bound added since the log held `mark` entries
+    auto undo_bounds(usize mark) -> void;
 
   private:
     compilation& c_;

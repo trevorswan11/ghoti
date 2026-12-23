@@ -331,6 +331,7 @@ TEST_CASE("a generic method of a generic impl or type is held to its type's boun
                 x: T,
                 pub const named = fn(&self, out: &auto): i32 where T: Named { return self.x.name(); };
                 pub const plain = fn(&self, out: &auto): i32 { return self.x.name(); };
+                pub const sized = fn(&self, out: &auto): i32 { return self.x.area(); };
             };
         };
     )")};

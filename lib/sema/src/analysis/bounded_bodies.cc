@@ -121,7 +121,30 @@ auto comp::bounded_bodies::stand_in_within(types::type& t, u32 depth)
     return stdx::none;
 }
 
-auto comp::bounded_bodies::bound_stand_in(stand_in_info& info, types::type& iface) -> void {
+auto comp::bounded_bodies::add_bound(stand_in_info& info, types::type& iface, const source& at)
+    -> void {
+    c_.bound_log_.emplace_back<bound_undo>({.info         = &info,
+                                            .bounds       = info.bounds.size(),
+                                            .written      = info.written.size(),
+                                            .had_bound_at = info.bound_at.has_value()});
+    add_required(info, iface);
+    info.written.emplace_back(&iface);
+    if (!info.bound_at) { info.bound_at.emplace(at); }
+}
+
+auto comp::bounded_bodies::undo_bounds(usize mark) -> void {
+    while (c_.bound_log_.size() > mark) {
+        const auto& undo{c_.bound_log_.back()};
+        auto&       info{*undo.info};
+        info.bounds.erase(info.bounds.begin() + static_cast<isize>(undo.bounds), info.bounds.end());
+        info.written.erase(info.written.begin() + static_cast<isize>(undo.written),
+                           info.written.end());
+        if (!undo.had_bound_at) { info.bound_at.reset(); }
+        c_.bound_log_.pop_back();
+    }
+}
+
+auto comp::bounded_bodies::add_required(stand_in_info& info, types::type& iface) -> void {
     std::vector<gsl::not_null<types::type*>> pending{&iface};
     while (!pending.empty()) {
         const auto next{pending.back()};
@@ -164,7 +187,7 @@ auto comp::bounded_bodies::check_bounded_generics() -> void {
 
 auto comp::bounded_bodies::add_stand_in_fact(types::type& subject, types::type& iface) -> void {
     stand_in_info implied{.owner = &c_.root_unit(), .generic = {}};
-    bound_stand_in(implied, iface);
+    add_required(implied, iface);
     for (const auto bound : implied.bounds) {
         c_.stand_in_facts_.emplace_back<stand_in_fact>({.subject = &subject, .iface = bound});
     }
@@ -224,12 +247,12 @@ auto comp::bounded_bodies::check_method(const operand& method, bool judged) -> v
     if (!generic) { return; }
 
     // A method's own `where` bounds its type's parameters for that method alone
-    const auto  stand_ins{c_.stand_ins_};
+    const usize bounds{c_.bound_log_.size()};
     const usize facts{c_.stand_in_facts_.size()};
     auto&       g{*generic->fn};
     analyzer    checker{c_, *g.owner};
     DISCARD(analysis::bounded_bodies{checker}.check_bounded_body(g, judged));
-    std::ranges::copy(stand_ins, c_.stand_ins_.begin());
+    undo_bounds(bounds);
     c_.stand_in_facts_.erase(c_.stand_in_facts_.begin() + static_cast<isize>(facts),
                              c_.stand_in_facts_.end());
 }
@@ -247,6 +270,7 @@ auto comp::bounded_bodies::analyze_scratch(instance& fn) -> void {
 
 auto comp::bounded_bodies::run_bounded_check(const std::function<void()>& check) -> void {
     c_.stand_in_facts_.clear();
+    c_.bound_log_.clear();
     const usize warnings_before{c_.warnings_.size()};
     const auto  before{c_.speculate()};
     ++c_.checking_bounds_;
@@ -370,9 +394,7 @@ auto bounded_bodies::check_bounded_body(generic_fn& g, bool judged) -> result<vo
         if (!info) { continue; }
         auto& iface{*TRY(sig.eval_type(item.bound, at))};
         if (!is_bound_kind(iface.get_kind())) { return {}; }
-        comp::bounded_bodies{a_.comp_}.bound_stand_in(*info, iface);
-        info->written.emplace_back(&iface);
-        if (!info->bound_at) { info->bound_at.emplace(at); }
+        comp::bounded_bodies{a_.comp_}.add_bound(*info, iface, at);
     }
 
     // An `impl` bound reads earlier parameters and their bounds, so each is resolved in turn
@@ -394,10 +416,8 @@ auto bounded_bodies::check_bounded_body(generic_fn& g, bool judged) -> result<vo
             TRY(prepare_through(as_inst(written)));
             auto& iface{*TRY(sig.resolve_type(written, at))};
             if (!is_bound_kind(iface.get_kind())) { return {}; }
-            comp::bounded_bodies{a_.comp_}.bound_stand_in(info, iface);
-            info.written.emplace_back(&iface);
+            comp::bounded_bodies{a_.comp_}.add_bound(info, iface, at);
         }
-        if (!info.bound_at) { info.bound_at.emplace(at); }
     }
     TRY(prepare_through(stdx::none));
 

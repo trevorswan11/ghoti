@@ -966,6 +966,8 @@ class compilation {
     usize                      checked_calls_{0};
     stdx::option<check_site>   check_site_;
     std::vector<stand_in_fact> stand_in_facts_;
+    // Every bound the running check added to a stand-in, oldest first
+    std::vector<bound_undo> bound_log_;
     // Generics waiting for their bounded-body check, and every one ever queued
     std::vector<gsl::not_null<generic_fn*>>                        bounded_pending_;
     ankerl::unordered_dense::set<gsl::not_null<const generic_fn*>> bounded_seen_;

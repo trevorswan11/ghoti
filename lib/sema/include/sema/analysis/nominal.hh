@@ -138,6 +138,14 @@ struct stand_in_info {
     bool dependent{false};
 };
 
+// What a stand-in held before a bound was added, so a method's own bounds can be taken back
+struct bound_undo {
+    gsl::not_null<stand_in_info*> info;
+    usize                         bounds;
+    usize                         written;
+    bool                          had_bound_at;
+};
+
 // What a `where` item says of a type built from a stand-in, as `[]T: I`
 struct stand_in_fact {
     gsl::not_null<types::type*> subject;
