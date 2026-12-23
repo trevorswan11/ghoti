@@ -10,6 +10,7 @@
 
 (impl_statement
   "impl" @context
+  "!"? @context
   type: (_) @name
   "for"? @context
   target: (_)? @name) @item
