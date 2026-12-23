@@ -1395,6 +1395,105 @@ auto comp::impls::unify_patterns(types::type&      a,
     return false;
 }
 
+auto comp::impls::contradiction_in(gsl::span<const gsl::not_null<types::type*>> bounds,
+                                   const unit& owner) -> result<stdx::option<disjoint_proof>> {
+    for (const auto bound : bounds) {
+        const auto never{types::negated_interface(*bound)};
+        if (never && std::ranges::contains(bounds, gsl::not_null{never.get()})) {
+            return stdx::option<disjoint_proof>{disjoint_proof{.interface = never.get()}};
+        }
+    }
+
+    // A stand-in with every bound is what a type meeting them all would look like to an impl
+    auto& probe{comp::bounded_bodies{c_}.make_stand_in(owner, "T", "impl")};
+    auto& held{comp::bounded_bodies{c_}.stand_in_of(probe)->bounds};
+    held.assign(bounds.begin(), bounds.end());
+    for (const auto bound : bounds) {
+        if (bound->get_kind() != types::type_kind::INTERFACE) { continue; }
+        if (const auto by{TRY(denial_for(probe, *bound))}) {
+            return stdx::option<disjoint_proof>{
+                disjoint_proof{.interface = bound, .by = *by->entry}};
+        }
+    }
+    return stdx::option<disjoint_proof>{};
+}
+
+auto comp::impls::disjoint_by_bounds(const impl_pattern& first, const impl_pattern& second)
+    -> result<stdx::option<disjoint_proof>> {
+    auto vars{first.vars};
+    vars.insert(second.vars.begin(), second.vars.end());
+    var_vec_t bound;
+    if (!unify_patterns(*first.target, *second.target, vars, bound) ||
+        !unify_patterns(*first.iface, *second.iface, vars, bound)) {
+        return stdx::option<disjoint_proof>{};
+    }
+
+    // What a stand-in stands for once the patterns meet, through the stand-ins it was bound to
+    const auto met{[&](gsl::not_null<const types::type*> var) -> stdx::option<types::type&> {
+        type_set_t                 seen;
+        stdx::option<types::type&> at;
+        for (auto next{var};;) {
+            if (!seen.insert(next).second) { return stdx::none; }
+            const auto binding{
+                std::ranges::find(bound, next, [](const auto& b) { return b.first; })};
+            if (binding == bound.end()) { return at; }
+            at   = *binding->second;
+            next = gsl::not_null<const types::type*>{binding->second.get()};
+        }
+    }};
+
+    // Stand-ins that meet stand for one type, which has every bound either impl puts on them
+    struct joined {
+        gsl::not_null<const types::type*> of;
+        // The type itself when the stand-ins were bound to one, which a real type's impls answer
+        stdx::option<types::type&>               bound_to{};
+        std::vector<gsl::not_null<types::type*>> bounds{};
+    };
+    std::vector<joined> classes;
+    for (const auto var : vars) {
+        const auto info{comp::bounded_bodies{c_}.stand_in_of(*var)};
+        if (!info) { continue; }
+        const auto                              found{met(var)};
+        const gsl::not_null<const types::type*> of{found ? found.raw() : var.get()};
+        auto                                    at{std::ranges::find(classes, of, &joined::of)};
+        if (at == classes.end()) {
+            classes.emplace_back<joined>({.of = of, .bound_to = found});
+            at = std::prev(classes.end());
+        }
+        for (const auto each : info->bounds) {
+            if (!std::ranges::contains(at->bounds, each)) { at->bounds.emplace_back(each); }
+        }
+    }
+
+    for (const auto& each : classes) {
+        if (comp::bounded_bodies{c_}.stand_in_of(*each.of)) {
+            if (auto proof{TRY(contradiction_in(each.bounds, *first.entry->owner))}) {
+                return proof;
+            }
+            continue;
+        }
+
+        // A real type answers each bound itself, and one built from a stand-in can't be asked
+        if (!each.bound_to || comp::bounded_bodies{c_}.stand_in_within(*each.bound_to)) {
+            continue;
+        }
+        auto& real{*each.bound_to};
+        for (const auto wanted : each.bounds) {
+            if (const auto never{types::negated_interface(*wanted)}) {
+                if (TRY(comp::conformance{c_}.implements(real, *never))) {
+                    return stdx::option<disjoint_proof>{disjoint_proof{.interface = never.get()}};
+                }
+                continue;
+            }
+            if (const auto denied{TRY(comp::conformance{c_}.denial_of(real, *wanted))}) {
+                return stdx::option<disjoint_proof>{
+                    disjoint_proof{.interface = denied->interface, .by = *denied->by->entry}};
+            }
+        }
+    }
+    return stdx::option<disjoint_proof>{};
+}
+
 auto comp::impls::check_impl_coherence() -> void {
     using pattern = impl_pattern;
     struct conflict {
@@ -1403,6 +1502,8 @@ auto comp::impls::check_impl_coherence() -> void {
         bool                             same;
         // One implements the interface and the other says its types never do
         bool opposed;
+        // The negative impl that would keep the two apart, when each bounds its types by one thing
+        stdx::option<std::string> remedy{};
     };
     std::vector<conflict> conflicts;
 
@@ -1501,17 +1602,49 @@ auto comp::impls::check_impl_coherence() -> void {
                 } else if (second_within && !first_within) {
                     c_.specific_over_.insert({second.entry.get(), first.entry.get()});
                 } else {
+                    // Bounds no type can meet together keep two impls apart as well as patterns do
+                    const auto proof{disjoint_by_bounds(first, second)};
+                    if (proof && *proof) {
+                        c_.disjoint_impls_.insert_or_assign({first.entry.get(), second.entry.get()},
+                                                            **proof);
+                        c_.disjoint_impls_.insert_or_assign({second.entry.get(), first.entry.get()},
+                                                            **proof);
+                        continue;
+                    }
+
                     // Targets the impl outside the interface's module regardless of analysis order
                     const auto home{c_.nominal_of(*first.iface).transform([](const nominal& n) {
                         return n.owner.get();
                     })};
                     const bool first_away{home && first.entry->owner.get() != *home &&
                                           second.entry->owner.get() == *home};
+                    // The first bound each side wrote names what would have to be exclusive
+                    const auto written{[&](const pattern& p) -> stdx::option<types::type&> {
+                        for (const auto var : p.vars) {
+                            const auto info{comp::bounded_bodies{c_}.stand_in_of(*var)};
+                            if (info && !info->written.empty()) { return *info->written.front(); }
+                        }
+                        return stdx::none;
+                    }};
+                    const auto asked{written(first)};
+                    const auto other{written(second)};
+                    stdx::option<std::string> remedy;
+                    const bool exclusive{asked && other && asked.raw() != other.raw() &&
+                                         asked->get_kind() == types::type_kind::INTERFACE &&
+                                         other->get_kind() == types::type_kind::INTERFACE};
+                    if (exclusive) {
+                        remedy = fmt::format("; if no type implements both `{0}` and `{1}`, "
+                                             "`impl(T: type) !{1} for T where T: {0} {{}}` says so "
+                                             "and lets both stand",
+                                             c_.ctx_.type_display_name(*asked),
+                                             c_.ctx_.type_display_name(*other));
+                    }
                     conflicts.emplace_back<conflict>(
                         {.later   = first_away ? first.entry : second.entry,
                          .earlier = first_away ? second.entry : first.entry,
                          .same    = first_within,
-                         .opposed = opposed});
+                         .opposed = opposed,
+                         .remedy  = std::move(remedy)});
                 }
             }
         }
@@ -1542,13 +1675,14 @@ auto comp::impls::check_impl_coherence() -> void {
         DISCARD(c_.report(u,
                           u.uir->src_of(c.later->inst),
                           sema::error::DUPLICATE_IMPL,
-                          c.same
-                              ? std::string{"this impl covers the same types as another of its "
-                                            "interface, so one of them must go"}
-                              : std::string{"this impl and another of its interface both cover "
-                                            "some types, and neither covers only types the other "
-                                            "does; narrow one so they don't meet, or so one lies "
-                                            "within the other"},
+                          fmt::format("{}{}",
+                                      c.same ? "this impl covers the same types as another of its "
+                                               "interface, so one of them must go"
+                                             : "this impl and another of its interface both cover "
+                                               "some types, and neither covers only types the "
+                                               "other does; narrow one so they don't meet, or so "
+                                               "one lies within the other",
+                                      c.remedy.value_or(std::string{})),
                           note));
     }
 }

@@ -246,6 +246,11 @@ auto comp::conformance::check_impls(types::type&                                
                 c_.overlapping_.contains({applied[j]->entry.get(), later.entry.get()})) {
                 continue;
             }
+            // The two were taken never to meet, so a type meeting both broke what showed that
+            if (const auto proof{c_.disjoint_proof_of(*applied[j]->entry, *later.entry)}) {
+                report_met_disjoint(target, *applied[j], later, *proof);
+                break;
+            }
             const auto& u{*later.entry->owner};
             const auto& first{*applied[j]->entry->owner};
             const bool  opposed{later.entry->negative != applied[j]->entry->negative};
@@ -253,12 +258,12 @@ auto comp::conformance::check_impls(types::type&                                
                 u,
                 u.uir->src_of(later.entry->inst),
                 opposed ? sema::error::IMPL_CONTRADICTS_NEGATIVE : sema::error::DUPLICATE_IMPL,
-                opposed ? fmt::format("`{}` both implements `{}` and is said never to",
-                                      ctx.type_display_name(target),
-                                      ctx.type_display_name(*later.interface))
-                        : fmt::format("`{}` already implements `{}`",
-                                      ctx.type_display_name(target),
-                                      ctx.type_display_name(*later.interface)),
+                fmt::format("`{}` {} `{}`",
+                            ctx.type_display_name(target),
+                            opposed ? "both implements and is said never to implement"
+                            : later.entry->negative ? "is already said never to implement"
+                                                    : "already implements",
+                            ctx.type_display_name(*later.interface)),
                 c_.located_note(
                     first, first.uir->src_of(applied[j]->entry->inst), "the first impl is here")));
             break;
@@ -363,6 +368,54 @@ auto comp::conformance::check_impls(types::type&                                
         } else {
             check_conformance(*impl);
         }
+    }
+}
+
+auto comp::conformance::report_met_disjoint(types::type&          target,
+                                            const impl_instance&  first,
+                                            const impl_instance&  second,
+                                            const disjoint_proof& proof) -> void {
+    const auto& ctx{c_.ctx_};
+    const auto  at{[&](const impl_entry& entry, std::string text) {
+        return c_.located_note(*entry.owner, entry.owner->uir->src_of(entry.inst), std::move(text));
+    }};
+    const auto  target_name{ctx.type_display_name(target)};
+    const auto  iface_name{ctx.type_display_name(*first.interface)};
+    const auto  denied_name{ctx.type_display_name(*proof.interface)};
+
+    // The impl that makes this type what a negative impl said none like it would be
+    const auto made{proof.by ? comp::impls{c_}.impl_for(target, *proof.interface)
+                             : result<stdx::option<impl_instance&>>{stdx::none}};
+    const auto exception{made ? *made : stdx::option<impl_instance&>{}};
+    const auto before{c_.diagnostics_.size()};
+    if (exception && proof.by) {
+        const auto& entry{*exception->entry};
+        DISCARD(c_.report(*entry.owner,
+                          entry.owner->uir->src_of(entry.inst),
+                          sema::error::IMPL_CONTRADICTS_NEGATIVE,
+                          fmt::format("this impl makes `{}` implement `{}`, which two impls of "
+                                      "`{}` rely on a type like it never doing",
+                                      target_name,
+                                      denied_name,
+                                      iface_name),
+                          at(*proof.by, "this impl says such a type never does")));
+    } else {
+        const auto& entry{*second.entry};
+        DISCARD(c_.report(*entry.owner,
+                          entry.owner->uir->src_of(entry.inst),
+                          sema::error::IMPL_CONTRADICTS_NEGATIVE,
+                          fmt::format("`{}` meets this impl of `{}` and another, which were taken "
+                                      "never to apply to one type",
+                                      target_name,
+                                      iface_name)));
+    }
+    // Both impls of the pair are named too, which one note can't do
+    const auto first_note{at(*first.entry, fmt::format("one impl of `{}` is here", iface_name))};
+    const auto second_note{at(*second.entry, "and the other is here")};
+    for (auto& reported : c_.diagnostics_.split_off(before)) {
+        reported.with_note(first_note.text, first_note.at);
+        reported.with_note(second_note.text, second_note.at);
+        c_.diagnostics_.emplace_back(std::move(reported));
     }
 }
 

@@ -47,6 +47,11 @@ class conformance {
     auto check_conformance(impl_instance& applied) -> void;
     // Reports a negative impl whose claim can never hold
     auto check_negative(impl_instance& applied) -> void;
+    // Reports a type that meets two impls taken never to meet, at the impl that let it
+    auto report_met_disjoint(types::type&          target,
+                             const impl_instance&  first,
+                             const impl_instance&  second,
+                             const disjoint_proof& proof) -> void;
     // Which of `builtin`'s comparison interfaces `iface` is, if it is one
     [[nodiscard]] auto comparison_of(const types::type& iface) -> stdx::option<comparison>;
 

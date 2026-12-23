@@ -208,6 +208,13 @@ class impls {
                                       const type_set_t& vars,
                                       var_vec_t&        bound,
                                       pair_stack&       open) -> bool;
+    // What no type can meet among `bounds`: an interface with its own `!I`, or with a negative
+    // impl that covers whatever has the rest
+    [[nodiscard]] auto contradiction_in(gsl::span<const gsl::not_null<types::type*>> bounds,
+                                        const unit& owner) -> result<stdx::option<disjoint_proof>>;
+    // Why no type meets both impls' bounds, read off the stand-ins their patterns unify
+    [[nodiscard]] auto disjoint_by_bounds(const impl_pattern& first, const impl_pattern& second)
+        -> result<stdx::option<disjoint_proof>>;
     // Matches every impl to `target` without asking any `where` clause
     [[nodiscard]] auto match_impls(types::type& target) -> result<gsl::not_null<matched_impls*>>;
     // The narrowest impl of `iface` among those whose parameters only the interface fixes
