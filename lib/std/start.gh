@@ -125,7 +125,8 @@ const no_args = fn(): []Arg {
     return @sliceFromPtr(@ptrFromInt(^mut Arg, @alignOf(Arg)), 0);
 };
 
-@cfg (os == .linux) {
+// A linked C library starts the program itself and owns the thread pointer, so it calls `main`
+@cfg (os == .linux and !link_libc) {
     comptime {
         @export(linux_start, .{ .name = "_start" });
         @export(linux_main, .{ .name = "__ghoti_linux_main" });
@@ -645,8 +646,24 @@ const no_args = fn(): []Arg {
         @export(posix_main, .{ .name = "main" });
     }
 
-    /// C runtime entry point.
-    const posix_main = fn(argc: c_int, argv: ^^u8) callconv(.c): c_int {
+    @cfg (os == .linux) {
+        /// Pointer to the null-terminated environment list the C runtime hands `main`.
+        export let mut __ghoti_environ: ^^u8 = nullptr; // exported for `std.process`
+
+        /// C runtime entry point on Linux, where the environment is a third argument.
+        const posix_main = fn(argc: c_int, argv: ^^u8, envp: ^^u8) callconv(.c): c_int {
+            __ghoti_environ = envp;
+            return run_with(argc, argv);
+        };
+    } else {
+        /// C runtime entry point.
+        const posix_main = fn(argc: c_int, argv: ^^u8) callconv(.c): c_int {
+            return run_with(argc, argv);
+        };
+    }
+
+    /// Runs the program with the arguments the C runtime was given.
+    const run_with = fn(argc: c_int, argv: ^^u8): c_int {
         if comptime (!WANTS_ARGS) {
             return run(no_args());
         } else {
