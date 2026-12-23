@@ -52,7 +52,7 @@ using syntax::token_type_t;
 [[nodiscard]] auto is_cfg_atom(std::string_view name) -> bool {
     return name == "os" || name == "arch" || name == "abi" || name == "family" ||
            name == "endian" || name == "ptr_bits" || name == "optimize" || name == "safety" ||
-           name == "testing";
+           name == "testing" || name == "link_libc";
 }
 
 struct atom_enum_info {
@@ -67,7 +67,7 @@ struct atom_enum_info {
     if (atom == "family") { return atom_enum_info{"Family", cfg_atoms::FAMILY_MEMBERS}; }
     if (atom == "endian") { return atom_enum_info{"Endian", cfg_atoms::ENDIAN_MEMBERS}; }
     if (atom == "optimize") { return atom_enum_info{"OptimizeMode", cfg_atoms::OPTIMIZE_MEMBERS}; }
-    return stdx::none; // `ptr_bits` is integer-typed, `safety` and `testing` are bools
+    return stdx::none; // `ptr_bits` is integer-typed, and the rest are bools
 }
 
 // The closest canonical member to `needle`, if one is within a small edit distance.
@@ -104,6 +104,7 @@ auto cfg_context::from(const context& ctx) -> cfg_context {
             .build_mode     = ctx.build_mode,
             .runtime_safety = ctx.runtime_safety,
             .testing        = ctx.testing,
+            .link_libc      = ctx.link_libc,
             .modules        = ctx.modules,
             .features       = ctx.features,
             .declared_features =
@@ -396,6 +397,7 @@ auto cfg_evaluator::atom_value(std::string_view atom) -> cfg_value {
     if (atom == "ptr_bits") { return cfg_value{static_cast<i64>(cx_.facts.ptr_bits)}; }
     if (atom == "safety") { return cfg_value{cx_.runtime_safety}; }
     if (atom == "testing") { return cfg_value{cx_.testing}; }
+    if (atom == "link_libc") { return cfg_value{cx_.link_libc}; }
     return cfg_value{cfgval::member{atom_value_str(atom)}};
 }
 
@@ -514,7 +516,7 @@ auto cfg_evaluator::eval_term(ast::expr_handle h) -> stdx::option<cfg_value> {
         fail(id,
              error::CFG_UNKNOWN_ATOM,
              "unknown cfg atom '{}'; valid: os, arch, abi, family, endian, ptr_bits, "
-             "optimize, safety, testing, cpu.has(.feature), feature.name "
+             "optimize, safety, testing, link_libc, cpu.has(.feature), feature.name "
              "(or a @cfgValue constant)",
              name);
         return stdx::none;
@@ -598,6 +600,7 @@ auto cfg_evaluator::classify_operand(ast::expr_handle h) -> operand {
         if (name == "safety") {
             return {.tag = operand::kind::BOOL, .boolean = cx_.runtime_safety};
         }
+        if (name == "link_libc") { return {.tag = operand::kind::BOOL, .boolean = cx_.link_libc}; }
         if (is_cfg_atom(name)) { return {.tag = operand::kind::ATOM, .text = name}; }
         if (const auto ref{cfg_value_decls_.find(name)}; ref != cfg_value_decls_.end()) {
             const auto value{resolve_cfg_value(ref->second.value)};
@@ -607,7 +610,7 @@ auto cfg_evaluator::classify_operand(ast::expr_handle h) -> operand {
         fail(id,
              error::CFG_UNKNOWN_ATOM,
              "unknown cfg atom '{}'; valid: os, arch, abi, family, endian, ptr_bits, "
-             "optimize, safety, testing, cpu.has(.feature), feature.name "
+             "optimize, safety, testing, link_libc, cpu.has(.feature), feature.name "
              "(or a @cfgValue constant)",
              name);
         return {};

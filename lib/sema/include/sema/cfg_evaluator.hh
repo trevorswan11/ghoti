@@ -56,6 +56,7 @@ struct cfg_context {
     optimize_mode          build_mode{optimize_mode::DEBUG};
     bool                   runtime_safety{true};
     bool                   testing{false};
+    bool                   link_libc{false};
     mod::module_manager&   modules;
     // The features that are on, and every feature there is when a package declares them
     gsl::span<const std::string>               features{};

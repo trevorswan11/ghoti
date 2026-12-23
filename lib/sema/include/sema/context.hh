@@ -97,6 +97,8 @@ struct context {
     bool entry_point{false};
     // Building a test executable, which `@cfg(testing)` reports
     bool testing{false};
+    // Whether the program's link brings the target's C library, which `@cfg(link_libc)` reports
+    bool link_libc{false};
     // A test build keeps only the tests whose name contains one of these, when there are any
     std::vector<std::string> test_filters;
     // The features that are on, which `@cfg(feature.name)` reports

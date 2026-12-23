@@ -4,6 +4,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <stdx/types.hh>
@@ -117,6 +118,23 @@ TEST_CASE("@cfgValue lowers to its selected expression") {
     CHECK(text.contains("yield @bool_true"));
     CHECK(text.contains("int_value 64"));
     CHECK_FALSE(text.contains("int_value 1\n"));
+}
+
+TEST_CASE("`link_libc` follows whether the build links a C library") {
+    const bool                   linked{GENERATE(false, true)};
+    helpers::astgen_test_context ctx{
+        {},
+        helpers::TEST_FILENAME,
+        "@cfg (link_libc) { const with_libc = 1; } else { const without = 2; }\n"
+        "@cfg (link_libc == false) { const compared = 3; }\n"
+        "const told = @cfgValue(link_libc);"};
+    ctx.cfg.link_libc = linked;
+    const auto lowered{ctx.lower(ctx.root)};
+    CHECK(lowered.diagnostics.empty());
+    CHECK(decl_names(lowered) == (linked
+                                      ? std::vector<std::string>{"with_libc", "told"}
+                                      : std::vector<std::string>{"without", "compared", "told"}));
+    CHECK(sema::uir::dump(lowered.uir).contains(linked ? "@bool_true" : "@bool_false"));
 }
 
 TEST_CASE("Tests exist only when building tests") {
