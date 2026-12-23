@@ -245,7 +245,7 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     // `x.name(args)` waiting for its result type calls the impl that type picks
     if (const auto by_result{op.as_opt<implicit_call>()};
         by_result && mod().tag_of(by_result->inst) == tag::field_call) {
-        auto made{TRY(call_by_result(by_result->inst, target, src))};
+        const auto made{TRY(call_by_result(by_result->inst, target, src))};
         return operand{TRY(coerce_to(made, target, src, {.what = use_site::kind::STORE}))};
     }
 
@@ -272,7 +272,7 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
         // `.tag(x)` builds the variant `tag` of a tagged union, as `.{ .tag = x }` does
         if (kind == types::type_kind::UNION) {
             TRY(comp_.require_fields(u_, src, target));
-            if (const auto made{TRY(variant_call(target, name, args, call_src, name_src))}) {
+            if (auto made{TRY(variant_call(target, name, args, call_src, name_src))}) {
                 if (unwrapped) {
                     return comp_.report(u_,
                                         call_src,

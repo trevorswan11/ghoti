@@ -650,7 +650,7 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
     auto        out{TRY(field_ptr(inst, object_ref, name, (bits & flags::ASSIGNED) != 0, src))};
 
     // A destructuring's match proved this variant active, so its payload needs no check
-    auto field{out.as_opt<place>()};
+    const auto field{out.as_opt<place>()};
     if ((bits & flags::PROVEN) != 0 && field && field->pending) { return operand{settle(*field)}; }
     return out;
 }
@@ -718,7 +718,7 @@ auto analyzer::field_ptr(inst_id          inst,
     // A field of a compile-time value is known so reading it needs no storage
     if (const auto known{comptime_value(object)}) {
         if (!assigned) { return comptime_field(*known, name, src); }
-        if (const auto field{TRY(comptime_field(*known, name, src))};
+        if (auto field{TRY(comptime_field(*known, name, src))};
             type_of(field).get_kind() == types::type_kind::REFERENCE) {
             return field;
         }

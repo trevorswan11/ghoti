@@ -1928,7 +1928,7 @@ auto comp::impls::interface_dispatcher(nominal& iface, std::string_view name) ->
 
     const auto& m{*iface.owner->uir};
     const auto  methods{comp::dyn{c_}.interface_methods(iface)};
-    auto        method{std::ranges::find(methods, name, &interface_method::name)};
+    const auto  method{std::ranges::find(methods, name, &interface_method::name)};
     ASSERT(method != methods.end(), "a dispatcher is made for one of the interface's methods");
     // It's reported under the interface's declaration, as its methods aren't declarations
     const auto decl{iface.declaring_decl.value_or(m.root_namespace().decls.front())};
@@ -2059,7 +2059,7 @@ auto comp::impls::impl_member(impl_instance& applied, std::string_view name, con
         return stdx::option<operand>{
             TRY(comp::decls{c_}.analyze_member(*own->owner, own->decl, source{*d.node}))};
     }
-    if (const auto method{TRY(default_method(applied, name))}) { return method; }
+    if (auto method{TRY(default_method(applied, name))}) { return method; }
     return default_associated(applied, name, use);
 }
 

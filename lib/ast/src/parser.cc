@@ -706,9 +706,8 @@ auto parser::parse_statement(syntax::semicolon_behavior behavior)
         }()};
         if (missing_let) { return decl_stmt::parse(*this); }
         return expr_stmt::parse(*this, behavior);
-    } else if (current_token_.is_decl_token() && !starts_extern_type()) {
-        return decl_stmt::parse(*this);
     }
+    if (current_token_.is_decl_token() && !starts_extern_type()) { return decl_stmt::parse(*this); }
 
     switch (current_token_.type) {
     case syntax::token_type_t::BUILTIN_CFG: return cfg_stmt::parse(*this);

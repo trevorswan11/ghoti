@@ -213,7 +213,8 @@ const Runner = struct {
             self.failed.append(self.gpa, unit) catch @panic("OOM");
             self.printFindings(outcome.output) catch @panic("OOM");
         }
-        if (self.done % 50 == 0 and self.done != self.total) {
+        // Cached results are reported before any unit is pending, and need no progress line
+        if (self.pending.len != 0 and self.done % 50 == 0 and self.done != self.total) {
             std.debug.print("clang-tidy: {d}/{d} files\n", .{ self.done, self.total });
         }
     }

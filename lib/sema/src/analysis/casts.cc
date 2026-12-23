@@ -641,7 +641,7 @@ auto analyzer::vector_cast(builtin_t      which,
 }
 
 auto analyzer::cast_operand(ref operand_ref, const source& src) -> result<operand> {
-    const auto value{TRY(resolve_value(operand_ref, src))};
+    auto       value{TRY(resolve_value(operand_ref, src))};
     const auto referenced{type_of(value).get_data().as_opt<types::reference>()};
     if (!referenced || comptime_value(value)) { return value; }
 
