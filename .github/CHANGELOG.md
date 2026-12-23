@@ -2258,3 +2258,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A function and an `extern fn` have all three. An erased `fn` value has none, since anything may sit behind it. A `dyn I` has a marker only when `I` requires it
     - `impl Send for T {}` opts a type in, as an unchecked promise, and `impl !Send for T {}` opts one out. Either wins over the parts
     - A bound on one is checked like any bound, and an error names the field, capture or element in the way. A marker bound on an `impl` parameter is asked of the type `impl` stands for, so `x: impl Send` given a `^T` is refused
+- `@spinLoopHint()` tells the processor the code is spinning while it waits for another thread (#1387). It lowers to `pause` on x86, `isb` on AArch64, `yield` on Arm and the `pause` hint on RISC-V, and to nothing elsewhere or at compile time
