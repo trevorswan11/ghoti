@@ -16,9 +16,11 @@
 #include <stdx/types.hh>
 
 #include "driver/cmd/lsp/base_layer.hh"
+#include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/member_completion.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/snapshot.hh"
@@ -47,12 +49,24 @@ impl Shape for Square {
     pub const area = fn(&self): i32 { return self.side * self.side; };
 }
 
+const Tally = struct {
+    count: i32,
+    pub step: i32,
+
+    const added = fn(&self, by: i32): i32 { return self.count + by; };
+};
+
+impl Shape for Tally {
+    pub const area = fn(&self): i32 { return self.count * self.step; };
+}
+
 pub const largest = fn(shapes: []Square): i32 {
+    let tally = Tally{ .count = 0, .step = 1 };
     let mut best: i32 = 0;
     for (shapes) |shape| {
         if (shape.area() > best) { best = shape.area(); }
     }
-    return best;
+    return best + tally.count + tally.added(0) + tally.area();
 };
 )"};
 
@@ -295,6 +309,7 @@ class edited_workspace {
         INFO(fmt::format("{}", fmt::join(differences, "; ")));
         CHECK(differences.empty());
         compare_uses(*layered, *fresh, *base);
+        compare_members(*layered, *fresh);
         // The analysis over the base wrote nothing the base holds
         CHECK(base->digest() == sealed);
 
@@ -392,6 +407,47 @@ class edited_workspace {
         }
     }
 
+    // What completion offers after the `.` at `dot`, by name
+    [[nodiscard]] static auto members_after(lsp::analysis_snapshot& snapshot,
+                                            const mod::module_t&    module,
+                                            source_location dot) -> std::vector<std::string> {
+        const auto context{lsp::completion_context_at(std::string_view{module.source},
+                                                      {dot.line, dot.column + 1})};
+        if (context.place != lsp::completion_place::MEMBER) { return {}; }
+        const auto items = lsp::receiver_member_completions(snapshot.manager(),
+                                                            snapshot.relations(),
+                                                            snapshot.ctx().user_type_names,
+                                                            module,
+                                                            context,
+                                                            snapshot.ctx().applied_impls);
+        std::vector<std::string> names;
+        for (const auto item : items) { names.emplace_back(item.value("label", "")); }
+        std::ranges::sort(names);
+        return names;
+    }
+
+    // Every `.` of the workspace's own files offers the members a fresh analysis finds there
+    auto compare_members(lsp::analysis_snapshot& layered, lsp::analysis_snapshot& fresh) const
+        -> void {
+        for (const auto& file : {shapes(), table(), main()}) {
+            const auto&            module{UNWRAP(layered.module_of(file))};
+            const auto&            expected{UNWRAP(fresh.module_of(file))};
+            const std::string_view text{module.source};
+            source_location        at{0, 0};
+            for (const char c : text) {
+                if (c == '.') {
+                    INFO(fmt::format("members at {}:{}:{}",
+                                     file.filename().string(),
+                                     at.line + 1,
+                                     at.column + 1));
+                    CHECK(members_after(layered, module, at) == members_after(fresh, expected, at));
+                }
+                at = c == '\n' ? source_location{at.line + 1, 0}
+                               : source_location{at.line, at.column + 1};
+            }
+        }
+    }
+
   private:
     tempdir             dir_;
     fixture             files_;
@@ -466,6 +522,8 @@ auto unfinished_edits(std::string_view tag, fixture files) -> void {
     for (const std::string_view unfinished : {"let d",
                                               "let d = ",
                                               "let d = best.",
+                                              "let d = tally.",
+                                              "tally.",
                                               "let d = best +",
                                               "let d = (best + 1",
                                               "let d = best + 1",
