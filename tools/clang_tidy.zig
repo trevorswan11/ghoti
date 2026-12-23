@@ -1,9 +1,4 @@
 //! Runs clang-tidy over the project's translation units for `build_helper tidy`.
-//!
-//! The database Zig's compiles leave behind names `zig` as the compiler and carries flags only
-//! that driver takes, so a copy clang-tidy can read is written first. A unit's findings are cached
-//! under a key of everything that can change them: the tool, its config, the unit's flags, and
-//! the contents of the source and of every project header it reaches.
 const std = @import("std");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -15,11 +10,9 @@ pub const Options = struct {
     build_root: []const u8,
     cache_dir: []const u8,
     config_file: []const u8,
-    /// Clang's own headers at clang-tidy's version, which stand in for the ones Zig's older clang ships
     resource_headers: ?[]const u8 = null,
     /// Root-relative path prefixes a source must sit under to be checked
     scopes: []const []const u8,
-    /// `clang-apply-replacements`, which then applies the fix-its of every unit with findings
     apply_replacements: ?[]const u8 = null,
     jobs: ?usize = null,
 };
@@ -30,7 +23,7 @@ const fixes_dirname = "fixes";
 const apply_dirname = "apply";
 // Bumped whenever a change here would make an old cached result wrong
 const cache_version = "2";
-// Generated and fetched code is the build's business, not the project's
+// Generated and fetched code is not to be analyzed ever :D
 const excluded_headers = "(zig-pkg|\\.zig-cache)";
 
 const Digest = [16]u8;
@@ -43,7 +36,6 @@ const Entry = struct {
 };
 
 const Unit = struct {
-    /// As the database spells it, which is how clang-tidy looks it up
     file: []const u8,
     /// Root-relative with forward slashes
     path: []const u8,
@@ -65,7 +57,6 @@ const Scanned = struct {
     includes: []const Include,
 };
 
-/// Reads each file once, however many units reach it
 const Scanner = struct {
     gpa: Allocator,
     io: Io,
@@ -83,18 +74,17 @@ const Scanner = struct {
         const scanned = try self.gpa.create(Scanned);
         scanned.includes = try parseIncludes(self.gpa, text);
         Blake3.hash(text, &scanned.digest, .{});
-        // `getOrPut` above may have been invalidated by a nested call, so the slot is looked up again
+        // Look up again as `getOrPut` above may have been invalidated by a nested call
         self.files.getPtr(path).?.* = scanned;
         return scanned;
     }
 
-    /// Mixes the source and every project header it reaches into `hasher`, in the order found
+    /// Mixes the source and every project header it reaches into `hasher` in the order found
     fn hashClosure(self: *Scanner, hasher: *Blake3, source: []const u8, include_dirs: []const []const u8) !bool {
         var visited: std.StringArrayHashMapUnmanaged(void) = .empty;
         try visited.put(self.gpa, source, {});
         if (try self.get(source) == null) return false;
 
-        // The set grows while it is walked, which is what makes this a worklist
         var index: usize = 0;
         while (index < visited.count()) : (index += 1) {
             const path = visited.keys()[index];
@@ -110,7 +100,7 @@ const Scanner = struct {
         return true;
     }
 
-    /// A header outside the project resolves to nothing. Its identity is already in the unit's flags
+    /// A header outside the project resolves to nothing
     fn resolve(self: *Scanner, from: []const u8, include: Include, include_dirs: []const []const u8) !?[]const u8 {
         if (include.quoted) {
             const beside = try joinPath(self.gpa, std.fs.path.dirname(from) orelse ".", include.name);
@@ -156,7 +146,7 @@ const Runner = struct {
     }
 
     fn check(self: *Runner, unit: Unit) !Outcome {
-        // Fix-its are exported rather than applied, as two units fixing one header at once would collide
+        // Fix-its are exported rather than applied as two units fixing one header at once would collide
         const fixes_name = fixesName(unit);
         self.fixes.deleteFile(self.io, &fixes_name) catch {};
 
@@ -213,7 +203,7 @@ const Runner = struct {
             self.failed.append(self.gpa, unit) catch @panic("OOM");
             self.printFindings(outcome.output) catch @panic("OOM");
         }
-        // Cached results are reported before any unit is pending, and need no progress line
+        // Cached results are reported before any unit is pending and need no progress line
         if (self.pending.len != 0 and self.done % 50 == 0 and self.done != self.total) {
             std.debug.print("clang-tidy: {d}/{d} files\n", .{ self.done, self.total });
         }
@@ -263,7 +253,7 @@ pub fn run(gpa: Allocator, io: Io, options: Options) !void {
 
     const config = cwd.readFileAlloc(io, options.config_file, gpa, .unlimited) catch |err|
         std.process.fatal("unable to read '{s}': {t}", .{ options.config_file, err });
-    // Hashed by content, as the build moves an unchanged tool to a new cache path when it relinks
+
     var tool: Digest = undefined;
     Blake3.hash(cwd.readFileAlloc(io, options.clang_tidy, gpa, .unlimited) catch |err|
         std.process.fatal("unable to read clang-tidy at '{s}': {t}", .{ options.clang_tidy, err }), &tool, .{});
@@ -367,7 +357,7 @@ pub fn run(gpa: Allocator, io: Io, options: Options) !void {
         .exited => |code| if (code != 0) std.process.exit(code),
         else => std.process.fatal("clang-apply-replacements terminated abnormally", .{}),
     }
-    std.debug.print("clang-tidy: applied the fix-its it had, so run the check again to see what is left\n", .{});
+    std.debug.print("clang-tidy: applied the fix-its found; run the check again to see what is left\n", .{});
 }
 
 /// The exported fix-its with every `FilePath` made absolute and spelled one way
@@ -400,7 +390,6 @@ fn withCanonicalPaths(gpa: Allocator, build_root: []const u8, yaml: []const u8) 
     return out.items;
 }
 
-/// The text of a one-line YAML scalar, which clang writes single-quoted when it needs quotes at all
 fn yamlScalar(gpa: Allocator, value: []const u8) ![]const u8 {
     if (value.len < 2 or value[0] != '\'' or value[value.len - 1] != '\'') return value;
     return std.mem.replaceOwned(u8, gpa, value[1 .. value.len - 1], "''", "'");
@@ -410,7 +399,7 @@ fn fixesName(unit: Unit) [@sizeOf(Key) + ".yaml".len]u8 {
     return unit.key ++ ".yaml".*;
 }
 
-/// Drops the results and fix-its no current unit maps to, so the cache doesn't grow with every edit
+/// Drops the results and fix-its no current unit maps to
 fn prune(gpa: Allocator, io: Io, results: Io.Dir, fixes: Io.Dir, units: []const Unit) !void {
     var live: std.StringHashMapUnmanaged(void) = .empty;
     for (units) |*unit| try live.put(gpa, &unit.key, {});
@@ -437,7 +426,7 @@ fn projectPath(gpa: Allocator, build_root: []const u8, file: []const u8) !?[]con
     return path[root.len + 1 ..];
 }
 
-/// The path with forward slashes and no empty or `.` component, which the database is full of
+/// The path with forward slashes and no empty or `.` component which the cdb is full of
 fn normalized(gpa: Allocator, path: []const u8) ![]const u8 {
     var out: std.ArrayList(u8) = .empty;
     if (path.len != 0 and std.fs.path.isSep(path[0])) try out.append(gpa, '/');
@@ -453,12 +442,9 @@ fn normalized(gpa: Allocator, path: []const u8) ![]const u8 {
     return out.items;
 }
 
-/// The path past a build cache output directory, whose name changes with how its contents were
-/// made though the contents, which are hashed themselves, may not
 fn withoutCacheDir(path: []const u8) []const u8 {
     const marker = ".zig-cache";
     const start = std.mem.indexOf(u8, path, marker) orelse return path;
-    // `.zig-cache`, `o` and the directory's hash each end at a run of separators
     var rest = path[start..];
     for (0..3) |_| {
         const sep = std.mem.indexOfAny(u8, rest, "/\\") orelse return path;
@@ -480,8 +466,6 @@ fn joinPath(gpa: Allocator, dir: []const u8, name: []const u8) ![]const u8 {
     return joined;
 }
 
-/// The unit's command as clang itself would take it: a clang driver name, no outputs to write, and
-/// builtin headers that match the clang doing the reading
 fn rewriteArguments(gpa: Allocator, io: Io, arguments: []const []const u8, resource_headers: ?[]const u8) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     try out.append(gpa, "clang++");
@@ -503,7 +487,7 @@ fn rewriteArguments(gpa: Allocator, io: Io, arguments: []const []const u8, resou
     return out.items;
 }
 
-/// Whether the directory is a clang resource directory's `include`, told by a header only clang has
+/// Whether the directory is a clang resource directory's `include`
 fn holdsResourceHeaders(io: Io, dir: []const u8) bool {
     if (!std.fs.path.isAbsolute(dir)) return false;
     var buffer: [std.fs.max_path_bytes]u8 = undefined;
@@ -519,7 +503,6 @@ fn takesDroppedValue(argument: []const u8) bool {
     return false;
 }
 
-/// The `-I` directories, which hold the project's own headers. `-isystem` ones hold everyone else's
 fn includeDirs(gpa: Allocator, arguments: []const []const u8) ![]const []const u8 {
     var dirs: std.ArrayList([]const u8) = .empty;
     var index: usize = 0;
@@ -536,7 +519,7 @@ fn includeDirs(gpa: Allocator, arguments: []const []const u8) ![]const []const u
     return dirs.items;
 }
 
-/// Every `#include` the text spells out, taken or not, so a unit's key never misses a header
+/// Every `#include` the text spells out
 fn parseIncludes(gpa: Allocator, text: []const u8) ![]const Include {
     var includes: std.ArrayList(Include) = .empty;
     var lines = std.mem.splitScalar(u8, text, '\n');
@@ -559,7 +542,6 @@ fn parseIncludes(gpa: Allocator, text: []const u8) ![]const Include {
     return includes.items;
 }
 
-/// Whether the line opens a finding, as opposed to continuing one with a note or a source excerpt
 fn startsFinding(line: []const u8) bool {
     if (line.len == 0 or line[0] == ' ' or line[0] == '\t') return false;
     return std.mem.indexOf(u8, line, ": warning: ") != null or std.mem.indexOf(u8, line, ": error: ") != null;

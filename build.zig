@@ -232,12 +232,12 @@ pub const ProjectPaths = struct {
         .src = "lib/translate_c/src/",
         .tests = "lib/driver/tests/cmd/translate_c/",
     };
-    // Clang's own headers in LLVM's tree, and where they sit under an installed `lib`
+    // Clang's own headers in LLVM's tree
     const clang_headers = "clang/lib/Headers";
     const clang_include = "clang/include";
     const ghoti = "ghoti/main.cc";
     const ghoti_dir = "ghoti/";
-    // Where the C++ that clang-tidy checks lives, as prefixes of paths from the build root
+    // Where the C++ that clang-tidy checks lives
     const tidied = [_][]const u8{ "lib/", ghoti_dir };
     const stack_trace = "tools/fuzz_stack_trace.zig";
 
@@ -607,7 +607,7 @@ pub const BuildHelper = struct {
         }
     }
 
-    /// Runs `exe` with `env` added to its environment. Its arguments go on the returned step
+    /// Runs `exe` with `env` added to its environment
     pub fn runWithEnv(b: *std.Build, exe: std.Build.LazyPath, env: []const Pair) *std.Build.Step.Run {
         const run = b.addRunArtifact(compile(b));
         run.addArg("env");
@@ -621,7 +621,7 @@ pub const BuildHelper = struct {
         return runWithEnv(b, exe.getEmittedBin(), env);
     }
 
-    /// An include directory holding `include_path`, which defines each name as a string literal
+    /// An include directory holding `include_path` that defines each name as a string literal
     pub fn header(b: *std.Build, include_path: []const u8, defines: []const Pair) std.Build.LazyPath {
         const run = b.addRunArtifact(compile(b));
         run.addArg("header");
@@ -631,14 +631,14 @@ pub const BuildHelper = struct {
         return dir;
     }
 
-    /// A run of the helper's command `name`, whose arguments go on the returned step
+    /// A run of the helper's command `name`
     pub fn command(b: *std.Build, name: []const u8) *std.Build.Step.Run {
         const helper = b.addRunArtifact(compile(b));
         helper.addArg(name);
         return helper;
     }
 
-    /// An include directory holding `include_path`, which defines a string per file named after it
+    /// An include directory holding `include_path` that defines a string per file named after it
     pub fn bundle(b: *std.Build, include_path: []const u8, files: []const std.Build.LazyPath) std.Build.LazyPath {
         const run = b.addRunArtifact(compile(b));
         run.addArg("bundle");
@@ -648,7 +648,6 @@ pub const BuildHelper = struct {
         return dir;
     }
 
-    /// An include directory holding `include_path`, the rows of the attribute table in `table`
     pub fn attributeRows(b: *std.Build, include_path: []const u8, table: std.Build.LazyPath) std.Build.LazyPath {
         const run = b.addRunArtifact(compile(b));
         run.addArg("attributes");
@@ -658,7 +657,6 @@ pub const BuildHelper = struct {
         return dir;
     }
 
-    /// An include directory holding `include_path`, the rows of the keyword table in `table`
     pub fn keywordRows(b: *std.Build, include_path: []const u8, table: std.Build.LazyPath) std.Build.LazyPath {
         const run = b.addRunArtifact(compile(b));
         run.addArg("keywords");
@@ -668,7 +666,6 @@ pub const BuildHelper = struct {
         return dir;
     }
 
-    /// An include directory holding `include_path`, the rows of the builtin table in `table`
     pub fn builtinRows(b: *std.Build, include_path: []const u8, table: std.Build.LazyPath) std.Build.LazyPath {
         const run = b.addRunArtifact(compile(b));
         run.addArg("builtins");
@@ -1228,7 +1225,7 @@ fn addArtifacts(
     };
 }
 
-/// clang-tidy over the sources under `ProjectPaths.tidied`, as the compilation database builds them
+/// clang-tidy over the sources under `ProjectPaths.tidied`
 fn addClangTidy(
     b: *std.Build,
     clang: *ClangBuilder,
@@ -1241,18 +1238,19 @@ fn addClangTidy(
     run.addArtifactArg(clang.clang_tools.clang_tidy);
     run.addFileArg(cdb_gen.getCdbPath());
     run.addArg(stdx.utils.buildRootPath(b));
-    // Results are cached per translation unit here, since the step itself always reruns
     run.addArg(b.pathJoin(&.{ stdx.utils.buildRootPath(b), ".zig-cache", "clang-tidy" }));
     run.addFileArg(b.path(".clang-tidy"));
     if (mode == .fix) run.addArtifactArg2(clang.clang_tools.clang_apply_replacements, .{ .prefix = "--fix-with=" });
-    // Zig's clang is a version behind, and its builtin headers name builtins clang-tidy's lacks
-    run.addDirectoryArg2(clang.metadata.root.path(b, ProjectPaths.clang_headers), .{ .prefix = "--resource-headers=", .make_absolute = true });
+    // Zig's clang is a version behind so use LLVM's
+    run.addDirectoryArg2(
+        clang.metadata.root.path(b, ProjectPaths.clang_headers),
+        .{ .prefix = "--resource-headers=", .make_absolute = true },
+    );
     if (jobs) |count| run.addArg(b.fmt("--jobs={d}", .{count}));
     run.addArgs(&ProjectPaths.tidied);
 
-    // Header edits don't reach the step's inputs, and the progress lines are worth seeing live
-    run.has_side_effects = true;
-    run.stdio = .inherit;
+    run.has_side_effects = true; // Header edits interact with cache weirdly
+    run.stdio = .inherit; // Good to see output
     return run;
 }
 

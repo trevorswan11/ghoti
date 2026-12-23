@@ -20,7 +20,6 @@
 
 namespace {
 
-// Read through a structured binding, which cppcheck doesn't count as a use
 struct family {
     std::string_view name;         // cppcheck-suppress unusedStructMember
     std::string_view probe_triple; // cppcheck-suppress unusedStructMember

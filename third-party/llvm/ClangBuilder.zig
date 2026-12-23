@@ -125,7 +125,6 @@ const ClangTargetArtifacts = struct {
 const ClangTools = struct {
     clang_format: Artifact = undefined,
     clang_tidy: Artifact = undefined,
-    /// Applies the fix-its clang-tidy exports, since several of its runs can't edit one header at once
     clang_apply_replacements: Artifact = undefined,
 };
 
@@ -1804,10 +1803,9 @@ fn buildFormatTool(self: *const Self) Artifact {
     });
 }
 
-/// A released clang-tidy has no assertions, and some checks carry ones that real code trips
+/// Some upstream assertions erroneously fire when analyzing the codebase 
 const tidy_cxx_flags = LLVMBuilder.common_llvm_cxx_flags ++ .{"-DNDEBUG"};
 
-/// A clang-tidy library, with the generated headers and clang libraries every one of them needs
 fn createTidyLibrary(self: *const Self, config: struct {
     name: []const u8,
     root: []const u8,
@@ -1863,7 +1861,7 @@ fn createTidyLibrary(self: *const Self, config: struct {
     });
 }
 
-/// The table `misc-confusable-identifiers` reads, written by a tool that runs on the machine that builds
+/// The table `misc-confusable-identifiers` reads
 /// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang-tools-extra/clang-tidy/misc/CMakeLists.txt
 fn runConfusablesGen(self: *const Self) std.Build.LazyPath {
     const b = self.b;
@@ -1883,7 +1881,7 @@ fn runConfusablesGen(self: *const Self) std.Build.LazyPath {
     return run.addOutputFileArg("Confusables.inc").dirname();
 }
 
-/// Only the check modules `.clang-tidy` turns on are built, without the static analyzer or query-based checks
+/// Builds only the check modules `.clang-tidy` turns on
 /// - https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang-tools-extra/clang-tidy/CMakeLists.txt
 /// - https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang-tools-extra/clang-tidy/tool/CMakeLists.txt
 /// - https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang-tools-extra/include-cleaner/lib/CMakeLists.txt

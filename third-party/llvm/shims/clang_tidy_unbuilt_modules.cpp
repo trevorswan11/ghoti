@@ -1,4 +1,3 @@
-// clang-tidy's ClangTidyForceLinker.h names an anchor in every check module, built or not.
 // These stand in for the modules ClangBuilder leaves out.
 
 namespace clang::tidy {
