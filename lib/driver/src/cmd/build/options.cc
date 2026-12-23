@@ -27,6 +27,7 @@
 #include <stdx/types.hh>
 
 #include "codegen/backend.hh"
+#include "codegen/c_library.hh"
 #include "codegen/error.hh"
 #include "codegen/foreign_input.hh"
 #include "codegen/linker.hh"
@@ -173,11 +174,12 @@ auto add_debug_info_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) 
 
 auto add_c_runtime_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
-        ->add_option("--c-runtime",
-                     opts.c_runtime,
-                     "Whether a windows-gnu link brings the MinGW C runtime: detect (when a linked "
-                     "archive calls into it), none or mingw")
-        ->check(CLI::IsMember({"detect", "none", "mingw"}))
+        ->add_option(
+            "--c-runtime",
+            opts.c_runtime,
+            "Which C runtime the link brings: detect (the target's own when an input needs "
+            "it), none, libc (the target's own regardless) or mingw (on windows-gnu)")
+        ->check(CLI::IsMember({"detect", "none", "libc", "mingw"}))
         ->default_val(opts.c_runtime);
     subcmd
         ->add_option("--mingw-dir",
@@ -632,6 +634,7 @@ auto compilation::analyze(bool for_test_executable) -> stdx::result<analyzed_mod
     TRY(validate_input_path());
     TRY(ensure_output_directory());
     TRY(prepare_link_inputs());
+    TRY(settle_c_library());
     TRY(setup_module_manager());
     const auto lowered{TRY(run_astgen(for_test_executable))};
     return run_sema(lowered, for_test_executable);
@@ -811,6 +814,19 @@ auto compilation::prepare_link_inputs() -> stdx::result<void, clap::error> {
     return {};
 }
 
+auto compilation::settle_c_library() -> stdx::result<void, clap::error> {
+    const auto chosen{codegen::choose_c_library(opts_.target_opts, linker_options())};
+    if (!chosen) { return report_codegen_error(error_stream_, chosen.error()); }
+    if (!chosen->linked && chosen->reason) {
+        clap::warning(
+            error_stream_,
+            fmt::format("--c-runtime none leaves the C library out, though {}", *chosen->reason));
+    }
+    ctx_.link_libc = chosen->linked;
+    link_libc_     = chosen->linked;
+    return {};
+}
+
 auto compilation::compile_c(const std::filesystem::path& source)
     -> stdx::result<std::filesystem::path, clap::error> {
     // Clang's levels, by what ghoti's own code is optimized for
@@ -915,6 +931,7 @@ auto compilation::linker_options() -> codegen::extra_linker_options {
     // A debug file beside an image deleted after it runs would be left behind
     linker_opts.debug_info = opts_.debug_info && opts_.keeps_output;
     linker_opts.runtime    = opts_.c_runtime;
+    linker_opts.link_libc  = link_libc_;
     linker_opts.mingw_dir  = opts_.mingw_dir;
     linker_opts.stack_size = opts_.stack_size;
     linker_opts.c_objects  = c_objects_;
@@ -1106,6 +1123,8 @@ auto setup_analysis_flags(gsl::not_null<CLI::App*> subcmd, raw_options& opts) ->
     add_c_header_options(subcmd, opts.c_headers);
     add_cache_dir_option(subcmd, opts);
     add_feature_option(subcmd, opts);
+    // Code is compiled for the C runtime its link brings, whether or not this command links it
+    add_c_runtime_options(subcmd, opts);
     subcmd->add_flag("--check-all",
                      opts.check_all,
                      "Analyze every declaration, not only what main, exports and tests reach");

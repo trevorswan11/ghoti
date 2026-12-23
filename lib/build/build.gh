@@ -106,13 +106,15 @@ pub const Link = struct {
     pub mingw_dir: builtin.Option([]u8) = .none,
 };
 
-/// Whether a link brings a C runtime of its own
+/// Which C runtime a link brings, which `@cfg (link_libc)` reports
 pub const CRuntime = enum {
-    /// The MinGW runtime on windows-gnu, when an archive the link names calls into it
+    /// The target's own when an input of the link needs it: on windows-gnu, the MinGW runtime
     detect,
     none,
     /// The MinGW runtime whether or not anything calls into it
     mingw,
+    /// The target's own C library whether or not anything calls into it
+    libc,
 };
 
 /// Build settings by name. `debug` and `release` exist without being declared

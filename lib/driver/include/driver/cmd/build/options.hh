@@ -79,7 +79,7 @@ struct raw_options {
     // `--debug-info` and `--no-debug-info`, which otherwise follow the mode
     bool debug_info{false};
     bool no_debug_info{false};
-    // `--c-runtime`: whether a windows-gnu link brings the MinGW C runtime
+    // `--c-runtime`: which C runtime the link brings, when not what its inputs call for
     std::string c_runtime{"detect"};
     // `--mingw-dir`: the MinGW lib directory that runtime comes from, empty for the shipped one
     std::string mingw_dir;
@@ -234,6 +234,8 @@ class compilation {
     [[nodiscard]] auto setup_module_manager() -> stdx::result<void, clap::error>;
     // Compiles each assembly, LLVM IR and C input to an object, once
     [[nodiscard]] auto prepare_link_inputs() -> stdx::result<void, clap::error>;
+    // Decides from the link's inputs whether it brings a C library, which `@cfg` then reports
+    [[nodiscard]] auto settle_c_library() -> stdx::result<void, clap::error>;
     // The object the C source `source` compiles to, optimized as the rest of the build is
     [[nodiscard]] auto compile_c(const std::filesystem::path& source)
         -> stdx::result<std::filesystem::path, clap::error>;
@@ -251,6 +253,8 @@ class compilation {
     std::vector<stdx::box<tempfile>>                 compiled_inputs_{};
     // The inputs that were compiled from C
     std::vector<std::filesystem::path> c_objects_{};
+    // What `@cfg (link_libc)` told the program, once its link inputs were known
+    stdx::option<bool> link_libc_{};
 };
 
 [[nodiscard]] auto report_codegen_error(std::ostream& error_stream, const codegen::diagnostic& diag)
@@ -306,7 +310,7 @@ auto add_strip_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> voi
 auto add_lto_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--debug-info` and `--no-debug-info`, shared by every subcommand that compiles
 auto add_debug_info_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
-// `--c-runtime` and `--mingw-dir`, shared by every subcommand that links
+// `--c-runtime` and `--mingw-dir`, shared by every subcommand that compiles
 auto add_c_runtime_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
 // `--stack-size`, shared by every subcommand that links an executable
 auto add_stack_size_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void;
