@@ -249,12 +249,12 @@ TEST_CASE("A cancel flag set during a long compile-time evaluation stops it") {
         };
         pub const spun = spin();
     )");
-    std::atomic<bool> cancel{false};
-    std::jthread      editor{[&] {
+    std::atomic<bool>  cancel{false};
+    const std::jthread editor{[&] {
         std::this_thread::sleep_for(std::chrono::milliseconds{50});
         cancel.store(true);
     }};
-    const auto        run{helpers::analyze_files(loader, "main.gh", {.cancel = cancel})};
+    const auto         run{helpers::analyze_files(loader, "main.gh", {.cancel = cancel})};
     CHECK(run->out->cancelled);
     CHECK(run->out->diagnostics.empty());
 }
@@ -283,12 +283,12 @@ TEST_CASE(
         };
         pub const spun = spin();
     )");
-    std::atomic<bool> cancel{false};
-    std::jthread      editor{[&] {
+    std::atomic<bool>  cancel{false};
+    const std::jthread editor{[&] {
         std::this_thread::sleep_for(std::chrono::milliseconds{50});
         cancel.store(true);
     }};
-    const auto        run{helpers::analyze_files(loader, "main.gh", {.cancel = cancel})};
+    const auto         run{helpers::analyze_files(loader, "main.gh", {.cancel = cancel})};
     CHECK(run->out->cancelled);
     CHECK(run->out->diagnostics.empty());
 }

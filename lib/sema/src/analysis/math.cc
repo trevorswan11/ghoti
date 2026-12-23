@@ -79,13 +79,13 @@ auto math::builtin_bit_count(syntax::builtin_t which, gsl::span<const ref> args,
 
 auto math::reverse_of(syntax::builtin_t which, const operand& arg, const source& src)
     -> result<operand> {
-    auto&      type{a_.type_of(arg)};
-    auto&      ctx{a_.comp_.ctx()};
-    const auto kind{type.get_kind()};
-    const auto name{syntax::builtin_name(which)};
-    const bool bytes{which == syntax::builtin_t::BYTE_SWAP};
-    const auto op{bytes ? semantics::int_unary_op::BYTE_SWAP
-                        : semantics::int_unary_op::BIT_REVERSE};
+    auto&       type{a_.type_of(arg)};
+    const auto& ctx{a_.comp_.ctx()};
+    const auto  kind{type.get_kind()};
+    const auto  name{syntax::builtin_name(which)};
+    const bool  bytes{which == syntax::builtin_t::BYTE_SWAP};
+    const auto  op{bytes ? semantics::int_unary_op::BYTE_SWAP
+                         : semantics::int_unary_op::BIT_REVERSE};
     // An untyped integer has no width to reverse within
     if (kind == types::type_kind::COMPTIME_INT) {
         return a_.comp_.report(
@@ -142,10 +142,10 @@ auto math::reverse_of(syntax::builtin_t which, const operand& arg, const source&
 
 auto math::bit_count_of(syntax::builtin_t which, const operand& arg, const source& src)
     -> result<operand> {
-    const auto name{syntax::builtin_name(which)};
-    auto&      type{a_.type_of(arg)};
-    auto&      ctx{a_.comp_.ctx()};
-    const auto kind{type.get_kind()};
+    const auto  name{syntax::builtin_name(which)};
+    const auto& type{a_.type_of(arg)};
+    auto&       ctx{a_.comp_.ctx()};
+    const auto  kind{type.get_kind()};
     // An untyped integer counts within an `i32`
     if (kind == types::type_kind::COMPTIME_INT) {
         auto&      i32_type{ctx.get_int(32, true)};
@@ -303,10 +303,10 @@ auto math::binary_math_of(syntax::builtin_t which,
     auto&      ctx{a_.comp_.ctx()};
     auto&      pool{a_.comp_.constants()};
 
-    const bool floats_ok{which == syntax::builtin_t::MIN || which == syntax::builtin_t::MAX};
-    auto&      lhs_type{a_.type_of(lhs)};
-    auto&      rhs_type{a_.type_of(rhs)};
-    const auto accepts{[&](const types::type& t) {
+    const bool  floats_ok{which == syntax::builtin_t::MIN || which == syntax::builtin_t::MAX};
+    const auto& lhs_type{a_.type_of(lhs)};
+    const auto& rhs_type{a_.type_of(rhs)};
+    const auto  accepts{[&](const types::type& t) {
         return floats_ok ? types::is_numeric(t.get_kind())
                          : types::is_integer(t.get_kind()) ||
                                t.get_kind() == types::type_kind::COMPTIME_INT;
@@ -593,8 +593,8 @@ auto math::fold_math(math_function function, f128 x, types::type& type, const so
 
 auto math::mul_add_of(types::type& type, gsl::span<const operand> values, const source& src)
     -> result<operand> {
-    auto& ctx{a_.comp_.ctx()};
-    auto& pool{a_.comp_.constants()};
+    const auto& ctx{a_.comp_.ctx()};
+    auto&       pool{a_.comp_.constants()};
     if (!types::is_numeric(type.get_kind()) || types::is_comptime_numeric(type.get_kind())) {
         return a_.comp_.report(
             a_.u_,
@@ -606,7 +606,7 @@ auto math::mul_add_of(types::type& type, gsl::span<const operand> values, const 
     // Every operand is a `T`
     std::vector<operand> typed;
     for (const auto& value : values) {
-        auto& from{a_.type_of(value)};
+        const auto& from{a_.type_of(value)};
         if (!a_.is_untyped_literal(value) && !types::is_comptime_numeric(from.get_kind()) &&
             !types::is_assignable(from, type)) {
             return a_.comp_.report(a_.u_,
@@ -647,6 +647,7 @@ auto math::mul_add_of(types::type& type, gsl::span<const operand> values, const 
 
     TRY(a_.require_runtime(src));
     std::vector<gir::value> call_args;
+    call_args.reserve(typed.size());
     for (const auto& value : typed) { call_args.emplace_back(TRY(a_.as_runtime(value, src))); }
     const auto result{a_.builder_.emit_builtin_call("@mulAdd", std::move(call_args), type)};
     return operand{gir::value{*result, type}};
@@ -692,7 +693,7 @@ auto math::vector_math(syntax::builtin_t          which,
     }};
 
     // The vector every operand takes the lanes of, a scalar broadcasting to them
-    auto&      shape{[&]() -> types::type& {
+    auto&      shape{[&] -> types::type& {
         if (declared && types::is_vector(*declared)) { return *declared; }
         for (const auto& v : values) {
             if (types::is_vector(a_.type_of(v))) { return a_.type_of(v); }
@@ -702,15 +703,13 @@ auto math::vector_math(syntax::builtin_t          which,
     }()};
     const auto vec{*types::vector_of(shape)};
     auto&      lane{vec.underlying};
-    for (auto& v : values) {
+    for (const auto& v : values) {
         auto& t{a_.type_of(v)};
-        if (types::is_vector(t)) {
-            if (types::vector_of(t)->len != vec.len ||
-                !types::is_same_unqualified(types::lane_type_of(t), lane)) {
-                return fail(fmt::format("expects a '{}'; found '{}'",
-                                        ctx.type_display_name(shape),
-                                        ctx.type_display_name(t)));
-            }
+        if (types::is_vector(t) && (types::vector_of(t)->len != vec.len ||
+                                    !types::is_same_unqualified(types::lane_type_of(t), lane))) {
+            return fail(fmt::format("expects a '{}'; found '{}'",
+                                    ctx.type_display_name(shape),
+                                    ctx.type_display_name(t)));
         }
     }
 
@@ -752,6 +751,7 @@ auto math::vector_math(syntax::builtin_t          which,
 
     // Every operand is the vector itself, a scalar operand splat into its lanes
     std::vector<operand> widened;
+    widened.reserve(values.size());
     for (const auto& v : values) {
         widened.emplace_back(TRY(vectors{a_}.vector_operand(v, lane, vec.len, src)));
     }
@@ -764,6 +764,7 @@ auto math::vector_math(syntax::builtin_t          which,
 
     const auto fold_lane{[&](u32 i) -> result<stdx::option<ip::index>> {
         std::vector<operand> lane_values;
+        lane_values.reserve(known.size());
         for (const auto& k : known) { lane_values.emplace_back(k[i]); }
         const auto scope{a_.comptime_scope()};
         return a_.comptime_value(TRY(math_lane(which, lane_values, lane, src)));
@@ -817,21 +818,21 @@ auto math::builtin_overflow(syntax::builtin_t which, gsl::span<const ref> args, 
     -> result<operand> {
     const auto name{syntax::builtin_name(which)};
     TRY(a_.expect_arity(args, 2, src));
-    auto&      ctx{a_.comp_.ctx()};
-    const auto display{[&](const types::type& t) { return ctx.type_display_name(t); }};
-    const auto lhs_given{TRY(a_.resolve_value(args[0], src))};
-    const auto rhs_given{TRY(a_.resolve_value(args[1], src))};
-    const auto lhs{TRY(a_.read_through_reference(lhs_given, src))};
-    const auto rhs{TRY(a_.read_through_reference(rhs_given, src))};
-    auto&      lhs_type{a_.type_of(lhs)};
-    auto&      rhs_type{a_.type_of(rhs)};
-    const bool is_shift{which == syntax::builtin_t::SHL_WITH_OVERFLOW};
+    auto&       ctx{a_.comp_.ctx()};
+    const auto  display{[&](const types::type& t) { return ctx.type_display_name(t); }};
+    const auto  lhs_given{TRY(a_.resolve_value(args[0], src))};
+    const auto  rhs_given{TRY(a_.resolve_value(args[1], src))};
+    const auto  lhs{TRY(a_.read_through_reference(lhs_given, src))};
+    const auto  rhs{TRY(a_.read_through_reference(rhs_given, src))};
+    auto&       lhs_type{a_.type_of(lhs)};
+    const auto& rhs_type{a_.type_of(rhs)};
+    const bool  is_shift{which == syntax::builtin_t::SHL_WITH_OVERFLOW};
 
     // The wrapped result lands in a slot, read back beside the flag as `struct { T, bool }`
     const auto paired{[&](gir::value a, gir::value b, types::type& wrapped, types::type& flag)
                           -> result<operand> {
         const auto              slot{a_.builder_.emit_alloca(wrapped)};
-        std::vector<gir::value> call_args{a, b, gir::value{slot, wrapped}};
+        std::vector<gir::value> call_args{std::move(a), std::move(b), gir::value{slot, wrapped}};
         const auto overflowed{a_.builder_.emit_builtin_call(name, std::move(call_args), flag)};
         const gir::value value{a_.builder_.emit_load(gir::value{slot, wrapped}, wrapped), wrapped};
         const std::array<gsl::not_null<types::type*>, 2> elements{&wrapped, &flag};
@@ -961,7 +962,7 @@ auto math::analyze_mem_view(inst_id inst) -> result<operand> {
     const auto& src{a_.src_of(inst)};
     const auto  arg_ref{a_.mod().data_of(inst).un.operand};
     const auto  role{a_.mod().data_of(inst).un.aux};
-    const auto  given{TRY(a_.resolve_value(arg_ref, src))};
+    auto        given{TRY(a_.resolve_value(arg_ref, src))};
 
     // At compile time the buffer itself is copied through
     if (a_.is_comptime()) { return given; }

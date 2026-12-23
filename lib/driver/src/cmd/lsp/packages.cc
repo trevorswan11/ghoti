@@ -70,7 +70,7 @@ auto with_packages(analysis_config              config,
     const bool scripted{manifest->build_script.has_value()};
     const auto cache_dir{config.cache_dir ? *config.cache_dir : file_cache::local_dir(root)};
     const auto packages{
-        package::resolve_with_scripts(std::move(*manifest),
+        package::resolve_with_scripts(*manifest,
                                       {.features         = features,
                                        .default_features = default_features,
                                        .target           = target,

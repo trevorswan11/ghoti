@@ -39,7 +39,7 @@ auto document_store::register_known_root(const std::filesystem::path& path) -> b
     return true;
 }
 
-auto document_store::edit(const std::filesystem::path& path, std::string text) -> void {
+auto document_store::edit(const std::filesystem::path& path, const std::string& text) -> void {
     PROFILE_FUNCTION();
     if (auto res{loader_.add(path, text)}; !res) {
         fmt::println(error_stream_,
@@ -52,12 +52,12 @@ auto document_store::edit(const std::filesystem::path& path, std::string text) -
     ++revision_;
 }
 
-auto document_store::add_known_roots(std::vector<std::filesystem::path> paths) -> void {
+auto document_store::add_known_roots(const std::vector<std::filesystem::path>& paths) -> void {
     for (const auto& path : paths) { register_known_root(path); }
     ++revision_;
 }
 
-auto document_store::replace_known_roots(std::vector<std::filesystem::path> paths) -> void {
+auto document_store::replace_known_roots(const std::vector<std::filesystem::path>& paths) -> void {
     known_roots_.clear();
     for (const auto& path : loader_.overlaid_paths()) { register_known_root(path); }
     for (const auto& path : paths) { register_known_root(path); }
@@ -156,22 +156,23 @@ auto document_store::current() -> analysis_snapshot& {
     return *snapshot_;
 }
 
-auto document_store::update(const std::filesystem::path& path, std::string text)
+auto document_store::update(const std::filesystem::path& path, const std::string& text)
     -> touched_modules {
-    edit(path, std::move(text));
+    edit(path, text);
     rebuild_if_dirty();
     return take_pending_diagnostics();
 }
 
-auto document_store::seed_known_roots(std::vector<std::filesystem::path> paths) -> touched_modules {
-    add_known_roots(std::move(paths));
+auto document_store::seed_known_roots(const std::vector<std::filesystem::path>& paths)
+    -> touched_modules {
+    add_known_roots(paths);
     rebuild_if_dirty();
     return take_pending_diagnostics();
 }
 
 auto document_store::analyze(const std::filesystem::path& path)
     -> stdx::result<gsl::not_null<mod::module_t*>, mod::diagnostic> {
-    if (auto module{current().module_of(path)}) { return module.get(); }
+    if (const auto module{current().module_of(path)}) { return module.get(); }
     return mod::make_mod_err(mod::error::PATH_DOES_NOT_EXIST);
 }
 

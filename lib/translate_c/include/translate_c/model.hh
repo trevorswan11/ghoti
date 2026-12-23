@@ -154,7 +154,7 @@ struct library_options {
 auto assign_libraries(module_t& translated, const library_options& options) -> void;
 
 // The library a program for `triple` reaches the C library through when it has to name one
-[[nodiscard]] auto c_runtime_library(std::string_view triple) -> std::string;
+[[nodiscard]] auto c_runtime_library(std::string_view triple) -> std::string_view;
 
 // Keeps the declarations `allow` names, all of them when it is empty, less the ones `block` names
 auto filter(module_t&                       translated,

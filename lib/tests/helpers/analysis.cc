@@ -182,7 +182,7 @@ namespace {
 
 // The errors of a program whose root is `source`, built with std available
 [[nodiscard]] auto errors_with_std(std::string_view source) -> sema::diagnostics {
-    tempfile root{"with_std.gh"};
+    const tempfile root{"with_std.gh"};
     {
         std::ofstream out{root.path};
         out << source;

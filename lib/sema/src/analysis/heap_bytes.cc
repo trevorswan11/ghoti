@@ -54,7 +54,7 @@ constexpr u64 HEAP_ADDRESS_SHIFT{32};
 
 } // namespace
 
-auto heap_bytes::view_element(const memory_view& view, u64 i) const -> comptime_place {
+auto heap_bytes::view_element(const memory_view& view, u64 i) -> comptime_place {
     if (view.stride == 0) {
         auto element{view.array};
         element.path.emplace_back(comptime_step{static_cast<u32>(view.offset + i), view.elem});
@@ -123,8 +123,8 @@ auto heap_bytes::byte_view(const ip::memory_value& memory, types::type& held)
 }
 
 auto heap_bytes::byte_view_of(const operand& held) -> stdx::option<memory_view> {
-    auto&      pool{a_.comp_.constants()};
-    const auto index{a_.comptime_value(held)};
+    const auto& pool{a_.comp_.constants()};
+    const auto  index{a_.comptime_value(held)};
     if (!index || pool.is_type(*index)) { return stdx::none; }
     const auto memory{known_as<ip::memory_value>(pool, *index)};
     if (!memory) { return stdx::none; }
@@ -172,7 +172,7 @@ auto heap_bytes::store_bytes(const comptime_place& p, ip::index value, const sou
     // A part is stored into a value of the whole type, made from the bytes when there is none
     const auto exact{[&] {
         auto&      cells{*a_.comp_.alloc_at(p).heap->cells};
-        auto       at{std::ranges::lower_bound(cells, u64{first.index}, {}, &heap_cell::byte)};
+        const auto at{std::ranges::lower_bound(cells, u64{first.index}, {}, &heap_cell::byte)};
         const bool found{at != cells.end() && at->byte == first.index &&
                          types::is_same_unqualified(*at->type, type)};
         return found ? stdx::option<heap_cell&>{*at} : stdx::none;
@@ -496,6 +496,7 @@ auto heap_bytes::frozen_bytes(u32 alloc, frozen_values& done, const source& src)
 
     // A value off its natural alignment would move once laid out as a field
     std::vector<gsl::not_null<types::type*>> fields;
+    fields.reserve(layout.size());
     for (const auto& field : layout) { fields.emplace_back(field.type); }
     auto&       type{*TRY(type_checks{a_}.tuple_type(fields, true, src))};
     const auto& st{type.get_data().as<types::struct_t>()};
@@ -574,7 +575,7 @@ auto heap_bytes::frozen_byte_address(const ip::memory_value& memory,
             if (slice && pointee.size() == memory.len) { break; }
         }
 
-        auto& pool{a_.comp_.constants()};
+        const auto& pool{a_.comp_.constants()};
         if (!pointee.empty()) {
             auto& pointer{a_.comp_.ctx().get_pointer(types::mut::CONSTANT, *elem)};
             const ip::address_value held{.symbol = {}, .pointee = std::move(pointee)};
@@ -585,8 +586,8 @@ auto heap_bytes::frozen_byte_address(const ip::memory_value& memory,
         if (!typed || (slice && pointee.size() != memory.len)) { pointee.clear(); }
     } else if (field.cell && field.value) {
         // A part of a value is found by its path through the value
-        auto& pool{a_.comp_.constants()};
-        auto  reached{stdx::option<ip::index>{*field.value}};
+        const auto& pool{a_.comp_.constants()};
+        auto        reached{stdx::option<ip::index>{*field.value}};
         for (const auto step : memory.path) {
             const auto agg{reached ? known_as<ip::aggregate_value>(pool, *reached) : stdx::none};
             reached = agg && step < agg->elements.size() ? agg->elements[step] : stdx::none;

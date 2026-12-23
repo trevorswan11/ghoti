@@ -134,7 +134,7 @@ TEST_CASE("Mutating a match arm capture by reference/pointer") {
     }
 }
 
-using mock_file = helpers::mock_file;
+using helpers::mock_file;
 
 TEST_CASE("Resolving well-formed enum matching") {
     helpers::expect_accepted(
@@ -267,7 +267,7 @@ TEST_CASE("Illegal resolved enum matcher type") {
     }
 
     SECTION("Unknown enumerations") {
-        const auto expected_diag = []() -> sema::diagnostic {
+        const auto expected_diag = [] -> sema::diagnostic {
             return {
                 sema::error::UNDECLARED_IDENTIFIER,
                 std::pair{0UZ, 74UZ},
@@ -328,7 +328,7 @@ TEST_CASE("Illegal resolved union matcher type") {
     }
 
     SECTION("Unknown fields") {
-        const auto expected_diag = []() -> sema::diagnostic {
+        const auto expected_diag = [] -> sema::diagnostic {
             return {
                 sema::error::UNDECLARED_IDENTIFIER,
                 std::pair{0UZ, 86UZ},

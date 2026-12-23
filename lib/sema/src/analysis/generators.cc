@@ -114,7 +114,7 @@ namespace {
 }
 
 // Makes the variant `name` of the union at `address` active, giving where its payload is
-auto activate(gir::builder& b, gir::value address, std::string_view name) -> gir::value {
+auto activate(gir::builder& b, const gir::value& address, std::string_view name) -> gir::value {
     const auto& ut{address.type->get_data().as<types::union_t>()};
     const auto  index{static_cast<u32>(named_field(ut.field_names, name))};
     DISCARD(b.emit_set_union_tag(address, index));
@@ -197,9 +197,9 @@ auto comp::generators::make_generator(analyzer&        sig,
     auto& option{*TRY(sig.option_type(yields, src))};
     auto& resumed{polled ? *TRY(analysis::generators{sig}.prelude_instance("Poll", {&option}, src))
                          : option};
-    std::string_view made_by{frame_of == frame_kind::GEN     ? "Generator"
-                             : frame_of == frame_kind::ASYNC ? "AsyncFrame"
-                                                             : "AsyncGenerator"};
+    const std::string_view made_by{frame_of == frame_kind::GEN     ? "Generator"
+                                   : frame_of == frame_kind::ASYNC ? "AsyncFrame"
+                                                                   : "AsyncGenerator"};
     auto& made{*TRY(analysis::generators{sig}.prelude_instance(made_by, {&frame, &yields}, src))};
     stdx::option<types::type&> context;
     if (polled) {
@@ -229,7 +229,7 @@ auto comp::generators::generator_of(const types::type& frame) const
 }
 
 auto comp::generators::settle_on_demand(instance& fn) -> void {
-    auto& gen{*fn.generator};
+    const auto& gen{*fn.generator};
     gen.frame->get_data().as<types::frame_t>().storage->on_demand = [&c = c_, &fn] {
         auto& frame{*fn.generator->frame};
         if (!fn.analyzed) { DISCARD(c.analyze_body(fn)); }
@@ -263,7 +263,7 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
 
     // A function type keeps its parameter list, so the list lives in the pool
     const auto signature{[&](gsl::span<const gsl::not_null<types::type*>> extra) -> types::type& {
-        auto params{c_.ctx_.pool.get_many_unsafe(passed.size() + extra.size())};
+        const auto params{c_.ctx_.pool.get_many_unsafe(passed.size() + extra.size())};
         std::ranges::copy(passed, params.begin());
         std::ranges::copy(extra, params.begin() + static_cast<idiff>(passed.size()));
         return c_.ctx_.get_function(
@@ -647,7 +647,7 @@ auto generators::analyze_await_iterables(inst_id inst) -> result<operand> {
     auto        rec{a_.record(inst)};
     const auto& src{a_.src_of(inst)};
     const auto  refs{rec.refs_field()};
-    auto&       ctx{a_.comp_.ctx()};
+    const auto& ctx{a_.comp_.ctx()};
     bool        streams{false};
     bool        failed{false};
     for (const auto r : refs) {

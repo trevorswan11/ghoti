@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -140,7 +141,8 @@ class classifier {
 
         bool       changed{result.ret.kind != pass_kind::DIRECT};
         const auto add_param{[&](llvm::Type* ty, bool fixed) {
-            auto& param{result.params.emplace_back(plan_param(call_model, ty, budget, fixed))};
+            const auto& param{
+                result.params.emplace_back(plan_param(call_model, ty, budget, fixed))};
             changed = changed || param.kind != pass_kind::DIRECT;
         }};
         for (auto* param : fn_ty->params()) { add_param(param, true); }
@@ -196,7 +198,8 @@ class classifier {
         if (ret.kind == pass_kind::INDIRECT) { return true; }
         if (model != abi_model::RISCV || ret.kind != pass_kind::DIRECT) { return false; }
         auto* ty{ret.original};
-        return !ty->isVoidTy() && !is_by_value_aggregate(ty) && alloc_size(ty) * 8 > 2 * xlen_;
+        return !ty->isVoidTy() && !is_by_value_aggregate(ty) &&
+               alloc_size(ty) * 8 > (u64{2} * xlen_);
     }
 
     [[nodiscard]] auto alloc_size(llvm::Type* ty) const -> u64 {
@@ -211,9 +214,9 @@ class classifier {
         }
         if (const auto* members{union_members_of(ty)}) {
             for (auto* member : *members) { align = std::max(align, abi_align(member)); }
-        } else if (auto* st{llvm::dyn_cast<llvm::StructType>(ty)}; st && !st->isPacked()) {
+        } else if (const auto* st{llvm::dyn_cast<llvm::StructType>(ty)}; st && !st->isPacked()) {
             for (auto* element : st->elements()) { align = std::max(align, abi_align(element)); }
-        } else if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        } else if (const auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
             align = std::max(align, abi_align(arr->getElementType()));
         }
         return align;
@@ -279,7 +282,7 @@ class classifier {
     // split it into each of its elements, however many
     [[nodiscard]] auto empty_aggregate(llvm::Type* ty) const -> stdx::option<value_plan> {
         if (!is_by_value_aggregate(ty) || alloc_size(ty) != 0) { return stdx::none; }
-        if (auto* st{llvm::dyn_cast<llvm::StructType>(ty)}; st && st->getNumElements() == 0) {
+        if (const auto* st{llvm::dyn_cast<llvm::StructType>(ty)}; st && st->getNumElements() == 0) {
             return direct(ty);
         }
         return coerced(ty, {llvm::StructType::get(context_)});
@@ -416,7 +419,7 @@ class classifier {
             for (const auto& field : fields_of(st)) {
                 collect_leaves(field.type, base + field.offset, out);
             }
-        } else if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        } else if (const auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
             // Zero-size elements hold nothing, however many there are
             const auto stride{alloc_size(arr->getElementType())};
             if (stride == 0) { return; }
@@ -443,7 +446,7 @@ class classifier {
         if (ty->isIntegerTy() && size == 16) { return {INTEGER, INTEGER}; }
         if (ty->isIntegerTy() || ty->isPointerTy()) { return {size <= 8 ? INTEGER : MEMORY, NONE}; }
         if (ty->isFloatingPointTy()) { return {SSE, NONE}; }
-        if (auto* vec{llvm::dyn_cast<llvm::FixedVectorType>(ty)}) {
+        if (const auto* vec{llvm::dyn_cast<llvm::FixedVectorType>(ty)}) {
             if (size <= 4) { return {INTEGER, NONE}; }
             if (size == 8) {
                 const bool one_i64{vec->getNumElements() == 1 &&
@@ -541,7 +544,7 @@ class classifier {
                                        leaves);
             }
         }
-        if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        if (const auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
             const auto stride{alloc_size(arr->getElementType())};
             return integer_type_at(
                 arr->getElementType(), offset % stride, source_offset, source_size, leaves);
@@ -561,7 +564,7 @@ class classifier {
             return fp_type_at(st->getElementType(index),
                               offset - st_layout->getElementOffset(index));
         }
-        if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        if (const auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
             return fp_type_at(arr->getElementType(), offset % alloc_size(arr->getElementType()));
         }
         return nullptr;
@@ -575,9 +578,10 @@ class classifier {
         auto* first{fp_type_at(ty, offset)};
         if (!first || first->isDoubleTy()) { return f64; }
 
-        const auto first_size{alloc_size(first)};
-        const bool first_half{first->is16bitFPTy()};
-        auto*      second{source_size > first_size ? fp_type_at(ty, offset + first_size) : nullptr};
+        const auto  first_size{alloc_size(first)};
+        const bool  first_half{first->is16bitFPTy()};
+        const auto* second{source_size > first_size ? fp_type_at(ty, offset + first_size)
+                                                    : nullptr};
         if (!second && first_half && source_size > 4) { second = fp_type_at(ty, offset + 4); }
         if (!second) { return first; }
 
@@ -602,12 +606,12 @@ class classifier {
             if (const auto* members{union_members_of(inner)}) {
                 if (members->size() != 1) { break; }
                 inner = members->front();
-            } else if (auto* st{llvm::dyn_cast<llvm::StructType>(inner)}) {
+            } else if (const auto* st{llvm::dyn_cast<llvm::StructType>(inner)}) {
                 const auto sized{[&](llvm::Type* element) { return alloc_size(element) > 0; }};
                 const auto elements{st->elements()};
                 if (std::ranges::count_if(elements, sized) != 1) { break; }
                 inner = *std::ranges::find_if(elements, sized);
-            } else if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(inner)};
+            } else if (const auto* arr{llvm::dyn_cast<llvm::ArrayType>(inner)};
                        arr && arr->getNumElements() == 1) {
                 inner = arr->getElementType();
             } else {
@@ -641,7 +645,7 @@ class classifier {
             }
             return most;
         }
-        if (auto* st{llvm::dyn_cast<llvm::StructType>(ty)}) {
+        if (const auto* st{llvm::dyn_cast<llvm::StructType>(ty)}) {
             u64 total{0};
             for (auto* element : st->elements()) {
                 const auto count{hfa_members(element, base, arm32)};
@@ -650,7 +654,7 @@ class classifier {
             }
             return total;
         }
-        if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        if (const auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
             if (arr->getNumElements() == 0) { return stdx::none; }
             const auto count{hfa_members(arr->getElementType(), base, arm32)};
             if (!count) { return stdx::none; }
@@ -756,7 +760,7 @@ class classifier {
         const auto size{alloc_size(ty)};
         if (size != 1 && size != 2 && size != 4 && size != 8) { return false; }
         if (ty->isVectorTy()) { return size != 8; }
-        if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        if (const auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
             return x86_32_register_sized(arr->getElementType());
         }
         const auto fields{record_fields(ty)};
@@ -776,7 +780,7 @@ class classifier {
             if (alloc_size(field.type) == 0) { continue; }
             if (found) { return nullptr; }
             auto* inner{field.type};
-            while (auto* arr{llvm::dyn_cast<llvm::ArrayType>(inner)}) {
+            while (const auto* arr{llvm::dyn_cast<llvm::ArrayType>(inner)}) {
                 if (arr->getNumElements() != 1) { break; }
                 inner = arr->getElementType();
             }
@@ -826,9 +830,9 @@ class classifier {
     auto riscv_spend_gprs(u64 bits, u64 align_bits, bool fixed, register_budget& budget) const
         -> void {
         u32 needed{1};
-        if (!fixed && align_bits == 2 * xlen_) {
+        if (!fixed && align_bits == (u64{2} * xlen_)) {
             needed = 2 + (riscv_e_ && xlen_ == 32 ? 0 : budget.integer % 2);
-        } else if (bits > xlen_ && bits <= 2 * xlen_) {
+        } else if (bits > xlen_ && bits <= (u64{2} * xlen_)) {
             needed = 2;
         }
         budget.integer -= std::min(needed, budget.integer);
@@ -859,7 +863,7 @@ class classifier {
             fields.emplace_back(offset, ty);
             return true;
         }
-        if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        if (const auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
             const auto stride{alloc_size(arr->getElementType())};
             if (stride == 0) { return true; }
             for (u64 i{0}; i < arr->getNumElements(); ++i) {
@@ -910,10 +914,10 @@ class classifier {
         }
         const auto bits{alloc_size(ty) * 8};
         riscv_spend_gprs(bits, abi_align(ty) * 8, fixed, budget);
-        if (bits > 2 * xlen_) { return memory(ty, pass_kind::INDIRECT); }
+        if (bits > (u64{2} * xlen_)) { return memory(ty, pass_kind::INDIRECT); }
         if (bits <= xlen_) { return coerced(ty, {int_of_bytes(bits / 8)}); }
         auto* word{llvm::IntegerType::get(context_, xlen_)};
-        if (abi_align(ty) * 8 == 2 * xlen_) {
+        if (abi_align(ty) * 8 == (u64{2} * xlen_)) {
             return coerced(ty, {llvm::IntegerType::get(context_, 2 * xlen_)});
         }
         return coerced(ty, {llvm::ArrayType::get(word, 2)});
@@ -1024,8 +1028,9 @@ class abi_rewriter {
         return {elements.begin(), elements.end()};
     }
 
-    [[nodiscard]] auto piece_address(llvm::IRBuilder<>& builder, llvm::AllocaInst* slot, u64 offset)
-        -> std::pair<llvm::Value*, llvm::Align> {
+    [[nodiscard]] static auto piece_address(llvm::IRBuilder<>& builder,
+                                            llvm::AllocaInst*  slot,
+                                            u64 offset) -> std::pair<llvm::Value*, llvm::Align> {
         auto* at{builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), slot, offset)};
         return {at, llvm::commonAlignment(slot->getAlign(), offset)};
     }
@@ -1043,9 +1048,9 @@ class abi_rewriter {
         return parts;
     }
 
-    [[nodiscard]] auto split_scattered(llvm::IRBuilder<>& builder,
-                                       llvm::AllocaInst*  slot,
-                                       const value_plan&  plan) -> std::vector<llvm::Value*> {
+    [[nodiscard]] static auto split_scattered(llvm::IRBuilder<>& builder,
+                                              llvm::AllocaInst*  slot,
+                                              const value_plan& plan) -> std::vector<llvm::Value*> {
         const auto                pieces{pieces_of(plan)};
         std::vector<llvm::Value*> loaded;
         for (usize i{0}; i < pieces.size(); ++i) {
@@ -1075,10 +1080,10 @@ class abi_rewriter {
         return builder.CreateLoad(plan.original, slot, "abi.joined");
     }
 
-    auto join_scattered(llvm::IRBuilder<>&      builder,
-                        llvm::AllocaInst*       slot,
-                        gsl::span<llvm::Value*> parts,
-                        const value_plan&       plan) -> void {
+    static auto join_scattered(llvm::IRBuilder<>&      builder,
+                               llvm::AllocaInst*       slot,
+                               gsl::span<llvm::Value*> parts,
+                               const value_plan&       plan) -> void {
         const auto                pieces{pieces_of(plan)};
         std::vector<llvm::Value*> values{parts.begin(), parts.end()};
         if (pieces.size() != plan.parts.size()) {

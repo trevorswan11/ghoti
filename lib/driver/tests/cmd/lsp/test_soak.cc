@@ -144,7 +144,7 @@ TEST_CASE("the language server's memory levels off over a long editing session",
                      samples.size(),
                      settled,
                      last));
-    CHECK(last <= settled * GROWTH + SLACK_MIB);
+    CHECK(last <= (settled * GROWTH) + SLACK_MIB);
 }
 
 } // namespace ghoti::tests

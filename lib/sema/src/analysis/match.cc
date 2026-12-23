@@ -234,7 +234,7 @@ auto match::pattern_capture(inst_id pat) const -> const ast::capture_t& {
 auto match::pattern_node(inst_id pat, types::type& type, bool place_is_const, bool top_level)
     -> result<pattern::node_ptr> {
     const auto& src{a_.src_of(pat)};
-    auto&       pool{a_.comp_.constants()};
+    const auto& pool{a_.comp_.constants()};
     const auto  t{a_.mod().tag_of(pat)};
 
     // `&pat` matches `pat` through a reference and `^pat` through a pointer, and with `mut` only
@@ -812,7 +812,7 @@ auto match::aggregate_pattern(inst_id pat, types::type& type, bool place_is_cons
 
     // A qualified pattern names the type it matches, which is the matched value's
     if (const auto qualifier{rec.body_field()}; !qualifier.empty()) {
-        auto& named_type{*TRY(a_.eval_type(qualifier, src))};
+        const auto& named_type{*TRY(a_.eval_type(qualifier, src))};
         if (!types::is_same_unqualified(named_type, type)) {
             return a_.comp_.report(a_.u_,
                                    src,
@@ -1129,7 +1129,7 @@ auto match::match_subject_of(ref operand_ref, bool comptime_match, const source&
     }())};
     // An untyped `.{ ... }` is matched as the tuple or anonymous struct its values make
     if (a_.is_aggregate_literal(scrutinee)) { scrutinee = TRY(a_.concrete(scrutinee, src)); }
-    auto& scrutinee_type{a_.type_of(scrutinee)};
+    const auto& scrutinee_type{a_.type_of(scrutinee)};
     if (scrutinee_type.is_poison()) { return stdx::err{stop::POISON}; }
     if (scrutinee_type.get_kind() == types::type_kind::POINTER) {
         return a_.comp_.report(
@@ -1697,6 +1697,7 @@ auto match::analyze_subjects_match(inst_id                       inst,
     }
     if (comptime_match || a_.is_comptime() || by_value) {
         std::vector<stdx::option<comptime_alias>> roots;
+        roots.reserve(subjects.size());
         for (const auto& s : subjects) {
             roots.emplace_back(holds_alias(rows)
                                    ? TRY(comptime_scrutinee(s.operand_ref, s.given, s.src))
@@ -1706,6 +1707,7 @@ auto match::analyze_subjects_match(inst_id                       inst,
     }
 
     std::vector<pattern::subject> columns;
+    columns.reserve(subjects.size());
     for (const auto& s : subjects) {
         columns.emplace_back<pattern::subject>({.value_type = s.type, .name = s.name});
     }
@@ -1863,7 +1865,7 @@ auto match::unroll_arm(std::vector<match_arm>&                      arms,
     }
 
     // The first copy keeps the written arm's place, the catch-all tried last; the rest follow it
-    auto       base{arms[arm]};
+    const auto base{arms[arm]};
     const auto mark{[&](match_arm& copy, const stdx::option<ip::index>& value) {
         copy.unrolled       = true;
         copy.unrolled_value = value;
@@ -2231,6 +2233,7 @@ auto match::known_match(const pattern::node&                                 nod
             }
 
             std::vector<stdx::option<ip::index>> out;
+            out.reserve(node.children.size());
             for (const auto& c : node.children) {
                 out.emplace_back(c.index < agg->elements.size() ? agg->elements[c.index]
                                                                 : stdx::none);
@@ -2280,7 +2283,7 @@ auto match::run_match(const std::vector<match_arm>&                 arms,
                       const source&                                 src,
                       bool                                          binding,
                       gsl::span<const stdx::option<comptime_alias>> roots) -> result<operand> {
-    auto&                  pool{a_.comp_.constants()};
+    const auto&            pool{a_.comp_.constants()};
     std::vector<ip::index> values;
     for (const auto& scrutinee : scrutinees) {
         const auto literal{scrutinee.as_opt<enum_literal>()};
@@ -2413,7 +2416,7 @@ auto match::scrutinee_address(ref            operand_ref,
                               bool           aliased,
                               const source&  src) -> result<match_root> {
     // A reference is taken apart where it points
-    auto& scrutinee_type{a_.type_of(scrutinee)};
+    const auto& scrutinee_type{a_.type_of(scrutinee)};
     if (scrutinee_type.get_kind() == types::type_kind::REFERENCE) {
         const auto ref_value{TRY(a_.as_runtime(scrutinee, src))};
         return match_root{.address = gir::value{ref_value.data, type},
@@ -2658,7 +2661,7 @@ auto match::emit_decision(const match_lowering& m, usize node) -> result<void> {
         // With no fallback, the last case is the only thing left
         if (i + 1 == d.cases.size() && !d.otherwise) { return emit_decision(m, test.target); }
         const auto matched{[&] {
-            const auto compare{[&](gir::value bound) {
+            const auto compare{[&](const gir::value& bound) {
                 return gir::value{
                     a_.builder_.emit_binary(gir::instruction_kind::EQ, subject, bound, bool_type),
                     bool_type};
@@ -2715,8 +2718,8 @@ void match::bind_slots(const match_lowering& m, usize arm, bool read_only) {
         if (slot == m.slots[arm].end()) { return unrolled_constant(m.arms[arm], name); }
 
         // A guard only reads, so an alias capture is a read-only view while it runs
-        auto&      type{*slot->type};
-        const auto pointee{types::pointee_of(type)};
+        const auto& type{*slot->type};
+        const auto  pointee{types::pointee_of(type)};
         if (!read_only || !slot->is_alias || !pointee || type.is_constant()) {
             return slot_operand(*slot);
         }

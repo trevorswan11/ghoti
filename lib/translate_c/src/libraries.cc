@@ -75,7 +75,7 @@ class sorter {
     [[nodiscard]] static auto canonical(const std::filesystem::path& path)
         -> std::filesystem::path {
         std::error_code ec;
-        auto            resolved{std::filesystem::weakly_canonical(path, ec)};
+        const auto      resolved{std::filesystem::weakly_canonical(path, ec)};
         return ec ? path.lexically_normal() : resolved;
     }
 
@@ -114,7 +114,7 @@ auto assign_libraries(module_t& translated, const library_options& options) -> v
     }
 }
 
-auto c_runtime_library(std::string_view triple) -> std::string {
+auto c_runtime_library(std::string_view triple) -> std::string_view {
     // ghoti links no C runtime on Windows, where every symbol is imported from a named DLL
     return llvm::Triple{triple}.isOSWindows() ? "ucrtbase" : "";
 }

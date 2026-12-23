@@ -28,7 +28,7 @@ TEST_CASE("Inline asm lowers to an LLVM InlineAsm call") {
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod, &llvm::errs()));
 
     const auto ir{helpers::ir_text(*llvm_mod)};
@@ -48,7 +48,7 @@ TEST_CASE("Noreturn inline asm marks the call and emits unreachable") {
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod, &llvm::errs()));
 
     const auto ir{helpers::ir_text(*llvm_mod)};
@@ -68,7 +68,7 @@ TEST_CASE("Rdtsc via result slot returns the scalar") {
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod, &llvm::errs()));
 
     const auto ir{helpers::ir_text(*llvm_mod)};

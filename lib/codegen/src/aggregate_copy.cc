@@ -113,13 +113,13 @@ auto aggregate_copier::collect_leaves(llvm::Type*                  ty,
         }
         return true;
     }
-    if (auto* array{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+    if (const auto* array{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
         if (array->getNumElements() > limit) { return false; }
         const u64 stride{layout_.getTypeAllocSize(array->getElementType()).getFixedValue()};
         for (u32 i{0}; i < array->getNumElements(); ++i) {
             path.emplace_back(i);
             const bool fits{
-                collect_leaves(array->getElementType(), offset + i * stride, path, limit, out)};
+                collect_leaves(array->getElementType(), offset + (i * stride), path, limit, out)};
             path.pop_back();
             if (!fits) { return false; }
         }

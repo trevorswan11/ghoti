@@ -83,7 +83,8 @@ TEST_CASE("Build inputs are sorted into the source and what links beside it") {
     std::ostringstream err;
 
     SECTION("Positional inputs come before --object ones") {
-        mock_argv args{"ghoti", "build-exe", "first.o", "main.gh", "impl.s", "--object", "last.ll"};
+        const mock_argv args{
+            "ghoti", "build-exe", "first.o", "main.gh", "impl.s", "--object", "last.ll"};
         clap::parser parser{args.argc(), args.argv(), err, false};
         auto         cmd{UNWRAP(parser.parse())};
         const auto&  opts{UNWRAP(cmd->as_opt<cmd::build_exe>()).get_opts()};
@@ -93,10 +94,10 @@ TEST_CASE("Build inputs are sorted into the source and what links beside it") {
     }
 
     SECTION("Without a source, the output is named after the first input, in `ghoti-out`") {
-        mock_argv    args{"ghoti", "build-obj", "impl.s"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        const auto&  opts{UNWRAP(cmd->as_opt<cmd::build_obj>()).get_opts()};
+        const mock_argv args{"ghoti", "build-obj", "impl.s"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     opts{UNWRAP(cmd->as_opt<cmd::build_obj>()).get_opts()};
         CHECK(opts.input_path.empty());
         CHECK(opts.output_path.parent_path() == "ghoti-out");
         CHECK(opts.output_path.stem() == "impl");
@@ -105,28 +106,29 @@ TEST_CASE("Build inputs are sorted into the source and what links beside it") {
     }
 
     SECTION("Two ghoti sources") {
-        mock_argv    args{"ghoti", "build-exe", "a.gh", "b.gh"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "build-exe", "a.gh", "b.gh"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::CONFLICTING_OPTIONS);
         CHECK(err.view().contains("'a.gh' and 'b.gh' are both ghoti source files"));
     }
 
     SECTION("Assembly that needs a preprocessor") {
-        mock_argv    args{"ghoti", "build-exe", "main.gh", "impl.S"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "build-exe", "main.gh", "impl.S"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::UNSUPPORTED_INPUT);
         CHECK(err.view().contains("'impl.S' needs a C preprocessor"));
     }
 
     SECTION("Source another compiler builds") {
-        mock_argv    args{"ghoti", "build-exe", "main.gh", "helper.cpp"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "build-exe", "main.gh", "helper.cpp"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::UNSUPPORTED_INPUT);
         CHECK(err.view().contains("'helper.cpp' is C++, which ghoti doesn't compile"));
     }
 
     SECTION("C is compiled by the build, with the flags clang is handed") {
-        mock_argv    args{"ghoti", "build-exe", "main.gh", "helper.c", "--c-flag=-fwrapv", "-DN=1"};
+        const mock_argv args{
+            "ghoti", "build-exe", "main.gh", "helper.c", "--c-flag=-fwrapv", "-DN=1"};
         clap::parser parser{args.argc(), args.argv(), err, false};
         auto         cmd{UNWRAP(parser.parse())};
         const auto&  opts{UNWRAP(cmd->as_opt<cmd::build_exe>()).get_opts()};
@@ -137,25 +139,25 @@ TEST_CASE("Build inputs are sorted into the source and what links beside it") {
     }
 
     SECTION("A shared library links like any other input") {
-        mock_argv    args{"ghoti", "build-exe", "main.gh", "libz.so.1", "libm.dylib"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        const auto&  opts{UNWRAP(cmd->as_opt<cmd::build_exe>()).get_opts()};
+        const mock_argv args{"ghoti", "build-exe", "main.gh", "libz.so.1", "libm.dylib"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     opts{UNWRAP(cmd->as_opt<cmd::build_exe>()).get_opts()};
         CHECK(opts.input_path == "main.gh");
         CHECK(opts.extra_objects == std::vector<std::filesystem::path>{"libz.so.1", "libm.dylib"});
     }
 
     SECTION("--assembly and --llvm-ir name a file's kind where its extension doesn't") {
-        mock_argv    args{"ghoti",
-                          "build-exe",
-                          "main.gh",
-                          "--assembly",
-                          "start.inc",
-                          "--llvm-ir",
-                          "generated.txt"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        const auto&  opts{UNWRAP(cmd->as_opt<cmd::build_exe>()).get_opts()};
+        const mock_argv args{"ghoti",
+                             "build-exe",
+                             "main.gh",
+                             "--assembly",
+                             "start.inc",
+                             "--llvm-ir",
+                             "generated.txt"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     opts{UNWRAP(cmd->as_opt<cmd::build_exe>()).get_opts()};
         CHECK(opts.assembly_inputs == std::vector<std::filesystem::path>{"start.inc"});
         CHECK(opts.ir_inputs == std::vector<std::filesystem::path>{"generated.txt"});
 
@@ -166,59 +168,59 @@ TEST_CASE("Build inputs are sorted into the source and what links beside it") {
     }
 
     SECTION("An object can't hold a library") {
-        mock_argv    args{"ghoti", "build-obj", "main.gh", "libother.a"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "build-obj", "main.gh", "libother.a"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::CONFLICTING_OPTIONS);
         CHECK(err.view().contains("an object file can't hold the library 'libother.a'"));
     }
 
     SECTION("An object isn't built from one object alone") {
-        mock_argv    args{"ghoti", "build-obj", "other.o"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "build-obj", "other.o"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::CONFLICTING_OPTIONS);
         CHECK(err.view().contains("'other.o' is already built"));
     }
 
     SECTION("A static library takes an archive's members, but no shared library") {
-        mock_argv    taken{"ghoti", "build-lib", "main.gh", "libother.a"};
-        clap::parser takes{taken.argc(), taken.argv(), err, false};
+        const mock_argv taken{"ghoti", "build-lib", "main.gh", "libother.a"};
+        clap::parser    takes{taken.argc(), taken.argv(), err, false};
         CHECK(UNWRAP(takes.parse())->is<cmd::build_lib>());
 
-        mock_argv    args{"ghoti", "build-lib", "main.gh", "libother.so"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "build-lib", "main.gh", "libother.so"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::CONFLICTING_OPTIONS);
         CHECK(err.view().contains("'libother.so' is a shared library"));
     }
 
     SECTION("With no source, LLVM IR and assembly are shown of one LLVM IR input only") {
-        mock_argv    shown{"ghoti", "build-obj", "impl.ll", "--emit-asm=impl.s"};
-        clap::parser shows{shown.argc(), shown.argv(), err, false};
+        const mock_argv shown{"ghoti", "build-obj", "impl.ll", "--emit-asm=impl.s"};
+        clap::parser    shows{shown.argc(), shown.argv(), err, false};
         CHECK(UNWRAP(shows.parse())->is<cmd::build_obj>());
 
-        mock_argv    args{"ghoti", "build-obj", "impl.s", "--emit-llvm-ir=impl.ll"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "build-obj", "impl.s", "--emit-llvm-ir=impl.ll"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::CONFLICTING_OPTIONS);
         CHECK(err.view().contains("'--emit-llvm-ir' shows one program's code"));
     }
 
     SECTION("A dump needs a ghoti program") {
-        mock_argv    args{"ghoti", "build-obj", "impl.ll", "--emit-gir=out.gir"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "build-obj", "impl.ll", "--emit-gir=out.gir"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::CONFLICTING_OPTIONS);
         CHECK(err.view().contains("'--emit-gir' dumps a ghoti program"));
     }
 
     SECTION("run starts from ghoti source") {
-        mock_argv    args{"ghoti", "run", "impl.ll"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "run", "impl.ll"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::MISSING_INPUT_FILE);
         CHECK(err.view().contains("'ghoti run' needs a ghoti source file"));
     }
 }
 
 TEST_CASE("LLVM IR is compiled and linked into a ghoti program") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"foreign_ir"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"foreign_ir"};
     dir.write("add.ll", ADD_IR);
     dir.write("main.gh", CALLS_ADD);
     const auto exe{dir.path / exe_name("main")};
@@ -237,8 +239,8 @@ TEST_CASE("LLVM IR is compiled and linked into a ghoti program") {
 }
 
 TEST_CASE("A static library is archived from inputs with no ghoti source") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"foreign_archive"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"foreign_archive"};
     dir.write("add.ll", ADD_IR);
     dir.write("main.gh", CALLS_ADD);
 
@@ -264,8 +266,8 @@ TEST_CASE("A static library is archived from inputs with no ghoti source") {
 }
 
 TEST_CASE("A static library takes the members of an archive it is given") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"foreign_flatten"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"foreign_flatten"};
     dir.write("add.ll", ADD_IR);
     dir.write("twice.ll", "define i32 @twice(i32 %a) {\n  %r = shl i32 %a, 1\n  ret i32 %r\n}\n");
     dir.write("main.gh", R"(
@@ -298,8 +300,8 @@ pub const main = fn(): i32 {
 }
 
 TEST_CASE("--llvm-ir compiles a file as LLVM IR whatever it is called") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"foreign_forced"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"foreign_forced"};
     dir.write("generated.txt", ADD_IR);
     dir.write("main.gh", CALLS_ADD);
 
@@ -314,8 +316,8 @@ TEST_CASE("--llvm-ir compiles a file as LLVM IR whatever it is called") {
 }
 
 TEST_CASE("An archive's members are searched for calls into compiler_rt") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"foreign_rt"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"foreign_rt"};
     // A 128-bit division is a call into compiler_rt on every target
     dir.write("wide.ll", R"(
 define i64 @wide_div(i64 %a, i64 %b) {
@@ -351,8 +353,8 @@ pub const main = fn(): i32 {
 }
 
 TEST_CASE("build-obj merges its inputs into one object where the target's linker can") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"foreign_merge"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"foreign_merge"};
     dir.write("add.ll", ADD_IR);
     dir.write("lib.gh", R"(
 extern const add: fn(a: i32, b: i32): i32;
@@ -405,8 +407,8 @@ pub const main = fn(): i32 {
 }
 
 TEST_CASE("With no ghoti source, the one LLVM IR input's IR, bitcode and assembly can be written") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"foreign_dumps"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"foreign_dumps"};
     dir.write("add.ll", ADD_IR);
 
     cmd::build_obj cmd{{.output_path       = dir.path / "add.o",
@@ -418,8 +420,8 @@ TEST_CASE("With no ghoti source, the one LLVM IR input's IR, bitcode and assembl
     CHECK(path_utils::is_file(dir.path / "add.o"));
 
     const auto slurp{[](const std::filesystem::path& p) {
-        std::ifstream     in{p, std::ios::binary};
-        std::stringstream ss;
+        const std::ifstream in{p, std::ios::binary};
+        std::stringstream   ss;
         ss << in.rdbuf();
         return ss.str();
     }};
@@ -430,8 +432,8 @@ TEST_CASE("With no ghoti source, the one LLVM IR input's IR, bitcode and assembl
 }
 
 TEST_CASE("An executable of inputs alone needs one of them to bring the entry point") {
-    codegen::llvm_scope          scope;
-    tempdir                      dir{"foreign_entry"};
+    const codegen::llvm_scope    scope;
+    const tempdir                dir{"foreign_entry"};
     const target::target_options target{.triple_str = "x86_64-unknown-linux-gnu"};
     std::ostringstream           err;
 
@@ -466,9 +468,9 @@ _start:
 }
 
 TEST_CASE("Broken foreign inputs are reported with their file") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"foreign_errors"};
-    std::ostringstream  err;
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"foreign_errors"};
+    std::ostringstream        err;
 
     SECTION("LLVM IR that doesn't parse") {
         dir.write("bad.ll", "define i32 @f() {\n  ret i33 0\n}\n");
@@ -509,8 +511,8 @@ TEST_CASE("Broken foreign inputs are reported with their file") {
 #if GHOTI_ASM_HOST_X86_64
 
 TEST_CASE("Assembly is assembled and linked into a ghoti program") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"foreign_asm"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"foreign_asm"};
 #    if GHOTI_APPLE
     constexpr std::string_view symbol{"_answer"};
 #    else
@@ -543,8 +545,8 @@ pub const main = fn(): i32 {
 
 // With no ghoti source there is no entry code, so the inputs bring the entry point themselves
 TEST_CASE("An executable is linked from inputs with no ghoti source") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"foreign_exe"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"foreign_exe"};
     // A mingw `main` calls `__main`, which a C runtime would otherwise bring
     dir.write("entry.ll", R"(
 define void @__main() {

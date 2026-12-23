@@ -131,10 +131,12 @@ auto analyzer::builtin_cast(inst_id inst, builtin_t which, gsl::span<const ref> 
             sema::error::ARITY_MISMATCH,
             fmt::format("Builtin expects {} arguments, found {}", count, args.size()));
     }};
-    switch (which) {
-    case builtin_t::SLICE_FROM_PTR: TRY(expect(2)); return slice_from_ptr(inst, args[0], args[1]);
-    default:                        TRY(expect(1)); return unary_cast(inst, which, args[0]);
+    if (which == builtin_t::SLICE_FROM_PTR) {
+        TRY(expect(2));
+        return slice_from_ptr(inst, args[0], args[1]);
     }
+    TRY(expect(1));
+    return unary_cast(inst, which, args[0]);
 }
 
 auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<types::type&> target)
@@ -423,12 +425,12 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, re
     case builtin_t::PTR_CAST:
     case builtin_t::ALIGN_CAST:
         if (target.get_kind() != types::type_kind::POINTER &&
-            !(which == builtin_t::PTR_CAST && is_code_pointer(target))) {
+            (which != builtin_t::PTR_CAST || !is_code_pointer(target))) {
             return mismatch(fmt::format(
                 "'{}' target type must be a pointer; found '{}'", name, display(target)));
         }
         if (from.get_kind() != types::type_kind::POINTER &&
-            !(which == builtin_t::PTR_CAST && is_code_pointer(from))) {
+            (which != builtin_t::PTR_CAST || !is_code_pointer(from))) {
             return mismatch(fmt::format("'{}' operand must be a pointer; found '{}'{}",
                                         name,
                                         display(from),
@@ -501,7 +503,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, re
             runtime = TRY(as_runtime(widened, src));
         }
 
-        const auto cast{cast_value(instruction_kind::BIT_CAST, runtime, target)};
+        auto cast{cast_value(instruction_kind::BIT_CAST, runtime, target)};
         TRY(enum_cast_guard(cast, runtime, operand_ref, src));
         return cast;
     }
@@ -521,7 +523,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, re
         auto&      backing{*comp_.ctx().backing_int_type(target, comp_.ptr_bits())};
         const auto coerced{TRY(coerce_to(value, backing, src, {.what = use_site::kind::STORE}))};
         const auto widened{TRY(as_runtime(coerced, src))};
-        const auto cast{cast_value(instruction_kind::BIT_CAST, widened, target)};
+        auto       cast{cast_value(instruction_kind::BIT_CAST, widened, target)};
         TRY(enum_cast_guard(cast, widened, operand_ref, src));
         return cast;
     }
@@ -536,13 +538,13 @@ auto analyzer::vector_cast(builtin_t      which,
                            types::type&   target,
                            const source&  src,
                            const source&  operand_src) -> result<operand> {
-    auto&      ctx{comp_.ctx()};
-    auto&      pool{comp_.constants()};
-    auto&      from{type_of(value)};
-    const auto name{syntax::builtin_name(which)};
-    const auto display{[&](const types::type& t) { return ctx.type_display_name(t); }};
-    const auto to_vec{types::vector_of(target)};
-    const auto from_vec{types::vector_of(from)};
+    auto&       ctx{comp_.ctx()};
+    auto&       pool{comp_.constants()};
+    const auto& from{type_of(value)};
+    const auto  name{syntax::builtin_name(which)};
+    const auto  display{[&](const types::type& t) { return ctx.type_display_name(t); }};
+    const auto  to_vec{types::vector_of(target)};
+    const auto  from_vec{types::vector_of(from)};
     if (!to_vec || !from_vec || to_vec->len != from_vec->len) {
         return comp_.report(u_,
                             operand_src,
@@ -639,7 +641,7 @@ auto analyzer::vector_cast(builtin_t      which,
 }
 
 auto analyzer::cast_operand(ref operand_ref, const source& src) -> result<operand> {
-    const auto value{TRY(resolve_value(operand_ref, src))};
+    auto       value{TRY(resolve_value(operand_ref, src))};
     const auto referenced{type_of(value).get_data().as_opt<types::reference>()};
     if (!referenced || comptime_value(value)) { return value; }
 
@@ -821,8 +823,8 @@ auto analyzer::lane_offset(usize i, usize len, u64 width) const -> u64 {
 
 auto analyzer::bits_of(ip::index value, const types::type& type, const source& src)
     -> result<big_int> {
-    auto&      pool{comp_.constants()};
-    const auto data{pool.value_at(value).data};
+    const auto& pool{comp_.constants()};
+    const auto  data{pool.value_at(value).data};
 
     // A bit-packed aggregate's bits are its fields' at their offsets, a union's at offset zero
     const auto ptr_bits{comp_.ptr_bits()};
@@ -1483,7 +1485,7 @@ auto analyzer::int_cast_guard(const gir::value& value, const types::type& target
     auto&      scalar_bool{builtin(types::type_kind::BOOL)};
     auto&      bool_type{is_vector ? comp_.ctx().with_lane(from_type, scalar_bool) : scalar_bool};
     const auto bound{[&](const big_int& exact) {
-        const auto scalar{constant(intern_int(pool, exact, from_lane), from_lane)};
+        auto scalar{constant(intern_int(pool, exact, from_lane), from_lane)};
         if (!is_vector) { return scalar; }
         return gir::value{builder_.emit_vector_op(instruction_kind::SPLAT, {scalar}, from_type),
                           from_type};

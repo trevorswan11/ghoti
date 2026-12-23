@@ -32,7 +32,7 @@ namespace {
 }
 
 [[nodiscard]] auto contains(std::string_view haystack, std::string_view needle) -> bool {
-    return haystack.find(needle) != std::string_view::npos;
+    return haystack.contains(needle);
 }
 
 } // namespace

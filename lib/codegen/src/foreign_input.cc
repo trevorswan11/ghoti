@@ -183,11 +183,11 @@ template <typename Visit>
         llvm::consumeError(binary.takeError());
         return false;
     }
-    if (auto* object{llvm::dyn_cast<llvm::object::SymbolicFile>(binary->getBinary())}) {
+    if (const auto* object{llvm::dyn_cast<llvm::object::SymbolicFile>(binary->getBinary())}) {
         visit(*object);
         return true;
     }
-    auto* archive{llvm::dyn_cast<llvm::object::Archive>(binary->getBinary())};
+    const auto* archive{llvm::dyn_cast<llvm::object::Archive>(binary->getBinary())};
     if (archive == nullptr) { return false; }
 
     bool        readable{true};
@@ -199,7 +199,7 @@ template <typename Visit>
             readable = false;
             continue;
         }
-        if (auto* object{llvm::dyn_cast<llvm::object::SymbolicFile>(member->get())}) {
+        if (const auto* object{llvm::dyn_cast<llvm::object::SymbolicFile>(member->get())}) {
             visit(*object);
         } else {
             readable = false;

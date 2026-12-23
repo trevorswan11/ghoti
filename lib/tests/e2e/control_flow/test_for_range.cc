@@ -254,7 +254,7 @@ TEST_CASE("an inclusive range stops at its type's maximum") {
         };
         const AT_COMPILE_TIME = count(250, 255);
         pub const main = fn(): i32 { return count(250, 255) * 10 + AT_COMPILE_TIME; };
-    )") == 6 * 10 + 6);
+    )") == (6 * 10) + 6);
 }
 
 TEST_CASE("an inclusive range folded at compile time includes its end") {

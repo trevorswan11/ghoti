@@ -117,7 +117,7 @@ class runner {
     [[nodiscard]] auto answer() -> stdx::result<stdx::option<script_output>, clap::error> {
         const auto answered{folder_ / "output.gh"};
         // An answer whose generated files are gone is no answer, so nothing is said about it
-        const auto reuse{[&]() -> stdx::option<script_output> {
+        const auto reuse{[&] -> stdx::option<script_output> {
             if (!file_cache::is_current(answered)) { return stdx::none; }
             std::ostringstream unsaid;
             auto               read{decoded(answered, unsaid)};
@@ -292,7 +292,7 @@ class runner {
 
 } // namespace
 
-auto resolve_with_scripts(manifest              root,
+auto resolve_with_scripts(const manifest&       root,
                           resolve_options       options,
                           const script_options& scripts,
                           std::ostream&         error_stream) -> stdx::result<graph, clap::error> {

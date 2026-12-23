@@ -366,10 +366,10 @@ struct natural_log {
 
 // `ln m = 2 * atanh((m - 1) / (m + 1))`
 [[nodiscard]] auto log_of_mantissa(const float_parts& x, u64 precision) -> natural_log {
-    const auto width{significant_bits(x.significand)};
-    big_uint   numerator{x.significand};
-    auto       unit{one(static_cast<u64>(width - 1))};
-    auto       exponent{x.exponent + width - 1};
+    const auto     width{significant_bits(x.significand)};
+    const big_uint numerator{x.significand};
+    auto           unit{one(static_cast<u64>(width - 1))};
+    auto           exponent{x.exponent + width - 1};
     // At 1.5 and above, halve the mantissa so the series argument stays small
     if (sum(numerator, numerator) >= sum(sum(unit, unit), unit)) {
         unit.shift_left(1);

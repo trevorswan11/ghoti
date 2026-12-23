@@ -257,7 +257,7 @@ TEST_CASE("`for (...) |x| .await` walks streams, arrays and ranges in lockstep t
             let mut seen: Seen = .{};
             return run(added(&mut seen)) + seen.cleanups * 100;
         };
-    )")) == (1 + 1) * 1 + 0 + (2 + 4) * 2 + 1 + (3 + 9) * 3 + 2 + 100);
+    )")) == ((1 + 1) * 1) + 0 + ((2 + 4) * 2) + 1 + ((3 + 9) * 3) + 2 + 100);
 }
 
 TEST_CASE("`for (...) |x| .await` asks no later iterable once an earlier one ends") {

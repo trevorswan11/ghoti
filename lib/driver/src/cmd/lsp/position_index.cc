@@ -55,7 +55,7 @@ auto expression_span(const ast::AST& tree, ast::node_id node) -> source_span {
     const auto end{tree.end_location_of(node)};
     const auto written{tree.location_of(node)};
     while (true) {
-        const auto first{[&]() -> stdx::option<ast::node_id> {
+        const auto first{[&] -> stdx::option<ast::node_id> {
             if (const auto e{tree.get_as_opt<ast::call_expr>(node)}) {
                 return ast::node_id{e->function};
             }

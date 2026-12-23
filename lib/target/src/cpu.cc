@@ -285,7 +285,7 @@ auto riscv_compressed_implications(feature_bits& bits, const cpu_family_rows& ro
         set_implied(bits, model->implies, rows);
         set_implied(bits, model->tune_implies, rows);
     }
-    for (auto flag : llvm::split(llvm::StringRef{req.features}, ',')) {
+    for (const auto flag : llvm::split(llvm::StringRef{req.features}, ',')) {
         if (flag.empty() || (flag.front() != '+' && flag.front() != '-')) { continue; }
         const auto at{feature_at(flag.drop_front(), rows)};
         if (!at) { continue; }

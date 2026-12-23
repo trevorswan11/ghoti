@@ -120,7 +120,7 @@ struct module_t {
     // Poisons the module with `list`, keeping any sema diagnostics it already reported
     auto absorb_sema_diagnostics(sema::diagnostics&& list) -> void {
         if (list.empty()) { return; }
-        if (auto existing{diagnostics.as_opt<sema::diagnostics>()}) {
+        if (const auto existing{diagnostics.as_opt<sema::diagnostics>()}) {
             for (const auto& d : list) { existing->emplace_back(d); }
             existing->remove_duplicates();
             if (is_ok()) { state = module_state::POISONED; }
@@ -219,7 +219,8 @@ struct module_t {
     }
 
     // Given a relative path, returns its absolute rep from the module's perspective
-    [[nodiscard]] auto make_path_absolute(const std::filesystem::path& p) -> std::filesystem::path {
+    [[nodiscard]] auto make_path_absolute(const std::filesystem::path& p) const
+        -> std::filesystem::path {
         if (p.is_relative()) { return parent_path / p; }
         return p;
     }

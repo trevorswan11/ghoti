@@ -262,7 +262,7 @@ auto add_darwin_args(std::vector<std::string>&   args,
 
     using sdk_path = std::pair<llvm::SmallString<128>, i32>;
     static const auto sdk{[] -> stdx::option<sdk_path> {
-        auto        vfs{llvm::vfs::getRealFileSystem()};
+        const auto  vfs{llvm::vfs::getRealFileSystem()};
         std::string path, include_version, lib_version;
         i32         major{0};
         if (!llvm::getWindowsSDKDir(*vfs,
@@ -517,7 +517,7 @@ auto add_lto_args(std::vector<std::string>& args,
     std::vector<std::string>   missing;
     for (usize pos{error_output.find(marker)}; pos != std::string_view::npos;
          pos = error_output.find(marker, pos + marker.size())) {
-        auto       rest{stdx::string::substr(error_output, pos + marker.size())};
+        const auto rest{stdx::string::substr(error_output, pos + marker.size())};
         const auto end{rest.find_first_of(" \r\n")};
         auto       symbol{strip_global_prefix(triple, stdx::string::substr(rest, 0, end))};
         if (is_compiler_rt_symbol(triple, symbol) && !std::ranges::contains(missing, symbol)) {
@@ -560,7 +560,7 @@ auto add_lto_args(std::vector<std::string>& args,
                   std::views::transform([](const auto& str) -> auto* { return str.c_str(); }) |
                   std::ranges::to<std::vector<const char*>>()};
 
-        std::jthread linker_thread([&] {
+        const std::jthread linker_thread([&] {
             if (triple.isOSDarwin()) {
                 success = lld::macho::link(args, null_stream, error_stream, false, false);
             } else if (triple.isWindowsGNUEnvironment()) {
@@ -798,7 +798,7 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     i32 status{1};
     {
         // A thread of its own, as each lld driver gets, for the stack it needs
-        std::jthread worker([&] {
+        const std::jthread worker([&] {
             status = dsymutil_main(static_cast<int>(args.size()), args.data(), llvm::ToolContext{});
         });
     }

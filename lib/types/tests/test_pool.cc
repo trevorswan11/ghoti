@@ -40,7 +40,7 @@ namespace {
 TEST_CASE("A type is created once per key and found again by its index") {
     ghoti::arena     arena;
     types::type_pool types{arena};
-    auto&            pool{types.intern()};
+    const auto&      pool{types.intern()};
 
     auto& i32_type{*types[int_key(32, true)]};
     CHECK(types[int_key(32, true)] == &i32_type);
@@ -195,7 +195,8 @@ TEST_CASE("What the pool doesn't hold is refused rather than guessed at") {
 
     gir::const_struct untyped;
     untyped.fields.emplace("x", gir::const_value{i64{1}});
-    CHECK_FALSE(gir::const_value{std::move(untyped)}.intern(pool));
+    const gir::const_value wrapped{std::move(untyped)};
+    CHECK_FALSE(wrapped.intern(pool));
     CHECK_FALSE(gir::const_value{gir::const_ref{}}.intern(pool));
 }
 
@@ -222,7 +223,7 @@ TEST_CASE("A layer finds what its frozen parent holds and numbers its own entrie
     CHECK(pool.size() == base_size);
 
     // What the parent lacks is the layer's own, numbered past the parent's entries
-    auto& u8_type{*layer[int_key(8, false)]};
+    const auto& u8_type{*layer[int_key(8, false)]};
     CHECK(std::to_underlying(u8_type.get_ip_index()) == base_size);
     CHECK_FALSE(u8_type.is_sealed());
     const auto eight{pool.intern(i64{8}, i32_type)};
@@ -235,7 +236,7 @@ TEST_CASE("A layer finds what its frozen parent holds and numbers its own entrie
     // A second layer over the same parent numbers the same way and never sees the first's
     ghoti::arena     other_arena;
     types::type_pool other{other_arena, base};
-    auto&            other_u16{*other[int_key(16, false)]};
+    const auto&      other_u16{*other[int_key(16, false)]};
     CHECK(std::to_underlying(other_u16.get_ip_index()) == base_size);
     CHECK_FALSE(other.intern().find_type(int_key(8, false)));
 }

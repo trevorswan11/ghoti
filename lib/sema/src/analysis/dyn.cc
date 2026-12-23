@@ -365,7 +365,7 @@ auto dyn_objects::assoc_bindings(inst_id inst, std::string_view what) -> result<
         bound.bindings.emplace_back(name, TRY(a_.resolve_type(type_ref, at)));
     }
 
-    auto& ctx{a_.comp_.ctx()};
+    const auto& ctx{a_.comp_.ctx()};
     if (iface.get_kind() != types::type_kind::INTERFACE) {
         if (iface.is_poison()) { return stdx::err{stop::POISON}; }
         return a_.comp_.report(a_.u_,
@@ -493,7 +493,7 @@ auto dyn_objects::analyze_dyn_type(inst_id inst) -> result<operand> {
                                            iface_name));
     }
 
-    auto bindings{ctx.pool.get_many_unsafe(names.size())};
+    const auto bindings{ctx.pool.get_many_unsafe(names.size())};
     for (usize i{0}; i < names.size(); ++i) {
         if (const auto type{written(names[i])}) {
             bindings[i] = &*type;
@@ -551,7 +551,7 @@ auto dyn_objects::coerce_to_dyn(const operand& op, types::type& target, const so
     -> result<stdx::option<operand>> {
     const auto dyn{dyn_behind(target)};
     if (!dyn) { return stdx::option<operand>{}; }
-    auto& from{a_.type_of(op)};
+    const auto& from{a_.type_of(op)};
     // A builtin type an impl gives the interface becomes a `dyn` like a nominal one
     const auto concrete{types::pointee_of(from)};
     if (!concrete) { return stdx::option<operand>{}; }
@@ -582,7 +582,7 @@ auto dyn_objects::coerce_to_dyn(const operand& op, types::type& target, const so
     const auto applied{TRY(comp::impls{a_.comp_}.impl_for(*concrete, iface))};
     // A pointer's type alone admits any aggregate, so the missing impl is reported here
     if (!applied) {
-        auto& ctx{a_.comp_.ctx()};
+        const auto& ctx{a_.comp_.ctx()};
         return a_.comp_.report(
             a_.u_,
             src,
@@ -603,7 +603,7 @@ auto dyn_objects::coerce_to_dyn(const operand& op, types::type& target, const so
             const auto given{
                 TRY(comp::dyn{a_.comp_}.associated_value(*iface_nominal, *applied, names[i], src))};
             if (given == bound[i]->get_ip_index()) { continue; }
-            auto& ctx{a_.comp_.ctx()};
+            const auto& ctx{a_.comp_.ctx()};
             return a_.comp_.report(
                 a_.u_,
                 src,
@@ -694,7 +694,7 @@ auto dyn_objects::super_dyn_type(types::type&  object_type,
     const auto& names{iface.get_data().as<types::interface_t>().assoc_type_names};
     const auto& from_dyn{from.get_data().as<types::dyn_t>()};
     const auto& from_names{from_dyn.interface.get_data().as<types::interface_t>().assoc_type_names};
-    auto        bindings{ctx.pool.get_many_unsafe(names.size())};
+    const auto  bindings{ctx.pool.get_many_unsafe(names.size())};
     for (usize i{0}; i < names.size(); ++i) {
         const auto at{std::ranges::find(from_names, names[i])};
         const auto index{static_cast<usize>(at - from_names.begin())};
@@ -720,10 +720,10 @@ auto dyn_objects::upcast_dyn(const operand& object, gsl::span<const usize> path,
     -> result<operand> {
     auto current{object};
     for (const auto step : path) {
-        auto&      object_type{a_.type_of(current)};
-        auto&      dyn{*dyn_behind(object_type)};
-        auto&      iface_type{dyn.get_data().as<types::dyn_t>().interface};
-        const auto iface{a_.comp_.nominal_of(iface_type)};
+        auto&       object_type{a_.type_of(current)};
+        auto&       dyn{*dyn_behind(object_type)};
+        const auto& iface_type{dyn.get_data().as<types::dyn_t>().interface};
+        const auto  iface{a_.comp_.nominal_of(iface_type)};
         ASSERT(iface, "Sema declares every nominal type it reaches");
         const auto required{comp::conformance{a_.comp_}.interface_requirements(*iface)};
         ASSERT(step < required.size(), "an upcast path follows the requirements");
@@ -780,8 +780,8 @@ auto dyn_objects::call_dyn(inst_id              call,
                            std::string_view     name,
                            gsl::span<const ref> args,
                            const source&        src) -> result<stdx::option<operand>> {
-    auto&      fat_type{a_.type_of(object)};
-    const auto dyn{dyn_behind(fat_type)};
+    const auto& fat_type{a_.type_of(object)};
+    const auto  dyn{dyn_behind(fat_type)};
     if (!dyn) { return stdx::option<operand>{}; }
 
     auto&      iface_type{dyn->get_data().as<types::dyn_t>().interface};
@@ -817,9 +817,9 @@ auto dyn_objects::call_dyn(inst_id              call,
 
     // A `dyn` built at compile time keeps its object, so the call goes straight to the impl
     if (const auto held{comptime_dyn_object(object)}) {
-        auto&      pool{a_.comp_.constants()};
-        auto&      concrete{*types::pointee_of(*pool.value_at(*held).type)};
-        const auto applied{TRY(comp::impls{a_.comp_}.impl_for(concrete, iface_type))};
+        const auto& pool{a_.comp_.constants()};
+        auto&       concrete{*types::pointee_of(*pool.value_at(*held).type)};
+        const auto  applied{TRY(comp::impls{a_.comp_}.impl_for(concrete, iface_type))};
         ASSERT(applied, "a compile-time `dyn` was built from its impl");
         std::vector<operand> values;
         values.emplace_back(*held);
@@ -944,8 +944,8 @@ auto dyn_objects::call_dyn(inst_id              call,
     auto& ret_type{*TRY(sig.signature_type(ret, m.src_of(slot->func)))};
 
     // The entry is called as the method's own signature, taking the data pointer as `self`
-    auto& ctx{a_.comp_.ctx()};
-    auto  span{ctx.pool.get_many_unsafe(param_types.size())};
+    auto&      ctx{a_.comp_.ctx()};
+    const auto span{ctx.pool.get_many_unsafe(param_types.size())};
     std::ranges::copy(param_types, span.begin());
     auto&      fn_type{ctx.get_function(span, ret_type, false, conv_of(m, slot->func), false)};
     const auto result{a_.builder_.emit_indirect_call(
@@ -1007,10 +1007,10 @@ auto dyn_objects::dyn_cast_to(types::type&  target,
                               ref           object_ref,
                               const source& object_at,
                               const source& src) -> result<operand> {
-    auto&      ctx{a_.comp_.ctx()};
-    const auto object{TRY(a_.resolve(object_ref, object_at))};
-    auto&      from{a_.type_of(object)};
-    const auto dyn{dyn_behind(from)};
+    auto&       ctx{a_.comp_.ctx()};
+    const auto  object{TRY(a_.resolve(object_ref, object_at))};
+    const auto& from{a_.type_of(object)};
+    const auto  dyn{dyn_behind(from)};
     if (!dyn) {
         return a_.comp_.report(
             a_.u_,
@@ -1032,7 +1032,7 @@ auto dyn_objects::dyn_cast_to(types::type&  target,
         if (held.get_kind() != types::type_kind::REFERENCE) { return stdx::none; }
         return held;
     }()};
-    auto       concrete{[&] -> stdx::option<types::type&> {
+    const auto concrete{[&] -> stdx::option<types::type&> {
         if (!inferred) { return target; }
         return wanted ? types::pointee_of(*wanted) : stdx::none;
     }()};
@@ -1099,7 +1099,7 @@ auto dyn_objects::dyn_cast_to(types::type&  target,
                              ? known_as<ip::dyn_value>(a_.comp_.constants(), *known)
                              : stdx::none}) {
         const auto vtable{TRY(comp::dyn{a_.comp_}.vtable_for(*applied))};
-        const auto made{TRY([&] -> result<operand> {
+        auto       made{TRY([&] -> result<operand> {
             if (fixed->vtable_symbol != vtable) {
                 return initializers{a_}.union_of(option, variant("none"), a_.void_value(), src);
             }
@@ -1153,7 +1153,7 @@ auto dyn_objects::dyn_cast_to(types::type&  target,
     a_.emit_goto(done);
 
     a_.switch_to(done);
-    const auto result{gir::value{a_.builder_.emit_load(gir::value{slot, option}, option), option}};
+    auto result{gir::value{a_.builder_.emit_load(gir::value{slot, option}, option), option}};
     if (!inferred) { return result; }
     return a_.coerce_to(result, target, src, {.what = use_site::kind::STORE});
 }

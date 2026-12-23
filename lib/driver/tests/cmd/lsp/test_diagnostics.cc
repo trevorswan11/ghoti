@@ -131,8 +131,8 @@ import "test_diagnostics_dep.gh" as dep;
 pub const x = dep.one;
 )"));
 
-    auto session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
-    auto module{UNWRAP(session->analyze(path))};
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
 
     // The imported module, as the alias's type names it
     stdx::option<mod::module_t&> dep;
@@ -172,7 +172,7 @@ pub const x = lib.one;
 )"));
 
     auto                         session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
-    auto                         module{UNWRAP(session->analyze(path))};
+    const auto                   module{UNWRAP(session->analyze(path))};
     stdx::option<mod::module_t&> dep;
     for (const auto id : module->ast.nodes_of<ast::import_stmt>()) {
         const auto named{module->ast.get_as<ast::import_stmt>(id).get_name(module->ast)};
@@ -322,8 +322,8 @@ TEST_CASE("to_lsp_diagnostics sorts and carries labels and notes") {
     const std::filesystem::path other{"test_diagnostics_related_other.gh"};
     CHECK(loader.add(path, "pub const a = 1;\npub const b = 2;\n"));
 
-    auto session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
-    auto module{UNWRAP(session->analyze(path))};
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
 
     sema::diagnostics list;
     sema::diagnostic  late{"late", sema::error::TYPE_MISMATCH, source_span{{1, 6}, {1, 7}}};

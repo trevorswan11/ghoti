@@ -176,25 +176,25 @@ class lsp_server final : public command {
                       state&                                  server) -> stdx::option<lsp::reply>;
     auto handle_hover(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
-    auto handle_implementation(lsp::json_view message, lsp::analysis_snapshot& snap)
+    static auto handle_implementation(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     // Definition, declaration and type definition, each as a link when the client takes one
     auto handle_navigation(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
-    auto handle_inlay_hint(lsp::json_view message, lsp::analysis_snapshot& snap)
+    auto handle_inlay_hint(lsp::json_view message, lsp::analysis_snapshot& snap) const
         -> lsp::request_result<lsp::json>;
-    auto handle_code_lens(lsp::json_view message, lsp::analysis_snapshot& snap)
+    static auto handle_code_lens(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_semantic_tokens(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
-    auto handle_document_link(lsp::json_view message, lsp::analysis_snapshot& snap)
+    static auto handle_document_link(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
-    auto handle_document_highlight(lsp::json_view message, lsp::analysis_snapshot& snap)
+    static auto handle_document_highlight(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_will_rename_files(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     // The call and type hierarchy requests, prepared at a position or continued from an item
-    auto handle_hierarchy(lsp::json_view message, lsp::analysis_snapshot& snap)
+    static auto handle_hierarchy(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
 
     // A `WorkspaceEdit` making `replacements`, versioned when the client takes it, every edit
@@ -202,16 +202,16 @@ class lsp_server final : public command {
     auto workspace_edit(lsp::analysis_snapshot&           snap,
                         gsl::span<const text_replacement> replacements,
                         stdx::option<lsp::json>           annotation) -> lsp::json;
-    auto handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)
+    auto handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap) const
         -> lsp::request_result<lsp::json>;
     auto handle_workspace_symbol(lsp::json_view                          message,
                                  const stdx::rc<lsp::analysis_snapshot>& snap,
                                  state&                                  server) -> lsp::reply;
-    auto handle_completion(lsp::json_view message, lsp::analysis_snapshot& snap)
+    auto handle_completion(lsp::json_view message, lsp::analysis_snapshot& snap) const
         -> lsp::request_result<lsp::json>;
     auto handle_signature_help(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
-    auto handle_references(lsp::json_view message, lsp::analysis_snapshot& snap)
+    static auto handle_references(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_prepare_rename(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;

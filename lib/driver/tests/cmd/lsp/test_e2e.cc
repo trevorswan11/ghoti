@@ -1352,7 +1352,7 @@ TEST_CASE("ghoti lsp throttles rapid didChange notifications but stays content-f
 }
 
 TEST_CASE("ghoti lsp discovers workspace files and resolves references without opening them") {
-    tempdir dir{"e2e_workspace_scan"};
+    const tempdir dir{"e2e_workspace_scan"};
     dir.write("helper.gh", "pub const value = 42;\n");
     dir.write("main.gh",
               "import \"helper.gh\" as helper;\n"

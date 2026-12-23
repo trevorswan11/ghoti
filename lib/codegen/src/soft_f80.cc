@@ -258,8 +258,8 @@ class operation_softener {
         -> llvm::CallInst* {
         std::vector<llvm::Type*> params;
         params.reserve(args.size());
-        for (auto* arg : args) { params.emplace_back(arg->getType()); }
-        auto callee{
+        for (const auto* arg : args) { params.emplace_back(arg->getType()); }
+        const auto callee{
             module_.getOrInsertFunction(name, llvm::FunctionType::get(result, params, false))};
         auto* call{builder_.CreateCall(callee, args)};
         call->setDoesNotThrow();
@@ -373,7 +373,7 @@ class operation_softener {
             }
             return builder_.CreateBitCast(magnitude, f80_);
         }
-        std::vector<llvm::Value*> args{inst.arg_begin(), inst.arg_end()};
+        const std::vector<llvm::Value*> args{inst.arg_begin(), inst.arg_end()};
         return call(*intrinsic_routine(id), f80_, args);
     }
 
@@ -440,14 +440,14 @@ class storage_mapper final : public llvm::ValueMapTypeRemapper {
     auto map(llvm::Type* type) -> llvm::Type* {
         if (type == f80_) { return i80_; }
         if (auto* st{llvm::dyn_cast<llvm::StructType>(type)}) { return map_struct(*st); }
-        if (auto* at{llvm::dyn_cast<llvm::ArrayType>(type)}) {
+        if (const auto* at{llvm::dyn_cast<llvm::ArrayType>(type)}) {
             return llvm::ArrayType::get(remapType(at->getElementType()), at->getNumElements());
         }
-        if (auto* vt{llvm::dyn_cast<llvm::FixedVectorType>(type)}) {
+        if (const auto* vt{llvm::dyn_cast<llvm::FixedVectorType>(type)}) {
             return llvm::FixedVectorType::get(remapType(vt->getElementType()),
                                               vt->getNumElements());
         }
-        if (auto* ft{llvm::dyn_cast<llvm::FunctionType>(type)}) {
+        if (const auto* ft{llvm::dyn_cast<llvm::FunctionType>(type)}) {
             std::vector<llvm::Type*> params;
             for (auto* param : ft->params()) { params.emplace_back(remapType(param)); }
             return llvm::FunctionType::get(remapType(ft->getReturnType()), params, ft->isVarArg());
@@ -563,7 +563,7 @@ class storage_rewriter {
     // `ValueMapper` can't retype a float constant on its own, so map each to its bits up front
     auto seed_constants() -> void {
         const auto seed{[this](this const auto& self, llvm::Constant* constant) -> void {
-            if (auto* fp{llvm::dyn_cast<llvm::ConstantFP>(constant)}) {
+            if (const auto* fp{llvm::dyn_cast<llvm::ConstantFP>(constant)}) {
                 if (fp->getType() == f80_) {
                     values_[fp] =
                         llvm::ConstantInt::get(context_, fp->getValueAPF().bitcastToAPInt());
@@ -670,7 +670,7 @@ class storage_rewriter {
     if (type->isX86_FP80Ty()) {
         return dl.getABITypeAlign(llvm::Type::getIntNTy(type->getContext(), 80)).value();
     }
-    if (auto* st{llvm::dyn_cast<llvm::StructType>(type)}; st && !st->isOpaque()) {
+    if (const auto* st{llvm::dyn_cast<llvm::StructType>(type)}; st && !st->isOpaque()) {
         if (st->isPacked()) { return 1; }
         u64 align{1};
         for (auto* element : st->elements()) {
@@ -678,7 +678,7 @@ class storage_rewriter {
         }
         return align;
     }
-    if (auto* at{llvm::dyn_cast<llvm::ArrayType>(type)}) {
+    if (const auto* at{llvm::dyn_cast<llvm::ArrayType>(type)}) {
         return storage_align(dl, at->getElementType());
     }
     return dl.getABITypeAlign(type).value();

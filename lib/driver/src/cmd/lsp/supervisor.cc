@@ -1,6 +1,7 @@
 #include "driver/cmd/lsp/supervisor.hh"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
@@ -43,7 +44,7 @@ constexpr usize RECENT_MESSAGES{64};
 }
 
 // Past this a message's text is scanned for what a relay needs rather than parsed
-constexpr usize SCANNED_BYTES{16 * 1'024};
+constexpr usize SCANNED_BYTES{static_cast<const usize>(16 * 1'024)};
 
 // String or number after the first `"key":` in `body` (safe as string quotes are escaped)
 [[nodiscard]] auto value_after(std::string_view body, std::string_view key) -> stdx::option<json> {
@@ -260,7 +261,7 @@ struct server_child {
     const auto      dir{std::filesystem::temp_directory_path(ec)};
     if (ec) { return stdx::none; }
     const auto    now{std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now())};
-    const auto    path{dir / fmt::format("ghoti-lsp-crash-{:%Y%m%d-%H%M%S}.json", now)};
+    auto          path{dir / fmt::format("ghoti-lsp-crash-{:%Y%m%d-%H%M%S}.json", now)};
     std::ofstream file{path};
     if (!file) { return stdx::none; }
     file << report.dump();

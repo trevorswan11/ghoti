@@ -443,7 +443,7 @@ class decoder {
                 if (each->mode) { settled.mode = *each->mode; }
                 if (each->strip) { settled.strip = *each->strip; }
                 if (each->lto) { settled.lto = *each->lto; }
-                if (each->debug_info) { settled.debug_info = *each->debug_info; }
+                if (each->debug_info) { settled.debug_info = each->debug_info; }
             }
             settled.name = from.name;
             return settled;
@@ -556,7 +556,7 @@ auto condition::holds(const target::target_facts& target) const -> bool {
 }
 
 auto find_manifest(const std::filesystem::path& folder) -> stdx::option<std::filesystem::path> {
-    const auto candidate{file_cache::project_root(folder) / file_cache::MANIFEST_NAME};
+    auto candidate{file_cache::project_root(folder) / file_cache::MANIFEST_NAME};
     if (!path_utils::is_file(candidate)) { return stdx::none; }
     return candidate;
 }

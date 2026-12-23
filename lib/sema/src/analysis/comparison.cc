@@ -112,12 +112,12 @@ auto comparisons::compare_through_interfaces(tag               t,
         }
     }
 
-    auto&      lhs_type{a_.type_of(lhs)};
-    auto&      rhs_type{a_.type_of(rhs)};
-    const auto kind{lhs_type.get_kind()};
-    const bool aggregate{kind == types::type_kind::STRUCT || kind == types::type_kind::UNION};
-    const auto lhs_elem{element_of(lhs_type)};
-    const auto rhs_elem{element_of(rhs_type)};
+    auto&       lhs_type{a_.type_of(lhs)};
+    const auto& rhs_type{a_.type_of(rhs)};
+    const auto  kind{lhs_type.get_kind()};
+    const bool  aggregate{kind == types::type_kind::STRUCT || kind == types::type_kind::UNION};
+    const auto  lhs_elem{element_of(lhs_type)};
+    const auto  rhs_elem{element_of(rhs_type)};
     if (aggregate) {
         if (!types::is_same_unqualified(lhs_type, rhs_type)) { return stdx::option<operand>{}; }
     } else if (!lhs_elem || !rhs_elem || !types::is_same_unqualified(*lhs_elem, *rhs_elem)) {
@@ -128,7 +128,7 @@ auto comparisons::compare_through_interfaces(tag               t,
     auto&      iface{*TRY(
         a_.comp_.prelude_type(equality ? "PartialEquatable" : "PartialComparable", a_.u_, src))};
     if (!TRY(comp::conformance{a_.comp_}.implements(lhs_type, iface))) {
-        auto&       named{lhs_elem ? *lhs_elem : lhs_type};
+        const auto& named{lhs_elem ? *lhs_elem : lhs_type};
         const auto& ctx{a_.comp_.ctx()};
         const auto  iface_name{equality ? "PartialEquatable" : "PartialComparable"};
 
@@ -180,13 +180,13 @@ auto comparisons::compare_through_interfaces(tag               t,
         auto& type{a_.type_of(value)};
         if (a_.type_of(given).get_kind() == types::type_kind::REFERENCE) { return given; }
         if (written && !converted) {
-            const auto stored{TRY(a_.resolve(*written, src))};
-            auto&      stored_type{a_.type_of(stored)};
+            auto        stored{TRY(a_.resolve(*written, src))};
+            const auto& stored_type{a_.type_of(stored)};
             if (stored_type.get_kind() == types::type_kind::REFERENCE &&
                 types::is_same_unqualified(*types::pointee_of(stored_type), type)) {
                 return stored;
             }
-            auto& ref_type{a_.comp_.ctx().get_reference(types::mut::CONSTANT, type)};
+            const auto& ref_type{a_.comp_.ctx().get_reference(types::mut::CONSTANT, type)};
             if (auto in_place{TRY(calls{a_}.borrow_argument(
                     ref_type, *written, {.what = use_site::kind::ARGUMENT}, src))}) {
                 return *in_place;

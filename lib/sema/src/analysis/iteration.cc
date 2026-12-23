@@ -64,7 +64,7 @@ auto range_bounds_of(const module_t& m, inst_id range) -> range_bounds {
 }
 
 auto iteration::reject_type_iterable(ip::index known, const source& src) -> result<void> {
-    auto& pool{a_.comp_.constants()};
+    const auto& pool{a_.comp_.constants()};
     if (!pool.is_type(known)) { return {}; }
     return a_.comp_.report(a_.u_,
                            src,
@@ -93,7 +93,7 @@ auto iteration::check_range_bounds(const range_operands& r, const source& src) -
                                    sema::error::TYPE_USED_AS_VALUE,
                                    "A range bound must be a value, not a type");
         }
-        auto& type{a_.type_of(*bound)};
+        const auto& type{a_.type_of(*bound)};
         if (type.is_poison()) { return stdx::err{stop::POISON}; }
         if (!is_int_like(type)) {
             return a_.comp_.report(a_.u_,
@@ -149,7 +149,7 @@ auto iteration::range_value(inst_id inst, stdx::option<types::type&> elem, const
     const auto last{*int_of(pool, *a_.comptime_value(hi))};
 
     // The element type is the one asked for, else a typed bound's, else an untyped one's default
-    auto& element{[&]() -> types::type& {
+    auto& element{[&] -> types::type& {
         if (elem) { return *elem; }
         for (const auto& b : {lo, hi}) {
             if (!types::is_comptime_numeric(a_.type_of(b).get_kind())) { return a_.type_of(b); }
@@ -357,7 +357,7 @@ auto iteration::pack_slice(pack_ref          pack,
     const auto len{static_cast<i128>(a_.packs_[pack.index].size())};
     const auto bound{[&](stdx::option<ref> at, i128 fallback) -> result<i128> {
         if (!at) { return fallback; }
-        const auto value{[&]() -> result<operand> {
+        const auto value{[&] -> result<operand> {
             const auto scope{a_.comptime_scope()};
             return a_.resolve_value(*at, src);
         }()};
@@ -960,7 +960,7 @@ auto iteration::index_unrolled(gsl::span<const ref>     iterables,
     for (usize i{0}; i < iterables.size(); ++i) {
         const auto& bind{captures.binds[i]};
         if (!bind) { continue; }
-        const auto elem{[&]() -> stdx::option<types::type&> {
+        const auto elem{[&] -> stdx::option<types::type&> {
             const auto inst{as_inst(iterables[i])};
             if (inst && a_.mod().tag_of(*inst) == tag::range) {
                 return a_.builtin(types::type_kind::USIZE);

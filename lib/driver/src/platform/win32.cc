@@ -15,7 +15,6 @@
 #    include <io.h>
 #    include <minwindef.h>
 #    include <processenv.h>
-#    include <stdio.h>
 #    include <winnls.h>
 
 #    include <stdx/profiler.hh>

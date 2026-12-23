@@ -278,7 +278,7 @@ struct format_significand {
     const auto info{format_info(format)};
     const auto subnormal_exponent{static_cast<i64>(info.min_exponent) - info.precision + 1};
     const auto width{static_cast<i64>(significant_bits(value.significand))};
-    auto       exponent{std::max(value.exponent + width - info.precision, subnormal_exponent)};
+    const auto exponent{std::max(value.exponent + width - info.precision, subnormal_exponent)};
     // Exact both ways: the value already fits the format
     const auto shift{value.exponent - exponent};
     const auto significand{shift >= 0 ? value.significand << static_cast<u32>(shift)
@@ -630,7 +630,7 @@ auto f128::to_string(float_format format) const -> std::string {
     const round_trip_interval interval{normalize_to(unpack(rounded.bits_), format)};
     const auto                exact{interval.exact_decimal()};
     for (usize length{1}; length < exact.digits.size(); ++length) {
-        for (auto& candidate : candidates_of(exact, length)) {
+        for (const auto& candidate : candidates_of(exact, length)) {
             if (interval.contains(candidate)) {
                 return layout_decimal(rounded.is_negative(), trim_trailing_zeros(candidate));
             }

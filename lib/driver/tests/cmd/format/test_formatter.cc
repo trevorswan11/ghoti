@@ -28,7 +28,7 @@ TEST_CASE("Formatter formats file to out_stream") {
     std::ostringstream out_stream;
     std::ostringstream err_stream;
 
-    cmd::format::options opts{
+    const cmd::format::options opts{
         .input_paths = {src_file.path},
     };
 
@@ -48,7 +48,7 @@ TEST_CASE("In-place formatting updates target file") {
     std::ostringstream out_stream;
     std::ostringstream err_stream;
 
-    cmd::format::options opts{
+    const cmd::format::options opts{
         .input_paths    = {src_file.path},
         .write_in_place = true,
     };
@@ -71,7 +71,7 @@ TEST_CASE("Check mode fails on unformatted code and succeeds on formatted code")
     std::ostringstream out_stream;
     std::ostringstream err_stream;
 
-    cmd::format::options opts{
+    const cmd::format::options opts{
         .input_paths = {src_file.path},
         .check_only  = true,
     };
@@ -100,7 +100,7 @@ TEST_CASE("Syntax error in input file returns FORMATTING_FAILED") {
     std::ostringstream out_stream;
     std::ostringstream err_stream;
 
-    cmd::format::options opts{
+    const cmd::format::options opts{
         .input_paths = {src_file.path},
     };
 
@@ -113,7 +113,7 @@ TEST_CASE("Non-existent input file returns FORMATTING_FAILED and warns error") {
     std::ostringstream out_stream;
     std::ostringstream err_stream;
 
-    cmd::format::options opts{
+    const cmd::format::options opts{
         .input_paths = {"non_existent_file_99999.gh"},
     };
 

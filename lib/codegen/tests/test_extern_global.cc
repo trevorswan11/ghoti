@@ -26,7 +26,7 @@ TEST_CASE("Valueless extern global lowers as a declaration") {
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto& gv{UNWRAP(llvm_mod->getGlobalVariable("errno_val"))};
+    const auto& gv{UNWRAP(llvm_mod->getGlobalVariable("errno_val"))};
     CHECK(gv.isDeclaration());
     CHECK_FALSE(gv.hasInitializer());
     CHECK(gv.getLinkage() == llvm::GlobalValue::ExternalLinkage);
@@ -46,7 +46,7 @@ TEST_CASE("Same extern global from root and imported module does not collide") {
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto& gv{UNWRAP(llvm_mod->getGlobalVariable("errno_val"))};
+    const auto& gv{UNWRAP(llvm_mod->getGlobalVariable("errno_val"))};
     CHECK(gv.isDeclaration());
     CHECK_FALSE(gv.hasInitializer());
 }
@@ -77,7 +77,7 @@ TEST_CASE("An extern global another module exports lowers as that definition") {
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
     CHECK(gir::verify(*UNWRAP(ctx->program)->out->gir).empty());
 
-    auto& gv{UNWRAP(llvm_mod->getGlobalVariable("shared"))};
+    const auto& gv{UNWRAP(llvm_mod->getGlobalVariable("shared"))};
     CHECK_FALSE(gv.isDeclaration());
     CHECK(gv.hasInitializer());
 }
@@ -93,7 +93,7 @@ TEST_CASE("Global with an initializer stays a definition") {
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto& gv{UNWRAP(llvm_mod->getGlobalVariable("answer"))};
+    const auto& gv{UNWRAP(llvm_mod->getGlobalVariable("answer"))};
     CHECK(gv.hasInitializer());
     CHECK_FALSE(gv.isDeclaration());
 }

@@ -147,6 +147,7 @@ auto generator::type_inner(ast::explicit_type_id id) -> ref {
         const auto&                                   dyn{ast_.get_as<ast::explicit_dyn_type>(id)};
         const auto                                    iface{type(dyn.interface_type)};
         std::vector<std::pair<std::string_view, ref>> bindings;
+        bindings.reserve(dyn.assoc_bindings.size());
         for (const auto& binding : dyn.assoc_bindings) {
             bindings.emplace_back(name_of(binding.name), type(binding.type));
         }
@@ -171,6 +172,7 @@ auto generator::type_body(ast::explicit_type_id id) -> std::vector<inst_id> {
 
 auto generator::fn_type(ast::explicit_type_id id, const ast::explicit_function_type& fn) -> ref {
     std::vector<ref> params;
+    params.reserve(fn.parameter_types.size());
     for (const auto param : fn.parameter_types) { params.emplace_back(type(param)); }
     const auto ret{type(fn.explicit_return_type)};
     u32        bits{0};
@@ -192,7 +194,7 @@ auto generator::begin_aggregate(source src) -> inst_id {
     added.is_boundary  = true;
     added.is_aggregate = true;
     added.type_name    = std::exchange(pending_type_name_, {});
-    return reserve(src);
+    return reserve(std::move(src));
 }
 
 auto generator::write_captures(record_writer&                   record,
@@ -217,19 +219,20 @@ auto generator::write_captures(record_writer&                   record,
 
 auto generator::finish_aggregate(source src)
     -> std::pair<std::vector<capture_slot>, std::vector<ref>> {
-    auto captures{scopes_.back()->captures};
-    auto copy{std::move(*scopes_.back())};
+    const auto captures{scopes_.back()->captures};
+    const auto copy{std::move(*scopes_.back())};
     pop_scope();
-    return {captures, outer_captures(copy, src)};
+    return {captures, outer_captures(copy, std::move(src))};
 }
 
-auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
+auto generator::struct_decl(const source& src, const ast::struct_expr& node) -> ref {
     // Taken first, so a struct its fields name isn't pinned too
     const bool pinned{std::exchange(pending_pinned_, false)};
     const bool move_only{std::exchange(pending_move_only_, false)};
     const bool declared{std::exchange(pending_declared_, false)};
     if (node.is_tuple()) {
         std::vector<ref> elements;
+        elements.reserve(node.elements.size());
         for (const auto element : node.elements) { elements.emplace_back(type(element)); }
         u32 bits{0};
         if (node.is_extern) { bits |= flags::AGG_EXTERN; }
@@ -294,7 +297,7 @@ auto generator::struct_decl(source src, const ast::struct_expr& node) -> ref {
     return inst_ref(inst);
 }
 
-auto generator::union_decl(source src, const ast::union_expr& node) -> ref {
+auto generator::union_decl(const source& src, const ast::union_expr& node) -> ref {
     const bool move_only{std::exchange(pending_move_only_, false)};
     // Tag type lowers in enclosing scope before union members, so referenced locals capture
     const auto           inst{begin_aggregate(src)};
@@ -346,7 +349,7 @@ auto generator::union_decl(source src, const ast::union_expr& node) -> ref {
     return inst_ref(inst);
 }
 
-auto generator::enum_decl(source src, const ast::enum_expr& node) -> ref {
+auto generator::enum_decl(const source& src, const ast::enum_expr& node) -> ref {
     const bool move_only{std::exchange(pending_move_only_, false)};
     // Like a union's tag, the backing type is lowered before the enum's own members exist
     const auto           inst{begin_aggregate(src)};
@@ -383,7 +386,7 @@ auto generator::enum_decl(source src, const ast::enum_expr& node) -> ref {
     return inst_ref(inst);
 }
 
-auto generator::interface_decl(source src, const ast::interface_expr& node) -> ref {
+auto generator::interface_decl(const source& src, const ast::interface_expr& node) -> ref {
     const auto inst{begin_aggregate(src)};
     functions_.emplace_back();
     const auto pop_state{gsl::finally([this] { functions_.pop_back(); })};
@@ -436,6 +439,7 @@ auto generator::interface_decl(source src, const ast::interface_expr& node) -> r
     std::vector<method_record> methods;
     // A method shares the names its associated items and the other methods take
     std::vector<std::pair<std::string_view, source_location>> named;
+    named.reserve(node.assoc_types.size());
     for (const auto& assoc : node.assoc_types) {
         named.emplace_back(name_of(assoc.name), location_of(assoc.name));
     }

@@ -19,7 +19,7 @@ using namespace std::chrono_literals;
 
 // Runs `program` with `ghoti run`, giving its exit code and everything it printed
 [[nodiscard]] auto run_program(std::string_view program) -> std::pair<u32, std::string> {
-    tempdir dir{"async_loop"};
+    const tempdir dir{"async_loop"};
     dir.write("main.gh", program);
     const auto log{dir.path / "run.log"};
     // The first run of a fresh compiler install fills its caches, which takes a while

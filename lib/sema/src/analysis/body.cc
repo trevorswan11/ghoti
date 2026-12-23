@@ -807,7 +807,7 @@ auto analyzer::resolve(ref r, const source& src) -> result<operand> {
 }
 
 auto analyzer::resolve_value(ref r, const source& src) -> result<operand> {
-    const auto op{TRY(resolve(r, src))};
+    auto op{TRY(resolve(r, src))};
 
     // Comptime memory used as a value reads what it holds
     if (const auto p{op.as_opt<comptime_place>()}) { return load_comptime(*p); }
@@ -848,7 +848,7 @@ auto analyzer::well_known_operand(well_known w) -> operand {
     UNREACHABLE("AstGen names only the well-known values above, and the prelude is always loaded");
 }
 
-auto analyzer::comptime_value(const operand& op) const -> stdx::option<ip::index> {
+auto analyzer::comptime_value(const operand& op) -> stdx::option<ip::index> {
     if (const auto index{op.as_opt<ip::index>()}) { return *index; }
     return stdx::none;
 }
@@ -899,7 +899,7 @@ auto analyzer::denoted_type(const operand& op, const source& src)
                                 "A parameter pack is not a type; use `@TypeOf(rest[k])` for an "
                                 "element's type, or `rest.len` for its length");
         }
-        auto& found{type_of(op)};
+        const auto& found{type_of(op)};
         if (found.is_poison()) { return stdx::err{stop::POISON}; }
         return comp_.report(u_,
                             src,

@@ -260,7 +260,7 @@ constexpr std::array X86_AGGREGATE_NAMES{"SL", "UL", "ULD", "ULI", "UFL"};
     const auto at{ir.find(marker)};
     REQUIRE(at != std::string_view::npos);
     const auto line_start{ir.rfind('\n', at) + 1};
-    auto       head{stdx::string::substr(ir, line_start, at - line_start)};
+    const auto head{stdx::string::substr(ir, line_start, at - line_start)};
 
     // The return type is the last bracket-balanced token before the name
     usize ret_start{head.size()};

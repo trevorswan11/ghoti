@@ -74,12 +74,12 @@ auto addresses::recast_address(ip::address_value address, types::type& target, c
     // Values of another type with the same size and bits read as the new type, one each
     const auto size{heap_bytes{a_}.byte_size(*want)};
     if (!a_.bit_width(*want)) { return address; }
-    const auto wider{[&]() -> result<ip::address_value> {
+    const auto wider{[&] -> result<ip::address_value> {
         if (const auto read{TRY(read_address(address, *want, src))}) { address.pointee = {*read}; }
         return address;
     }};
     for (auto& element : elements) {
-        auto& held{*pool.value_at(element).type};
+        const auto& held{*pool.value_at(element).type};
         if (heap_bytes{a_}.byte_size(held) != size || !a_.bit_width(held)) { return wider(); }
         if (known_is<ip::undefined_value>(pool, element)) {
             element = pool.intern(ip::undefined_value{}, *want);
@@ -96,8 +96,8 @@ auto addresses::recast_address(ip::address_value address, types::type& target, c
 
 auto addresses::read_address(const ip::address_value& address, types::type& want, const source& src)
     -> result<stdx::option<ip::index>> {
-    auto&      pool{a_.comp_.constants()};
-    const auto elements{address_elements(address, want)};
+    const auto& pool{a_.comp_.constants()};
+    const auto  elements{address_elements(address, want)};
     if (elements.empty()) { return stdx::none; }
     if (types::is_same_unqualified(*pool.value_at(elements.front()).type, want)) {
         return stdx::option<ip::index>{elements.front()};
@@ -112,8 +112,8 @@ auto addresses::read_address(const ip::address_value& address, types::type& want
     u64        covered{0};
     for (const auto element : elements) {
         if (covered >= size) { break; }
-        auto&      held{*pool.value_at(element).type};
-        const auto held_size{heap_bytes{a_}.byte_size(held)};
+        const auto& held{*pool.value_at(element).type};
+        const auto  held_size{heap_bytes{a_}.byte_size(held)};
         if (!a_.bit_width(held) || known_is<ip::undefined_value>(pool, element) ||
             covered + held_size > size) {
             return stdx::none;

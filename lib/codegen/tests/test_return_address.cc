@@ -18,9 +18,9 @@ TEST_CASE("LLVM lowering for @returnAddress") {
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
 
-    bool broken{llvm::verifyModule(*llvm_mod)};
+    const bool broken{llvm::verifyModule(*llvm_mod)};
     CHECK_FALSE(broken);
 
     const auto ir{helpers::ir_text(*llvm_mod)};

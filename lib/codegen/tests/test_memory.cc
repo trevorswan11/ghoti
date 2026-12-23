@@ -64,7 +64,7 @@ TEST_CASE("LLVM lowering volatile load and store") {
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
     const auto ir_str{helpers::ir_text(*llvm_mod)};
     CHECK(ir_str.contains("store volatile"));
@@ -82,7 +82,7 @@ TEST_CASE("`@sliceFromPtr` widens an untyped length to the full usize field") {
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
     // A 32-bit store into the 64-bit length field leaves its upper half uninitialized
     const auto ir_str{helpers::ir_text(*llvm_mod)};

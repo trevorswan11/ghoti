@@ -126,8 +126,8 @@ class dumper {
     template <typename T, typename Func>
     auto dump_container(const T& container, Func&& func) -> void {
         for (auto it{container.begin()}; it != container.end(); ++it) {
-            indent::guard g{indent_, std::next(it) == container.end()};
-            std::forward<Func>(func)(*it);
+            const indent::guard g{indent_, std::next(it) == container.end()};
+            func(*it);
         }
     }
 
@@ -224,7 +224,7 @@ class dumper {
         fmt::println(out_, "{}CfgGroups:", indent_.current_branch());
         dump_container(groups, [this](const Group& group) -> void {
             fmt::println(out_, "{}Group @ {}", indent_.current_branch(), group.position);
-            dump_container(group.arms, [this](const typename Group::arm& arm) -> void {
+            dump_container(group.arms, [this](const Group::arm& arm) -> void {
                 if (arm.predicate) {
                     fmt::print(out_, "{}Arm: ", indent_.current_branch());
                     dump(*arm.predicate);

@@ -90,8 +90,8 @@ auto generator::stmt_inner(ast::stmt_handle h) -> bool {
         return false;
     case node_kind::IMPL_STATEMENT: {
         // An impl is a module-level item wherever it's written
-        decl_info  d{.kind = decl_kind::IMPL, .node = id};
-        const auto index{out_.add_decl(d)};
+        const decl_info d{.kind = decl_kind::IMPL, .node = id};
+        const auto      index{out_.add_decl(d)};
         out_.root_namespace_mut().decls.emplace_back(index);
         lower_impl(index, ast_.get_as<ast::impl_stmt>(id));
         return false;
@@ -118,7 +118,7 @@ auto generator::block_in_current_scope(ast::block_handle h) -> std::vector<inst_
     const auto  statements{spliced(block.statements)};
     announce_later(statements);
 
-    auto&                state{functions_.back()};
+    const auto&          state{functions_.back()};
     const auto           height{state.defers.size()};
     std::vector<inst_id> body;
     {

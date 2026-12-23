@@ -22,7 +22,7 @@ namespace {
         "const f = fn(a: i32): i32 { return a; };\npub const main = fn(): i32 { return "};
     for (usize i{0}; i < depth; ++i) { out += "f("; }
     out += innermost;
-    for (usize i{0}; i < depth; ++i) { out += ")"; }
+    for (usize i{0}; i < depth; ++i) { out += ')'; }
     return out + "; };\n";
 }
 

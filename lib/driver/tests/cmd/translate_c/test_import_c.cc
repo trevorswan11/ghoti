@@ -66,8 +66,8 @@ constexpr std::string_view POINT{"typedef struct Point { int x; int y; } Point;\
 } // namespace
 
 TEST_CASE("import c reads a header into a module a program links against") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"import_c_links"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"import_c_links"};
     dir.write("lib.gh", R"(
 const Point = extern struct { x: i32, y: i32 };
 
@@ -111,7 +111,7 @@ pub const main = fn(): i32 {
 }
 
 TEST_CASE("import c takes the build's include directories and macros") {
-    tempdir dir{"import_c_flags"};
+    const tempdir dir{"import_c_flags"};
     dir.write("inc/shapes.h", SHAPES);
     dir.write("inc/point.h", POINT);
     dir.write("main.gh", R"(
@@ -142,7 +142,7 @@ pub const main = fn(): void {};
 }
 
 TEST_CASE("The same C header is one module wherever it is imported") {
-    tempdir dir{"import_c_identity"};
+    const tempdir dir{"import_c_identity"};
     dir.write("point.h", POINT);
     dir.write("helper.gh", R"(
 import c "point.h" as c;
@@ -167,7 +167,7 @@ pub const main = fn(): i32 {
 }
 
 TEST_CASE("A C header that can't be read is an error at its import") {
-    tempdir dir{"import_c_errors"};
+    const tempdir dir{"import_c_errors"};
     dir.write("broken.h", "typedef struct { unknown_t field; } Broken;\n");
     dir.write("main.gh", "import c \"broken.h\" as broken;\npub const main = fn(): void {};\n");
 
@@ -179,7 +179,7 @@ TEST_CASE("A C header that can't be read is an error at its import") {
 }
 
 TEST_CASE("A translated header is read again only when what it was made from changes") {
-    tempdir dir{"import_c_cache"};
+    const tempdir dir{"import_c_cache"};
     dir.write("shapes.h", SHAPES);
     dir.write("point.h", POINT);
     const auto cache{dir.path / ".ghoti-cache"};
@@ -272,7 +272,7 @@ TEST_CASE("An import names the library its header's declarations are linked from
 }
 
 TEST_CASE("A header of the project's own is never taken for the C library's") {
-    tempdir dir{"import_c_own_string"};
+    const tempdir dir{"import_c_own_string"};
     dir.write("api.h", "#include \"string.h\"\nint api_call(void);\n");
     dir.write("string.h", "int own_length(const char* text);\n");
     cmd::c_header_translator translator{ALONE, "x86_64-pc-windows-msvc", dir.path / ".cache"};
@@ -284,8 +284,8 @@ TEST_CASE("A header of the project's own is never taken for the C library's") {
 }
 
 TEST_CASE("@[link] on an import links a program against the library it names") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"import_c_link_attr"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"import_c_link_attr"};
     dir.write("lib.gh", "export const add = fn(a: i32, b: i32): i32 { return a +% b; };\n");
     dir.write("main.gh", R"(
 @[link("adder")] import c "adder.h" as adder;

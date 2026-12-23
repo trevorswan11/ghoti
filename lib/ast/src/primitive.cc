@@ -70,7 +70,7 @@ namespace {
 [[nodiscard]] auto parse_width(std::string_view s) noexcept -> u32 {
     u64 w{0};
     for (const char c : s) {
-        w = w * 10 + static_cast<u64>(c - '0');
+        w = (w * 10) + static_cast<u64>(c - '0');
         if (w > 0xFFFF) { return 0; }
     }
     return static_cast<u32>(w);
@@ -107,11 +107,11 @@ struct int_suffix {
         return stdx::make_err<std::string>(
             "the 'l'/'L' integer literal suffix is not supported; use an explicit width "
             "like '42i64'");
-    } else if (head == 'u' || head == 'i') {
-        return stdx::make_err<std::string>("integer literal suffix needs a width, e.g. 42u8");
-    } else {
-        return stdx::make_err<std::string>("unknown integer literal suffix");
     }
+    if (head == 'u' || head == 'i') {
+        return stdx::make_err<std::string>("integer literal suffix needs a width, e.g. 42u8");
+    }
+    return stdx::make_err<std::string>("unknown integer literal suffix");
 }
 
 // Splits a lexeme into `<prefix><digits>` and a trailing suffix
@@ -138,7 +138,8 @@ struct int_suffix {
     if (ends_with("uz")) {
         return {stdx::string::substr(lexeme, 0, lexeme.size() - 2),
                 stdx::string::substr(lexeme, lexeme.size() - 2)};
-    } else if (ends_with("z")) {
+    }
+    if (ends_with("z")) {
         return {stdx::string::substr(lexeme, 0, lexeme.size() - 1),
                 stdx::string::substr(lexeme, lexeme.size() - 1)};
     }
@@ -225,8 +226,7 @@ auto int_literal_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, s
 
     const auto info{classify_int_suffix(suffix)};
     if (!info) {
-        return make_syntax_err(
-            std::move(info.error()), syntax::error::INVALID_NUMBER_LITERAL, start_token);
+        return make_syntax_err(info.error(), syntax::error::INVALID_NUMBER_LITERAL, start_token);
     }
 
     const auto digits_only{base == syntax::numeric_base::DECIMAL ? digits

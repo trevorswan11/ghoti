@@ -77,7 +77,7 @@ TEST_CASE("`@tagName` of a cross-module enum with explicit values reports the ri
             };
         )",
         {helpers::mock_file{"c.gh", mod, "c"}})};
-    CHECK(exit_code == (5 * 10 + 'g'));
+    CHECK(exit_code == ((5 * 10) + 'g'));
 }
 
 } // namespace ghoti::tests

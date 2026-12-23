@@ -48,7 +48,7 @@ auto tuples::indexed_tuple(const operand& object) -> stdx::option<const types::s
 
 auto tuples::tuple_index(const types::struct_t& tuple, ref at_ref, const source& src)
     -> result<usize> {
-    const auto value{[&]() -> result<operand> {
+    const auto value{[&] -> result<operand> {
         const auto scope{a_.comptime_scope()};
         return a_.resolve_value(at_ref, src);
     }()};
@@ -88,7 +88,7 @@ auto tuples::tuple_slice(const types::struct_t& tuple,
     const auto len{static_cast<i128>(tuple.fields.size())};
     const auto bound{[&](stdx::option<ref> at, i128 fallback) -> result<i128> {
         if (!at) { return fallback; }
-        const auto value{[&]() -> result<operand> {
+        const auto value{[&] -> result<operand> {
             const auto scope{a_.comptime_scope()};
             return a_.resolve_value(*at, src);
         }()};

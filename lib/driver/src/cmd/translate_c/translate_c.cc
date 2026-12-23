@@ -44,7 +44,7 @@ class header_sources {
             return found->second ? stdx::option<const source_file&>{*found->second} : stdx::none;
         }
 
-        std::ifstream in{path, std::ios::binary};
+        const std::ifstream in{path, std::ios::binary};
         if (!in) {
             files_.emplace(path, stdx::nullable_box<source_file>{});
             return stdx::none;
@@ -184,7 +184,7 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
          .library     = opts_.library,
          .runtime     = opts_.library.empty()
                             ? std::string{}
-                            : translate_c::c_runtime_library(result.translated.triple),
+                            : std::string{translate_c::c_runtime_library(result.translated.triple)},
          .system_dirs = result.searched});
     const auto source{
         translate_c::write(result.translated,

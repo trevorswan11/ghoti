@@ -300,7 +300,7 @@ constexpr std::array BUDGETS{
 [[nodiscard]] auto regressed(f64 now, f64 before) -> bool {
     constexpr f64 SLACK_RATIO{1.25};
     constexpr f64 SLACK_MS{5};
-    return now > before * SLACK_RATIO + SLACK_MS;
+    return now > (before * SLACK_RATIO) + SLACK_MS;
 }
 
 auto print_table(const std::vector<std::pair<std::string, measurements>>& results) -> void {

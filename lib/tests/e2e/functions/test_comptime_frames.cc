@@ -271,7 +271,7 @@ TEST_CASE("A `gen fn` method and a pack generator run at compile time") {
         };
         const BOTH: i32 = both();
         pub const main = fn(): i32 { return @rem(BOTH, 256); };
-    )") == (12 * 1'000 + 456) % 256);
+    )") == ((12 * 1'000) + 456) % 256);
 }
 
 TEST_CASE("A table a generator fills at compile time is a runtime constant") {
@@ -483,10 +483,10 @@ class parity_program {
     explicit parity_program(u64 seed) : rng_{seed}, is_async_{seed % 2 == 1} {}
 
     [[nodiscard]] auto source() -> std::string {
-        std::vector<std::string> visible{"seed"};
-        auto                     body{block(visible, 0)};
-        const auto               keyword{is_async_ ? "async gen fn" : "gen fn"};
-        const auto               argument{rng_() % 1'000};
+        const std::vector<std::string> visible{"seed"};
+        auto                           body{block(visible, 0)};
+        const auto                     keyword{is_async_ ? "async gen fn" : "gen fn"};
+        const auto                     argument{rng_() % 1'000};
         if (!is_async_) {
             return fmt::format(R"(
                 const make = {}(seed: u32): u32 {{

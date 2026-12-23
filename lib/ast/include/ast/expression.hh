@@ -554,7 +554,7 @@ struct step_expr {
     expr_handle operand;
     bool        is_prefix;
 
-    [[nodiscard]] auto is_increment(syntax::token_type_t token) const noexcept -> bool {
+    [[nodiscard]] static auto is_increment(syntax::token_type_t token) noexcept -> bool {
         return token == syntax::token_type_t::PLUS_PLUS;
     }
 

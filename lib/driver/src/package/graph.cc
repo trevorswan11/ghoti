@@ -149,6 +149,7 @@ class resolver {
         }
 
         std::vector<std::string_view> names;
+        names.reserve(package.declared.features.size());
         for (const auto& each : package.declared.features) { names.emplace_back(each.name); }
         if (names.empty()) {
             return refuse(fmt::format("Package '{}' declares no features, so there is no '{}' "
@@ -215,6 +216,7 @@ class resolver {
             const auto to{out_.packages[at].imports[next++].second};
             if (states[to] == state::OPEN) {
                 std::vector<std::string_view> names;
+                names.reserve(trail.size());
                 for (const auto each : trail) { names.emplace_back(name_of(each)); }
                 names.emplace_back(name_of(to));
                 return refuse(fmt::format("Packages depend on each other in a circle: {}",

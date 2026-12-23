@@ -378,7 +378,9 @@ TEST_CASE("Comparing an integer with an untyped number past its type folds") {
 }
 
 // The same GIR, or the same effects with values computed in another place
-[[nodiscard]] auto builds(const helpers::build_check& outcome) -> bool { return outcome.built; }
+[[nodiscard]] static auto builds(const helpers::build_check& outcome) -> bool {
+    return outcome.built;
+}
 
 TEST_CASE("Untyped integers wrap, saturate, shift, count bits and divide exactly") {
     const auto run{helpers::analyze_accepted(R"(

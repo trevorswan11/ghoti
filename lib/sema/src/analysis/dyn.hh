@@ -35,8 +35,8 @@ class dyn_objects {
                                   gsl::span<const usize> path,
                                   const source&          src) -> result<operand>;
     // The interface a `dyn` object, or a pointer or reference to one, is erased to
-    [[nodiscard]] auto dyn_interface(types::type& t) -> stdx::option<types::type&>;
-    [[nodiscard]] auto analyze_dyn_type(inst_id inst) -> result<operand>;
+    [[nodiscard]] static auto dyn_interface(types::type& t) -> stdx::option<types::type&>;
+    [[nodiscard]] auto        analyze_dyn_type(inst_id inst) -> result<operand>;
     // `I(Name = T)` in a bound
     [[nodiscard]] auto analyze_bound_type(inst_id inst) -> result<operand>;
     // A pointer or reference to a type that implements the interface as a `&dyn I` or `^dyn I`
@@ -101,10 +101,11 @@ class dyn {
   public:
     explicit dyn(compilation& c) noexcept : c_{c} {}
 
-    [[nodiscard]] auto interface_methods(const nominal& iface) -> std::vector<interface_method>;
+    [[nodiscard]] static auto interface_methods(const nominal& iface)
+        -> std::vector<interface_method>;
     // The interface's wrapper a call of `name` with `written` arguments goes to, else `name`
-    [[nodiscard]] auto defaulted_method(const nominal& iface, std::string_view name, usize written)
-        -> std::string;
+    [[nodiscard]] static auto
+    defaulted_method(const nominal& iface, std::string_view name, usize written) -> std::string;
     // The vtable of an impl's interface for its target, made and its methods requested on first use
     [[nodiscard]] auto vtable_for(impl_instance& applied) -> result<std::string_view>;
     // Whether `u` is the `builtin` module, whose interfaces the language may compute
@@ -134,7 +135,8 @@ class dyn {
 
   private:
     // Whether the interface's method `name` gives any parameter a default argument
-    [[nodiscard]] auto method_has_defaults(const nominal& iface, std::string_view name) -> bool;
+    [[nodiscard]] static auto method_has_defaults(const nominal& iface, std::string_view name)
+        -> bool;
 
   private:
     compilation& c_;

@@ -131,7 +131,7 @@ TEST_CASE("Each std alias is its builtin declaration") {
                         alias.builtin);
     }
 
-    tempfile root{"builtin_aliases.gh"};
+    const tempfile root{"builtin_aliases.gh"};
     {
         std::ofstream out{root.path};
         fmt::print(out,

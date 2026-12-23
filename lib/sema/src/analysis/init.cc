@@ -465,6 +465,7 @@ auto initializers::literal_parts_of(inst_id inst, const source& src) -> result<l
 auto initializers::literal_type(const literal_parts& parts, const source& src)
     -> result<gsl::not_null<types::type*>> {
     std::vector<gsl::not_null<types::type*>> types;
+    types.reserve(parts.values.size());
     for (const auto& value : parts.values) { types.emplace_back(&a_.pack_element_type(value)); }
     if (parts.names.empty()) { return type_checks{a_}.tuple_type(types, false, src); }
     return type_checks{a_}.anonymous_struct_type(parts.names, types, src);
@@ -628,7 +629,7 @@ auto initializers::field_default(types::type&          type,
                                  usize                 index,
                                  const default_source& from,
                                  const source&         src) -> result<operand> {
-    auto value{TRY(evaluate_field_default(type, index, from, src))};
+    const auto value{TRY(evaluate_field_default(type, index, from, src))};
     if (const auto known{a_.comptime_value(value)}) {
         a_.comp_.note_field_default(type, index, *known);
     }
@@ -666,7 +667,7 @@ auto initializers::evaluate_field_default(types::type&          type,
         const auto  typed{TRY(
             owner.coerce_to(*out.yielded, st.type_at(index), at, {.what = use_site::kind::STORE}))};
         const auto  known{owner.comptime_value(typed)};
-        const auto  value{known ? operand{*known} : operand{TRY(owner.as_runtime(typed, at))}};
+        auto        value{known ? operand{*known} : operand{TRY(owner.as_runtime(typed, at))}};
         // This function carries on where the default's code ended
         a_.builder_.set_segment(*owner.builder_.get_segment());
         return value;
@@ -825,7 +826,7 @@ auto initializers::init_array(inst_id inst, types::type& type, const source& src
     }
 
     // Known elements leave a value vector folds may still read
-    const gir::value loaded{a_.builder_.emit_load(gir::value{slot, type}, type), type};
+    gir::value loaded{a_.builder_.emit_load(gir::value{slot, type}, type), type};
     if (known.size() == len && std::ranges::all_of(known, [](auto k) { return k.has_value(); })) {
         vectors{a_}.remember_built(
             loaded, a_.comp_.constants().intern(ip::aggregate_value{std::move(known)}, type));
@@ -895,7 +896,7 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
     if (const auto agg{value.data.as_opt<ip::aggregate_value>()};
         agg && type.get_kind() == types::type_kind::ARRAY &&
         agg->elements.size() >= HOISTED_ARRAY_MIN && is_plain_number_array(pool, *agg, type)) {
-        auto  name{comp_.literal_global_name("arr_lit")};
+        const auto name{comp_.literal_global_name("arr_lit")};
         auto& global{comp_.gir().add_global(name, type, true, stdx::none, gir::linkage::INTERNAL)};
         global.const_init.emplace(index);
         return load(global_place(name, type, false));

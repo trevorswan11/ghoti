@@ -1152,8 +1152,8 @@ TEST_CASE("A known address into a constant global moves and reads at compile tim
         const in_bytes: i64 = @intCast(bytes());
         const in_elements: i64 = @intCast(elements());
     )")};
-    CHECK(run.int_value("in_bytes") == 5 * 1'000'000 + 128 * 1'000 + 255 + 128);
-    CHECK(run.int_value("in_elements") == 40 * 10'000 + 10 * 100 + 30);
+    CHECK(run.int_value("in_bytes") == (5 * 1'000'000) + (128 * 1'000) + 255 + 128);
+    CHECK(run.int_value("in_elements") == (40 * 10'000) + (10 * 100) + 30);
 
     CHECK(helpers::raised(R"(
         const words = [4]u32{ 10, 20, 30, 40 };

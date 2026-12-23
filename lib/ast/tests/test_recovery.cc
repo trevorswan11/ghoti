@@ -144,7 +144,7 @@ TEST_CASE("A statement that fails costs its block only itself") {
     parsed strict;
     parse_into(strict, source, false);
     CHECK(strict.errors == 1);
-    CHECK_FALSE(shape_of(strict.ast).starts_with("f"));
+    CHECK_FALSE(shape_of(strict.ast).starts_with('f'));
 }
 
 TEST_CASE("Each failed statement of a block is reported once") {

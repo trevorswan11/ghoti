@@ -404,8 +404,8 @@ namespace {
 [[nodiscard]] auto riscv_abi_name(const llvm::TargetMachine& machine) -> std::string {
     const auto requested{machine.Options.MCOptions.getABIName()};
     if (!requested.empty()) { return requested.str(); }
-    const std::string base{machine.getTargetTriple().isRISCV64() ? "lp64" : "ilp32"};
-    const auto&       info{machine.getMCSubtargetInfo()};
+    std::string base{machine.getTargetTriple().isRISCV64() ? "lp64" : "ilp32"};
+    const auto& info{machine.getMCSubtargetInfo()};
     for (const auto* extension : {"e", "d", "f"}) {
         if (info.checkFeatures(fmt::format("+{}", extension))) { return base + extension; }
     }
@@ -417,7 +417,7 @@ namespace {
 // top half as zeros. Widening through `i32` first keeps the 32-bit step its shortcut gets
 // right and leaves the 32-to-64 bit step a real extend
 //
-// TODO: This smells like an LLVM bug?
+// TODO: trevo - This smells like an LLVM bug?
 auto widen_extended_arguments_in_two(llvm::Module& module, const llvm::TargetMachine& machine)
     -> void {
     if (!machine.getTargetTriple().isAArch64() ||

@@ -102,8 +102,8 @@ struct package_fixture {
 } // namespace
 
 TEST_CASE("ghoti build builds every artifact of the package it is run in") {
-    codegen::llvm_scope   scope;
-    const package_fixture package;
+    const codegen::llvm_scope scope;
+    const package_fixture     package;
 
     std::ostringstream said;
     cmd::package_cmd   build{package.options(cmd::packages::action::BUILD), said};
@@ -119,8 +119,8 @@ TEST_CASE("ghoti build builds every artifact of the package it is run in") {
 }
 
 TEST_CASE("ghoti build takes one artifact, a profile and somewhere else to write") {
-    codegen::llvm_scope   scope;
-    const package_fixture package;
+    const codegen::llvm_scope scope;
+    const package_fixture     package;
 
     auto opts{package.options(cmd::packages::action::BUILD)};
     opts.artifact = "tide";
@@ -141,8 +141,8 @@ TEST_CASE("ghoti build takes one artifact, a profile and somewhere else to write
 }
 
 TEST_CASE("ghoti build writes the forms of code an artifact or the command line asks for") {
-    codegen::llvm_scope   scope;
-    const package_fixture package;
+    const codegen::llvm_scope scope;
+    const package_fixture     package;
 
     auto opts{package.options(cmd::packages::action::BUILD)};
     opts.artifact = "tide";
@@ -200,8 +200,8 @@ TEST_CASE("ghoti build says what it can't find") {
 }
 
 TEST_CASE("Artifacts that share a name are built one per target") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"package_per_target"};
+    const codegen::llvm_scope scope;
+    tempdir                   dir{"package_per_target"};
     dir.write("src/win.gh", "pub const main = fn(): i32 { return 2; };\n");
     dir.write("src/posix.gh", "pub const main = fn(): i32 { return 1; };\n");
     const auto manifest{[&](std::string_view win_when, std::string_view posix_when) {
@@ -225,7 +225,7 @@ TEST_CASE("Artifacts that share a name are built one per target") {
     }};
 
     manifest(".{ .os = .windows }", ".{ .none_of = &.{ .{ .os = .windows } } }");
-    const u64 expected{GHOTI_WINDOWS ? 2u : 1u};
+    const u64 expected{GHOTI_WINDOWS ? 2U : 1U};
     CHECK(run("").first == expected);
     CHECK(run("tide").first == expected);
 
@@ -235,8 +235,8 @@ TEST_CASE("Artifacts that share a name are built one per target") {
 }
 
 TEST_CASE("ghoti run and ghoti test with no file are the package's") {
-    codegen::llvm_scope   scope;
-    const package_fixture package;
+    const codegen::llvm_scope scope;
+    const package_fixture     package;
 
     std::ostringstream said;
     const auto ran{cmd::package_cmd{package.options(cmd::packages::action::RUN), said}.execute()};
@@ -250,8 +250,8 @@ TEST_CASE("ghoti run and ghoti test with no file are the package's") {
 }
 
 TEST_CASE("ghoti run gives compile-time code the manifest's seed, unless the flag gives one") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"package_seed"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"package_seed"};
     dir.write("ghoti.gh", R"(import build;
 
 pub const package: build.Package = .{
@@ -280,9 +280,9 @@ pub const package: build.Package = .{
 
 TEST_CASE("build, and run and test with no file, parse to the package command") {
     const auto parsed{[](std::vector<std::string> argv) {
-        mock_argv    args{std::move(argv)};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
+        const mock_argv args{std::move(argv)};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
         return UNWRAP(cmd->as_opt<cmd::package_cmd>()).get_opts();
     }};
 

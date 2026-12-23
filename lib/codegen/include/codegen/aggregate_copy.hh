@@ -59,9 +59,9 @@ class aggregate_copier {
                                   llvm::Instruction&    at) -> llvm::Value*;
 
     // Uses of a by-value parameter that now arrives as its scalars take them directly
-    auto redirect_split_param(llvm::Argument&                  old_arg,
-                              gsl::span<llvm::Argument* const> scalars,
-                              gsl::span<const aggregate_leaf>  leaves) -> void;
+    static auto redirect_split_param(llvm::Argument&                  old_arg,
+                                     gsl::span<llvm::Argument* const> scalars,
+                                     gsl::span<const aggregate_leaf>  leaves) -> void;
 
     // Writes `value` to `dest`, aligned to `align`, taking an aggregate apart where it can
     auto write_value(llvm::IRBuilder<>& builder,
@@ -82,7 +82,7 @@ class aggregate_copier {
     auto redirect_returns(llvm::Function& fn, llvm::Value* sret, llvm::Type* ty) -> void;
 
     // The function's result slot, if lowering made one, becomes `sret` itself
-    auto place_result(llvm::Function& fn, llvm::Value* sret, placement& placed) -> void;
+    static auto place_result(llvm::Function& fn, llvm::Value* sret, placement& placed) -> void;
 
     // `call`'s placed slot, its store dropped; none if absent or short of `align` when not `typed`
     [[nodiscard]] auto

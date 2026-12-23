@@ -1,4 +1,5 @@
 // Writes the linked LLVM's CPU feature tables as `cpu_tables.inc`, for `zig build gen-cpu-features`
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdio>
@@ -20,8 +21,8 @@
 namespace {
 
 struct family {
-    std::string_view name;
-    std::string_view probe_triple;
+    std::string_view name;         // cppcheck-suppress unusedStructMember
+    std::string_view probe_triple; // cppcheck-suppress unusedStructMember
 };
 
 // Keep in step with `target::family_specs`
@@ -101,9 +102,9 @@ auto main(int argc, char** argv) -> int {
 
         const auto upper{[&] {
             std::string s{name};
-            for (auto& c : s) {
-                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            }
+            std::ranges::transform(s, s.begin(), [](const unsigned char c) {
+                return static_cast<char>(std::toupper(c));
+            });
             return s;
         }()};
         out += "inline constexpr cpu_feature_row " + upper + "_FEATURES[]{\n";

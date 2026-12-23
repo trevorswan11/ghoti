@@ -63,8 +63,8 @@ TEST_CASE("ghoti lsp tells the user when std or a library module can't be found"
 }
 
 TEST_CASE("ghoti lsp follows workspace folders added and removed") {
-    tempdir first{"log_folder_first"};
-    tempdir second{"log_folder_second"};
+    tempdir       first{"log_folder_first"};
+    const tempdir second{"log_folder_second"};
     first.write("fine.gh", "pub const x = 1;\n");
     second.write("broken.gh", "pub const y: i32 = true;\n");
     lsp_session session{{.workspace = first.path}};
@@ -97,8 +97,8 @@ TEST_CASE("ghoti lsp traces what it does once asked, and appends it to a log fil
     CHECK(read<std::string>(traced["message"]).starts_with("analyzed revision"));
 
     session.shut_down();
-    std::ifstream     file{log_path};
-    std::stringstream text;
+    const std::ifstream file{log_path};
+    std::stringstream   text;
     text << file.rdbuf();
     CHECK(text.str().contains("workspace scan found"));
     CHECK(text.str().contains("analyzed revision"));

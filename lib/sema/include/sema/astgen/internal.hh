@@ -325,7 +325,7 @@ class generator {
     auto               check_top_level_statement(ast::node_id id) -> bool;
     auto check_decl_modifiers(ast::node_id id, const ast::decl_stmt& decl, bool function_local)
         -> void;
-    [[nodiscard]] auto decl_flags_of(const ast::decl_stmt& decl) const -> decl_flags;
+    [[nodiscard]] static auto decl_flags_of(const ast::decl_stmt& decl) -> decl_flags;
     // The selected items of a `@cfg` chain, chosen once per node
     [[nodiscard]] auto selected_items(ast::node_id id, const ast::cfg_stmt& cfg)
         -> const std::vector<ast::stmt_handle>&;
@@ -369,9 +369,9 @@ class generator {
     [[nodiscard]] auto next_seq() noexcept -> u64 { return ++seq_; }
     [[nodiscard]] auto visible(const binding& b) const noexcept -> bool;
     // A captured name as the innermost boundary sees it, adding the slots it needs on the way
-    [[nodiscard]] auto capture_ref(const lookup_hit& hit, use u, source src) -> ref;
-    [[nodiscard]] auto capture_slot_of(scope& boundary, std::string_view name, capture_mode how)
-        -> u32;
+    [[nodiscard]] auto capture_ref(const lookup_hit& hit, use u, const source& src) -> ref;
+    [[nodiscard]] static auto
+    capture_slot_of(scope& boundary, std::string_view name, capture_mode how) -> u32;
     // The methods called on each name inside `fn`
     [[nodiscard]] auto receivers_within(ast::node_id fn) const
         -> ankerl::unordered_dense::map<std::string_view, std::vector<std::string_view>>;
@@ -396,7 +396,7 @@ class generator {
 
     // astgen_expr.cc
     // Records what `use` resolved to for the LSP, or that it is a declared name
-    auto               note_name(source use, const binding& b) -> void;
+    auto               note_name(const source& use, const binding& b) -> void;
     auto               note_declared(ast::node_id name) -> void;
     [[nodiscard]] auto expr(ast::expr_handle h) -> ref;
     // None when the operand is absent
@@ -404,13 +404,14 @@ class generator {
     [[nodiscard]] auto place(ast::expr_handle h, use u, bool assigned = false) -> place_result;
     // The field `@field(x, "name")` names, when its name is a string literal
     [[nodiscard]] auto field_builtin_name(ast::node_id id) const -> stdx::option<std::string_view>;
-    [[nodiscard]] auto identifier(source src, source_location at, std::string_view name, use u)
-        -> place_result;
+    [[nodiscard]] auto
+    identifier(const source& src, source_location at, std::string_view name, use u) -> place_result;
     [[nodiscard]] auto identifier_node(ast::node_id id, use u) -> place_result;
     [[nodiscard]] auto primitive_named(std::string_view name, syntax::token_type_t type, source src)
         -> stdx::option<ref>;
     [[nodiscard]] auto int_literal(ast::node_id id) -> ref;
-    [[nodiscard]] auto call(source src, source_location at, const ast::call_expr& node) -> ref;
+    [[nodiscard]] auto call(const source& src, source_location at, const ast::call_expr& node)
+        -> ref;
     // The local `__ghoti_f@default<n>` a call of local `f` with `n` arguments goes to
     [[nodiscard]] auto local_default_wrapper(const ast::call_expr& node)
         -> stdx::option<std::string_view>;
@@ -439,7 +440,7 @@ class generator {
     [[nodiscard]] auto type_of(source src, const ast::call_expr& node) -> ref;
     [[nodiscard]] auto call_args(const ast::call_expr& call)
         -> std::pair<std::vector<ref>, std::vector<u32>>;
-    [[nodiscard]] auto builtin_call(source                src,
+    [[nodiscard]] auto builtin_call(const source&         src,
                                     ast::node_id          callee,
                                     syntax::builtin_t     builtin,
                                     const ast::call_expr& node) -> ref;
@@ -537,13 +538,13 @@ class generator {
     // Pops the namespace scope, returning its captures and what each is outside it
     [[nodiscard]] auto finish_aggregate(source src)
         -> std::pair<std::vector<capture_slot>, std::vector<ref>>;
-    auto               write_captures(record_writer&                   record,
+    static auto        write_captures(record_writer&                   record,
                                       const std::vector<capture_slot>& captures,
                                       const std::vector<ref>&          outer) -> void;
-    [[nodiscard]] auto struct_decl(source src, const ast::struct_expr& node) -> ref;
-    [[nodiscard]] auto union_decl(source src, const ast::union_expr& node) -> ref;
-    [[nodiscard]] auto enum_decl(source src, const ast::enum_expr& node) -> ref;
-    [[nodiscard]] auto interface_decl(source src, const ast::interface_expr& node) -> ref;
+    [[nodiscard]] auto struct_decl(const source& src, const ast::struct_expr& node) -> ref;
+    [[nodiscard]] auto union_decl(const source& src, const ast::union_expr& node) -> ref;
+    [[nodiscard]] auto enum_decl(const source& src, const ast::enum_expr& node) -> ref;
+    [[nodiscard]] auto interface_decl(const source& src, const ast::interface_expr& node) -> ref;
     // Declares and lowers an aggregate's members into the namespace owned by `inst`
     // An aggregate's `tests` are root `test` decls lowered in its scope
     [[nodiscard]] auto namespace_members(inst_id                           inst,

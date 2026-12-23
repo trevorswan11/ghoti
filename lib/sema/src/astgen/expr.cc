@@ -217,9 +217,10 @@ auto generator::primitive_named(std::string_view name, token_type_t type, source
         const bool is_signed{name.front() == 'i'};
         u32        bits{0};
         for (const char c : stdx::string::substr(name, 1)) {
-            bits = bits * 10 + static_cast<u32>(c - '0');
+            bits = (bits * 10) + static_cast<u32>(c - '0');
         }
-        return add_pl(tag::int_type, writer().u32_field(bits).u32_field(is_signed ? 1U : 0U), src);
+        return add_pl(
+            tag::int_type, writer().u32_field(bits).u32_field(is_signed ? 1U : 0U), std::move(src));
     }
     if (const auto known{c_type(name)}) { return to_ref(*known); }
     if (const auto known{keyword_type(type)}) { return to_ref(*known); }
@@ -240,7 +241,7 @@ auto generator::is_synthesized_name(const source& at) const -> bool {
            at.visit([&](auto id) { return ast_.location_of(id) == *synthesized_at_; });
 }
 
-auto generator::note_name(source use, const binding& b) -> void {
+auto generator::note_name(const source& use, const binding& b) -> void {
     if (is_synthesized_name(use)) { return; }
     if (b.kind == binding_kind::DECL) {
         const auto node{out_.decl_at(*b.decl).node};
@@ -264,7 +265,7 @@ auto generator::note_declared(ast::node_id name) -> void {
     names_.emplace_back(name_use{.use = source{name}, .name = stdx::none});
 }
 
-auto generator::identifier(source src, source_location at, std::string_view name, use u)
+auto generator::identifier(const source& src, source_location at, std::string_view name, use u)
     -> place_result {
     const auto found{lookup(name)};
     if (const auto hit{found.as_opt<lookup_hit>()}) {
@@ -675,7 +676,7 @@ auto generator::call_args(const ast::call_expr& call)
     return {std::move(args), std::move(pack_mask)};
 }
 
-auto generator::call(source src, source_location, const ast::call_expr& node) -> ref {
+auto generator::call(const source& src, source_location, const ast::call_expr& node) -> ref {
     const ast::node_id callee{node.function};
     if (const auto builtin{callee.get_builtin()}; builtin && callee.is<ast::identifier_expr>()) {
         if (node.modifier) {
@@ -766,7 +767,7 @@ auto generator::local_default_wrapper(const ast::call_expr& node)
     return wrapper->found.name;
 }
 
-auto generator::builtin_call(source                src,
+auto generator::builtin_call(const source&         src,
                              ast::node_id          callee,
                              syntax::builtin_t     builtin,
                              const ast::call_expr& node) -> ref {
@@ -845,7 +846,7 @@ auto generator::type_of(source src, const ast::call_expr& node) -> ref {
     auto record{writer()};
     record.count(operands.size());
     for (const auto& body : operands) { record.body_field(body); }
-    return add_pl(tag::type_of, record, src);
+    return add_pl(tag::type_of, record, std::move(src));
 }
 
 auto generator::lower_node(ast::node_id id, const ast::dot_expr& node) -> ref {
@@ -979,6 +980,7 @@ auto generator::lower_node(ast::node_id id, const ast::array_expr& node) -> ref 
     if (!node.size) { bits |= flags::LEN_ABSENT; }
     const auto       elem{type(node.item_explicit_type)};
     std::vector<ref> items;
+    items.reserve(node.items.size());
     for (const auto item : node.items) { items.emplace_back(expr(item)); }
     return add_pl(tag::array_lit,
                   writer().ref_field(len).ref_field(elem).u32_field(bits).refs_field(items),
@@ -1035,7 +1037,7 @@ auto generator::bind_capture(const ast::capture_t& capture, u32 slot, source src
     -> void {
     const auto name{ast_.get_as_opt<ast::identifier_expr>(capture.payload)};
     // A named capture is found at its name, which is where its type is hovered
-    const auto at{name ? source{ast::node_id{capture.payload}} : src};
+    const auto at{name ? source{ast::node_id{capture.payload}} : std::move(src)};
     const auto bound{add_pl(tag::bind,
                             writer()
                                 .str_field(name ? name->name : std::string_view{})
@@ -1777,10 +1779,12 @@ auto generator::lower_node(ast::node_id id, const ast::asm_expr& node) -> ref {
         [this](ast::string_handle s) { return ast_.get_as<ast::string_expr>(s).value; }};
     // Inputs are computed before the outputs' places
     std::vector<std::pair<std::string_view, stdx::option<ref>>> inputs;
+    inputs.reserve(node.inputs.size());
     for (const auto& op : node.inputs) {
         inputs.emplace_back(constraint(op.constraint), optional_expr(op.value));
     }
     std::vector<std::pair<std::string_view, stdx::option<ref>>> outputs;
+    outputs.reserve(node.outputs.size());
     for (const auto& op : node.outputs) {
         outputs.emplace_back(constraint(op.constraint),
                              op.value ? stdx::option<ref>{place(*op.value, use::MUTATE).value}

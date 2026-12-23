@@ -59,7 +59,7 @@ auto prune_unused(const std::filesystem::path& dir, std::chrono::hours age) -> v
 // Held by the one process making a cached file, so others wanting the same one wait for it
 class build_lock {
   public:
-    explicit build_lock(const std::filesystem::path& cached);
+    explicit build_lock(std::filesystem::path cached);
     ~build_lock();
     MAKE_PINNED(build_lock);
 

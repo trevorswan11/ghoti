@@ -20,8 +20,8 @@
 namespace ghoti::tests {
 
 TEST_CASE("Every example with a main builds with debug info, unoptimized and optimized") {
-    codegen::llvm_scope scope;
-    const auto          level{GENERATE(target::opt_level::O0, target::opt_level::O2)};
+    const codegen::llvm_scope scope;
+    const auto                level{GENERATE(target::opt_level::O0, target::opt_level::O2)};
     CAPTURE(level);
 
     // Each module is verified as it is built, the debug info with it

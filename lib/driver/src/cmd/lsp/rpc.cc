@@ -49,7 +49,7 @@ auto read_frame(std::istream& in, std::ostream& error_stream)
         string_utils::strip_trailing_cr(line);
         if (line.empty()) { break; }
         saw_header = true;
-        if (auto length{try_parse_content_length(line)}) { content_length = length; }
+        if (const auto length{try_parse_content_length(line)}) { content_length = length; }
     }
 
     // A clean pipe close between messages surfaces as EOF with nothing parsed yet
@@ -65,7 +65,7 @@ auto read_frame(std::istream& in, std::ostream& error_stream)
 
     std::string body(*content_length, '\0');
     in.read(body.data(), static_cast<std::streamsize>(body.size()));
-    if (static_cast<usize>(in.gcount()) != *content_length) {
+    if (std::cmp_not_equal(in.gcount(), *content_length)) {
         fmt::println(error_stream, "lsp: message body shorter than Content-Length");
         return stdx::err{read_failure::MALFORMED_FRAME};
     }

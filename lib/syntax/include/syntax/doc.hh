@@ -65,7 +65,7 @@ struct group {
 };
 
 struct line_or_space {
-    std::string_view space_text{""};
+    std::string_view space_text;
 };
 
 struct hard_line {};

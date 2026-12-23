@@ -188,7 +188,7 @@ auto comp::conformance::check_impls(types::type&                                
     // A check may apply the impls again, which it then has nothing left to do for
     const impl_group_key checked{.target = &target, .interface = iface};
     if (!c_.checked_impls_.insert(checked).second) { return; }
-    auto& ctx{c_.ctx_};
+    const auto& ctx{c_.ctx_};
 
     // A parent that checked this type reported what its own impls get wrong
     const bool again{c_.inherited_checks_.contains(checked)};
@@ -757,14 +757,14 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
             }
         }
         // An `async fn` or `gen fn` requirement is met by one of the same kind with that output
-        auto&      returned{got_sig->return_type};
-        const auto kind{frame_kind_of(im, method.func)};
-        const auto made{fn->fn->generator};
+        const auto& returned{got_sig->return_type};
+        const auto  kind{frame_kind_of(im, method.func)};
+        const auto  made{fn->fn->generator};
         if (!mismatch && kind && (!made || made->kind != *kind)) {
             mismatch = true;
             what     = fmt::format("kind, which must be `{} fn`,", keywords_of(*kind));
         }
-        auto& compared{kind && made ? *made->yields : returned};
+        const auto& compared{kind && made ? *made->yields : returned};
         if (!mismatch) {
             if (const auto wanted{eval(ret)};
                 wanted && !types::is_same_unqualified(*wanted, compared)) {

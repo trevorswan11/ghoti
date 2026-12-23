@@ -173,14 +173,13 @@ TEST_CASE("a plain `for` over a stream offers the missing `.await`") {
 }
 
 TEST_CASE("a copied capture of a move-only value can be moved in or borrowed") {
-    const auto actions =
-        actions_for(std::string{"@[move_only] const Conn = struct { fd: i32 };\n"
-                                "const look = fn(c: &Conn): i32 { return c.fd; };\n"
-                                "pub const main = fn(): i32 {\n"
-                                "    let c: Conn = .{ .fd = 4 };\n"
-                                "    let get = fn(): i32 |c| { return look(&c); };\n"
-                                "    return get();\n"
-                                "};\n"});
+    const auto actions = actions_for("@[move_only] const Conn = struct { fd: i32 };\n"
+                                     "const look = fn(c: &Conn): i32 { return c.fd; };\n"
+                                     "pub const main = fn(): i32 {\n"
+                                     "    let c: Conn = .{ .fd = 4 };\n"
+                                     "    let get = fn(): i32 |c| { return look(&c); };\n"
+                                     "    return get();\n"
+                                     "};\n");
     INFO(actions.dump());
     const auto moved = edit_of(titled(actions, "Move 'c' into the closure with 'move c'"));
     CHECK(moved["newText"] == "move c");

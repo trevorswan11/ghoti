@@ -342,7 +342,7 @@ auto relocated(lsp::json               reply,
 }
 
 // Shifts each highlight, all in the file `asked` names, across untouched edits
-auto relocated_highlights(lsp::json               reply,
+auto relocated_highlights(const lsp::json&        reply,
                           std::string_view        asked,
                           lsp::analysis_snapshot& snap,
                           lsp::document_store&    store) -> stdx::option<lsp::json> {
@@ -480,11 +480,11 @@ auto lsp_server::handle_batch(std::vector<lsp::server_event> batch, state& serve
     PROFILE_FUNCTION();
     const auto cancelled_ids{cancelled_request_ids(batch)};
     for (auto& event : batch) {
-        if (auto snapshot{event.as_opt<stdx::rc<lsp::analysis_snapshot>>()}) {
+        if (const auto snapshot{event.as_opt<stdx::rc<lsp::analysis_snapshot>>()}) {
             handle_finished_analysis(std::move(*snapshot), server);
             continue;
         }
-        if (auto finished{event.as_opt<lsp::finished_request>()}) {
+        if (const auto finished{event.as_opt<lsp::finished_request>()}) {
             handle_finished_request(std::move(*finished));
             continue;
         }
@@ -628,7 +628,7 @@ auto lsp_server::handle_message(lsp::json_view message, state& server) -> lsp::r
     }
     if (is_analysis_query(method)) {
         // Answered against the analysis of the text as it is now, once there is one
-        auto       snapshot{server.store.shared_snapshot()};
+        const auto snapshot{server.store.shared_snapshot()};
         const auto covered{needs_complete(method) ? server.store.is_complete()
                                                   : server.store.is_current()};
         if (snapshot && covered) { return answer_query(message, snapshot, server); }
@@ -720,8 +720,8 @@ auto lsp_server::answer_stale(lsp::json_view                          message,
 
     // What an answer points at in a document edited since moves with the edits, or the query waits
     const auto asked_uri{params.member("textDocument").value("uri", std::string{})};
-    auto moved{highlights ? relocated_highlights(std::move(**reply), asked_uri, *snap, server.store)
-                          : relocated(std::move(**reply), asked_uri, *snap, server.store)};
+    auto       moved{highlights ? relocated_highlights(**reply, asked_uri, *snap, server.store)
+                                : relocated(std::move(**reply), asked_uri, *snap, server.store)};
     if (!moved) { return stdx::none; }
     return lsp::reply{std::move(*moved)};
 }
@@ -855,7 +855,7 @@ auto lsp_server::answer_later(lsp::json_view                                  me
     running_.emplace_back(message.member("id"));
     server.requests.submit([&server, message = lsp::json{message}, work = std::move(work)] {
         // The pool's own boundary, like the loop's in `guarded`, for code outside the server
-        auto result{[&]() -> lsp::request_result<lsp::json> {
+        auto result{[&] -> lsp::request_result<lsp::json> {
             try {
                 return work();
             } catch (const std::exception&) {
@@ -1132,7 +1132,7 @@ auto lsp_server::scan_workspace(state& server) -> void {
         }
     }
     log(lsp::message_type::INFO, fmt::format("workspace scan found {} files", found.size()));
-    server.store.replace_known_roots(std::move(found));
+    server.store.replace_known_roots(found);
 }
 
 auto lsp_server::check_libraries() -> void {
@@ -1174,7 +1174,7 @@ auto lsp_server::load_packages(const stdx::rc<const lsp::analysis_config>& curre
     }
     settings_.analysis = loaded.config == *current
                              ? current
-                             : stdx::make_rc<const lsp::analysis_config>(std::move(loaded.config));
+                             : stdx::make_rc<const lsp::analysis_config>(loaded.config);
 }
 
 auto lsp_server::reload_packages(state& server) -> void {
@@ -1253,7 +1253,7 @@ auto lsp_server::handle_did_open(lsp::json_view message, state& server)
     auto       text{doc.member("text").get_as_opt<std::string>()};
     if (!text) { return lsp::invalid_params("textDocument.text is a string"); }
     versions_.insert_or_assign(document_key(*path), doc.value("version", i64{0}));
-    server.store.edit(*path, std::move(*text));
+    server.store.edit(*path, *text);
     note_edit(server);
     return {};
 }
@@ -1266,11 +1266,11 @@ auto lsp_server::handle_did_change(lsp::json_view message, state& server)
     const auto changes{params.member("contentChanges")};
     if (!path || changes.empty()) { return {}; }
 
-    auto text{TRY(
+    const auto text{TRY(
         lsp::apply_content_changes(server.store.text_of(*path).value_or(std::string{}), changes))};
     versions_.insert_or_assign(document_key(*path),
                                params.member("textDocument").value("version", i64{0}));
-    server.store.edit(*path, std::move(text));
+    server.store.edit(*path, text);
     note_edit(server);
     return {};
 }
@@ -1322,7 +1322,7 @@ auto lsp_server::handle_navigation(lsp::json_view message, lsp::analysis_snapsho
     return lsp::json::array({writer.link(*found, at->module->source)});
 }
 
-auto lsp_server::handle_inlay_hint(lsp::json_view message, lsp::analysis_snapshot& snap)
+auto lsp_server::handle_inlay_hint(lsp::json_view message, lsp::analysis_snapshot& snap) const
     -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
     const auto params{message.member("params")};
@@ -1347,9 +1347,9 @@ auto lsp_server::handle_code_lens(lsp::json_view message, lsp::analysis_snapshot
 
     location_writer location_of{snap};
     const auto      uri{params.member("textDocument").value("uri", std::string{})};
-    const auto      lens{[&](const sema::index::symbol& declared,
-                             std::vector<located_span>  found,
-                             std::string_view           noun) {
+    const auto      lens{[&](const sema::index::symbol&       declared,
+                             const std::vector<located_span>& found,
+                             std::string_view                 noun) {
         const source_span name{module->ast.location_of(declared.name),
                                module->ast.end_location_of(declared.name)};
         auto              locations = lsp::json::array();
@@ -1433,7 +1433,7 @@ auto lsp_server::handle_document_link(lsp::json_view message, lsp::analysis_snap
     return links;
 }
 
-auto lsp_server::handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap)
+auto lsp_server::handle_document_symbol(lsp::json_view message, lsp::analysis_snapshot& snap) const
     -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
     const auto path{TRY(document_path(message.member("params")))};
@@ -1458,7 +1458,7 @@ auto lsp_server::handle_workspace_symbol(lsp::json_view                         
     });
 }
 
-auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapshot& snap)
+auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapshot& snap) const
     -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
     const auto at{TRY(query_target(message, snap))};
@@ -1552,7 +1552,7 @@ auto lsp_server::handle_code_action(lsp::json_view message, lsp::analysis_snapsh
 auto lsp_server::versioned_edit(lsp::json_view changes) const -> lsp::json {
     auto document_changes = lsp::json::array();
     for (const auto [uri, edits] : changes.items()) {
-        const auto path{path_utils::uri_to_path(std::string{uri})};
+        const auto path{path_utils::uri_to_path(uri)};
         const auto version{path ? versions_.find(document_key(*path)) : versions_.end()};
         document_changes.push_back({
             {"textDocument",
@@ -1916,12 +1916,12 @@ auto lsp_server::handle_formatting(lsp::json_view message, state& server) -> lsp
         }
         // A selection of whole lines ends at the start of the line after them
         const bool line_end{range.member("end").member("character").get_as_opt<usize>() == 0};
-        first_line = *start;
+        first_line = start;
         last_line  = line_end && *end > *start ? *end - 1 : *end;
     } else if (method == "textDocument/onTypeFormatting") {
         const auto line{params.member("position").member("line").get_as_opt<usize>()};
         if (!line) { return lsp::reply{lsp::invalid_params("a typed character has a position")}; }
-        first_line = *line;
+        first_line = line;
         last_line  = *line;
     }
 

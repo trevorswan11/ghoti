@@ -44,6 +44,7 @@ struct body_revision {
     // How the old text's locations lie in the new
     [[nodiscard]] auto shift() const -> mod::text_shift {
         std::vector<mod::moved_body> moved;
+        moved.reserve(bodies.size());
         for (const auto& each : bodies) { moved.emplace_back(each.at); }
         return mod::text_shift{before->source, after->source, std::move(moved), kept};
     }

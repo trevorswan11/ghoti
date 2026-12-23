@@ -16,9 +16,9 @@
 namespace ghoti::tests {
 
 TEST_CASE("ghoti new writes a package that builds and passes its own test") {
-    codegen::llvm_scope scope;
-    const tempdir       dir{"package_new"};
-    const bool          library{GENERATE(false, true)};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"package_new"};
+    const bool                library{GENERATE(false, true)};
     CAPTURE(library);
     const auto folder{dir.path / "tidepool"};
 

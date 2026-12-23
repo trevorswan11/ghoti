@@ -46,6 +46,8 @@ struct json_braced {
 
 // The read operations a `json` and a `json_view` share, over the value `Self::node` returns
 template <typename Self> class json_reader {
+    json_reader() = default;
+
   public:
     class iterator;
     class item_range;
@@ -108,6 +110,7 @@ template <typename Self> class json_reader {
     [[nodiscard]] auto node() const noexcept -> const nlohmann::json& {
         return static_cast<const Self&>(*this).node();
     }
+    friend Self;
 };
 
 } // namespace json_detail
@@ -122,6 +125,7 @@ class json_view : public json_detail::json_reader<json_view> {
     // Lvalues only, so `j["key"] = x` doesn't compile into a write that goes nowhere
     auto operator=(const json_view&) & noexcept -> json_view& = default;
 
+    // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method): the reader calls this one
     [[nodiscard]] auto node() const noexcept -> const nlohmann::json& { return *value_; }
 
   private:
@@ -157,18 +161,21 @@ class json : public json_detail::json_reader<json> {
     using json_reader::member;
     using json_reader::operator[];
 
-    // A view of a temporary would dangle, so only a `json` that outlives the view is read through
-    auto at_opt(std::string_view) const&& -> stdx::option<json_view>         = delete;
-    auto at_opt(usize) const&& -> stdx::option<json_view>                    = delete;
-    auto at_pointer_opt(std::string_view) const&& -> stdx::option<json_view> = delete;
-    auto member(std::string_view) const&& -> json_view                       = delete;
-    auto operator[](std::string_view) const&& -> json_view                   = delete;
-    auto operator[](usize) const&& -> json_view                              = delete;
+    // NOLINTBEGIN(bugprone-derived-method-shadowing-base-method): the shadowing is what deletes
+    // them A view of a temporary would dangle, so only a `json` that outlives the view is read
+    // through
+    [[nodiscard]] auto at_opt(std::string_view) const&& -> stdx::option<json_view>         = delete;
+    [[nodiscard]] auto at_opt(usize) const&& -> stdx::option<json_view>                    = delete;
+    [[nodiscard]] auto at_pointer_opt(std::string_view) const&& -> stdx::option<json_view> = delete;
+    [[nodiscard]] auto member(std::string_view) const&& -> json_view                       = delete;
+    auto               operator[](std::string_view) const&& -> json_view                   = delete;
+    auto               operator[](usize) const&& -> json_view                              = delete;
 
     [[nodiscard]] auto view() const& noexcept -> json_view { return json_view{value_}; }
-    auto               view() const&& -> json_view = delete;
+    [[nodiscard]] auto view() const&& -> json_view = delete;
                        operator json_view() const& noexcept { return view(); }
     [[nodiscard]] auto node() const noexcept -> const nlohmann::json& { return value_; }
+    // NOLINTEND(bugprone-derived-method-shadowing-base-method)
 
     // Sets the member `key` of an object, making null an object first
     auto set(std::string_view key, json value) -> json&;

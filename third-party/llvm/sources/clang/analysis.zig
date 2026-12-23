@@ -53,3 +53,37 @@ pub const lifetime_safety_sources = [_][]const u8{
     "MovedLoans.cpp",
     "Origins.cpp",
 };
+
+/// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang/lib/Analysis/FlowSensitive/CMakeLists.txt
+pub const flow_sensitive_root = "clang/lib/Analysis/FlowSensitive";
+pub const flow_sensitive_sources = [_][]const u8{
+    "AdornedCFG.cpp",
+    "Arena.cpp",
+    "ASTOps.cpp",
+    "CNFFormula.cpp",
+    "DataflowAnalysisContext.cpp",
+    "DataflowEnvironment.cpp",
+    "Formula.cpp",
+    "FormulaSerialization.cpp",
+    "HTMLLogger.cpp",
+    "Logger.cpp",
+    "RecordOps.cpp",
+    "SimplifyConstraints.cpp",
+    "SmartPointerAccessorCaching.cpp",
+    "Transfer.cpp",
+    "TypeErasedDataflowAnalysis.cpp",
+    "Value.cpp",
+    "WatchedLiteralsSolver.cpp",
+    "DebugSupport.cpp",
+};
+
+/// The files `HTMLLogger.cpp` embeds through a generated `HTMLLogger.inc`
+pub const flow_sensitive_resources = [_][]const u8{ "HTMLLogger.html", "HTMLLogger.css", "HTMLLogger.js" };
+
+/// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang/lib/Analysis/FlowSensitive/Models/CMakeLists.txt
+pub const flow_sensitive_models_root = "clang/lib/Analysis/FlowSensitive/Models";
+pub const flow_sensitive_models_sources = [_][]const u8{
+    "ChromiumCheckModel.cpp",
+    "UncheckedOptionalAccessModel.cpp",
+    "UncheckedStatusOrAccessModel.cpp",
+};

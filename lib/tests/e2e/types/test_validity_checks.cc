@@ -21,10 +21,11 @@ namespace {
 
 // Whether a safe build of `source` can panic with `message`
 [[nodiscard]] auto guards(std::string_view source, std::string_view message) -> bool {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
-    auto                ctx{helpers::checked_program(source)};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
+    auto                      ctx{helpers::checked_program(source)};
+    const auto                llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     return helpers::ir_text(*llvm_mod).contains(message);
 }
 

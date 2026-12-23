@@ -144,7 +144,7 @@ TEST_CASE("runtime math calls the target's routines, never LLVM's foldable intri
             return @floatCast(f64, s) + r + @floatCast(f64, l);
         };
     )")};
-    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto        llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     const auto        ir{helpers::ir_text(*llvm_mod)};
     // compiler_rt's own names, which no libc linked in can replace with its own routine
     CHECK(ir.contains("@__ghoti_sin_f32("));

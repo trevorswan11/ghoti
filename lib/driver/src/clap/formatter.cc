@@ -20,7 +20,7 @@ namespace ghoti::clap {
 
 auto formatter::make_subcommands(const CLI::App* app, CLI::AppFormatMode) const -> std::string {
     PROFILE_FUNCTION();
-    auto subcmds{app->get_subcommands({})};
+    const auto subcmds{app->get_subcommands({})};
     if (subcmds.empty()) { return ""; }
 
     std::ostringstream ss;

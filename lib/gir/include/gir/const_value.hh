@@ -23,7 +23,6 @@
 
 namespace ghoti {
 
-namespace sema { struct context; } // namespace sema
 namespace mod { struct module_t; } // namespace mod
 namespace ip { class pool; }       // namespace ip
 
@@ -223,7 +222,7 @@ class const_value {
 
   private:
     auto fit_float_payload() -> void {
-        if (auto f{data_.as_opt<f128>()}; f && type_) { *f = types::fit_float(*f, *type_); }
+        if (const auto f{data_.as_opt<f128>()}; f && type_) { *f = types::fit_float(*f, *type_); }
     }
 
   private:

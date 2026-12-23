@@ -171,6 +171,7 @@ TEST_CASE("renaming a sample of std declarations adds no diagnostics", "[.lsp-st
                          path_utils::display(rename.definition.path),
                          rename.definition.span.start.line + 1));
         std::vector<std::string> edited;
+        edited.reserve(rename.names.size());
         for (const auto& at : rename.names) {
             edited.emplace_back(fmt::format("{}:{}:{}",
                                             at.path.filename().string(),

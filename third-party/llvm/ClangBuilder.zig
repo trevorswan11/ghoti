@@ -21,8 +21,10 @@ const sema = @import("sources/clang/sema.zig");
 const serialization = @import("sources/clang/serialization.zig");
 const static_analyzer = @import("sources/clang/static_analyzer.zig");
 const tblgen = @import("sources/clang/tblgen.zig");
+const tidy = @import("sources/clang/tidy.zig");
 const tooling = @import("sources/clang/tooling.zig");
 
+const BuildHelper = @import("../../build.zig").BuildHelper;
 const Artifact = LLVMBuilder.Artifact;
 const ArtifactCreateConfig = LLVMBuilder.ArtifactCreateConfig;
 const ArtifactWithGen = LLVMBuilder.ArtifactWithGen;
@@ -98,6 +100,8 @@ const ClangTargetArtifacts = struct {
     rewrite: Artifact = undefined,
 
     analysis: Artifact = undefined,
+    analysis_flow_sensitive: Artifact = undefined,
+    analysis_flow_sensitive_models: Artifact = undefined,
     analysis_lifetime_safety: Artifact = undefined,
     unified_symbol_resolution: Artifact = undefined,
     scalable_static_analysis: ScalableStaticAnalysis = .{},
@@ -120,6 +124,8 @@ const ClangTargetArtifacts = struct {
 /// CLI Tools provided by Clang
 const ClangTools = struct {
     clang_format: Artifact = undefined,
+    clang_tidy: Artifact = undefined,
+    clang_apply_replacements: Artifact = undefined,
 };
 
 const Self = @This();
@@ -211,7 +217,12 @@ pub fn build(self: *Self) void {
     self.clang_artifacts.tooling.syntax = self.buildToolingSyntax();
     self.clang_artifacts.tooling.transformer = self.buildToolingTransformer();
 
+    self.clang_artifacts.analysis_flow_sensitive = self.buildAnalysisFlowSensitive();
+    self.clang_artifacts.analysis_flow_sensitive_models = self.buildAnalysisFlowSensitiveModels();
+
     self.clang_tools.clang_format = self.buildFormatTool();
+    self.clang_tools.clang_tidy = self.buildTidyTool();
+    self.clang_tools.clang_apply_replacements = self.buildApplyReplacementsTool();
 
     self.complete = true;
 }
@@ -819,6 +830,65 @@ fn buildAnalysisLifetimeSafety(self: *const Self) Artifact {
             self.llvm.target_artifacts.support,
             self.clang_artifacts.ast.core_lib,
             self.clang_artifacts.analysis,
+            self.clang_artifacts.basic.core_lib,
+        },
+    });
+}
+
+/// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang/lib/Analysis/FlowSensitive/CMakeLists.txt
+fn buildAnalysisFlowSensitive(self: *const Self) Artifact {
+    const b = self.b;
+    const root = self.metadata.root.path(b, analysis.flow_sensitive_root);
+
+    var resources: [analysis.flow_sensitive_resources.len]std.Build.LazyPath = undefined;
+    for (analysis.flow_sensitive_resources, &resources) |name, *resource| resource.* = root.path(b, name);
+
+    return self.createClangLibrary(.{
+        .name = "clangAnalysisFlowSensitive",
+        .cxx_source_files = .{
+            .root = root,
+            .files = &analysis.flow_sensitive_sources,
+        },
+        .additional_include_paths = &.{
+            BuildHelper.bundle(b, "HTMLLogger.inc", &resources),
+            self.llvm.target_artifacts.frontend.gen.getDirectory(),
+            self.clang_artifacts.options.gen.getDirectory(),
+            self.clang_artifacts.basic.gen.getDirectory(),
+            self.clang_artifacts.ast.gen.getDirectory(),
+        },
+        .config_headers = &.{self.config_h},
+        .link_libraries = &.{
+            self.llvm.target_artifacts.support,
+            self.clang_artifacts.analysis,
+            self.clang_artifacts.ast.core_lib,
+            self.clang_artifacts.ast.matchers.core_lib,
+            self.clang_artifacts.basic.core_lib,
+            self.clang_artifacts.lex,
+        },
+    });
+}
+
+/// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang/lib/Analysis/FlowSensitive/Models/CMakeLists.txt
+fn buildAnalysisFlowSensitiveModels(self: *const Self) Artifact {
+    return self.createClangLibrary(.{
+        .name = "clangAnalysisFlowSensitiveModels",
+        .cxx_source_files = .{
+            .root = self.metadata.root.path(self.b, analysis.flow_sensitive_models_root),
+            .files = &analysis.flow_sensitive_models_sources,
+        },
+        .additional_include_paths = &.{
+            self.llvm.target_artifacts.frontend.gen.getDirectory(),
+            self.clang_artifacts.options.gen.getDirectory(),
+            self.clang_artifacts.basic.gen.getDirectory(),
+            self.clang_artifacts.ast.gen.getDirectory(),
+        },
+        .config_headers = &.{self.config_h},
+        .link_libraries = &.{
+            self.llvm.target_artifacts.support,
+            self.clang_artifacts.analysis,
+            self.clang_artifacts.analysis_flow_sensitive,
+            self.clang_artifacts.ast.core_lib,
+            self.clang_artifacts.ast.matchers.core_lib,
             self.clang_artifacts.basic.core_lib,
         },
     });
@@ -1432,10 +1502,11 @@ fn buildTooling(self: *const Self) Artifact {
             self.clang_artifacts.basic.gen.getDirectory(),
             self.clang_artifacts.ast.gen.getDirectory(),
             self.clang_artifacts.options.gen.getDirectory(),
+            self.clang_artifacts.sema.gen.getDirectory(),
             self.clang_artifacts.serialization.gen.getDirectory(),
             self.clang_artifacts.static_analyzer.gen.getDirectory(),
         },
-        .config_headers = &.{self.config_h},
+        .config_headers = &.{ self.config_h, self.clang_artifacts.basic.version_inc },
         .link_libraries = &.{
             self.llvm.target_artifacts.option,
             self.llvm.target_artifacts.frontend.open_mp,
@@ -1470,6 +1541,7 @@ fn buildDependencyScanning(self: *const Self) Artifact {
             self.clang_artifacts.basic.gen.getDirectory(),
             self.clang_artifacts.ast.gen.getDirectory(),
             self.clang_artifacts.options.gen.getDirectory(),
+            self.clang_artifacts.sema.gen.getDirectory(),
             self.clang_artifacts.static_analyzer.gen.getDirectory(),
             self.clang_artifacts.serialization.gen.getDirectory(),
         },
@@ -1526,7 +1598,7 @@ fn buildScalableStaticAnalysis(self: *const Self) ClangTargetArtifacts.ScalableS
             .root = self.metadata.root.path(b, static_analyzer.ssa_analyses_root),
             .files = &static_analyzer.ssa_analyses_sources,
         },
-        .additional_include_paths = &includes,
+        .additional_include_paths = &(includes ++ .{self.metadata.root.path(b, static_analyzer.ssa_analyses_root)}),
         .config_headers = &.{self.config_h},
         .link_libraries = &.{
             self.llvm.target_artifacts.support,
@@ -1567,7 +1639,7 @@ fn buildScalableStaticAnalysis(self: *const Self) ClangTargetArtifacts.ScalableS
             .files = &static_analyzer.ssa_source_transformation_sources,
         },
         .additional_include_paths = &includes,
-        .config_headers = &.{self.config_h},
+        .config_headers = &.{ self.config_h, self.clang_artifacts.basic.version_inc },
         .link_libraries = &.{
             self.llvm.target_artifacts.support,
             self.clang_artifacts.ast.core_lib,
@@ -1616,6 +1688,7 @@ fn buildToolingRefactoring(self: *const Self) Artifact {
             self.llvm.target_artifacts.frontend.gen.getDirectory(),
             self.clang_artifacts.basic.gen.getDirectory(),
             self.clang_artifacts.ast.gen.getDirectory(),
+            self.clang_artifacts.sema.gen.getDirectory(),
             self.clang_artifacts.static_analyzer.gen.getDirectory(),
         },
         .config_headers = &.{self.config_h},
@@ -1726,6 +1799,251 @@ fn buildFormatTool(self: *const Self) Artifact {
             self.clang_artifacts.rewrite,
             self.clang_artifacts.tooling.core,
             self.llvm.target_artifacts.support,
+        },
+    });
+}
+
+/// Some upstream assertions erroneously fire when analyzing the codebase 
+const tidy_cxx_flags = LLVMBuilder.common_llvm_cxx_flags ++ .{"-DNDEBUG"};
+
+fn createTidyLibrary(self: *const Self, config: struct {
+    name: []const u8,
+    root: []const u8,
+    sources: []const []const u8,
+    config_h: *std.Build.Step.ConfigHeader,
+    include_paths: []const std.Build.LazyPath = &.{},
+    link_libraries: []const Artifact = &.{},
+}) Artifact {
+    const b = self.b;
+    var includes: stdx.ArrayList(std.Build.LazyPath) = .fromSlice(b, &.{
+        self.llvm.target_artifacts.frontend.gen.getDirectory(),
+        self.llvm.target_artifacts.target_backends.parser.gen.getDirectory(),
+        self.clang_artifacts.basic.gen.getDirectory(),
+        self.clang_artifacts.ast.gen.getDirectory(),
+        self.clang_artifacts.options.gen.getDirectory(),
+        self.clang_artifacts.sema.gen.getDirectory(),
+        self.clang_artifacts.serialization.gen.getDirectory(),
+        self.clang_artifacts.static_analyzer.gen.getDirectory(),
+    });
+    includes.appendSlice(config.include_paths);
+
+    var libs: stdx.ArrayList(Artifact) = .fromSlice(b, &.{
+        self.llvm.target_artifacts.frontend.open_mp,
+        self.llvm.target_artifacts.support,
+        self.clang_artifacts.analysis,
+        self.clang_artifacts.ast.core_lib,
+        self.clang_artifacts.ast.matchers.core_lib,
+        self.clang_artifacts.basic.core_lib,
+        self.clang_artifacts.format,
+        self.clang_artifacts.frontend.core_lib,
+        self.clang_artifacts.lex,
+        self.clang_artifacts.rewrite,
+        self.clang_artifacts.sema.core_lib,
+        self.clang_artifacts.serialization.core_lib,
+        self.clang_artifacts.tooling.core,
+        self.clang_artifacts.tooling.core_lib,
+        self.clang_artifacts.tooling.inclusions.core_lib,
+        self.clang_artifacts.tooling.inclusions.stdlib,
+        self.clang_artifacts.tooling.transformer,
+    });
+    libs.appendSlice(config.link_libraries);
+
+    return self.createClangLibrary(.{
+        .name = config.name,
+        .cxx_source_files = .{
+            .root = self.metadata.root.path(b, config.root),
+            .files = config.sources,
+            .flags = &tidy_cxx_flags,
+        },
+        .additional_include_paths = includes.wrapped.items,
+        .config_headers = &.{ self.config_h, self.clang_artifacts.basic.version_inc, config.config_h },
+        .link_libraries = libs.wrapped.items,
+    });
+}
+
+/// The table `misc-confusable-identifiers` reads
+/// https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang-tools-extra/clang-tidy/misc/CMakeLists.txt
+fn runConfusablesGen(self: *const Self) std.Build.LazyPath {
+    const b = self.b;
+    const gen = self.llvm.createLLVMExecutable(.{
+        .name = "clang-tidy-confusable-chars-gen",
+        .cxx_source_files = .{
+            .root = self.metadata.root.path(b, tidy.confusable_gen_root),
+            .files = &tidy.confusable_gen_sources,
+        },
+        .link_libraries = &.{self.llvm.configure_phase_artifacts.support},
+        .target_override = b.graph.host,
+        .optimize_override = .ReleaseFast,
+    });
+
+    const run = b.addRunArtifact(gen);
+    run.addFileArg(self.metadata.root.path(b, tidy.confusables_txt));
+    return run.addOutputFileArg("Confusables.inc").dirname();
+}
+
+/// Builds only the check modules `.clang-tidy` turns on
+/// - https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang-tools-extra/clang-tidy/CMakeLists.txt
+/// - https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang-tools-extra/clang-tidy/tool/CMakeLists.txt
+/// - https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang-tools-extra/include-cleaner/lib/CMakeLists.txt
+fn buildTidyTool(self: *const Self) Artifact {
+    const b = self.b;
+    const config_h = b.addConfigHeader(
+        .{
+            .style = .{ .cmake = self.metadata.root.path(b, tidy.config_h) },
+            .include_path = "clang-tidy-config.h",
+        },
+        .{
+            .CLANG_TIDY_ENABLE_STATIC_ANALYZER = 0,
+            .CLANG_TIDY_ENABLE_QUERY_BASED_CUSTOM_CHECKS = 0,
+        },
+    );
+    const include_cleaner_include = self.metadata.root.path(b, tidy.include_cleaner_include);
+
+    const core = self.createTidyLibrary(.{
+        .name = "clangTidy",
+        .root = tidy.root,
+        .sources = &tidy.sources,
+        .config_h = config_h,
+    });
+    const utils = self.createTidyLibrary(.{
+        .name = "clangTidyUtils",
+        .root = tidy.utils_root,
+        .sources = &tidy.utils_sources,
+        .config_h = config_h,
+        .link_libraries = &.{core},
+    });
+    const include_cleaner = self.createTidyLibrary(.{
+        .name = "clangIncludeCleaner",
+        .root = tidy.include_cleaner_root,
+        .sources = &tidy.include_cleaner_sources,
+        .config_h = config_h,
+        .include_paths = &.{include_cleaner_include},
+    });
+
+    const bugprone = self.createTidyLibrary(.{
+        .name = "clangTidyBugproneModule",
+        .root = tidy.bugprone_root,
+        .sources = &tidy.bugprone_sources,
+        .config_h = config_h,
+        .link_libraries = &.{
+            core,
+            utils,
+            self.clang_artifacts.analysis_flow_sensitive,
+            self.clang_artifacts.analysis_flow_sensitive_models,
+        },
+    });
+    const misc = self.createTidyLibrary(.{
+        .name = "clangTidyMiscModule",
+        .root = tidy.misc_root,
+        .sources = &tidy.misc_sources,
+        .config_h = config_h,
+        .include_paths = &.{ include_cleaner_include, self.runConfusablesGen() },
+        .link_libraries = &.{ core, utils, include_cleaner },
+    });
+    const performance = self.createTidyLibrary(.{
+        .name = "clangTidyPerformanceModule",
+        .root = tidy.performance_root,
+        .sources = &tidy.performance_sources,
+        .config_h = config_h,
+        .link_libraries = &.{ core, utils },
+    });
+    const portability = self.createTidyLibrary(.{
+        .name = "clangTidyPortabilityModule",
+        .root = tidy.portability_root,
+        .sources = &tidy.portability_sources,
+        .config_h = config_h,
+        .link_libraries = &.{ core, utils },
+    });
+    const readability = self.createTidyLibrary(.{
+        .name = "clangTidyReadabilityModule",
+        .root = tidy.readability_root,
+        .sources = &tidy.readability_sources,
+        .config_h = config_h,
+        .link_libraries = &.{ core, utils },
+    });
+    const modernize = self.createTidyLibrary(.{
+        .name = "clangTidyModernizeModule",
+        .root = tidy.modernize_root,
+        .sources = &tidy.modernize_sources,
+        .config_h = config_h,
+        .link_libraries = &.{ core, utils, readability },
+    });
+    const google = self.createTidyLibrary(.{
+        .name = "clangTidyGoogleModule",
+        .root = tidy.google_root,
+        .sources = &tidy.google_sources,
+        .config_h = config_h,
+        .link_libraries = &.{ core, utils, misc, modernize, readability },
+    });
+
+    const main = self.createTidyLibrary(.{
+        .name = "clangTidyMain",
+        .root = tidy.main_root,
+        .sources = &tidy.main_sources,
+        .config_h = config_h,
+        .link_libraries = &.{ core, bugprone, google, misc, modernize, performance, portability, readability },
+    });
+    main.root_module.addCSourceFile(.{
+        .file = b.path("third-party/llvm/shims/clang_tidy_unbuilt_modules.cpp"),
+        .flags = &LLVMBuilder.common_llvm_cxx_flags,
+    });
+
+    var link_libs = self.llvm.target_artifacts.target_backends.targetsToBuild();
+    link_libs.appendSlice(&.{
+        main,
+        core,
+        self.llvm.target_artifacts.support,
+        self.llvm.target_artifacts.target_backends.parser.core_lib,
+        self.clang_artifacts.ast.core_lib,
+        self.clang_artifacts.ast.matchers.core_lib,
+        self.clang_artifacts.basic.core_lib,
+        self.clang_artifacts.tooling.core,
+        self.clang_artifacts.tooling.core_lib,
+    });
+
+    return self.createClangExecutable(.{
+        .name = "clang-tidy",
+        .cxx_source_files = .{
+            .root = self.metadata.root.path(b, tidy.main_root),
+            .files = &.{"ClangTidyToolMain.cpp"},
+        },
+        .link_libraries = link_libs.wrapped.items,
+    });
+}
+
+/// - https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang-tools-extra/clang-apply-replacements/CMakeLists.txt
+/// - https://github.com/llvm/llvm-project/blob/llvmorg-23.1.3/clang-tools-extra/clang-apply-replacements/tool/CMakeLists.txt
+fn buildApplyReplacementsTool(self: *const Self) Artifact {
+    const b = self.b;
+    const root = self.metadata.root.path(b, tidy.apply_replacements_root);
+    return self.createClangExecutable(.{
+        .name = "clang-apply-replacements",
+        .cxx_source_files = .{
+            .root = root,
+            .files = &tidy.apply_replacements_sources,
+        },
+        .additional_include_paths = &.{
+            root,
+            root.path(b, "include"),
+            self.llvm.target_artifacts.frontend.gen.getDirectory(),
+            self.llvm.target_artifacts.target_backends.parser.gen.getDirectory(),
+            self.clang_artifacts.basic.gen.getDirectory(),
+            self.clang_artifacts.ast.gen.getDirectory(),
+            self.clang_artifacts.options.gen.getDirectory(),
+            self.clang_artifacts.sema.gen.getDirectory(),
+            self.clang_artifacts.serialization.gen.getDirectory(),
+            self.clang_artifacts.static_analyzer.gen.getDirectory(),
+        },
+        .config_headers = &.{ self.config_h, self.clang_artifacts.basic.version_inc },
+        .link_libraries = &.{
+            self.llvm.target_artifacts.support,
+            self.clang_artifacts.ast.core_lib,
+            self.clang_artifacts.basic.core_lib,
+            self.clang_artifacts.format,
+            self.clang_artifacts.lex,
+            self.clang_artifacts.rewrite,
+            self.clang_artifacts.tooling.core,
+            self.clang_artifacts.tooling.refactoring,
         },
     });
 }

@@ -81,7 +81,7 @@ TEST_CASE("LLVM lowering binary arithmetic instructions") {
     lowering.set_local(gir::local_id::make_param(4), fn->getArg(4));
     lowering.set_local(gir::local_id::make_param(5), fn->getArg(5));
 
-    gir::instruction add_inst{
+    const gir::instruction add_inst{
         .kind     = gir::instruction_kind::ADD,
         .type     = i32_t,
         .result   = gir::local_id::make_temp(0),
@@ -95,7 +95,7 @@ TEST_CASE("LLVM lowering binary arithmetic instructions") {
     REQUIRE(llvm::isa<llvm::BinaryOperator>(add_val));
     CHECK(llvm::cast<llvm::BinaryOperator>(add_val)->getOpcode() == llvm::Instruction::Add);
 
-    gir::instruction sdiv_inst{
+    const gir::instruction sdiv_inst{
         .kind     = gir::instruction_kind::DIV,
         .type     = i32_t,
         .result   = gir::local_id::make_temp(1),
@@ -108,7 +108,7 @@ TEST_CASE("LLVM lowering binary arithmetic instructions") {
     REQUIRE(llvm::isa<llvm::BinaryOperator>(sdiv_val));
     CHECK(llvm::cast<llvm::BinaryOperator>(sdiv_val)->getOpcode() == llvm::Instruction::SDiv);
 
-    gir::instruction udiv_inst{
+    const gir::instruction udiv_inst{
         .kind     = gir::instruction_kind::DIV,
         .type     = u32_t,
         .result   = gir::local_id::make_temp(2),
@@ -121,7 +121,7 @@ TEST_CASE("LLVM lowering binary arithmetic instructions") {
     REQUIRE(llvm::isa<llvm::BinaryOperator>(udiv_val));
     CHECK(llvm::cast<llvm::BinaryOperator>(udiv_val)->getOpcode() == llvm::Instruction::UDiv);
 
-    gir::instruction fadd_inst{
+    const gir::instruction fadd_inst{
         .kind     = gir::instruction_kind::ADD,
         .type     = f64_t,
         .result   = gir::local_id::make_temp(3),
@@ -159,17 +159,17 @@ TEST_CASE("LLVM lowering unary and comparison instructions") {
     lowering.set_local(gir::local_id::make_param(1), fn->getArg(1));
     lowering.set_local(gir::local_id::make_param(2), fn->getArg(2));
 
-    gir::instruction neg_inst{
+    const gir::instruction neg_inst{
         .kind     = gir::instruction_kind::NEG,
         .type     = i32_t,
         .result   = gir::local_id::make_temp(0),
         .operands = helpers::operands(arena, {gir::value{gir::local_id::make_param(0), &i32_t}}),
     };
     lowering.lower_instruction(neg_inst);
-    auto* neg_val{UNWRAP(lowering.get_local_opt(gir::local_id::make_temp(0)))};
+    const auto* neg_val{UNWRAP(lowering.get_local_opt(gir::local_id::make_temp(0)))};
     CHECK(neg_val->getType()->isIntegerTy(32));
 
-    gir::instruction not_inst{
+    const gir::instruction not_inst{
         .kind     = gir::instruction_kind::NOT,
         .type     = bool_t,
         .result   = gir::local_id::make_temp(1),
@@ -180,7 +180,7 @@ TEST_CASE("LLVM lowering unary and comparison instructions") {
     CHECK(not_val->getType()->isIntegerTy(1));
     REQUIRE(llvm::isa<llvm::BinaryOperator>(not_val));
 
-    gir::instruction cmp_inst{
+    const gir::instruction cmp_inst{
         .kind     = gir::instruction_kind::LT,
         .type     = bool_t,
         .result   = gir::local_id::make_temp(2),
@@ -222,7 +222,7 @@ TEST_CASE("LLVM lowering cast instructions") {
     lowering.set_local(gir::local_id::make_param(2), fn->getArg(2));
 
     // Signed Widen Cast: i32 -> i64 (SExt)
-    gir::instruction sext_inst{
+    const gir::instruction sext_inst{
         .kind     = gir::instruction_kind::WIDEN_CAST,
         .type     = i64_t,
         .result   = gir::local_id::make_temp(0),
@@ -234,7 +234,7 @@ TEST_CASE("LLVM lowering cast instructions") {
     CHECK(sext_val->getType()->isIntegerTy(64));
 
     // Unsigned Widen Cast: u8 -> u32 (ZExt)
-    gir::instruction zext_inst{
+    const gir::instruction zext_inst{
         .kind     = gir::instruction_kind::WIDEN_CAST,
         .type     = u32_t,
         .result   = gir::local_id::make_temp(1),
@@ -246,7 +246,7 @@ TEST_CASE("LLVM lowering cast instructions") {
     CHECK(zext_val->getType()->isIntegerTy(32));
 
     // Pointer from Int: i64 -> ^i32 (IntToPtr)
-    gir::instruction ptr_from_int_inst{
+    const gir::instruction ptr_from_int_inst{
         .kind     = gir::instruction_kind::PTR_FROM_INT,
         .type     = ptr_t,
         .result   = gir::local_id::make_temp(2),

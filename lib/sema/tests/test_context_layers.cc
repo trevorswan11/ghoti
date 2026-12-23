@@ -50,7 +50,7 @@ TEST_CASE("A context layered over a frozen one shares its types and continues it
     CHECK(UNWRAP(layer.user_type_names.find(i32_pointer)) == "Handle");
 
     // A type only the layer asks for is its own, built from the parent's parts
-    auto& slice{layer.get_slice(types::mut::CONSTANT, false, i32_type)};
+    const auto& slice{layer.get_slice(types::mut::CONSTANT, false, i32_type)};
     CHECK(slice.is_resolved());
     CHECK_FALSE(slice.is_sealed());
     CHECK(std::to_underlying(slice.get_ip_index()) >= base_size);

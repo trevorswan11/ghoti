@@ -64,7 +64,7 @@ TEST_CASE("@[inline(...)] maps each mode onto its LLVM attribute") {
     CHECK(UNWRAP(llvm_mod->getFunction("hint")).hasFnAttribute(llvm::Attribute::InlineHint));
     CHECK(UNWRAP(llvm_mod->getFunction("computed")).hasFnAttribute(llvm::Attribute::AlwaysInline));
 
-    auto& plain{UNWRAP(llvm_mod->getFunction("plain"))};
+    const auto& plain{UNWRAP(llvm_mod->getFunction("plain"))};
     CHECK_FALSE(plain.hasFnAttribute(llvm::Attribute::AlwaysInline));
     CHECK_FALSE(plain.hasFnAttribute(llvm::Attribute::NoInline));
     CHECK_FALSE(plain.hasFnAttribute(llvm::Attribute::InlineHint));
@@ -85,7 +85,7 @@ TEST_CASE("@[naked] on a function literal is naked and never inlined") {
 
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
-    auto& fn{UNWRAP(llvm_mod->getFunction("trap_stub"))};
+    const auto& fn{UNWRAP(llvm_mod->getFunction("trap_stub"))};
     CHECK(fn.hasFnAttribute(llvm::Attribute::Naked));
     CHECK(fn.hasFnAttribute(llvm::Attribute::NoInline));
 }
@@ -181,7 +181,7 @@ TEST_CASE("An over-aligned field is laid out at its aligned offset") {
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto&       global_s{UNWRAP(llvm_mod->getGlobalVariable("global_s"))};
+    const auto& global_s{UNWRAP(llvm_mod->getGlobalVariable("global_s"))};
     const auto& dl{llvm_mod->getDataLayout()};
     auto*       struct_ty{llvm::cast<llvm::StructType>(global_s.getValueType())};
     CHECK(dl.getTypeAllocSize(struct_ty) == 32);
@@ -219,8 +219,9 @@ TEST_CASE("@[align(n)] on globals, locals and functions") {
     for (auto& fn : *llvm_mod) {
         for (auto& bb : fn) {
             for (auto& inst : bb) {
-                if (const auto* slot{llvm::dyn_cast<llvm::AllocaInst>(&inst)}) {
-                    if (slot->getAlign().value() >= 16) { ++aligned_slots; }
+                if (const auto* slot{llvm::dyn_cast<llvm::AllocaInst>(&inst)};
+                    slot && (slot->getAlign().value() >= 16)) {
+                    ++aligned_slots;
                 }
             }
         }
@@ -265,7 +266,7 @@ TEST_CASE("A generic function's attributes fold per instantiation") {
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
     std::vector<u64> alignments;
@@ -299,7 +300,7 @@ TEST_CASE("A comptime parameter reaches the function's attribute arguments") {
         pub const main = fn(args: [][:0]u8): i32 { return scaled(2, 1) + scaled(3, 1); };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
     std::vector<u64> alignments;
     for (const auto& fn : *llvm_mod) {

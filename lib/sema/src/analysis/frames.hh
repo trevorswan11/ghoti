@@ -9,9 +9,7 @@
 #include "sema/uir/uir.hh"
 #include "types/ip/index.hh"
 
-namespace ghoti::sema::analysis {
-
-namespace comp {
+namespace ghoti::sema::analysis::comp {
 
 class frames {
   public:
@@ -22,7 +20,7 @@ class frames {
     resume_frame(u32 id, resume_request request, const unit& caller, const source& src)
         -> result<operand>;
     // Suspends the frame running now, handing back `value`, and gives what resumes it
-    [[nodiscard]] auto suspend_frame(operand value) -> resume_request;
+    [[nodiscard]] auto suspend_frame(const operand& value) -> resume_request;
     // Whether `value` holds a compile-time frame, which never reaches runtime
     [[nodiscard]] auto holds_comptime_frame(ip::index value) -> bool;
     // Ends every compile-time frame still suspended, once nothing can resume it
@@ -36,6 +34,4 @@ class frames {
     compilation& c_;
 };
 
-} // namespace comp
-
-} // namespace ghoti::sema::analysis
+} // namespace ghoti::sema::analysis::comp

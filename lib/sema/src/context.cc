@@ -197,7 +197,7 @@ constexpr u64 ANONYMOUS_MARKER{0x414e4f4e53}; // and an anonymous struct's from 
 
 // A copy of `text` that lives as long as the context
 [[nodiscard]] auto lasting(ghoti::arena& arena, std::string_view text) -> std::string_view {
-    auto chars{make_uninit_span<char>(arena, text.size())};
+    const auto chars{make_uninit_span<char>(arena, text.size())};
     std::ranges::copy(text, chars.begin());
     return {chars.data(), chars.size()};
 }
@@ -214,10 +214,10 @@ structural_struct(context&                                        ctx,
     if (made.is_resolved()) { return made; }
 
     const auto count{elements.size()};
-    auto       fields{ctx.pool.get_many_pending(count)};
-    auto       field_names{make_uninit_span<std::string_view>(ctx.arena, count)};
-    auto       publics{make_uninit_span<bool>(ctx.arena, count)};
-    auto       aligned{ctx.arena.make_span<stdx::option<types::alignment>>(count)};
+    const auto fields{ctx.pool.get_many_pending(count)};
+    const auto field_names{make_uninit_span<std::string_view>(ctx.arena, count)};
+    const auto publics{make_uninit_span<bool>(ctx.arena, count)};
+    const auto aligned{ctx.arena.make_span<stdx::option<types::alignment>>(count)};
     std::ranges::copy(alignments, aligned.begin());
     for (usize i{0}; i < count; ++i) {
         fields[i] = *elements[i];
@@ -410,7 +410,7 @@ const std::string_view BUILTIN_MODULE_SOURCE{reinterpret_cast<const char*>(g_bui
     const bool int_like{name.size() > 1 && (name.front() == 'i' || name.front() == 'u') &&
                         std::ranges::all_of(stdx::string::substr(name, 1),
                                             [](char c) { return c >= '0' && c <= '9'; })};
-    const bool plain{!name.empty() && !(name.front() >= '0' && name.front() <= '9') && !int_like &&
+    const bool plain{!name.empty() && (name.front() < '0' || name.front() > '9') && !int_like &&
                      !syntax::get_keyword_opt(name) && std::ranges::all_of(name, [](char c) {
                          return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                                 (c >= '0' && c <= '9') || c == '_';

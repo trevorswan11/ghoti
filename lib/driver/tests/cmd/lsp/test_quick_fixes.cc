@@ -37,7 +37,7 @@ struct program {
     std::string main;
     std::string other{};
 
-    [[nodiscard]] auto uri_of(std::string_view name) const -> std::string {
+    [[nodiscard]] static auto uri_of(std::string_view name) -> std::string {
         return path_utils::path_to_uri(std::filesystem::weakly_canonical(name));
     }
 

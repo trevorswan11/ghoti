@@ -272,7 +272,7 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
         // `.tag(x)` builds the variant `tag` of a tagged union, as `.{ .tag = x }` does
         if (kind == types::type_kind::UNION) {
             TRY(comp_.require_fields(u_, src, target));
-            if (const auto made{TRY(variant_call(target, name, args, call_src, name_src))}) {
+            if (auto made{TRY(variant_call(target, name, args, call_src, name_src))}) {
                 if (unwrapped) {
                     return comp_.report(u_,
                                         call_src,
@@ -509,8 +509,8 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     // A pointer or slice converts to a smaller alignment, which still holds (#430)
     if (const auto lowered{TRY(lowered_alignment(op, from, target, src))}) { return *lowered; }
 
-    auto& pool{comp_.constants()};
-    auto& ctx{comp_.ctx()};
+    auto&       pool{comp_.constants()};
+    const auto& ctx{comp_.ctx()};
 
     // A union tagged by an enum reads as the variant its active field names
     if (const auto ut{from.get_data().as_opt<types::union_t>()};
@@ -1033,14 +1033,14 @@ auto analyzer::comptime_referent(const operand& op, const source& src)
     if (address->pointee.size() == 1) { return address->pointee.front(); }
 
     // An element's address knows the elements after it too, the first being what it points at
-    const auto pointee{types::pointee_of(type_of(op))};
-    auto&      front{*comp_.constants().value_at(address->pointee.front()).type};
+    const auto  pointee{types::pointee_of(type_of(op))};
+    const auto& front{*comp_.constants().value_at(address->pointee.front()).type};
     if (!pointee || !types::is_same_unqualified(front, *pointee)) { return stdx::none; }
     return address->pointee.front();
 }
 
 auto analyzer::read_through_reference(const operand& op, const source& src) -> result<operand> {
-    auto& type{type_of(op)};
+    const auto& type{type_of(op)};
     if (type.get_kind() != types::type_kind::REFERENCE) { return op; }
 
     // A compile-time reference holds what it refers to, which runtime code reads where it lives
@@ -1082,7 +1082,7 @@ auto analyzer::wrap_hint(const types::type& from, types::type& target, const sou
     const auto output{applied ? TRY(unwrap{*this}.associated_type(*applied, "Output", src))
                               : stdx::none};
     if (!output) { return std::string{}; }
-    auto& ctx{comp_.ctx()};
+    const auto& ctx{comp_.ctx()};
     return fmt::format("; '{}' wraps a success value of '{}', and '{}' isn't one",
                        ctx.type_display_name(target),
                        ctx.type_display_name(*output),
@@ -1098,7 +1098,7 @@ auto analyzer::merge_wraps(merge_ref m, types::type& target, const source& src) 
 
     // Each value meeting there either is a `target` already or is one its wrapping takes
     return std::ranges::all_of(merges_[m.index].arrivals, [&](const incoming& a) {
-        auto& type{type_of(a.value)};
+        const auto& type{type_of(a.value)};
         return untyped_takes(a.value, target) || types::is_same_unqualified(type, target) ||
                types::is_same_unqualified(type, *output) ||
                (types::is_comptime_numeric(type.get_kind()) && untyped_takes(a.value, *output));
@@ -1118,7 +1118,7 @@ auto analyzer::wrap_success(const operand&  op,
     if (types::is_generic_type(target) || !comp_.nominal_of(target)) {
         return stdx::option<operand>{};
     }
-    auto& from{type_of(op)};
+    const auto& from{type_of(op)};
     if (from.is_poison() || types::is_generic_type(from) ||
         types::is_same_unqualified(from, target)) {
         return stdx::option<operand>{};
@@ -1145,7 +1145,7 @@ auto analyzer::wrap_success(const operand&  op,
     // One level only: the value must be an `Output` as it is, without wrapping it again
     const auto value{TRY(coerce(op, *output, src))};
     if (!value) { return stdx::option<operand>{}; }
-    auto wrapped{TRY(unwrap{*this}.call_impl_method(*applied, "from_output", {*value}, src))};
+    const auto wrapped{TRY(unwrap{*this}.call_impl_method(*applied, "from_output", {*value}, src))};
     return stdx::option<operand>{TRY(coerce(wrapped, target, src)).value_or(wrapped)};
 }
 
@@ -1180,7 +1180,7 @@ auto analyzer::coerce_to(const operand&  op,
 
     if (auto coerced{TRY(coerce(op, target, src))}) { return std::move(*coerced); }
     if (const auto wrapped{TRY(wrap_success(op, target, src, site))}) { return *wrapped; }
-    auto&       ctx{comp_.ctx()};
+    const auto& ctx{comp_.ctx()};
     const auto& from{type_of(op)};
 
     // A type given where a value of a value type belongs
@@ -1649,7 +1649,7 @@ auto analyzer::union_tag_as_enum(const operand& op,
                                 sema::error::COMPTIME_EVALUATION_FAILED,
                                 "reading an undefined union's tag at compile time");
         }
-        return enum_constant(enum_type, std::string{un->active_field}, src);
+        return enum_constant(enum_type, un->active_field, src);
     }
 
     TRY(require_runtime(src));

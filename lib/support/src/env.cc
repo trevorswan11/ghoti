@@ -63,7 +63,7 @@ auto get_env_path(const std::string& name) -> stdx::option<std::filesystem::path
 }
 
 auto user_cache_dir() -> stdx::option<std::filesystem::path> {
-    if (const auto set{get_env_path("GHOTI_CACHE_DIR")}) { return *set; }
+    if (const auto set{get_env_path("GHOTI_CACHE_DIR")}) { return set; }
 #if GHOTI_WINDOWS
     if (const auto local{get_env_path("LOCALAPPDATA")}) { return *local / "ghoti" / "cache"; }
 #elif GHOTI_APPLE

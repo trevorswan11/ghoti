@@ -256,6 +256,7 @@ auto inline_asm::analyze_asm(inst_id inst) -> result<operand> {
 
     // The constraint list names the outputs, then the inputs, then the clobbers
     std::vector<std::string> pieces;
+    pieces.reserve(outputs.size());
     for (const auto& [text, value] : outputs) { pieces.emplace_back(text); }
     for (const auto& [text, value] : inputs) { pieces.emplace_back(text); }
     for (const auto clobber : clobbers) { pieces.emplace_back(fmt::format("~{{{}}}", clobber)); }

@@ -140,7 +140,7 @@ auto formatter::init_trivia() -> void {
     bool          first{true};
 
     while (true) {
-        auto       enriched{lex.advance_enriched()};
+        const auto enriched{lex.advance_enriched()};
         const auto leading_start{comments_.size()};
 
         for (const auto& t : enriched.leading_trivia) {
@@ -510,12 +510,12 @@ auto formatter::format() -> void {
     if (roots.size() == 1) {
         if (const auto gate{ast_.get_as_opt<cfg_stmt>(roots.front())}; gate && gate->whole_file) {
             const auto id{roots.front()};
-            auto       leading{consume_leading_comments(ast_.location_of(id).line, false)};
+            const auto leading{consume_leading_comments(ast_.location_of(id).line, false)};
             if (leading != doc_manager_.nil()) { doc_manager_.add_root(leading); }
-            auto gate_doc{doc_manager_.concat({doc_manager_.text("@cfg ("),
-                                               format(*gate->arms.front().predicate),
-                                               doc_manager_.text(");")})};
-            auto trailing{consume_trailing_comment(ast_.end_location_of(id).line)};
+            auto       gate_doc{doc_manager_.concat({doc_manager_.text("@cfg ("),
+                                                     format(*gate->arms.front().predicate),
+                                                     doc_manager_.text(");")})};
+            const auto trailing{consume_trailing_comment(ast_.end_location_of(id).line)};
             if (trailing != doc_manager_.nil()) {
                 gate_doc = doc_manager_.concat({gate_doc, trailing});
             }
@@ -551,7 +551,7 @@ auto formatter::format() -> void {
 
         // A declaration after a `@cfg` group is always set apart by a blank line
         const bool after_cfg{previous && ast_.get_as_opt<cfg_stmt>(*previous).has_value()};
-        auto       leading{consume_leading_comments(start_loc.line, previous && !after_cfg)};
+        const auto leading{consume_leading_comments(start_loc.line, previous && !after_cfg)};
         if (after_cfg || (previous && leading == doc_manager_.nil() &&
                           blank_line_after(*previous, region_end, id))) {
             doc_manager_.add_root(doc_manager_.hard_line());
@@ -559,8 +559,8 @@ auto formatter::format() -> void {
         if (leading != doc_manager_.nil()) { doc_manager_.add_root(leading); }
         region_end = stdx::none;
 
-        auto node_doc{format(id)};
-        auto trailing{consume_trailing_comment(end_loc.line)};
+        auto       node_doc{format(id)};
+        const auto trailing{consume_trailing_comment(end_loc.line)};
         if (trailing != doc_manager_.nil()) {
             node_doc = doc_manager_.concat({node_doc, trailing});
         }
@@ -570,7 +570,7 @@ auto formatter::format() -> void {
         previous = id;
     }
 
-    auto remaining{consume_remaining_comments()};
+    const auto remaining{consume_remaining_comments()};
     if (remaining != doc_manager_.nil()) { doc_manager_.add_root(remaining); }
 
     syntax::layout_engine solver{doc_manager_, max_width_, indent_spaces_};
@@ -807,7 +807,7 @@ auto formatter::format_members(std::vector<syntax::doc_id>&                     
             const auto start{ast_.location_of(test).line};
             if (line && start >= *line) { return; }
             const bool after{!entries.empty()};
-            auto       leading{consume_leading_comments(start, after)};
+            const auto leading{consume_leading_comments(start, after)};
             auto       test_doc{format(test)};
             if (leading != doc_manager_.nil()) {
                 test_doc = doc_manager_.concat({leading, test_doc});
@@ -857,8 +857,8 @@ auto formatter::format_members(std::vector<syntax::doc_id>&                     
         if (after_cfg && leading != doc_manager_.nil()) {
             leading = doc_manager_.concat({doc_manager_.hard_line(), leading});
         }
-        auto member_doc{format(member)};
-        auto trailing{consume_trailing_comment(ast_.end_location_of(member).line)};
+        auto       member_doc{format(member)};
+        const auto trailing{consume_trailing_comment(ast_.end_location_of(member).line)};
         if (trailing != doc_manager_.nil()) {
             member_doc = doc_manager_.concat({member_doc, trailing});
         }
@@ -927,13 +927,14 @@ auto formatter::format_field_aggregate(const Node&    node,
         }
 
         const auto& field{node.fields[i]};
-        auto leading{consume_leading_comments(ast_.location_of(field.name).line, !entries.empty())};
+        const auto  leading{
+            consume_leading_comments(ast_.location_of(field.name).line, !entries.empty())};
 
         const auto more_follows{i + 1 < node.fields.size() ||
                                 (!node.members.empty() || !node.tests.empty()) ||
                                 !node.cfg_groups.empty()};
         auto       field_doc{field_item(field)};
-        auto       trailing{consume_trailing_comment(field_end_line(field))};
+        const auto trailing{consume_trailing_comment(field_end_line(field))};
         if (more_follows || trailing != doc_manager_.nil()) {
             field_doc = doc_manager_.concat({field_doc, doc_manager_.text(",")});
         } else {
@@ -1095,14 +1096,14 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
 
         const auto& enumeration{node.enumerations[i]};
         const auto& start_loc{ast_.location_of(enumeration.name)};
-        auto        leading{consume_leading_comments(start_loc.line, !entries.empty())};
+        const auto  leading{consume_leading_comments(start_loc.line, !entries.empty())};
 
         auto       enum_doc{variant_item(enumeration)};
         const auto end_line{variant_end_line(i)};
         const auto more_follows{i + 1 < total_enums ||
                                 (!node.members.empty() || !node.tests.empty()) ||
                                 !node.cfg_groups.empty()};
-        auto       trailing{consume_trailing_comment(end_line)};
+        const auto trailing{consume_trailing_comment(end_line)};
         if (more_follows || trailing != doc_manager_.nil()) {
             enum_doc = doc_manager_.concat({enum_doc, doc_manager_.text(",")});
         } else {
@@ -1167,11 +1168,11 @@ auto formatter::format_interface(const interface_expr& node, usize close_line) -
     // built before `consume_leading_comments` would swallow this member's own leading comment.
     const auto add_member{
         [&](usize start_line, usize end_line, bool starts_group, const auto& make_body) {
-            auto           leading{consume_leading_comments(start_line, !starts_group)};
+            const auto     leading{consume_leading_comments(start_line, !starts_group)};
             syntax::doc_id body{make_body()};
             // A comment on the closing brace's line follows the brace, not this member
-            auto trailing{end_line < close_line ? consume_trailing_comment(end_line)
-                                                : doc_manager_.nil()};
+            const auto trailing{end_line < close_line ? consume_trailing_comment(end_line)
+                                                      : doc_manager_.nil()};
             if (trailing != doc_manager_.nil()) { body = doc_manager_.concat({body, trailing}); }
             if (leading != doc_manager_.nil()) { body = doc_manager_.concat({leading, body}); }
             commented |= leading != doc_manager_.nil() || trailing != doc_manager_.nil();
@@ -1693,7 +1694,7 @@ auto formatter::visit(node_id id, const for_loop_expr& node) -> syntax::doc_id {
 auto formatter::format_param_type(explicit_type_id type, syntax::doc_id bound) -> syntax::doc_id {
     if (bound == doc_manager_.nil()) { return format(type); }
     auto_replacement_ = bound;
-    auto doc{format(type)};
+    const auto doc{format(type)};
     auto_replacement_.reset();
     return doc;
 }
@@ -1932,7 +1933,7 @@ auto formatter::visit(node_id id, const if_expr& node) -> syntax::doc_id {
     bool                        force_break{false};
     const auto                  push_arm{[&](syntax::doc_id doc, node_id value_stmt) -> void {
         if (!block_form && ast_.end_location_of(value_stmt).line != chain_end_line) {
-            auto t{consume_trailing_comment(ast_.end_location_of(value_stmt).line)};
+            const auto t{consume_trailing_comment(ast_.end_location_of(value_stmt).line)};
             if (t != doc_manager_.nil()) {
                 // A `// comment` cannot sit mid-line, so the whole chain must break.
                 doc         = doc_manager_.concat({doc, t});
@@ -2196,7 +2197,7 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
     for (usize arm_idx{0}; arm_idx < node.arms.size(); ++arm_idx) {
         const auto& arm{node.arms[arm_idx]};
         const auto& start_loc{ast_.location_of(arm.primary_pattern())};
-        auto        leading{consume_leading_comments(start_loc.line, !arms.empty())};
+        const auto  leading{consume_leading_comments(start_loc.line, !arms.empty())};
 
         std::vector<syntax::doc_id> parts;
         std::vector<syntax::doc_id> pattern_docs;
@@ -2228,7 +2229,7 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
     const bool brace_on_own_line{
         node.arms.empty() || match_end.line > ast_.end_location_of(node.arms.back().dispatch).line};
     // Only what comes before the closing brace, whose column is just before the match's end
-    auto       dangling{brace_on_own_line
+    const auto dangling{brace_on_own_line
                             ? consume_dangling_comments(match_end.line, match_end.column - 1)
                             : doc_manager_.nil()};
     const auto head{doc_manager_.concat({
@@ -2493,15 +2494,16 @@ auto formatter::visit(node_id, const cfg_stmt& node) -> syntax::doc_id {
         std::vector<syntax::doc_id> body;
         stdx::option<node_id>       previous;
         for (const auto& item : it->items) {
-            auto leading{consume_leading_comments(ast_.location_of(*item).line, !body.empty())};
+            const auto leading{
+                consume_leading_comments(ast_.location_of(*item).line, !body.empty())};
             if (!body.empty()) {
                 body.emplace_back(doc_manager_.hard_line());
                 if (leading == doc_manager_.nil() && blank_line_between(*previous, *item)) {
                     body.emplace_back(doc_manager_.hard_line());
                 }
             }
-            auto item_doc{format(item)};
-            auto trailing{consume_trailing_comment(ast_.end_location_of(*item).line)};
+            auto       item_doc{format(item)};
+            const auto trailing{consume_trailing_comment(ast_.end_location_of(*item).line)};
             if (trailing != doc_manager_.nil()) {
                 item_doc = doc_manager_.concat({item_doc, trailing});
             }
@@ -2565,7 +2567,7 @@ auto formatter::visit(node_id id, const block_stmt& node) -> syntax::doc_id {
         const auto& stmt_start{ast_.location_of(*stmt)};
         const auto& stmt_end{ast_.end_location_of(*stmt)};
 
-        auto leading{consume_leading_comments(stmt_start.line, !body.empty())};
+        const auto leading{consume_leading_comments(stmt_start.line, !body.empty())};
 
         if (!body.empty()) {
             body.emplace_back(doc_manager_.hard_line());
@@ -2577,8 +2579,8 @@ auto formatter::visit(node_id id, const block_stmt& node) -> syntax::doc_id {
 
         auto stmt_doc{format(stmt)};
         // A comment on the closing brace's line follows the brace, as a `///` there must
-        auto trailing{stmt_end.line < block_end.line ? consume_trailing_comment(stmt_end.line)
-                                                     : doc_manager_.nil()};
+        const auto trailing{stmt_end.line < block_end.line ? consume_trailing_comment(stmt_end.line)
+                                                           : doc_manager_.nil()};
         if (trailing != doc_manager_.nil()) {
             stmt_doc = doc_manager_.concat({stmt_doc, trailing});
         }
@@ -2810,8 +2812,8 @@ auto formatter::visit(node_id, const impl_stmt& node) -> syntax::doc_id {
     head.emplace_back(where_doc(node.where_clause));
     head.emplace_back(doc_manager_.text(" "));
 
-    std::vector<syntax::doc_id>                entries;
-    std::vector<cfg_item_group<member_handle>> no_cfg;
+    std::vector<syntax::doc_id>                      entries;
+    const std::vector<cfg_item_group<member_handle>> no_cfg;
     format_members(entries, node.members, no_cfg, {});
     // The body always breaks, so only the head is measured beside an attribute list
     return doc_manager_.concat({

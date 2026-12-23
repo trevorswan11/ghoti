@@ -48,8 +48,8 @@
 namespace ghoti::tests {
 
 TEST_CASE("In-process LLD execution for main entry point across targets and optimization levels") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     // No `args` param, so this links even without a real sysroot for the target.
     constexpr auto input = R"(
@@ -71,12 +71,12 @@ TEST_CASE("In-process LLD execution for main entry point across targets and opti
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input)};
 
-    tempfile               out_file{"test_e2e_exe"};
-    target::target_options target_opts{
+    const tempfile               out_file{"test_e2e_exe"};
+    const target::target_options target_opts{
         .triple_str = std::string{triple_str},
         .level      = level,
     };
-    codegen::optimizer_options opt_opts{
+    const codegen::optimizer_options opt_opts{
         .level = level,
     };
 
@@ -86,8 +86,8 @@ TEST_CASE("In-process LLD execution for main entry point across targets and opti
 }
 
 TEST_CASE("extern targets are forwarded to the real linker invocation") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     constexpr auto input = R"(
         extern("ghoti_test_missing_lib_9f3a") const foo: fn(): void;
@@ -105,8 +105,8 @@ TEST_CASE("extern targets are forwarded to the real linker invocation") {
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input)};
 
-    tempfile               out_file{"test_extern_lib_link"};
-    target::target_options target_opts{.triple_str = std::string{triple_str}};
+    const tempfile               out_file{"test_extern_lib_link"};
+    const target::target_options target_opts{.triple_str = std::string{triple_str}};
 
     // Windows writes the missing import library itself; elsewhere the linker names it
     const auto result{helpers::emit_executable(*ctx, context, out_file, target_opts)};
@@ -120,8 +120,8 @@ TEST_CASE("extern targets are forwarded to the real linker invocation") {
 }
 
 TEST_CASE("macOS targets link against libSystem from any host") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     constexpr auto input = R"(
         extern("System", "write") const sys_write: fn(fd: i32, buf: ^u8, count: usize): isize;
@@ -137,16 +137,16 @@ TEST_CASE("macOS targets link against libSystem from any host") {
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input)};
 
-    tempfile               out_file{"test_macos_libsystem_link"};
-    target::target_options target_opts{.triple_str = std::string{triple_str}};
+    const tempfile               out_file{"test_macos_libsystem_link"};
+    const target::target_options target_opts{.triple_str = std::string{triple_str}};
 
     CHECK(helpers::emit_executable(*ctx, context, out_file, target_opts));
     CHECK(std::filesystem::file_size(out_file) > 0);
 }
 
 TEST_CASE("a builtins archive fills symbols that nothing else defines") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     // A C symbol names no library, so only the archive can satisfy it
     constexpr auto user     = R"(
@@ -160,14 +160,14 @@ TEST_CASE("a builtins archive fills symbols that nothing else defines") {
     )";
 
     llvm::LLVMContext context;
-    tempfile          archive{"test_builtins.a"};
+    const tempfile    archive{"test_builtins.a"};
     {
         auto ctx{helpers::checked_program(builtins)};
         REQUIRE(helpers::emit_static_lib(*ctx, context, archive));
     }
 
-    tempfile out_file{"test_builtins_exe"};
-    auto     linker_opts{helpers::default_linker_options()};
+    const tempfile out_file{"test_builtins_exe"};
+    auto           linker_opts{helpers::default_linker_options()};
     {
         auto ctx{helpers::checked_program(user)};
         CHECK_FALSE(helpers::emit_executable(*ctx, context, out_file, {}, {}, linker_opts));
@@ -181,8 +181,8 @@ TEST_CASE("a builtins archive fills symbols that nothing else defines") {
 }
 
 TEST_CASE("a builtins archive wins over the platform library's copy of a routine") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     constexpr auto user     = R"(
         extern("c", "abs") const c_abs: fn(x: c_int): c_int;
@@ -199,7 +199,7 @@ TEST_CASE("a builtins archive wins over the platform library's copy of a routine
     )";
 
     llvm::LLVMContext context;
-    tempfile          archive{"test_builtins_precedence.a"};
+    const tempfile    archive{"test_builtins_precedence.a"};
     {
         auto ctx{helpers::checked_program(builtins)};
         REQUIRE(helpers::emit_static_lib(*ctx, context, archive));
@@ -218,8 +218,8 @@ TEST_CASE("a builtins archive wins over the platform library's copy of a routine
 }
 
 TEST_CASE("an executable starts at an entry its inputs define") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     const auto triple_str{GENERATE(as<std::string_view>{},
                                    "x86_64-unknown-linux-gnu",
@@ -231,10 +231,10 @@ TEST_CASE("an executable starts at an entry its inputs define") {
     auto                         ctx{helpers::checked_program(R"(
         export("ghoti_named_entry") const go = fn(): void {};
     )")};
-    tempfile                     object{"test_entry_object.o"};
+    const tempfile               object{"test_entry_object.o"};
     const target::target_options target_opts{.triple_str = std::string{triple_str}};
     REQUIRE(helpers::emit_object(*ctx, context, object, target_opts));
-    tempfile out_file{"test_entry_exe"};
+    const tempfile out_file{"test_entry_exe"};
 
     SECTION("ghoti's own entry, which nothing defines") {
         const auto& diag{UNWRAP_ERR(codegen::link_executable(object, out_file, target_opts))};
@@ -250,8 +250,8 @@ TEST_CASE("an executable starts at an entry its inputs define") {
 }
 
 TEST_CASE("windows entry point argv link failure includes sysroot hint") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     constexpr auto input = R"(
         pub const main = fn(args: [][:0]u8): i32 {
@@ -262,8 +262,8 @@ TEST_CASE("windows entry point argv link failure includes sysroot hint") {
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input)};
 
-    tempfile               out_file{"test_windows_argv_link"};
-    target::target_options target_opts{.triple_str = "x86_64-w64-windows-gnu"};
+    const tempfile               out_file{"test_windows_argv_link"};
+    const target::target_options target_opts{.triple_str = "x86_64-w64-windows-gnu"};
 
     const auto result{helpers::emit_executable(*ctx, context, out_file, target_opts)};
     if (!result) {
@@ -277,8 +277,8 @@ TEST_CASE("windows entry point argv link failure includes sysroot hint") {
 }
 
 TEST_CASE("A Windows import library that can't be found is written from what the program uses") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     // No SDK ships `kernelbase.lib`, so every host links this through a written import library
     constexpr auto input = R"(
@@ -310,8 +310,8 @@ TEST_CASE("A Windows import library that can't be found is written from what the
 
 TEST_CASE(
     "Thread-locals keep their values and alignment on every Windows target with no C runtime") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     // The link supplies the TLS directory, which an executable's accesses never name
     constexpr auto input = R"(
@@ -342,8 +342,8 @@ TEST_CASE(
 }
 
 TEST_CASE("Objects and static libraries with thread-locals carry their own Windows TLS directory") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     // Another linker may take these with no C runtime, so they bring what the link would add
     constexpr auto input = R"(
@@ -363,9 +363,9 @@ TEST_CASE("Objects and static libraries with thread-locals carry their own Windo
     const target::target_options target_opts{.triple_str = std::string{triple_str}};
 
     llvm::LLVMContext context;
-    tempfile          object{"test_tls_object.o"};
-    tempfile          archive{"test_tls_library.a"};
-    tempfile          plain{"test_tls_plain.o"};
+    const tempfile    object{"test_tls_object.o"};
+    const tempfile    archive{"test_tls_library.a"};
+    const tempfile    plain{"test_tls_plain.o"};
     {
         auto ctx{helpers::checked_program(input, {}, triple_str, false)};
         REQUIRE(helpers::emit_object(*ctx, context, object, target_opts));
@@ -397,8 +397,8 @@ TEST_CASE("Objects and static libraries with thread-locals carry their own Windo
 }
 
 TEST_CASE("A stripped executable keeps no symbol table and still links for every target") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     constexpr auto input = R"(
         const twice = fn(x: i32): i32 { return x * 2; };
@@ -474,8 +474,8 @@ namespace {
 } // namespace
 
 TEST_CASE("An executable's stack is 16 MiB, 1 MiB on wasm, unless the options ask otherwise") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     constexpr auto input = R"(
         pub const main = fn(): i32 { return 0; };
@@ -515,8 +515,8 @@ TEST_CASE("An executable's stack is 16 MiB, 1 MiB on wasm, unless the options as
 }
 
 TEST_CASE("An executable built for link-time optimization links for every target") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     constexpr auto input = R"(
         const twice = fn(x: i32): i32 { return x * 2; };
@@ -545,8 +545,8 @@ TEST_CASE("An executable built for link-time optimization links for every target
 }
 
 TEST_CASE("A wasm image links for link-time optimization after another wasm link") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     constexpr auto input = R"(
         pub const main = fn(): i32 { return 0; };
@@ -568,8 +568,8 @@ TEST_CASE("A wasm image links for link-time optimization after another wasm link
 }
 
 TEST_CASE("An executable built for link-time optimization runs, calling into compiler_rt") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     // A 128-bit division the linker's codegen turns into a builtin call, after the scan for them
     constexpr auto input = R"(
@@ -591,8 +591,8 @@ TEST_CASE("An executable built for link-time optimization runs, calling into com
 }
 
 TEST_CASE("Under link-time optimization a C function the program calls is inlined into it") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     constexpr auto input = R"(
         extern const add: extern fn(a: c_int, b: c_int): c_int;
@@ -633,8 +633,8 @@ TEST_CASE("Under link-time optimization a C function the program calls is inline
 }
 
 TEST_CASE("Bitcode is read for the symbols and thread-locals a link looks for") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     constexpr auto input = R"(
         extern("c", "calloc") const calloc: fn(n: usize, size: usize): ^mut u8;
@@ -655,7 +655,7 @@ TEST_CASE("Bitcode is read for the symbols and thread-locals a link looks for") 
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input, {}, triple_str, false)};
     auto              mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx, context))};
-    auto              machine{UNWRAP(codegen::create_target_machine(target_opts))};
+    const auto        machine{UNWRAP(codegen::create_target_machine(target_opts))};
     const tempfile    bitcode{"test_lto_scan.bc"};
     REQUIRE(codegen::emit_lto_bitcode_file(*mod, *machine, bitcode.path));
 
@@ -672,7 +672,7 @@ TEST_CASE("Bitcode is read for the symbols and thread-locals a link looks for") 
 }
 
 TEST_CASE("An executable emitted as several code units runs like one emitted whole") {
-    codegen::llvm_scope scope;
+    const codegen::llvm_scope scope;
 
     // A variable every unit writes, a constant more than one reads, and calls across them
     constexpr auto input = R"(
@@ -713,7 +713,7 @@ TEST_CASE("An executable emitted as several code units runs like one emitted who
 }
 
 TEST_CASE("An error emitting one code unit is the build's error") {
-    codegen::llvm_scope              scope;
+    const codegen::llvm_scope        scope;
     llvm::LLVMContext                context;
     auto                             ctx{helpers::checked_program(R"(
         const fine = fn(x: i32): i32 { return x + 1; };

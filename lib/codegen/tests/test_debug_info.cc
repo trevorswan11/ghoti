@@ -338,7 +338,7 @@ TEST_CASE("A generator's variables are found in its frame after it resumes") {
             return sum;
         };
     )")};
-    auto              mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.debug_info = true}))};
+    const auto        mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.debug_info = true}))};
     REQUIRE(verifies(*mod));
 
     // The split body declares each kept variable at its field of the frame
@@ -502,8 +502,8 @@ TEST_CASE("A known binding is a variable too, and each body's variables are scop
 }
 
 TEST_CASE("A vector's lanes are described at the width they are packed at") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     // A `bool` lane is one bit of the vector, where a lone `bool` takes a byte
     llvm::LLVMContext context;
@@ -517,8 +517,8 @@ TEST_CASE("A vector's lanes are described at the width they are packed at") {
 }
 
 TEST_CASE("Debug info survives closures and the C ABI's rewrites, unoptimized and optimized") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     // A thin fn passed as an erased one gets a trampoline, a C struct argument is rewritten later
     constexpr auto input = R"(
@@ -538,7 +538,7 @@ TEST_CASE("Debug info survives closures and the C ABI's rewrites, unoptimized an
 
     llvm::LLVMContext context;
     auto              ctx{helpers::checked_program(input)};
-    auto              mod{UNWRAP(
+    const auto        mod{UNWRAP(
         helpers::emit_llvm_ir_executable(*ctx, context, {.level = level, .debug_info = true}))};
     CHECK(verifies(*mod));
 
@@ -553,8 +553,8 @@ TEST_CASE("Debug info survives closures and the C ABI's rewrites, unoptimized an
 }
 
 TEST_CASE("An image keeps its debug info where the target's debuggers look for it") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     const auto triple_str{GENERATE(as<std::string_view>{},
                                    "x86_64-unknown-linux-gnu",
@@ -590,8 +590,8 @@ TEST_CASE("An image keeps its debug info where the target's debuggers look for i
 }
 
 TEST_CASE("A macOS object carries its DWARF for the link's debug map") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     llvm::LLVMContext            context;
     auto                         ctx{helpers::checked_program(MAIN, {{"helper.gh", HELPER}})};
@@ -603,8 +603,8 @@ TEST_CASE("A macOS object carries its DWARF for the link's debug map") {
 }
 
 TEST_CASE("The line table of an image leads back to the line a function's code is on") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     llvm::LLVMContext            context;
     auto                         ctx{helpers::checked_program(MAIN, {{"helper.gh", HELPER}})};
@@ -616,8 +616,8 @@ TEST_CASE("The line table of an image leads back to the line a function's code i
 }
 
 TEST_CASE("A macOS image gets a dSYM beside it, which matches it and leads back to its lines") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     const tempdir dir{"test_debug_dsym"};
     const auto    exe{dir.path / "program"};

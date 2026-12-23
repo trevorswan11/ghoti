@@ -244,8 +244,8 @@ auto compilation::enter_return_type(const instance_key& key, const unit& u, cons
 }
 
 auto compilation::drop_value_errors(usize from) -> bool {
-    auto rest{diagnostics_.split_off(from)};
-    bool dropped{false};
+    const auto rest{diagnostics_.split_off(from)};
+    bool       dropped{false};
     for (const auto& d : rest) {
         const auto e{d.get_error()};
         if (e != sema::error::COMPTIME_EVALUATION_FAILED &&

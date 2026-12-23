@@ -27,17 +27,17 @@ TEST_CASE("Type translate primitive types") {
     ghoti::arena     arena;
     types::type_pool pool{arena};
 
-    auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
-    auto& i64_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{64}, true}]};
-    auto& isize_t{*pool[{types::type_kind::ISIZE, types::mut::CONSTANT}]};
-    auto& u8_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{8}, false}]};
-    auto& u32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, false}]};
-    auto& u64_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{64}, false}]};
-    auto& usize_t{*pool[{types::type_kind::USIZE, types::mut::CONSTANT}]};
-    auto& f32_t{*pool[{types::type_kind::F32, types::mut::CONSTANT}]};
-    auto& f64_t{*pool[{types::type_kind::F64, types::mut::CONSTANT}]};
-    auto& bool_t{*pool[{types::type_kind::BOOL, types::mut::CONSTANT}]};
-    auto& void_t{*pool[{types::type_kind::VOID_, types::mut::CONSTANT}]};
+    const auto& i32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, true}]};
+    const auto& i64_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{64}, true}]};
+    const auto& isize_t{*pool[{types::type_kind::ISIZE, types::mut::CONSTANT}]};
+    const auto& u8_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{8}, false}]};
+    const auto& u32_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{32}, false}]};
+    const auto& u64_t{*pool[{types::type_kind::INT, types::mut::CONSTANT, u16{64}, false}]};
+    const auto& usize_t{*pool[{types::type_kind::USIZE, types::mut::CONSTANT}]};
+    const auto& f32_t{*pool[{types::type_kind::F32, types::mut::CONSTANT}]};
+    const auto& f64_t{*pool[{types::type_kind::F64, types::mut::CONSTANT}]};
+    const auto& bool_t{*pool[{types::type_kind::BOOL, types::mut::CONSTANT}]};
+    const auto& void_t{*pool[{types::type_kind::VOID_, types::mut::CONSTANT}]};
 
     CHECK(translator.translate(i32_t) == llvm::Type::getInt32Ty(context));
     CHECK(translator.translate(i64_t) == llvm::Type::getInt64Ty(context));
@@ -90,7 +90,7 @@ TEST_CASE("Type translate array and slice types") {
 
     auto* arr_llvm = translator.translate(arr_t);
     REQUIRE(arr_llvm->isArrayTy());
-    auto* arr_ty = llvm::cast<llvm::ArrayType>(arr_llvm);
+    const auto* arr_ty = llvm::cast<llvm::ArrayType>(arr_llvm);
     CHECK(arr_ty->getNumElements() == 5);
     CHECK(arr_ty->getElementType() == llvm::Type::getInt32Ty(context));
 
@@ -99,7 +99,7 @@ TEST_CASE("Type translate array and slice types") {
 
     auto* slice_llvm = translator.translate(slice_t);
     REQUIRE(slice_llvm->isStructTy());
-    auto* slice_struct = llvm::cast<llvm::StructType>(slice_llvm);
+    const auto* slice_struct = llvm::cast<llvm::StructType>(slice_llvm);
     REQUIRE(slice_struct->getNumElements() == 2);
     CHECK(slice_struct->getElementType(0)->isPointerTy());
     CHECK(slice_struct->getElementType(1)->isIntegerTy(64));
@@ -117,16 +117,16 @@ TEST_CASE("Type translate function types") {
     auto& f64_t{*pool[{types::type_kind::F64, types::mut::CONSTANT}]};
     auto& bool_t{*pool[{types::type_kind::BOOL, types::mut::CONSTANT}]};
 
-    auto params{pool.get_many_unsafe(2)};
+    const auto params{pool.get_many_unsafe(2)};
     params[0] = &i32_t;
     params[1] = &f64_t;
 
     auto& fn_t{*pool[{types::type_kind::FUNCTION, types::mut::CONSTANT}]};
     fn_t.resolve<types::function>(params, bool_t, false, false);
-    auto* fn_llvm{translator.translate(fn_t)};
+    const auto* fn_llvm{translator.translate(fn_t)};
     CHECK(fn_llvm->isPointerTy());
 
-    auto* fn_ty{translator.translate_function_type(fn_t.get_data().as<types::function>())};
+    const auto* fn_ty{translator.translate_function_type(fn_t.get_data().as<types::function>())};
     CHECK(fn_ty->getReturnType() == llvm::Type::getInt1Ty(context));
     REQUIRE(fn_ty->getNumParams() == 2);
     CHECK(fn_ty->getParamType(0) == llvm::Type::getInt32Ty(context));
@@ -153,14 +153,14 @@ TEST_CASE("Type translate struct and enum types from parsed programs") {
         };
     )")};
 
-    auto& color_type{run.type("Color")};
-    auto* color_llvm{translator.translate(color_type)};
+    const auto& color_type{run.type("Color")};
+    auto*       color_llvm{translator.translate(color_type)};
     CHECK(color_llvm == llvm::Type::getInt32Ty(context));
 
-    auto& point_type{run.type("Point")};
-    auto* point_llvm{translator.translate(point_type)};
+    const auto& point_type{run.type("Point")};
+    auto*       point_llvm{translator.translate(point_type)};
     REQUIRE(point_llvm->isStructTy());
-    auto* point_struct{llvm::cast<llvm::StructType>(point_llvm)};
+    const auto* point_struct{llvm::cast<llvm::StructType>(point_llvm)};
     REQUIRE(point_struct->getNumElements() == 3);
     CHECK(point_struct->getElementType(0) == llvm::Type::getInt32Ty(context));
     CHECK(point_struct->getElementType(1) == llvm::Type::getInt32Ty(context));
@@ -193,8 +193,8 @@ TEST_CASE("Type translate tagged union types from parsed programs") {
     // The payload slot sits at its most aligned member's alignment, which the union then takes
     const auto& dl{mod.getDataLayout()};
     const auto  layout_of{[&](std::string_view name) {
-        auto& type{run.type(name)};
-        auto* llvm_ty{translator.translate(type)};
+        const auto& type{run.type(name)};
+        auto*       llvm_ty{translator.translate(type)};
         REQUIRE(llvm_ty->isStructTy());
         auto* st{llvm::cast<llvm::StructType>(llvm_ty)};
         REQUIRE(st->getNumElements() == 2);
@@ -207,7 +207,7 @@ TEST_CASE("Type translate tagged union types from parsed programs") {
 
     const auto [small, small_offset, small_size, small_align]{layout_of("Small")};
     REQUIRE(small->getElementType(1)->isArrayTy());
-    auto* payload_arr{llvm::cast<llvm::ArrayType>(small->getElementType(1))};
+    const auto* payload_arr{llvm::cast<llvm::ArrayType>(small->getElementType(1))};
     CHECK(payload_arr->getNumElements() == 1);
     CHECK(payload_arr->getElementType()->isIntegerTy(32));
     CHECK(small_offset == 4);
@@ -237,8 +237,8 @@ TEST_CASE("Type translate untagged extern union types") {
         };
     )")};
 
-    auto& union_type{run.type("RawUnion")};
-    auto* union_llvm{translator.translate(union_type)};
+    const auto& union_type{run.type("RawUnion")};
+    auto*       union_llvm{translator.translate(union_type)};
     // Stored as its most aligned member like clang does
     REQUIRE(union_llvm->isStructTy());
     CHECK(union_llvm->getStructNumElements() == 1);
@@ -259,8 +259,8 @@ TEST_CASE("Untagged union payload size follows the module's target") {
         };
     )")};
 
-    auto& union_type{run.type("RawUnion")};
-    auto* union_llvm{translator.translate(union_type)};
+    const auto& union_type{run.type("RawUnion")};
+    auto*       union_llvm{translator.translate(union_type)};
     REQUIRE(union_llvm->isStructTy());
     CHECK(mod.getDataLayout().getTypeAllocSize(union_llvm) == 4);
 }
@@ -275,8 +275,8 @@ TEST_CASE("usize/isize/slice-length follow the module's target") {
     ghoti::arena     arena;
     types::type_pool pool{arena};
 
-    auto& isize_t{*pool[{types::type_kind::ISIZE, types::mut::CONSTANT}]};
-    auto& usize_t{*pool[{types::type_kind::USIZE, types::mut::CONSTANT}]};
+    const auto& isize_t{*pool[{types::type_kind::ISIZE, types::mut::CONSTANT}]};
+    const auto& usize_t{*pool[{types::type_kind::USIZE, types::mut::CONSTANT}]};
 
     CHECK(translator.translate(isize_t) == llvm::Type::getInt32Ty(context));
     CHECK(translator.translate(usize_t) == llvm::Type::getInt32Ty(context));
@@ -299,8 +299,8 @@ TEST_CASE("Type translate packed struct types") {
         };
     )")};
 
-    auto& packed_type{run.type("PackedHeader")};
-    auto* packed_llvm{translator.translate(packed_type)};
+    const auto& packed_type{run.type("PackedHeader")};
+    auto*       packed_llvm{translator.translate(packed_type)};
     REQUIRE(packed_llvm->isIntegerTy());
     CHECK(llvm::cast<llvm::IntegerType>(packed_llvm)->getBitWidth() == 40);
 }

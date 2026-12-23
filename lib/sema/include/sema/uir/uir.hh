@@ -100,6 +100,7 @@ enum class well_known : u32 {
 };
 // clang-format on
 
+// NOLINTNEXTLINE(bugprone-macro-parentheses): the expansions chain into one sum
 #define UIR_WELL_KNOWN_COUNT_X(name) +1
 inline constexpr u32 WELL_KNOWN_COUNT{0 FOREACH_UIR_WELL_KNOWN(UIR_WELL_KNOWN_COUNT_X)};
 #undef UIR_WELL_KNOWN_COUNT_X

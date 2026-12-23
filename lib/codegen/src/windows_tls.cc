@@ -92,7 +92,7 @@ auto write_windows_tls_archive(const target::target_options& target_opts,
 
     const auto object{dir / "ghoti_tls.o"};
     TRY(emit_object_file(module, *machine, object));
-    const auto                               archive{dir / "libghoti_tls.a"};
+    auto                                     archive{dir / "libghoti_tls.a"};
     const std::vector<std::filesystem::path> members{object};
     TRY(create_static_library(archive, members, target_opts));
     return archive;

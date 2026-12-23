@@ -23,8 +23,6 @@ namespace ghoti::gir {
 
 namespace {
 
-namespace gs = ghoti::sema;
-
 using types::signature_of;
 
 [[nodiscard]] auto is_bool_like(const types::type& t) -> bool {
@@ -344,7 +342,7 @@ class function_verifier {
             case instruction_kind::GOTO:
             case instruction_kind::UNREACHABLE: expect(n == 0, "none"); break;
             case instruction_kind::STORE:
-                expect(n == (inst.result ? 1 : 2), "a value and a destination");
+                expect(std::cmp_equal(n, (inst.result ? 1 : 2)), "a value and a destination");
                 break;
             case instruction_kind::GET_ELEMENT_PTR:   expect(n >= 2, "a base and an index"); break;
             case instruction_kind::UNION_TAG:

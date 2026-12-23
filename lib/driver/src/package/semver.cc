@@ -151,7 +151,7 @@ auto requirement::parse(std::string_view text) -> stdx::option<requirement> {
             return {at.major, at.minor, at.patch + 1, {}};
         }};
         // How many leading numbers a caret holds still: up to the leftmost that isn't zero
-        const auto caret_kept{[&]() -> usize {
+        const auto caret_kept{[&] -> usize {
             if (at.major != 0 || written->parts == 1) { return 0; }
             if (at.minor != 0 || written->parts == 2) { return 1; }
             return 2;

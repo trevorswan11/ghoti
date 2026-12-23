@@ -65,9 +65,9 @@ TEST_CASE("the GIR verifier reports misplaced results") {
     }
 
     SECTION("a slot of another type") {
-        auto& use{helpers::function_named(mod, "use")};
-        auto& call{helpers::first_of(use, gir::instruction_kind::CALL)};
-        auto& param{use.get_params().front()};
+        auto&       use{helpers::function_named(mod, "use")};
+        auto&       call{helpers::first_of(use, gir::instruction_kind::CALL)};
+        const auto& param{use.get_params().front()};
         call.destination = gir::value{param->id, param->type};
         CHECK(reported(mod, "into a slot of 'i64'"));
     }
@@ -86,8 +86,8 @@ TEST_CASE("the GIR verifier reports misplaced results") {
     }
 
     SECTION("returning a value past the result slot") {
-        auto& make{helpers::function_named(mod, "make")};
-        auto& param{make.get_params().front()};
+        auto&       make{helpers::function_named(mod, "make")};
+        const auto& param{make.get_params().front()};
         helpers::first_of(make, gir::instruction_kind::RET).operands =
             helpers::operands(mod.arena(), {gir::value{param->id, param->type}});
         CHECK(reported(mod, "returns a value past its result slot"));

@@ -289,7 +289,7 @@ auto packed::bits_extract(const gir::value& backing, const packed_bits& at, type
 
     auto&      narrow{backing_int(at.fbits)};
     const auto cast{at.fbits < at.n ? instruction_kind::TRUNC_CAST : instruction_kind::WIDEN_CAST};
-    const gir::value narrowed{a_.builder_.emit_cast(cast, shifted, narrow), narrow};
+    gir::value narrowed{a_.builder_.emit_cast(cast, shifted, narrow), narrow};
     if (reinterprets_bits(kind)) {
         return gir::value{a_.builder_.emit_cast(instruction_kind::BIT_CAST, narrowed, field),
                           field};

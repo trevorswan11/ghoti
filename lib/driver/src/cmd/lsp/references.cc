@@ -105,7 +105,7 @@ reference_index::reference_index(const mod::module_manager& manager) {
             if (!name.symbol) { continue; }
             const auto now{now_of(name.symbol->owner)};
             const auto symbol{!now || now.get() == name.symbol->owner.get()
-                                  ? stdx::option<symbol_ref>{*name.symbol}
+                                  ? stdx::option<symbol_ref>{name.symbol}
                                   : found_again(manager, *name.symbol, *now)};
             if (!symbol) { continue; }
 

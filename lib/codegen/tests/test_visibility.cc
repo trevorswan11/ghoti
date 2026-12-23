@@ -34,7 +34,7 @@ export let mut shared_state: i32 = 4;
 [[nodiscard]] auto ir_for(std::string_view source, std::string_view triple) -> std::string {
     auto              ctx{helpers::checked_program(source, {}, triple)};
     llvm::LLVMContext context;
-    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto        llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     return helpers::ir_text(*llvm_mod);
 }
 

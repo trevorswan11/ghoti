@@ -37,13 +37,13 @@ TEST_CASE("f16 and f128 type-check, widen, and lower to the expected LLVM types"
             return w + b;
         };
     )")};
-    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ir_ctx, context))};
+    const auto        llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ir_ctx, context))};
     const auto        ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("half"));
     CHECK(ir.contains("fp128"));
 }
 
-auto run_with_builtins(std::string_view source) -> void {
+static auto run_with_builtins(std::string_view source) -> void {
     if (const auto missing{helpers::missing_builtins(source)}; !missing.empty()) {
         SKIP(fmt::format("needs compiler_rt: {}", fmt::join(missing, ", ")));
     }

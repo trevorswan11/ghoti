@@ -34,7 +34,7 @@
 namespace ghoti::tests {
 
 TEST_CASE("Error with no args") {
-    mock_argv          args{"ghoti"};
+    const mock_argv    args{"ghoti"};
     std::ostringstream error_ss;
     clap::parser       parser{args.argc(), args.argv(), error_ss, false};
     CHECK(UNWRAP_ERR(parser.parse()) == clap::error::MISSING_SUBCOMMAND);
@@ -42,18 +42,18 @@ TEST_CASE("Error with no args") {
 }
 
 TEST_CASE("REPL subcommand parser") {
-    mock_argv    args{"ghoti", "repl"};
-    clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-    auto         cmd{UNWRAP(parser.parse())};
+    const mock_argv args{"ghoti", "repl"};
+    clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+    auto            cmd{UNWRAP(parser.parse())};
     CHECK(cmd->is<cmd::shell>());
 }
 
 TEST_CASE("build-obj subcommand parser") {
     SECTION("Basic positional input file with default output path") {
-        mock_argv    args{"ghoti", "build-obj", "src/main.gh"};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
+        const mock_argv args{"ghoti", "build-obj", "src/main.gh"};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
 
         const auto& opts{build_cmd.get_opts()};
         CHECK(opts.input_path == "src/main.gh");
@@ -65,10 +65,10 @@ TEST_CASE("build-obj subcommand parser") {
     }
 
     SECTION("Explicit output path") {
-        mock_argv    args{"ghoti", "build-obj", "-o", "bin/out.o", "main.gh"};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
+        const mock_argv args{"ghoti", "build-obj", "-o", "bin/out.o", "main.gh"};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
 
         const auto& opts{build_cmd.get_opts()};
         CHECK(opts.input_path == "main.gh");
@@ -77,10 +77,10 @@ TEST_CASE("build-obj subcommand parser") {
 
     SECTION("Runtime safety follows the build mode") {
         const auto safety_for{[](std::string_view mode) {
-            mock_argv    args{"ghoti", "build-obj", "--mode", std::string{mode}, "main.gh"};
-            clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-            auto         cmd{UNWRAP(parser.parse())};
-            auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
+            const mock_argv args{"ghoti", "build-obj", "--mode", std::string{mode}, "main.gh"};
+            clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+            auto            cmd{UNWRAP(parser.parse())};
+            const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
             return build_cmd.get_opts().runtime_safety;
         }};
         CHECK(safety_for("debug"));
@@ -90,19 +90,19 @@ TEST_CASE("build-obj subcommand parser") {
     }
 
     SECTION("Target options parsing") {
-        mock_argv    args{"ghoti",
-                          "build-obj",
-                          "--target",
-                          "x86_64-unknown-linux-gnu",
-                          "--cpu",
-                          "skylake",
-                          "--features",
-                          "+avx2",
-                          "main.gh"};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
-        const auto&  target_opts{build_cmd.get_opts().target_opts};
+        const mock_argv args{"ghoti",
+                             "build-obj",
+                             "--target",
+                             "x86_64-unknown-linux-gnu",
+                             "--cpu",
+                             "skylake",
+                             "--features",
+                             "+avx2",
+                             "main.gh"};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
+        const auto&     target_opts{build_cmd.get_opts().target_opts};
         CHECK(UNWRAP(target_opts.triple_str) == "x86_64-unknown-linux-gnu");
         CHECK(target_opts.cpu == "skylake");
         CHECK(target_opts.features == "+avx2");
@@ -110,22 +110,22 @@ TEST_CASE("build-obj subcommand parser") {
 
     SECTION("Build mode parsing") {
         SECTION("Default is debug at O0") {
-            mock_argv    args{"ghoti", "build-obj", "main.gh"};
-            clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-            auto         cmd{UNWRAP(parser.parse())};
-            auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
-            const auto&  opts{build_cmd.get_opts()};
+            const mock_argv args{"ghoti", "build-obj", "main.gh"};
+            clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+            auto            cmd{UNWRAP(parser.parse())};
+            const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
+            const auto&     opts{build_cmd.get_opts()};
             CHECK(opts.mode == sema::optimize_mode::DEBUG);
             CHECK(opts.opt_opts.level == target::opt_level::O0);
         }
 
         SECTION("Each release mode picks its optimization level") {
             const auto level_for{[](std::string_view flag, std::string_view mode) {
-                mock_argv args{
+                const mock_argv args{
                     "ghoti", "build-obj", std::string{flag}, std::string{mode}, "main.gh"};
                 clap::parser parser{args.argc(), args.argv(), std::cerr, false};
                 auto         cmd{UNWRAP(parser.parse())};
-                auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
+                const auto&  build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
                 return build_cmd.get_opts().opt_opts.level;
             }};
             CHECK(level_for("--mode", "release_safe") == target::opt_level::O2);
@@ -134,10 +134,11 @@ TEST_CASE("build-obj subcommand parser") {
         }
 
         SECTION("Pass debugging and timing flags") {
-            mock_argv    args{"ghoti", "build-obj", "--debug-passes", "--time-passes", "main.gh"};
+            const mock_argv args{
+                "ghoti", "build-obj", "--debug-passes", "--time-passes", "main.gh"};
             clap::parser parser{args.argc(), args.argv(), std::cerr, false};
             auto         cmd{UNWRAP(parser.parse())};
-            auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
+            const auto&  build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
             const auto&  opts{build_cmd.get_opts()};
             CHECK(opts.opt_opts.debug_logging);
             CHECK(opts.opt_opts.time_passes);
@@ -145,7 +146,7 @@ TEST_CASE("build-obj subcommand parser") {
 
         SECTION("An unknown or empty build mode is an error") {
             const auto         mode{GENERATE(as<std::string_view>{}, "fast", "")};
-            mock_argv          args{"ghoti", "build-obj", "--mode", mode, "main.gh"};
+            const mock_argv    args{"ghoti", "build-obj", "--mode", mode, "main.gh"};
             std::ostringstream error_ss;
             clap::parser       parser{args.argc(), args.argv(), error_ss, false};
             CHECK(UNWRAP_ERR(parser.parse()) == clap::error::INVALID_OPTIMIZATION);
@@ -155,27 +156,27 @@ TEST_CASE("build-obj subcommand parser") {
 
     SECTION("--emit-* capture a file path after `=`, absent by default") {
         {
-            mock_argv    args{"ghoti", "build-obj", "main.gh"};
-            clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-            auto         cmd{UNWRAP(parser.parse())};
-            auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
+            const mock_argv args{"ghoti", "build-obj", "main.gh"};
+            clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+            auto            cmd{UNWRAP(parser.parse())};
+            const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
             CHECK_FALSE(build_cmd.get_opts().emit_gir_path);
             CHECK_FALSE(build_cmd.get_opts().emit_llvm_ir_path);
             CHECK_FALSE(build_cmd.get_opts().emit_llvm_bc_path);
             CHECK_FALSE(build_cmd.get_opts().emit_asm_path);
         }
         {
-            mock_argv    args{"ghoti",
-                              "build-obj",
-                              "--emit-gir=a.gir",
-                              "--emit-llvm-ir=b.ll",
-                              "--emit-llvm-bc=b.bc",
-                              "--emit-asm=c.s",
-                              "main.gh"};
-            clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-            auto         cmd{UNWRAP(parser.parse())};
-            auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
-            const auto&  opts{build_cmd.get_opts()};
+            const mock_argv args{"ghoti",
+                                 "build-obj",
+                                 "--emit-gir=a.gir",
+                                 "--emit-llvm-ir=b.ll",
+                                 "--emit-llvm-bc=b.bc",
+                                 "--emit-asm=c.s",
+                                 "main.gh"};
+            clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+            auto            cmd{UNWRAP(parser.parse())};
+            const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
+            const auto&     opts{build_cmd.get_opts()};
             CHECK(UNWRAP(opts.emit_gir_path) == "a.gir");
             CHECK(UNWRAP(opts.emit_llvm_ir_path) == "b.ll");
             CHECK(UNWRAP(opts.emit_llvm_bc_path) == "b.bc");
@@ -185,9 +186,9 @@ TEST_CASE("build-obj subcommand parser") {
 
     SECTION("A bare --emit-* writes beside the program, named for it") {
         const auto parsed{[](std::vector<std::string> argv) {
-            mock_argv    args{std::move(argv)};
-            clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-            auto         cmd{UNWRAP(parser.parse())};
+            const mock_argv args{std::move(argv)};
+            clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+            auto            cmd{UNWRAP(parser.parse())};
             return UNWRAP(cmd->as_opt<cmd::build_obj>()).get_opts();
         }};
 
@@ -210,7 +211,7 @@ TEST_CASE("build-obj subcommand parser") {
     }
 
     SECTION("--emit-gir takes its file only after `=`") {
-        mock_argv          args{"ghoti", "build-obj", "main.gh", "--emit-gir", "a.gir"};
+        const mock_argv    args{"ghoti", "build-obj", "main.gh", "--emit-gir", "a.gir"};
         std::ostringstream error_ss;
         clap::parser       parser{args.argc(), args.argv(), error_ss, false};
         CHECK_FALSE(parser.parse());
@@ -218,28 +219,28 @@ TEST_CASE("build-obj subcommand parser") {
 
     SECTION("Module argument parsing (-m / --module)") {
         SECTION("Single module argument") {
-            mock_argv    args{"ghoti", "build-obj", "-m", "math,src/math.gh", "main.gh"};
-            clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-            auto         cmd{UNWRAP(parser.parse())};
-            auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
-            const auto&  mods{build_cmd.get_opts().modules};
+            const mock_argv args{"ghoti", "build-obj", "-m", "math,src/math.gh", "main.gh"};
+            clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+            auto            cmd{UNWRAP(parser.parse())};
+            const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
+            const auto&     mods{build_cmd.get_opts().modules};
             REQUIRE(mods.size() == 1);
             CHECK(mods[0].name == "math");
             CHECK(mods[0].path == "src/math.gh");
         }
 
         SECTION("Multiple module arguments") {
-            mock_argv    args{"ghoti",
-                              "build-obj",
-                              "-m",
-                              "math,src/math.gh",
-                              "--module",
-                              "io,src/io.gh",
-                              "main.gh"};
-            clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-            auto         cmd{UNWRAP(parser.parse())};
-            auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
-            const auto&  mods{build_cmd.get_opts().modules};
+            const mock_argv args{"ghoti",
+                                 "build-obj",
+                                 "-m",
+                                 "math,src/math.gh",
+                                 "--module",
+                                 "io,src/io.gh",
+                                 "main.gh"};
+            clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+            auto            cmd{UNWRAP(parser.parse())};
+            const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_obj>())};
+            const auto&     mods{build_cmd.get_opts().modules};
             REQUIRE(mods.size() == 2);
             CHECK(mods[0].name == "math");
             CHECK(mods[0].path == "src/math.gh");
@@ -248,7 +249,7 @@ TEST_CASE("build-obj subcommand parser") {
         }
 
         SECTION("Invalid module specification returns error") {
-            mock_argv          args{"ghoti", "build-obj", "-m", "invalid_no_comma", "main.gh"};
+            const mock_argv    args{"ghoti", "build-obj", "-m", "invalid_no_comma", "main.gh"};
             std::ostringstream error_ss;
             clap::parser       parser{args.argc(), args.argv(), error_ss, false};
             CHECK(UNWRAP_ERR(parser.parse()) == clap::error::INVALID_MODULE_SPEC);
@@ -259,10 +260,10 @@ TEST_CASE("build-obj subcommand parser") {
 
 TEST_CASE("build-exe subcommand parser") {
     SECTION("Basic positional input file with options") {
-        mock_argv    args{"ghoti", "build-exe", "-o", "bin/myprog", "src/main.gh"};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_exe>())};
+        const mock_argv args{"ghoti", "build-exe", "-o", "bin/myprog", "src/main.gh"};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_exe>())};
 
         const auto& opts{build_cmd.get_opts()};
         CHECK(opts.input_path == "src/main.gh");
@@ -273,9 +274,9 @@ TEST_CASE("build-exe subcommand parser") {
 
 TEST_CASE("--no-compiler-rt and --strip are accepted by every linking subcommand") {
     const auto compiler_rt_of{[](std::vector<std::string> argv) -> bool {
-        mock_argv    args{std::move(argv)};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
+        const mock_argv args{std::move(argv)};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
         if (const auto exe{cmd->as_opt<cmd::build_exe>()}) { return exe->get_opts().compiler_rt; }
         if (const auto lib{cmd->as_opt<cmd::build_lib>()}) { return lib->get_opts().compiler_rt; }
         if (const auto run{cmd->as_opt<cmd::run_cmd>()}) { return run->get_opts().compiler_rt; }
@@ -288,9 +289,9 @@ TEST_CASE("--no-compiler-rt and --strip are accepted by every linking subcommand
     }
 
     const auto strips{[](std::vector<std::string> argv) -> bool {
-        mock_argv    args{std::move(argv)};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
+        const mock_argv args{std::move(argv)};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
         if (const auto exe{cmd->as_opt<cmd::build_exe>()}) { return exe->get_opts().strip; }
         if (const auto lib{cmd->as_opt<cmd::build_lib>()}) { return lib->get_opts().strip; }
         if (const auto run{cmd->as_opt<cmd::run_cmd>()}) { return run->get_opts().strip; }
@@ -302,7 +303,7 @@ TEST_CASE("--no-compiler-rt and --strip are accepted by every linking subcommand
     }
 
     // An object file is never linked, so the flag means nothing there
-    mock_argv          args{"ghoti", "build-obj", "--no-compiler-rt", "main.gh"};
+    const mock_argv    args{"ghoti", "build-obj", "--no-compiler-rt", "main.gh"};
     std::ostringstream error_ss;
     clap::parser       parser{args.argc(), args.argv(), error_ss, false};
     CHECK_FALSE(parser.parse());
@@ -310,9 +311,9 @@ TEST_CASE("--no-compiler-rt and --strip are accepted by every linking subcommand
 
 TEST_CASE("--stack-size takes bytes or a size with a unit, for whatever links an executable") {
     const auto stack_of{[](std::vector<std::string> argv) -> stdx::option<u64> {
-        mock_argv    args{std::move(argv)};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
+        const mock_argv args{std::move(argv)};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
         if (const auto exe{cmd->as_opt<cmd::build_exe>()}) { return exe->get_opts().stack_size; }
         if (const auto run{cmd->as_opt<cmd::run_cmd>()}) { return run->get_opts().stack_size; }
         return UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts().stack_size;
@@ -330,7 +331,7 @@ TEST_CASE("--stack-size takes bytes or a size with a unit, for whatever links an
     for (const auto& argv :
          {std::vector<std::string>{"ghoti", "build-exe", "--stack-size", "0", "main.gh"},
           std::vector<std::string>{"ghoti", "build-lib", "--stack-size", "4096", "main.gh"}}) {
-        mock_argv          args{argv};
+        const mock_argv    args{argv};
         std::ostringstream error_ss;
         clap::parser       parser{args.argc(), args.argv(), error_ss, false};
         CHECK_FALSE(parser.parse());
@@ -339,10 +340,10 @@ TEST_CASE("--stack-size takes bytes or a size with a unit, for whatever links an
 
 TEST_CASE("Debug info follows the mode unless a flag says otherwise, and never survives --strip") {
     const auto debug_info_of{[](std::vector<std::string> argv) -> bool {
-        mock_argv    args{std::move(argv)};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        const auto   both{[](const cmd::build::options& opts) {
+        const mock_argv args{std::move(argv)};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto      both{[](const cmd::build::options& opts) {
             CHECK(opts.debug_info == opts.opt_opts.debug_info);
             return opts.debug_info;
         }};
@@ -363,14 +364,14 @@ TEST_CASE("Debug info follows the mode unless a flag says otherwise, and never s
 
     // A stripped image has no place for it, and says so when it was asked for
     CHECK_FALSE(debug_info_of({"ghoti", "build-exe", "--strip", "main.gh"}));
-    mock_argv          asked{"ghoti", "build-exe", "--strip", "--debug-info", "main.gh"};
+    const mock_argv    asked{"ghoti", "build-exe", "--strip", "--debug-info", "main.gh"};
     std::ostringstream warned;
     clap::parser       stripping{asked.argc(), asked.argv(), warned, false};
     const auto         stripped{UNWRAP(stripping.parse())};
     CHECK_FALSE(UNWRAP(stripped->as_opt<cmd::build_exe>()).get_opts().debug_info);
     CHECK(warned.str().contains("--strip leaves out the debug info"));
 
-    mock_argv          both{"ghoti", "build-exe", "--debug-info", "--no-debug-info", "main.gh"};
+    const mock_argv    both{"ghoti", "build-exe", "--debug-info", "--no-debug-info", "main.gh"};
     std::ostringstream error_ss;
     clap::parser       conflicting{both.argc(), both.argv(), error_ss, false};
     CHECK_FALSE(conflicting.parse());
@@ -378,9 +379,9 @@ TEST_CASE("Debug info follows the mode unless a flag says otherwise, and never s
 
 TEST_CASE("--lto holds for an image that links in a release mode, and for nothing else") {
     const auto lto_of{[](std::vector<std::string> argv) -> bool {
-        mock_argv    args{std::move(argv)};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
+        const mock_argv args{std::move(argv)};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
         if (const auto exe{cmd->as_opt<cmd::build_exe>()}) {
             return exe->get_opts().lto && exe->get_opts().opt_opts.lto;
         }
@@ -405,7 +406,7 @@ TEST_CASE("--lto holds for an image that links in a release mode, and for nothin
     CHECK(lto_of({"ghoti", "build-lib", "--dynamic", "--lto", "-M", "release_fast", "main.gh"}));
     CHECK_FALSE(lto_of({"ghoti", "build-lib", "--lto", "-M", "release_fast", "main.gh"}));
 
-    mock_argv          args{"ghoti", "build-obj", "--lto", "main.gh"};
+    const mock_argv    args{"ghoti", "build-obj", "--lto", "main.gh"};
     std::ostringstream error_ss;
     clap::parser       parser{args.argc(), args.argv(), error_ss, false};
     CHECK_FALSE(parser.parse());
@@ -413,24 +414,24 @@ TEST_CASE("--lto holds for an image that links in a release mode, and for nothin
 
 TEST_CASE("Every subcommand that analyzes takes the flags C headers are read with") {
     const auto options_of{[](const std::string& sub) -> cmd::build::options {
-        mock_argv    args{{"ghoti",
-                           sub,
-                           "-I",
-                           "inc",
-                           "--isystem",
-                           "sys",
-                           "-D",
-                           "WIDE=1",
-                           "-U",
-                           "NARROW",
-                           "--std",
-                           "c11",
-                           "--no-system-includes",
-                           "--cache-dir",
-                           "out/cache",
-                           "main.gh"}};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
+        const mock_argv args{{"ghoti",
+                              sub,
+                              "-I",
+                              "inc",
+                              "--isystem",
+                              "sys",
+                              "-D",
+                              "WIDE=1",
+                              "-U",
+                              "NARROW",
+                              "--std",
+                              "c11",
+                              "--no-system-includes",
+                              "--cache-dir",
+                              "out/cache",
+                              "main.gh"}};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
         if (const auto exe{cmd->as_opt<cmd::build_exe>()}) { return exe->get_opts(); }
         if (const auto lib{cmd->as_opt<cmd::build_lib>()}) { return lib->get_opts(); }
         if (const auto obj{cmd->as_opt<cmd::build_obj>()}) { return obj->get_opts(); }
@@ -455,10 +456,10 @@ TEST_CASE("Every subcommand that analyzes takes the flags C headers are read wit
 
 TEST_CASE("build-lib subcommand parser") {
     SECTION("Basic positional input file with default output path") {
-        mock_argv    args{"ghoti", "build-lib", "src/lib.gh"};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_lib>())};
+        const mock_argv args{"ghoti", "build-lib", "src/lib.gh"};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_lib>())};
 
         const auto& opts{build_cmd.get_opts()};
         CHECK(opts.input_path == "src/lib.gh");
@@ -471,10 +472,10 @@ TEST_CASE("build-lib subcommand parser") {
     }
 
     SECTION("Explicit output path") {
-        mock_argv    args{"ghoti", "build-lib", "-o", "lib/mylib.a", "lib.gh"};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_lib>())};
+        const mock_argv args{"ghoti", "build-lib", "-o", "lib/mylib.a", "lib.gh"};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_lib>())};
 
         const auto& opts{build_cmd.get_opts()};
         CHECK(opts.input_path == "lib.gh");
@@ -482,10 +483,10 @@ TEST_CASE("build-lib subcommand parser") {
     }
 
     SECTION("Dynamic library flag parsing (--dynamic / --shared)") {
-        mock_argv    args{"ghoti", "build-lib", "--dynamic", "src/lib.gh"};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        auto&        build_cmd{UNWRAP(cmd->as_opt<cmd::build_lib>())};
+        const mock_argv args{"ghoti", "build-lib", "--dynamic", "src/lib.gh"};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     build_cmd{UNWRAP(cmd->as_opt<cmd::build_lib>())};
 
         const auto& opts{build_cmd.get_opts()};
         CHECK(opts.input_path == "src/lib.gh");
@@ -495,36 +496,36 @@ TEST_CASE("build-lib subcommand parser") {
 
 TEST_CASE("test subcommand parser") {
     SECTION("ghoti test input.gh parses into test command") {
-        mock_argv    args{"ghoti", "test", "my_test.gh"};
-        clap::parser p{args.argc(), args.argv(), std::cerr, false};
+        const mock_argv args{"ghoti", "test", "my_test.gh"};
+        clap::parser    p{args.argc(), args.argv(), std::cerr, false};
         CHECK(p.parse());
     }
 
     SECTION("no forwarded args and not output-explicit by default") {
-        mock_argv    args{"ghoti", "test", "my_test.gh"};
-        clap::parser p{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(p.parse())};
-        const auto&  opts{UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts()};
+        const mock_argv args{"ghoti", "test", "my_test.gh"};
+        clap::parser    p{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(p.parse())};
+        const auto&     opts{UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts()};
         CHECK(opts.input_path == "my_test.gh");
         CHECK(opts.forwarded_args.empty());
         CHECK_FALSE(opts.output_explicit);
     }
 
     SECTION("--filter repeats, each taking one text, before the input or after it") {
-        mock_argv    args{"ghoti", "test", "--filter", "a", "my_test.gh", "--filter", "b c"};
-        clap::parser p{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(p.parse())};
-        const auto&  opts{UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts()};
+        const mock_argv args{"ghoti", "test", "--filter", "a", "my_test.gh", "--filter", "b c"};
+        clap::parser    p{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(p.parse())};
+        const auto&     opts{UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts()};
         CHECK(opts.input_path == "my_test.gh");
         CHECK(opts.test_filters == std::vector<std::string>{"a", "b c"});
         CHECK(opts.forwarded_args.empty());
     }
 
     SECTION("args after -- are forwarded to the test binary") {
-        mock_argv    args{"ghoti", "test", "my_test.gh", "--", "alpha", "--beta"};
-        clap::parser p{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(p.parse())};
-        const auto&  opts{UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts()};
+        const mock_argv args{"ghoti", "test", "my_test.gh", "--", "alpha", "--beta"};
+        clap::parser    p{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(p.parse())};
+        const auto&     opts{UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts()};
         CHECK(opts.input_path == "my_test.gh");
         REQUIRE(opts.forwarded_args.size() == 2);
         CHECK(opts.forwarded_args[0] == "alpha");
@@ -532,18 +533,18 @@ TEST_CASE("test subcommand parser") {
     }
 
     SECTION("bare trailing args are forwarded too") {
-        mock_argv    args{"ghoti", "test", "my_test.gh", "one", "two"};
-        clap::parser p{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(p.parse())};
-        const auto&  opts{UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts()};
+        const mock_argv args{"ghoti", "test", "my_test.gh", "one", "two"};
+        clap::parser    p{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(p.parse())};
+        const auto&     opts{UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts()};
         CHECK(std::ranges::equal(opts.forwarded_args, std::array{"one", "two"}));
     }
 
     SECTION("-o marks the output explicit and keeps the path") {
-        mock_argv    args{"ghoti", "test", "-o", "built_test.exe", "my_test.gh"};
-        clap::parser p{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(p.parse())};
-        const auto&  opts{UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts()};
+        const mock_argv args{"ghoti", "test", "-o", "built_test.exe", "my_test.gh"};
+        clap::parser    p{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(p.parse())};
+        const auto&     opts{UNWRAP(cmd->as_opt<cmd::test_cmd>()).get_opts()};
         CHECK(opts.output_path == "built_test.exe");
         CHECK(opts.output_explicit);
     }
@@ -551,10 +552,10 @@ TEST_CASE("test subcommand parser") {
 
 TEST_CASE("analyze subcommand parser") {
     SECTION("ghoti analyze input.gh writes nothing and isn't a test build by default") {
-        mock_argv    args{"ghoti", "analyze", "src/main.gh"};
-        clap::parser p{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(p.parse())};
-        const auto&  analyze{UNWRAP(cmd->as_opt<cmd::analyze_cmd>())};
+        const mock_argv args{"ghoti", "analyze", "src/main.gh"};
+        clap::parser    p{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(p.parse())};
+        const auto&     analyze{UNWRAP(cmd->as_opt<cmd::analyze_cmd>())};
         CHECK(analyze.get_opts().input_path == "src/main.gh");
         CHECK(analyze.get_opts().output_path.empty());
         CHECK_FALSE(analyze.get_opts().emit_gir_path);
@@ -563,20 +564,20 @@ TEST_CASE("analyze subcommand parser") {
     }
 
     SECTION("--test, the dumps, and the analysis options are accepted") {
-        mock_argv    args{"ghoti",
-                          "analyze",
-                          "--test",
-                          "--emit-gir=a.gir",
-                          "--emit-uir=a.uir",
-                          "-M",
-                          "release_fast",
-                          "-m",
-                          "lib,lib/lib.gh",
-                          "main.gh"};
-        clap::parser p{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(p.parse())};
-        const auto&  analyze{UNWRAP(cmd->as_opt<cmd::analyze_cmd>())};
-        const auto&  opts{analyze.get_opts()};
+        const mock_argv args{"ghoti",
+                             "analyze",
+                             "--test",
+                             "--emit-gir=a.gir",
+                             "--emit-uir=a.uir",
+                             "-M",
+                             "release_fast",
+                             "-m",
+                             "lib,lib/lib.gh",
+                             "main.gh"};
+        clap::parser    p{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(p.parse())};
+        const auto&     analyze{UNWRAP(cmd->as_opt<cmd::analyze_cmd>())};
+        const auto&     opts{analyze.get_opts()};
         CHECK(analyze.is_test());
         CHECK(UNWRAP(opts.emit_gir_path) == "a.gir");
         CHECK(UNWRAP(opts.emit_uir_path) == "a.uir");
@@ -593,7 +594,7 @@ TEST_CASE("analyze subcommand parser") {
                                          "--emit-asm",
                                          "--object",
                                          "-l")};
-        mock_argv          args{"ghoti", "analyze", "main.gh", flag, "x"};
+        const mock_argv    args{"ghoti", "analyze", "main.gh", flag, "x"};
         std::ostringstream error_ss;
         clap::parser       parser{args.argc(), args.argv(), error_ss, false};
         CHECK_FALSE(parser.parse());
@@ -601,15 +602,15 @@ TEST_CASE("analyze subcommand parser") {
 }
 
 TEST_CASE("lsp rejects negative debounce and file-cap values") {
-    const auto flag{GENERATE(as<std::string_view>{}, "--debounce-ms", "--workspace-file-cap")};
-    mock_argv  args{"ghoti", "lsp", flag, "-1"};
+    const auto      flag{GENERATE(as<std::string_view>{}, "--debounce-ms", "--workspace-file-cap")};
+    const mock_argv args{"ghoti", "lsp", flag, "-1"};
     std::ostringstream error_ss;
     clap::parser       parser{args.argc(), args.argv(), error_ss, false};
     CHECK_FALSE(parser.parse());
 }
 
 TEST_CASE("lsp takes the analysis flags as defaults, refusing a bad mode or module") {
-    mock_argv          good{"ghoti",
+    const mock_argv    good{"ghoti",
                             "lsp",
                             "--target",
                             "x86_64-linux-gnu",
@@ -627,22 +628,22 @@ TEST_CASE("lsp takes the analysis flags as defaults, refusing a bad mode or modu
     clap::parser       accepted{good.argc(), good.argv(), error_ss, false};
     CHECK(accepted.parse());
 
-    mock_argv    bad_mode{"ghoti", "lsp", "-M", "fastest"};
-    clap::parser refused_mode{bad_mode.argc(), bad_mode.argv(), error_ss, false};
+    const mock_argv bad_mode{"ghoti", "lsp", "-M", "fastest"};
+    clap::parser    refused_mode{bad_mode.argc(), bad_mode.argv(), error_ss, false};
     CHECK_FALSE(refused_mode.parse());
-    mock_argv    bad_warning{"ghoti", "lsp", "-W", "unusd=error"};
-    clap::parser refused_warning{bad_warning.argc(), bad_warning.argv(), error_ss, false};
+    const mock_argv bad_warning{"ghoti", "lsp", "-W", "unusd=error"};
+    clap::parser    refused_warning{bad_warning.argc(), bad_warning.argv(), error_ss, false};
     CHECK(UNWRAP_ERR(refused_warning.parse()) == clap::error::INVALID_WARNING);
-    mock_argv    bad_level{"ghoti", "lsp", "-W", "unused=loud"};
-    clap::parser refused_level{bad_level.argc(), bad_level.argv(), error_ss, false};
+    const mock_argv bad_level{"ghoti", "lsp", "-W", "unused=loud"};
+    clap::parser    refused_level{bad_level.argc(), bad_level.argv(), error_ss, false};
     CHECK(UNWRAP_ERR(refused_level.parse()) == clap::error::INVALID_WARNING);
-    mock_argv    bad_module{"ghoti", "lsp", "-m", "nocomma"};
-    clap::parser refused_module{bad_module.argc(), bad_module.argv(), error_ss, false};
+    const mock_argv bad_module{"ghoti", "lsp", "-m", "nocomma"};
+    clap::parser    refused_module{bad_module.argc(), bad_module.argv(), error_ss, false};
     CHECK(UNWRAP_ERR(refused_module.parse()) == clap::error::INVALID_MODULE_SPEC);
 }
 
 TEST_CASE("fmt with a missing path fails instead of falling back to stdin") {
-    mock_argv          args{"ghoti", "fmt", "definitely_missing_file_4242.gh"};
+    const mock_argv    args{"ghoti", "fmt", "definitely_missing_file_4242.gh"};
     std::ostringstream error_ss;
     clap::parser       parser{args.argc(), args.argv(), error_ss, false};
     CHECK(UNWRAP_ERR(parser.parse()) == clap::error::FILE_NOT_FOUND);
@@ -653,9 +654,9 @@ TEST_CASE("fmt takes --verbose") {
     const auto verbose_for{[](std::vector<std::string> extra) {
         std::vector<std::string> argv{"ghoti", "fmt"};
         argv.insert(argv.end(), extra.begin(), extra.end());
-        mock_argv    args{argv};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
+        const mock_argv args{argv};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
         return UNWRAP(cmd->as_opt<cmd::formatter>()).get_opts().verbose;
     }};
     CHECK_FALSE(verbose_for({}));

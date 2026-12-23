@@ -164,7 +164,7 @@ auto unwrap::flow_output(const flow_result& flow, const unwrap_shape& shape) -> 
 
 auto unwrap::propagation_for(const operand& op, const unwrap_shape& shape, const source& src)
     -> result<propagation> {
-    auto& ctx{a_.comp_.ctx()};
+    const auto& ctx{a_.comp_.ctx()};
     if (!a_.fn_) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -180,12 +180,12 @@ auto unwrap::propagation_for(const operand& op, const unwrap_shape& shape, const
                                "be written explicitly rather than inferred with 'auto'");
     }
 
-    auto& operand_type{a_.type_of(op)};
+    const auto& operand_type{a_.type_of(op)};
     // A generator's `?` rebuilds the residual as an item, which it yields last
-    const bool yields_items{a_.generating_ && a_.generating_->kind != frame_kind::ASYNC};
-    auto&      ret{yields_items ? *a_.generating_->yields : unref(*a_.fn_->return_type)};
-    auto&      named{yields_items ? ret : *a_.fn_->return_type};
-    const auto rewrap{TRY(prelude_impl(ret, "Rewrappable", src))};
+    const bool  yields_items{a_.generating_ && a_.generating_->kind != frame_kind::ASYNC};
+    auto&       ret{yields_items ? *a_.generating_->yields : unref(*a_.fn_->return_type)};
+    const auto& named{yields_items ? ret : *a_.fn_->return_type};
+    const auto  rewrap{TRY(prelude_impl(ret, "Rewrappable", src))};
 
     // A `test` block has no result to rebuild, so a residual there fails the test, like Zig's `try`
     if (!rewrap && a_.fn_->is_test) {
@@ -224,9 +224,9 @@ auto unwrap::propagation_for(const operand& op, const unwrap_shape& shape, const
     // An impl without a `From` type is reported by its conformance check
     if (!from) { return stdx::err{stop::POISON}; }
 
-    auto&      residual{*shape.residual};
-    const bool to_any_error{residual.get_kind() == types::type_kind::ENUM &&
-                            synthesized{a_}.is_any_error(*from)};
+    const auto& residual{*shape.residual};
+    const bool  to_any_error{residual.get_kind() == types::type_kind::ENUM &&
+                             synthesized{a_}.is_any_error(*from)};
     if (!types::is_same_unqualified(residual, *from) && !types::is_assignable(residual, *from) &&
         !types::is_implicit_widenable(residual, *from) && !to_any_error) {
         std::string reason;
@@ -281,8 +281,8 @@ auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
     auto&       operand_type{a_.type_of(op)};
     if (operand_type.is_poison()) { return stdx::err{stop::POISON}; }
 
-    auto&      ctx{a_.comp_.ctx()};
-    const auto shape{TRY(unwrap_shape_of(operand_type, src))};
+    const auto& ctx{a_.comp_.ctx()};
+    const auto  shape{TRY(unwrap_shape_of(operand_type, src))};
     if (!shape) {
         // A two-field tagged union is likely meant to unwrap
         std::string note;
@@ -362,10 +362,10 @@ auto unwrap::comptime_flow(ref                 operand_ref,
                            const operand&      op,
                            const unwrap_shape& shape,
                            const source&       src) -> result<flow_result> {
-    auto& ctx{a_.comp_.ctx()};
-    auto& pool{a_.comp_.constants()};
-    auto& operand_type{a_.type_of(op)};
-    auto& target{unref(operand_type)};
+    auto&       ctx{a_.comp_.ctx()};
+    const auto& pool{a_.comp_.constants()};
+    auto&       operand_type{a_.type_of(op)};
+    auto&       target{unref(operand_type)};
 
     // A `let mut` is the memory `branch` sees, so a capture by reference writes into it
     stdx::option<comptime_place> place;
@@ -496,8 +496,8 @@ auto unwrap::capture_shape(const operand&                      op,
     auto& operand_type{a_.type_of(op)};
     if (operand_type.is_poison()) { return stdx::err{stop::POISON}; }
 
-    auto&      ctx{a_.comp_.ctx()};
-    const auto shape{TRY(unwrap_shape_of(operand_type, src))};
+    const auto& ctx{a_.comp_.ctx()};
+    const auto  shape{TRY(unwrap_shape_of(operand_type, src))};
     if (!shape) {
         return a_.comp_.report(a_.u_,
                                cond_src,

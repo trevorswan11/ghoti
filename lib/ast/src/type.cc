@@ -116,13 +116,13 @@ auto explicit_function_type::parse(ast::parser& parser, bool allow_trailing_brac
 
             // There are no default values for parameters, and they must be explicitly typed
             auto type{TRY(explicit_type::parse(parser))};
-            if (type.is<identifier_expr>()) {
-                // noreturn is not allowed for parameters
-                if (type.get_token_type() == syntax::token_type_t::NORETURN) {
-                    return make_syntax_err("Function parameter types may not be marked `noreturn`",
-                                           syntax::error::FN_PARAMETER_IS_NORETURN,
-                                           parser.get_span_of(type));
-                }
+            if (type.is<identifier_expr>() &&
+                (type.get_token_type() == syntax::token_type_t::NORETURN))
+            // noreturn is not allowed for parameters
+            {
+                return make_syntax_err("Function parameter types may not be marked `noreturn`",
+                                       syntax::error::FN_PARAMETER_IS_NORETURN,
+                                       parser.get_span_of(type));
             }
 
             parameter_types.emplace_back(type);

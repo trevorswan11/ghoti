@@ -29,8 +29,8 @@ namespace {
 using namespace std::chrono_literals;
 
 [[nodiscard]] auto slurp(const std::filesystem::path& path) -> std::string {
-    std::ifstream     in{path, std::ios::binary};
-    std::stringstream ss;
+    const std::ifstream in{path, std::ios::binary};
+    std::stringstream   ss;
     ss << in.rdbuf();
     return ss.str();
 }
@@ -67,8 +67,8 @@ auto compile_c(std::string_view             language,
 [[nodiscard]] auto run_c_against(std::string_view library,
                                  std::string_view check_body,
                                  std::string_view c_helpers = "") -> u32 {
-    codegen::llvm_scope scope;
-    tempdir             dir{"emit_h_c"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"emit_h_c"};
     dir.write("lib.gh", library);
     std::ostringstream err;
     cmd::build_obj     lib_cmd{{.input_path  = dir.path / "lib.gh",

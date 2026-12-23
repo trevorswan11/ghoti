@@ -163,7 +163,7 @@ class dumper {
         case payload_kind::PL: {
             record_reader reader{mod_, d.pl.extra};
             const auto    header_end{out_.size()};
-            out_ += " ";
+            out_ += ' ';
             fields(schema_of(t), reader, bodies, "");
             if (out_.size() == header_end + 1) { out_.pop_back(); }
             break;

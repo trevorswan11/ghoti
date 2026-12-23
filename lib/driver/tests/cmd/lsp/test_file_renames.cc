@@ -68,7 +68,7 @@ TEST_CASE("a moved file or folder lands where its destination says") {
 }
 
 TEST_CASE("moving a file updates the imports of it, and its own imports when its folder changes") {
-    fixture f;
+    const fixture f;
 
     // Within the same depth only the importer's path changes
     const auto renamed{
@@ -84,9 +84,9 @@ TEST_CASE("moving a file updates the imports of it, and its own imports when its
 }
 
 TEST_CASE("moving a folder updates the imports of every file in it") {
-    fixture    f;
-    const auto lib{f.b.parent_path()};
-    const auto moved{f.edits({{.from = lib, .to = lib.parent_path() / "pkg" / "lib"}})};
+    const fixture f;
+    const auto    lib{f.b.parent_path()};
+    const auto    moved{f.edits({{.from = lib, .to = lib.parent_path() / "pkg" / "lib"}})};
     CHECK(text_in(moved, f.a) == "pkg/lib/b.gh");
     CHECK(text_in(moved, f.b) == "../../c.gh");
 }

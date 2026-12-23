@@ -162,8 +162,8 @@ TEST_CASE("`excludes` is refused where a field's layout is fixed or it isn't a s
 }
 
 TEST_CASE("A write of an excluded field is checked at runtime only in safe builds") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     const auto body{GENERATE(as<std::string_view>{},
                              "return .{ .value = x };",
@@ -176,7 +176,8 @@ TEST_CASE("A write of an excluded field is checked at runtime only in safe build
         fmt::format("{} pub const f = fn(x: u32): N {{ {} }};", NON_ZERO, body))};
     ctx->sema_ctx.runtime_safety = safe;
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     CHECK(helpers::ir_text(*llvm_mod).contains("value excluded by field 'value'") == safe);
 }
 

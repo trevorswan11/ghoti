@@ -470,7 +470,7 @@ auto analyzer::analyze_field_val(inst_id inst) -> result<operand> {
     const bool proven{(bits & flags::PROVEN) != 0};
     // A loop's lowering calls `builtin`'s own helpers, which no program names
     if ((bits & flags::PRELUDE) != 0) { return comp_.prelude_decl(name, u_, src_of(inst)); }
-    const auto value{TRY([&] {
+    auto value{TRY([&] {
         const auto origin{break_origin_scope(object_ref, src_of(inst))};
         return field_value(object_ref, name, src_of(inst), !proven);
     }())};
@@ -647,7 +647,7 @@ auto analyzer::analyze_field_ptr(inst_id inst) -> result<operand> {
     const auto  object_ref{*rec.ref_field()};
     const auto  name{rec.str_field()};
     const auto  bits{rec.u32_field()};
-    const auto  out{TRY(field_ptr(inst, object_ref, name, (bits & flags::ASSIGNED) != 0, src))};
+    auto        out{TRY(field_ptr(inst, object_ref, name, (bits & flags::ASSIGNED) != 0, src))};
 
     // A destructuring's match proved this variant active, so its payload needs no check
     const auto field{out.as_opt<place>()};
@@ -672,8 +672,8 @@ auto analyzer::field_ptr(inst_id          inst,
     const auto index{comptime_value(object)};
     const auto m{object.as_opt<module_ref>()};
     if (m || (index && comp_.constants().is_type(*index))) {
-        const auto member{TRY(m ? modules{*this}.module_member(*m, name, src)
-                                : member_of(comp_.constants().type_at(*index), name, src))};
+        auto member{TRY(m ? modules{*this}.module_member(*m, name, src)
+                          : member_of(comp_.constants().type_at(*index), name, src))};
         if (is_comptime()) {
             if (const auto g{member.as_opt<global_const>()}) {
                 addressed_globals_.insert_or_assign(inst, g->symbol);
@@ -718,7 +718,7 @@ auto analyzer::field_ptr(inst_id          inst,
     // A field of a compile-time value is known so reading it needs no storage
     if (const auto known{comptime_value(object)}) {
         if (!assigned) { return comptime_field(*known, name, src); }
-        if (const auto field{TRY(comptime_field(*known, name, src))};
+        if (auto field{TRY(comptime_field(*known, name, src))};
             type_of(field).get_kind() == types::type_kind::REFERENCE) {
             return field;
         }
@@ -782,7 +782,7 @@ auto analyzer::field_ptr(inst_id          inst,
         return operand{gir::value{at, ptr_type}};
     }
 
-    const auto field{TRY(field_place(base, name, src))};
+    auto field{TRY(field_place(base, name, src))};
 
     // Assigning a tagged union's field makes it the active one before the value is computed
     if (assigned && field.pending) {
@@ -796,9 +796,9 @@ auto analyzer::field_ptr(inst_id          inst,
 }
 
 auto analyzer::index_operand(ref index_ref, const source& src) -> result<gir::value> {
-    const auto quiet{without_origin_hint()};
-    const auto index{TRY(resolve_value(index_ref, src))};
-    auto&      type{type_of(index)};
+    const auto  quiet{without_origin_hint()};
+    const auto  index{TRY(resolve_value(index_ref, src))};
+    const auto& type{type_of(index)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
     if (type.get_kind() == types::type_kind::COMPTIME_INT) {
         return as_runtime(
@@ -1036,7 +1036,7 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
 
     // A pack's element is the value it holds, a slice reached in its slot
     if (const auto pack{object.as_opt<pack_ref>()}) {
-        const auto element{TRY(pack_elem(*pack, index_ref, src))};
+        auto element{TRY(pack_elem(*pack, index_ref, src))};
         if (const auto slot{element.as_opt<slot_value>()}; slot && !is_comptime()) {
             return operand{
                 place{.address = slot->address, .pointee = slot->type, .is_mutable = false}};
@@ -1283,7 +1283,7 @@ auto analyzer::local_constant_address(ref           operand_ref,
 
 auto analyzer::writable_place(ref operand_ref, const operand& target, const source& src)
     -> result<bool> {
-    auto& type{type_of(target)};
+    const auto& type{type_of(target)};
     // A reference held is passed on, as writable as it already is
     if (type.get_kind() == types::type_kind::REFERENCE) { return !type.is_constant(); }
     if (target.is<comptime_place>()) { return true; }
@@ -1294,7 +1294,7 @@ auto analyzer::writable_place(ref operand_ref, const operand& target, const sour
 auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
     -> result<operand> {
     // `&mut?` takes the mutability of what it refers to, so it never requires a mutable place
-    const auto target{TRY(resolve(operand_ref, src))};
+    auto       target{TRY(resolve(operand_ref, src))};
     const bool is_mut{
         (bits & flags::MUT) != 0 && (bits & flags::POLY) == 0 &&
         ((bits & flags::LENIENT) == 0 || TRY(writable_place(operand_ref, target, src)))};
@@ -1632,7 +1632,7 @@ auto analyzer::read_through_pointer(const operand& ptr, const source& src) -> re
 auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto& src{src_of(inst)};
-    const auto  ptr{TRY(resolve_value(d.un.operand, src))};
+    auto        ptr{TRY(resolve_value(d.un.operand, src))};
     const bool  as_place{(d.un.aux & flags::DEREF_PLACE) != 0};
     // `^*r` only names where an opaque lies, which reading it would need a size for
     if (const auto pointee{types::pointee_of(type_of(ptr))}; pointee && !as_place) {
@@ -1650,7 +1650,7 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
         if (as_place) { return operand{*memory}; }
 
         // A slice read through a pointer cast to or from its sentinel form takes that form
-        const auto loaded{load_comptime(*memory)};
+        auto       loaded{load_comptime(*memory)};
         auto&      pointee{*types::pointee_of(type_of(ptr))};
         const auto known{comptime_value(loaded)};
         const auto want{pointee.get_data().as_opt<types::slice>()};
@@ -1682,7 +1682,7 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
 
     // An address of storage only the running program has, or one made from an integer
     if (is_comptime()) { return comp_.needs_runtime(u_, src); }
-    auto& type{type_of(ptr)};
+    const auto& type{type_of(ptr)};
     if (type.get_kind() == types::type_kind::SLICE) {
         return deref_slice(d.un.operand, ptr, as_place, src);
     }
@@ -1699,7 +1699,7 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
         return ptr;
     }
 
-    const auto target{TRY(pointer_place(ptr, src))};
+    auto target{TRY(pointer_place(ptr, src))};
     if (as_place) { return target; }
     // An aggregate is read where it lies, so a field or element of it is addressed in place
     if (types::is_structural(target.pointee->get_kind())) {
@@ -1741,7 +1741,7 @@ auto analyzer::deref_slice(ref operand_ref, const operand& slice, bool as_place,
         return exact ? exact->to_i128() : stdx::none;
     }};
     // An open end is the end of the array sliced
-    const auto open_end{[&]() -> stdx::option<i128> {
+    const auto open_end{[&] -> stdx::option<i128> {
         const auto object{resolve(object_ref, src)};
         if (!object) { return stdx::none; }
         auto&      type{type_of(*object)};
@@ -1773,8 +1773,7 @@ auto analyzer::deref_slice(ref operand_ref, const operand& slice, bool as_place,
         builder_.emit_get_element_ptr(slot, {usize_constant(SLICE_PTR_FIELD)}, array_ptr)};
     const gir::value address{builder_.emit_load(gir::value{ptr_at, array_ptr}, array_ptr),
                              array_ptr};
-    const place      target{
-        .address = address, .pointee = &array, .is_mutable = mut == types::mut::MUTABLE};
+    place target{.address = address, .pointee = &array, .is_mutable = mut == types::mut::MUTABLE};
     if (as_place) { return target; }
     return slot_value{.address = address, .type = &array, .is_mutable = target.is_mutable};
 }
@@ -1832,7 +1831,7 @@ auto analyzer::entry_aggregate(const operand& op, const source& src)
         builder_.set_splice(splicing);
     })};
     const auto value{TRY(as_runtime(op, src))};
-    const auto built{spill(value, *value.type, false)};
+    auto       built{spill(value, *value.type, false)};
     entry_built_.insert_or_assign(*known, built);
     return built;
 }
@@ -1901,8 +1900,9 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
 
         // A packed union's fields share its bits, so any of them reads them
         if (un->active_field != name && ut.is_bit_packed() && !un->payload.empty()) {
-            const auto active{std::ranges::find(ut.field_names, un->active_field)};
-            auto&      active_type{ut.type_at(static_cast<usize>(active - ut.field_names.begin()))};
+            const auto  active{std::ranges::find(ut.field_names, un->active_field)};
+            const auto& active_type{
+                ut.type_at(static_cast<usize>(active - ut.field_names.begin()))};
             const auto payload{un->payload.front()};
             const auto bits{TRY(bits_of(payload, active_type, src))};
             auto&      field_type{ut.type_at(index)};
@@ -1912,9 +1912,10 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
 
         // An untagged union's fields share its bytes
         if (un->active_field != name && ut.is_untagged && !un->payload.empty()) {
-            const auto active{std::ranges::find(ut.field_names, un->active_field)};
-            auto&      active_type{ut.type_at(static_cast<usize>(active - ut.field_names.begin()))};
-            auto&      field_type{ut.type_at(index)};
+            const auto  active{std::ranges::find(ut.field_names, un->active_field)};
+            const auto& active_type{
+                ut.type_at(static_cast<usize>(active - ut.field_names.begin()))};
+            auto& field_type{ut.type_at(index)};
 
             // One of the same size reads them as its own type
             const auto layout{comp_.ctx().target_info.layout};
@@ -1957,7 +1958,7 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
                                  !types::holds_type_values(*elem)};
                 const auto align{sized ? TRY(effective_alignment(*elem, stdx::none, src))
                                        : types::make_alignment(1)};
-                return pool.intern(u64{types::to_bytes(align)}, ptr_type);
+                return pool.intern(types::to_bytes(align), ptr_type);
             }
 
             for (const auto element : agg->elements) {
@@ -2009,7 +2010,7 @@ auto analyzer::untyped_address(const source& src) -> stdx::err<stop> {
 
 auto analyzer::no_field(types::type& type, std::string_view name, const source& src)
     -> stdx::err<stop> {
-    auto& ctx{comp_.ctx()};
+    const auto& ctx{comp_.ctx()};
     if (const auto en{type.get_data().as_opt<types::enum_t>()};
         en && std::ranges::contains(en->variant_names, name)) {
         return comp_.report(

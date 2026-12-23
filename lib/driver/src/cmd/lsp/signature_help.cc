@@ -121,8 +121,10 @@ struct open_bracket {
     -> std::string_view {
     const auto& first{tokens[path.front()]};
     const auto& last{tokens[path.back()]};
+    // NOLINTBEGIN(bugprone-suspicious-stringview-data-usage): both pointers are into one source
     return {first.slice.data(),
             static_cast<usize>(last.slice.data() + last.slice.size() - first.slice.data())};
+    // NOLINTEND(bugprone-suspicious-stringview-data-usage)
 }
 
 // `name(a, b): R` from parameter texts, recording where each one sits in the label

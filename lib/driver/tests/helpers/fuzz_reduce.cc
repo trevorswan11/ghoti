@@ -273,6 +273,7 @@ auto reduce_session(const harness&                        h,
             std::move(middle),
             [&](const std::vector<std::string>& candidates) {
                 std::vector<std::string> sessions;
+                sessions.reserve(candidates.size());
                 for (const auto& candidate : candidates) {
                     sessions.emplace_back(concat(head) + candidate + concat(tail));
                 }
@@ -295,6 +296,7 @@ auto reduce_session(const harness&                        h,
             const auto message{middle[m]};
             const auto texts_fail{[&](const std::vector<std::string>& texts) {
                 std::vector<std::string> candidates;
+                candidates.reserve(texts.size());
                 for (const auto& t : texts) {
                     candidates.emplace_back(with_document_text(message, t));
                 }

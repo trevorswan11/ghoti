@@ -20,7 +20,7 @@ auto contains(const std::vector<std::filesystem::path>& files, const std::filesy
 } // namespace
 
 TEST_CASE("discover_workspace_files finds .gh files recursively") {
-    tempdir dir{"scan_basic"};
+    const tempdir dir{"scan_basic"};
     dir.write("a.gh", "pub const a = 1;\n");
     dir.write("nested/b.gh", "pub const b = 1;\n");
     dir.write("not_ghoti.txt", "irrelevant\n");
@@ -32,7 +32,7 @@ TEST_CASE("discover_workspace_files finds .gh files recursively") {
 }
 
 TEST_CASE("discover_workspace_files is case-insensitive on the extension") {
-    tempdir dir{"scan_case"};
+    const tempdir dir{"scan_case"};
     dir.write("upper.GH", "pub const a = 1;\n");
 
     const auto files{lsp::discover_workspace_files({dir.path})};
@@ -40,7 +40,7 @@ TEST_CASE("discover_workspace_files is case-insensitive on the extension") {
 }
 
 TEST_CASE("discover_workspace_files skips excluded directories") {
-    tempdir dir{"scan_excluded"};
+    const tempdir dir{"scan_excluded"};
     dir.write("real.gh", "pub const a = 1;\n");
     dir.write(".git/HEAD.gh", "pub const fake = 1;\n");
     dir.write(".zig-cache/stale.gh", "pub const fake = 1;\n");
@@ -54,7 +54,7 @@ TEST_CASE("discover_workspace_files skips excluded directories") {
 }
 
 TEST_CASE("discover_workspace_files skips hidden directories") {
-    tempdir dir{"scan_hidden"};
+    const tempdir dir{"scan_hidden"};
     dir.write("real.gh", "pub const a = 1;\n");
     dir.write(".worktrees/copy/lib/std/start.gh", "pub const fake = 1;\n");
     dir.write(".vscode/x.gh", "pub const fake = 1;\n");
@@ -65,7 +65,7 @@ TEST_CASE("discover_workspace_files skips hidden directories") {
 }
 
 TEST_CASE("discover_workspace_files returns nothing for a root with no .gh files") {
-    tempdir dir{"scan_empty"};
+    const tempdir dir{"scan_empty"};
     dir.write("readme.md", "nothing to see here\n");
 
     CHECK(lsp::discover_workspace_files({dir.path}).empty());

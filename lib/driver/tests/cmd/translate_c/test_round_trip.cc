@@ -110,8 +110,8 @@ pub const main = fn(): i32 {
 } // namespace
 
 TEST_CASE("A library's emitted header translates back to declarations a program links against") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"translate_c_round_trip"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"translate_c_round_trip"};
     dir.write("lib.gh", LIBRARY);
     dir.write("main.gh", CLIENT);
 
@@ -154,8 +154,8 @@ TEST_CASE("Real C library headers read into modules the compiler accepts", "[.tr
                                       "signal.h",
                                       "setjmp.h")};
     CAPTURE(header);
-    codegen::llvm_scope scope;
-    tempdir             dir{"translate_c_real"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"translate_c_real"};
     dir.write("api.h", "#include <" + header + ">\n");
 
     cmd::translate::options opts{.header = dir.path / "api.h", .output = dir.path / "api.gh"};

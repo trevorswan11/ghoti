@@ -24,7 +24,7 @@ class vectors {
     explicit vectors(analyzer& a) noexcept : a_{a} {}
 
     // The vector a value of `type` reads as, directly or through a reference
-    [[nodiscard]] auto vector_read(types::type& type) -> stdx::option<types::type&>;
+    [[nodiscard]] static auto vector_read(types::type& type) -> stdx::option<types::type&>;
     // A known vector's lanes, none when it isn't known
     [[nodiscard]] auto lanes_of(const operand& op, const types::element_count& len)
         -> stdx::option<std::vector<ip::index>>;

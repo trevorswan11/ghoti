@@ -154,7 +154,7 @@ constexpr u64 MAX_COMPTIME_INT_BITS{u64{1} << 24};
 
 } // namespace
 
-auto arith::folds_exactly(const types::type& t) const -> bool {
+auto arith::folds_exactly(const types::type& t) -> bool {
     return t.get_kind() != types::type_kind::INT || types::int_width(t) <= 128;
 }
 
@@ -287,7 +287,7 @@ auto arith::analyze_binary(inst_id inst, tag t) -> result<operand> {
     // A compound assignment stores through the reference its left side was read through. A
     // union's tag is compared through the reference
     const auto reads_through{[&](const operand& op) {
-        auto& type{a_.type_of(op)};
+        const auto& type{a_.type_of(op)};
         return type.get_kind() == types::type_kind::REFERENCE && !a_.is_comptime() &&
                !types::pointee_of(type)->get_data().is<types::union_t>();
     }};
@@ -408,8 +408,8 @@ auto arith::analyze_binary(inst_id inst, tag t) -> result<operand> {
 
     // A range capture takes the other side's integer type when that holds every value it takes
     const auto narrows_to{[&](const operand& capture, const operand& other) {
-        const auto slot{capture.as_opt<slot_value>()};
-        auto&      target{a_.type_of(other)};
+        const auto  slot{capture.as_opt<slot_value>()};
+        const auto& target{a_.type_of(other)};
         return slot && slot->range && types::is_integer(target.get_kind()) &&
                !types::is_same_unqualified(*slot->type, target) &&
                types::comptime_int_fits(slot->range->lo, target, a_.comp_.ptr_bits()) &&
@@ -502,7 +502,7 @@ auto arith::analyze_binary(inst_id inst, tag t) -> result<operand> {
         const auto& ptr{lhs_ptr ? lhs : rhs};
         const auto& count{lhs_ptr ? rhs : lhs};
         // A step is one pointee, which an opaque pointee has no size for
-        auto& stepped{a_.type_of(ptr)};
+        const auto& stepped{a_.type_of(ptr)};
         if (const auto pointee{types::pointee_of(stepped)};
             pointee && pointee->get_kind() == types::type_kind::OPAQUE) {
             return a_.comp_.report(
@@ -623,8 +623,8 @@ auto arith::compare_out_of_range(const binary_info& info, const operand& lhs, co
     if (info.cls != op_class::EQUALITY && info.cls != op_class::ORDERING) { return stdx::none; }
 
     const auto outside{[&](const operand& typed, const operand& untyped) -> stdx::option<bool> {
-        auto&      type{a_.type_of(typed)};
-        const auto known{a_.comptime_value(untyped)};
+        const auto& type{a_.type_of(typed)};
+        const auto  known{a_.comptime_value(untyped)};
         if (!types::is_integer(type.get_kind()) || !known ||
             !types::is_comptime_numeric(a_.type_of(untyped).get_kind())) {
             return stdx::none;
@@ -747,7 +747,7 @@ auto arith::widened_arithmetic(ref r, types::type& target, const source& src)
     const auto untyped_inst{as_inst(untyped(lhs) ? d.bin.lhs : d.bin.rhs)};
     if (untyped_inst && a_.mod().tag_of(*untyped_inst) == tag::builtin) { return stdx::none; }
 
-    const auto widened{[&](const operand& op) -> result<gir::value> {
+    const auto  widened{[&](const operand& op) -> result<gir::value> {
         if (untyped(op)) {
             return a_.as_runtime(
                 TRY(a_.coerce_to(op, target, src, {.what = use_site::kind::STORE})), src);
@@ -761,7 +761,7 @@ auto arith::widened_arithmetic(ref r, types::type& target, const source& src)
         return gir::value{a_.builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, value, target),
                           target};
     }};
-    auto&      typed_type{untyped(lhs) ? a_.type_of(rhs) : a_.type_of(lhs)};
+    const auto& typed_type{untyped(lhs) ? a_.type_of(rhs) : a_.type_of(lhs)};
     if (!types::is_integer(typed_type.get_kind()) ||
         types::is_same_unqualified(typed_type, target) ||
         !types::is_implicit_widenable(typed_type, target)) {
@@ -1252,8 +1252,8 @@ auto arith::fold_unary(tag t, const operand& value, types::type& type) -> stdx::
 
 auto arith::analyze_int_only(inst_id inst) -> result<operand> {
     const auto& src{a_.src_of(inst)};
-    const auto  value{TRY(a_.resolve_value(a_.mod().data_of(inst).un.operand, src))};
-    auto&       type{a_.type_of(value)};
+    auto        value{TRY(a_.resolve_value(a_.mod().data_of(inst).un.operand, src))};
+    const auto& type{a_.type_of(value)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
     if (!types::is_integer(type.get_kind()) && type.get_kind() != types::type_kind::COMPTIME_INT) {
         return a_.comp_.report(a_.u_,
@@ -1445,7 +1445,7 @@ auto arith::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
     const auto  rhs_body{rec.body_field()};
     // A reference side is read for the `bool` it refers to, as other operators read one
     const auto given{TRY(a_.resolve_value(lhs_ref, src))};
-    const auto lhs{TRY(read_reference(given, src))};
+    auto       lhs{TRY(read_reference(given, src))};
     auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
 
     // Both sides of a vector `and` / `or` run, combining lane by lane
@@ -1512,7 +1512,7 @@ auto arith::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
         // A right side that returns or traps leaves nothing after it to read the result
         if (a_.jump_ || a_.terminated()) { return operand{pool.intern(!is_and, bool_type)}; }
         ASSERT(out.yielded, "a right side that doesn't jump or trap yields its value");
-        const auto rhs{TRY(as_bool(*out.yielded))};
+        auto rhs{TRY(as_bool(*out.yielded))};
         if (a_.is_comptime() || !a_.gir_fn_ || a_.comptime_value(rhs)) { return rhs; }
 
         // A runtime body keeps the result in its slot, where both paths meet at one load

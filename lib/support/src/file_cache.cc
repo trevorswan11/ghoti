@@ -10,6 +10,7 @@
 #include <string_view>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -49,7 +50,7 @@ constexpr std::chrono::minutes ABANDONED_AFTER{2};
 template <typename Visit>
 auto each_stamp(const std::filesystem::path& cached, Visit&& visit) -> void {
     const auto listed{path_utils::read_file(sources_list(cached))};
-    for (auto line_range : std::views::split(std::string_view{listed}, '\n')) {
+    for (const auto line_range : std::views::split(std::string_view{listed}, '\n')) {
         const std::string_view line{line_range.begin(), line_range.end()};
         if (!line.empty() && !visit(line)) { return; }
     }
@@ -89,7 +90,7 @@ auto each_stamp(const std::filesystem::path& cached, Visit&& visit) -> void {
 
 auto project_root(const std::filesystem::path& folder) -> std::filesystem::path {
     std::error_code ec;
-    const auto      start{std::filesystem::absolute(folder, ec)};
+    auto            start{std::filesystem::absolute(folder, ec)};
     for (auto dir{start}; !dir.empty(); dir = dir.parent_path()) {
         if (path_utils::is_file(dir / MANIFEST_NAME)) { return dir; }
         if (dir == dir.parent_path()) { break; }
@@ -200,7 +201,7 @@ auto prune_unused(const std::filesystem::path& dir, std::chrono::hours age) -> v
     }
 }
 
-build_lock::build_lock(const std::filesystem::path& cached) : path_{cached} {
+build_lock::build_lock(std::filesystem::path cached) : path_{std::move(cached)} {
     path_ += ".lock";
     std::error_code ec;
     std::filesystem::create_directories(path_.parent_path(), ec);

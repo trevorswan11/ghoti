@@ -237,6 +237,7 @@ class tree_builder {
         }
         if (first_step == step_kind::FIELD) {
             std::vector<std::string> fields;
+            fields.reserve(parts.size());
             for (const auto& [at, text] : parts) {
                 fields.emplace_back(fmt::format(".{} = {}", tree_.occurrences[at].name, text));
             }
@@ -291,11 +292,9 @@ class tree_builder {
         switch (first.cells[col_idx]->kind) {
         case node_kind::RECORD:
         case node_kind::ARRAY:
-        case node_kind::DEREF:  return expand(std::move(rows), std::move(columns), col_idx, path);
-        case node_kind::VARIANT:
-            return variants(std::move(rows), std::move(columns), col_idx, path);
-        case node_kind::ENUM_VALUE:
-            return enums(std::move(rows), std::move(columns), col_idx, path);
+        case node_kind::DEREF:   return expand(std::move(rows), std::move(columns), col_idx, path);
+        case node_kind::VARIANT: return variants(rows, std::move(columns), col_idx, path);
+        case node_kind::ENUM_VALUE: return enums(rows, std::move(columns), col_idx, path);
         case node_kind::BOOL_VALUE:
             return bools(std::move(rows), std::move(columns), col_idx, path);
         case node_kind::INT_RANGE:
@@ -401,7 +400,7 @@ class tree_builder {
         return columns;
     }
 
-    auto variants(std::vector<row>           rows,
+    auto variants(const std::vector<row>&    rows,
                   std::vector<usize>         columns,
                   usize                      col,
                   std::vector<witness_step>& path) -> usize {
@@ -496,7 +495,7 @@ class tree_builder {
         return target;
     }
 
-    auto enums(std::vector<row>           rows,
+    auto enums(const std::vector<row>&    rows,
                std::vector<usize>         columns,
                usize                      col,
                std::vector<witness_step>& path) -> usize {
@@ -604,7 +603,8 @@ class tree_builder {
             }
         }
         std::ranges::sort(cuts);
-        cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+        const auto repeated{std::ranges::unique(cuts)};
+        cuts.erase(repeated.begin(), repeated.end());
 
         struct piece {
             big_int            lo;

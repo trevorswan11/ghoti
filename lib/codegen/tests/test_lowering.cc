@@ -33,11 +33,11 @@ TEST_CASE("Arithmetic, Loops and Multi-Function Calls") {
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto& fn_add{UNWRAP(llvm_mod->getFunction("add"))};
+    const auto& fn_add{UNWRAP(llvm_mod->getFunction("add"))};
     CHECK(fn_add.getReturnType()->isIntegerTy(64));
     CHECK(fn_add.arg_size() == 2);
 
-    auto& fn_comp{UNWRAP(llvm_mod->getFunction("compute"))};
+    const auto& fn_comp{UNWRAP(llvm_mod->getFunction("compute"))};
     CHECK(fn_comp.getReturnType()->isIntegerTy(64));
     CHECK(fn_comp.arg_size() == 1);
 }

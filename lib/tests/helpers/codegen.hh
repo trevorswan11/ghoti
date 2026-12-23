@@ -22,7 +22,7 @@
 
 namespace ghoti::tests::helpers {
 
-[[nodiscard]] auto ir_text(llvm::Module& mod) -> std::string;
+[[nodiscard]] auto ir_text(const llvm::Module& mod) -> std::string;
 
 auto emit_llvm_ir(helpers::sema_test_context&       test_ctx,
                   llvm::LLVMContext&                context,

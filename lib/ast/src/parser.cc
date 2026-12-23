@@ -601,7 +601,7 @@ auto parser::peek_error(syntax::token_type_t expected) -> syntax::diagnostic {
                              peek_token_};
 
     // A missing closer or separator goes right after the token before it
-    const auto spelling{[&]() -> std::string_view {
+    const auto spelling{[&] -> std::string_view {
         switch (expected) {
         case syntax::token_type_t::SEMICOLON: return ";";
         case syntax::token_type_t::RBRACE:    return "}";
@@ -687,11 +687,10 @@ auto parser::parse_statement(syntax::semicolon_behavior behavior)
     const auto nesting{TRY(enter_nesting())};
     // Not all decls are public so the condition needs to be rechecked
     if (current_token_is(syntax::token_type_t::PUBLIC)) {
-        switch (peek_token_.type) {
-        case syntax::token_type_t::IMPORT: return import_stmt::parse(*this);
-        default:                           return decl_stmt::parse(*this);
-        }
-    } else if (current_token_is(syntax::token_type_t::COMPTIME)) {
+        if (peek_token_is(syntax::token_type_t::IMPORT)) { return import_stmt::parse(*this); }
+        return decl_stmt::parse(*this);
+    }
+    if (current_token_is(syntax::token_type_t::COMPTIME)) {
         if (peek_token_is(syntax::token_type_t::LBRACE)) { return block_stmt::parse(*this, true); }
         if (peek_token_is(syntax::token_type_t::LET)) { return decl_stmt::parse(*this); }
         // `comptime x = ...` / `comptime x: T` is a declaration missing its `let mut`; an
@@ -707,9 +706,8 @@ auto parser::parse_statement(syntax::semicolon_behavior behavior)
         }()};
         if (missing_let) { return decl_stmt::parse(*this); }
         return expr_stmt::parse(*this, behavior);
-    } else if (current_token_.is_decl_token() && !starts_extern_type()) {
-        return decl_stmt::parse(*this);
     }
+    if (current_token_.is_decl_token() && !starts_extern_type()) { return decl_stmt::parse(*this); }
 
     switch (current_token_.type) {
     case syntax::token_type_t::BUILTIN_CFG: return cfg_stmt::parse(*this);

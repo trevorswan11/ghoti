@@ -134,10 +134,8 @@ auto is_valid_identifier_name(std::string_view name) noexcept -> bool {
     if (name.empty()) { return false; }
     if (!std::isalpha(static_cast<u8>(name[0])) && name[0] != '_') { return false; }
 
-    for (const auto c : name) {
-        if (!std::isalnum(static_cast<u8>(c)) && c != '_') { return false; }
-    }
-    return true;
+    return std::ranges::all_of(
+        name, [](const char c) { return std::isalnum(static_cast<u8>(c)) != 0 || c == '_'; });
 }
 
 } // namespace token_type

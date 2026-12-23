@@ -26,7 +26,7 @@ namespace {
 // `path` as written, or under `root` when it's relative
 [[nodiscard]] auto resolved(const std::string& path, const std::filesystem::path& root)
     -> std::filesystem::path {
-    std::filesystem::path written{path};
+    const std::filesystem::path written{path};
     return written.has_root_path() || root.empty() ? written : root / written;
 }
 
@@ -135,13 +135,13 @@ auto server_settings::read(json_view options, const std::filesystem::path& root)
     // A workspace keeps its translated headers in its own cache folder, as a build of it does
     if (!root.empty()) { config.cache_dir = file_cache::local_dir(root); }
     if (const auto steps{options.member("comptimeStepLimit").get_as_opt<u64>()}) {
-        config.comptime_step_limit = *steps == 0 ? stdx::none : stdx::option<u64>{*steps};
+        config.comptime_step_limit = *steps == 0 ? stdx::none : stdx::option<u64>{steps};
     }
     if (const auto seed{options.member("comptimeSeed").get_as_opt<u64>()}) {
-        config.comptime_seed = *seed;
+        config.comptime_seed = seed;
     }
     if (const auto bytes{options.member("comptimeHeapLimit").get_as_opt<u64>()}) {
-        config.comptime_heap_limit = *bytes == 0 ? stdx::none : stdx::option<u64>{*bytes};
+        config.comptime_heap_limit = *bytes == 0 ? stdx::none : stdx::option<u64>{bytes};
     }
     // An unchanged configuration keeps its object, so what was built for it stays usable
     if (!(config == *analysis)) { out.analysis = stdx::make_rc<const analysis_config>(config); }

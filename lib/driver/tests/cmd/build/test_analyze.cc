@@ -27,8 +27,8 @@ auto write_source(const tempfile& file, std::string_view source) -> void {
 }
 
 [[nodiscard]] auto slurp(const std::filesystem::path& p) -> std::string {
-    std::ifstream     in{p, std::ios::binary};
-    std::stringstream ss;
+    const std::ifstream in{p, std::ios::binary};
+    std::stringstream   ss;
     ss << in.rdbuf();
     return ss.str();
 }
@@ -42,7 +42,7 @@ TEST_CASE("analyze command execution") {
     }
 
     SECTION("A well-formed program passes and writes nothing") {
-        tempfile src_file{"test_analyze_ok.gh"};
+        const tempfile src_file{"test_analyze_ok.gh"};
         write_source(src_file, "pub const main = fn(): i32 {\n    return 3;\n};\n");
 
         std::ostringstream errors;
@@ -58,7 +58,7 @@ TEST_CASE("analyze command execution") {
     }
 
     SECTION("A semantic error fails the analysis and is printed") {
-        tempfile src_file{"test_analyze_bad.gh"};
+        const tempfile src_file{"test_analyze_bad.gh"};
         write_source(src_file, "pub const main = fn(): i32 {\n    return nope;\n};\n");
 
         std::ostringstream errors;
@@ -68,7 +68,7 @@ TEST_CASE("analyze command execution") {
     }
 
     SECTION("A syntax error is printed with what the rest of the program gets wrong") {
-        tempfile src_file{"test_analyze_recovered.gh"};
+        const tempfile src_file{"test_analyze_recovered.gh"};
         write_source(src_file,
                      "const helper = fn(): i32 {\n"
                      "    let a = 1;\n"
@@ -93,7 +93,7 @@ TEST_CASE("analyze command execution") {
     }
 
     SECTION("A syntax error alone still fails the analysis") {
-        tempfile src_file{"test_analyze_syntax_only.gh"};
+        const tempfile src_file{"test_analyze_syntax_only.gh"};
         write_source(src_file, "pub const main = fn(): i32 {\n    let a = ;\n    return 0;\n};\n");
 
         std::ostringstream errors;
@@ -104,9 +104,9 @@ TEST_CASE("analyze command execution") {
     }
 
     SECTION("--emit-gir and --emit-uir write their dumps") {
-        tempfile src_file{"test_analyze_emit.gh"};
-        tempfile gir_file{"test_analyze_emit.gir"};
-        tempfile uir_file{"test_analyze_emit.uir"};
+        const tempfile src_file{"test_analyze_emit.gh"};
+        tempfile       gir_file{"test_analyze_emit.gir"};
+        tempfile       uir_file{"test_analyze_emit.uir"};
         write_source(src_file,
                      "pub const add = fn(a: i64, b: i64): i64 {\n    return a + b;\n};\n");
 
@@ -121,7 +121,7 @@ TEST_CASE("analyze command execution") {
     }
 
     SECTION("--test analyzes the tests without running them") {
-        tempfile src_file{"test_analyze_tests.gh"};
+        const tempfile src_file{"test_analyze_tests.gh"};
         write_source(src_file, "test \"fails when run\" {\n    @require(1 == 2);\n}\n");
 
         cmd::analyze_cmd cmd{{.input_path = src_file}, true};
@@ -129,7 +129,7 @@ TEST_CASE("analyze command execution") {
     }
 
     SECTION("--test checks the test entry a build would force") {
-        tempfile src_file{"test_analyze_runner.gh"};
+        const tempfile src_file{"test_analyze_runner.gh"};
         write_source(src_file, "pub const test_runner = fn(): void {};\n");
 
         std::ostringstream errors;
@@ -144,8 +144,8 @@ TEST_CASE("analyze command execution") {
 
 TEST_CASE("analyze runs Sema") {
     SECTION("A program writes its GIR") {
-        tempfile src_file{"test_analyze_uir.gh"};
-        tempfile gir_file{"test_analyze_uir.gir"};
+        const tempfile src_file{"test_analyze_uir.gh"};
+        tempfile       gir_file{"test_analyze_uir.gir"};
         write_source(src_file,
                      "pub const add = fn(a: i64, b: i64): i64 {\n    return a + 2 * 3;\n};\n");
 
@@ -159,7 +159,7 @@ TEST_CASE("analyze runs Sema") {
     }
 
     SECTION("A semantic error is printed") {
-        tempfile src_file{"test_analyze_uir_bad.gh"};
+        const tempfile src_file{"test_analyze_uir_bad.gh"};
         write_source(src_file, "pub const f = fn(a: i32): bool {\n    return a;\n};\n");
 
         std::ostringstream errors;
@@ -169,7 +169,7 @@ TEST_CASE("analyze runs Sema") {
     }
 
     SECTION("A deprecated use is printed as a warning, which leaves the analysis passing") {
-        tempfile src_file{"test_analyze_uir_deprecated.gh"};
+        const tempfile src_file{"test_analyze_uir_deprecated.gh"};
         write_source(src_file,
                      "@[deprecated(\"use g\")] const f = fn(): i32 { return 1; };\n"
                      "pub const main = fn(): i32 { return f(); };\n");
@@ -181,8 +181,8 @@ TEST_CASE("analyze runs Sema") {
     }
 
     SECTION("A test build analyzes its tests with the entry code that runs them") {
-        tempfile src_file{"test_analyze_uir_test.gh"};
-        tempfile gir_file{"test_analyze_uir_test.gir"};
+        const tempfile src_file{"test_analyze_uir_test.gh"};
+        tempfile       gir_file{"test_analyze_uir_test.gir"};
         write_source(src_file, "test \"t\" { @expect(true); }\n");
 
         cmd::analyze_cmd cmd{{
@@ -202,7 +202,7 @@ TEST_CASE("analyze runs Sema") {
 }
 
 TEST_CASE("analyze stops on a path override that names no file") {
-    tempfile src_file{"test_analyze_bad_override.gh"};
+    const tempfile src_file{"test_analyze_bad_override.gh"};
     write_source(src_file, "pub const main = fn(): i32 { return 0; };\n");
 
     const std::string previous{get_env("GHOTI_STDLIB").value_or("")};

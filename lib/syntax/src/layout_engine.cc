@@ -456,7 +456,7 @@ auto layout_engine::measure_until_break(doc_id      doc,
     return doc_manager_[doc].visit(
         [&](docs::text t) { return consumed(static_cast<i64>(display_width(t.text))); },
         [&](const docs::concat& c) -> stdx::option<bool> {
-            for (auto child : c.children) {
+            for (const auto child : c.children) {
                 if (const auto done{measure_until_break(child, mode, width_left)}) { return done; }
             }
             return stdx::none;
@@ -490,7 +490,7 @@ auto layout_engine::measure_until_break(doc_id      doc,
             return stdx::none;
         },
         [&](const docs::fill& f) -> stdx::option<bool> {
-            for (auto part : f.parts) {
+            for (const auto part : f.parts) {
                 if (const auto done{measure_until_break(part, mode, width_left)}) { return done; }
             }
             return stdx::none;
@@ -518,7 +518,7 @@ auto layout_engine::measure(doc_id doc, i64& width_left) const noexcept -> bool 
             return width_left >= 0;
         },
         [&](const docs::concat& c) {
-            for (auto child : c.children) {
+            for (const auto child : c.children) {
                 if (!measure(child, width_left)) { return false; }
             }
             return true;

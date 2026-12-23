@@ -36,7 +36,7 @@ auto check_match(std::string_view text) -> void {
 } // namespace
 
 TEST_CASE("`@embed` is a file's bytes as a constant array") {
-    tempfile embedded{"ghoti_uir_embed"};
+    const tempfile embedded{"ghoti_uir_embed"};
     {
         std::ofstream out{embedded.path};
         out << "UirEmbed";

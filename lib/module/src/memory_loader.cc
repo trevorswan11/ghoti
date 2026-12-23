@@ -27,7 +27,7 @@ auto memory_loader::load(const std::filesystem::path& path)
     PROFILE_FUNCTION();
     auto normalized{normalize(path)};
     if (!normalized) { return make_mod_err(normalized.error()); }
-    auto it{files_.find(normalized->string())};
+    const auto it{files_.find(normalized->string())};
     if (it == files_.end()) {
         if (const auto core{find_core()}) {
             const auto relative{normalized->lexically_relative(core->parent_path())};

@@ -15,8 +15,8 @@ template <std::totally_ordered Key, typename Value> class sorted_vector_map {
   public:
     using value_type     = std::pair<Key, Value>;
     using container_type = std::vector<value_type>;
-    using iterator       = typename container_type::iterator;
-    using const_iterator = typename container_type::const_iterator;
+    using iterator       = container_type::iterator;
+    using const_iterator = container_type::const_iterator;
 
   public:
     // Replaces the value of an existing key, so the last write for a key wins
@@ -34,6 +34,8 @@ template <std::totally_ordered Key, typename Value> class sorted_vector_map {
     }
 
     [[nodiscard]] auto find(this auto&& self, const Key& key) noexcept {
+        // The doubled parentheses make this the member's reference type, const when `self` is
+        // NOLINTNEXTLINE(readability-redundant-parentheses)
         using result_t = stdx::option<decltype((self.entries_.front().second))>;
         const auto it{self.lower_bound(key)};
         if (it == self.entries_.end() || it->first != key) { return result_t{}; }

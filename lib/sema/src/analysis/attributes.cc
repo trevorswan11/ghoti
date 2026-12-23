@@ -55,6 +55,8 @@ auto declares_literal(const module_t& m, const decl& d, inst_id func) -> bool {
 
 auto attributes::attribute_arg_src(ref arg, const source& fallback) const -> const source& {
     if (const auto inst{as_inst(arg)}) { return a_.src_of(*inst); }
+    // Every caller's fallback outlives the call
+    // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
     return fallback;
 }
 
@@ -365,7 +367,7 @@ auto attributes::decl_attributes(const decl& d, const operand& value)
     // A declaration that names a function is checked as one, its literal's own list aside
     const auto fn{value.as_opt<function_ref>()};
     const bool callable{fn || value.is<generic_ref>()};
-    const auto resolved{TRY(fold_attributes(
+    auto       resolved{TRY(fold_attributes(
         body,
         {.target       = callable ? attribute_target::FN_DECL : attribute_target::DECL,
          .returns_void = fn && fn->fn->return_type->get_kind() == types::type_kind::VOID_,

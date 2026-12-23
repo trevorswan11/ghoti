@@ -10,9 +10,9 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/float128.hh"
 #include "types/ip/index.hh"
 #include "types/type.hh"
-#include "support/float128.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -46,7 +46,7 @@ class arith {
     [[nodiscard]] auto fold_float(const binary_info& info, types::type& peer, f128 lhs, f128 rhs)
         -> stdx::option<operand>;
     // Whether `gir::semantics` folds `t`'s values, which it does up to 128 bits
-    [[nodiscard]] auto folds_exactly(const types::type& t) const -> bool;
+    [[nodiscard]] static auto folds_exactly(const types::type& t) -> bool;
     // Whether the runtime instruction for `op` on `t` checks for overflow
     [[nodiscard]] auto checks_overflow(gir::semantics::int_op op, const types::type& t) const
         -> bool;

@@ -213,7 +213,7 @@ auto mutate_syntax(std::string_view              source,
     case REPLACE_FROM_PROGRAM: {
         const auto& span{spans[pick(rng, spans.size())]};
         if (const auto other{pick_span(spans, span.kind, rng)}) {
-            return splice(source, span.begin, span.end, std::string{text_of(source, *other)});
+            return splice(source, span.begin, span.end, text_of(source, *other));
         }
         break;
     }

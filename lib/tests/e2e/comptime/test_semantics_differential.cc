@@ -370,7 +370,7 @@ auto composite_routes() -> std::vector<diff::expr_template> {
 } // namespace
 
 // Operands of different types are converted to their peer type before they meet
-auto mixed_type_peers() -> std::vector<diff::expr_template> {
+static auto mixed_type_peers() -> std::vector<diff::expr_template> {
     struct peer_pair {
         diff::scalar_type narrow;
         diff::scalar_type peer;
@@ -480,7 +480,7 @@ TEST_CASE("Every operation folds on the other tier-1 targets") {
             families.emplace_back(float_casts());
             families.emplace_back(math_functions());
         }
-        for (auto templates : families) {
+        for (const auto& templates : families) {
             expect_agreement(templates, {.run = false, .triple = std::string{triple}});
         }
     }

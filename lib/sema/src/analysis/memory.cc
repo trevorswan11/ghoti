@@ -429,8 +429,8 @@ auto analyzer::comptime_range_copy(const operand&   dest,
 
 auto analyzer::comptime_fill(const operand& dest, const operand& value, const source& src)
     -> result<void> {
-    const auto into{TRY(comptime_range(dest, "@memset", src))};
-    auto&      ctx{comp_.ctx()};
+    const auto  into{TRY(comptime_range(dest, "@memset", src))};
+    const auto& ctx{comp_.ctx()};
 
     // Every value the fill writes is built and stored one at a time, so too many never finish
     if (saturating_mul(into.len, values_in(*into.elem)) > MAX_MATERIALIZED_ELEMENTS) {
@@ -499,7 +499,7 @@ auto analyzer::contents_element(stdx::option<ip::index> whole,
     // A slice's length is the only part of it stores reach
     if (container.get_kind() == types::type_kind::SLICE) {
         ASSERT(step.index == SLICE_LEN_FIELD, "a compile-time path steps only to a slice's length");
-        const auto len{[&]() -> stdx::option<u64> {
+        const auto len{[&] -> stdx::option<u64> {
             if (const auto memory{data.as_opt<ip::memory_value>()}) { return memory->len; }
             if (const auto address{data.as_opt<ip::address_value>()}) { return address->len; }
             if (const auto agg{data.as_opt<ip::aggregate_value>()}) { return agg->elements.size(); }
@@ -693,8 +693,8 @@ auto analyzer::named_place(const ip::memory_value& memory) -> stdx::option<compt
 
 auto analyzer::memory_place(const operand& op, const source& src)
     -> result<stdx::option<comptime_place>> {
-    const auto index{comptime_value(op)};
-    auto&      pool{comp_.constants()};
+    const auto  index{comptime_value(op)};
+    const auto& pool{comp_.constants()};
     if (!index || pool.is_type(*index)) { return stdx::none; }
     const auto memory{known_as<ip::memory_value>(pool, *index)};
     if (!memory) { return stdx::none; }
@@ -722,7 +722,7 @@ auto analyzer::memory_place(const operand& op, const source& src)
         }};
     }
 
-    const auto p{named_place(*memory)};
+    auto       p{named_place(*memory)};
     const auto through{types::pointee_of(type_of(op))};
     const bool twins{p && through && sentinel_twins(type_of(operand{*p}), *through)};
     if (p && memory->is_recast && !twins) {
@@ -977,10 +977,10 @@ auto analyzer::builtin_comptime_free(gsl::span<const ref> args, const source& sr
     TRY(require_comptime_code("@comptimeFree", src));
     if (comp_.speculating_runtime()) { return comp_.needs_runtime(u_, src); }
 
-    auto&      pool{comp_.constants()};
-    const auto ptr{TRY(require_comptime(TRY(resolve_value(args[0], src)), src))};
-    const auto memory{pool.is_type(ptr) ? stdx::none : known_as<ip::memory_value>(pool, ptr)};
-    const auto block{memory ? comp_.alloc_of(*memory) : stdx::none};
+    const auto& pool{comp_.constants()};
+    const auto  ptr{TRY(require_comptime(TRY(resolve_value(args[0], src)), src))};
+    const auto  memory{pool.is_type(ptr) ? stdx::none : known_as<ip::memory_value>(pool, ptr)};
+    const auto  block{memory ? comp_.alloc_of(*memory) : stdx::none};
     if (!block || !block->heap) {
         return comp_.report(u_,
                             src,
@@ -1133,7 +1133,7 @@ auto analyzer::memory_target(const operand& object, const source& src)
 auto analyzer::held_address(const operand& object) -> operand {
     const auto p{object.as_opt<comptime_place>()};
     if (!p) { return object; }
-    auto& type{type_of(object)};
+    const auto& type{type_of(object)};
     if (!types::pointee_of(type) && type.get_kind() != types::type_kind::SLICE) { return object; }
     return load_comptime(*p);
 }
@@ -1158,13 +1158,13 @@ auto analyzer::view_of(const operand& object, const source& src)
     }};
 
     if (const auto p{held.as_opt<comptime_place>()}) { return array_view(*p, 0, stdx::none); }
-    if (const auto bytes{heap_bytes{*this}.byte_view_of(held)}) { return bytes; }
+    if (auto bytes{heap_bytes{*this}.byte_view_of(held)}) { return bytes; }
 
     const auto index{comptime_value(held)};
     const auto place{TRY(memory_place(held, src))};
     if (!index || !place) { return stdx::none; }
     const auto& memory{comp_.constants().value_at(*index).data.as<ip::memory_value>()};
-    auto&       type{type_of(held)};
+    const auto& type{type_of(held)};
     if (type.get_kind() == types::type_kind::SLICE) {
         return array_view(*place, memory.offset, memory.len);
     }
@@ -1189,6 +1189,7 @@ auto analyzer::memory_slice(const memory_view& view, u64 lo, u64 hi) -> ip::inde
     auto&            slice_type{comp_.ctx().get_slice(
         view.is_mutable ? types::mut::MUTABLE : types::mut::CONSTANT, false, *view.elem)};
     std::vector<u32> path;
+    path.reserve(view.array.path.size());
     for (const auto& step : view.array.path) { path.emplace_back(step.index); }
     return comp_.constants().intern(ip::memory_value{.alloc  = view.array.alloc,
                                                      .path   = std::move(path),
@@ -1310,7 +1311,7 @@ auto analyzer::with_length(ip::index slice, ip::index len, const source& src) ->
 
 auto analyzer::pointed_view(const operand& held, const source& src)
     -> result<stdx::option<memory_view>> {
-    if (const auto bytes{heap_bytes{*this}.byte_view_of(held)}) { return bytes; }
+    if (auto bytes{heap_bytes{*this}.byte_view_of(held)}) { return bytes; }
     const auto at{TRY(memory_place(held, src))};
     if (!at || at->path.empty()) { return stdx::none; }
     auto parent{*at};
@@ -1324,12 +1325,12 @@ auto analyzer::pointed_view(const operand& held, const source& src)
 
 auto analyzer::memory_element(const operand& object, ref index_ref, const source& src)
     -> result<stdx::option<comptime_place>> {
-    const auto held{held_address(object)};
-    auto&      type{type_of(held)};
-    const bool slice{type.get_kind() == types::type_kind::SLICE};
-    const auto pointee{types::pointee_of(type)};
-    const bool element_pointer{type.get_kind() == types::type_kind::POINTER && pointee &&
-                               !pointee->get_data().is<types::array>()};
+    const auto  held{held_address(object)};
+    const auto& type{type_of(held)};
+    const bool  slice{type.get_kind() == types::type_kind::SLICE};
+    const auto  pointee{types::pointee_of(type)};
+    const bool  element_pointer{type.get_kind() == types::type_kind::POINTER && pointee &&
+                                !pointee->get_data().is<types::array>()};
     if (!slice && !element_pointer) { return stdx::option<comptime_place>{}; }
 
     // A slice indexes the array it views, an element pointer the elements around it
@@ -1396,7 +1397,7 @@ auto analyzer::comptime_destination(const operand& target, const source& src)
     }};
 
     if (const auto p{target.as_opt<comptime_place>()}) {
-        if (const auto referent{TRY(through(load_comptime(*p)))}) { return referent; }
+        if (auto referent{TRY(through(load_comptime(*p)))}) { return referent; }
         return *p;
     }
 
@@ -1480,7 +1481,7 @@ auto analyzer::with_element(stdx::option<ip::index>        current,
 auto analyzer::pointee_elem_place(const comptime_place& p, ref index_ref, const source& src)
     -> result<operand> {
     // A pointer to one value reaches only that value, at index zero
-    auto& pointee{type_of(operand{p})};
+    const auto& pointee{type_of(operand{p})};
     if (pointee.get_kind() == types::type_kind::ARRAY || types::is_vector(pointee)) {
         return comptime_elem_place(p, index_ref, src);
     }
@@ -1504,8 +1505,8 @@ auto analyzer::pointee_elem_place(const comptime_place& p, ref index_ref, const 
 
 auto analyzer::comptime_elem_place(const comptime_place& p, ref index_ref, const source& src)
     -> result<operand> {
-    const auto index{TRY(resolve_value(index_ref, src))};
-    auto&      index_type{type_of(index)};
+    const auto  index{TRY(resolve_value(index_ref, src))};
+    const auto& index_type{type_of(index)};
     if (index_type.is_poison()) { return stdx::err{stop::POISON}; }
     if (!types::is_integer(index_type.get_kind()) &&
         index_type.get_kind() != types::type_kind::COMPTIME_INT) {
@@ -1688,7 +1689,8 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
 
     // A runtime choice between untyped integers is stored in their default type
     if (const auto m{init.as_opt<merge_ref>()}; m && !type_ref && !is_comptime()) {
-        auto& stored_as{comp_.ctx().default_concrete(builtin(types::type_kind::COMPTIME_INT))};
+        const auto& stored_as{
+            comp_.ctx().default_concrete(builtin(types::type_kind::COMPTIME_INT))};
         for (const auto& arrival : merges_[m->index].arrivals) {
             const auto known{comptime_value(arrival.value)};
             const auto value{known ? int_of(comp_.constants(), *known) : stdx::none};
@@ -1934,7 +1936,7 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
         if (!type_ref || callables{*this}.names_function(*fn, *TRY(resolve_type(*type_ref, src)))) {
             return yielded;
         }
-        auto& declared{*TRY(resolve_type(*type_ref, src))};
+        const auto& declared{*TRY(resolve_type(*type_ref, src))};
         if (declared.get_kind() != types::type_kind::POINTER) {
             const auto reason{types::cast_rejection_reason(
                 *fn->fn->type, declared, comp_.ptr_bits(), comp_.ctx().user_type_names)};
@@ -2107,7 +2109,7 @@ auto analyzer::check_range_copy(inst_id view, ref from_ref, const operand& from,
         from_elem = slice->underlying;
     }
 
-    auto& ctx{comp_.ctx()};
+    const auto& ctx{comp_.ctx()};
     if (from_elem && dest_elem && !types::is_same_unqualified(*from_elem, *dest_elem)) {
         return comp_.report(u_,
                             src,
@@ -2373,7 +2375,7 @@ auto analyzer::store_destination(const operand& target, const source& src) -> re
 
 auto analyzer::analyze_load(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
-    const auto  target{TRY(resolve(mod().data_of(inst).un.operand, src))};
+    auto        target{TRY(resolve(mod().data_of(inst).un.operand, src))};
     if (const auto comptime_slot{target.as_opt<comptime_place>()}) {
         return load_comptime(*comptime_slot);
     }
@@ -2424,7 +2426,7 @@ auto analyzer::analyze_move(inst_id inst) -> result<operand> {
     // An immutable binding is its value, which has no storage of its own to leave undefined
     if (mod().tag_of(*as_inst(from)) != tag::alloc_mut) { return resolve_value(from, src); }
     const auto target{TRY(resolve(from, src))};
-    const auto taken{TRY(analyze_load(inst))};
+    auto       taken{TRY(analyze_load(inst))};
     if (const auto memory{target.as_opt<comptime_place>()}) {
         auto& type{comp_.alloc_at(*memory).type.value_or(builtin(types::type_kind::UNDEFINED))};
         const auto gone{comp_.constants().intern(ip::undefined_value{}, type)};
@@ -2567,9 +2569,9 @@ auto analyzer::declaration_use(const operand& value, bool as_place, const source
                             "time");
     }
 
-    auto&       type{*global->type};
-    const auto  address{builder_.emit_global_addr(std::string{global->symbol}, type, false)};
-    const place slot{.address = gir::value{address, type}, .pointee = &type, .is_mutable = true};
+    auto&      type{*global->type};
+    const auto address{builder_.emit_global_addr(std::string{global->symbol}, type, false)};
+    place      slot{.address = gir::value{address, type}, .pointee = &type, .is_mutable = true};
     if (as_place) { return slot; }
 
     // A tagged union is read where it is used, so its tag is checked in place

@@ -139,7 +139,7 @@ TEST_CASE("A later process reuses the compiler_rt an earlier one cached") {
     set_env("GHOTI_CACHE_DIR", cache.path.string());
     const auto restore{gsl::finally([&] { set_env("GHOTI_CACHE_DIR", outer); })};
 
-    fixture_root rt{second_operand_rt};
+    const fixture_root rt{second_operand_rt};
     runtime::forget_compiler_rt_archives();
     const auto before{runtime::compiler_rt_builds()};
     CHECK(helpers::compile_and_run(f128_program, {}, rt.linker_options()) == 7);
@@ -318,7 +318,7 @@ TEST_CASE("compiler_rt can use the standard library") {
 }
 
 TEST_CASE("compiler_rt's own functions stay internal to it") {
-    fixture_root rt{R"(
+    const fixture_root rt{R"(
         import "helpers.gh" as helpers;
         export const __addtf3 = fn(a: f128, b: f128): f128 {
             _ = a;
@@ -373,7 +373,7 @@ TEST_CASE("A program's memory routines and stack probe come from compiler_rt") {
     for (const std::string_view triple : {"x86_64-pc-windows-msvc", "x86_64-w64-windows-gnu"}) {
         auto              ctx{helpers::checked_program(source)};
         llvm::LLVMContext context;
-        tempfile          exe{std::in_place,
+        const tempfile    exe{std::in_place,
                               fmt::format("{}.exe", tempfile::make_temp_path("rt_probe").string())};
         const auto        emitted{
             helpers::emit_executable(*ctx, context, exe.path, {.triple_str = std::string{triple}})};

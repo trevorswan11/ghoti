@@ -214,7 +214,7 @@ class hint_writer {
     [[nodiscard]] auto initializer_names(ast::node_id     name,
                                          ast::expr_handle value,
                                          std::string_view type) const -> bool {
-        auto text{
+        const auto text{
             module_.source_between(tree_.end_location_of(name), tree_.end_location_of(value))};
         const auto start{text.find_first_not_of(" \t\r\n=")};
         if (start == std::string_view::npos) { return false; }

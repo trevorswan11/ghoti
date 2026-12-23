@@ -76,7 +76,7 @@ ran(const tempdir& dir, std::vector<std::string> features, bool no_defaults = fa
 } // namespace
 
 TEST_CASE("@cfg(feature.name) reports the features a build turns on") {
-    tempdir dir{"features_file"};
+    const tempdir dir{"features_file"};
     dir.write("main.gh",
               "comptime {\n    @assert(@cfgValue(feature.simd));\n"
               "    @assert(!@cfgValue(feature.anything_else));\n}\n"
@@ -94,8 +94,8 @@ TEST_CASE("@cfg(feature.name) reports the features a build turns on") {
 }
 
 TEST_CASE("A package's features are on by default, by flag, and by what enables them") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"features_package"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"features_package"};
     dir.write("ghoti.gh", MANIFEST);
     dir.write("main.gh", PROGRAM);
 
@@ -114,7 +114,8 @@ TEST_CASE("A feature nothing declares is refused, on the command line and in cod
     const auto refused{[&](cmd::packages::options opts) {
         opts.from = dir.path.string();
         std::ostringstream said;
-        REQUIRE_FALSE(cmd::package_cmd{std::move(opts), said}.execute());
+        cmd::package_cmd   command{std::move(opts), said};
+        REQUIRE_FALSE(command.execute());
         return said.str();
     }};
 
@@ -134,7 +135,7 @@ TEST_CASE("A feature nothing declares is refused, on the command line and in cod
 
 TEST_CASE("A manifest's features name each other and nothing else") {
     const auto refused{[](std::string_view fields) {
-        tempdir dir{"features_manifest"};
+        const tempdir dir{"features_manifest"};
         dir.write("main.gh", "");
         dir.write("ghoti.gh",
                   fmt::format("import build;\n\npub const package: build.Package = .{{\n"
@@ -159,8 +160,8 @@ TEST_CASE("A manifest's features name each other and nothing else") {
 
 TEST_CASE("--feature and --no-default-features parse on the commands that analyze") {
     const auto parsed{[](std::vector<std::string> argv) {
-        mock_argv    args{std::move(argv)};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
+        const mock_argv args{std::move(argv)};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
         return UNWRAP(parser.parse());
     }};
 

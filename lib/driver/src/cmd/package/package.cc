@@ -39,7 +39,7 @@ namespace {
 
 using package::artifact_kind;
 
-[[nodiscard]] auto mode_name(sema::optimize_mode mode) -> std::string {
+[[nodiscard]] auto mode_name(sema::optimize_mode mode) -> std::string_view {
     switch (mode) {
     case sema::optimize_mode::RELEASE_SAFE:  return "release_safe";
     case sema::optimize_mode::RELEASE_FAST:  return "release_fast";
@@ -281,6 +281,7 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
     const auto profile{manifest.find_profile(opts_.profile)};
     if (!profile) {
         std::vector<std::string_view> names;
+        names.reserve(manifest.profiles.size());
         for (const auto& each : manifest.profiles) { names.emplace_back(each.name); }
         return clap::fatal(error_stream_,
                            fmt::format("Package '{}' has no profile named '{}'; it has {}",

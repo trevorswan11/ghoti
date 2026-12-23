@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -38,10 +39,8 @@ namespace {
 
 [[nodiscard]] auto any_matches(const std::vector<std::string>& patterns, std::string_view name)
     -> bool {
-    for (const auto& pattern : patterns) {
-        if (matches(pattern, name)) { return true; }
-    }
-    return false;
+    return std::ranges::any_of(patterns,
+                               [&](const auto& pattern) { return matches(pattern, name); });
 }
 
 } // namespace

@@ -32,7 +32,7 @@ auto builtin_module_file(std::string_view source) -> stdx::option<std::filesyste
     if (!cache) { return stdx::none; }
 
     const auto      dir{*cache / "lsp"};
-    const auto      path{dir / fmt::format("builtin-{:016x}.gh", string_utils::digest::of(source))};
+    auto            path{dir / fmt::format("builtin-{:016x}.gh", string_utils::digest::of(source))};
     std::error_code ec;
     if (path_utils::is_file(path) && std::filesystem::file_size(path, ec) == source.size() && !ec) {
         return path;

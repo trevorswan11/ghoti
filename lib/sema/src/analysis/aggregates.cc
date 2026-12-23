@@ -65,7 +65,7 @@ template <typename Item>
 [[nodiscard]] auto
 declared_names(ghoti::arena& arena, const mod::module_t& owner, gsl::span<const Item> items)
     -> gsl::span<const std::string_view> {
-    auto names{arena.make_span<std::string_view>(items.size())};
+    const auto names{arena.make_span<std::string_view>(items.size())};
     for (usize i{0}; i < items.size(); ++i) {
         names[i] = owner.ast.get_as<ast::identifier_expr>(items[i].name).name;
     }
@@ -74,7 +74,7 @@ declared_names(ghoti::arena& arena, const mod::module_t& owner, gsl::span<const 
 
 // Keeps nominal keys apart from the keys of types that carry a real symbol table index
 constexpr u64   NOMINAL_MARKER{0x7569725f6e6f6d69};
-constexpr usize NOMINAL_TABLE_BASE{usize{1} << (sizeof(usize) == 8 ? 48 : 30)};
+constexpr usize NOMINAL_TABLE_BASE{usize{1} << (sizeof(usize) == 8 ? 48U : 30U)};
 // Nested by-value aggregates each recurse on the native stack, so keep this well below it
 constexpr usize MAX_FIELDS_DEPTH{64};
 
@@ -232,14 +232,14 @@ auto compilation::declare_nominal(const unit&            u,
 
 auto compilation::lasting_name(std::string_view name) -> std::string_view {
     // The context outlives the compilation, so the names it keeps live in its arena
-    auto chars{make_uninit_span<char>(ctx_.arena, name.size())};
+    const auto chars{make_uninit_span<char>(ctx_.arena, name.size())};
     std::ranges::copy(name, chars.begin());
     return {chars.data(), chars.size()};
 }
 
 auto compilation::lasting_markers(gsl::span<const gsl::not_null<types::type*>> markers)
     -> gsl::span<const gsl::not_null<types::type*>> {
-    auto span{make_uninit_span<gsl::not_null<types::type*>>(ctx_.arena, markers.size())};
+    const auto span{make_uninit_span<gsl::not_null<types::type*>>(ctx_.arena, markers.size())};
     std::ranges::uninitialized_copy(markers, span);
     return span;
 }
@@ -557,11 +557,11 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
 
     auto&      ctx{comp_.ctx()};
     const auto count{rec.count()};
-    auto       field_types{ctx.pool.get_many_pending(count)};
-    auto       alignments{ctx.arena.make_span<stdx::option<types::alignment>>(count)};
-    auto       markers{ctx.arena.make_span<gsl::span<const gsl::not_null<types::type*>>>(count)};
-    auto       valid{ctx.arena.make_span<stdx::option<types::valid_range>>(count)};
-    auto       flattened{ctx.arena.make_span<bool>(count)};
+    const auto field_types{ctx.pool.get_many_pending(count)};
+    const auto alignments{ctx.arena.make_span<stdx::option<types::alignment>>(count)};
+    const auto markers{ctx.arena.make_span<gsl::span<const gsl::not_null<types::type*>>>(count)};
+    const auto valid{ctx.arena.make_span<stdx::option<types::valid_range>>(count)};
+    const auto flattened{ctx.arena.make_span<bool>(count)};
     for (u32 i{0}; i < count; ++i) {
         const auto name{rec.str_field()};
         rec.skip_u32();
@@ -743,11 +743,11 @@ auto analyzer::field_valid_range(const stdx::option<sema::excluded_values>& excl
                                  bool                                       plain_layout,
                                  const source& src) -> stdx::option<types::valid_range> {
     if (!excludes) { return stdx::none; }
-    const auto refuse{[&](std::string message) -> stdx::option<types::valid_range> {
+    const auto  refuse{[&](std::string message) -> stdx::option<types::valid_range> {
         DISCARD(comp_.report(u_, src, sema::error::ILLEGAL_ATTRIBUTE, std::move(message)));
         return stdx::none;
     }};
-    auto&      ctx{comp_.ctx()};
+    const auto& ctx{comp_.ctx()};
     if (!types::is_integer(type.get_kind())) {
         return refuse(fmt::format("Attribute 'excludes' needs an integer field; found '{}'",
                                   ctx.type_display_name(type)));
@@ -827,9 +827,9 @@ auto analyzer::resolve_union(nominal& n) -> result<void> {
 
     auto&      ctx{comp_.ctx()};
     const auto count{rec.count()};
-    auto       field_types{ctx.pool.get_many_pending(count)};
-    auto       markers{ctx.arena.make_span<gsl::span<const gsl::not_null<types::type*>>>(count)};
-    auto       flattened{ctx.arena.make_span<bool>(count)};
+    const auto field_types{ctx.pool.get_many_pending(count)};
+    const auto markers{ctx.arena.make_span<gsl::span<const gsl::not_null<types::type*>>>(count)};
+    const auto flattened{ctx.arena.make_span<bool>(count)};
     for (u32 i{0}; i < count; ++i) {
         const auto  name{rec.str_field()};
         const auto  type_body{rec.body_field()};
@@ -1155,7 +1155,7 @@ auto analyzer::member_of(types::type& owner, std::string_view name, const source
                 }
                 attributes{*this}.warn_deprecated_decl(*n->owner, decl, src);
                 lsp_index{*this}.note_member_decl(src, *n->owner, decl);
-                const auto member{TRY(comp::decls{comp_}.analyze_member(
+                auto member{TRY(comp::decls{comp_}.analyze_member(
                     *n, decl, here ? src : source{*owner_mod.decl_at(decl).node}))};
                 // A method hovers as its signature, which its declaration alone doesn't give
                 if (member.is<function_ref>()) {
@@ -1180,7 +1180,7 @@ auto analyzer::member_of(types::type& owner, std::string_view name, const source
             continue;
         }
         if (found_in->interface && applied->interface) {
-            auto& ctx{comp_.ctx()};
+            const auto& ctx{comp_.ctx()};
             return comp_.report(u_,
                                 src,
                                 sema::error::AMBIGUOUS_METHOD,

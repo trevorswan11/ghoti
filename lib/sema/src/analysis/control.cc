@@ -205,7 +205,7 @@ auto analyzer::finish_merge(const std::vector<incoming>& arrivals,
             continue;
         }
 
-        auto& type{type_of(arrival.value)};
+        const auto& type{type_of(arrival.value)};
         if (type.is_poison()) { return stdx::err{stop::POISON}; }
         const bool number{comptime_value(arrival.value) &&
                           types::is_comptime_numeric(type.get_kind())};
@@ -587,7 +587,7 @@ auto analyzer::unrolled_jump(ref to, bool is_break, const source& src) -> result
     if (!unrolls(to)) {
         // A target around the unrolled loop has no place in its copied body
         const auto found{std::ranges::find(targets_, *as_inst(to), &target::inst)};
-        if (static_cast<usize>(found - targets_.begin()) >= inner.targets) { return {}; }
+        if (std::cmp_greater_equal(found - targets_.begin(), inner.targets)) { return {}; }
         return comp_.report(
             u_, src, code, fmt::format("'{}' cannot target a loop outside an unrolled loop", name));
     }
@@ -802,7 +802,7 @@ auto analyzer::check_return_bound(types::type& ret, const source& src) -> result
     }
     return_bound_checked_ = true;
 
-    auto&       ctx{comp_.ctx()};
+    const auto& ctx{comp_.ctx()};
     const auto& m{*fn_->owner->uir};
     for (const auto bound : func_return_bound(m, fn_->func)) {
         const auto& at{m.src_of(bound.back())};
@@ -975,11 +975,11 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
 auto analyzer::analyze_ret_value(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     if (!fn_) { return return_outside_function(src); }
-    const auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
-    auto&      ret{*fn_->return_type};
+    auto  value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
+    auto& ret{*fn_->return_type};
     if (ret.get_kind() == types::type_kind::AUTO) { return value; }
 
-    const auto returned{TRY(coerce_to(value, ret, src, {.what = use_site::kind::RETURN}))};
+    auto returned{TRY(coerce_to(value, ret, src, {.what = use_site::kind::RETURN}))};
     if (is_comptime() || ret.get_kind() == types::type_kind::VOID_) { return returned; }
     return operand{TRY(as_runtime(returned, src))};
 }
@@ -1079,7 +1079,7 @@ auto analyzer::speculated_value(ref r, const source& src) -> stdx::option<ip::in
 }
 
 auto analyzer::known_bool(const operand& op, const source& src) -> result<bool> {
-    auto& type{type_of(op)};
+    const auto& type{type_of(op)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
     if (type.get_kind() != types::type_kind::BOOL) {
         return comp_.report(

@@ -77,7 +77,7 @@ TEST_CASE("document_store workspace_symbols filters case-insensitively by substr
 }
 
 TEST_CASE("document_store workspace_symbols falls back to a closed document's saved contents") {
-    tempdir dir{"workspace_closed"};
+    const tempdir dir{"workspace_closed"};
     dir.write("closed.gh", "pub const on_disk = 1;\n");
     const auto path{dir.path / "closed.gh"};
 
@@ -250,7 +250,7 @@ TEST_CASE("seed_known_roots discovers cross-file references without ever opening
 }
 
 TEST_CASE("a known file that disappears leaves the index and has its diagnostics cleared") {
-    tempdir dir{"vanishing_root"};
+    const tempdir dir{"vanishing_root"};
     dir.write("gone.gh", "pub const vanishing: i32 = true;\n");
     const auto gone{dir.path / "gone.gh"};
 
@@ -268,7 +268,7 @@ TEST_CASE("a known file that disappears leaves the index and has its diagnostics
 }
 
 TEST_CASE("an unchanged import keeps its diagnostics across rebuilds and reflects its edits") {
-    tempdir dir{"parse_cache_root"};
+    const tempdir dir{"parse_cache_root"};
     dir.write("dep.gh", R"(
         pub const S = struct {
             @cfg(ptr_bits == 7) { unused: NoSuchType }
@@ -296,7 +296,7 @@ TEST_CASE("an unchanged import keeps its diagnostics across rebuilds and reflect
 }
 
 TEST_CASE("A known root another root already analyzed keeps its tests' diagnostics") {
-    tempdir dir{"covered_root"};
+    const tempdir dir{"covered_root"};
     dir.write("dep.gh", R"(
         pub const used = fn(): i32 { return 1; };
         test "t" { const _x: i32 = true; }
@@ -316,7 +316,7 @@ TEST_CASE("A known root another root already analyzed keeps its tests' diagnosti
 }
 
 TEST_CASE("Known roots sharing a session don't get each other's declared types") {
-    tempdir dir{"shared_types"};
+    const tempdir dir{"shared_types"};
     dir.write("a.gh", R"(
         const Meta = struct { t: type };
         pub const m: Meta = .{ .t = i32 };
@@ -343,7 +343,7 @@ TEST_CASE("Known roots sharing a session don't get each other's declared types")
 }
 
 TEST_CASE("Known roots analyzed together keep their errors apart") {
-    tempdir dir{"errors_apart"};
+    const tempdir dir{"errors_apart"};
     dir.write("shared.gh", "pub const one = fn(): i32 { return 1; };\n");
     dir.write("a.gh", R"(
         import "shared.gh" as shared;
@@ -368,7 +368,7 @@ TEST_CASE("Known roots analyzed together keep their errors apart") {
 }
 
 TEST_CASE("Known roots analyzed together are programs of their own to the linker") {
-    tempdir dir{"own_programs"};
+    const tempdir dir{"own_programs"};
     // Each file is a whole program: its own `main`, exports and C declarations
     constexpr std::string_view PROGRAM{R"(
         extern const abs: extern fn(v: i32): i32;
@@ -406,7 +406,7 @@ TEST_CASE("Known roots analyzed together are programs of their own to the linker
 }
 
 TEST_CASE("Known roots analyzed together don't get each other's impls") {
-    tempdir dir{"own_impls"};
+    const tempdir dir{"own_impls"};
     // Each gives `i32` a `doubled` through an interface of its own
     constexpr std::string_view PROGRAM{R"(
         const Doubles = interface {{ pub const doubled = fn(&self): i32; }};
@@ -436,7 +436,7 @@ TEST_CASE("Known roots analyzed together don't get each other's impls") {
 namespace ghoti::tests {
 
 TEST_CASE("a closed import edited on disk is read again, and an untouched one is not") {
-    tempdir dir{"disk_stamp_root"};
+    const tempdir dir{"disk_stamp_root"};
     dir.write("dep.gh", "pub const n: i32 = true;\n");
     const auto dep{dir.path / "dep.gh"};
     const auto root{dir.path / "root.gh"};

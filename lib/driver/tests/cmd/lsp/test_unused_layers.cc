@@ -24,7 +24,8 @@ namespace ghoti::tests {
 namespace {
 
 // Each file's diagnostics as text, for the files named `std.gh` or `user.gh`
-[[nodiscard]] auto shown(lsp::analysis_snapshot& snapshot, std::string_view file) -> std::string {
+[[nodiscard]] auto shown(const lsp::analysis_snapshot& snapshot, std::string_view file)
+    -> std::string {
     for (const auto& [path, diagnostics] : snapshot.diagnostics()) {
         if (path.filename() == file) { return diagnostics.dump(); }
     }
@@ -35,7 +36,7 @@ namespace {
 
 TEST_CASE("a library's unused names are reported the same over a base layer as without one") {
     // A stand-in std with a name nothing uses, and a program that imports it
-    tempdir dir{"unused_layers"};
+    const tempdir dir{"unused_layers"};
     dir.write("std/std.gh", "pub const used = 1;\nconst never_used = 2;\n");
     dir.write("user.gh", "import std;\npub const one = std.used;\n");
     const auto std_file{std::filesystem::weakly_canonical(dir.path / "std" / "std.gh")};
@@ -51,13 +52,13 @@ TEST_CASE("a library's unused names are reported the same over a base layer as w
             .revision = 1, .files = mod::overlay_loader{}, .roots = std::move(roots)};
 
         mod::parse_cache fresh_cache;
-        auto fresh{UNWRAP(lsp::analysis_snapshot::build(inputs, fresh_cache, std::cerr))};
+        const auto fresh{UNWRAP(lsp::analysis_snapshot::build(inputs, fresh_cache, std::cerr))};
 
         mod::parse_cache       base_cache, layered_cache;
-        auto                   files{inputs.files};
+        const auto             files{inputs.files};
         auto                   built{UNWRAP(lsp::base_layer::build(files, base_cache, std::cerr))};
         const lsp::shared_base base{built.release()};
-        auto                   layered{UNWRAP(lsp::analysis_snapshot::build(
+        const auto             layered{UNWRAP(lsp::analysis_snapshot::build(
             inputs, layered_cache, std::cerr, stdx::none, base, true))};
 
         const auto fresh_std{shown(*fresh, "std.gh")};

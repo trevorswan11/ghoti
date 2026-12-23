@@ -15,14 +15,14 @@ namespace ghoti::tests {
 
 TEST_CASE("run command execution") {
     SECTION("Non-existent input file returns FILE_NOT_FOUND") {
-        codegen::llvm_scope scope;
-        cmd::run_cmd        cmd{{.input_path = "non_existent_run_12345.gh"}};
+        const codegen::llvm_scope scope;
+        cmd::run_cmd              cmd{{.input_path = "non_existent_run_12345.gh"}};
         CHECK(UNWRAP_ERR(cmd.execute()) == clap::error::FILE_NOT_FOUND);
     }
 
     SECTION("A program returning 0 compiles, runs, and succeeds") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"run_driver_ok.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"run_driver_ok.gh"};
         {
             std::ofstream out{src_file.path};
             fmt::print(out, "pub const main = fn(): void {{ return; }};");
@@ -33,8 +33,8 @@ TEST_CASE("run command execution") {
     }
 
     SECTION("The program's exit code is propagated") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"run_driver_exit_code.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"run_driver_exit_code.gh"};
         {
             std::ofstream out{src_file.path};
             fmt::print(out, "pub const main = fn(): i32 {{ return 7; }};");
@@ -45,8 +45,8 @@ TEST_CASE("run command execution") {
     }
 
     SECTION("A program runs its `dyn` calls, fields through references, slices and casts") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"run_driver_uir.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"run_driver_uir.gh"};
         {
             std::ofstream out{src_file.path};
             fmt::print(out, R"(
@@ -111,8 +111,8 @@ TEST_CASE("run command execution") {
     }
 
     SECTION("Forwarded program args reach the binary's argv") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"run_driver_args.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"run_driver_args.gh"};
         {
             std::ofstream out{src_file.path};
             fmt::print(out, R"(
@@ -135,8 +135,8 @@ TEST_CASE("run command execution") {
     }
 
     SECTION("The temporary binary is removed after the run") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"run_driver_cleanup.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"run_driver_cleanup.gh"};
         {
             std::ofstream out{src_file.path};
             fmt::print(out, "pub const main = fn(): void {{ return; }};");

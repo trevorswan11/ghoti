@@ -86,7 +86,7 @@ auto formatter::execute() -> stdx::result<void, clap::error> {
 #endif
 
     if (opts_.reading_stdin) {
-        auto source_code{string_utils::read_stream(std::cin)};
+        const auto source_code{string_utils::read_stream(std::cin)};
         if (std::cin.bad()) {
             return clap::fatal(
                 error_stream_, "failed to read from stdin", clap::error::STDIN_LOAD_FAILED);
@@ -107,7 +107,7 @@ auto formatter::execute() -> stdx::result<void, clap::error> {
             continue;
         }
 
-        auto source_code{string_utils::read_stream(file)};
+        const auto source_code{string_utils::read_stream(file)};
         if (!process_target(source_code, path.string(), &path)) { success = false; }
     }
 

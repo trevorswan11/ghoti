@@ -590,6 +590,7 @@ TEST_CASE("A word operator doesn't cut a longer name short") {
 TEST_CASE("Lexing compiler builtins & Lexer resetting") {
     // Every builtin lexes as one `BUILTIN` token; `@cfg` and `@cfgValue` keep their own
     std::vector<syntax::typed_identifier> expecteds;
+    expecteds.reserve(syntax::ALL_BUILTINS.size());
     for (const auto& builtin : syntax::ALL_BUILTINS) {
         expecteds.emplace_back<syntax::typed_identifier>({builtin.name, token_type_t::BUILTIN});
     }
@@ -626,7 +627,7 @@ TEST_CASE("Lexer tags `///` and `//!` distinctly from plain comments") {
 //// still plain
 )"};
 
-    auto first{l.advance()};
+    const auto first{l.advance()};
     CHECK(first.type == token_type_t::COMMENT);
 
     auto doc{l.advance()};
@@ -637,7 +638,7 @@ TEST_CASE("Lexer tags `///` and `//!` distinctly from plain comments") {
     CHECK(mod.type == token_type_t::MODULE_DOC_COMMENT);
     CHECK(mod.slice == "module line");
 
-    auto still_plain{l.advance()};
+    const auto still_plain{l.advance()};
     CHECK(still_plain.type == token_type_t::COMMENT);
 }
 

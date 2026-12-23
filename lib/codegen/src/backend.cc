@@ -91,7 +91,7 @@ auto internalize_library(gir::module_t& mod, bool keep_handlers) -> void {
                                   std::string_view{"expect_handler"},
                                   std::string_view{"require_handler"},
                                   std::string_view{"skip_handler"}};
-    for (auto fn : mod.get_functions()) {
+    for (const auto fn : mod.get_functions()) {
         if (fn->get_linkage() == gir::linkage::INTERNAL) { continue; }
         const auto symbol{fn->get_link_name().empty() ? fn->get_name() : fn->get_link_name()};
         const bool handler{std::ranges::contains(handlers, symbol)};
@@ -102,7 +102,7 @@ auto internalize_library(gir::module_t& mod, bool keep_handlers) -> void {
             fn->set_linkage(gir::linkage::INTERNAL);
         }
     }
-    for (auto g : mod.get_globals()) {
+    for (const auto g : mod.get_globals()) {
         if (g->linkage == gir::linkage::PUBLIC) { g->linkage = gir::linkage::INTERNAL; }
     }
 }
@@ -411,7 +411,7 @@ auto backend::emit_llvm_ir_text(gir::module_t&                gir_module,
     llvm::LLVMContext context;
     auto              target_machine{TRY(create_target_machine(target_opts))};
     const auto        opts{with_target_machine(opt_options, target_opts, *target_machine)};
-    auto              llvm_mod{TRY(lower_artifact(gir_module, context, opts, artifact))};
+    const auto        llvm_mod{TRY(lower_artifact(gir_module, context, opts, artifact))};
     return llvm_lowering::to_ir_string(*llvm_mod);
 }
 
@@ -423,7 +423,7 @@ auto backend::emit_llvm_bc(gir::module_t&                gir_module,
     llvm::LLVMContext        context;
     auto                     target_machine{TRY(create_target_machine(target_opts))};
     const auto               opts{with_target_machine(opt_options, target_opts, *target_machine)};
-    auto                     llvm_mod{TRY(lower_artifact(gir_module, context, opts, artifact))};
+    const auto               llvm_mod{TRY(lower_artifact(gir_module, context, opts, artifact))};
     std::string              bitcode;
     llvm::raw_string_ostream out{bitcode};
     llvm::WriteBitcodeToFile(*llvm_mod, out);

@@ -177,12 +177,12 @@ auto generator::capture_slot_of(scope& boundary, std::string_view name, capture_
     const auto   index{static_cast<u32>(boundary.captures.size())};
     capture_slot slot{.name = name};
     merge(slot);
-    boundary.captures.emplace_back(std::move(slot));
+    boundary.captures.emplace_back(slot);
     boundary.capture_index.emplace(name, index);
     return index;
 }
 
-auto generator::capture_ref(const lookup_hit& hit, use u, source src) -> ref {
+auto generator::capture_ref(const lookup_hit& hit, use u, const source& src) -> ref {
     const auto name{hit.found.name};
 
     enum class need : u8 {
@@ -292,7 +292,7 @@ auto generator::only_typed(const scope& boundary) const -> bool {
     if (!typing_depth_) { return false; }
     const auto at{
         std::ranges::find_if(scopes_, [&](const auto& s) { return s.get() == &boundary; })};
-    return static_cast<usize>(at - scopes_.begin()) < *typing_depth_;
+    return std::cmp_less(at - scopes_.begin(), *typing_depth_);
 }
 
 auto generator::outer_captures(const scope& boundary, source src) -> std::vector<ref> {

@@ -15,9 +15,7 @@
 #include "support/big_int.hh"
 #include "types/type.hh"
 
-namespace ghoti::sema {
-
-namespace pattern {
+namespace ghoti::sema::pattern {
 
 // A string pattern on a slice tests its bytes as a field past `len` and `ptr`
 constexpr usize            SLICE_BYTES_FIELD_INDEX{2};
@@ -172,6 +170,4 @@ struct subject {
                            gsl::span<const subject>   subjects,
                            u32                        target_ptr_bits) -> decision_tree;
 
-} // namespace pattern
-
-} // namespace ghoti::sema
+} // namespace ghoti::sema::pattern

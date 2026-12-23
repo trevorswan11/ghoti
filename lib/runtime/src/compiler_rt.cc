@@ -138,14 +138,14 @@ constexpr std::chrono::hours UNUSED_ARCHIVE_AGE{24 * 14};
 
     // Each diagnostic is printed with its own module's, naming the file it is in
     const auto write{[&](sema::diagnostics list) {
-        for (auto& d : list) {
+        for (const auto& d : list) {
             auto&             owner{d.origin()
                                         .and_then([&](const mod::module_t& m) {
                                 return manager.find_file_module(m.path);
                                         })
                                         .value_or(**module)};
             sema::diagnostics single{};
-            single.push_back(std::move(d));
+            single.push_back(d);
             owner.absorb_sema_diagnostics(std::move(single));
         }
         manager.print_all_diagnostics(diagnostics);
@@ -154,7 +154,7 @@ constexpr std::chrono::hours UNUSED_ARCHIVE_AGE{24 * 14};
     for (auto& item : lowered) {
         if (item.result.diagnostics.empty()) { continue; }
         failed = true;
-        if (auto mod{manager.find_file_module(item.source->path)}) {
+        if (const auto mod{manager.find_file_module(item.source->path)}) {
             mod->absorb_sema_diagnostics(std::move(item.result.diagnostics));
         }
     }
@@ -172,7 +172,7 @@ constexpr std::chrono::hours UNUSED_ARCHIVE_AGE{24 * 14};
         return stdx::none;
     }
 
-    return std::move(*out.gir);
+    return std::move(out.gir);
 }
 
 // Builds the archive, returning the files it was built from
@@ -242,10 +242,10 @@ auto locate_compiler_rt(const codegen::compiler_rt_options& options)
     -> stdx::option<std::filesystem::path> {
     std::error_code ec;
     if (options.root) {
-        if (std::filesystem::is_regular_file(*options.root, ec)) { return *options.root; }
+        if (std::filesystem::is_regular_file(*options.root, ec)) { return options.root; }
         return stdx::none;
     }
-    if (const auto path{get_env_path("GHOTI_COMPILER_RT")}) {
+    if (auto path{get_env_path("GHOTI_COMPILER_RT")}) {
         if (std::filesystem::is_regular_file(*path, ec)) { return path; }
         return stdx::none;
     }
@@ -320,7 +320,7 @@ auto find_self_calling_libcalls(std::string_view              asm_text,
     std::vector<std::string> found;
     std::string              current;
 
-    for (auto line_range : std::views::split(asm_text, '\n')) {
+    for (const auto line_range : std::views::split(asm_text, '\n')) {
         std::string_view line{line_range.begin(), line_range.end()};
         if (line.ends_with('\r')) { line.remove_suffix(1); }
         if (line.empty()) { continue; }
@@ -399,7 +399,7 @@ auto build_compiler_rt(const target::target_options&       target_opts,
     archive_entry entry;
     const auto    cached{user_cache_dir().transform(
         [&](const std::filesystem::path& dir) { return dir / "compiler_rt" / cached_name(key); })};
-    const auto    reuse{[&]() -> bool {
+    const auto    reuse{[&] -> bool {
         if (!cached || !file_cache::is_current(*cached)) { return false; }
         file_cache::mark_used(*cached);
         entry.archive = *cached;

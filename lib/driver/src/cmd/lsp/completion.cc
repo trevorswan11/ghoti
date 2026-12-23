@@ -277,7 +277,10 @@ auto attribute_context_at(std::string_view source, source_location target)
                 in_args_of = spec ? stdx::option<ast::attribute_kind>{spec->kind} : stdx::none;
             }
         } else if (c == ')') {
-            if (depth > 0 && --depth == 0) { in_args_of = stdx::none; }
+            if (depth > 0) {
+                --depth;
+                if (depth == 0) { in_args_of = stdx::none; }
+            }
         } else if (is_word_char(c) && (i == 0 || !is_word_char(source[i - 1]))) {
             last_name_start = i;
             last_name_end   = i;
@@ -483,7 +486,8 @@ class pattern_walk {
 } // namespace
 
 // Whether `target` is inside a closure's capture clause, which only names enclosing locals
-[[nodiscard]] auto in_capture_clause(const mod::module_t& module, source_location target) -> bool {
+[[nodiscard]] static auto in_capture_clause(const mod::module_t& module, source_location target)
+    -> bool {
     const auto& tree{module.ast};
     return std::ranges::any_of(tree.nodes_of<ast::function_expr>(), [&](ast::node_id id) {
         const auto& fn{tree.get_as<ast::function_expr>(id)};

@@ -96,12 +96,12 @@ class aggregate_lowering {
 
     // Counts parts LLVM visits splitting by-value `ty` (ZSTs add for free), capped at `limit`
     [[nodiscard]] static auto part_count(llvm::Type* ty, u64 limit) -> u64 {
-        if (auto* array{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        if (const auto* array{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
             const u64 n{array->getNumElements()};
             const u64 each{part_count(array->getElementType(), limit)};
             return n > limit / each ? limit : std::max<u64>(1, n * each);
         }
-        if (auto* record{llvm::dyn_cast<llvm::StructType>(ty)}) {
+        if (const auto* record{llvm::dyn_cast<llvm::StructType>(ty)}) {
             u64 total{0};
             for (auto* field : record->elements()) {
                 total = std::min(limit, total + part_count(field, limit));

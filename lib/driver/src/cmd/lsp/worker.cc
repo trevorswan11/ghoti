@@ -131,7 +131,7 @@ auto analysis_worker::finish(stdx::rc<analysis_snapshot>          snapshot,
     if (!fresh) { return; }
     for (const auto& difference : incremental_differences(*built, **fresh)) {
         error_stream_ << "lsp: incremental analysis differs from a fresh one: " << difference
-                      << std::endl;
+                      << '\n';
     }
 }
 

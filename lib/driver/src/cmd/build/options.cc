@@ -695,7 +695,7 @@ auto compilation::run_astgen(bool for_test_executable)
     for (auto& item : lowered) {
         if (item.result.diagnostics.empty()) { continue; }
         failed = true;
-        if (auto mod{manager_.find_file_module(item.source->path)}) {
+        if (const auto mod{manager_.find_file_module(item.source->path)}) {
             mod->absorb_sema_diagnostics(std::move(item.result.diagnostics));
         }
     }
@@ -710,8 +710,8 @@ auto compilation::run_astgen(bool for_test_executable)
 auto compilation::run_sema(gsl::span<const sema::astgen::lowered_module> lowered,
                            bool for_test_executable) -> stdx::result<analyzed_module, clap::error> {
     ctx_.testing = ctx_.testing || for_test_executable;
-    auto root{*manager_.try_get_file_module(opts_.input_path)};
-    auto out{sema::analyze(
+    const auto root{*manager_.try_get_file_module(opts_.input_path)};
+    auto       out{sema::analyze(
         ctx_, {.root = root.get(), .modules = lowered}, {.check_all = opts_.check_all})};
 
     // Each warning is its own module's, printed before any error
@@ -728,7 +728,7 @@ auto compilation::run_sema(gsl::span<const sema::astgen::lowered_module> lowered
     const bool unreadable{opts_.recover_syntax && manager_.fail_recovered()};
     if (!out.succeeded() || unreadable || (opts_.recover_syntax && manager_.any_errored())) {
         // Each diagnostic is its own module's, printed with that module's others
-        for (auto& d : out.diagnostics) {
+        for (const auto& d : out.diagnostics) {
             auto&             owner{d.origin()
                                         .and_then([&](const mod::module_t& m) {
                                 return manager_.find_file_module(m.path);
@@ -814,7 +814,7 @@ auto compilation::prepare_link_inputs() -> stdx::result<void, clap::error> {
 auto compilation::compile_c(const std::filesystem::path& source)
     -> stdx::result<std::filesystem::path, clap::error> {
     // Clang's levels, by what ghoti's own code is optimized for
-    const auto level{[&]() -> std::string_view {
+    const auto level{[&] -> std::string_view {
         switch (opts_.opt_opts.level) {
         case target::opt_level::O0: return "0";
         case target::opt_level::O1: return "1";

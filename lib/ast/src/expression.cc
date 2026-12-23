@@ -553,7 +553,7 @@ parse_aggregate_cfg_group(ast::parser& parser,
     -> stdx::result<cfg_item_group<Item>, syntax::diagnostic> {
     using tt    = syntax::token_type_t;
     using group = cfg_item_group<Item>;
-    using arm   = typename group::arm;
+    using arm   = group::arm;
 
     // Current token is `)` (just after a predicate) or `else`; peek is `{` or an item.
     const auto parse_arm =
@@ -613,7 +613,7 @@ parse_aggregate_cfg_group(ast::parser& parser,
     -> stdx::result<member_handle, syntax::diagnostic> {
     const auto doc_floor{parser.get_current_token().line};
     parser.advance();
-    auto       parsed{TRY(parser.parse_statement())};
+    const auto parsed{TRY(parser.parse_statement())};
     const auto member{TRY(deconstruct_member(parser, parsed))};
     if (const auto err_msg{validate_member_decl(parser, member)}) {
         return make_syntax_err(
@@ -633,7 +633,7 @@ using member_cfg_group = cfg_item_group<member_handle>;
 // Reports whether its first @cfg arm holds members rather than fields/variants
 [[nodiscard]] auto cfg_group_targets_members(ast::parser& parser) -> bool {
     using tt = syntax::token_type_t;
-    ast::parser::transaction tx{parser};
+    const ast::parser::transaction tx{parser};
     parser.advance(); // current == @cfg
     if (!parser.peek_token_is(tt::LPAREN)) { return false; }
     parser.advance(); // current == (
@@ -689,7 +689,7 @@ using member_cfg_group = cfg_item_group<member_handle>;
 
 // Whether the `@[...]` at the peek token precedes a member declaration rather than a field
 [[nodiscard]] auto attributes_precede_member(ast::parser& parser) -> bool {
-    ast::parser::transaction tx{parser};
+    const ast::parser::transaction tx{parser};
     parser.advance(); // current == @[
     if (!parse_attribute_list(parser)) { return false; }
     if (parser.peek_token_is(syntax::token_type_t::PUBLIC)) { parser.advance(); }
@@ -1234,7 +1234,7 @@ auto parse_function_header(ast::parser& parser)
         while (!parser.peek_token_is(syntax::token_type_t::RPAREN) &&
                !parser.peek_token_is(syntax::token_type_t::END)) {
             // Skip only for the first param with no self: current already sits on its name
-            if (!(first && !self) && TRY(try_parse_variadic_fn(parser))) {
+            if ((!first || self) && TRY(try_parse_variadic_fn(parser))) {
                 variadic = true;
                 break;
             }
@@ -1280,14 +1280,13 @@ auto parse_function_header(ast::parser& parser)
                 }
 
                 param_explicit_type = *param_type;
-                if (param_type->is<identifier_expr>()) {
-                    // noreturn is not allowed for parameters
-                    if (param_type->get_token_type() == syntax::token_type_t::NORETURN) {
-                        return make_syntax_err(
-                            "Function parameter types may not be marked `noreturn`",
-                            syntax::error::FN_PARAMETER_IS_NORETURN,
-                            parser.get_span_of(*param_type));
-                    }
+                if (param_type->is<identifier_expr>() &&
+                    (param_type->get_token_type() == syntax::token_type_t::NORETURN))
+                // noreturn is not allowed for parameters
+                {
+                    return make_syntax_err("Function parameter types may not be marked `noreturn`",
+                                           syntax::error::FN_PARAMETER_IS_NORETURN,
+                                           parser.get_span_of(*param_type));
                 }
 
                 if (auto bound{parser.take_pending_impl_bound()}) {
@@ -1400,7 +1399,7 @@ struct capture_clause {
             parser.advance();
             entry.init.emplace(TRY(parser.parse_expression(syntax::bind_precedence::BITWISE_OR)));
         }
-        clause.captures.emplace_back(std::move(entry));
+        clause.captures.emplace_back(entry);
 
         if (!parser.peek_token_is(syntax::token_type_t::COMMA)) { break; }
         parser.advance();
@@ -1604,7 +1603,7 @@ auto identifier_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, sy
     }
 
     if (start_token.is_raw_identifier()) {
-        auto decoded{start_token.materialize_raw_identifier()};
+        const auto decoded{start_token.materialize_raw_identifier()};
         if (decoded.empty()) {
             return make_syntax_err("A raw identifier cannot be empty",
                                    syntax::error::EMPTY_RAW_IDENTIFIER,
@@ -2001,7 +2000,7 @@ auto parse_destructure(ast::parser&           parser,
         add_statement(parser.add_stmt<expr_stmt>(pattern_tok, check, true));
     }
 
-    const auto carried{modifiers & (decl_modifiers::PUBLIC)};
+    const auto carried{modifiers & decl_modifiers::PUBLIC};
     for (const auto& name : names) {
         const auto              loc{parser.get_location_of(*name.capture.payload)};
         const auto&             ident{ast.get_as<identifier_expr>(*name.capture.payload)};
@@ -2179,15 +2178,16 @@ auto try_parse_capturing_alternate(ast::parser&  parser,
     if (!parser.peek_token_is(syntax::token_type_t::ELSE)) { return capturing_alternate{}; }
     parser.advance(); // current == else
     const auto else_token{parser.get_current_token()};
-    auto       else_capture{TRY(try_parse_capture(parser))};
+    const auto else_capture{TRY(try_parse_capture(parser))};
     if (else_capture && !has_payload_capture) {
         return make_syntax_err("An `else` capture needs a payload capture after the condition",
                                syntax::error::ILLEGAL_CAPTURE,
                                else_token);
     }
     parser.advance(); // current == the alternate's first token
-    auto body{TRY(parser.parse_restricted_statement(error, syntax::semicolon_behavior::ALLOWED))};
-    return capturing_alternate{.body = body, .capture = std::move(else_capture)};
+    const auto body{
+        TRY(parser.parse_restricted_statement(error, syntax::semicolon_behavior::ALLOWED))};
+    return capturing_alternate{.body = body, .capture = else_capture};
 }
 
 } // namespace
@@ -2204,7 +2204,7 @@ auto if_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::di
 
     // `if comptime a else b` has no condition: it branches on the evaluation context itself
     stdx::option<expr_handle> condition;
-    if (!(comptime_condition && !parser.peek_token_is(syntax::token_type_t::LPAREN))) {
+    if (!comptime_condition || parser.peek_token_is(syntax::token_type_t::LPAREN)) {
         // Conditions have to be surrounded by parentheses
         TRY(parser.expect_peek(syntax::token_type_t::LPAREN));
         parser.advance();
@@ -2218,7 +2218,7 @@ auto if_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::di
         condition.emplace(TRY(parser.parse_expression()));
         TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
     }
-    auto payload_capture{condition ? TRY(try_parse_capture(parser)) : stdx::none};
+    const auto payload_capture{condition ? TRY(try_parse_capture(parser)) : stdx::none};
 
     // The consequence and alternate are trivially handled by restricted statement parsers
     parser.advance();
@@ -2241,8 +2241,8 @@ auto if_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::di
                                     condition,
                                     consequence,
                                     alternate.body,
-                                    std::move(payload_capture),
-                                    std::move(alternate.capture));
+                                    payload_capture,
+                                    alternate.capture);
 }
 
 auto index_expr::parse(ast::parser& parser, expr_handle array)
@@ -2361,11 +2361,8 @@ auto cfg_value_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
                                syntax::error::CFG_VALUE_EMPTY_GUARD,
                                start_token);
     }
-    return parser.add_expr<cfg_value_expr>(start_token,
-                                           stdx::option<expr_handle>{},
-                                           std::move(guards),
-                                           std::move(fallback),
-                                           force_break);
+    return parser.add_expr<cfg_value_expr>(
+        start_token, stdx::option<expr_handle>{}, std::move(guards), fallback, force_break);
 }
 
 namespace {
@@ -3081,12 +3078,15 @@ auto match_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax:
                 parser.advance();
             }
             const bool closed{parser.peek_token_is(syntax::token_type_t::BW_OR)};
+            // NOLINTBEGIN(bugprone-suspicious-stringview-data-usage): both pointers are into one
+            // source
             const auto written{
                 closed ? std::string_view{open.slice.data(),
                                           static_cast<usize>(parser.get_peek_token().slice.data() -
                                                              open.slice.data()) +
                                               1}
                        : std::string_view{"|x|"}};
+            // NOLINTEND(bugprone-suspicious-stringview-data-usage)
             return make_syntax_err(stale_arm_capture_message(parser.get_ast(), patterns, written),
                                    syntax::error::ILLEGAL_CAPTURE,
                                    open);
@@ -3230,7 +3230,7 @@ parse_backing_type(ast::parser& parser, std::string_view keyword, bool is_extern
 // Whether the peek token is a field's name, an identifier with its `:` after it
 [[nodiscard]] auto peek_names_field(ast::parser& parser) -> bool {
     if (!parser.peek_token_is(syntax::token_type_t::IDENT)) { return false; }
-    ast::parser::transaction lookahead{parser};
+    const ast::parser::transaction lookahead{parser};
     parser.advance();
     return parser.peek_token_is(syntax::token_type_t::COLON);
 }
@@ -3239,7 +3239,7 @@ parse_backing_type(ast::parser& parser, std::string_view keyword, bool is_extern
 [[nodiscard]] auto peek_opens_extern_type(ast::parser& parser) -> bool {
     using tt = syntax::token_type_t;
     if (!parser.peek_token_is(tt::EXTERN)) { return false; }
-    ast::parser::transaction lookahead{parser};
+    const ast::parser::transaction lookahead{parser};
     parser.advance();
     return parser.peek_token_is(tt::STRUCT) || parser.peek_token_is(tt::UNION) ||
            parser.peek_token_is(tt::PACKED) || parser.peek_token_is(tt::FUNCTION);
@@ -3628,7 +3628,7 @@ auto while_loop_expr::parse(ast::parser& parser, bool is_unrolled)
 
     const auto condition{TRY(parse_compile_time_expression(parser, is_unrolled))};
     TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
-    auto payload_capture{TRY(try_parse_capture(parser))};
+    const auto payload_capture{TRY(try_parse_capture(parser))};
 
     // Continuation expression is optional and is handled as in zig
     stdx::option<expr_handle> continuation;
@@ -3674,8 +3674,8 @@ auto while_loop_expr::parse(ast::parser& parser, bool is_unrolled)
                                             block,
                                             non_break.body,
                                             is_unrolled,
-                                            std::move(payload_capture),
-                                            std::move(non_break.capture));
+                                            payload_capture,
+                                            non_break.capture);
 }
 
 auto parse_member_block(ast::parser& parser) -> stdx::result<member_list, syntax::diagnostic> {
@@ -3796,7 +3796,7 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
             parser.attach_member_doc(name, doc_floor); // a trailing `///` is siphoned only now
         } else if (!is_pub && parser.peek_token_is(tt::IDENT)) {
             parser.advance(); // current == Name
-            identifier_handle name{TRY(identifier_expr::parse(parser))};
+            const identifier_handle name{TRY(identifier_expr::parse(parser))};
             parser.attach_member_doc(name, doc_floor);
             TRY(parser.expect_peek(tt::COLON));
             const auto annotation{TRY(explicit_type::parse(parser))};
