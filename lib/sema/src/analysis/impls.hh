@@ -208,8 +208,7 @@ class impls {
                                       const type_set_t& vars,
                                       var_vec_t&        bound,
                                       pair_stack&       open) -> bool;
-    // What no type can meet among `bounds`: an interface with its own `!I`, or with a negative
-    // impl that covers whatever has the rest
+    // The bound in `bounds` no type can meet: one beside its own `!I` or a negative impl over it
     [[nodiscard]] auto contradiction_in(gsl::span<const gsl::not_null<types::type*>> bounds,
                                         const unit& owner) -> result<stdx::option<disjoint_proof>>;
     // Why no type meets both impls' bounds, read off the stand-ins their patterns unify
