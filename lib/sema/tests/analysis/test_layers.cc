@@ -470,10 +470,17 @@ impl Shape for Square {
     pub const area = fn(&self): i32 { return self.side * self.side; };
 }
 
+const Tally = struct {
+    count: i32,
+
+    const added = fn(&self, by: i32): i32 { return self.count + by; };
+};
+
 const helper = fn(n: i32): i32 { return n + 1; };
 
 pub const largest = fn(shapes: []Square): i32 {
-    let mut best: i32 = 0;
+    let tally = Tally{ .count = 0 };
+    let mut best: i32 = tally.added(0);
     for (shapes) |shape| {
         if (shape.area() > best) { best = helper(shape.area()); }
     }
@@ -600,6 +607,35 @@ TEST_CASE("A module revised inside its function bodies is analyzed again only th
             with(with(REVISED_SHAPES, "return n + 1;", "// adds\n    return n + helper.missing;"),
                  "const helper",
                  "// helps\n\nconst helper"));
+    }
+    SECTION("a body names what its own module declares without pub") {
+        for (const std::string_view body : {
+                 "let t = Tally{ .count = n };\n    return t.count;",
+                 "let t: Tally = .{ .count = n };\n    return t.added(1);",
+                 "let t = Tally{ .count = n };\n    let .{ .count = |c| } = t;\n    return c;",
+                 "let s = Square{ .side = n };\n"
+                 "    let shape: &dyn Shape = &s;\n    return shape.area();",
+             }) {
+            INFO(body);
+            CHECK(check_revised(
+                      loader, whole, shapes, main, with(REVISED_SHAPES, "return n + 1;", body))
+                      .empty());
+        }
+    }
+    SECTION("a body can't name what another module declares without pub") {
+        for (const std::string_view body : {
+                 "return shapes.helper(1);",
+                 "let s: &dyn shapes.Shape = &first;\n    return s.area();",
+             }) {
+            INFO(body);
+            CHECK_FALSE(
+                check_revised(loader,
+                              whole,
+                              main,
+                              shapes,
+                              with(REVISED_MAIN, "return first.area() + first.twice();", body))
+                    .empty());
+        }
     }
     SECTION("a body naming a type declared inside it") {
         check_revised(loader,

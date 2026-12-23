@@ -807,7 +807,8 @@ auto dyn_objects::call_dyn(inst_id              call,
     }
 
     // A sealed method is only called from its interface's module
-    if (!slot->is_public && iface->owner->source.get() != a_.u_.source.get()) {
+    if (!slot->is_public &&
+        !a_.comp_.ctx().modules.is_same_module(*iface->owner->source, *a_.u_.source)) {
         return a_.comp_.report(
             a_.u_,
             src,
