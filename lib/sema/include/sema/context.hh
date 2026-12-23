@@ -260,6 +260,8 @@ struct context {
                                  gsl::span<const std::string_view>            names,
                                  gsl::span<const gsl::not_null<types::type*>> types)
         -> types::type&;
+    // The bound `!I`, which a type meets when a negative impl says it never implements `I`
+    [[nodiscard]] auto get_negated(types::type& interface) -> types::type&;
     // A new frame for the function `name`, its layout unknown until `settle_frame`
     [[nodiscard]] auto make_frame(std::string_view name) -> types::type&;
     // The type an import's name has, which names the module it imports

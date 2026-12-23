@@ -1744,7 +1744,7 @@ auto analyzer::check_bound(analyzer&         sig,
                                         comp_.ctx().type_display_name(iface),
                                         name,
                                         why ? fmt::format(": {}", *why) : std::string{}),
-                            stdx::none,
+                            comp::conformance{comp_}.denial_note(leaf, iface),
                             std::move(fixes));
     }
 

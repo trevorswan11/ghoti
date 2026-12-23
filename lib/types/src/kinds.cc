@@ -90,6 +90,12 @@ auto bound_interface(type& t) noexcept -> type& {
     return t;
 }
 
+auto negated_interface(type& t) noexcept -> stdx::option<type&> {
+    if (!t.is_resolved()) { return stdx::none; }
+    if (const auto negated{t.get_data().as_opt<types::negated_t>()}) { return negated->interface; }
+    return stdx::none;
+}
+
 auto pointee_of(const type& t) noexcept -> stdx::option<type&> {
     if (const auto ptr{t.get_data().as_opt<types::pointer>()}) { return ptr->underlying; }
     if (const auto ref{t.get_data().as_opt<types::reference>()}) { return ref->underlying; }

@@ -24,6 +24,7 @@
 
 #include "ast/ast.hh"
 #include "ast/handle.hh"
+#include "ast/id.hh"
 #include "ast/statement.hh"
 #include "bounded_bodies.hh"
 #include "conformance.hh"
@@ -44,9 +45,7 @@
 #include "sema/std_names.hh"
 #include "sema/uir/uir.hh"
 #include "support/arena.hh"
-#include "support/big_int.hh"
 #include "support/diagnostic.hh"
-#include "support/int128.hh"
 #include "syntax/builtins.hh"
 #include "types/aggregates.hh"
 #include "types/conversions.hh"
@@ -176,9 +175,10 @@ auto comp::impls::register_impl(const unit& u, decl_id decl) -> void {
     const auto  impl{yielded_inst(*u.uir, u.uir->body(d.value_body))};
     if (!impl || u.uir->tag_of(*impl) != tag::impl_decl) { return; }
     c_.impls_.emplace_back(c_.arena_.make<impl_entry>(impl_entry{
-        .owner = c_.units_[u.index],
-        .decl  = decl,
-        .inst  = *impl,
+        .owner    = c_.units_[u.index],
+        .decl     = decl,
+        .inst     = *impl,
+        .negative = (impl_flags(*u.uir, *impl) & flags::IMPL_NEGATIVE) != 0,
     }));
 }
 
@@ -1192,7 +1192,7 @@ auto comp::impls::settle_impls(types::type& target, impl_group& group)
     std::erase_if(found, [&](const auto applied) {
         if (!is_derived(*applied->entry) || applied->entry->derived_as) { return false; }
         const bool by_hand{std::ranges::any_of(found, [&](const auto other) {
-            return other != applied && !is_derived(*other->entry);
+            return other != applied && !is_derived(*other->entry) && !other->entry->negative;
         })};
         if (!by_hand) { return false; }
         const auto& u{*applied->entry->owner};
@@ -1222,12 +1222,20 @@ auto comp::impls::settle_impls(types::type& target, impl_group& group)
             return true;
         });
     }
-    if (nested) { return found; }
+    // A negative impl left standing says the type never implements the interface
+    const auto negative{[](const auto applied) { return applied->entry->negative; }};
+    const auto denial{std::ranges::find_if(found, negative)};
+    const auto denied{denial == found.end() ? stdx::option<impl_instance&>{}
+                                            : stdx::option<impl_instance&>{**denial}};
+    auto       held{found};
+    if (denied) { held.clear(); }
+    if (nested) { return held; }
 
     if (!found.empty()) { comp::conformance{c_}.check_impls(target, group.interface, found); }
-    group.held    = found;
+    group.held    = held;
+    group.denied  = denied;
     group.settled = true;
-    return found;
+    return held;
 }
 
 auto comp::impls::impl_for(types::type& target, types::type& iface)
@@ -1240,8 +1248,29 @@ auto comp::impls::impl_for(types::type& target, types::type& iface)
     if (const auto found{TRY(c_.impls_of(target, iface))}; !found.empty()) {
         return stdx::option<impl_instance&>{*found.front()};
     }
+    const auto bound{TRY(interface_bound_impl(target, iface))};
+    if (bound && bound->entry->negative) { return stdx::option<impl_instance&>{}; }
+    return bound;
+}
 
-    // An impl the target alone doesn't fix is applied for this interface, the most specific first
+auto comp::impls::denial_for(types::type& target, types::type& iface)
+    -> result<stdx::option<impl_instance&>> {
+    if (auto& subject{impl_subject(c_, target)}; &subject != &target) {
+        return denial_for(subject, iface);
+    }
+
+    // Asking for the interface's impls settles its group, which keeps the denial it found
+    if (!TRY(c_.impls_of(target, iface)).empty()) { return stdx::option<impl_instance&>{}; }
+    for (const auto& group : TRY(match_impls(target))->groups) {
+        if (group.interface.raw() == &iface && group.denied) { return group.denied; }
+    }
+    const auto bound{TRY(interface_bound_impl(target, iface))};
+    if (bound && bound->entry->negative) { return bound; }
+    return stdx::option<impl_instance&>{};
+}
+
+auto comp::impls::interface_bound_impl(types::type& target, types::type& iface)
+    -> result<stdx::option<impl_instance&>> {
     std::vector<gsl::not_null<impl_instance*>> found;
     for (const auto entry : c_.impls_) {
         if (!c_.interface_bound_.contains(impl_key{.entry = entry, .target = &target})) {
@@ -1372,6 +1401,8 @@ auto comp::impls::check_impl_coherence() -> void {
         gsl::not_null<const impl_entry*> later;
         gsl::not_null<const impl_entry*> earlier;
         bool                             same;
+        // One implements the interface and the other says its types never do
+        bool opposed;
     };
     std::vector<conflict> conflicts;
 
@@ -1382,7 +1413,7 @@ auto comp::impls::check_impl_coherence() -> void {
         ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> fresh;
         for (usize at{c_.inherited_impls_}; at < c_.impls_.size(); ++at) {
             const auto entry{c_.impls_[at]};
-            if (is_derived(*entry) || c_.broken_impls_.contains(entry)) { continue; }
+            if (entry->derived_as || c_.broken_impls_.contains(entry)) { continue; }
             const auto& u{*entry->owner};
             const auto& m{*u.uir};
             const auto  shape{shape_of(m, entry->inst)};
@@ -1450,6 +1481,11 @@ auto comp::impls::check_impl_coherence() -> void {
                 const auto& second{patterns[j]};
                 // A parent compared its own impls with one another
                 if (!fresh.contains(first.entry) && !fresh.contains(second.entry)) { continue; }
+
+                // A derive gives way to any impl written by hand, except one that denies it
+                const bool opposed{first.entry->negative != second.entry->negative};
+                const bool derives{is_derived(*first.entry) || is_derived(*second.entry)};
+                if (derives && !opposed) { continue; }
                 const auto meets{[&](const pattern& rigid, const pattern& open, bool both) {
                     auto vars{open.vars};
                     if (both) { vars.insert(rigid.vars.begin(), rigid.vars.end()); }
@@ -1474,7 +1510,8 @@ auto comp::impls::check_impl_coherence() -> void {
                     conflicts.emplace_back<conflict>(
                         {.later   = first_away ? first.entry : second.entry,
                          .earlier = first_away ? second.entry : first.entry,
-                         .same    = first_within});
+                         .same    = first_within,
+                         .opposed = opposed});
                 }
             }
         }
@@ -1485,17 +1522,34 @@ auto comp::impls::check_impl_coherence() -> void {
         c_.overlapping_.insert({c.later.get(), c.earlier.get()});
         const auto& u{*c.later->owner};
         const auto& first{*c.earlier->owner};
-        DISCARD(c_.report(
-            u,
-            u.uir->src_of(c.later->inst),
-            sema::error::DUPLICATE_IMPL,
-            c.same ? std::string{"this impl covers the same types as another of its "
-                                 "interface, so one of them must go"}
-                   : std::string{"this impl and another of its interface both cover "
-                                 "some types, and neither covers only types the other "
-                                 "does; narrow one so they don't meet, or so one lies "
-                                 "within the other"},
-            c_.located_note(first, first.uir->src_of(c.earlier->inst), "the first impl is here")));
+        const auto  note{
+            c_.located_note(first, first.uir->src_of(c.earlier->inst), "the first impl is here")};
+        if (c.opposed) {
+            DISCARD(c_.report(
+                u,
+                u.uir->src_of(c.later->inst),
+                sema::error::IMPL_CONTRADICTS_NEGATIVE,
+                c.same ? std::string{"this impl and another say opposite things of the same "
+                                     "types: one implements the interface, and one says they "
+                                     "never do"}
+                       : std::string{"this impl and another of its interface say opposite things "
+                                     "of some types, and neither covers only types the other "
+                                     "does; narrow one so they don't meet, or so one lies within "
+                                     "the other"},
+                note));
+            continue;
+        }
+        DISCARD(c_.report(u,
+                          u.uir->src_of(c.later->inst),
+                          sema::error::DUPLICATE_IMPL,
+                          c.same
+                              ? std::string{"this impl covers the same types as another of its "
+                                            "interface, so one of them must go"}
+                              : std::string{"this impl and another of its interface both cover "
+                                            "some types, and neither covers only types the other "
+                                            "does; narrow one so they don't meet, or so one lies "
+                                            "within the other"},
+                          note));
     }
 }
 
@@ -1658,6 +1712,9 @@ auto comp::impls::impl_holds(impl_instance& matched, stdx::option<types::type&> 
 }
 
 auto comp::impls::note_applied_impl(const impl_entry& entry, const types::type& target) -> void {
+    // A negative impl implements nothing for a target to be listed under
+    if (entry.negative) { return; }
+
     // A derive has no block of its own to list members from
     const auto node{entry.owner->uir->decl_at(entry.decl).node};
     if (!node || !node->is<ast::impl_stmt>()) { return; }
@@ -1789,6 +1846,10 @@ auto comp::impls::derive_fix_for(types::type& target, types::type& iface)
     const auto declared{c_.nominal_of(target)};
     const auto n{c_.nominal_of(iface)};
     if (!declared || !n || declared->synthesized) { return stdx::option<diagnostic_fix>{}; }
+    // A derive would only contradict the impl that says the type never implements this
+    if (TRY(comp::conformance{c_}.denial_of(target, iface))) {
+        return stdx::option<diagnostic_fix>{};
+    }
 
     // Only an interface whose every member has a default can be derived
     for (const auto& method : comp::dyn{c_}.interface_methods(*n)) {

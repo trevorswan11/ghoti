@@ -57,6 +57,7 @@ UIR_TAG(fn_type, PL)
 UIR_TAG(tuple_type, PL)           // `struct { T0, T1 }`
 UIR_TAG(dyn_type, PL)
 UIR_TAG(bound_type, PL)
+UIR_TAG(negated_type, UN)         // `!I` where a bound is asked: the interface a type never implements
 UIR_TAG(cancel_residual, NONE)    // what an `async fn`'s errdefer captures when cancelled: `.none`
 UIR_TAG(some_residual, UN)        // what it captures on a failure: `.some(residual)`
 UIR_TAG(await_future, PL)         // `x.await` in an `async fn`, with the defers cancelling it runs

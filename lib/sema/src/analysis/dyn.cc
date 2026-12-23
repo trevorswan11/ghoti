@@ -408,6 +408,20 @@ auto dyn_objects::analyze_bound_type(inst_id inst) -> result<operand> {
     return a_.interned_type(a_.comp_.ctx().get_bound(iface, names, types));
 }
 
+auto dyn_objects::analyze_negated_type(inst_id inst) -> result<operand> {
+    const auto& src{a_.src_of(inst)};
+    auto&       iface{*TRY(a_.resolve_type(a_.mod().data_of(inst).un.operand, src))};
+    if (iface.get_kind() != types::type_kind::INTERFACE) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::TYPE_MISMATCH,
+                               fmt::format("`!` names an interface a type never implements, and "
+                                           "`{}` isn't one",
+                                           a_.comp_.ctx().type_display_name(iface)));
+    }
+    return a_.interned_type(a_.comp_.ctx().get_negated(iface));
+}
+
 auto dyn_objects::analyze_dyn_type(inst_id inst) -> result<operand> {
     const auto& src{a_.src_of(inst)};
     const auto  written_bound{TRY(assoc_bindings(inst, "`dyn`"))};
@@ -590,7 +604,8 @@ auto dyn_objects::coerce_to_dyn(const operand& op, types::type& target, const so
             fmt::format("'{}' does not implement '{}', so it can't become a '{}'",
                         ctx.type_display_name(*concrete),
                         ctx.type_display_name(iface),
-                        ctx.type_display_name(target)));
+                        ctx.type_display_name(target)),
+            comp::conformance{a_.comp_}.denial_note(*concrete, iface));
     }
 
     // Each associated type the `dyn` pins must be the one the impl binds

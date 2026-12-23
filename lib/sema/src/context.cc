@@ -313,6 +313,15 @@ auto context::get_bound(types::type&                                 interface,
     return type;
 }
 
+auto context::get_negated(types::type& interface) -> types::type& {
+    types::key_t key{types::type_kind::BOUND, types::mut::CONSTANT, &interface};
+    // No bound's names hash to this, which keeps `!I` apart from `I` with nothing pinned
+    key.imprint(~u64{0});
+    auto& type{*pool[key]};
+    type.resolve_if<types::negated_t>(interface);
+    return type;
+}
+
 auto context::make_frame(std::string_view name) -> types::type& {
     const auto id{frames_made++};
     auto&      type{*pool[{types::type_kind::FRAME, types::mut::CONSTANT, u64{id}}]};

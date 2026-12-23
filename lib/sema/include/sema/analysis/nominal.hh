@@ -102,6 +102,8 @@ struct impl_entry {
     inst_id                    inst;
     // An interface a derived impl's interface requires, which the derive implements beside it
     stdx::option<types::type&> derived_as{};
+    // `impl !I for T {}`, by which the types it covers never implement its interface
+    bool negative{false};
 };
 
 // An impl applied to one target type, with its parameters bound for that target
@@ -172,6 +174,8 @@ struct where_check {
     -> std::vector<gsl::span<const inst_id>>;
 // An impl's `where` clause
 [[nodiscard]] auto impl_where(const module_t& m, inst_id impl) -> std::vector<where_check>;
+// The flags an impl was lowered with
+[[nodiscard]] auto impl_flags(const module_t& m, inst_id impl) -> u32;
 // Whether `@[derive(...)]` wrote the impl, or brought it along for another it wrote
 [[nodiscard]] auto is_derived(const impl_entry& entry) -> bool;
 
@@ -206,6 +210,12 @@ struct body_method {
     gsl::not_null<nominal*> owner;
     decl_id                 decl;
     inst_id                 func;
+};
+
+// A negative impl that covers a type, and the interface it says the type never implements
+struct denial {
+    gsl::not_null<impl_instance*> by;
+    gsl::not_null<types::type*>   interface;
 };
 
 struct impl_key {

@@ -573,7 +573,8 @@ namespace {
     case tag::pos:
     case tag::int_only:
     case tag::bool_not:
-    case tag::bit_not:   return std::vector{d.un.operand};
+    case tag::negated_type:
+    case tag::bit_not:      return std::vector{d.un.operand};
     case tag::let_value: {
         record_reader rec{m, d.pl.extra};
         rec.skip_str().skip_ref();

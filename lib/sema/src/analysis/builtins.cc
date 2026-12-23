@@ -2176,7 +2176,8 @@ auto analyzer::builtin_implements(gsl::span<const ref> args, const source& src) 
                                                                  : type_of(subject)};
     auto&      iface{*TRY(resolve_type(args[1], src))};
     auto&      bool_type{builtin(types::type_kind::BOOL)};
-    if (iface.get_kind() != types::type_kind::INTERFACE) {
+    // An interface, one with associated types pinned, or `!I` asking about a negative impl
+    if (!types::is_bound_kind(iface.get_kind())) {
         return operand{comp_.constants().intern(false, bool_type)};
     }
 

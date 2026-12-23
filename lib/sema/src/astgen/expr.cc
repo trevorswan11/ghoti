@@ -824,6 +824,24 @@ auto generator::builtin_call(const source&         src,
         }
     }
 
+    // `@implements(T, !I)` asks about a negative impl, so its `!I` is a bound and not a `bool`
+    if (builtin == builtin_t::IMPLEMENTS && node.arguments.size() == 2) {
+        const auto second{node.arguments[1].as_opt<ast::expr_handle>()};
+        const auto negation{second ? ast_.get_as_opt<ast::unary_expr>(ast::node_id{*second})
+                                   : stdx::none};
+        if (negation && ast::node_id{*second}.get_token_type() == token_type_t::BANG) {
+            const auto subject{
+                node.arguments[0].visit([this](ast::expr_handle e) { return expr(e); },
+                                        [this](ast::explicit_type_id t) { return type(t); })};
+            const auto never{add_un(tag::negated_type, expr(negation->rhs), 0, source{*second})};
+            return add_pl(tag::builtin,
+                          writer()
+                              .u32_field(static_cast<u32>(builtin))
+                              .refs_field(std::array{subject, never}),
+                          src);
+        }
+    }
+
     auto [args, mask]{call_args(node)};
 
     return add_pl(

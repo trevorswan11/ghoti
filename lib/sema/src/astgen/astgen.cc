@@ -659,7 +659,7 @@ auto generator::lower_impl(decl_id id, const ast::impl_stmt& impl) -> void {
         record.body_field(params).body_field(iface).body_field(target).count(decls.size());
         for (const auto d : decls) { record.decl_field(d); }
         write_where(record, where);
-        record.u32_field(0);
+        record.u32_field(impl.negative ? flags::IMPL_NEGATIVE : 0U);
         fill_pl(inst, tag::impl_decl, record);
     }
     yields(inst_ref(inst), node);

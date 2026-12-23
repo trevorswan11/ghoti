@@ -737,6 +737,8 @@ class compilation {
         std::vector<gsl::not_null<const impl_entry*>> derives{};
         // The impls that hold for the type, once settled
         std::vector<gsl::not_null<impl_instance*>> held{};
+        // The negative impl that holds for the type, by which it never implements the interface
+        stdx::option<impl_instance&>               denied{};
         bool                                       settling{false};
         bool                                       settled{false};
     };
