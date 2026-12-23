@@ -2228,3 +2228,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Fixed: a program with a `threadlocal` variable that linked a shared C library crashed at startup. Ghoti's entry code installed its own thread pointer over the one the dynamic linker had set up for the library
     - The library is taken from the folder `--libc-dir` or the manifest's `link.libc_dir` names, then from a `-L` folder that holds one, then from this machine: beside its dynamic linker, in the standard library folders, and in `LIBRARY_PATH`. A build for another machine needs `--libc-dir`
     - A program that links no C library starts at ghoti's own `_start` as before
+- Negative impls (#1489, #1490): `impl !I for T {}` says `T` does not implement `I` and never will, a fact other code can rely on
+    - The body is empty. Impl parameters and a `where` clause work as on any impl, so `impl(T: type) !I for T where T: Marked {}` covers every `Marked` type. The orphan rule is the same
+    - Among the impls of one interface that cover a type, the narrowest decides, whatever its sign. A negative impl exempts its types from a wider impl, and an impl is an exception inside a wider negative impl
+    - Two impls of opposite sign that cover the same types, or that cross with neither inside the other, are an error, `IMPL_CONTRADICTS_NEGATIVE`. So are a `@[derive(I)]` on a type a negative impl covers, an impl of an interface that requires one the type never implements, and `impl !I for dyn I`
+    - `@implements(T, !I)` is true only when a negative impl covers `T`. `@implements(T, I)` is false for such a type, and both are false for a type nothing was said of
+    - A type that never implements what an interface requires never implements that interface
+    - An error about a bound such a type can't meet points at the negative impl
+    - `ghoti fmt`, the language server's outline and the tree-sitter grammar know the form. A negative impl is not listed as an implementation of its interface
+- Fixed: `@implements(T, I(Name = X))` was always `false`. It now checks the interface and the associated types it pins
