@@ -15,10 +15,12 @@ namespace ghoti::codegen {
 
 // Whether a link brings a C runtime of its own
 enum class c_runtime : u8 {
-    // The MinGW runtime on windows-gnu when an archive the link names needs it
+    // A C library when the link's inputs need one, which on windows-gnu is the MinGW runtime
     DETECT,
     NONE,
     MINGW,
+    // The target's own C library, whatever the link's inputs call for
+    LIBC,
 };
 
 [[nodiscard]] auto c_runtime_name(c_runtime runtime) noexcept -> std::string_view;

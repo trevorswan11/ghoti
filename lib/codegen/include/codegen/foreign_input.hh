@@ -87,6 +87,16 @@ enum class foreign_dump : u8 {
 [[nodiscard]] auto undefined_symbols(const std::filesystem::path& object)
     -> std::vector<std::string>;
 
+// A symbol one of a link's inputs leaves undefined, by the name its source gives it
+struct unresolved_symbol {
+    std::filesystem::path input;
+    std::string           name;
+};
+
+// What the objects, bitcode and archives in `objects` leave undefined and none of them defines
+[[nodiscard]] auto unresolved_symbols(gsl::span<const std::filesystem::path> objects,
+                                      const llvm::Triple& triple) -> std::vector<unresolved_symbol>;
+
 // Whether one of `objects` holds thread-local data, in a COFF `.tls` section or as bitcode
 [[nodiscard]] auto uses_thread_locals(gsl::span<const std::filesystem::path> objects) -> bool;
 

@@ -227,15 +227,16 @@ auto emit_static_lib(helpers::sema_test_context&       test_ctx,
         *run.out->gir, context, target_opts, opt_options, output_path);
 }
 
-auto emit_dynamic_lib(helpers::sema_test_context&       test_ctx,
-                      llvm::LLVMContext&                context,
-                      const std::filesystem::path&      output_path,
-                      const target::target_options&     target_opts,
-                      const codegen::optimizer_options& opt_options)
+auto emit_dynamic_lib(helpers::sema_test_context&          test_ctx,
+                      llvm::LLVMContext&                   context,
+                      const std::filesystem::path&         output_path,
+                      const target::target_options&        target_opts,
+                      const codegen::optimizer_options&    opt_options,
+                      const codegen::extra_linker_options& linker_opts)
     -> stdx::result<void, codegen::diagnostic> {
     auto& run{*TRY(analyze_program(test_ctx, false, false, target_opts.triple_str))};
     return run.backend->emit_dynamic_library(
-        *run.out->gir, context, target_opts, opt_options, output_path, default_linker_options());
+        *run.out->gir, context, target_opts, opt_options, output_path, linker_opts);
 }
 
 auto exported_symbols(const std::filesystem::path&  library,

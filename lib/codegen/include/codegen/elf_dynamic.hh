@@ -23,6 +23,24 @@ namespace ghoti::codegen {
                                          gsl::span<const std::filesystem::path> search_dirs)
     -> std::vector<std::filesystem::path>;
 
+// The names `shared_object`'s `DT_NEEDED` entries load, none when it isn't an ELF shared object
+[[nodiscard]] auto needed_libraries(const std::filesystem::path& shared_object)
+    -> std::vector<std::string>;
+
+// Whether `name` is the file a C library installs itself as
+[[nodiscard]] auto is_c_library_name(std::string_view name) -> bool;
+
+// One of the link's shared objects that is a C library or loads one, and that library's name
+struct c_library_dependency {
+    std::filesystem::path object;
+    std::string           name;
+};
+
+// The first of `shared` that reaches a C library through the objects it and they load
+[[nodiscard]] auto find_c_library_dependency(gsl::span<const std::filesystem::path> shared,
+                                             gsl::span<const std::filesystem::path> search_dirs)
+    -> stdx::option<c_library_dependency>;
+
 // The program interpreter in `elf`'s `PT_INTERP`, when it is an executable for `triple`'s machine
 [[nodiscard]] auto read_program_interpreter(const std::filesystem::path& elf,
                                             const llvm::Triple&          triple)

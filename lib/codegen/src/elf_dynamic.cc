@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <gsl/span>
 #include <llvm/BinaryFormat/ELF.h>
@@ -60,6 +61,36 @@ template <typename ELFT>
         return std::string{path};
     }
     return stdx::none;
+}
+
+// The names a shared object's `DT_NEEDED` entries load, read through its dynamic string table
+template <typename ELFT>
+[[nodiscard]] auto needed_of(const llvm::object::ELFFile<ELFT>& file) -> std::vector<std::string> {
+    std::vector<std::string> names;
+    auto                     entries{file.dynamicEntries()};
+    if (!entries) {
+        llvm::consumeError(entries.takeError());
+        return names;
+    }
+    stdx::option<u64> table;
+    for (const auto& entry : *entries) {
+        if (entry.getTag() == llvm::ELF::DT_STRTAB) { table = entry.getPtr(); }
+    }
+    if (!table) { return names; }
+    auto strings{file.toMappedAddr(*table)};
+    if (!strings) {
+        llvm::consumeError(strings.takeError());
+        return names;
+    }
+
+    const auto room{static_cast<usize>(file.end() - *strings)};
+    for (const auto& entry : *entries) {
+        if (entry.getTag() != llvm::ELF::DT_NEEDED || entry.getVal() >= room) { continue; }
+        const auto       offset{static_cast<usize>(entry.getVal())};
+        std::string_view name{reinterpret_cast<const char*>(*strings) + offset, room - offset};
+        names.emplace_back(stdx::string::substr(name, 0, name.find('\0')));
+    }
+    return names;
 }
 
 // The dynamic linker the target's C library installs, where every distribution puts it
@@ -148,6 +179,70 @@ auto linked_shared_objects(gsl::span<const std::filesystem::path> inputs,
         if (found && is_shared_object(*found)) { shared.emplace_back(std::move(*found)); }
     }
     return shared;
+}
+
+auto needed_libraries(const std::filesystem::path& shared_object) -> std::vector<std::string> {
+    if (!is_shared_object(shared_object)) { return {}; }
+    auto binary{llvm::object::ObjectFile::createObjectFile(shared_object.string())};
+    if (!binary) {
+        llvm::consumeError(binary.takeError());
+        return {};
+    }
+    const auto* object{binary->getBinary()};
+    if (const auto* file{llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(object)}) {
+        return needed_of(file->getELFFile());
+    }
+    if (const auto* file{llvm::dyn_cast<llvm::object::ELF64BEObjectFile>(object)}) {
+        return needed_of(file->getELFFile());
+    }
+    if (const auto* file{llvm::dyn_cast<llvm::object::ELF32LEObjectFile>(object)}) {
+        return needed_of(file->getELFFile());
+    }
+    if (const auto* file{llvm::dyn_cast<llvm::object::ELF32BEObjectFile>(object)}) {
+        return needed_of(file->getELFFile());
+    }
+    return {};
+}
+
+auto is_c_library_name(std::string_view name) -> bool {
+    // glibc's `libc.so.6`, musl's `libc.so` and `libc.musl-<arch>.so.1`, and a static `libc.a`
+    return name == "libc.so" || name == "libc.a" || name.starts_with("libc.so.") ||
+           name.starts_with("libc.musl-");
+}
+
+auto find_c_library_dependency(gsl::span<const std::filesystem::path> shared,
+                               gsl::span<const std::filesystem::path> search_dirs)
+    -> stdx::option<c_library_dependency> {
+    struct pending {
+        std::filesystem::path object;
+        usize                 root;
+    };
+    std::vector<pending> queue;
+    for (usize i{0}; i < shared.size(); ++i) { queue.emplace_back<pending>({shared[i], i}); }
+
+    ankerl::unordered_dense::set<std::string> visited;
+    for (usize at{0}; at < queue.size(); ++at) {
+        const auto [object, root]{queue[at]};
+        if (!visited.insert(object.lexically_normal().string()).second) { continue; }
+        if (is_c_library_name(object.filename().string())) {
+            return c_library_dependency{shared[root], object.filename().string()};
+        }
+        for (auto& name : needed_libraries(object)) {
+            if (is_c_library_name(name)) {
+                return c_library_dependency{shared[root], std::move(name)};
+            }
+            // A dependency is looked for beside the object that loads it, then where `-L` says
+            std::vector<std::filesystem::path> dirs{object.parent_path()};
+            dirs.insert(dirs.end(), search_dirs.begin(), search_dirs.end());
+            for (const auto& dir : dirs) {
+                if (is_file(dir / name)) {
+                    queue.emplace_back<pending>({dir / name, root});
+                    break;
+                }
+            }
+        }
+    }
+    return stdx::none;
 }
 
 auto read_program_interpreter(const std::filesystem::path& elf, const llvm::Triple& triple)
