@@ -52,13 +52,13 @@ TEST_CASE("a library's unused names are reported the same over a base layer as w
             .revision = 1, .files = mod::overlay_loader{}, .roots = std::move(roots)};
 
         mod::parse_cache fresh_cache;
-        auto fresh{UNWRAP(lsp::analysis_snapshot::build(inputs, fresh_cache, std::cerr))};
+        const auto fresh{UNWRAP(lsp::analysis_snapshot::build(inputs, fresh_cache, std::cerr))};
 
         mod::parse_cache       base_cache, layered_cache;
         const auto             files{inputs.files};
         auto                   built{UNWRAP(lsp::base_layer::build(files, base_cache, std::cerr))};
         const lsp::shared_base base{built.release()};
-        auto                   layered{UNWRAP(lsp::analysis_snapshot::build(
+        const auto             layered{UNWRAP(lsp::analysis_snapshot::build(
             inputs, layered_cache, std::cerr, stdx::none, base, true))};
 
         const auto fresh_std{shown(*fresh, "std.gh")};

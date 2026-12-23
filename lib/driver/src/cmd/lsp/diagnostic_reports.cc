@@ -1,5 +1,6 @@
 #include "driver/cmd/lsp/diagnostic_reports.hh"
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -100,13 +101,11 @@ auto diagnostic_reports::workspace_report(json_view previous_ids) const -> json 
 
 auto diagnostic_reports::differs_from(json_view previous_ids) const -> bool {
     const auto previous{read(previous_ids)};
-    for (const auto& [key, held] : reports_) {
-        const auto before{previous.find(path_utils::path_to_uri(held.path))};
-        if (before == previous.end() ? !held.items.empty() : before->second != held.id) {
-            return true;
-        }
-    }
-    return false;
+    return std::ranges::any_of(reports_, [&](const auto& report) {
+        const auto& held{report.second};
+        const auto  before{previous.find(path_utils::path_to_uri(held.path))};
+        return before == previous.end() ? !held.items.empty() : before->second != held.id;
+    });
 }
 
 } // namespace ghoti::lsp

@@ -292,11 +292,9 @@ class tree_builder {
         switch (first.cells[col_idx]->kind) {
         case node_kind::RECORD:
         case node_kind::ARRAY:
-        case node_kind::DEREF:  return expand(std::move(rows), std::move(columns), col_idx, path);
-        case node_kind::VARIANT:
-            return variants(std::move(rows), std::move(columns), col_idx, path);
-        case node_kind::ENUM_VALUE:
-            return enums(std::move(rows), std::move(columns), col_idx, path);
+        case node_kind::DEREF:   return expand(std::move(rows), std::move(columns), col_idx, path);
+        case node_kind::VARIANT: return variants(rows, std::move(columns), col_idx, path);
+        case node_kind::ENUM_VALUE: return enums(rows, std::move(columns), col_idx, path);
         case node_kind::BOOL_VALUE:
             return bools(std::move(rows), std::move(columns), col_idx, path);
         case node_kind::INT_RANGE:

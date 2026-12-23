@@ -24,9 +24,11 @@ namespace semantics = gir::semantics;
                          semantics::int_domain domain,
                          i64                   lhs,
                          i64                   rhs) -> bool {
+    // NOLINTBEGIN(bugprone-signed-bitwise): the bounds of a signed domain are signed themselves
     const i64 min{domain.is_signed ? -(i64{1} << (domain.bits - 1)) : 0};
     const i64 max{domain.is_signed ? (i64{1} << (domain.bits - 1)) - 1
                                    : (i64{1} << domain.bits) - 1};
+    // NOLINTEND(bugprone-signed-bitwise)
     switch (condition) {
     case checks::condition::OVERFLOWS: {
         const i64 exact{op == semantics::int_op::ADD   ? lhs + rhs

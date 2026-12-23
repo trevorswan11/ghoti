@@ -48,9 +48,4 @@ auto expect_lowers(std::string_view              input,
 [[nodiscard]] auto dump_uir(std::string_view input, const std::vector<mock_file>& imports = {})
     -> std::string;
 
-// Checks AstGen's diagnostics against `expected`, in any order
-auto check_astgen_against(std::string_view                  input,
-                          const std::vector<mock_file>&     imports,
-                          gsl::span<const sema::diagnostic> expected) -> void;
-
 } // namespace ghoti::tests::helpers

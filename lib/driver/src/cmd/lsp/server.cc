@@ -720,8 +720,8 @@ auto lsp_server::answer_stale(lsp::json_view                          message,
 
     // What an answer points at in a document edited since moves with the edits, or the query waits
     const auto asked_uri{params.member("textDocument").value("uri", std::string{})};
-    auto moved{highlights ? relocated_highlights(std::move(**reply), asked_uri, *snap, server.store)
-                          : relocated(std::move(**reply), asked_uri, *snap, server.store)};
+    auto       moved{highlights ? relocated_highlights(**reply, asked_uri, *snap, server.store)
+                                : relocated(std::move(**reply), asked_uri, *snap, server.store)};
     if (!moved) { return stdx::none; }
     return lsp::reply{std::move(*moved)};
 }
@@ -1132,7 +1132,7 @@ auto lsp_server::scan_workspace(state& server) -> void {
         }
     }
     log(lsp::message_type::INFO, fmt::format("workspace scan found {} files", found.size()));
-    server.store.replace_known_roots(std::move(found));
+    server.store.replace_known_roots(found);
 }
 
 auto lsp_server::check_libraries() -> void {
@@ -1253,7 +1253,7 @@ auto lsp_server::handle_did_open(lsp::json_view message, state& server)
     auto       text{doc.member("text").get_as_opt<std::string>()};
     if (!text) { return lsp::invalid_params("textDocument.text is a string"); }
     versions_.insert_or_assign(document_key(*path), doc.value("version", i64{0}));
-    server.store.edit(*path, std::move(*text));
+    server.store.edit(*path, *text);
     note_edit(server);
     return {};
 }
@@ -1266,11 +1266,11 @@ auto lsp_server::handle_did_change(lsp::json_view message, state& server)
     const auto changes{params.member("contentChanges")};
     if (!path || changes.empty()) { return {}; }
 
-    auto text{TRY(
+    const auto text{TRY(
         lsp::apply_content_changes(server.store.text_of(*path).value_or(std::string{}), changes))};
     versions_.insert_or_assign(document_key(*path),
                                params.member("textDocument").value("version", i64{0}));
-    server.store.edit(*path, std::move(text));
+    server.store.edit(*path, text);
     note_edit(server);
     return {};
 }

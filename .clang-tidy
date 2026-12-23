@@ -9,6 +9,7 @@ Checks: >
   bugprone-*,
   -performance-no-int-to-ptr,
   -performance-unnecessary-copy-initialization,
+  -performance-enum-size,
   -portability-avoid-pragma-once,
   -readability-identifier-length,
   -readability-magic-numbers,
@@ -42,6 +43,9 @@ Checks: >
   -bugprone-exception-escape,
   -bugprone-branch-clone,
   -bugprone-suspicious-missing-comma,
+  -bugprone-random-generator-seed,
+  -bugprone-throwing-static-initialization,
+  -bugprone-invalid-enum-default-initialization,
 
 WarningsAsErrors: "*"
 

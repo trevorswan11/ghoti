@@ -114,10 +114,9 @@ template <typename Groups>
             return true;
         }
     }
-    for (const auto id : tree.nodes_of<ast::impl_stmt>()) {
-        if (lists_member(tree.get_as<ast::impl_stmt>(id).members, decl)) { return true; }
-    }
-    return false;
+    return std::ranges::any_of(tree.nodes_of<ast::impl_stmt>(), [&](const auto id) {
+        return lists_member(tree.get_as<ast::impl_stmt>(id).members, decl);
+    });
 }
 
 [[nodiscard]] auto declared_role(const mod::module_t& owner, ast::node_id decl_id) -> name_role {
@@ -189,13 +188,10 @@ template <typename Params>
             return true;
         }
     }
-    for (const auto id : tree.nodes_of<ast::errdefer_stmt>()) {
+    return std::ranges::any_of(tree.nodes_of<ast::errdefer_stmt>(), [&](const auto id) {
         const auto& deferred{tree.get_as<ast::errdefer_stmt>(id)};
-        if (deferred.capture && same_node(ast::node_id{deferred.capture->payload}, name)) {
-            return true;
-        }
-    }
-    return false;
+        return deferred.capture && same_node(ast::node_id{deferred.capture->payload}, name);
+    });
 }
 
 // Classifies the declared name `name` by finding what declares it
@@ -318,14 +314,11 @@ groups_mention(const mod::module_t& m, const Groups& groups, std::string_view na
             return true;
         }
     }
-    for (const auto id : tree.nodes_of<ast::enum_expr>()) {
+    return std::ranges::any_of(tree.nodes_of<ast::enum_expr>(), [&](const auto id) {
         const auto& en{tree.get_as<ast::enum_expr>(id)};
-        if (groups_mention(m, en.cfg_groups, name) ||
-            groups_mention(m, en.member_cfg_groups, name)) {
-            return true;
-        }
-    }
-    return false;
+        return groups_mention(m, en.cfg_groups, name) ||
+               groups_mention(m, en.member_cfg_groups, name);
+    });
 }
 
 // The same over every module. AstGen evaluates those before Sema, so the index records none

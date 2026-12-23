@@ -23,7 +23,6 @@
 
 namespace ghoti {
 
-namespace sema { struct context; } // namespace sema
 namespace mod { struct module_t; } // namespace mod
 namespace ip { class pool; }       // namespace ip
 

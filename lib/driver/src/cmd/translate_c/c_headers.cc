@@ -228,7 +228,7 @@ auto c_header_translator::translated(const std::filesystem::path& header,
         result.translated,
         {.header      = *found,
          .library     = std::string{library},
-         .runtime     = translate_c::c_runtime_library(result.translated.triple),
+         .runtime     = std::string{translate_c::c_runtime_library(result.translated.triple)},
          .system_dirs = result.searched});
     const auto source{translate_c::write(
         result.translated,

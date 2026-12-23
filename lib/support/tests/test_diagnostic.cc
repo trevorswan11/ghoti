@@ -8,8 +8,12 @@
 
 namespace ghoti {
 
+namespace {
+
 struct something_location {};
 struct something_else_location {};
+
+} // namespace
 
 template <> struct source_info<something_location> {
     static auto get(const something_location&) noexcept -> source_location { return {0, 42}; }
@@ -21,10 +25,14 @@ template <> struct source_info<something_else_location> {
 
 namespace tests {
 
+namespace {
+
 enum class test_enum : u8 {
     SAD,
     MAD,
 };
+
+} // namespace
 
 TEST_CASE("Diagnostic traits") {
     STATIC_CHECK(Diagnostic<diagnostic<test_enum>>);

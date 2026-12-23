@@ -535,7 +535,7 @@ auto errdefer_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, synt
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
-    auto capture{TRY(try_parse_capture(parser))};
+    const auto capture{TRY(try_parse_capture(parser))};
 
     if (parser.peek_token_is(syntax::token_type_t::END) ||
         parser.peek_token_is(syntax::token_type_t::SEMICOLON)) {

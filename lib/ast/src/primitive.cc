@@ -110,9 +110,8 @@ struct int_suffix {
     }
     if (head == 'u' || head == 'i') {
         return stdx::make_err<std::string>("integer literal suffix needs a width, e.g. 42u8");
-    } else {
-        return stdx::make_err<std::string>("unknown integer literal suffix");
     }
+    return stdx::make_err<std::string>("unknown integer literal suffix");
 }
 
 // Splits a lexeme into `<prefix><digits>` and a trailing suffix

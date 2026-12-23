@@ -68,8 +68,8 @@ struct fixture {
 } // namespace
 
 TEST_CASE("references on an interface member list its implementations and their calls") {
-    fixture    f;
-    const auto found{f.references_at({0, 36}, true)};
+    const fixture f;
+    const auto    found{f.references_at({0, 36}, true)};
     CHECK(lists(found, {0, 36}));
     // The impl's method, the call through the bound and the call on the type
     CHECK(lists(found, {2, 31}));
@@ -83,8 +83,8 @@ TEST_CASE("references on an interface member list its implementations and their 
 }
 
 TEST_CASE("references on an impl method list the interface member and the calls through it") {
-    fixture    f;
-    const auto found{f.references_at({2, 31}, false)};
+    const fixture f;
+    const auto    found{f.references_at({2, 31}, false)};
     CHECK(lists(found, {8, 13}));
     CHECK(lists(found, {3, 49}));
     CHECK_FALSE(lists(found, {2, 31}));

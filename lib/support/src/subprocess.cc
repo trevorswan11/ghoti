@@ -234,7 +234,7 @@ auto create_logged_process(std::string&           cmd_line,
     const bool listed{::UpdateProcThreadAttribute(list,
                                                   0,
                                                   PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                                  inherited.data(),
+                                                  static_cast<void*>(inherited.data()),
                                                   sizeof(::HANDLE) * (has_input ? 2 : 1),
                                                   nullptr,
                                                   nullptr) != FALSE};

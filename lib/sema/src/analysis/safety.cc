@@ -184,11 +184,11 @@ auto analyzer::emit_panic(gir::value message, source_location at, const source& 
     return {};
 }
 
-auto analyzer::call_handler(std::string_view name,
-                            gir::value       message,
-                            source_location  at,
-                            const source&    src) -> result<void> {
-    return call_handler(name, std::move(message), TRY(location_at(at, src)), src);
+auto analyzer::call_handler(std::string_view  name,
+                            const gir::value& message,
+                            source_location   at,
+                            const source&     src) -> result<void> {
+    return call_handler(name, message, TRY(location_at(at, src)), src);
 }
 
 auto analyzer::call_handler(std::string_view  name,

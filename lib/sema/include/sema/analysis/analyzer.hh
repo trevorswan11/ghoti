@@ -780,9 +780,10 @@ class analyzer {
     [[nodiscard]] auto emit_panic(gir::value message, source_location at, const source& src)
         -> result<void>;
     // Calls the weak handler `name` with a message and the location it reports
-    [[nodiscard]] auto
-    call_handler(std::string_view name, gir::value message, source_location at, const source& src)
-        -> result<void>;
+    [[nodiscard]] auto call_handler(std::string_view  name,
+                                    const gir::value& message,
+                                    source_location   at,
+                                    const source&     src) -> result<void>;
     [[nodiscard]] auto call_handler(std::string_view  name,
                                     const gir::value& message,
                                     gir::value        location,
@@ -1378,10 +1379,11 @@ class analyzer {
     // Ends the running test here, from its own body or a `@[testing]` function's
     auto leave_test() -> void;
     // Fails the running test with `message`, as a failed `@require` does, and ends the segment
-    [[nodiscard]] auto fail_test(gir::value message, const source& src) -> result<void>;
+    [[nodiscard]] auto fail_test(const gir::value& message, const source& src) -> result<void>;
     // Fails the running test with `message`, as a failed `@expect` does, and goes on at `pass`
-    [[nodiscard]] auto fail_expectation(gir::value message, gir::segment_id pass, const source& src)
-        -> result<void>;
+    [[nodiscard]] auto fail_expectation(const gir::value& message,
+                                        gir::segment_id   pass,
+                                        const source&     src) -> result<void>;
     // A failed `@verify` panics with `message`, a failed `@assert` reports it and goes on at `pass`
     [[nodiscard]] auto
     fail_assertion(const gir::value& message, gir::segment_id pass, const source& src, bool verify)

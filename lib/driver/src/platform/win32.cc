@@ -10,7 +10,6 @@
 
 #    include <consoleapi.h>
 #    include <consoleapi2.h>
-#    include <cstdio>
 #    include <fcntl.h>
 #    include <handleapi.h>
 #    include <io.h>

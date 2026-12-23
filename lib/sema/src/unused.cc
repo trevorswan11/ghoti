@@ -174,7 +174,8 @@ class writes {
             depth -= type(at) == RPAREN ? 1 : 0;
             if (depth == 0) { break; }
         }
-        if (type(++at) != BW_OR) { return false; }
+        ++at;
+        if (type(at) != BW_OR) { return false; }
         while (++at < tokens_.size() && type(at) != BW_OR) {}
         return type(at + 1) == DOT && type(at + 2) == AWAIT;
     }

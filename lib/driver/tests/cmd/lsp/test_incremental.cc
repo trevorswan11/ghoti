@@ -199,9 +199,9 @@ class edited_workspace {
     [[nodiscard]] auto table() const -> std::filesystem::path { return path("table.gh"); }
     [[nodiscard]] auto main() const -> std::filesystem::path { return path("main.gh"); }
 
-    auto edit(const std::filesystem::path& file, std::string text) -> void {
+    auto edit(const std::filesystem::path& file, const std::string& text) -> void {
         opened_.emplace(file);
-        store_.edit(file, std::move(text));
+        store_.edit(file, text);
         check();
     }
 

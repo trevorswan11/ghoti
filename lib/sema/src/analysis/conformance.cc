@@ -757,9 +757,9 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
             }
         }
         // An `async fn` or `gen fn` requirement is met by one of the same kind with that output
-        auto&      returned{got_sig->return_type};
-        const auto kind{frame_kind_of(im, method.func)};
-        const auto made{fn->fn->generator};
+        const auto& returned{got_sig->return_type};
+        const auto  kind{frame_kind_of(im, method.func)};
+        const auto  made{fn->fn->generator};
         if (!mismatch && kind && (!made || made->kind != *kind)) {
             mismatch = true;
             what     = fmt::format("kind, which must be `{} fn`,", keywords_of(*kind));

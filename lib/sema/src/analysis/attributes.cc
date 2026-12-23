@@ -55,6 +55,8 @@ auto declares_literal(const module_t& m, const decl& d, inst_id func) -> bool {
 
 auto attributes::attribute_arg_src(ref arg, const source& fallback) const -> const source& {
     if (const auto inst{as_inst(arg)}) { return a_.src_of(*inst); }
+    // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter): every caller's fallback outlives
+    // the call
     return fallback;
 }
 

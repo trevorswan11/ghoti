@@ -141,8 +141,6 @@ pub const main = fn(): i32 {
 }
 
 TEST_CASE("a `mut` capture is a copy, so it takes no view, no discard and no `const`") {
-    const std::string copy{"A `mut` capture is a copy; to write through to the value itself, "
-                           "capture it as `|&mut v|`"};
     helpers::test_parser_fail("if (a) |mut &v| {};",
                               syntax::diagnostic{syntax::error::ILLEGAL_CAPTURE, 0, 12});
     helpers::test_parser_fail("for (a) |mut ^x| {};",

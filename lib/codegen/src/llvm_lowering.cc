@@ -319,7 +319,7 @@ auto apply_fn_attributes(llvm::Function& llvm_fn, const sema::resolved_attribute
     if (ty->isStructTy()) { return llvm::ConstantAggregateZero::get(ty); }
     if (!ty->isPointerTy()) { return wide_int_constant(bits, ty, is_signed); }
     if (bits == 0) { return llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ty)); }
-    auto* int_ty{llvm::Type::getInt64Ty(ty->getContext())};
+    const auto* int_ty{llvm::Type::getInt64Ty(ty->getContext())};
     return llvm::ConstantExpr::getIntToPtr(wide_int_constant(bits, int_ty, is_signed), ty);
 }
 

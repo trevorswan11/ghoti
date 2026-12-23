@@ -199,7 +199,7 @@ class classifier {
         if (model != abi_model::RISCV || ret.kind != pass_kind::DIRECT) { return false; }
         auto* ty{ret.original};
         return !ty->isVoidTy() && !is_by_value_aggregate(ty) &&
-               alloc_size(ty) * 8 > static_cast<u64>(2 * xlen_);
+               alloc_size(ty) * 8 > (u64{2} * xlen_);
     }
 
     [[nodiscard]] auto alloc_size(llvm::Type* ty) const -> u64 {
@@ -830,9 +830,9 @@ class classifier {
     auto riscv_spend_gprs(u64 bits, u64 align_bits, bool fixed, register_budget& budget) const
         -> void {
         u32 needed{1};
-        if (!fixed && align_bits == static_cast<u64>(2 * xlen_)) {
+        if (!fixed && align_bits == (u64{2} * xlen_)) {
             needed = 2 + (riscv_e_ && xlen_ == 32 ? 0 : budget.integer % 2);
-        } else if (bits > xlen_ && bits <= static_cast<u64>(2 * xlen_)) {
+        } else if (bits > xlen_ && bits <= (u64{2} * xlen_)) {
             needed = 2;
         }
         budget.integer -= std::min(needed, budget.integer);
@@ -914,10 +914,10 @@ class classifier {
         }
         const auto bits{alloc_size(ty) * 8};
         riscv_spend_gprs(bits, abi_align(ty) * 8, fixed, budget);
-        if (bits > static_cast<u64>(2 * xlen_)) { return memory(ty, pass_kind::INDIRECT); }
+        if (bits > (u64{2} * xlen_)) { return memory(ty, pass_kind::INDIRECT); }
         if (bits <= xlen_) { return coerced(ty, {int_of_bytes(bits / 8)}); }
         auto* word{llvm::IntegerType::get(context_, xlen_)};
-        if (abi_align(ty) * 8 == static_cast<u64>(2 * xlen_)) {
+        if (abi_align(ty) * 8 == (u64{2} * xlen_)) {
             return coerced(ty, {llvm::IntegerType::get(context_, 2 * xlen_)});
         }
         return coerced(ty, {llvm::ArrayType::get(word, 2)});
@@ -1048,9 +1048,9 @@ class abi_rewriter {
         return parts;
     }
 
-    [[nodiscard]] auto split_scattered(llvm::IRBuilder<>& builder,
-                                       llvm::AllocaInst*  slot,
-                                       const value_plan&  plan) -> std::vector<llvm::Value*> {
+    [[nodiscard]] static auto split_scattered(llvm::IRBuilder<>& builder,
+                                              llvm::AllocaInst*  slot,
+                                              const value_plan& plan) -> std::vector<llvm::Value*> {
         const auto                pieces{pieces_of(plan)};
         std::vector<llvm::Value*> loaded;
         for (usize i{0}; i < pieces.size(); ++i) {
@@ -1080,10 +1080,10 @@ class abi_rewriter {
         return builder.CreateLoad(plan.original, slot, "abi.joined");
     }
 
-    auto join_scattered(llvm::IRBuilder<>&      builder,
-                        llvm::AllocaInst*       slot,
-                        gsl::span<llvm::Value*> parts,
-                        const value_plan&       plan) -> void {
+    static auto join_scattered(llvm::IRBuilder<>&      builder,
+                               llvm::AllocaInst*       slot,
+                               gsl::span<llvm::Value*> parts,
+                               const value_plan&       plan) -> void {
         const auto                pieces{pieces_of(plan)};
         std::vector<llvm::Value*> values{parts.begin(), parts.end()};
         if (pieces.size() != plan.parts.size()) {

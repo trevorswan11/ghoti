@@ -32,7 +32,7 @@ TEST_CASE("apply_content_changes replaces a single range in place") {
                                               {{"start", {{"line", 0}, {"character", 14}}},
                                                {"end", {{"line", 0}, {"character", 15}}}}},
                                              {"text", "42"}}});
-    CHECK(lsp::apply_content_changes(std::move(text), changes).value() == "pub const x = 42;\n");
+    CHECK(lsp::apply_content_changes(std::string{text}, changes).value() == "pub const x = 42;\n");
 }
 
 TEST_CASE("apply_content_changes applies multiple ranged edits in order") {
@@ -45,14 +45,14 @@ TEST_CASE("apply_content_changes applies multiple ranged edits in order") {
           {{"start", {{"line", 1}, {"character", 10}}}, {"end", {{"line", 1}, {"character", 11}}}}},
          {"text", "20"}},
     });
-    CHECK(lsp::apply_content_changes(std::move(text), changes).value() ==
+    CHECK(lsp::apply_content_changes(std::string{text}, changes).value() ==
           "const a = 10;\nconst b = 20;\n");
 }
 
 TEST_CASE("apply_content_changes falls back to a full replace when a change has no range") {
     std::string text{"stale content"};
     const auto  changes = lsp::json::array({{{"text", "brand new content"}}});
-    CHECK(lsp::apply_content_changes(std::move(text), changes).value() == "brand new content");
+    CHECK(lsp::apply_content_changes(std::string{text}, changes).value() == "brand new content");
 }
 
 TEST_CASE("apply_content_changes and source_position refuse what isn't a change or position") {
@@ -100,7 +100,7 @@ TEST_CASE("apply_content_changes reads UTF-16 ranges on a line with an emoji") {
                                               {{"start", {{"line", 0}, {"character", 14}}},
                                                {"end", {{"line", 0}, {"character", 15}}}}},
                                              {"text", "42"}}});
-    CHECK(lsp::apply_content_changes(std::move(text), changes).value() ==
+    CHECK(lsp::apply_content_changes(std::string{text}, changes).value() ==
           "const @\"\xF0\x9F\x98\x80\" = 42;\n");
 }
 

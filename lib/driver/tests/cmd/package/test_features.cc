@@ -114,7 +114,8 @@ TEST_CASE("A feature nothing declares is refused, on the command line and in cod
     const auto refused{[&](cmd::packages::options opts) {
         opts.from = dir.path.string();
         std::ostringstream said;
-        REQUIRE_FALSE(cmd::package_cmd{std::move(opts), said}.execute());
+        cmd::package_cmd   command{std::move(opts), said};
+        REQUIRE_FALSE(command.execute());
         return said.str();
     }};
 

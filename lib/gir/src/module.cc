@@ -129,7 +129,7 @@ auto module_t::prune_unreachable(gsl::span<const std::string_view> roots) -> voi
 
     const auto                        enqueue_fn{[&](std::string_view name) {
         if (const auto it{fn_by_name.find(name)};
-            (it != fn_by_name.end()) && (reachable_fns.insert(it->first).second)) {
+            (it != fn_by_name.end()) && reachable_fns.insert(it->first).second) {
             worklist.emplace_back(it->second);
         }
     }};

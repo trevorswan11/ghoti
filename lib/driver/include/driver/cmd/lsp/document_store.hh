@@ -95,11 +95,11 @@ class document_store {
     auto rebuild_if_dirty() -> void;
 
     // `edit` followed by an immediate rebuild, returning each reached module's diagnostics
-    [[nodiscard]] auto update(const std::filesystem::path& path, std::string text)
+    [[nodiscard]] auto update(const std::filesystem::path& path, const std::string& text)
         -> touched_modules;
 
     // `add_known_roots` followed by an immediate rebuild
-    [[nodiscard]] auto seed_known_roots(std::vector<std::filesystem::path> paths)
+    [[nodiscard]] auto seed_known_roots(const std::vector<std::filesystem::path>& paths)
         -> touched_modules;
 
     // The module analyzed for `path` in the current revision

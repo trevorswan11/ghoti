@@ -546,17 +546,15 @@ class definedness {
 
     // Whether the value `made` is only lent: compared with `==`, or borrowed for a `&T` parameter
     [[nodiscard]] auto only_lent(ref made) const -> bool {
-        for (const auto next : rest_.first(std::min<usize>(rest_.size(), 4))) {
+        const auto upcoming{rest_.first(std::min<usize>(rest_.size(), 4))};
+        return std::ranges::any_of(upcoming, [&](const auto next) {
             const auto  t{mod_.tag_of(next)};
             const auto& d{mod_.data_of(next)};
             const bool  compares{t >= tag::cmp_eq && t <= tag::cmp_ge};
             if (compares && (d.bin.lhs == made || d.bin.rhs == made)) { return true; }
             const bool calls{t == tag::call || t == tag::field_call};
-            if (calls && a_.borrowed_args_.contains(analyzer::borrowed_key(next, made))) {
-                return true;
-            }
-        }
-        return false;
+            return calls && a_.borrowed_args_.contains(analyzer::borrowed_key(next, made));
+        });
     }
 
     // Whether `inst` is the `return` or `break` that carries `value` out

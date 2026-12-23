@@ -1280,7 +1280,7 @@ auto parse_function_header(ast::parser& parser)
                 }
 
                 param_explicit_type = *param_type;
-                if ((param_type->is<identifier_expr>()) &&
+                if (param_type->is<identifier_expr>() &&
                     (param_type->get_token_type() == syntax::token_type_t::NORETURN))
                 // noreturn is not allowed for parameters
                 {
@@ -2178,7 +2178,7 @@ auto try_parse_capturing_alternate(ast::parser&  parser,
     if (!parser.peek_token_is(syntax::token_type_t::ELSE)) { return capturing_alternate{}; }
     parser.advance(); // current == else
     const auto else_token{parser.get_current_token()};
-    auto       else_capture{TRY(try_parse_capture(parser))};
+    const auto else_capture{TRY(try_parse_capture(parser))};
     if (else_capture && !has_payload_capture) {
         return make_syntax_err("An `else` capture needs a payload capture after the condition",
                                syntax::error::ILLEGAL_CAPTURE,
@@ -2218,7 +2218,7 @@ auto if_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::di
         condition.emplace(TRY(parser.parse_expression()));
         TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
     }
-    auto payload_capture{condition ? TRY(try_parse_capture(parser)) : stdx::none};
+    const auto payload_capture{condition ? TRY(try_parse_capture(parser)) : stdx::none};
 
     // The consequence and alternate are trivially handled by restricted statement parsers
     parser.advance();
@@ -3078,12 +3078,15 @@ auto match_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax:
                 parser.advance();
             }
             const bool closed{parser.peek_token_is(syntax::token_type_t::BW_OR)};
+            // NOLINTBEGIN(bugprone-suspicious-stringview-data-usage): both pointers are into one
+            // source
             const auto written{
                 closed ? std::string_view{open.slice.data(),
                                           static_cast<usize>(parser.get_peek_token().slice.data() -
                                                              open.slice.data()) +
                                               1}
                        : std::string_view{"|x|"}};
+            // NOLINTEND(bugprone-suspicious-stringview-data-usage)
             return make_syntax_err(stale_arm_capture_message(parser.get_ast(), patterns, written),
                                    syntax::error::ILLEGAL_CAPTURE,
                                    open);
@@ -3625,7 +3628,7 @@ auto while_loop_expr::parse(ast::parser& parser, bool is_unrolled)
 
     const auto condition{TRY(parse_compile_time_expression(parser, is_unrolled))};
     TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
-    auto payload_capture{TRY(try_parse_capture(parser))};
+    const auto payload_capture{TRY(try_parse_capture(parser))};
 
     // Continuation expression is optional and is handled as in zig
     stdx::option<expr_handle> continuation;

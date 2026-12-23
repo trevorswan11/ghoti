@@ -28,6 +28,7 @@ namespace ghoti {
 namespace {
 
 #if GHOTI_WINDOWS
+// NOLINTNEXTLINE(google-runtime-int): the return type Windows gives a thread's entry point
 auto __stdcall start(void* self) -> unsigned long {
     auto& thread{*static_cast<stack_thread*>(self)};
     thread.run();

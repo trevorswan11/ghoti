@@ -156,15 +156,16 @@ auto document_store::current() -> analysis_snapshot& {
     return *snapshot_;
 }
 
-auto document_store::update(const std::filesystem::path& path, std::string text)
+auto document_store::update(const std::filesystem::path& path, const std::string& text)
     -> touched_modules {
-    edit(path, std::move(text));
+    edit(path, text);
     rebuild_if_dirty();
     return take_pending_diagnostics();
 }
 
-auto document_store::seed_known_roots(std::vector<std::filesystem::path> paths) -> touched_modules {
-    add_known_roots(std::move(paths));
+auto document_store::seed_known_roots(const std::vector<std::filesystem::path>& paths)
+    -> touched_modules {
+    add_known_roots(paths);
     rebuild_if_dirty();
     return take_pending_diagnostics();
 }

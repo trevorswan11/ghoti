@@ -26,7 +26,7 @@ TEST_CASE("A load or store through an under-aligned pointer or slice says so") {
         pub const second = fn(s: []align(1) u32): u32 { return s[1]; };
         pub const natural = fn(p: ^u32): u32 { return *p; };
     )")};
-    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto        llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod, &llvm::errs()));
 
     const auto ir{helpers::ir_text(*llvm_mod)};
@@ -159,7 +159,8 @@ TEST_CASE("A pointer stepped by `n` keeps only the alignment the step leaves it 
         pub const back = fn(p: ^align(16) u32): u32 { return *(p - 2); };
         pub const any = fn(p: ^align(16) u16, n: usize): u16 { return *(p + n); };
     )")};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto        llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     INFO(ir);
     CHECK(ir.contains("load i32, ptr %ptr.step, align 4"));

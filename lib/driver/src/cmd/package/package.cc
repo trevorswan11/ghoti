@@ -39,7 +39,7 @@ namespace {
 
 using package::artifact_kind;
 
-[[nodiscard]] auto mode_name(sema::optimize_mode mode) -> std::string {
+[[nodiscard]] auto mode_name(sema::optimize_mode mode) -> std::string_view {
     switch (mode) {
     case sema::optimize_mode::RELEASE_SAFE:  return "release_safe";
     case sema::optimize_mode::RELEASE_FAST:  return "release_fast";

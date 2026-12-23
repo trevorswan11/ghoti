@@ -127,7 +127,7 @@ class dumper {
     auto dump_container(const T& container, Func&& func) -> void {
         for (auto it{container.begin()}; it != container.end(); ++it) {
             const indent::guard g{indent_, std::next(it) == container.end()};
-            std::forward<Func>(func)(*it);
+            func(*it);
         }
     }
 

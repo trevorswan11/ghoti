@@ -125,6 +125,7 @@ class json_view : public json_detail::json_reader<json_view> {
     // Lvalues only, so `j["key"] = x` doesn't compile into a write that goes nowhere
     auto operator=(const json_view&) & noexcept -> json_view& = default;
 
+    // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method): the reader calls this one
     [[nodiscard]] auto node() const noexcept -> const nlohmann::json& { return *value_; }
 
   private:
@@ -160,7 +161,9 @@ class json : public json_detail::json_reader<json> {
     using json_reader::member;
     using json_reader::operator[];
 
-    // A view of a temporary would dangle, so only a `json` that outlives the view is read through
+    // NOLINTBEGIN(bugprone-derived-method-shadowing-base-method): the shadowing is what deletes
+    // them A view of a temporary would dangle, so only a `json` that outlives the view is read
+    // through
     [[nodiscard]] auto at_opt(std::string_view) const&& -> stdx::option<json_view>         = delete;
     [[nodiscard]] auto at_opt(usize) const&& -> stdx::option<json_view>                    = delete;
     [[nodiscard]] auto at_pointer_opt(std::string_view) const&& -> stdx::option<json_view> = delete;
@@ -172,6 +175,7 @@ class json : public json_detail::json_reader<json> {
     [[nodiscard]] auto view() const&& -> json_view = delete;
                        operator json_view() const& noexcept { return view(); }
     [[nodiscard]] auto node() const noexcept -> const nlohmann::json& { return value_; }
+    // NOLINTEND(bugprone-derived-method-shadowing-base-method)
 
     // Sets the member `key` of an object, making null an object first
     auto set(std::string_view key, json value) -> json&;

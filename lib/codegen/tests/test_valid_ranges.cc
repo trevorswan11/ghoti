@@ -21,7 +21,8 @@ namespace {
     const codegen::llvm_scope scope;
     llvm::LLVMContext         context;
     auto                      ctx{helpers::checked_program(source)};
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto                llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     return helpers::ir_text(*llvm_mod);
 }
 

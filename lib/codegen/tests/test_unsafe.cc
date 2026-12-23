@@ -25,7 +25,8 @@ TEST_CASE("runtime safety on: arithmetic and indexing emit guards") {
     )")};
     CHECK(ctx->sema_ctx.runtime_safety);
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("sadd.with.overflow"));
     CHECK(ir.contains("panic_handler"));
@@ -42,7 +43,8 @@ TEST_CASE("runtime safety off: no arithmetic or bounds guards are emitted") {
     )")};
     ctx->sema_ctx.runtime_safety = false;
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK_FALSE(ir.contains("with.overflow"));
     CHECK_FALSE(ir.contains("panic_handler"));
@@ -60,7 +62,8 @@ TEST_CASE("runtime safety on: pointer dereference emits a null-pointer guard") {
     )")};
     CHECK(ctx->sema_ctx.runtime_safety);
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("dereference of null pointer"));
     CHECK(ir.contains("panic_handler"));
@@ -83,7 +86,8 @@ TEST_CASE("runtime safety on: a pointer that becomes a reference or a slice is c
     auto       ctx{helpers::checked_program(source)};
     CHECK(ctx->sema_ctx.runtime_safety);
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("dereference of null pointer"));
 }
@@ -99,7 +103,8 @@ TEST_CASE("runtime safety off: pointer dereference emits no null-pointer guard")
     )")};
     ctx->sema_ctx.runtime_safety = false;
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK_FALSE(ir.contains("dereference of null pointer"));
     CHECK_FALSE(ir.contains("panic_handler"));

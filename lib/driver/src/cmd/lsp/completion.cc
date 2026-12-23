@@ -277,7 +277,10 @@ auto attribute_context_at(std::string_view source, source_location target)
                 in_args_of = spec ? stdx::option<ast::attribute_kind>{spec->kind} : stdx::none;
             }
         } else if (c == ')') {
-            if (depth > 0 && --depth == 0) { in_args_of = stdx::none; }
+            if (depth > 0) {
+                --depth;
+                if (depth == 0) { in_args_of = stdx::none; }
+            }
         } else if (is_word_char(c) && (i == 0 || !is_word_char(source[i - 1]))) {
             last_name_start = i;
             last_name_end   = i;

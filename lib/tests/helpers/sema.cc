@@ -167,10 +167,7 @@ auto raised(std::string_view src, sema::error code, const std::vector<mock_file>
 }
 
 auto resolve_result::message_contains(std::string_view needle) const -> bool {
-    for (const auto& m : messages) {
-        if (m.contains(needle)) { return true; }
-    }
-    return false;
+    return std::ranges::any_of(messages, [&](const auto& m) { return m.contains(needle); });
 }
 
 namespace {

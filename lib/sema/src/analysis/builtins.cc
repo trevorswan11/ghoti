@@ -1533,7 +1533,7 @@ auto analyzer::builtin_expect(gsl::span<const ref> args, const source& src, bool
     return checked;
 }
 
-auto analyzer::fail_expectation(gir::value message, gir::segment_id pass, const source& src)
+auto analyzer::fail_expectation(const gir::value& message, gir::segment_id pass, const source& src)
     -> result<void> {
     set_test_flag(gir::TEST_FAILED, true);
     TRY(call_test_handler("expect_handler", message, src));
@@ -1603,7 +1603,7 @@ auto analyzer::builtin_fail(gsl::span<const ref> args, const source& src) -> res
     return void_value();
 }
 
-auto analyzer::fail_test(gir::value message, const source& src) -> result<void> {
+auto analyzer::fail_test(const gir::value& message, const source& src) -> result<void> {
     set_test_flag(gir::TEST_FAILED, true);
     TRY(call_test_handler("require_handler", message, src));
     leave_test();

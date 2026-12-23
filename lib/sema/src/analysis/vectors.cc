@@ -695,7 +695,7 @@ auto vectors::builtin_shuffle(gsl::span<const ref> args, const source& src) -> r
 
         const auto entry{static_cast<i64>(*small)};
         const bool from_a{entry >= 0};
-        const auto picked{from_a ? entry : ~entry};
+        const auto picked{from_a ? entry : -entry - 1};
         if (picked >= (from_a ? a_len : b_len)) {
             return fail(2,
                         fmt::format("mask entry {} ({}) selects lane {} of '{}', which has {}",
@@ -723,7 +723,7 @@ auto vectors::builtin_shuffle(gsl::span<const ref> args, const source& src) -> r
             } else if (*entry >= 0) {
                 picked.emplace_back((*known_a)[static_cast<usize>(*entry)]);
             } else if (known_b) {
-                picked.emplace_back((*known_b)[static_cast<usize>(~*entry)]);
+                picked.emplace_back((*known_b)[static_cast<usize>(-*entry - 1)]);
             } else {
                 picked.emplace_back(stdx::none);
             }
@@ -744,7 +744,7 @@ auto vectors::builtin_shuffle(gsl::span<const ref> args, const source& src) -> r
             continue;
         }
 
-        const auto at{*entry >= 0 ? *entry : offset + ~*entry};
+        const auto at{*entry >= 0 ? *entry : offset - *entry - 1};
         operands.emplace_back(a_.constant(pool.intern(at, i64_type), i64_type));
     }
 
@@ -831,7 +831,7 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
     const bool  is_load{which == builtin_t::MASKED_LOAD || which == builtin_t::GATHER};
     const bool  many{which == builtin_t::GATHER || which == builtin_t::SCATTER};
     const usize ptr_i{which == builtin_t::SCATTER ? 1UZ : 0UZ};
-    auto&       ptr_type{a_.type_of(given[ptr_i])};
+    const auto& ptr_type{a_.type_of(given[ptr_i])};
     const auto  ptrs{many ? types::vector_of(ptr_type) : stdx::none};
     const auto& slot{ptrs ? ptrs->underlying : ptr_type};
     const auto  lane{slot.get_kind() == types::type_kind::POINTER ? types::pointee_of(slot)

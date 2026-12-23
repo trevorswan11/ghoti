@@ -135,7 +135,8 @@ class dyn {
 
   private:
     // Whether the interface's method `name` gives any parameter a default argument
-    [[nodiscard]] auto method_has_defaults(const nominal& iface, std::string_view name) -> bool;
+    [[nodiscard]] static auto method_has_defaults(const nominal& iface, std::string_view name)
+        -> bool;
 
   private:
     compilation& c_;

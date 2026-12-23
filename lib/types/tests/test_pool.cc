@@ -195,7 +195,8 @@ TEST_CASE("What the pool doesn't hold is refused rather than guessed at") {
 
     gir::const_struct untyped;
     untyped.fields.emplace("x", gir::const_value{i64{1}});
-    CHECK_FALSE(gir::const_value{std::move(untyped)}.intern(pool));
+    const gir::const_value wrapped{std::move(untyped)};
+    CHECK_FALSE(wrapped.intern(pool));
     CHECK_FALSE(gir::const_value{gir::const_ref{}}.intern(pool));
 }
 

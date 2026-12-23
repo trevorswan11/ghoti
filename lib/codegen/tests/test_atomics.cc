@@ -23,7 +23,8 @@ TEST_CASE("@atomicLoad lowers to an atomic load with the requested ordering") {
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("load atomic i32"));
     CHECK(ir.contains("seq_cst"));
@@ -39,7 +40,8 @@ TEST_CASE("@atomicStore lowers to an atomic store with the requested ordering") 
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("store atomic i32"));
     CHECK(ir.contains("release"));
@@ -55,7 +57,8 @@ TEST_CASE("@atomicRmw lowers to an atomicrmw instruction using the requested op"
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("atomicrmw add"));
 }
@@ -71,7 +74,8 @@ TEST_CASE("@cmpxchgWeak lowers to a weak cmpxchg instruction") {
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("cmpxchg weak"));
 }
@@ -87,7 +91,8 @@ TEST_CASE("@cmpxchgStrong lowers to a (non-weak) cmpxchg instruction") {
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("cmpxchg "));
     CHECK_FALSE(ir.contains("cmpxchg weak"));
@@ -103,7 +108,8 @@ TEST_CASE("@fence lowers to a standalone fence instruction") {
         };
     )")};
 
-    auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
+    const auto llvm_mod{
+        UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
     CHECK(ir.contains("fence acq_rel"));
 }

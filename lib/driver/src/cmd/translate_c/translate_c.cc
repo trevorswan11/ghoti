@@ -184,7 +184,7 @@ auto translate_c_cmd::execute() -> stdx::result<void, clap::error> {
          .library     = opts_.library,
          .runtime     = opts_.library.empty()
                             ? std::string{}
-                            : translate_c::c_runtime_library(result.translated.triple),
+                            : std::string{translate_c::c_runtime_library(result.translated.triple)},
          .system_dirs = result.searched});
     const auto source{
         translate_c::write(result.translated,

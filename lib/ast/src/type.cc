@@ -116,7 +116,7 @@ auto explicit_function_type::parse(ast::parser& parser, bool allow_trailing_brac
 
             // There are no default values for parameters, and they must be explicitly typed
             auto type{TRY(explicit_type::parse(parser))};
-            if ((type.is<identifier_expr>()) &&
+            if (type.is<identifier_expr>() &&
                 (type.get_token_type() == syntax::token_type_t::NORETURN))
             // noreturn is not allowed for parameters
             {

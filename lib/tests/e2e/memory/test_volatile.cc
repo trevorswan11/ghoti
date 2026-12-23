@@ -203,7 +203,7 @@ TEST_CASE("Every access to a volatile array or slice element is volatile") {
             return ga[i] + gs[i];
         };
     )")};
-    auto              llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
+    const auto        llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     const auto        ir{helpers::ir_text(*llvm_mod)};
     // Values no line or column of a bounds check's source location is stored as
     CHECK(ir.contains("store volatile i32 5555"));

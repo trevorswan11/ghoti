@@ -74,7 +74,7 @@ declared_names(ghoti::arena& arena, const mod::module_t& owner, gsl::span<const 
 
 // Keeps nominal keys apart from the keys of types that carry a real symbol table index
 constexpr u64   NOMINAL_MARKER{0x7569725f6e6f6d69};
-constexpr usize NOMINAL_TABLE_BASE{usize{1} << (sizeof(usize) == 8 ? 48 : 30)};
+constexpr usize NOMINAL_TABLE_BASE{usize{1} << (sizeof(usize) == 8 ? 48U : 30U)};
 // Nested by-value aggregates each recurse on the native stack, so keep this well below it
 constexpr usize MAX_FIELDS_DEPTH{64};
 

@@ -705,8 +705,8 @@ auto math::vector_math(syntax::builtin_t          which,
     auto&      lane{vec.underlying};
     for (const auto& v : values) {
         auto& t{a_.type_of(v)};
-        if ((types::is_vector(t)) && (types::vector_of(t)->len != vec.len ||
-                                      !types::is_same_unqualified(types::lane_type_of(t), lane))) {
+        if (types::is_vector(t) && (types::vector_of(t)->len != vec.len ||
+                                    !types::is_same_unqualified(types::lane_type_of(t), lane))) {
             return fail(fmt::format("expects a '{}'; found '{}'",
                                     ctx.type_display_name(shape),
                                     ctx.type_display_name(t)));

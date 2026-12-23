@@ -804,7 +804,7 @@ namespace {
 
 // AFL's hit count buckets: 1, 2, 3, 4-7, 8-15, 16-31, 32-127 and 128+ each get a bit
 [[nodiscard]] auto bucket(u8 hits) -> u8 {
-    if (hits <= 3) { return static_cast<u8>(1U << (hits - 1)); }
+    if (hits <= 3) { return static_cast<u8>(1U << (hits - 1U)); }
     if (hits <= 7) { return 1U << 3; }
     if (hits <= 15) { return 1U << 4; }
     if (hits <= 31) { return 1U << 5; }

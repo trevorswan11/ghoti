@@ -630,7 +630,7 @@ class splitter {
             }
             auto at{var};
             at.is_address = true;
-            out_.name_variable(kept->second.address, std::move(at));
+            out_.name_variable(kept->second.address, at);
         }
         for (auto known : body_.get_constant_variables()) {
             known.segment = to_out(known.segment);

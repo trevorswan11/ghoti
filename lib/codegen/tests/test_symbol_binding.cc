@@ -364,7 +364,7 @@ TEST_CASE("Callconv sets the LLVM calling convention on the function and its cal
     bool  found_call{false};
     for (auto& bb : caller) {
         for (auto& inst : bb) {
-            if (auto* call{llvm::dyn_cast<llvm::CallInst>(&inst)};
+            if (const auto* call{llvm::dyn_cast<llvm::CallInst>(&inst)};
                 call && (call->getCalledFunction() == &handler)) {
                 found_call = true;
                 CHECK(call->getCallingConv() == llvm::CallingConv::Win64);
