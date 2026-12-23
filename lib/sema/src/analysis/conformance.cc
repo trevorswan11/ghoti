@@ -682,8 +682,7 @@ auto comp::conformance::implements(types::type& target, types::type& iface) -> r
         }
         const bool direct{TRY(comp::impls{c_}.impl_for(target, wanted)).has_value()};
 
-        // A required interface the compiler answers may hold with no impl, as `Equatable` does
-        // for `u8` and `Send` for any plain data
+        // A required interface the compiler answers can hold with no impl, as `Send` does
         if (!direct) {
             const bool answered{comparison_of(wanted) || comp::markers{c_}.marker_of(wanted)};
             const bool computed{&wanted != &iface && answered && TRY(implements(target, wanted))};
