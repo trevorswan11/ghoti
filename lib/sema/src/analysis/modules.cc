@@ -110,8 +110,7 @@ auto modules::module_member(const module_ref& m, std::string_view name, const so
     return value;
 }
 
-auto modules::module_decl(const module_ref& m, std::string_view name) const
-    -> stdx::option<decl_id> {
+auto modules::module_decl(const module_ref& m, std::string_view name) -> stdx::option<decl_id> {
     const auto& uir{*m.target->uir};
     for (const auto decl : uir.root_namespace().decls) {
         if (uir.string(uir.decl_at(decl).name) == name) { return decl; }

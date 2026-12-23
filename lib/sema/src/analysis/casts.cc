@@ -423,12 +423,12 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, re
     case builtin_t::PTR_CAST:
     case builtin_t::ALIGN_CAST:
         if (target.get_kind() != types::type_kind::POINTER &&
-            !(which == builtin_t::PTR_CAST && is_code_pointer(target))) {
+            (which != builtin_t::PTR_CAST || !is_code_pointer(target))) {
             return mismatch(fmt::format(
                 "'{}' target type must be a pointer; found '{}'", name, display(target)));
         }
         if (from.get_kind() != types::type_kind::POINTER &&
-            !(which == builtin_t::PTR_CAST && is_code_pointer(from))) {
+            (which != builtin_t::PTR_CAST || !is_code_pointer(from))) {
             return mismatch(fmt::format("'{}' operand must be a pointer; found '{}'{}",
                                         name,
                                         display(from),
@@ -536,13 +536,13 @@ auto analyzer::vector_cast(builtin_t      which,
                            types::type&   target,
                            const source&  src,
                            const source&  operand_src) -> result<operand> {
-    auto&      ctx{comp_.ctx()};
-    auto&      pool{comp_.constants()};
-    auto&      from{type_of(value)};
-    const auto name{syntax::builtin_name(which)};
-    const auto display{[&](const types::type& t) { return ctx.type_display_name(t); }};
-    const auto to_vec{types::vector_of(target)};
-    const auto from_vec{types::vector_of(from)};
+    auto&       ctx{comp_.ctx()};
+    auto&       pool{comp_.constants()};
+    const auto& from{type_of(value)};
+    const auto  name{syntax::builtin_name(which)};
+    const auto  display{[&](const types::type& t) { return ctx.type_display_name(t); }};
+    const auto  to_vec{types::vector_of(target)};
+    const auto  from_vec{types::vector_of(from)};
     if (!to_vec || !from_vec || to_vec->len != from_vec->len) {
         return comp_.report(u_,
                             operand_src,
@@ -821,8 +821,8 @@ auto analyzer::lane_offset(usize i, usize len, u64 width) const -> u64 {
 
 auto analyzer::bits_of(ip::index value, const types::type& type, const source& src)
     -> result<big_int> {
-    auto&      pool{comp_.constants()};
-    const auto data{pool.value_at(value).data};
+    const auto& pool{comp_.constants()};
+    const auto  data{pool.value_at(value).data};
 
     // A bit-packed aggregate's bits are its fields' at their offsets, a union's at offset zero
     const auto ptr_bits{comp_.ptr_bits()};

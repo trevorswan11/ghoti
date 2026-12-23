@@ -393,7 +393,7 @@ class placer {
             if (visited[s]) { continue; }
             visited[s] = true;
             // A segment the path enters at its start reaches `to` unless `avoid` comes first
-            if (s == to.seg && !(avoid && avoid->seg == s && avoid->at < to.at)) { return true; }
+            if (s == to.seg && (!avoid || avoid->seg != s || avoid->at >= to.at)) { return true; }
             if (avoid && avoid->seg == s) { continue; }
             for (const auto t : succs_[s]) { work.emplace_back(t); }
         }
@@ -583,7 +583,7 @@ class placer {
         for (usize s{0}; s < segments().size(); ++s) {
             const auto seg{segments()[s]};
             if (seg->get_instructions().empty()) { continue; }
-            auto& ret{*seg->get_instructions().back()};
+            const auto& ret{*seg->get_instructions().back()};
             if (ret.kind != instruction_kind::RET || ret.operands.empty()) { continue; }
             const auto              returned{ret.operands[0]};
             const instruction_draft store{
@@ -840,13 +840,13 @@ class placer {
         for (const auto seg : segments()) {
             auto& insts{seg->get_instructions()};
             for (usize i{1}; i < insts.size(); ++i) {
-                auto&      store{*insts[i]};
-                auto&      load{*insts[i - 1]};
-                const bool same{store.kind == instruction_kind::STORE && store.result == *slot &&
-                                load.kind == instruction_kind::LOAD && load.result &&
-                                !store.operands.empty() && store.operands[0].is_local() &&
-                                store.operands[0].local() == *load.result &&
-                                load.operands[0].is_local() && load.operands[0].local() == *slot};
+                const auto& store{*insts[i]};
+                auto&       load{*insts[i - 1]};
+                const bool  same{store.kind == instruction_kind::STORE && store.result == *slot &&
+                                 load.kind == instruction_kind::LOAD && load.result &&
+                                 !store.operands.empty() && store.operands[0].is_local() &&
+                                 store.operands[0].local() == *load.result &&
+                                 load.operands[0].is_local() && load.operands[0].local() == *slot};
                 if (!same) { continue; }
                 insts.erase(insts.begin() + static_cast<idiff>(i));
                 insts.erase(insts.begin() + static_cast<idiff>(i - 1));

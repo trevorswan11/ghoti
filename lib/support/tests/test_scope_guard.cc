@@ -82,7 +82,7 @@ TEST_CASE("scope_guard move construction semantics") {
         CHECK(vec.size() == 1);
 
         {
-            scope_guard g2{std::move(g1)};
+            const scope_guard g2{std::move(g1)};
             CHECK(vec.size() == 1);
         }
         // g2 destructs here and pops vec

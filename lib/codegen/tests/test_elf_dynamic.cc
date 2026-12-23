@@ -40,8 +40,8 @@ constexpr auto shared_user = R"(
 } // namespace
 
 TEST_CASE("An ELF library name resolves where lld's search finds it") {
-    tempdir first{"elf_search_first"};
-    tempdir second{"elf_search_second"};
+    const tempdir first{"elf_search_first"};
+    const tempdir second{"elf_search_second"};
     first.write("libboth.a", "");
     first.write("libboth.so", "");
     first.write("libstatic.a", "");
@@ -81,8 +81,8 @@ TEST_CASE("A target's standard dynamic linker is where its C library installs it
 }
 
 TEST_CASE("An executable that links a shared object names the dynamic linker that loads it") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
 
     const auto                   triple_str{GENERATE(as<std::string_view>{},
                                                      "x86_64-unknown-linux-gnu",
@@ -92,14 +92,14 @@ TEST_CASE("An executable that links a shared object names the dynamic linker tha
     const llvm::Triple           triple{target::resolve_target_triple(triple_str)};
 
     llvm::LLVMContext context;
-    tempdir           dir{"elf_shared_probe"};
+    const tempdir     dir{"elf_shared_probe"};
     {
         auto ctx{helpers::checked_program(shared_library, {}, triple_str)};
         REQUIRE(helpers::emit_dynamic_lib(*ctx, context, dir.path / "libprobe.so", target_opts));
     }
 
-    tempfile exe{"elf_shared_user"};
-    auto     linker_opts{helpers::default_linker_options()};
+    const tempfile exe{"elf_shared_user"};
+    auto           linker_opts{helpers::default_linker_options()};
 
     SECTION("with a shared object") {
         std::vector<std::filesystem::path> search{dir.path};

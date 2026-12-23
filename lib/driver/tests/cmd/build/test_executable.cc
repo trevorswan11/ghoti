@@ -25,8 +25,8 @@ namespace ghoti::tests {
 
 TEST_CASE("build_exe command execution") {
     SECTION("Non-existent input file returns FILE_NOT_FOUND") {
-        codegen::llvm_scope scope;
-        cmd::build_exe      cmd{{
+        const codegen::llvm_scope scope;
+        cmd::build_exe            cmd{{
             .input_path  = "non_existent_file_12345.gh",
             .output_path = "out_exe",
         }};
@@ -34,9 +34,9 @@ TEST_CASE("build_exe command execution") {
     }
 
     SECTION("Valid source file with pub main compiles and emits executable file") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_exe_source.gh"};
-        tempfile            exe_file{"test_exe_output"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_exe_source.gh"};
+        const tempfile            exe_file{"test_exe_output"};
 
         {
             std::ofstream out{src_file.path};
@@ -47,9 +47,9 @@ TEST_CASE("build_exe command execution") {
             )");
         }
 
-        target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
-                                               .level      = target::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
+        const target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
+                                                     .level      = target::opt_level::O2};
+        const codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_exe cmd{{
             .input_path  = src_file,
@@ -63,9 +63,9 @@ TEST_CASE("build_exe command execution") {
     }
 
     SECTION("An executable is built through the entry code") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_exe_uir.gh"};
-        tempfile            exe_file{"test_exe_uir_out"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_exe_uir.gh"};
+        const tempfile            exe_file{"test_exe_uir_out"};
 
         {
             std::ofstream out{src_file.path};
@@ -86,9 +86,9 @@ TEST_CASE("build_exe command execution") {
 
     SECTION("Valid main returning i32 directly with @as(i32, args.len) compiles and emits "
             "executable file") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_exe_as_cast.gh"};
-        tempfile            exe_file{"test_exe_as_cast_out"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_exe_as_cast.gh"};
+        const tempfile            exe_file{"test_exe_as_cast_out"};
 
         {
             std::ofstream out{src_file.path};
@@ -99,9 +99,9 @@ TEST_CASE("build_exe command execution") {
             )");
         }
 
-        target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
-                                               .level      = target::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
+        const target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
+                                                     .level      = target::opt_level::O2};
+        const codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_exe cmd{{
             .input_path  = src_file,
@@ -115,9 +115,9 @@ TEST_CASE("build_exe command execution") {
     }
 
     SECTION("Valid parameterless main function compiles and links executable") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_no_args_main.gh"};
-        tempfile            exe_file{"test_no_args_main_out"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_no_args_main.gh"};
+        const tempfile            exe_file{"test_no_args_main_out"};
 
         {
             std::ofstream out{src_file.path};
@@ -143,9 +143,9 @@ TEST_CASE("build_exe command execution") {
     }
 
     SECTION("Cross-target executable compilation for Linux x86_64 emits ELF binary") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_linux_exe_source.gh"};
-        tempfile            exe_file{"test_linux_exe_output"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_linux_exe_source.gh"};
+        const tempfile            exe_file{"test_linux_exe_output"};
 
         {
             std::ofstream out{src_file.path};
@@ -156,11 +156,11 @@ TEST_CASE("build_exe command execution") {
             )");
         }
 
-        target::target_options target_opts{
+        const target::target_options target_opts{
             .triple_str = "x86_64-unknown-linux-gnu",
             .level      = target::opt_level::O2,
         };
-        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
+        const codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_exe cmd{{
             .input_path  = src_file,
@@ -175,9 +175,9 @@ TEST_CASE("build_exe command execution") {
     }
 
     SECTION("Private main function (not pub) returns COMPILATION_FAILED") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_private_main.gh"};
-        tempfile            exe_file{"test_private_main_out"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_private_main.gh"};
+        const tempfile            exe_file{"test_private_main_out"};
 
         {
             std::ofstream out{src_file.path};
@@ -196,9 +196,9 @@ TEST_CASE("build_exe command execution") {
     }
 
     SECTION("Invalid main signature returns COMPILATION_FAILED") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_invalid_main.gh"};
-        tempfile            exe_file{"test_invalid_main_out"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_invalid_main.gh"};
+        const tempfile            exe_file{"test_invalid_main_out"};
 
         {
             std::ofstream out{src_file.path};
@@ -217,9 +217,9 @@ TEST_CASE("build_exe command execution") {
     }
 
     SECTION("Syntax error in a non-first top-level declaration returns COMPILATION_FAILED") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_syntax_error_after_decl.gh"};
-        tempfile            exe_file{"test_syntax_error_after_decl_out"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_syntax_error_after_decl.gh"};
+        const tempfile            exe_file{"test_syntax_error_after_decl_out"};
 
         {
             std::ofstream out{src_file.path};
@@ -240,10 +240,10 @@ TEST_CASE("build_exe command execution") {
     }
 
     SECTION("build_exe with extra precompiled objects, library search paths, and library flags") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_exe_extra_opts.gh"};
-        tempfile            exe_file{"test_exe_extra_opts_output"};
-        tempfile            extra_obj{"test_extra_helper.o"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_exe_extra_opts.gh"};
+        const tempfile            exe_file{"test_exe_extra_opts_output"};
+        tempfile                  extra_obj{"test_extra_helper.o"};
 
         {
             std::ofstream out{src_file.path};
@@ -260,7 +260,7 @@ TEST_CASE("build_exe command execution") {
             fmt::print(out, "dummy object content");
         }
 
-        cmd::build_exe cmd{{
+        const cmd::build_exe cmd{{
             .input_path  = src_file,
             .output_path = exe_file,
             .target_opts =
@@ -280,9 +280,9 @@ TEST_CASE("build_exe command execution") {
 }
 
 TEST_CASE("build_exe analyzes only what main reaches unless --check-all is given") {
-    codegen::llvm_scope scope;
-    tempfile            src_file{"test_exe_lazy.gh"};
-    tempfile            exe_file{"test_exe_lazy_out"};
+    const codegen::llvm_scope scope;
+    const tempfile            src_file{"test_exe_lazy.gh"};
+    const tempfile            exe_file{"test_exe_lazy_out"};
 
     {
         std::ofstream out{src_file.path};
@@ -309,9 +309,9 @@ TEST_CASE("build_exe analyzes only what main reaches unless --check-all is given
 }
 
 TEST_CASE("build_exe reports an error in what main reaches") {
-    codegen::llvm_scope scope;
-    tempfile            src_file{"test_exe_lazy_used.gh"};
-    tempfile            exe_file{"test_exe_lazy_used_out"};
+    const codegen::llvm_scope scope;
+    const tempfile            src_file{"test_exe_lazy_used.gh"};
+    const tempfile            exe_file{"test_exe_lazy_used_out"};
 
     {
         std::ofstream out{src_file.path};
@@ -329,10 +329,10 @@ TEST_CASE("build_exe reports an error in what main reaches") {
 }
 
 TEST_CASE("build_exe reports an error in the start module rather than failing silently") {
-    codegen::llvm_scope scope;
-    tempfile            src_file{"test_exe_bad_start.gh"};
-    tempfile            start_file{"test_exe_bad_start_entry.gh"};
-    tempfile            exe_file{"test_exe_bad_start_out"};
+    const codegen::llvm_scope scope;
+    const tempfile            src_file{"test_exe_bad_start.gh"};
+    const tempfile            start_file{"test_exe_bad_start_entry.gh"};
+    const tempfile            exe_file{"test_exe_bad_start_out"};
     {
         std::ofstream out{src_file.path};
         fmt::print(out, "pub const main = fn(): i32 {{ return 0; }};\n");

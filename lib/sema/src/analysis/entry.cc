@@ -84,7 +84,7 @@ auto comp::entry::add_export(const unit& u, function_export exported, const sour
 }
 
 auto comp::entry::apply_exports() -> void {
-    for (auto fn : c_.gir_.get_functions()) {
+    for (const auto fn : c_.gir_.get_functions()) {
         bool first{true};
         for (const auto& exported : c_.exports_) {
             if (exported.fn->symbol != fn->get_name()) { continue; }
@@ -168,7 +168,7 @@ auto entry::builtin_export(gsl::span<const ref> args, const source& src) -> resu
         const auto scope{a_.comptime_scope()};
         return attributes{a_}.attribute_value(args[1], options_type, options_src);
     }()};
-    auto&       pool{a_.comp_.constants()};
+    const auto& pool{a_.comp_.constants()};
     const auto  agg{options ? known_as<ip::aggregate_value>(pool, *options) : stdx::none};
     const auto  field{[&](std::string_view name) -> stdx::option<ip::index> {
         const auto at{a_.field_index(options_type, name, options_src)};
@@ -254,7 +254,7 @@ auto entry::builtin_export(gsl::span<const ref> args, const source& src) -> resu
         a_.u_,
         {
             .fn         = &fn,
-            .name       = std::move(*name),
+            .name       = *name,
             .weak       = variant("linkage") == "weak",
             .visibility = visibility,
             .site       = located_span{a_.u_.source->path,
@@ -559,7 +559,7 @@ auto lists_attribute(const module_t& m, gsl::span<const inst_id> attrs, ast::att
     });
 }
 
-auto comp::entry::is_testing(const instance& fn) const -> bool {
+auto comp::entry::is_testing(const instance& fn) -> bool {
     if (fn.attributes && fn.attributes->testing) { return true; }
     // A closure's declaration is the one it is written in
     const auto& m{*fn.owner->uir};
@@ -569,7 +569,7 @@ auto comp::entry::is_testing(const instance& fn) const -> bool {
             lists_attribute(m, m.body(*d.attrs_body), ast::attribute_kind::TESTING));
 }
 
-auto comp::entry::tracks_caller(const instance& fn) const -> bool {
+auto comp::entry::tracks_caller(const instance& fn) -> bool {
     // A frame's body is split into resumes, which have no single caller to report
     if (fn.generator) { return false; }
     if (fn.attributes) { return fn.attributes->track_caller; }

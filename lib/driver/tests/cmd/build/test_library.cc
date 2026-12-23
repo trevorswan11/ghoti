@@ -20,8 +20,8 @@ namespace ghoti::tests {
 
 TEST_CASE("build_lib command execution") {
     SECTION("Non-existent input file returns FILE_NOT_FOUND") {
-        codegen::llvm_scope scope;
-        cmd::build_lib      cmd{{
+        const codegen::llvm_scope scope;
+        cmd::build_lib            cmd{{
             .input_path  = "non_existent_file_12345.gh",
             .output_path = "out.a",
         }};
@@ -29,9 +29,9 @@ TEST_CASE("build_lib command execution") {
     }
 
     SECTION("Valid source file compiles and emits static library file") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_lib_source.gh"};
-        tempfile            lib_file{"test_output.a"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_lib_source.gh"};
+        const tempfile            lib_file{"test_output.a"};
 
         {
             std::ofstream out{src_file.path};
@@ -42,8 +42,8 @@ TEST_CASE("build_lib command execution") {
             )");
         }
 
-        target::target_options     target_opts{.level = target::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
+        const target::target_options     target_opts{.level = target::opt_level::O2};
+        const codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_lib cmd{{
             .input_path  = src_file,
@@ -57,9 +57,9 @@ TEST_CASE("build_lib command execution") {
     }
 
     SECTION("Cross-target compilation for Linux x86_64 emits static library") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_linux_lib_source.gh"};
-        tempfile            lib_file{"test_linux_output.a"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_linux_lib_source.gh"};
+        const tempfile            lib_file{"test_linux_output.a"};
 
         {
             std::ofstream out{src_file.path};
@@ -70,9 +70,9 @@ TEST_CASE("build_lib command execution") {
             )");
         }
 
-        target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
-                                               .level      = target::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
+        const target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
+                                                     .level      = target::opt_level::O2};
+        const codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_lib cmd{{
             .input_path  = src_file,
@@ -86,9 +86,9 @@ TEST_CASE("build_lib command execution") {
     }
 
     SECTION("Cross-target compilation for Linux x86_64 emits dynamic library (.so)") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_linux_dylib_source.gh"};
-        tempfile            lib_file{"test_linux_output.so"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_linux_dylib_source.gh"};
+        const tempfile            lib_file{"test_linux_output.so"};
 
         {
             std::ofstream out{src_file.path};
@@ -99,9 +99,9 @@ TEST_CASE("build_lib command execution") {
             )");
         }
 
-        target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
-                                               .level      = target::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
+        const target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
+                                                     .level      = target::opt_level::O2};
+        const codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_lib cmd{{
             .input_path  = src_file,
@@ -116,9 +116,9 @@ TEST_CASE("build_lib command execution") {
     }
 
     SECTION("Host-target dynamic library with a `main` symbol links with no CRT entry point") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_host_dylib_source.gh"};
-        tempfile            lib_file{"test_host_dylib_output.dll"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_host_dylib_source.gh"};
+        const tempfile            lib_file{"test_host_dylib_output.dll"};
 
         {
             std::ofstream out{src_file.path};
@@ -139,8 +139,8 @@ TEST_CASE("build_lib command execution") {
     }
 
     SECTION("Directory input path reports FILE_NOT_FOUND instead of failing silently") {
-        codegen::llvm_scope scope;
-        cmd::build_lib      cmd{{
+        const codegen::llvm_scope scope;
+        cmd::build_lib            cmd{{
             .input_path  = std::filesystem::temp_directory_path(),
             .output_path = "out.a",
         }};
@@ -148,11 +148,11 @@ TEST_CASE("build_lib command execution") {
     }
 
     SECTION("Building static library and linking into executable") {
-        codegen::llvm_scope scope;
-        tempfile            lib_src{"math_lib.gh"};
-        tempfile            lib_file{"libmath.a"};
-        tempfile            exe_src{"app_main.gh"};
-        tempfile            exe_file{"app_main"};
+        const codegen::llvm_scope scope;
+        const tempfile            lib_src{"math_lib.gh"};
+        tempfile                  lib_file{"libmath.a"};
+        const tempfile            exe_src{"app_main.gh"};
+        const tempfile            exe_file{"app_main"};
 
         {
             std::ofstream out{lib_src.path};
@@ -172,9 +172,9 @@ TEST_CASE("build_lib command execution") {
             )");
         }
 
-        target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
-                                               .level      = target::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
+        const target::target_options     target_opts{.triple_str = "x86_64-unknown-linux-gnu",
+                                                     .level      = target::opt_level::O2};
+        const codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         // 1. Build static library
         cmd::build_lib lib_cmd{{

@@ -12,7 +12,6 @@
 #include <stdx/utility.hh>
 
 #include "driver/clap/error.hh"
-#include "driver/cmd/format/options.hh"
 #include "support/path_utils.hh"
 
 namespace ghoti::cmd::format {
@@ -70,7 +69,7 @@ auto options::process_raw(const raw_options& raw, std::ostream& error_stream)
     std::vector<std::filesystem::path> input_paths;
 
     for (const auto& input_path : raw.input_paths) {
-        std::filesystem::path path{input_path};
+        const std::filesystem::path path{input_path};
         if (!path_utils::exists(path)) {
             return clap::fatal(error_stream,
                                fmt::format("path '{}' does not exist", path.string()),

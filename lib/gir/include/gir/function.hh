@@ -155,7 +155,7 @@ class function {
     }
 
     // Names `id` as the source variable `var`, keeping the first name a local is given
-    auto name_variable(local_id id, variable var) -> void {
+    auto name_variable(local_id id, const variable& var) -> void {
         variables_.try_emplace(id, std::move(var));
     }
     // `to` holds the variable `from` held, as its address; `from`'s entry then describes nothing

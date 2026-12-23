@@ -18,7 +18,7 @@ namespace ghoti::syntax {
 auto doc_manager::text(std::string_view s) -> doc_id { return add<docs::text>(s); }
 
 auto doc_manager::owned(const std::string& s) -> doc_id {
-    auto raw{owned_.make_span<char>(s.size())};
+    const auto raw{owned_.make_span<char>(s.size())};
     std::memcpy(raw.data(), s.data(), s.size());
     return text(std::string_view{raw.data(), raw.size()});
 }
@@ -76,7 +76,7 @@ auto doc_manager::if_break(doc_id when_broken, doc_id when_flat) -> doc_id {
 auto doc_manager::join(std::vector<doc_id> items, doc_id sep) -> doc_id {
     if (items.empty()) { return nil(); }
     std::vector<doc_id> out;
-    out.reserve(items.size() * 2 - 1);
+    out.reserve((items.size() * 2) - 1);
     for (usize i{0}; i < items.size(); ++i) {
         if (i != 0) { out.emplace_back(sep); }
         out.emplace_back(items[i]);

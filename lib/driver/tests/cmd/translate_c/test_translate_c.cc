@@ -38,10 +38,10 @@ struct outcome {
 };
 
 // Reads `header`, written beside `others`, with this machine's own C library left out
-[[nodiscard]] auto read_header(std::string_view        header,
-                               cmd::translate::options opts   = {},
-                               std::vector<extra_file> others = {}) -> outcome {
-    tempdir dir{"translate_c"};
+[[nodiscard]] auto read_header(std::string_view               header,
+                               cmd::translate::options        opts   = {},
+                               const std::vector<extra_file>& others = {}) -> outcome {
+    const tempdir dir{"translate_c"};
     dir.write("api.h", header);
     for (const auto& other : others) { dir.write(other.path, other.source); }
     opts.header             = dir.path / "api.h";
@@ -78,8 +78,8 @@ struct outcome {
 
 // Whether `source` is a ghoti module the compiler accepts, for `target` when one is given
 [[nodiscard]] auto analyzes(std::string_view source, std::string_view target = {}) -> bool {
-    codegen::llvm_scope scope;
-    tempdir             dir{"translate_c_analyze"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"translate_c_analyze"};
     dir.write("api.gh", source);
     cmd::build::options opts{.input_path = dir.path / "api.gh"};
     if (!target.empty()) { opts.target_opts.triple_str.emplace(target); }
@@ -144,7 +144,7 @@ shape first(before_t tag);
     };
 
     SECTION("All given") {
-        tempdir dir{"translate_c_before"};
+        const tempdir dir{"translate_c_before"};
         dir.write("before.h", others[1].source);
         const auto read{read_header(header,
                                     {.include_dirs    = {"inc"},
@@ -551,7 +551,7 @@ extern int counter;
 }
 
 TEST_CASE("translate-c leaves a system header's untranslated macros unlisted") {
-    tempdir system{"translate_c_system"};
+    const tempdir system{"translate_c_system"};
     system.write("sys.h", "#define SYS_LIMIT 64\n#define SYS_CALL(x) (x)\n#define SYS_RUN (f())\n");
     const auto flat{flattened(translated("#include <sys.h>\n#define OWN_CALL(x) (x)\n",
                                          {.system_include_dirs = {system.path.string()}}))};
@@ -762,7 +762,7 @@ TEST_CASE("translate-c's records lay out as C's do on each ABI") {
 }
 
 TEST_CASE("translate-c writes to the file '-o' names") {
-    tempdir dir{"translate_c_out"};
+    const tempdir dir{"translate_c_out"};
     dir.write("api.h", "int answer(void);\n");
     std::ostringstream   printed;
     std::ostringstream   written;
@@ -773,51 +773,51 @@ TEST_CASE("translate-c writes to the file '-o' names") {
     REQUIRE(cmd.execute());
     CHECK(written.str().empty());
 
-    std::ifstream      in{dir.path / "api.gh"};
-    std::ostringstream text;
+    const std::ifstream in{dir.path / "api.gh"};
+    std::ostringstream  text;
     text << in.rdbuf();
     CHECK(text.str().contains("pub extern const answer: extern fn(): c_int;"));
 }
 
 TEST_CASE("translate-c subcommand parser") {
-    mock_argv    args{"ghoti",
-                      "translate-c",
-                      "api.h",
-                      "-o",
-                      "api.gh",
-                      "-I",
-                      "inc",
-                      "-I",
-                      "more",
-                      "-D",
-                      "LEVEL=3",
-                      "-U",
-                      "OLD",
-                      "--isystem",
-                      "sys",
-                      "--include",
-                      "before.h",
-                      "--std",
-                      "c11",
-                      "--target",
-                      "aarch64-unknown-linux-gnu",
-                      "--no-system-includes",
-                      "--allow",
-                      "db_*",
-                      "--block",
-                      "db_hook",
-                      "--lib",
-                      "sqlite3",
-                      "--no-nullability",
-                      "--no-doc-comments",
-                      "--no-layout-checks",
-                      "--strict",
-                      "--",
-                      "-Wall",
-                      "-fshort-enums"};
-    clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-    auto         cmd{UNWRAP(parser.parse())};
-    const auto&  opts{UNWRAP(cmd->as_opt<cmd::translate_c_cmd>()).get_opts()};
+    const mock_argv args{"ghoti",
+                         "translate-c",
+                         "api.h",
+                         "-o",
+                         "api.gh",
+                         "-I",
+                         "inc",
+                         "-I",
+                         "more",
+                         "-D",
+                         "LEVEL=3",
+                         "-U",
+                         "OLD",
+                         "--isystem",
+                         "sys",
+                         "--include",
+                         "before.h",
+                         "--std",
+                         "c11",
+                         "--target",
+                         "aarch64-unknown-linux-gnu",
+                         "--no-system-includes",
+                         "--allow",
+                         "db_*",
+                         "--block",
+                         "db_hook",
+                         "--lib",
+                         "sqlite3",
+                         "--no-nullability",
+                         "--no-doc-comments",
+                         "--no-layout-checks",
+                         "--strict",
+                         "--",
+                         "-Wall",
+                         "-fshort-enums"};
+    clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+    auto            cmd{UNWRAP(parser.parse())};
+    const auto&     opts{UNWRAP(cmd->as_opt<cmd::translate_c_cmd>()).get_opts()};
     CHECK(opts.header == "api.h");
     CHECK(UNWRAP(opts.output) == "api.gh");
     CHECK(opts.include_dirs == std::vector<std::string>{"inc", "more"});

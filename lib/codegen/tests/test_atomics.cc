@@ -14,8 +14,8 @@
 namespace ghoti::tests {
 
 TEST_CASE("@atomicLoad lowers to an atomic load with the requested ordering") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const f = fn(p: ^mut i32): i32 {
@@ -30,8 +30,8 @@ TEST_CASE("@atomicLoad lowers to an atomic load with the requested ordering") {
 }
 
 TEST_CASE("@atomicStore lowers to an atomic store with the requested ordering") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const f = fn(p: ^mut i32): void {
@@ -46,8 +46,8 @@ TEST_CASE("@atomicStore lowers to an atomic store with the requested ordering") 
 }
 
 TEST_CASE("@atomicRmw lowers to an atomicrmw instruction using the requested op") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const f = fn(p: ^mut i32): i32 {
@@ -61,8 +61,8 @@ TEST_CASE("@atomicRmw lowers to an atomicrmw instruction using the requested op"
 }
 
 TEST_CASE("@cmpxchgWeak lowers to a weak cmpxchg instruction") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const f = fn(p: ^mut i32, out: ^mut i32): bool {
@@ -77,8 +77,8 @@ TEST_CASE("@cmpxchgWeak lowers to a weak cmpxchg instruction") {
 }
 
 TEST_CASE("@cmpxchgStrong lowers to a (non-weak) cmpxchg instruction") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const f = fn(p: ^mut i32, out: ^mut i32): bool {
@@ -94,8 +94,8 @@ TEST_CASE("@cmpxchgStrong lowers to a (non-weak) cmpxchg instruction") {
 }
 
 TEST_CASE("@fence lowers to a standalone fence instruction") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const f = fn(): void {

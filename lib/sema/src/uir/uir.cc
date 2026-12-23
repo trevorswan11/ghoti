@@ -435,7 +435,7 @@ auto module_t::add(tag t, data d, source src) -> inst_id {
 }
 
 auto module_t::reserve(source src) -> inst_id {
-    return add(tag::unreachable, data{.int_value = 0}, src);
+    return add(tag::unreachable, data{.int_value = 0}, std::move(src));
 }
 
 auto module_t::set(inst_id inst, tag t, data d) noexcept -> void {

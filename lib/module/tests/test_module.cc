@@ -116,7 +116,7 @@ TEST_CASE("A module's diagnostics print sorted by position") {
     mod::memory_loader  loader;
     mod::module_manager manager{loader};
     loader.add(FAKE_ROOT / "c.gh", "const a = 1;\nconst b = 2;\n");
-    auto module{UNWRAP(manager.try_get_file_module(FAKE_ROOT / "c.gh"))};
+    const auto module{UNWRAP(manager.try_get_file_module(FAKE_ROOT / "c.gh"))};
 
     sema::diagnostics list;
     list.emplace_back("second", sema::error::TYPE_MISMATCH, source_location{1, 0});

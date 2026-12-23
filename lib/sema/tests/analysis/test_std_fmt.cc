@@ -21,7 +21,7 @@ namespace {
 
 // The errors of `source` analyzed with the real std
 [[nodiscard]] auto errors_with_std(std::string_view source) -> helpers::program_diagnostics {
-    tempfile root{"std_fmt.gh"};
+    const tempfile root{"std_fmt.gh"};
     {
         std::ofstream out{root.path};
         out << source;

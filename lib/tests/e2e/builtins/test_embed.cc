@@ -11,7 +11,7 @@
 namespace ghoti::tests {
 
 TEST_CASE("@embed builtin reads file contents at compile-time") {
-    tempfile embedded{"ghoti_test_embed"};
+    const tempfile embedded{"ghoti_test_embed"};
     {
         std::ofstream out{embedded.path};
         fmt::print(out, "Hello from embedded file!");
@@ -28,7 +28,7 @@ TEST_CASE("@embed builtin reads file contents at compile-time") {
 }
 
 TEST_CASE("multiple @embed calls use in-memory cache") {
-    tempfile embedded{"ghoti_test_embed_cache"};
+    const tempfile embedded{"ghoti_test_embed_cache"};
     {
         std::ofstream out{embedded.path};
         out << "CacheTestBytes";

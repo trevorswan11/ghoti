@@ -517,6 +517,7 @@ auto comp::impls::impl_params_for(const impl_entry&                     entry,
     }
 
     std::vector<ip::index> values;
+    values.reserve(unified.bound.size());
     for (const auto value : unified.bound) { values.emplace_back(*value); }
 
     // Fixed arguments match when the target, built from the bound parameters, covers this type
@@ -886,7 +887,7 @@ auto comp::impls::unify_impl_shape(const impl_entry&        entry,
 
         // What the target has for each field a builtin's descriptor names
         const auto at{m.src_of(shape)};
-        const auto child_of{[&]() -> types::type& {
+        const auto child_of{[&] -> types::type& {
             if (const auto vec{types::vector_of(target)}) { return vec->underlying; }
             if (const auto arr{data.as_opt<types::array>()}) { return arr->underlying; }
             if (const auto sl{data.as_opt<types::slice>()}) { return sl->underlying; }
@@ -1319,7 +1320,7 @@ auto comp::impls::unify_patterns(types::type&      a,
             const auto vx{cx.bindings[j].value};
             const auto vy{cy.bindings[j].value};
             if (!vx || !vy || *vx == *vy) { continue; }
-            auto& pool{c_.constants()};
+            const auto& pool{c_.constants()};
             if (pool.is_type(*vx) && pool.is_type(*vy)) {
                 if (!unify_patterns(pool.type_at(*vx), pool.type_at(*vy), vars, bound, open)) {
                     return false;
@@ -1553,7 +1554,7 @@ auto comp::impls::impls_by_result(types::type&     owner,
         const auto member{TRY(impl_member(*applied, name, use))};
         const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
         if (!fn) { continue; }
-        auto& returned{fn->fn->type->get_data().as<types::function>().return_type};
+        const auto& returned{fn->fn->type->get_data().as<types::function>().return_type};
         if (!types::is_same_unqualified(returned, wanted)) { continue; }
         found.emplace_back(&*applied);
     }
@@ -1600,7 +1601,7 @@ auto comp::impls::match_impl(const impl_entry&          entry,
     auto& applied{*c_.arena_.make<impl_instance>(impl_instance{
         .entry     = &entry,
         .target    = &target,
-        .params    = std::move(*params),
+        .params    = *params,
         .interface = TRY(impl_interface(entry, *params)),
         .prefix    = impl_symbol_prefix(entry, target),
     })};

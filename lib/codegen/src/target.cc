@@ -417,7 +417,7 @@ namespace {
 // top half as zeros. Widening through `i32` first keeps the 32-bit step its shortcut gets
 // right and leaves the 32-to-64 bit step a real extend
 //
-// TODO: This smells like an LLVM bug?
+// TODO: trevo - This smells like an LLVM bug?
 auto widen_extended_arguments_in_two(llvm::Module& module, const llvm::TargetMachine& machine)
     -> void {
     if (!machine.getTargetTriple().isAArch64() ||

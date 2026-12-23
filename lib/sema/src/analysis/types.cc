@@ -355,8 +355,8 @@ auto type_checks::analyze_fn_type(inst_id inst) -> result<operand> {
             return check_passable(type, at);
         }};
 
-    auto& ctx{a_.comp_.ctx()};
-    auto  param_types{ctx.pool.get_many_unsafe(params.size())};
+    auto&      ctx{a_.comp_.ctx()};
+    const auto param_types{ctx.pool.get_many_unsafe(params.size())};
     for (usize i{0}; i < params.size(); ++i) {
         const auto& at{as_inst(params[i]) ? a_.src_of(*as_inst(params[i])) : src};
         auto&       type{*TRY(a_.resolve_type(params[i], at))};
@@ -800,7 +800,7 @@ auto type_checks::reject_pattern(const types::type& type, const source& src) -> 
 }
 
 auto type_checks::check_storable(const types::type& type, const source& src) -> result<void> {
-    auto& ctx{a_.comp_.ctx()};
+    const auto& ctx{a_.comp_.ctx()};
     if (type.get_kind() == types::type_kind::INTERFACE) {
         const auto name{ctx.type_display_name(type)};
         return a_.comp_.report(

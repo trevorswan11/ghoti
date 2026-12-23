@@ -440,7 +440,7 @@ auto type_translator::with_scalar_type(llvm::Type* ty, u64 offset, llvm::Type* s
         elements[at] = widened;
         return llvm::StructType::get(context_, elements, st->isPacked());
     }
-    if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+    if (const auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
         // The niche is in the first element, which the rest then follow
         auto* inner{arr->getElementType()};
         auto* widened{with_scalar_type(inner, offset, scalar)};
@@ -537,7 +537,7 @@ auto type_translator::set_untagged_union_body(llvm::StructType* union_ty, const 
 
 auto type_translator::memory_align_of(llvm::Type* ty) const -> u64 {
     const auto natural{f80_storage_align(module_, ty)};
-    if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+    if (const auto* arr{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
         return std::max<u64>(natural, memory_align_of(arr->getElementType()));
     }
     const auto padded{padded_structs_.find(ty)};

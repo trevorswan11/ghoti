@@ -28,7 +28,7 @@ TEST_CASE("LLVM lowering full GIR") {
 
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
 
-    bool broken{llvm::verifyModule(*llvm_mod)};
+    const bool broken{llvm::verifyModule(*llvm_mod)};
     CHECK_FALSE(broken);
 
     auto* lowered_max{llvm_mod->getFunction("max")};

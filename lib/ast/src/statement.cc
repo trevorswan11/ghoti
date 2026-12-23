@@ -80,9 +80,9 @@ auto break_stmt::parse(ast::parser& parser, syntax::semicolon_behavior behavior)
     stdx::option<expr_handle> value;
     if (!parser.peek_token_is(syntax::token_type_t::END) &&
         !parser.peek_token_is(syntax::token_type_t::SEMICOLON) &&
-        !(behavior == syntax::semicolon_behavior::DISALLOW &&
-          (parser.peek_token_is(syntax::token_type_t::COMMA) ||
-           parser.peek_token_is(syntax::token_type_t::RBRACE)))) {
+        (behavior != syntax::semicolon_behavior::DISALLOW ||
+         (!parser.peek_token_is(syntax::token_type_t::COMMA) &&
+          !parser.peek_token_is(syntax::token_type_t::RBRACE)))) {
         parser.advance();
         value.emplace(TRY(parser.parse_expression()));
     }
@@ -184,9 +184,9 @@ auto continue_stmt::parse(ast::parser& parser, syntax::semicolon_behavior behavi
     // Values can never be present in a continue
     if (!parser.peek_token_is(syntax::token_type_t::END) &&
         !parser.peek_token_is(syntax::token_type_t::SEMICOLON) &&
-        !(behavior == syntax::semicolon_behavior::DISALLOW &&
-          (parser.peek_token_is(syntax::token_type_t::COMMA) ||
-           parser.peek_token_is(syntax::token_type_t::RBRACE)))) {
+        (behavior != syntax::semicolon_behavior::DISALLOW ||
+         (!parser.peek_token_is(syntax::token_type_t::COMMA) &&
+          !parser.peek_token_is(syntax::token_type_t::RBRACE)))) {
         return make_syntax_err("Continue statements may only contain labels",
                                syntax::error::VALUED_CONTINUE,
                                start_token);
@@ -310,11 +310,11 @@ auto decl_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::
 
     const auto parse_binding_for{[&](decl_modifiers m) -> stdx::result<void, syntax::diagnostic> {
         if (m == decl_modifiers::EXTERN) {
-            auto args{TRY(try_parse_binding_args(parser, true))};
+            const auto args{TRY(try_parse_binding_args(parser, true))};
             extern_target = args.first;
             if (args.second) { link_name = args.second; }
         } else if (m == decl_modifiers::EXPORT) {
-            auto args{TRY(try_parse_binding_args(parser, false))};
+            const auto args{TRY(try_parse_binding_args(parser, false))};
             if (args.first) { link_name = args.first; }
         }
         return {};
@@ -370,7 +370,7 @@ auto decl_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::
 
     if (auto msg{validate_modifiers(modifiers)}) {
         syntax::diagnostic error{
-            std::move(msg).value(), syntax::error::ILLEGAL_DECL_MODIFIERS, start_token};
+            std::move(msg), syntax::error::ILLEGAL_DECL_MODIFIERS, start_token};
         // A declaration with no binding keyword takes whichever one it means
         if ((modifiers & (decl_modifiers::MUT | decl_modifiers::LET | decl_modifiers::COMPTIME)) ==
             decl_modifiers{}) {
@@ -552,7 +552,7 @@ auto errdefer_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, synt
                                parser.get_span_of(*stmt));
     }
     const auto deferred{wrap_captured_body(parser, capture, stmt, false, true)};
-    return parser.add_stmt<errdefer_stmt>(start_token, deferred, std::move(capture));
+    return parser.add_stmt<errdefer_stmt>(start_token, deferred, capture);
 }
 
 auto discard_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::diagnostic> {
@@ -751,9 +751,9 @@ auto return_stmt::parse(ast::parser& parser, syntax::semicolon_behavior behavior
     stdx::option<expr_handle> value;
     if (!parser.peek_token_is(syntax::token_type_t::END) &&
         !parser.peek_token_is(syntax::token_type_t::SEMICOLON) &&
-        !(behavior == syntax::semicolon_behavior::DISALLOW &&
-          (parser.peek_token_is(syntax::token_type_t::COMMA) ||
-           parser.peek_token_is(syntax::token_type_t::RBRACE)))) {
+        (behavior != syntax::semicolon_behavior::DISALLOW ||
+         (!parser.peek_token_is(syntax::token_type_t::COMMA) &&
+          !parser.peek_token_is(syntax::token_type_t::RBRACE)))) {
         parser.advance();
         value.emplace(TRY(parser.parse_expression()));
     }
@@ -910,7 +910,7 @@ auto impl_stmt::parse(ast::parser&                  parser,
     // An interface's defaults are the only ones its methods take, through `dyn` or not, so an
     // implementation inherits them instead of writing its own
     if (interface_type) {
-        auto& ast{parser.get_ast()};
+        const auto& ast{parser.get_ast()};
         for (const auto member : members) {
             const auto decl{ast.get_as_opt<decl_stmt>(*member)};
             const auto fn{decl && decl->value ? ast.get_as_opt<function_expr>(**decl->value)

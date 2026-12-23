@@ -757,6 +757,7 @@ auto int_types() -> std::vector<scalar_type> {
     // Both signednesses, every power-of-two width, pointer width, and odd widths either side of 32
     std::vector<std::string_view> names{"i8", "u8", "i16", "u32", "i64", "usize", "i7", "i33"};
     if (full_depth()) { names.insert(names.end(), {"u16", "i32", "u64", "isize", "u13"}); }
+    types.reserve(names.size());
     for (const auto name : names) { types.emplace_back(int_type(name)); }
     if (full_depth()) { std::ranges::copy(wide_int_types(), std::back_inserter(types)); }
     return types;
@@ -819,6 +820,7 @@ auto make_cases(const expr_template& tmpl, std::mt19937_64& rng, bool random_onl
     -> std::vector<case_operands> {
     std::vector<case_operands>     cases;
     std::vector<std::vector<u128>> boundaries;
+    boundaries.reserve(tmpl.operands.size());
     for (const auto& type : tmpl.operands) { boundaries.emplace_back(boundary_values(type)); }
 
     // The full boundary product for one or two operands; random picks beyond that, and in fuzz
@@ -854,9 +856,10 @@ auto make_cases(const expr_template& tmpl, std::mt19937_64& rng, bool random_onl
 auto check_all(const std::vector<expr_template>& templates, const options& opts)
     -> std::vector<report> {
     // Thousands of throwaway compilations; tracking each of their allocations dominates the run
-    stdx::untracked_scope untracked_guard;
-    auto                  rng{opts.seed ? std::mt19937_64{*opts.seed} : make_rng()};
+    const stdx::untracked_scope untracked_guard;
+    auto                        rng{opts.seed ? std::mt19937_64{*opts.seed} : make_rng()};
     std::vector<std::vector<case_operands>> cases;
+    cases.reserve(templates.size());
     for (const auto& tmpl : templates) {
         cases.emplace_back(make_cases(tmpl, rng, opts.random_only));
     }

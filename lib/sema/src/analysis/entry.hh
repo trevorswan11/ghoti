@@ -14,8 +14,8 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
-#include "types/ip/index.hh"
 #include "support/diagnostic.hh"
+#include "types/ip/index.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -82,9 +82,9 @@ class entry {
     // Whether a call to `fn` may drop its result
     [[nodiscard]] auto is_discardable(instance& fn) -> bool;
     // Whether `fn` is `@[testing]` or written in a test or such a function, so it may end a test
-    [[nodiscard]] auto is_testing(const instance& fn) const -> bool;
+    [[nodiscard]] static auto is_testing(const instance& fn) -> bool;
     // Whether `fn` is `@[track_caller]`, so a call passes it the caller's location last
-    [[nodiscard]] auto tracks_caller(const instance& fn) const -> bool;
+    [[nodiscard]] static auto tracks_caller(const instance& fn) -> bool;
     // Reports `fn` used as a value at `src` of `u` when it is tracked, which only a call can pass
     [[nodiscard]] auto reject_tracked_value(const instance& fn, const unit& u, const source& src)
         -> result<void>;

@@ -82,6 +82,7 @@ constexpr std::string_view TREE{
 
 [[nodiscard]] auto children_named(const lsp::outline_node& node) -> std::vector<std::string> {
     std::vector<std::string> names;
+    names.reserve(node.children.size());
     for (const auto& child : node.children) { names.emplace_back(child.name); }
     return names;
 }

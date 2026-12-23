@@ -55,10 +55,10 @@ TEST_CASE("An import takes only the attributes that say how a C header is linked
         "@[inline(.always)] import c \"a.h\" as a;",
         syntax::diagnostic{syntax::error::MISPLACED_ATTRIBUTES, std::pair{0UZ, 19UZ}});
     helpers::test_parser_fail(
-        "@[link(\"x\")] import \"a.gh\" as a;",
+        R"(@[link("x")] import "a.gh" as a;)",
         syntax::diagnostic{syntax::error::MISPLACED_ATTRIBUTES, std::pair{0UZ, 13UZ}});
     for (const auto* source :
-         {"@[link(3)] import c \"a.h\" as a;", "@[link(\"\")] import c \"a.h\" as a;"}) {
+         {"@[link(3)] import c \"a.h\" as a;", R"(@[link("")] import c "a.h" as a;)"}) {
         helpers::test_parser_fail(
             source,
             syntax::diagnostic{syntax::error::ATTRIBUTE_ARITY,

@@ -30,7 +30,6 @@
 #    include <algorithm>
 #    include <iterator>
 #    include <ranges>
-#    include <string_view>
 
 #    define WIN32_LEAN_AND_MEAN
 #    include <fileapi.h>
@@ -85,7 +84,7 @@ auto quote_arg_windows(std::string_view arg) -> std::string {
             continue;
         }
         if (c == '"') {
-            out.append(backslashes * 2 + 1, '\\');
+            out.append((backslashes * 2) + 1, '\\');
             backslashes = 0;
             out += '"';
             continue;
@@ -538,7 +537,7 @@ struct piped_process::impl {
     std::istream     stdout_stream;
     std::istream     stderr_stream;
     // Whether the process handle / pid has already been waited on
-    bool reaped;
+    bool reaped{false};
     // Whether the write end of the child's stdin is closed, which the child reads as its end
     bool stdin_closed{false};
 
@@ -556,8 +555,7 @@ struct piped_process::impl {
     impl(::HANDLE proc, ::HANDLE thr, ::HANDLE in_w, ::HANDLE out_r, ::HANDLE err_r)
         : process{proc}, thread{thr}, stdin_write{in_w}, stdout_read{out_r}, stderr_read{err_r},
           stdin_buf{stdin_write}, stdout_buf{stdout_read}, stderr_buf{stderr_read},
-          stdin_stream{&stdin_buf}, stdout_stream{&stdout_buf}, stderr_stream{&stderr_buf},
-          reaped{false} {}
+          stdin_stream{&stdin_buf}, stdout_stream{&stdout_buf}, stderr_stream{&stderr_buf} {}
 #else
     impl(i32 child_pid, i32 in_w, i32 out_r, i32 err_r)
         : pid{child_pid}, stdin_write{in_w}, stdout_read{out_r}, stderr_read{err_r},

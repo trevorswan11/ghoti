@@ -29,7 +29,7 @@ auto shell::execute() -> stdx::result<void, clap::error> {
         line_.clear();
 
         if (!std::getline(std::cin, line_)) { break; }
-        auto trimmed{stdx::string::trim(line_)};
+        const auto trimmed{stdx::string::trim(line_)};
         if (trimmed == "exit") { break; }
         if (trimmed.empty()) { continue; }
 
@@ -51,9 +51,9 @@ auto shell::execute() -> stdx::result<void, clap::error> {
         ast::dumper dumper{(*stdin_mod)->ast, std::cout};
         dumper.dump();
 
-        sema::context ctx{manager, error_stream_, true};
-        const auto    cfg{sema::cfg_context::from(ctx)};
-        const auto    lowered{
+        const sema::context ctx{manager, error_stream_, true};
+        const auto          cfg{sema::cfg_context::from(ctx)};
+        const auto          lowered{
             sema::astgen::lower_module(**stdin_mod, {.cfg = cfg, .modules = manager})};
         for (const auto& d : lowered.diagnostics) { fmt::println(error_stream_, "{}", d); }
         fmt::print("{}", sema::uir::dump(lowered.uir));

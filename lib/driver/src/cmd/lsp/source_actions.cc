@@ -139,7 +139,7 @@ auto fix_all_action(const std::string& uri, json_view diagnostics) -> json {
     // A position as one number that orders it, which a line this long doesn't exist to break
     constexpr usize LINE_WIDTH{1U << 20U};
     const auto      ordinal{[](json_view position) {
-        return position.value("line", usize{0}) * LINE_WIDTH +
+        return (position.value("line", usize{0}) * LINE_WIDTH) +
                position.value("character", usize{0});
     }};
 

@@ -70,7 +70,7 @@ auto atomics::atomic_enum_arg(builtin_t            which,
     const auto at{a_.arg_src(src, index).value_or(src)};
     auto&      type{*TRY(a_.comp_.prelude_type(prelude, a_.u_, src))};
     const auto given{TRY(a_.resolve_value(args[index], src))};
-    const auto value{[&]() -> result<stdx::option<ip::index>> {
+    const auto value{[&] -> result<stdx::option<ip::index>> {
         const auto scope{a_.comptime_scope()};
         return a_.comptime_value(
             TRY(a_.coerce_to(given, type, at, {.what = use_site::kind::STORE})));
@@ -175,7 +175,7 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
     }
 
     // Only the widths the target can access atomically
-    const auto width{[&]() -> stdx::option<u32> {
+    const auto width{[&] -> stdx::option<u32> {
         switch (t.get_kind()) {
         case types::type_kind::INT:
         case types::type_kind::ISIZE:
@@ -202,10 +202,10 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
 
     // Every value operand is a `T`, an untyped number taking it
     const auto operand_as_t{[&](usize written, std::string_view what) -> result<gir::value> {
-        const auto i{written - skip};
-        const auto at{a_.arg_src(src, i).value_or(src)};
-        const auto given{TRY(a_.resolve_value(args[i], src))};
-        auto&      from{a_.type_of(given)};
+        const auto  i{written - skip};
+        const auto  at{a_.arg_src(src, i).value_or(src)};
+        const auto  given{TRY(a_.resolve_value(args[i], src))};
+        const auto& from{a_.type_of(given)};
         if (const auto known{a_.comptime_value(given)};
             known && a_.comp_.constants().is_type(*known)) {
             return a_.comp_.report(
@@ -316,10 +316,10 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
                                 success.name));
     }
 
-    const auto out_at{a_.arg_src(src, 6 - skip).value_or(src)};
-    const auto out{TRY(a_.resolve_value(args[6 - skip], src))};
-    auto&      out_type{a_.type_of(out)};
-    const auto out_pointee{types::pointee_of(out_type)};
+    const auto  out_at{a_.arg_src(src, 6 - skip).value_or(src)};
+    const auto  out{TRY(a_.resolve_value(args[6 - skip], src))};
+    const auto& out_type{a_.type_of(out)};
+    const auto  out_pointee{types::pointee_of(out_type)};
     if (!out_pointee || out_type.is_constant() || !types::is_same_unqualified(*out_pointee, t)) {
         return fail(out_at,
                     fmt::format("'{}' expects its 'out' argument to be a '&mut {}' result "

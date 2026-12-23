@@ -94,7 +94,7 @@ TEST_CASE("The worker delivers an analysis of the newest inputs it was given") {
     worker.schedule(inputs_for(dir, 1, "pub const first = 1;\n"));
     worker.schedule(inputs_for(dir, 2, "pub const second = 2;\n"));
     while (true) {
-        auto snapshot{UNWRAP(finished.pop_until(std::chrono::steady_clock::now() + 60s))};
+        const auto snapshot{UNWRAP(finished.pop_until(std::chrono::steady_clock::now() + 60s))};
         if (snapshot->revision() < 2) { continue; }
         CHECK(snapshot->revision() == 2);
         CHECK(lsp::has_field(snapshot->workspace_symbols(""), "name", "second"));

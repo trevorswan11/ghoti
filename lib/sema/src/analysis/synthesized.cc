@@ -59,7 +59,7 @@ auto comp::synthesized::enum_valid_range(const nominal& n,
 }
 
 auto comp::synthesized::enum_variant_values(const nominal& n) -> gsl::span<const u128> {
-    auto bits{make_uninit_span<u128>(c_.ctx_.arena, n.enum_values.size())};
+    const auto bits{make_uninit_span<u128>(c_.ctx_.arena, n.enum_values.size())};
     for (usize i{0}; i < n.enum_values.size(); ++i) {
         const auto words{n.enum_values[i].to_words(128)};
         bits[i] = (static_cast<u128>(words[1]) << 64U) | words[0];
@@ -75,10 +75,11 @@ auto comp::synthesized::synthesize_enum(nominal&                                
                                         gsl::span<const gsl::not_null<types::type*>> merged_from)
     -> void {
     if (n.state == nominal_state::RESOLVED) { return; }
-    auto variant_names{make_uninit_span<std::string_view>(c_.ctx_.arena, names.size())};
+    const auto variant_names{make_uninit_span<std::string_view>(c_.ctx_.arena, names.size())};
     for (usize i{0}; i < names.size(); ++i) { variant_names[i] = c_.lasting_name(names[i]); }
 
-    auto sources{make_uninit_span<gsl::not_null<types::type*>>(c_.ctx_.arena, merged_from.size())};
+    const auto sources{
+        make_uninit_span<gsl::not_null<types::type*>>(c_.ctx_.arena, merged_from.size())};
     std::ranges::copy(merged_from, sources.begin());
     n.enum_values = std::move(values);
     n.type->resolve<types::enum_t>(gsl::span<const ast::enum_expr::enumeration>{},
@@ -113,13 +114,13 @@ auto comp::synthesized::synthesize_struct(nominal&                         n,
                                           bool                             is_packed,
                                           bool                             is_declared) -> void {
     if (n.state == nominal_state::RESOLVED) { return; }
-    auto field_types{c_.ctx_.pool.get_many_pending(fields.size())};
-    auto alignments{c_.ctx_.arena.make_span<stdx::option<types::alignment>>(fields.size())};
-    auto names{make_uninit_span<std::string_view>(c_.ctx_.arena, fields.size())};
-    auto publics{make_uninit_span<bool>(c_.ctx_.arena, fields.size())};
-    auto markers{
+    const auto field_types{c_.ctx_.pool.get_many_pending(fields.size())};
+    const auto alignments{c_.ctx_.arena.make_span<stdx::option<types::alignment>>(fields.size())};
+    const auto names{make_uninit_span<std::string_view>(c_.ctx_.arena, fields.size())};
+    const auto publics{make_uninit_span<bool>(c_.ctx_.arena, fields.size())};
+    const auto markers{
         c_.ctx_.arena.make_span<gsl::span<const gsl::not_null<types::type*>>>(fields.size())};
-    auto valid{c_.ctx_.arena.make_span<stdx::option<types::valid_range>>(fields.size())};
+    const auto valid{c_.ctx_.arena.make_span<stdx::option<types::valid_range>>(fields.size())};
     for (usize i{0}; i < fields.size(); ++i) {
         field_types[i] = *fields[i].type;
         alignments[i]  = fields[i].alignment;
@@ -156,9 +157,9 @@ auto comp::synthesized::synthesize_union(nominal&                         n,
                                          gsl::span<const synthetic_field> fields,
                                          synthetic_union                  shape) -> void {
     if (n.state == nominal_state::RESOLVED) { return; }
-    auto field_types{c_.ctx_.pool.get_many_pending(fields.size())};
-    auto names{make_uninit_span<std::string_view>(c_.ctx_.arena, fields.size())};
-    auto markers{
+    const auto field_types{c_.ctx_.pool.get_many_pending(fields.size())};
+    const auto names{make_uninit_span<std::string_view>(c_.ctx_.arena, fields.size())};
+    const auto markers{
         c_.ctx_.arena.make_span<gsl::span<const gsl::not_null<types::type*>>>(fields.size())};
     for (usize i{0}; i < fields.size(); ++i) {
         field_types[i] = *fields[i].type;
@@ -401,9 +402,9 @@ auto synthesized::known_field(ip::index object, std::string_view name, const sou
 
 auto synthesized::builtin_enum(inst_id inst, gsl::span<const ref> args, const source& src)
     -> result<operand> {
-    const auto desc{TRY(a_.descriptor(args, "@Enum", "EnumInfo", src))};
-    auto&      pool{a_.comp_.constants()};
-    const auto failed{[&](std::string_view what) -> result<operand> {
+    const auto  desc{TRY(a_.descriptor(args, "@Enum", "EnumInfo", src))};
+    const auto& pool{a_.comp_.constants()};
+    const auto  failed{[&](std::string_view what) -> result<operand> {
         return a_.comp_.report(
             a_.u_, src, sema::error::COMPTIME_EVALUATION_FAILED, fmt::format("'@Enum': {}", what));
     }};
@@ -460,8 +461,8 @@ auto synthesized::descriptor_fields(ip::index        desc,
                                     std::string_view builtin_name,
                                     bool             is_struct,
                                     const source&    src) -> result<std::vector<synthetic_field>> {
-    auto&      pool{a_.comp_.constants()};
-    const auto failed{[&](std::string_view what) -> result<std::vector<synthetic_field>> {
+    const auto& pool{a_.comp_.constants()};
+    const auto  failed{[&](std::string_view what) -> result<std::vector<synthetic_field>> {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::COMPTIME_EVALUATION_FAILED,
@@ -557,9 +558,9 @@ auto synthesized::descriptor_excludes(ip::index                     desc,
                                       std::vector<synthetic_field>& fields,
                                       bool                          plain_layout,
                                       const source&                 src) -> result<void> {
-    auto&      pool{a_.comp_.constants()};
-    const auto list_index{TRY(known_field(desc, "fields", src))};
-    const auto list{list_index ? known_as<ip::aggregate_value>(pool, *list_index) : stdx::none};
+    const auto& pool{a_.comp_.constants()};
+    const auto  list_index{TRY(known_field(desc, "fields", src))};
+    const auto  list{list_index ? known_as<ip::aggregate_value>(pool, *list_index) : stdx::none};
     if (!list) { return {}; }
     // Reading a field interns, which may move the list
     const std::vector<stdx::option<ip::index>> elements{list->elements};
@@ -592,10 +593,10 @@ auto synthesized::descriptor_excludes(ip::index                     desc,
 
 auto synthesized::builtin_struct(inst_id inst, gsl::span<const ref> args, const source& src)
     -> result<operand> {
-    const auto desc{TRY(a_.descriptor(args, "@Struct", "StructInfo", src))};
-    auto&      pool{a_.comp_.constants()};
-    const auto layout_index{TRY(known_field(desc, "layout", src))};
-    const auto layout{layout_index ? a_.variant_name(*layout_index) : stdx::none};
+    const auto  desc{TRY(a_.descriptor(args, "@Struct", "StructInfo", src))};
+    const auto& pool{a_.comp_.constants()};
+    const auto  layout_index{TRY(known_field(desc, "layout", src))};
+    const auto  layout{layout_index ? a_.variant_name(*layout_index) : stdx::none};
     if (!layout) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -696,15 +697,15 @@ auto synthesized::builtin_tuple(gsl::span<const ref> args, const source& src) ->
     auto&      ctx{a_.comp_.ctx()};
     auto&      type_type{a_.builtin(types::type_kind::TYPE)};
     auto&      types_type{ctx.get_slice(types::mut::CONSTANT, false, type_type)};
-    const auto listed{[&]() -> result<operand> {
+    const auto listed{[&] -> result<operand> {
         const auto scope{a_.comptime_scope()};
         const auto given{TRY(a_.resolve_value(args.front(), src))};
         return a_.coerce_to(given, types_type, src, {.what = use_site::kind::STORE});
     }()};
     if (!listed && listed.error() != stop::RUNTIME) { return stdx::err{listed.error()}; }
-    const auto known{listed ? a_.comptime_value(*listed) : stdx::none};
-    auto&      pool{a_.comp_.constants()};
-    const auto listing{known ? known_as<ip::aggregate_value>(pool, *known) : stdx::none};
+    const auto  known{listed ? a_.comptime_value(*listed) : stdx::none};
+    const auto& pool{a_.comp_.constants()};
+    const auto  listing{known ? known_as<ip::aggregate_value>(pool, *known) : stdx::none};
     if (!listing) { return failed("its element types must be a slice known at compile time"); }
 
     const std::vector<stdx::option<ip::index>> values{listing->elements};

@@ -178,7 +178,7 @@ TEST_CASE("The GIR verifier reports locals used without a dominating definition"
         seg.insert_before_terminator({
             .kind     = gir::instruction_kind::NEG,
             .type     = *sum.type,
-            .result   = *sum.result,
+            .result   = sum.result,
             .operands = {gir::value{*sum.result, *sum.type}},
         });
         CHECK(reported(mod, "redefines local"));

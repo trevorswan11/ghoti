@@ -143,7 +143,7 @@ TEST_CASE("Required libraries are deduplicated") {
         extern("kernel32") const GetCurrentProcessId: fn(): void;
     )")};
 
-    auto& gir_mod{helpers::program_gir(*ctx)};
+    const auto& gir_mod{helpers::program_gir(*ctx)};
 
     const auto libraries{gir_mod.get_required_libraries()};
     REQUIRE(libraries.size() == 1);
@@ -735,7 +735,7 @@ TEST_CASE("Comprehensive program lowering") {
         }
     )")};
 
-    auto& gir_mod{helpers::program_gir(*ctx)};
+    const auto& gir_mod{helpers::program_gir(*ctx)};
 
     const auto dump_text{helpers::dump_gir(gir_mod)};
     CHECK(dump_text.contains("fn max__i32_i32"));

@@ -242,6 +242,7 @@ auto vectors::coerce_vector(const operand&     op,
 
         if (known) {
             std::vector<stdx::option<ip::index>> elements;
+            elements.reserve(values.size());
             for (const auto& value : values) { elements.emplace_back(*a_.comptime_value(value)); }
             return stdx::option<operand>{
                 operand{pool.intern(ip::aggregate_value{std::move(elements)}, target)}};
@@ -481,7 +482,7 @@ auto vectors::vector_unary(tag t, const operand& value, const source& src) -> re
 auto vectors::vector_lane(const operand& vector, ref index_ref, const source& src)
     -> result<operand> {
     const auto  read{TRY(a_.read_through_reference(vector, src))};
-    auto&       vec_type{a_.type_of(read)};
+    const auto& vec_type{a_.type_of(read)};
     const auto& vec{*types::vector_of(vec_type)};
     const auto  index{TRY(a_.resolve_value(index_ref, src))};
     auto&       usize_type{a_.builtin(types::type_kind::USIZE)};
@@ -540,10 +541,10 @@ auto vectors::builtin_reduce(gsl::span<const ref> args, const source& src) -> re
                                "'@reduce' needs an operation known at compile time");
     }
 
-    const auto given{TRY(a_.resolve_value(args[1], src))};
-    const auto vector{TRY(a_.read_through_reference(given, src))};
-    auto&      vec_type{a_.type_of(vector)};
-    const auto vec{types::vector_of(vec_type)};
+    const auto  given{TRY(a_.resolve_value(args[1], src))};
+    const auto  vector{TRY(a_.read_through_reference(given, src))};
+    const auto& vec_type{a_.type_of(vector)};
+    const auto  vec{types::vector_of(vec_type)};
     if (!vec) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -571,7 +572,7 @@ auto vectors::builtin_reduce(gsl::span<const ref> args, const source& src) -> re
 
     // Known lanes fold left to right
     if (const auto lanes{lanes_of(vector, vec->len)}) {
-        const auto kind{[&]() -> stdx::option<gir::instruction_kind> {
+        const auto  kind{[&] -> stdx::option<gir::instruction_kind> {
             if (*op_name == "add") { return gir::instruction_kind::ADD; }
             if (*op_name == "mul") { return gir::instruction_kind::MUL; }
             if (*op_name == "and") { return gir::instruction_kind::AND; }
@@ -579,8 +580,8 @@ auto vectors::builtin_reduce(gsl::span<const ref> args, const source& src) -> re
             if (*op_name == "xor") { return gir::instruction_kind::XOR; }
             return stdx::none;
         }()};
-        auto&      pool{a_.comp_.constants()};
-        ip::index  folded{lanes->front()};
+        const auto& pool{a_.comp_.constants()};
+        ip::index   folded{lanes->front()};
         for (usize i{1}; i < lanes->size(); ++i) {
             const auto next{(*lanes)[i]};
             if (kind) {
@@ -832,7 +833,7 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
     const usize ptr_i{which == builtin_t::SCATTER ? 1UZ : 0UZ};
     auto&       ptr_type{a_.type_of(given[ptr_i])};
     const auto  ptrs{many ? types::vector_of(ptr_type) : stdx::none};
-    auto&       slot{ptrs ? ptrs->underlying : ptr_type};
+    const auto& slot{ptrs ? ptrs->underlying : ptr_type};
     const auto  lane{slot.get_kind() == types::type_kind::POINTER ? types::pointee_of(slot)
                                                                   : stdx::none};
     if (!lane || (many && !ptrs)) {
@@ -890,7 +891,7 @@ auto vectors::builtin_masked(syntax::builtin_t which, gsl::span<const ref> args,
         const auto mask{TRY(mask_of(1, len))};
 
         // The lanes kept where the mask is false, `undefined` keeping none
-        const auto passthru{[&]() -> result<gir::value> {
+        const auto passthru{[&] -> result<gir::value> {
             if (a_.type_of(given[2]).get_kind() == types::type_kind::UNDEFINED) {
                 return a_.constant(pool.intern(ip::undefined_value{}, result_type), result_type);
             }
@@ -1027,7 +1028,7 @@ auto vectors::builtin_select(gsl::span<const ref> args, const source& src) -> re
                                                a_.comp_.ctx().type_display_name(a_.type_of(pred))));
         }
     }
-    auto&      lane{[&]() -> types::type& {
+    auto&      lane{[&] -> types::type& {
         if (const auto va{vector_read(a_.type_of(a))}) { return types::vector_of(*va)->underlying; }
         if (const auto vb{vector_read(a_.type_of(b))}) { return types::vector_of(*vb)->underlying; }
         return a_.comp_.ctx().default_concrete(a_.type_of(a));

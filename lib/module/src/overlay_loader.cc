@@ -53,7 +53,7 @@ auto overlay_loader::load(const std::filesystem::path& path)
     PROFILE_FUNCTION();
     auto normalized{normalize(path)};
     if (!normalized) { return make_mod_err(normalized.error()); }
-    if (auto it{overlays_.find(*normalized)}; it != overlays_.end()) { return *it->second; }
+    if (const auto it{overlays_.find(*normalized)}; it != overlays_.end()) { return *it->second; }
     const auto& resolved{*normalized};
 
     if (!path_utils::exists(resolved)) {
@@ -67,7 +67,7 @@ auto overlay_loader::load(const std::filesystem::path& path)
                             error::PATH_IS_NOT_FILE);
     }
 
-    std::ifstream file{resolved, std::ios::in};
+    const std::ifstream file{resolved, std::ios::in};
     if (!file.is_open()) {
         return make_mod_err(fmt::format("Failed to open file at path: '{}'", resolved.string()),
                             error::FAILED_TO_OPEN_FILE);

@@ -34,9 +34,9 @@ namespace {
 }
 
 constexpr std::string_view LIBRARY{
-    "    .artifacts = &.{ .{ .name = \"lib\", .kind = .static_lib, .root = \"lib.gh\" } },"};
+    R"(    .artifacts = &.{ .{ .name = "lib", .kind = .static_lib, .root = "lib.gh" } },)"};
 constexpr std::string_view PROGRAM{
-    "    .artifacts = &.{ .{ .name = \"app\", .kind = .exe, .root = \"main.gh\" } },"};
+    R"(    .artifacts = &.{ .{ .name = "app", .kind = .exe, .root = "main.gh" } },)"};
 
 // The exit status of the program the package in `dir`/app builds, with `features` asked for
 [[nodiscard]] auto ran(const tempdir& dir, std::vector<std::string> features = {}) -> u64 {
@@ -74,8 +74,8 @@ constexpr std::string_view PROGRAM{
 } // namespace
 
 TEST_CASE("A package imports a path dependency's library by the name it gives it") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"deps_path"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"deps_path"};
     dir.write("common/ghoti.gh", manifest_of("common-utils", LIBRARY));
     dir.write("common/lib.gh", "pub const answer = fn(): i32 { return 42; };\n");
     dir.write("app/ghoti.gh",
@@ -88,8 +88,8 @@ TEST_CASE("A package imports a path dependency's library by the name it gives it
 }
 
 TEST_CASE("Two packages can mean different packages by the same name") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"deps_names"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"deps_names"};
     dir.write("one/ghoti.gh", manifest_of("one", LIBRARY));
     dir.write("one/lib.gh", "pub const id = fn(): i32 { return 1; };\n");
     dir.write("two/ghoti.gh", manifest_of("two", LIBRARY));
@@ -114,8 +114,8 @@ TEST_CASE("Two packages can mean different packages by the same name") {
 }
 
 TEST_CASE("Features are each package's own, and reach a dependency when asked to") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"deps_features"};
+    const codegen::llvm_scope scope;
+    tempdir                   dir{"deps_features"};
     dir.write("common/ghoti.gh",
               manifest_of("common",
                           std::string{LIBRARY} +
@@ -138,7 +138,7 @@ TEST_CASE("Features are each package's own, and reach a dependency when asked to
               "import common;\npub const main = fn(): i32 {\n"
               "    return common.level() + (if (@cfgValue(feature.turbo)) 4 else 0);\n};\n");
 
-    app(".{ .name = \"common\", .path = .some(\"../common\") }");
+    app(R"(.{ .name = "common", .path = .some("../common") })");
     CHECK(ran(dir) == 2);
     // A feature of this package turns one of the dependency's on
     CHECK(ran(dir, {"turbo"}) == 7);
@@ -154,8 +154,8 @@ TEST_CASE("Features are each package's own, and reach a dependency when asked to
 }
 
 TEST_CASE("An optional dependency is part of the build once a feature names it") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"deps_optional"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"deps_optional"};
     dir.write("zlib/ghoti.gh", manifest_of("zlib", LIBRARY));
     dir.write("zlib/lib.gh", "pub const ratio = fn(): i32 { return 9; };\n");
     dir.write("app/ghoti.gh",
@@ -176,7 +176,7 @@ TEST_CASE("An optional dependency is part of the build once a feature names it")
 }
 
 TEST_CASE("A dependency's condition decides the targets it is part of") {
-    tempdir dir{"deps_conditions"};
+    const tempdir dir{"deps_conditions"};
     dir.write("epoll/ghoti.gh", manifest_of("epoll", LIBRARY));
     dir.write("epoll/lib.gh", "");
     dir.write("kqueue/ghoti.gh", manifest_of("kqueue", LIBRARY));
@@ -199,8 +199,8 @@ TEST_CASE("A dependency's condition decides the targets it is part of") {
 }
 
 TEST_CASE("A dependency gives the library it builds for the target") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"deps_per_target"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"deps_per_target"};
     dir.write("common/ghoti.gh",
               manifest_of("common",
                           "    .artifacts = &.{\n"
@@ -221,8 +221,8 @@ TEST_CASE("A dependency gives the library it builds for the target") {
 }
 
 TEST_CASE("What a dependency's library needs to be read and linked comes with it") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"deps_flags"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"deps_flags"};
     dir.write("common/include/limits_of.h", "#ifdef WIDE\n#define LIMIT 64\n#endif\n");
     dir.write("common/ghoti.gh",
               manifest_of("common",
@@ -247,7 +247,7 @@ TEST_CASE("A dependency that can't be part of the build says why") {
     }};
 
     SECTION("Nothing at its path, or no path") {
-        app("    .dependencies = &.{ .{ .name = \"gone\", .path = .some(\"../gone\") } },");
+        app(R"(    .dependencies = &.{ .{ .name = "gone", .path = .some("../gone") } },)");
         CHECK(refused(dir).contains("No package at '../gone': there is no 'ghoti.gh' in it"));
         app("    .dependencies = &.{ .{ .name = \"nowhere\" } },");
         CHECK(refused(dir).contains("Dependency 'nowhere' doesn't say where it is"));
@@ -256,7 +256,7 @@ TEST_CASE("A dependency that can't be part of the build says why") {
     SECTION("No library to import") {
         dir.write("tool/ghoti.gh", manifest_of("tool", PROGRAM));
         dir.write("tool/main.gh", "pub const main = fn(): i32 { return 0; };\n");
-        app("    .dependencies = &.{ .{ .name = \"tool\", .path = .some(\"../tool\") } },");
+        app(R"(    .dependencies = &.{ .{ .name = "tool", .path = .some("../tool") } },)");
         CHECK(refused(dir).contains("Package 'tool' has no library for 'app' to import as 'tool'"));
     }
 
@@ -266,7 +266,7 @@ TEST_CASE("A dependency that can't be part of the build says why") {
                               "    .artifacts = &.{ .{ .name = \"lib\", .kind = .static_lib, "
                               ".root = \"lib.gh\", .when = .{ .os = .uefi } } },"));
         dir.write("uefi/lib.gh", "");
-        app("    .dependencies = &.{ .{ .name = \"uefi\", .path = .some(\"../uefi\") } },");
+        app(R"(    .dependencies = &.{ .{ .name = "uefi", .path = .some("../uefi") } },)");
         CHECK(refused(dir).contains(
             "Package 'uefi' has no library for 'app' to import as 'uefi' on this target"));
     }
@@ -297,7 +297,7 @@ TEST_CASE("A dependency that can't be part of the build says why") {
     }
 
     SECTION("A feature that names a dependency the package doesn't have") {
-        app("    .features = &.{ .{ .name = \"compress\", .enables = &.{\"dep:zlib\"} } },");
+        app(R"(    .features = &.{ .{ .name = "compress", .enables = &.{"dep:zlib"} } },)");
         CHECK(refused(dir).contains("The package has no dependency named 'zlib'"));
     }
 }

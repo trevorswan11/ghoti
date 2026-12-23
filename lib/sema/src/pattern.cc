@@ -237,6 +237,7 @@ class tree_builder {
         }
         if (first_step == step_kind::FIELD) {
             std::vector<std::string> fields;
+            fields.reserve(parts.size());
             for (const auto& [at, text] : parts) {
                 fields.emplace_back(fmt::format(".{} = {}", tree_.occurrences[at].name, text));
             }
@@ -401,7 +402,7 @@ class tree_builder {
         return columns;
     }
 
-    auto variants(std::vector<row>           rows,
+    auto variants(const std::vector<row>&    rows,
                   std::vector<usize>         columns,
                   usize                      col,
                   std::vector<witness_step>& path) -> usize {
@@ -496,7 +497,7 @@ class tree_builder {
         return target;
     }
 
-    auto enums(std::vector<row>           rows,
+    auto enums(const std::vector<row>&    rows,
                std::vector<usize>         columns,
                usize                      col,
                std::vector<witness_step>& path) -> usize {
@@ -604,7 +605,8 @@ class tree_builder {
             }
         }
         std::ranges::sort(cuts);
-        cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
+        const auto repeated{std::ranges::unique(cuts)};
+        cuts.erase(repeated.begin(), repeated.end());
 
         struct piece {
             big_int            lo;

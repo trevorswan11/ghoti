@@ -447,7 +447,7 @@ auto analyzer::memory_receiver(ref object_ref, const source& src)
     return stdx::none;
 }
 
-auto analyzer::self_modifier_of(const unit& u, inst_id func) const -> stdx::option<modifier> {
+auto analyzer::self_modifier_of(const unit& u, inst_id func) -> stdx::option<modifier> {
     const auto&   m{*u.uir};
     record_reader rec{m, m.data_of(func).pl.extra};
     const auto    params{params_of(m, rec.body_field())};
@@ -624,8 +624,8 @@ auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& s
     const auto  owner{receiver_type(object)};
     ASSERT(owner, "a call waits for its result type only with a receiver type");
 
-    const auto found{TRY(comp::impls{comp_}.impls_by_result(*owner, name, wanted, call_src))};
-    auto&      ctx{comp_.ctx()};
+    const auto  found{TRY(comp::impls{comp_}.impls_by_result(*owner, name, wanted, call_src))};
+    const auto& ctx{comp_.ctx()};
     if (found.empty()) {
         return comp_.report(u_,
                             call_src,
@@ -664,8 +664,8 @@ auto analyzer::call_dispatched(generic_fn& g, std::vector<call_arg> args, const 
     }
 
     // A bounded check over a stand-in has no impl to choose yet
-    auto&      given{type_of(args.front().value)};
-    const auto behind{types::pointee_of(given)};
+    const auto& given{type_of(args.front().value)};
+    const auto  behind{types::pointee_of(given)};
     if (given.get_kind() == types::type_kind::STAND_IN ||
         (behind && behind->get_kind() == types::type_kind::STAND_IN)) {
         return stdx::err{stop::POISON};
@@ -865,7 +865,7 @@ auto analyzer::resolve_poly_result(const operand&                   called,
                 const auto had{pool.value_at(at).type};
                 if (had && &*had == &as) { return at; }
                 if (comp_.nominal_of(as)) { TRY(comp_.require_fields(u_, src, as)); }
-                if (auto agg{data.as_opt<ip::aggregate_value>()}) {
+                if (const auto agg{data.as_opt<ip::aggregate_value>()}) {
                     if (const auto st{as.get_data().as_opt<types::struct_t>()};
                         st && st->fields.size() == agg->elements.size()) {
                         for (usize i{0}; i < agg->elements.size(); ++i) {
@@ -874,7 +874,7 @@ auto analyzer::resolve_poly_result(const operand&                   called,
                             }
                         }
                     }
-                } else if (auto un{data.as_opt<ip::union_value>()}) {
+                } else if (const auto un{data.as_opt<ip::union_value>()}) {
                     const auto ut{as.get_data().as_opt<types::union_t>()};
                     const auto names{ut ? ut->field_names : gsl::span<const std::string_view>{}};
                     const auto at_name{std::ranges::find(names, un->active_field)};

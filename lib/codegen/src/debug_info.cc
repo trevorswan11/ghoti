@@ -260,7 +260,7 @@ auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
         return builder_.createBasicType(as_ref(name), size_bits(type), llvm::dwarf::DW_ATE_float);
     case POINTER:
     case REFERENCE: {
-        auto* translated{types_.translate(type)};
+        const auto* translated{types_.translate(type)};
         // `&dyn I` and the like carry their table beside the data
         if (translated->isStructTy()) {
             return pair_of(
@@ -270,7 +270,7 @@ auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
         return pointer_to(pointee ? type_of(*pointee) : nullptr, name);
     }
     case FUNCTION: {
-        auto* translated{types_.translate(type)};
+        const auto* translated{types_.translate(type)};
         if (translated->isStructTy() && types::is_erased_fn(type)) {
             return pair_of(
                 name, {"ctx", pointer_to(nullptr, "")}, {"code", pointer_to(nullptr, "")}, type);
@@ -306,8 +306,8 @@ auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
         const auto& vector{type.get_data().as<types::vector>()};
         auto*       translated{types_.translate(type)};
         // Lanes are packed at their own width, so a `bool` or `u3` lane is 1 or 3 bits here
-        auto* lane{llvm::cast<llvm::FixedVectorType>(translated)->getElementType()};
-        auto* element{type_of(vector.underlying)};
+        const auto* lane{llvm::cast<llvm::FixedVectorType>(translated)->getElementType()};
+        auto*       element{type_of(vector.underlying)};
         if (lane->isIntegerTy() && element != nullptr &&
             element->getSizeInBits() != lane->getIntegerBitWidth()) {
             const auto encoding{
@@ -501,7 +501,7 @@ auto debug_info::union_type_of(const types::type& type, const types::union_t& u)
     auto*      payload{
         overlay_of(type, u, fmt::format("{}.payload", name), size - payload_offset, align)};
 
-    std::vector<llvm::Metadata*> members{
+    const std::vector<llvm::Metadata*> members{
         member(*composite, "tag", tag_type, 0, separate->bits, separate->bits),
         member(*composite, "payload", payload, payload_offset, size - payload_offset, align)};
     auto* made{builder_.createStructType(at.file,

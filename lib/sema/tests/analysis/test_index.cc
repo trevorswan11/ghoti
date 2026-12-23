@@ -340,9 +340,9 @@ TEST_CASE("A symbol keeps its key when an edit only moves its declaration") {
             pub const get = fn(&self): i32 { let twice = self.w * 2; return twice; };
         };
     )"};
-    const auto             keys_of{[&](std::string text) {
+    const auto             keys_of{[&](const std::string& text) {
         mod::memory_loader loader;
-        loader.add("main.gh", std::move(text));
+        loader.add("main.gh", text);
         const auto  run{indexed(loader)};
         const auto& m{*run->modules->find_file_module("main.gh")};
         return std::array{declared(m, "Box").key,

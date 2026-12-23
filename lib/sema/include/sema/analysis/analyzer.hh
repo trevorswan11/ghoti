@@ -196,9 +196,9 @@ class analyzer {
         -> stdx::option<ast::branch_hint>;
 
     // The comptime value of `op`, none when it is only known at runtime
-    [[nodiscard]] auto comptime_value(const operand& op) const -> stdx::option<ip::index>;
-    [[nodiscard]] auto type_of(const operand& op) -> types::type&;
-    [[nodiscard]] auto denoted_type(const operand& op, const source& src)
+    [[nodiscard]] static auto comptime_value(const operand& op) -> stdx::option<ip::index>;
+    [[nodiscard]] auto        type_of(const operand& op) -> types::type&;
+    [[nodiscard]] auto        denoted_type(const operand& op, const source& src)
         -> result<gsl::not_null<types::type*>>;
     // Binds a parameter of the signature this analyzer evaluates
     auto bind(inst_id param, operand value) -> void;
@@ -525,7 +525,7 @@ class analyzer {
     [[nodiscard]] auto memory_receiver(ref object_ref, const source& src)
         -> result<stdx::option<comptime_place>>;
     // The modifier a method's `self` parameter is written with, none for a plain function
-    [[nodiscard]] auto self_modifier_of(const unit& u, inst_id func) const
+    [[nodiscard]] static auto self_modifier_of(const unit& u, inst_id func)
         -> stdx::option<ast::type_modifier::modifier>;
     // The type whose methods an object's calls reach, through one pointer or reference
     [[nodiscard]] auto receiver_type(const operand& object) -> stdx::option<types::type&>;
@@ -783,9 +783,10 @@ class analyzer {
     [[nodiscard]] auto
     call_handler(std::string_view name, gir::value message, source_location at, const source& src)
         -> result<void>;
-    [[nodiscard]] auto
-    call_handler(std::string_view name, gir::value message, gir::value location, const source& src)
-        -> result<void>;
+    [[nodiscard]] auto call_handler(std::string_view  name,
+                                    const gir::value& message,
+                                    gir::value        location,
+                                    const source&     src) -> result<void>;
     // A `builtin.SourceLocation` of `at` in this body
     [[nodiscard]] auto location_at(source_location at, const source& src) -> result<gir::value>;
     // Continues where `ok` holds, panicking with `message` where it doesn't
@@ -1029,7 +1030,7 @@ class analyzer {
     [[nodiscard]] auto arm_address(const incoming& arm, const source& src) -> result<gir::value>;
     // The address `v` was loaded from when that load ends the segment, which drops the load.
     // `only_global` takes only a load of a global's address
-    [[nodiscard]] auto
+    [[nodiscard]] static auto
     unload(gir::segment& seg, const gir::value& v, types::type& type, bool only_global = false)
         -> stdx::option<gir::value>;
     // Whether `address` is in a constant global, taken in the function being built
@@ -1099,14 +1100,14 @@ class analyzer {
     }
     // Notes the early `break` that gave a used global its value on type errors until the guard ends
     [[nodiscard]] auto break_origin_scope(ref object, const source& src) {
-        auto previous{comp_.swap_origin_hint(break_origin_at(object, src))};
+        const auto previous{comp_.swap_origin_hint(break_origin_at(object, src))};
         return gsl::finally([this, previous] { DISCARD(comp_.swap_origin_hint(previous)); });
     }
     [[nodiscard]] auto break_origin_at(ref object, const source& src)
         -> stdx::option<compilation::origin_hint>;
     // Keeps errors about an index, not the indexed value, from taking the origin note
     [[nodiscard]] auto without_origin_hint() {
-        auto previous{comp_.swap_origin_hint(stdx::none)};
+        const auto previous{comp_.swap_origin_hint(stdx::none)};
         return gsl::finally([this, previous] { DISCARD(comp_.swap_origin_hint(previous)); });
     }
     // Records the early `break` a declaration's labeled block took for its value
@@ -1159,25 +1160,26 @@ class analyzer {
                                         stdx::option<const operand&> literal,
                                         const source& src) -> result<gsl::not_null<types::type*>>;
     // A local generic's call passes the address of the environment it was called through
-    [[nodiscard]] auto call_generic(generic_fn&              g,
-                                    std::vector<call_arg>    args,
-                                    const source&            src,
-                                    const source&            callee_src,
-                                    stdx::option<gir::value> env = stdx::none) -> result<operand>;
+    [[nodiscard]] auto call_generic(generic_fn&                     g,
+                                    std::vector<call_arg>           args,
+                                    const source&                   src,
+                                    const source&                   callee_src,
+                                    const stdx::option<gir::value>& env = stdx::none)
+        -> result<operand>;
     [[nodiscard]] auto bind_generic(generic_fn&               g,
                                     gsl::span<const call_arg> args,
                                     const source&             src) -> result<generic_binding>;
     // Why a parameter not written `comptime` is one, none for a written or runtime one
-    [[nodiscard]] auto inferred_comptime_reason(const unit& owner,
-                                                inst_id     func,
-                                                inst_id param) const -> stdx::option<std::string>;
+    [[nodiscard]] static auto inferred_comptime_reason(const unit& owner,
+                                                       inst_id     func,
+                                                       inst_id param) -> stdx::option<std::string>;
     // Comptime arg value for `name`; reports runtime-only values at the argument site
-    [[nodiscard]] auto comptime_argument(const call_arg&            arg,
-                                         stdx::option<types::type&> declared,
-                                         const use_site&            use,
-                                         const source&              src,
-                                         std::string_view           name,
-                                         stdx::option<std::string>  reason = stdx::none)
+    [[nodiscard]] auto comptime_argument(const call_arg&                  arg,
+                                         stdx::option<types::type&>       declared,
+                                         const use_site&                  use,
+                                         const source&                    src,
+                                         std::string_view                 name,
+                                         const stdx::option<std::string>& reason = stdx::none)
         -> result<ip::index>;
     // The narrowest of `i32`, `i64`, `u64`, `i128` and `u128` holding a `comptime_int`
     [[nodiscard]] auto fitted_int_type(ip::index value) -> types::type&;
@@ -1368,8 +1370,9 @@ class analyzer {
     [[nodiscard]] auto builtin_fail(gsl::span<const ref> args, const source& src)
         -> result<operand>;
     // Calls the test handler `name`, which reports where a tracked body was called when it is one
-    [[nodiscard]] auto
-    call_test_handler(std::string_view name, gir::value message, const source& src) -> result<void>;
+    [[nodiscard]] auto call_test_handler(std::string_view  name,
+                                         const gir::value& message,
+                                         const source&     src) -> result<void>;
     // Writes one of the flags a program's tests share
     auto set_test_flag(std::string_view flag, bool held) -> void;
     // Ends the running test here, from its own body or a `@[testing]` function's
@@ -1381,7 +1384,7 @@ class analyzer {
         -> result<void>;
     // A failed `@verify` panics with `message`, a failed `@assert` reports it and goes on at `pass`
     [[nodiscard]] auto
-    fail_assertion(gir::value message, gir::segment_id pass, const source& src, bool verify)
+    fail_assertion(const gir::value& message, gir::segment_id pass, const source& src, bool verify)
         -> result<void>;
     [[nodiscard]] auto runtime_assert(gsl::span<const ref> args, const source& src, bool verify)
         -> result<operand>;
@@ -1496,22 +1499,22 @@ class analyzer {
     [[nodiscard]] auto is_comptime() const noexcept -> bool {
         return !gir_fn_ || comptime_depth_ > 0;
     }
-    [[nodiscard]] auto require_runtime(const source& src) -> result<void>;
-    [[nodiscard]] auto constant(ip::index value, types::type& type) -> gir::value;
-    [[nodiscard]] auto builder() -> gir::builder& { return builder_; }
-    [[nodiscard]] auto terminated() const -> bool;
-    auto               switch_to(gir::segment_id seg) -> void;
-    [[nodiscard]] auto new_segment() -> gir::segment_id;
-    auto               emit_goto(gir::segment_id seg) -> void;
-    auto               set_location(const source& src) -> void;
+    [[nodiscard]] auto        require_runtime(const source& src) -> result<void>;
+    [[nodiscard]] static auto constant(ip::index value, types::type& type) -> gir::value;
+    [[nodiscard]] auto        builder() -> gir::builder& { return builder_; }
+    [[nodiscard]] auto        terminated() const -> bool;
+    auto                      switch_to(gir::segment_id seg) -> void;
+    [[nodiscard]] auto        new_segment() -> gir::segment_id;
+    auto                      emit_goto(gir::segment_id seg) -> void;
+    auto                      set_location(const source& src) -> void;
 
     [[nodiscard]] auto src_of(inst_id inst) const -> const source& { return mod().src_of(inst); }
     [[nodiscard]] auto mod() const -> const module_t& { return *u_.uir; }
     [[nodiscard]] auto record(inst_id inst) const -> record_reader {
         return record_reader{mod(), mod().data_of(inst).pl.extra};
     }
-    [[nodiscard]] auto interned_type(types::type& t) -> ip::index;
-    [[nodiscard]] auto builtin(types::type_kind kind) -> types::type& {
+    [[nodiscard]] static auto interned_type(types::type& t) -> ip::index;
+    [[nodiscard]] auto        builtin(types::type_kind kind) -> types::type& {
         return comp_.ctx().get_builtin_resolved_type(kind);
     }
 

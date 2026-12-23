@@ -144,7 +144,7 @@ auto type_entry(const symbol_ref& symbol) -> stdx::option<hierarchy_entry> {
     if (!found || !found->decl->value) { return stdx::none; }
     const auto& tree{found->owner->ast};
     const auto  value{*found->decl->value};
-    const auto  kind{[&]() -> stdx::option<symbol_kind> {
+    const auto  kind{[&] -> stdx::option<symbol_kind> {
         if (tree.get_as_opt<ast::interface_expr>(value)) { return symbol_kind::INTERFACE; }
         if (tree.get_as_opt<ast::enum_expr>(value)) { return symbol_kind::ENUM; }
         if (tree.get_as_opt<ast::struct_expr>(value)) { return symbol_kind::STRUCT; }

@@ -7,8 +7,8 @@
 namespace ghoti::tests {
 
 TEST_CASE("Formatter provides output") {
-    CLI::App app;
-    auto     formatter{stdx::make_rc<clap::formatter>()};
+    CLI::App   app;
+    const auto formatter{stdx::make_rc<clap::formatter>()};
     app.formatter(formatter);
     REQUIRE(app.add_subcommand("nothing"));
 

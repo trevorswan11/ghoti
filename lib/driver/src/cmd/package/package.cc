@@ -281,6 +281,7 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
     const auto profile{manifest.find_profile(opts_.profile)};
     if (!profile) {
         std::vector<std::string_view> names;
+        names.reserve(manifest.profiles.size());
         for (const auto& each : manifest.profiles) { names.emplace_back(each.name); }
         return clap::fatal(error_stream_,
                            fmt::format("Package '{}' has no profile named '{}'; it has {}",

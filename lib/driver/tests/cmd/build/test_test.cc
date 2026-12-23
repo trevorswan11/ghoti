@@ -16,16 +16,16 @@ namespace ghoti::tests {
 
 TEST_CASE("test command execution") {
     SECTION("Non-existent input file returns FILE_NOT_FOUND") {
-        codegen::llvm_scope scope;
-        cmd::test_cmd       cmd{{
+        const codegen::llvm_scope scope;
+        cmd::test_cmd             cmd{{
             .input_path = "non_existent_file_12345.gh",
         }};
         CHECK(UNWRAP_ERR(cmd.execute()) == clap::error::FILE_NOT_FOUND);
     }
 
     SECTION("Valid source file with passing test compiles and runs cleanly") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_pass.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_pass.gh"};
 
         {
             std::ofstream out{src_file.path};
@@ -45,8 +45,8 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("A user-defined `main` does not hijack the test runner entry point") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_user_main.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_user_main.gh"};
 
         {
             std::ofstream out{src_file.path};
@@ -68,8 +68,8 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("--filter builds only the tests whose name contains one of its texts") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_filter.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_filter.gh"};
 
         {
             std::ofstream out{src_file.path};
@@ -86,8 +86,8 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("Source file with no test blocks compiles, runs, and exits cleanly") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_no_tests.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_no_tests.gh"};
 
         {
             std::ofstream out{src_file.path};
@@ -105,8 +105,8 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("Test file with failing assertion returns non-zero exit code") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_fail.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_fail.gh"};
 
         {
             std::ofstream out{src_file.path};
@@ -124,9 +124,9 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("A plain (non-test-wrapped) import does not discover the imported module's tests") {
-        codegen::llvm_scope scope;
-        tempfile            helper_file{"test_driver_helper_plain.gh"};
-        tempfile            main_file{"test_driver_main_plain.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            helper_file{"test_driver_helper_plain.gh"};
+        const tempfile            main_file{"test_driver_main_plain.gh"};
 
         {
             std::ofstream out{helper_file.path};
@@ -159,9 +159,9 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("Tests in a `test { import ... }`-nested module are discovered and executed") {
-        codegen::llvm_scope scope;
-        tempfile            helper_file{"test_driver_helper.gh"};
-        tempfile            main_file{"test_driver_main.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            helper_file{"test_driver_helper.gh"};
+        const tempfile            main_file{"test_driver_main.gh"};
 
         {
             std::ofstream out{helper_file.path};
@@ -196,9 +196,9 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("Failing test in a `test { import ... }`-nested module fails test run") {
-        codegen::llvm_scope scope;
-        tempfile            helper_file{"test_driver_helper_fail.gh"};
-        tempfile            main_file{"test_driver_main_pass.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            helper_file{"test_driver_helper_fail.gh"};
+        const tempfile            main_file{"test_driver_main_pass.gh"};
 
         {
             std::ofstream out{helper_file.path};
@@ -233,9 +233,9 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("An unaliased `test { import \"x.gh\"; }` import (no `as` at all) is discovered") {
-        codegen::llvm_scope scope;
-        tempfile            helper_file{"test_driver_helper_noalias.gh"};
-        tempfile            main_file{"test_driver_main_noalias.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            helper_file{"test_driver_helper_noalias.gh"};
+        const tempfile            main_file{"test_driver_main_noalias.gh"};
 
         {
             std::ofstream out{helper_file.path};
@@ -268,9 +268,9 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("A plain top-level import with a discardable (`as _`) alias is not discovered") {
-        codegen::llvm_scope scope;
-        tempfile            helper_file{"test_driver_helper_discard.gh"};
-        tempfile            main_file{"test_driver_main_discard_plain.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            helper_file{"test_driver_helper_discard.gh"};
+        const tempfile            main_file{"test_driver_main_discard_plain.gh"};
 
         {
             std::ofstream out{helper_file.path};
@@ -301,9 +301,9 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("A `test { import \"x.gh\" as _; }` discardable-alias import is still discovered") {
-        codegen::llvm_scope scope;
-        tempfile            helper_file{"test_driver_helper_discard2.gh"};
-        tempfile            main_file{"test_driver_main_discard_test.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            helper_file{"test_driver_helper_discard2.gh"};
+        const tempfile            main_file{"test_driver_main_discard_test.gh"};
 
         {
             std::ofstream out{helper_file.path};
@@ -336,9 +336,9 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("A discardable-alias import binds no accessible symbol") {
-        codegen::llvm_scope scope;
-        tempfile            helper_file{"test_driver_helper_discard3.gh"};
-        tempfile            main_file{"test_driver_main_discard_inaccessible.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            helper_file{"test_driver_helper_discard3.gh"};
+        const tempfile            main_file{"test_driver_main_discard_inaccessible.gh"};
 
         {
             std::ofstream out{helper_file.path};
@@ -365,8 +365,8 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("A non-weak `test_runner` overrides the builtin default and passes") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_custom_runner_pass.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_custom_runner_pass.gh"};
 
         {
             std::ofstream out{src_file.path};
@@ -390,8 +390,8 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("An overriding `test_runner` returning non-zero fails test_cmd execution") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_custom_runner_fail.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_custom_runner_fail.gh"};
 
         {
             std::ofstream out{src_file.path};
@@ -415,8 +415,8 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("A `test_runner` missing the args parameter is rejected") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_bad_runner_arity.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_bad_runner_arity.gh"};
 
         {
             std::ofstream out{src_file.path};
@@ -435,8 +435,8 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("A `test_runner` with the wrong return type is rejected") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_bad_runner_ret.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_bad_runner_ret.gh"};
 
         {
             std::ofstream out{src_file.path};
@@ -455,8 +455,8 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("`forwarded_args` reach the test binary's argv") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_forward_args.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_forward_args.gh"};
 
         {
             std::ofstream out{src_file.path};
@@ -480,9 +480,9 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("-o writes the test binary to the given path and keeps it") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_keep_binary.gh"};
-        tempfile            out_path{"kept_test_binary"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_keep_binary.gh"};
+        tempfile                  out_path{"kept_test_binary"};
         out_path.path.replace_extension(
             codegen::get_default_output_extension(codegen::output_type::EXECUTABLE));
 
@@ -502,8 +502,8 @@ TEST_CASE("test command execution") {
 
     // `std.meta` folds the dependent return type, whose nodes live in this file and not in meta's
     SECTION("A dependent return type read through std.meta folds in its own module") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_foreign_deferred.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_foreign_deferred.gh"};
 
         {
             std::ofstream out{src_file.path};
@@ -530,8 +530,8 @@ TEST_CASE("test command execution") {
 
     // The caller's own `T` must not leak into the callee's dependent return type
     SECTION("A self-referential dependent return type folds under a caller binding the same name") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_self_deferred_shadow.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_self_deferred_shadow.gh"};
 
         {
             std::ofstream out{src_file.path};
@@ -559,8 +559,8 @@ TEST_CASE("test command execution") {
     }
 
     SECTION("A type built up in a `comptime let mut` initializes after other generic tests") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_driver_comptime_type_var.gh"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_driver_comptime_type_var.gh"};
 
         {
             std::ofstream out{src_file.path};

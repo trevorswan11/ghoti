@@ -558,7 +558,7 @@ auto implicit_member_completions(const mod::module_manager&  manager,
 
     // The type is found where it's declared, which lists its variants as written
     const auto& data{expected->get_data()};
-    const auto  home{[&]() -> stdx::option<std::pair<const mod::module_t&, ast::node_id>> {
+    const auto  home{[&] -> stdx::option<std::pair<const mod::module_t&, ast::node_id>> {
         const auto found{[](const auto& aggregate) {
             return aggregate.node.transform([&](ast::node_id node) {
                 return std::pair<const mod::module_t&, ast::node_id>{aggregate.enclosing, node};

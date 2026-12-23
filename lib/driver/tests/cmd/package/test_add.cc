@@ -49,8 +49,8 @@ struct add_fixture {
 } // namespace
 
 TEST_CASE("ghoti add writes a path dependency the package then builds with") {
-    codegen::llvm_scope scope;
-    const add_fixture   fixture;
+    const codegen::llvm_scope scope;
+    const add_fixture         fixture;
 
     std::ostringstream said;
     INFO(said.str());

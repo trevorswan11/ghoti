@@ -206,7 +206,7 @@ auto comp::bounded_bodies::check_bounded_body(generic_fn& g) -> void {
 }
 
 auto comp::bounded_bodies::dependent_type(std::string_view name) -> operand {
-    auto& type{make_stand_in(c_.root_unit(), name, {})};
+    const auto& type{make_stand_in(c_.root_unit(), name, {})};
     stand_in_of(type)->dependent = true;
     return operand{type.get_ip_index()};
 }
@@ -389,7 +389,7 @@ auto bounded_bodies::check_bounded_body(generic_fn& g, bool judged) -> result<vo
     for (const auto& item : wheres) {
         if (item.subject.empty()) { continue; }
         const auto& at{m.src_of(item.bound.back())};
-        auto&       subject{*TRY(sig.eval_type(item.subject, at))};
+        const auto& subject{*TRY(sig.eval_type(item.subject, at))};
         const auto  info{comp::bounded_bodies{a_.comp_}.stand_in_of(subject)};
         if (!info) { continue; }
         auto& iface{*TRY(sig.eval_type(item.bound, at))};

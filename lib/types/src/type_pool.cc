@@ -42,7 +42,7 @@ auto type_pool::get_many_pending(usize count) noexcept -> gsl::span<stdx::option
 }
 
 auto type_pool::settle(gsl::span<const stdx::option<type&>> slots) noexcept -> type_span {
-    auto types{get_many_unsafe(slots.size())};
+    const auto types{get_many_unsafe(slots.size())};
     std::ranges::transform(slots, types.begin(), [](stdx::option<type&> slot) {
         return gsl::not_null<type*>{slot.get()};
     });
@@ -50,7 +50,7 @@ auto type_pool::settle(gsl::span<const stdx::option<type&>> slots) noexcept -> t
 }
 
 auto type_pool::get_many(usize count, type& common_type) noexcept -> type_span {
-    auto types{get_many_unsafe(count)};
+    const auto types{get_many_unsafe(count)};
     for (usize i{0}; i < count; ++i) { types[i] = &common_type; }
     return types;
 }
@@ -61,7 +61,7 @@ auto type_pool::strip_modifiers(const type& old_type, types::mutability_modifier
     key.set_mut(key.get_mut() & ~mut);
 
     // Resolve here since the type information doesn't contain modifier information
-    auto new_type{(*this)[key]};
+    const auto new_type{(*this)[key]};
     new_type->resolve_if<type::data_t>(old_type.get_data());
     new_type->copy_identity_from(old_type);
     return new_type;

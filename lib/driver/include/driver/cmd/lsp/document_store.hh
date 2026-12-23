@@ -44,12 +44,12 @@ class document_store {
     explicit document_store(std::ostream& error_stream) noexcept : error_stream_{error_stream} {}
 
     // Overlays `text` for `path`, leaving the analysis stale
-    auto edit(const std::filesystem::path& path, std::string text) -> void;
+    auto edit(const std::filesystem::path& path, const std::string& text) -> void;
 
     // Registers every path as a known root with no overlay text, leaving the analysis stale
-    auto add_known_roots(std::vector<std::filesystem::path> paths) -> void;
+    auto add_known_roots(const std::vector<std::filesystem::path>& paths) -> void;
     // Makes `paths` and the open documents the known roots, as a new workspace scan finds them
-    auto replace_known_roots(std::vector<std::filesystem::path> paths) -> void;
+    auto replace_known_roots(const std::vector<std::filesystem::path>& paths) -> void;
 
     // Analyses from here on use `config`, leaving the analysis stale when it differs
     auto configure(stdx::rc<const analysis_config> config) -> void;

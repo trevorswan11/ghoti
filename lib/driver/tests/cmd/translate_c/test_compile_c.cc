@@ -61,8 +61,8 @@ pub const main = fn(): i32 {
 } // namespace
 
 TEST_CASE("A C source among a build's inputs is compiled and linked into the program") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"compile_c_links"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"compile_c_links"};
     dir.write("inc/helper.h", HEADER);
     dir.write("helper.c", SOURCE);
     dir.write("main.gh", MAIN);
@@ -87,8 +87,8 @@ TEST_CASE("A C source among a build's inputs is compiled and linked into the pro
 }
 
 TEST_CASE("A build with --lto compiles its C sources to bitcode and links them with the program") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"compile_c_lto"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"compile_c_lto"};
     dir.write("inc/helper.h", HEADER);
     dir.write("helper.c", SOURCE);
     dir.write("main.gh", MAIN);
@@ -115,7 +115,7 @@ TEST_CASE("A build with --lto compiles its C sources to bitcode and links them w
 
 TEST_CASE("ghoti build-exe compiles a C input on its own command line") {
     // A process of its own, where nothing has registered LLVM's targets ahead of clang
-    tempdir dir{"compile_c_cli"};
+    const tempdir dir{"compile_c_cli"};
     dir.write("inc/helper.h", HEADER);
     dir.write("helper.c", SOURCE);
     dir.write("main.gh", MAIN);
@@ -136,8 +136,8 @@ TEST_CASE("ghoti build-exe compiles a C input on its own command line") {
 }
 
 TEST_CASE("A C source is compiled again only when what it was made from changes") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"compile_c_cache"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"compile_c_cache"};
     dir.write("helper.h", HEADER);
     dir.write("helper.c", SOURCE);
     const auto cache{dir.path / ".ghoti-cache"};
@@ -179,8 +179,8 @@ TEST_CASE("A C source is compiled again only when what it was made from changes"
 }
 
 TEST_CASE("A C source clang refuses stops the build with what clang said") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"compile_c_error"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"compile_c_error"};
     dir.write("helper.c", "int add(int a, int b) { return a + missing; }\n");
     dir.write("main.gh", "pub const main = fn(): i32 { return 0; };\n");
 
@@ -197,8 +197,8 @@ TEST_CASE("A C source clang refuses stops the build with what clang said") {
 }
 
 TEST_CASE("A package's artifact compiles the C sources its manifest lists") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"compile_c_package"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"compile_c_package"};
     dir.write("app/ghoti.gh", R"(import build;
 
 pub const package: build.Package = .{
@@ -233,11 +233,11 @@ pub const package: build.Package = .{
 // Only Windows links no C runtime of its own, and the program has to run to show it linked
 #ifdef _WIN32
 TEST_CASE("What a C object calls from the C library is linked from the C runtime on Windows") {
-    codegen::llvm_scope scope;
+    const codegen::llvm_scope scope;
     // Under LTO the object is bitcode, read for its calls all the same
     const bool lto{GENERATE(false, true)};
     CAPTURE(lto);
-    tempdir dir{"compile_c_runtime"};
+    const tempdir dir{"compile_c_runtime"};
     // Declared by hand, since the machine may have no C library headers to include
     dir.write("measure.c", R"(
 unsigned long long strlen(const char* text);

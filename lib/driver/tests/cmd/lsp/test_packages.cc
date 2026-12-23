@@ -40,9 +40,9 @@ namespace {
 }
 
 constexpr std::string_view LIBRARY{
-    "    .artifacts = &.{ .{ .name = \"lib\", .kind = .static_lib, .root = \"lib.gh\" } },"};
+    R"(    .artifacts = &.{ .{ .name = "lib", .kind = .static_lib, .root = "lib.gh" } },)"};
 constexpr std::string_view PROGRAM{
-    "    .artifacts = &.{ .{ .name = \"app\", .kind = .exe, .root = \"main.gh\" } },"};
+    R"(    .artifacts = &.{ .{ .name = "app", .kind = .exe, .root = "main.gh" } },)"};
 constexpr std::string_view ON_COMMON{
     "\n    .dependencies = &.{ .{ .name = \"common\", .path = .some(\"../common\") } },"};
 constexpr std::string_view MAIN{
@@ -71,8 +71,8 @@ auto fill(const tempdir& dir, std::string_view more = "") -> void {
 } // namespace
 
 TEST_CASE("The editor reaches what a package depends on as a build of it does") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"lsp_packages"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"lsp_packages"};
     fill(dir);
     const auto main{dir.path / "app" / "main.gh"};
 
@@ -105,8 +105,8 @@ TEST_CASE("The editor reaches what a package depends on as a build of it does") 
 }
 
 TEST_CASE("The editor's features are the package's, each package with its own") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"lsp_package_features"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"lsp_package_features"};
     fill(dir, "\n    .features = &.{ .{ .name = \"turbo\", .enables = &.{\"common/fast\"} } },");
     const std::vector<std::string> turbo{"turbo"};
 
@@ -138,8 +138,8 @@ TEST_CASE("The editor's features are the package's, each package with its own") 
 }
 
 TEST_CASE("The editor takes the package's compile-time seed unless its settings name one") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"lsp_package_seed"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"lsp_package_seed"};
     fill(dir, "\n    .comptime_seed = .some(42),");
 
     const auto from_manifest{lsp::with_packages({}, dir.path / "app", {}, true)};
@@ -152,8 +152,8 @@ TEST_CASE("The editor takes the package's compile-time seed unless its settings 
 }
 
 TEST_CASE("A workspace without a usable manifest is analyzed as loose files") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"lsp_package_none"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"lsp_package_none"};
     dir.write("main.gh", "pub const one = 1;\n");
 
     lsp::analysis_config config{.cpu = "native"};
@@ -172,8 +172,8 @@ TEST_CASE("A workspace without a usable manifest is analyzed as loose files") {
 }
 
 TEST_CASE("The editor reads C headers with what the package's artifacts and libraries say") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"lsp_package_c"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"lsp_package_c"};
     dir.write("zlib/ghoti.gh",
               manifest_of("zlib",
                           "    .artifacts = &.{ .{ .name = \"z\", .kind = .static_lib, .root = "
@@ -201,8 +201,8 @@ TEST_CASE("The editor reads C headers with what the package's artifacts and libr
 }
 
 TEST_CASE("A name a dependency declares is offered through the dependency's name") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"lsp_package_completion"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"lsp_package_completion"};
     fill(dir);
     const auto                 other{dir.path / "app" / "other.gh"};
     constexpr std::string_view source{"pub const two = answ;\n"};
@@ -224,7 +224,7 @@ TEST_CASE("A name a dependency declares is offered through the dependency's name
 }
 
 TEST_CASE("ghoti lsp reads the workspace's manifest, and again when it changes on disk") {
-    tempdir dir{"lsp_package_watch"};
+    const tempdir dir{"lsp_package_watch"};
     dir.write("common/ghoti.gh", manifest_of("common", LIBRARY));
     dir.write("common/lib.gh", "pub const answer = fn(): i32 { return 42; };\n");
     dir.write("app/ghoti.gh", manifest_of("app", PROGRAM));

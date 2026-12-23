@@ -19,7 +19,7 @@ class modules {
     [[nodiscard]] auto analyze_import(inst_id inst) -> result<operand>;
     [[nodiscard]] auto module_member(const module_ref& m, std::string_view name, const source& src)
         -> result<operand>;
-    [[nodiscard]] auto module_decl(const module_ref& m, std::string_view name) const
+    [[nodiscard]] static auto module_decl(const module_ref& m, std::string_view name)
         -> stdx::option<decl_id>;
 
   private:

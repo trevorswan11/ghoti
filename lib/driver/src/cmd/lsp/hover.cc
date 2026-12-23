@@ -844,7 +844,7 @@ class name_card_builder {
         return record_ ? record_->name : spelled_;
     }
 
-    auto declaration_line() const -> stdx::option<std::string> {
+    [[nodiscard]] auto declaration_line() const -> stdx::option<std::string> {
         auto line{declares_with_statement() ? statement_line() : plain_line()};
         if (!line) { return stdx::none; }
         if (found_) {
@@ -856,7 +856,7 @@ class name_card_builder {
     }
 
     // `pub const LIMIT: i32 = 10`, `let mut acc: i32`, `const Box = struct { ... }`
-    auto statement_line() const -> stdx::option<std::string> {
+    [[nodiscard]] auto statement_line() const -> stdx::option<std::string> {
         const auto keyword{keyword_of(*found_->decl)};
         const auto name{declared_name()};
         if (auto body{type_body_of(*found_)}) {
@@ -904,7 +904,8 @@ class name_card_builder {
     }
 
     // A `let` or `const` analysis never typed, as in a generic nothing instantiates, as written
-    auto untyped_statement(std::string_view keyword, std::string_view name) const -> std::string {
+    [[nodiscard]] auto untyped_statement(std::string_view keyword, std::string_view name) const
+        -> std::string {
         if (const auto written{found_->decl->explicit_type}) {
             return fmt::format("{} {}: {}",
                                keyword,
@@ -915,7 +916,7 @@ class name_card_builder {
     }
 
     // `x: T` for a parameter, field, variant or capture, and for a name that declares nothing
-    auto plain_line() const -> stdx::option<std::string> {
+    [[nodiscard]] auto plain_line() const -> stdx::option<std::string> {
         using sema::index::symbol_kind;
         if (record_ && record_->kind == symbol_kind::LABEL) {
             return fmt::format(":{}", record_->name);
@@ -940,7 +941,7 @@ class name_card_builder {
     }
 
     // `self` in a generic impl's method, typed as the block's target is written: `self: &T`
-    auto generic_receiver() const -> stdx::option<std::string> {
+    [[nodiscard]] auto generic_receiver() const -> stdx::option<std::string> {
         using sema::index::symbol_kind;
         if (!record_ || record_->kind != symbol_kind::PARAMETER) { return stdx::none; }
         const auto block{generic_impl_around(module_, name_, symbol_)};
@@ -955,7 +956,7 @@ class name_card_builder {
     }
 
     // A name analysis gave no type: a generic's parameter, a receiver, an interface's requirement
-    auto untyped_line() const -> stdx::option<std::string> {
+    [[nodiscard]] auto untyped_line() const -> stdx::option<std::string> {
         using sema::index::symbol_kind;
         if (!symbol_) {
             const bool builtin{spelled_ == "builtin" && context_.manager->has_builtin_module()};
@@ -983,19 +984,19 @@ class name_card_builder {
     }
 
     // The function declaration an alias like `pub const println = stdio.println;` names
-    auto aliased() const -> stdx::option<found_declaration> {
+    [[nodiscard]] auto aliased() const -> stdx::option<found_declaration> {
         return found_ ? aliased_function(*found_) : stdx::none;
     }
 
     // Whether the declaration has a `///` of its own
-    auto written_doc() const -> bool {
+    [[nodiscard]] auto written_doc() const -> bool {
         const auto&       tree{found_->owner->ast};
         const source_span span{tree.location_of(found_->decl->name),
                                tree.end_location_of(found_->decl->name)};
         return tree.doc_for(span).has_value();
     }
 
-    auto doc() const -> stdx::option<std::string> {
+    [[nodiscard]] auto doc() const -> stdx::option<std::string> {
         auto doc{doc_comment_for(module_, name_, symbol_, type_)};
         // The `builtin` module is named without an import, so nothing typed it
         if (!doc && !symbol_ && spelled_ == "builtin" && context_.manager->has_builtin_module()) {
@@ -1028,7 +1029,7 @@ class name_card_builder {
         return doc;
     }
 
-    auto facts() const -> std::vector<std::string> {
+    [[nodiscard]] auto facts() const -> std::vector<std::string> {
         std::vector<std::string> out;
         if (record_) {
             // A capture says what it was taken from, and where

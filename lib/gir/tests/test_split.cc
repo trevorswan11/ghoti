@@ -50,7 +50,7 @@ struct split_fixture {
     auto make_body(gir::module_t& mod, std::initializer_list<types::type*> params)
         -> gir::function& {
         // A function type keeps its parameter list, so the list lives in the pool
-        auto types{ctx.pool.get_many_unsafe(2 + params.size())};
+        const auto types{ctx.pool.get_many_unsafe(2 + params.size())};
         types[0] = &address;
         types[1] = &boolean;
         for (usize i{0}; const auto param : params) { types[2 + i++] = param; }
@@ -65,7 +65,7 @@ struct split_fixture {
     }
 
     auto make_out(gir::module_t& mod) -> gir::function& {
-        auto types{ctx.pool.get_many_unsafe(2)};
+        const auto types{ctx.pool.get_many_unsafe(2)};
         types[0] = &address;
         types[1] = &boolean;
         auto& fn{mod.add_function(

@@ -22,8 +22,8 @@
 namespace ghoti::tests {
 
 TEST_CASE("Optimizer over non trivial function at all levels") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     const auto level{GENERATE(from_range(stdx::enum_range<target::opt_level>()))};
     auto       ctx{helpers::checked_program(R"(
@@ -38,20 +38,20 @@ TEST_CASE("Optimizer over non trivial function at all levels") {
                 };
             )")};
 
-    codegen::optimizer_options options{
+    const codegen::optimizer_options options{
         .level       = level,
         .verify_each = true,
     };
 
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
-    auto& fn{UNWRAP(llvm_mod->getFunction("calc"))};
+    const auto& fn{UNWRAP(llvm_mod->getFunction("calc"))};
     CHECK_FALSE(fn.empty());
 }
 
 TEST_CASE("Optimizing, folding, and propagating constants") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const fold_me = fn(x: i64): i64 {
@@ -62,35 +62,35 @@ TEST_CASE("Optimizing, folding, and propagating constants") {
     )")};
 
     SECTION("O0 preserves instructions") {
-        codegen::optimizer_options options{.level = target::opt_level::O0};
-        auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
+        const codegen::optimizer_options options{.level = target::opt_level::O0};
+        auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
         CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
         // At O0, there should be multiple instructions (alloca, stores, loads, binary ops)
-        auto& fn{UNWRAP(llvm_mod->getFunction("fold_me"))};
-        usize inst_count{0};
+        const auto& fn{UNWRAP(llvm_mod->getFunction("fold_me"))};
+        usize       inst_count{0};
         for (const auto& bb : fn) { inst_count += bb.size(); }
         CHECK(inst_count > 1);
     }
 
     SECTION("O2 folds to constant 42") {
-        codegen::optimizer_options options{.level = target::opt_level::O2};
-        auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
+        const codegen::optimizer_options options{.level = target::opt_level::O2};
+        auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
         CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
         auto& fn{UNWRAP(llvm_mod->getFunction("fold_me"))};
         REQUIRE_FALSE(fn.empty());
 
-        auto& entry_bb{fn.getEntryBlock()};
-        auto& ret_inst{UNWRAP(llvm::dyn_cast<llvm::ReturnInst>(entry_bb.getTerminator()))};
-        auto& ret_val{UNWRAP(llvm::dyn_cast<llvm::ConstantInt>(ret_inst.getReturnValue()))};
+        auto&       entry_bb{fn.getEntryBlock()};
+        const auto& ret_inst{UNWRAP(llvm::dyn_cast<llvm::ReturnInst>(entry_bb.getTerminator()))};
+        const auto& ret_val{UNWRAP(llvm::dyn_cast<llvm::ConstantInt>(ret_inst.getReturnValue()))};
         CHECK(ret_val.getSExtValue() == 42);
     }
 }
 
 TEST_CASE("Mem2Reg and Alloca elimination") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const add_vars = fn(a: i64, b: i64): i64 {
@@ -101,9 +101,9 @@ TEST_CASE("Mem2Reg and Alloca elimination") {
     )")};
 
     SECTION("O0 has allocas") {
-        codegen::optimizer_options options{.level = target::opt_level::O0};
-        auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
-        auto&                      fn{UNWRAP(llvm_mod->getFunction("add_vars"))};
+        const codegen::optimizer_options options{.level = target::opt_level::O0};
+        auto        llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
+        const auto& fn{UNWRAP(llvm_mod->getFunction("add_vars"))};
 
         usize alloca_count{0};
         for (const auto& bb : fn) {
@@ -115,9 +115,9 @@ TEST_CASE("Mem2Reg and Alloca elimination") {
     }
 
     SECTION("O2 eliminates all allocas") {
-        codegen::optimizer_options options{.level = target::opt_level::O2};
-        auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
-        auto&                      fn{UNWRAP(llvm_mod->getFunction("add_vars"))};
+        const codegen::optimizer_options options{.level = target::opt_level::O2};
+        auto        llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
+        const auto& fn{UNWRAP(llvm_mod->getFunction("add_vars"))};
 
         usize alloca_count{0};
         for (const auto& bb : fn) {
@@ -130,8 +130,8 @@ TEST_CASE("Mem2Reg and Alloca elimination") {
 }
 
 TEST_CASE("Dead code elimination") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     // Wrapping arithmetic carries no runtime safety check
     auto ctx{helpers::checked_program(R"(
@@ -141,19 +141,19 @@ TEST_CASE("Dead code elimination") {
         };
     )")};
 
-    codegen::optimizer_options options{.level = target::opt_level::O2};
-    auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
-    auto&                      fn{UNWRAP(llvm_mod->getFunction("dead_calc"))};
+    const codegen::optimizer_options options{.level = target::opt_level::O2};
+    auto  llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
+    auto& fn{UNWRAP(llvm_mod->getFunction("dead_calc"))};
 
     // In O2, unused computation is eliminated and function simply returns parameter 'a'
-    auto& entry_bb{fn.getEntryBlock()};
-    auto& ret_inst{UNWRAP(llvm::dyn_cast<llvm::ReturnInst>(entry_bb.getTerminator()))};
+    auto&       entry_bb{fn.getEntryBlock()};
+    const auto& ret_inst{UNWRAP(llvm::dyn_cast<llvm::ReturnInst>(entry_bb.getTerminator()))};
     CHECK(ret_inst.getReturnValue() == fn.getArg(0));
 }
 
 TEST_CASE("Function inlining") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         const helper = fn(x: u64): u64 {
@@ -180,23 +180,23 @@ TEST_CASE("Function inlining") {
     }};
 
     SECTION("O0 contains call to helper") {
-        codegen::optimizer_options options{.level = target::opt_level::O0};
-        auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
-        auto&                      fn{UNWRAP(llvm_mod->getFunction("caller"))};
+        const codegen::optimizer_options options{.level = target::opt_level::O0};
+        auto        llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
+        const auto& fn{UNWRAP(llvm_mod->getFunction("caller"))};
         CHECK(calls_helper(fn));
     }
 
     SECTION("O2 inlines helper into caller") {
-        codegen::optimizer_options options{.level = target::opt_level::O2};
-        auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
-        auto&                      fn{UNWRAP(llvm_mod->getFunction("caller"))};
+        const codegen::optimizer_options options{.level = target::opt_level::O2};
+        auto        llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
+        const auto& fn{UNWRAP(llvm_mod->getFunction("caller"))};
         CHECK_FALSE(calls_helper(fn));
     }
 }
 
 TEST_CASE("Optimizer with debug and timing flags") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const test_fn = fn(x: i32): i32 {
@@ -204,14 +204,14 @@ TEST_CASE("Optimizer with debug and timing flags") {
         };
     )")};
 
-    codegen::optimizer_options options{
+    const codegen::optimizer_options options{
         .level         = target::opt_level::O1,
         .verify_each   = true,
         .debug_logging = true,
         .time_passes   = true,
     };
 
-    auto result{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
+    const auto result{UNWRAP(helpers::emit_llvm_ir(*ctx, context, options))};
     CHECK_FALSE(llvm::verifyModule(*result));
 }
 

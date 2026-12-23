@@ -58,7 +58,7 @@ TEST_CASE("Coverage maps count each edge's hit buckets once") {
 }
 
 TEST_CASE("Coverage files read back as edge hits") {
-    tempfile file{"run.cov"};
+    const tempfile file{"run.cov"};
     {
         std::ofstream out{file.path, std::ios::binary};
         const u32     edges{10};
@@ -82,6 +82,7 @@ TEST_CASE("Node spans cut out each node's own text") {
     REQUIRE_FALSE(spans.empty());
 
     std::vector<std::string_view> texts;
+    texts.reserve(spans.size());
     for (const auto& span : spans) {
         texts.emplace_back(stdx::string::substr(PROGRAM, span.begin, span.end - span.begin));
     }
@@ -138,7 +139,7 @@ TEST_CASE("Language server scripts are framed sessions") {
     usize       messages{0};
     std::string last;
     while (at < script.size()) {
-        std::string_view script_view{script};
+        const std::string_view script_view{script};
         REQUIRE(stdx::string::substr(script_view, at).starts_with("Content-Length: "));
         const auto header_end{script.find("\r\n\r\n", at)};
         REQUIRE(header_end != std::string::npos);

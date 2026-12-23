@@ -122,7 +122,7 @@ auto with_dependency(std::string_view text, std::string_view name, std::string_v
     const auto             package{value ? written.list_of(*value) : stdx::none};
     if (!package) { return stdx::err{std::string{"the manifest declares no package"}}; }
 
-    const auto  entry{fmt::format(".{{ .name = \"{}\", .path = .some(\"{}\") }}", name, path)};
+    const auto  entry{fmt::format(R"(.{{ .name = "{}", .path = .some("{}") }})", name, path)};
     std::string out{text};
     const auto  dependencies{written.field(package->second, "dependencies")};
     if (!dependencies) {

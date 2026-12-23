@@ -14,9 +14,7 @@
 #include "types/ip/index.hh"
 #include "types/type.hh"
 
-namespace ghoti::sema::analysis {
-
-namespace comp {
+namespace ghoti::sema::analysis::comp {
 
 class generics {
   public:
@@ -35,7 +33,7 @@ class generics {
     // Whether `given` is an instance of the ctor `pattern` names with arguments that fit it
     [[nodiscard]] auto fits_ctor_pattern(const types::ctor_pattern& pattern, types::type& given)
         -> bool;
-    [[nodiscard]] auto is_generic(const unit& u, inst_id func) const -> bool;
+    [[nodiscard]] static auto is_generic(const unit& u, inst_id func) -> bool;
     [[nodiscard]] auto
     declare_generic(const unit& u, decl_id decl, inst_id func, const member_context& member)
         -> result<operand>;
@@ -55,6 +53,4 @@ class generics {
     compilation& c_;
 };
 
-} // namespace comp
-
-} // namespace ghoti::sema::analysis
+} // namespace ghoti::sema::analysis::comp

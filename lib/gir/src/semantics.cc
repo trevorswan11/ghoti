@@ -4,6 +4,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -180,8 +181,8 @@ namespace {
     }
     const auto sl{signed_value(l, domain)};
     const auto sr{signed_value(r, domain)};
-    auto       quotient{sl / sr};
-    auto       remainder{sl % sr};
+    const auto quotient{sl / sr};
+    const auto remainder{sl % sr};
     const bool adjust{remainder != 0 && ((remainder < 0) != (sr < 0))};
     switch (op) {
     case int_op::DIV:
@@ -424,7 +425,7 @@ auto fold_int_unary(int_unary_op op, int_domain domain, u128 value) -> int_resul
                                      std::popcount(static_cast<u64>(v >> 64)))};
     case int_unary_op::BYTE_SWAP: {
         u128 swapped{0};
-        for (u32 byte{0}; byte < domain.bits / 8; ++byte) {
+        for (u32 byte{0}; std::cmp_less(byte, domain.bits / 8); ++byte) {
             swapped = (swapped << 8) | ((v >> (byte * 8)) & 0xFF);
         }
         return swapped;

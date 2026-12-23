@@ -155,7 +155,7 @@ TEST_CASE("env prints the compiler's configuration") {
 
 TEST_CASE("targets and env subcommand parsers") {
     SECTION("targets with flags") {
-        mock_argv args{
+        const mock_argv args{
             "ghoti", "targets", "--target", "aarch64-unknown-linux-gnu", "--cpus", "--json"};
         clap::parser parser{args.argc(), args.argv(), std::cerr, false};
         auto         cmd{UNWRAP(parser.parse())};
@@ -167,10 +167,10 @@ TEST_CASE("targets and env subcommand parsers") {
     }
 
     SECTION("env with names") {
-        mock_argv    args{"ghoti", "env", "std", "host"};
-        clap::parser parser{args.argc(), args.argv(), std::cerr, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        const auto&  names{UNWRAP(cmd->as_opt<cmd::env_cmd>()).get_names()};
+        const mock_argv args{"ghoti", "env", "std", "host"};
+        clap::parser    parser{args.argc(), args.argv(), std::cerr, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     names{UNWRAP(cmd->as_opt<cmd::env_cmd>()).get_names()};
         CHECK(names == std::vector<std::string>{"std", "host"});
     }
 }
@@ -179,36 +179,37 @@ TEST_CASE("A build refuses a target no backend handles before compiling") {
     std::ostringstream err;
 
     SECTION("Unknown architecture") {
-        mock_argv    args{"ghoti", "build-obj", "main.gh", "--target", "bogus-unknown-linux"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "build-obj", "main.gh", "--target", "bogus-unknown-linux"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::INVALID_TARGET);
         CHECK(err.view().contains("unknown architecture 'bogus' in target 'bogus-unknown-linux'"));
         CHECK(err.view().contains("'ghoti targets'"));
     }
 
     SECTION("Architecture without a backend") {
-        mock_argv    args{"ghoti", "build-obj", "main.gh", "--target", "mips-unknown-linux-gnu"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "build-obj", "main.gh", "--target", "mips-unknown-linux-gnu"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::INVALID_TARGET);
         CHECK(err.view().contains("no 'mips' backend"));
     }
 
     SECTION("An operating system nothing knows, with the name it is closest to") {
-        mock_argv    args{"ghoti", "build-obj", "main.gh", "--target", "x86_64-unknown-linx"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "build-obj", "main.gh", "--target", "x86_64-unknown-linx"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::INVALID_TARGET);
         CHECK(err.view().contains("unknown operating system 'linx'"));
         CHECK(err.view().contains("did you mean 'linux'?"));
     }
 
     SECTION("The language server refuses one too") {
-        mock_argv    args{"ghoti", "lsp", "--target", "x86_64-unknown-linx"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "lsp", "--target", "x86_64-unknown-linx"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::INVALID_TARGET);
     }
 
     SECTION("A supported target still parses") {
-        mock_argv    args{"ghoti", "build-obj", "main.gh", "--target", "riscv64-unknown-linux-gnu"};
+        const mock_argv args{
+            "ghoti", "build-obj", "main.gh", "--target", "riscv64-unknown-linux-gnu"};
         clap::parser parser{args.argc(), args.argv(), err, false};
         auto         cmd{UNWRAP(parser.parse())};
         CHECK(cmd->is<cmd::build_obj>());

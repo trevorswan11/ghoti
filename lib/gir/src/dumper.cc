@@ -160,13 +160,14 @@ auto format_instruction(const ip::pool& constants, const instruction& inst, bool
         if (inst.operands.size() >= 2) {
             return fmt::format(
                 "store {}, {}", format_value(inst.operands[0]), format_value(inst.operands[1]));
-        } else if (inst.operands.size() == 1 && inst.result) {
+        }
+        if (inst.operands.size() == 1 && inst.result) {
             return fmt::format(
                 "store {}, {}", format_value(inst.operands[0]), format_local(*inst.result));
         }
         return fmt::format("store {}, {}",
-                           inst.operands.size() > 0 ? format_value(inst.operands[0])
-                                                    : "<missing_src>",
+                           !inst.operands.empty() ? format_value(inst.operands[0])
+                                                  : "<missing_src>",
                            "<missing_dst>");
     case instruction_kind::ALLOCA:
         return fmt::format("{}{} {}{}",
@@ -238,7 +239,7 @@ auto format_instruction(const ip::pool& constants, const instruction& inst, bool
             if (info->align_stack) { flags += " alignstack"; }
             if (info->intel_dialect) { flags += " inteldialect"; }
         }
-        return fmt::format("{}{}{} \"{}\" \"{}\"({})",
+        return fmt::format(R"({}{}{} "{}" "{}"({}))",
                            prefix,
                            instruction_kind_name(inst.kind),
                            flags,

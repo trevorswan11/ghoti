@@ -405,7 +405,7 @@ auto comp::decls::collides(const std::string& name, bool function) -> result<boo
         if (c.certain || is_named(c)) { continue; }
         const auto& u{*c_.units_[c.unit]};
         // A `const` still resolving is on the way to what is being named
-        auto& state{c_.decls_[c.unit][std::to_underlying(c.decl)]};
+        const auto& state{c_.decls_[c.unit][std::to_underlying(c.decl)]};
         if (state.status == decl_status::IN_PROGRESS) {
             count += function ? 0 : 1;
             continue;
@@ -817,7 +817,7 @@ auto compilation::declare_function(const unit&           u,
                                   ctx_.type_display_name(return_type)));
     }
 
-    auto span{ctx_.pool.get_many_unsafe(param_types.size())};
+    const auto span{ctx_.pool.get_many_unsafe(param_types.size())};
     for (usize i{0}; i < param_types.size(); ++i) { span[i] = param_types[i]; }
     auto& fn_type{ctx_.get_function(span, return_type, variadic, conv, false)};
     if (const auto problem{d.has(decl_flags::EXPORT) ? unmodeled_c_abi(ctx_, fn_type)
@@ -894,7 +894,7 @@ auto comp::decls::function_type_of(const unit& u, inst_id func, const member_con
 
     auto& return_type{*TRY(sig.signature_type(ret, src))};
     TRY(type_checks{sig}.check_passable(return_type, src));
-    auto span{c_.ctx_.pool.get_many_unsafe(param_types.size())};
+    const auto span{c_.ctx_.pool.get_many_unsafe(param_types.size())};
     for (usize i{0}; i < param_types.size(); ++i) { span[i] = param_types[i]; }
     const bool thin{(fn_flags & flags::EXTERN_FN) != 0};
     if (!thin && (fn_flags & flags::EXPLICIT_CONV) != 0) {
@@ -1020,7 +1020,7 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
             const auto value{TRY(declare_extern_global(decl, type))};
             const auto attrs{TRY(attributes{a_}.decl_attributes(d, value))};
             const auto symbol{value.as<global_ref>().symbol};
-            for (auto g : a_.comp_.gir().get_globals()) {
+            for (const auto g : a_.comp_.gir().get_globals()) {
                 if (g->name != symbol) { continue; }
                 g->visibility = attrs.visibility;
                 g->alignment  = attrs.alignment;
@@ -1032,7 +1032,7 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
         const auto value{TRY(comp::decls{a_.comp_}.declare_extern(a_.u_, decl, type))};
         auto&      fn{*value.as<function_ref>().fn};
         if (!fn.sealed) { fn.attributes = TRY(attributes{a_}.decl_attributes(d, value)); }
-        for (auto gir_fn : a_.comp_.gir().get_functions()) {
+        for (const auto gir_fn : a_.comp_.gir().get_functions()) {
             if (gir_fn->get_name() == fn.symbol && gir_fn->get_linkage() == gir::linkage::EXTERN) {
                 gir_fn->set_attributes(*fn.attributes);
             }
@@ -1230,7 +1230,7 @@ auto decls::analyze_global(decl_id                          decl,
             a_.u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});
     }
 
-    auto& pool{a_.comp_.constants()};
+    const auto& pool{a_.comp_.constants()};
 
     // An untyped type alias is listed by name, with no storage of its own
     if (pool.is_type(*constant_index)) {

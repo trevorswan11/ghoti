@@ -33,7 +33,7 @@ namespace ghoti::codegen {
 
 auto llvm_init_warmup() -> void {
     PROFILE_FUNCTION();
-    stdx::untracked_scope untracked_guard;
+    const stdx::untracked_scope untracked_guard;
     codegen::initialize_all_targets();
     using namespace std::string_view_literals;
     static constexpr std::array warmup_triples{
@@ -80,8 +80,8 @@ auto llvm_init_warmup() -> void {
     {
         for (const auto triple : {""sv, "x86_64-unknown-linux-gnu"sv}) {
             for (const auto level : stdx::enum_range<target::opt_level>()) {
-                tempfile               obj_p{"ghoti_warmup.o"};
-                tempfile               exe_p{"ghoti_warmup_exe"};
+                const tempfile         obj_p{"ghoti_warmup.o"};
+                const tempfile         exe_p{"ghoti_warmup_exe"};
                 target::target_options opts{.level = level};
                 if (!triple.empty()) { opts.triple_str = std::string{triple}; }
                 if (auto tm_res{codegen::create_target_machine(opts)}) {

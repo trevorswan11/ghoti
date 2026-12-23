@@ -303,7 +303,8 @@ auto apply_fn_attributes(llvm::Function& llvm_fn, const sema::resolved_attribute
 
 // Build an integer constant of `ty`'s width from a full 128-bit value. A signed value keeps its
 // sign in a type wider than 128 bits
-[[nodiscard]] auto wide_int_constant(u128 v, llvm::Type* ty, bool is_signed) -> llvm::Constant* {
+[[nodiscard]] auto wide_int_constant(u128 v, const llvm::Type* ty, bool is_signed)
+    -> llvm::Constant* {
     const std::array<u64, 2> words{static_cast<u64>(v), static_cast<u64>(v >> 64)};
     const llvm::APInt        value{128, words};
     const auto               width{ty->getIntegerBitWidth()};
@@ -333,7 +334,7 @@ auto apply_fn_attributes(llvm::Function& llvm_fn, const sema::resolved_attribute
 }
 
 [[nodiscard]] auto float_constant(f128 value, llvm::Type* ty) -> llvm::Constant* {
-    auto* scalar_ty{ty->getScalarType()};
+    const auto* scalar_ty{ty->getScalarType()};
     VERIFY(scalar_ty->isFloatingPointTy(), "A float payload must lower to a float type");
     // `APFloat::convert` quiets a signaling NaN, so a NaN is built from its exact encoding
     if (value.is_nan() && !scalar_ty->isPPC_FP128Ty() && !scalar_ty->isBFloatTy()) {
@@ -732,7 +733,7 @@ auto llvm_lowering::emit_checks(gsl::span<const gir::checks::check> checks,
     }};
 
     for (const auto& check : checks) {
-        auto* bad{[&]() -> llvm::Value* {
+        auto* bad{[&] -> llvm::Value* {
             switch (check.fails_when) {
             case gir::checks::condition::OPERAND_IS_MIN:  return is_min();
             case gir::checks::condition::DIVISOR_IS_ZERO: return builder_.CreateICmpEQ(rhs, zero);
@@ -898,7 +899,7 @@ auto llvm_lowering::part_address(const ip::address_value& addr, llvm::Type* ty) 
             const auto field{types_.struct_field_index(st, static_cast<u32>(step))};
             indices.emplace_back(llvm::ConstantInt::get(types_.get_int32_ty(), field));
             at = st->getElementType(field);
-        } else if (auto* arr{llvm::dyn_cast<llvm::ArrayType>(at)}) {
+        } else if (const auto* arr{llvm::dyn_cast<llvm::ArrayType>(at)}) {
             indices.emplace_back(llvm::ConstantInt::get(usize_ty, step));
             at = arr->getElementType();
         } else {
@@ -965,31 +966,31 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
     }
     if (const auto s{data.as_opt<std::string>()}) {
         if (auto* callable{const_callable(*s, sema_ty, ty)}) { return callable; }
-        if (auto* st{llvm::dyn_cast<llvm::StructType>(ty)}) {
-            if (st->getNumElements() == 2 && st->getElementType(0)->isPointerTy() &&
-                st->getElementType(1)->isIntegerTy()) {
-                const auto slice_data{sema_ty ? sema_ty->get_data().as_opt<types::slice>()
-                                              : stdx::none};
-                const bool add_nul{slice_data && slice_data->null_terminated};
-                auto*      bytes{llvm::ConstantDataArray::getString(context_, *s, add_nul)};
-                auto*      data_gv{new llvm::GlobalVariable{*llvm_module_,
-                                                            bytes->getType(),
-                                                            true,
-                                                            llvm::GlobalValue::PrivateLinkage,
-                                                            bytes,
-                                                            ".str.data"}};
-                data_gv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
-                auto* len{llvm::ConstantInt::get(st->getElementType(1), s->size())};
-                return llvm::ConstantStruct::get(st, {data_gv, len});
-            }
+        if (auto* st{llvm::dyn_cast<llvm::StructType>(ty)};
+            st && (st->getNumElements() == 2 && st->getElementType(0)->isPointerTy() &&
+                   st->getElementType(1)->isIntegerTy())) {
+            const auto slice_data{sema_ty ? sema_ty->get_data().as_opt<types::slice>()
+                                          : stdx::none};
+            const bool add_nul{slice_data && slice_data->null_terminated};
+            auto*      bytes{llvm::ConstantDataArray::getString(context_, *s, add_nul)};
+            auto*      data_gv{new llvm::GlobalVariable{*llvm_module_,
+                                                        bytes->getType(),
+                                                        true,
+                                                        llvm::GlobalValue::PrivateLinkage,
+                                                        bytes,
+                                                        ".str.data"}};
+            data_gv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+            auto* len{llvm::ConstantInt::get(st->getElementType(1), s->size())};
+            return llvm::ConstantStruct::get(st, {data_gv, len});
         }
+
         if (ty->isPointerTy()) {
             if (auto* c{resolve_named_constant(*s)}) { return c; }
             // Pass the module explicitly: `const_to_llvm` also runs while lowering module
             // globals, where the IRBuilder has no insertion block to source it from.
             return builder_.CreateGlobalString(*s, "gstr", 0, llvm_module_.get());
         }
-        if (auto* arr_ty{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
+        if (const auto* arr_ty{llvm::dyn_cast<llvm::ArrayType>(ty)}) {
             std::string padded{*s};
             padded.resize(static_cast<usize>(arr_ty->getNumElements()), '\0');
             return llvm::ConstantDataArray::getString(context_, padded, false);
@@ -1167,7 +1168,7 @@ auto llvm_lowering::const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constan
             }
             return llvm::ConstantStruct::get(llvm_st, elems);
         }
-        if (auto* vt{llvm::dyn_cast<llvm::FixedVectorType>(ty)}) {
+        if (const auto* vt{llvm::dyn_cast<llvm::FixedVectorType>(ty)}) {
             std::vector<llvm::Constant*> lanes;
             lanes.reserve(vt->getNumElements());
             for (const auto lane : agg->elements) {
@@ -1367,7 +1368,7 @@ auto llvm_lowering::declare_function(const gir::function& fn) -> llvm::Function*
     }
     apply_fn_attributes(*llvm_fn, fn.get_attributes());
     for (usize arg_idx{0}; const auto& param : fn.get_params()) {
-        auto* p_ty{types_.translate(param->type)};
+        const auto* p_ty{types_.translate(param->type)};
         if (p_ty->isVoidTy()) { continue; }
         auto* arg{llvm_fn->getArg(static_cast<u32>(arg_idx++))};
         arg->setName(param->name);
@@ -1608,9 +1609,9 @@ auto llvm_lowering::lower_constant(const gir::value&                val,
             return int_or_ptr_constant(w, ty);
         },
         [this, &val, expected_type](const big_int& b) -> llvm::Value* {
-            auto* ty{expected_type ? types_.translate(*expected_type)
-                     : val.type    ? types_.translate(*val.type)
-                                   : nullptr};
+            const auto* ty{expected_type ? types_.translate(*expected_type)
+                           : val.type    ? types_.translate(*val.type)
+                                         : nullptr};
             if (!ty || !ty->isIntegerTy()) {
                 ty = llvm::IntegerType::get(context_, static_cast<u32>(b.signed_bits()));
             }
@@ -1866,7 +1867,7 @@ auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::
         std::vector<u32> extract_indices;
         for (const auto& operand : inst.operands | std::views::drop(1)) {
             auto* idx{lower_value(operand)};
-            if (auto* ci{llvm::dyn_cast_or_null<llvm::ConstantInt>(idx)}) {
+            if (const auto* ci{llvm::dyn_cast_or_null<llvm::ConstantInt>(idx)}) {
                 extract_indices.emplace_back(static_cast<u32>(ci->getZExtValue()));
             }
         }
@@ -1899,7 +1900,7 @@ auto llvm_lowering::emit_get_element_ptr(const gir::instruction& inst) -> llvm::
                 }
                 const bool is_field_index{indices.size() == 1 &&
                                           base_type.get_kind() != types::type_kind::UNION};
-                if (auto* ci{llvm::dyn_cast_or_null<llvm::ConstantInt>(idx)};
+                if (const auto* ci{llvm::dyn_cast_or_null<llvm::ConstantInt>(idx)};
                     ci && is_field_index) {
                     const auto field{static_cast<u32>(ci->getZExtValue())};
                     idx = builder_.getInt32(types_.struct_field_index(source_elem_ty, field));
@@ -2095,7 +2096,7 @@ auto llvm_lowering::emit_union_payload_ptr(const gir::instruction& inst) -> llvm
     PROFILE_FUNCTION();
     ASSERT(inst.type && inst.variant, "A union's payload address names the variant and its type");
     auto& union_type{*inst.operands[0].type};
-    auto* at{[&]() -> llvm::Value* {
+    auto* at{[&] -> llvm::Value* {
         // A void payload has no storage, so there is nothing to point at
         if (types_.translate(*inst.type)->isVoidTy()) {
             return llvm::UndefValue::get(types_.get_ptr_ty());
@@ -2120,7 +2121,7 @@ auto llvm_lowering::widened_constant(llvm::Constant* value, llvm::Type* ty) -> l
         }
 
         // An array whose first element was widened is that element and then the rest
-        auto*                        from{llvm::dyn_cast<llvm::ArrayType>(value->getType())};
+        const auto*                  from{llvm::dyn_cast<llvm::ArrayType>(value->getType())};
         std::vector<llvm::Constant*> elems;
         if (from && from->getNumElements() > 1) {
             std::vector<llvm::Constant*> rest;
@@ -2139,7 +2140,7 @@ auto llvm_lowering::widened_constant(llvm::Constant* value, llvm::Type* ty) -> l
         return llvm::ConstantStruct::get(st, elems);
     }
 
-    auto* held{llvm::dyn_cast<llvm::ConstantInt>(value)};
+    const auto* held{llvm::dyn_cast<llvm::ConstantInt>(value)};
     ASSERT(ty->isIntegerTy(), "Only a niche's integer is widened");
     return llvm::ConstantInt::get(ty, held ? held->getZExtValue() : 0);
 }
@@ -2577,7 +2578,7 @@ auto llvm_lowering::emit_call(const gir::instruction& inst) -> llvm::Value* {
         if (auto* callee_fn{resolve_named_function(*inst.callee_name)}) {
             std::vector<llvm::Value*> args;
             args.reserve(inst.operands.size());
-            auto* callee_fn_ty{callee_fn->getFunctionType()};
+            const auto* callee_fn_ty{callee_fn->getFunctionType()};
             for (const auto& op : inst.operands) {
                 if (op.type && types::is_type_parameter_slot(*op.type)) { continue; }
                 // An untyped `undefined` argument has no storage, like `void`
@@ -2711,7 +2712,7 @@ auto llvm_lowering::emit_va_arg(llvm::Value* list, llvm::Type* ty) -> llvm::Valu
 // C's default argument promotions: a variadic slot never carries a sub-`int` integer or a `float`
 auto llvm_lowering::promote_c_variadic_arg(llvm::Value* arg_val, stdx::option<types::type&> type)
     -> llvm::Value* {
-    auto* arg_ty{arg_val->getType()};
+    const auto* arg_ty{arg_val->getType()};
     if (arg_ty->isIntegerTy() && arg_ty->getIntegerBitWidth() < 32) {
         bool is_signed{false};
         if (type) {
@@ -2741,7 +2742,7 @@ auto llvm_lowering::integer_extension(const types::type& type)
     if (const auto en{type.get_data().as_opt<types::enum_t>()}) {
         return integer_extension(en->underlying);
     }
-    auto* llvm_ty{types_.translate(type)};
+    const auto* llvm_ty{types_.translate(type)};
     if (!llvm_ty->isIntegerTy() || llvm_ty->getIntegerBitWidth() > 32) { return stdx::none; }
 
     const auto rule{narrow_int_rule_for(llvm::Triple{llvm_module_->getTargetTriple()})};
@@ -2808,7 +2809,7 @@ auto llvm_lowering::with_reference_attributes(llvm::AttributeList    attrs,
         if (!reference || !types_.translate(type)->isPointerTy()) { return stdx::none; }
         llvm::AttrBuilder builder{context};
         builder.addAttribute(llvm::Attribute::NonNull);
-        auto* referent{types_.translate(reference->underlying)};
+        const auto* referent{types_.translate(reference->underlying)};
         if (referent->isSized() && !referent->isVoidTy()) {
             builder.addAlignmentAttr(
                 llvm::Align{gir::align_of(reference->underlying, types_.target_layout())});
@@ -2831,7 +2832,7 @@ auto llvm_lowering::with_reference_attributes(llvm::AttributeList    attrs,
 }
 
 auto llvm_lowering::erased_code_type(const types::function& fn) -> llvm::FunctionType* {
-    auto*                    thin_ty{types_.translate_function_type(fn)};
+    const auto*              thin_ty{types_.translate_function_type(fn)};
     std::vector<llvm::Type*> params{types_.get_ptr_ty()};
     params.insert(params.end(), thin_ty->param_begin(), thin_ty->param_end());
     return llvm::FunctionType::get(thin_ty->getReturnType(), params, false);
@@ -3182,8 +3183,9 @@ auto llvm_lowering::emit_frem(llvm::Value* lhs, llvm::Value* rhs) -> llvm::Value
         });
     }
     // LLVM would call `fmodl`, which is `long double`'s and not this type's
-    auto* fn_type{llvm::FunctionType::get(type, {type, type}, false)};
-    auto  callee{llvm_module_->getOrInsertFunction(fmod_libcall_name(triple, format), fn_type)};
+    auto*      fn_type{llvm::FunctionType::get(type, {type, type}, false)};
+    const auto callee{
+        llvm_module_->getOrInsertFunction(fmod_libcall_name(triple, format), fn_type)};
     auto* call{builder_.CreateCall(callee, {lhs, rhs}, "modtmp")};
     call->addFnAttr(llvm::Attribute::NoBuiltin);
     return call;
@@ -3230,7 +3232,7 @@ auto llvm_lowering::emit_math_call(math_function function, llvm::Value* operand)
     // host's libm, which would replace a correctly rounded constant with a host-dependent one
     const auto name{math_libcall_name(llvm_module_->getTargetTriple(), function, format)};
     auto*      fn_type{llvm::FunctionType::get(type, {type}, false)};
-    auto       callee{llvm_module_->getOrInsertFunction(name, fn_type)};
+    const auto callee{llvm_module_->getOrInsertFunction(name, fn_type)};
     auto*      call{builder_.CreateCall(callee, {operand})};
     call->addFnAttr(llvm::Attribute::NoBuiltin);
     return call;
@@ -3516,8 +3518,8 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             const auto parent{ptr_data->underlying.get_data().as_opt<types::struct_t>()};
             if (!parent || parent->is_bit_packed()) { return nullptr; }
 
-            auto* idx_val{lower_value(inst.operands[1])};
-            auto* idx_const{llvm::dyn_cast_or_null<llvm::ConstantInt>(idx_val)};
+            auto*       idx_val{lower_value(inst.operands[1])};
+            const auto* idx_const{llvm::dyn_cast_or_null<llvm::ConstantInt>(idx_val)};
             if (!idx_const) { return nullptr; }
             const auto offset{gir::struct_field_offset(
                 *parent, idx_const->getZExtValue(), types_.target_layout())};
@@ -3553,9 +3555,9 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
                     builder_.CreateSelect(a_wins, a, builder_.CreateSelect(equal, zero_pick, b))};
                 return builder_.CreateSelect(a_nan, b, builder_.CreateSelect(b_nan, a, ordered));
             }
-            auto  id{is_max ? (is_signed ? llvm::Intrinsic::smax : llvm::Intrinsic::umax)
-                            : (is_signed ? llvm::Intrinsic::smin : llvm::Intrinsic::umin)};
-            auto* fn{
+            const auto id{is_max ? (is_signed ? llvm::Intrinsic::smax : llvm::Intrinsic::umax)
+                                 : (is_signed ? llvm::Intrinsic::smin : llvm::Intrinsic::umin)};
+            auto*      fn{
                 llvm::Intrinsic::getOrInsertDeclaration(llvm_module_.get(), id, {a->getType()})};
             return builder_.CreateCall(fn, {a, b});
         }
@@ -3854,7 +3856,7 @@ auto llvm_lowering::emit_ret(const gir::instruction& inst) -> void {
     if (const auto slot{lowering_fn_ ? lowering_fn_->get_result_slot() : stdx::none};
         slot && inst.operands.empty() && inst.type &&
         inst.type->get_kind() != types::type_kind::VOID_) {
-        auto* fn{builder_.GetInsertBlock()->getParent()};
+        const auto* fn{builder_.GetInsertBlock()->getParent()};
         builder_.CreateRet(
             builder_.CreateLoad(fn->getReturnType(), *get_local_opt(*slot), "result"));
         return;
@@ -3870,9 +3872,9 @@ auto llvm_lowering::emit_ret(const gir::instruction& inst) -> void {
         return;
     }
 
-    auto* fn{builder_.GetInsertBlock() ? builder_.GetInsertBlock()->getParent() : nullptr};
-    auto* ret_ty{fn ? fn->getReturnType()
-                    : (inst.type ? types_.translate(*inst.type) : val->getType())};
+    const auto* fn{builder_.GetInsertBlock() ? builder_.GetInsertBlock()->getParent() : nullptr};
+    auto*       ret_ty{fn ? fn->getReturnType()
+                          : (inst.type ? types_.translate(*inst.type) : val->getType())};
 
     if (val->getType() != ret_ty) {
         if (val->getType()->isPointerTy() && !ret_ty->isPointerTy()) {

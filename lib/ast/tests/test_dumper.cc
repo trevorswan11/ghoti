@@ -23,7 +23,7 @@ TEST_CASE("Comprehensive dump") {
     ast::parser  p{golden_input};
     ghoti::arena arena;
     ast::AST     ast;
-    auto         errors{p.consume(ast, arena)};
+    const auto   errors{p.consume(ast, arena)};
     helpers::check_errors<syntax::diagnostic>(errors);
 
     std::ostringstream oss;

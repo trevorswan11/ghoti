@@ -364,7 +364,7 @@ auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> voi
     d.value_body = out_.add_body(value_instructions);
 }
 
-auto generator::decl_flags_of(const ast::decl_stmt& decl) const -> decl_flags {
+auto generator::decl_flags_of(const ast::decl_stmt& decl) -> decl_flags {
     using ast::decl_modifiers;
     decl_flags flags{decl_flags::NONE};
     const auto set{[&](decl_modifiers modifier, decl_flags flag) {
@@ -412,8 +412,8 @@ auto generator::add_value_decl(const ast::decl_stmt& decl,
 auto generator::add_import_decl(ast::node_id            node,
                                 const ast::import_stmt& import,
                                 stdx::option<inst_id>   owner) -> decl_id {
-    const auto named{import.get_name(ast_)};
-    decl_info  d{
+    const auto      named{import.get_name(ast_)};
+    const decl_info d{
         .kind   = decl_kind::IMPORT,
         .name   = out_.intern(named ? named->second : std::string_view{}),
         .node   = node,
@@ -1175,7 +1175,7 @@ auto generator::mutated_within(ast::node_id fn) const
 }
 
 auto generator::add(tag t, data d, source src) -> ref {
-    const auto inst{out_.add(t, d, src)};
+    const auto inst{out_.add(t, d, std::move(src))};
     body_->emplace_back(inst);
     return inst_ref(inst);
 }
@@ -1183,19 +1183,19 @@ auto generator::add(tag t, data d, source src) -> ref {
 auto generator::add_un(tag t, stdx::option<ref> operand, u32 aux, source src) -> ref {
     data d{};
     d.un = {stored(operand), aux};
-    return add(t, d, src);
+    return add(t, d, std::move(src));
 }
 
 auto generator::add_bin(tag t, stdx::option<ref> lhs, stdx::option<ref> rhs, source src) -> ref {
     data d{};
     d.bin = {stored(lhs), stored(rhs)};
-    return add(t, d, src);
+    return add(t, d, std::move(src));
 }
 
 auto generator::add_str(tag t, std::string_view text, source src) -> ref {
     data d{};
     d.str = out_.intern(text);
-    return add(t, d, src);
+    return add(t, d, std::move(src));
 }
 
 auto generator::add_pl(tag t, record_writer& record, source src) -> ref {
@@ -1203,10 +1203,10 @@ auto generator::add_pl(tag t, record_writer& record, source src) -> ref {
     d.pl = {record.finish(), 0};
     ASSERT(schema_of(t).empty() || record_end(out_, t, d.pl.extra) == out_.extra().size(),
            "a UIR record doesn't match its tag's schema");
-    return add(t, d, src);
+    return add(t, d, std::move(src));
 }
 
-auto generator::reserve(source src) -> inst_id { return out_.reserve(src); }
+auto generator::reserve(source src) -> inst_id { return out_.reserve(std::move(src)); }
 
 auto generator::fill_pl(inst_id inst, tag t, record_writer& record) -> void {
     data d{};

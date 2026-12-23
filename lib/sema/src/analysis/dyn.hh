@@ -35,8 +35,8 @@ class dyn_objects {
                                   gsl::span<const usize> path,
                                   const source&          src) -> result<operand>;
     // The interface a `dyn` object, or a pointer or reference to one, is erased to
-    [[nodiscard]] auto dyn_interface(types::type& t) -> stdx::option<types::type&>;
-    [[nodiscard]] auto analyze_dyn_type(inst_id inst) -> result<operand>;
+    [[nodiscard]] static auto dyn_interface(types::type& t) -> stdx::option<types::type&>;
+    [[nodiscard]] auto        analyze_dyn_type(inst_id inst) -> result<operand>;
     // `I(Name = T)` in a bound
     [[nodiscard]] auto analyze_bound_type(inst_id inst) -> result<operand>;
     // A pointer or reference to a type that implements the interface as a `&dyn I` or `^dyn I`
@@ -101,7 +101,8 @@ class dyn {
   public:
     explicit dyn(compilation& c) noexcept : c_{c} {}
 
-    [[nodiscard]] auto interface_methods(const nominal& iface) -> std::vector<interface_method>;
+    [[nodiscard]] static auto interface_methods(const nominal& iface)
+        -> std::vector<interface_method>;
     // The interface's wrapper a call of `name` with `written` arguments goes to, else `name`
     [[nodiscard]] auto defaulted_method(const nominal& iface, std::string_view name, usize written)
         -> std::string;

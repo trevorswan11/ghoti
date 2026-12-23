@@ -293,7 +293,7 @@ auto instance_key_hash::operator()(const instance_key& key) const noexcept -> u6
     return h.finalize();
 }
 
-auto comp::generics::is_generic(const unit& u, inst_id func) const -> bool {
+auto comp::generics::is_generic(const unit& u, inst_id func) -> bool {
     const auto&   m{*u.uir};
     record_reader rec{m, m.data_of(func).pl.extra};
     const auto    params{params_of(m, rec.body_field())};
@@ -596,8 +596,8 @@ auto comp::generics::instance_for(generic_fn& g, generic_binding binding)
         gen = *TRY(comp::generators{c_}.make_generator(
             sig, *g.owner, name, *binding.return_type, *kind, g.owner->uir->src_of(g.func)));
     }
-    auto& ret{gen ? *gen->type : *binding.return_type};
-    auto  span{c_.ctx_.pool.get_many_unsafe(binding.slots.size())};
+    auto&      ret{gen ? *gen->type : *binding.return_type};
+    const auto span{c_.ctx_.pool.get_many_unsafe(binding.slots.size())};
     for (usize i{0}; i < binding.slots.size(); ++i) { span[i] = binding.slots[i]; }
     auto& fn_type{c_.ctx_.get_function(span, ret, false, conv_of(*g.owner->uir, g.func), false)};
 
@@ -877,7 +877,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
         // An `impl Fn(...)` parameter takes a callable of exactly that signature
         if (is_impl_fn(m, type_body)) {
-            auto& pattern{*TRY(sig.eval_type(type_body, param_src))};
+            const auto& pattern{*TRY(sig.eval_type(type_body, param_src))};
             if (const auto why{callable_mismatch(pattern, arg)}) {
                 record_reader param_rec{m, m.data_of(param).pl.extra};
                 const auto    pname{param_rec.str_field()};
@@ -945,8 +945,10 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             const bool array_arg{!comp_.constants().is_type(index) &&
                                  type_of(arg).get_kind() == types::type_kind::ARRAY};
             // A compile-time function keeps its own thin type, and is spelled by what it is
-            const auto function{comp_.const_function(index)};
-            auto& spelled{array_arg ? type_of(arg) : function ? type_of(operand{index}) : type};
+            const auto  function{comp_.const_function(index)};
+            const auto& spelled{array_arg  ? type_of(arg)
+                                : function ? type_of(operand{index})
+                                           : type};
             binding.mangled_params.emplace_back(comp::generics{comp_}.mangle_type(spelled));
             binding.comptime_suffixes.emplace_back(fmt::format("_cx{}", comp_.mangle_value(index)));
             continue;
@@ -1082,7 +1084,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     return binding;
 }
 
-auto analyzer::inferred_comptime_reason(const unit& owner, inst_id func, inst_id param) const
+auto analyzer::inferred_comptime_reason(const unit& owner, inst_id func, inst_id param)
     -> stdx::option<std::string> {
     const auto&   m{*owner.uir};
     record_reader p{m, m.data_of(param).pl.extra};
@@ -1128,12 +1130,12 @@ auto analyzer::inferred_comptime_reason(const unit& owner, inst_id func, inst_id
                            : "");
 }
 
-auto analyzer::comptime_argument(const call_arg&            arg,
-                                 stdx::option<types::type&> declared,
-                                 const use_site&            use,
-                                 const source&              src,
-                                 std::string_view           name,
-                                 stdx::option<std::string>  reason) -> result<ip::index> {
+auto analyzer::comptime_argument(const call_arg&                  arg,
+                                 stdx::option<types::type&>       declared,
+                                 const use_site&                  use,
+                                 const source&                    src,
+                                 std::string_view                 name,
+                                 const stdx::option<std::string>& reason) -> result<ip::index> {
     // An untyped parameter holds an enum literal by its name
     if (const auto literal{arg.value.as_opt<enum_literal>()}; literal && !declared) {
         return literal_value(*literal);
@@ -1378,7 +1380,7 @@ auto analyzer::settled_instance(const types::ctor_pattern&   pattern,
 
     for (const auto j : open) {
         for (usize k{0}; k < args.size() && k < base_params->size(); ++k) {
-            auto& given{type_of(TRY(resolve(args[k], src)))};
+            const auto& given{type_of(TRY(resolve(args[k], src)))};
             if (types::is_comptime_numeric(given.get_kind()) || types::only_at_comptime(given)) {
                 continue;
             }
@@ -1398,11 +1400,11 @@ auto analyzer::settled_instance(const types::ctor_pattern&   pattern,
     return build(chosen);
 }
 
-auto analyzer::call_generic(generic_fn&              g,
-                            std::vector<call_arg>    args,
-                            const source&            src,
-                            const source&            callee_src,
-                            stdx::option<gir::value> env) -> result<operand> {
+auto analyzer::call_generic(generic_fn&                     g,
+                            std::vector<call_arg>           args,
+                            const source&                   src,
+                            const source&                   callee_src,
+                            const stdx::option<gir::value>& env) -> result<operand> {
     PROFILE_FUNCTION();
     if (g.dispatch) { return call_dispatched(g, std::move(args), src); }
 
@@ -1451,6 +1453,7 @@ auto analyzer::call_generic(generic_fn&              g,
 
             if (const auto fn{wrapper->as_opt<function_ref>()}) {
                 std::vector<operand> values;
+                values.reserve(args.size());
                 for (auto& arg : args) { values.emplace_back(std::move(arg.value)); }
                 return call_following_poly(*fn->fn, std::move(values), src, false);
             }
@@ -1655,14 +1658,14 @@ auto analyzer::callable_mismatch(const types::type& pattern, const operand& arg)
                            want->params.size());
     }
 
-    auto& ctx{comp_.ctx()};
+    const auto& ctx{comp_.ctx()};
     // An `auto` slot on either side takes anything, a generic closure settled by its calls
     const auto matches{[](const types::type& w, const types::type& h) {
         return w.get_kind() == types::type_kind::AUTO || h.get_kind() == types::type_kind::AUTO ||
                types::is_same_unqualified(w, h);
     }};
     for (usize i{0}; i < want->params.size(); ++i) {
-        auto& have_t{*have->params[i + skip]};
+        const auto& have_t{*have->params[i + skip]};
         if (!matches(*want->params[i], have_t)) {
             return fmt::format("parameter {} is '{}', not '{}'",
                                i + 1,
@@ -1694,9 +1697,9 @@ auto analyzer::check_bound(analyzer&         sig,
         if (const auto named{as_inst(interface_ref)}; named && !sig.values_.contains(*named)) {
             TRY(sig.prepare(*named));
         }
-        const auto interface{TRY(sig.value_of(interface_ref, m.src_of(param)))};
-        const auto index{comptime_value(interface)};
-        auto&      pool{comp_.constants()};
+        const auto  interface{TRY(sig.value_of(interface_ref, m.src_of(param)))};
+        const auto  index{comptime_value(interface)};
+        const auto& pool{comp_.constants()};
         // An `impl Fn(...)` bound takes a callable of exactly that signature
         if (index && pool.is_type(*index) &&
             pool.type_at(*index).get_kind() == types::type_kind::FUNCTION) {
@@ -1749,7 +1752,7 @@ auto analyzer::check_bound(analyzer&         sig,
 }
 
 auto analyzer::bind_comptime_pack(inst_id param, gsl::span<const ip::index> values) -> void {
-    auto&                pool{comp_.constants()};
+    const auto&          pool{comp_.constants()};
     std::vector<operand> elements;
     for (const auto value : values) {
         // An enum literal stays one, to become whatever enum the element is used as
@@ -1774,10 +1777,10 @@ auto analyzer::bind_placeholder_pack(inst_id                                    
 }
 
 auto analyzer::bind_comptime_param(inst_id param, ip::index value) -> result<void> {
-    auto&      pool{comp_.constants()};
-    const bool aggregate{!pool.is_type(value) &&
-                         (pool.value_at(value).data.is<ip::aggregate_value>() ||
-                          pool.value_at(value).data.is<ip::union_value>())};
+    const auto& pool{comp_.constants()};
+    const bool  aggregate{!pool.is_type(value) &&
+                          (pool.value_at(value).data.is<ip::aggregate_value>() ||
+                           pool.value_at(value).data.is<ip::union_value>())};
     // Read the value before interning anything, which may move the pool's storage
     const auto known{pool.is_type(value) ? stdx::none
                                          : stdx::option<const ip::value&>{pool.value_at(value)}};
@@ -1851,14 +1854,14 @@ auto comp::generics::make_ctor_pattern(const generic_fn&          g,
             shown.emplace_back(c_.mangle_value(arg));
         }
     }
-    auto held{make_uninit_span<ip::index>(c_.ctx_.arena, args.size())};
+    const auto held{make_uninit_span<ip::index>(c_.ctx_.arena, args.size())};
     std::ranges::copy(args, held.begin());
 
     // An argument left off is its parameter's default, read against each instance's own
     const auto&   m{*g.owner->uir};
     record_reader rec{m, m.data_of(g.func).pl.extra};
     const auto    params{params_of(m, rec.body_field())};
-    auto          param_ids{make_uninit_span<u32>(c_.ctx_.arena, params.size())};
+    const auto    param_ids{make_uninit_span<u32>(c_.ctx_.arena, params.size())};
     std::ranges::transform(
         params, param_ids.begin(), [](inst_id p) { return std::to_underlying(p); });
     type.resolve<types::ctor_pattern>(

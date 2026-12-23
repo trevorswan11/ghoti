@@ -103,9 +103,9 @@ class c_header_writer {
     [[nodiscard]] auto convention_macro(ast::calling_convention conv) -> spelled;
     [[nodiscard]] auto prelude() const -> std::string;
 
-    [[nodiscard]] auto doc_of(const unit& u, uir::decl_id decl) const -> std::string;
-    [[nodiscard]] auto doc_of(const types::type& type) -> std::string;
-    [[nodiscard]] auto field_doc(const types::type& type, std::string_view field) const
+    [[nodiscard]] static auto doc_of(const unit& u, uir::decl_id decl) -> std::string;
+    [[nodiscard]] auto        doc_of(const types::type& type) -> std::string;
+    [[nodiscard]] static auto field_doc(const types::type& type, std::string_view field)
         -> std::string;
     [[nodiscard]] auto shown(const types::type& type) const -> std::string;
     // Whether `type` is `builtin.VaList`, the storage behind C's `va_list`

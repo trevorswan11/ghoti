@@ -5,9 +5,7 @@
 #include "sema/sema.hh"
 #include "sema/uir/uir.hh"
 
-namespace ghoti::sema::analysis {
-
-namespace comp {
+namespace ghoti::sema::analysis::comp {
 
 class revisions {
   public:
@@ -31,6 +29,4 @@ class revisions {
     compilation& c_;
 };
 
-} // namespace comp
-
-} // namespace ghoti::sema::analysis
+} // namespace ghoti::sema::analysis::comp

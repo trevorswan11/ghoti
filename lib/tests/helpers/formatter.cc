@@ -28,7 +28,7 @@ auto render_docs(syntax::doc_manager& m, syntax::doc_id root, u16 max_width, u16
 
 auto format_source(std::string_view src, u16 max_width, u16 indent_spaces) -> std::string {
     ghoti::arena arena;
-    auto         ast{parse(src, arena)};
+    const auto   ast{parse(src, arena)};
 
     return ast::formatter::settled(ast, src, max_width, indent_spaces);
 }
@@ -42,7 +42,7 @@ auto round_trips(std::string_view src) -> void {
 
 auto settles_alike(std::string_view src, u16 max_width, u16 indent_spaces) -> void {
     ghoti::arena arena;
-    auto         ast{parse(src, arena)};
+    const auto   ast{parse(src, arena)};
     const auto   settled{ast::formatter::settled(ast, src, max_width, indent_spaces)};
     INFO(fmt::format("at width {}", max_width));
     CHECK(settled == ast::formatter::settled_by_reparsing(ast, src, max_width, indent_spaces));

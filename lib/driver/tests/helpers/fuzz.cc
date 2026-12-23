@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -48,7 +49,7 @@ constexpr usize                     REPORTED_PER_GROUP{4};
 constexpr usize                     BATCH_SIZE{64};
 constexpr usize                     SLOWEST_KEPT{5};
 constexpr usize                     MAX_STACKED_EDITS_LOG2{3};
-constexpr usize                     MAX_MUTANT_LENGTH{64 * 1'024};
+constexpr usize                     MAX_MUTANT_LENGTH{static_cast<const usize>(64 * 1'024)};
 constexpr std::chrono::milliseconds CASE_TIMEOUT{std::chrono::seconds{10}};
 constexpr auto COMPILATION_FAILED{static_cast<u32>(clap::error::COMPILATION_FAILED)};
 constexpr auto FORMATTING_FAILED{static_cast<u32>(clap::error::FORMATTING_FAILED)};
@@ -386,8 +387,7 @@ constexpr std::array<std::string_view, 13> CRASH_LITERALS{
     constexpr std::string_view lead{"must have "};
     for (auto at{output.find(lead)}; at != std::string_view::npos; at = output.find(lead, at + 1)) {
         const auto from{at + lead.size()};
-        if (stdx::string::substr(output, from, line_end(output, from) - from).find(" type (") !=
-            std::string_view::npos) {
+        if (stdx::string::substr(output, from, line_end(output, from) - from).contains(" type (")) {
             return at;
         }
     }
@@ -468,8 +468,8 @@ auto add_raw_string_seeds(std::vector<fuzz_case>&      programs,
         const auto bodies{raw_strings(text)};
         for (usize i{0}; i < bodies.size(); ++i) {
             const auto body{bodies[i]};
-            if (body.size() < MIN_SEED_LENGTH || (body.find("fn") == std::string_view::npos &&
-                                                  body.find("struct") == std::string_view::npos)) {
+            if (body.size() < MIN_SEED_LENGTH ||
+                (!body.contains("fn") && !body.contains("struct"))) {
                 continue;
             }
 
@@ -703,7 +703,7 @@ auto mutated_cases(const std::vector<fuzz_case>& programs, u64 seed, usize per_p
 }
 
 // ` (before -> after)` from first differing syntax tree dump lines minus the tree drawing
-[[nodiscard]] auto changed_nodes(std::string_view output) -> stdx::option<std::string> {
+[[nodiscard]] static auto changed_nodes(std::string_view output) -> stdx::option<std::string> {
     const auto node_after{[&](std::string_view label) -> stdx::option<std::string_view> {
         const auto at{output.find(label)};
         if (at == std::string_view::npos) { return stdx::none; }

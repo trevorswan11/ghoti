@@ -62,7 +62,7 @@ namespace {
 auto render_printable(std::ostream&               os,
                       const printable_diagnostic& diag,
                       const source_resolver&      resolve) -> void {
-    render_options options{.color = diag.in_terminal.value_or(stdx::is_tty())};
+    const render_options options{.color = diag.in_terminal.value_or(stdx::is_tty())};
     render_diagnostic(os, diag.view, render_source_of(*diag.owner), resolve, options);
 }
 
@@ -244,7 +244,7 @@ auto module_manager::try_get_c_header_module(const std::filesystem::path& header
     PROFILE_FUNCTION();
     for (stdx::option<module_manager&> layer{*this}; layer; layer = layer->parent_) {
         if (!layer->c_headers_) { continue; }
-        auto translated{TRY(layer->c_headers_->translated(header, parent_path, library))};
+        const auto translated{TRY(layer->c_headers_->translated(header, parent_path, library))};
         // Modules are kept by their canonical path, which the cache's isn't through a symlink
         const auto normalized{loader_.normalize(translated)};
         if (!normalized) { return make_mod_err(normalized.error()); }
@@ -581,7 +581,7 @@ auto module_manager::try_get(const std::filesystem::path& path)
     -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
     // Prevent re-parsing by checking the map, safe as pointers are stable
     PROFILE_FUNCTION();
-    if (auto it{modules_.find(path)}; it != modules_.end()) { return it->second.get(); }
+    if (const auto it{modules_.find(path)}; it != modules_.end()) { return it->second.get(); }
     // A parent's module is the one every layer over it uses
     if (parent_ && !revised_.contains(path)) {
         if (const auto above{parent_->held(path, path)}) { return above.get(); }
@@ -602,7 +602,7 @@ auto module_manager::try_get(const std::filesystem::path& path)
         diagnostics = parsed->diagnostics.create_new();
         for (const auto& d : parsed->diagnostics) { diagnostics.emplace_back(d); }
         mod->parsed_from = std::move(parsed);
-    } else if (auto parsed{ahead_.find(path)}; parsed != ahead_.end()) {
+    } else if (const auto parsed{ahead_.find(path)}; parsed != ahead_.end()) {
         mod = std::move(parsed->second);
         ahead_.erase(parsed);
         mod->is_start = is_start_path(path);

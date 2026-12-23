@@ -162,8 +162,8 @@ TEST_CASE("`excludes` is refused where a field's layout is fixed or it isn't a s
 }
 
 TEST_CASE("A write of an excluded field is checked at runtime only in safe builds") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     const auto body{GENERATE(as<std::string_view>{},
                              "return .{ .value = x };",

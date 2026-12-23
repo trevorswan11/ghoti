@@ -223,7 +223,7 @@ class const_value {
 
   private:
     auto fit_float_payload() -> void {
-        if (auto f{data_.as_opt<f128>()}; f && type_) { *f = types::fit_float(*f, *type_); }
+        if (const auto f{data_.as_opt<f128>()}; f && type_) { *f = types::fit_float(*f, *type_); }
     }
 
   private:

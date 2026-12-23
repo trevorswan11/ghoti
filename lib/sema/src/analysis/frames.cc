@@ -151,7 +151,7 @@ auto comp::frames::resume_frame(u32            id,
     return frame.handed;
 }
 
-auto comp::frames::suspend_frame(operand value) -> resume_request {
+auto comp::frames::suspend_frame(const operand& value) -> resume_request {
     auto& frame{*c_.continuations_[*c_.running_frame_]};
     frame.handed = value;
     frame.at     = continuation::state::SUSPENDED;

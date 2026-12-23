@@ -222,6 +222,7 @@ auto calls::call_expanded(instance&             target,
     }
 
     std::vector<operand> operands;
+    operands.reserve(values.size());
     for (auto& value : values) { operands.emplace_back(std::move(value.value)); }
     return a_.call_following_poly(target, std::move(operands), src, false);
 }

@@ -565,7 +565,7 @@ auto analyzer::builtin_branch_hint(inst_id inst, gsl::span<const ref> args, cons
     const auto arg_at{arg_src(src, 0).value_or(src)};
     auto&      hint_type{*TRY(comp_.prelude_type("BranchHint", u_, src))};
     const auto given{TRY(resolve_value(args[0], src))};
-    const auto value{[&]() -> result<stdx::option<ip::index>> {
+    const auto value{[&] -> result<stdx::option<ip::index>> {
         const auto scope{comptime_scope()};
         return comptime_value(
             TRY(coerce_to(given, hint_type, arg_at, {.what = use_site::kind::STORE})));
@@ -808,7 +808,7 @@ auto analyzer::builtin_bit_size(gsl::span<const ref> args, const source& src) ->
 
 auto analyzer::builtin_type_name(gsl::span<const ref> args, const source& src) -> result<operand> {
     TRY(expect_arity(args, 1, src));
-    auto&       type{*TRY(resolve_type(args.front(), src))};
+    const auto& type{*TRY(resolve_type(args.front(), src))};
     auto&       ctx{comp_.ctx()};
     std::string name{ctx.type_display_name(type)};
     auto& array{ctx.get_array(types::mut::CONSTANT, true, name.size(), ctx.get_int(8, false))};
@@ -818,7 +818,7 @@ auto analyzer::builtin_type_name(gsl::span<const ref> args, const source& src) -
 auto analyzer::builtin_embed(gsl::span<const ref> args, const source& src) -> result<operand> {
     TRY(expect_arity(args, 1, src));
     const auto arg_at{arg_src(src, 0).value_or(src)};
-    const auto path{[&]() -> result<stdx::option<std::string>> {
+    const auto path{[&] -> result<stdx::option<std::string>> {
         const auto scope{comptime_scope()};
         const auto known{comptime_value(TRY(resolve_value(args.front(), arg_at)))};
         return known ? entry{*this}.known_text(*known) : stdx::none;
@@ -897,7 +897,7 @@ auto analyzer::runtime_tag_name(const operand& value,
     const auto name_case{[&](gir::value matches, std::string_view name) {
         const auto body{new_segment()};
         const auto next{new_segment()};
-        builder_.emit_cond_goto(matches, body, next);
+        builder_.emit_cond_goto(std::move(matches), body, next);
         switch_to(body);
         builder_.emit_store(gir::value{slot, name_type}, string_slice(name, name_type));
         emit_goto(merge);
@@ -988,8 +988,8 @@ auto analyzer::as_to(types::type& target, ref value_ref, const source& src) -> r
 
     // Bools and enums convert to and from integers through builtins that say how
     {
-        auto&      from{type_of(value)};
-        const auto mismatch{[&](std::string_view message) {
+        const auto& from{type_of(value)};
+        const auto  mismatch{[&](std::string_view message) {
             return comp_.report(u_, src, sema::error::TYPE_MISMATCH, std::string{message});
         }};
         if (from.get_kind() == types::type_kind::BOOL && types::is_numeric(target.get_kind())) {
@@ -1010,7 +1010,7 @@ auto analyzer::as_to(types::type& target, ref value_ref, const source& src) -> r
         value = TRY(coerce_to(value, target, src, {.what = use_site::kind::STORE}));
     }
 
-    auto& from{type_of(value)};
+    const auto& from{type_of(value)};
     if (from.is_poison() || target.is_poison()) { return stdx::err{stop::POISON}; }
     if (target.get_kind() == types::type_kind::BOOL && types::is_numeric(from.get_kind())) {
         return comp_.report(u_,
@@ -1083,11 +1083,11 @@ auto analyzer::as_to(types::type& target, ref value_ref, const source& src) -> r
 }
 
 auto analyzer::narrowing_as(const types::type& from, const types::type& target) -> std::string {
-    auto&      ctx{comp_.ctx()};
-    const auto from_name{ctx.type_display_name(from)};
-    const auto target_name{ctx.type_display_name(target)};
-    const bool to_float{types::is_float(target.get_kind())};
-    const bool from_float{types::is_float(from.get_kind())};
+    const auto& ctx{comp_.ctx()};
+    const auto  from_name{ctx.type_display_name(from)};
+    const auto  target_name{ctx.type_display_name(target)};
+    const bool  to_float{types::is_float(target.get_kind())};
+    const bool  from_float{types::is_float(from.get_kind())};
     if (to_float && !from_float) {
         return fmt::format("`@as` cannot convert '{}' to '{}' exactly; use `@floatFromInt` instead",
                            from_name,
@@ -1150,14 +1150,14 @@ auto analyzer::builtin_this(const source& src) -> result<operand> {
 
 auto analyzer::builtin_c_va(syntax::builtin_t which, gsl::span<const ref> args, const source& src)
     -> result<operand> {
-    const auto name{syntax::builtin_name(which)};
-    auto&      ctx{comp_.ctx()};
-    const auto lists{which == syntax::builtin_t::C_VA_COPY ? 2UZ : 1UZ};
-    const auto wanted{which == syntax::builtin_t::C_VA_ARG ? 2UZ : lists};
+    const auto  name{syntax::builtin_name(which)};
+    const auto& ctx{comp_.ctx()};
+    const auto  lists{which == syntax::builtin_t::C_VA_COPY ? 2UZ : 1UZ};
+    const auto  wanted{which == syntax::builtin_t::C_VA_ARG ? 2UZ : lists};
     TRY(expect_arity(args, wanted, src));
 
     // Every va builtin addresses the target's `va_list` storage through a pointer
-    auto&                   storage{*TRY(comp_.prelude_type("VaList", u_, src))};
+    const auto&             storage{*TRY(comp_.prelude_type("VaList", u_, src))};
     std::vector<gir::value> values;
     for (usize i{0}; i < lists; ++i) {
         const auto list{TRY(resolve_value(args[i], src))};
@@ -1282,7 +1282,7 @@ auto analyzer::builtin_field(gsl::span<const ref> args, const source& src) -> re
 }
 
 auto analyzer::field_name_arg(ref arg, const source& src) -> result<stdx::option<std::string>> {
-    const auto given{[&]() -> result<operand> {
+    const auto given{[&] -> result<operand> {
         const auto scope{comptime_scope()};
         return resolve_value(arg, src);
     }()};
@@ -1439,8 +1439,8 @@ auto analyzer::builtin_field_parent_ptr(gsl::span<const ref> args, const source&
                             fmt::format("'{}' is not a field of the given struct", *name));
     }
 
-    const auto ptr{TRY(resolve_value(args[2], src))};
-    auto&      ptr_type{type_of(ptr)};
+    const auto  ptr{TRY(resolve_value(args[2], src))};
+    const auto& ptr_type{type_of(ptr)};
     if (ptr_type.get_kind() != types::type_kind::POINTER) {
         return comp_.report(u_,
                             arg_src(src, 2).value_or(src),
@@ -1541,8 +1541,9 @@ auto analyzer::fail_expectation(gir::value message, gir::segment_id pass, const 
     return {};
 }
 
-auto analyzer::call_test_handler(std::string_view name, gir::value message, const source& src)
-    -> result<void> {
+auto analyzer::call_test_handler(std::string_view  name,
+                                 const gir::value& message,
+                                 const source&     src) -> result<void> {
     if (const auto whole{entry{*this}.tracked_location()}) {
         return call_handler(name, message, *whole, src);
     }
@@ -1644,10 +1645,10 @@ auto analyzer::runtime_assert(gsl::span<const ref> args, const source& src, bool
     return void_value();
 }
 
-auto analyzer::fail_assertion(gir::value      message,
-                              gir::segment_id pass,
-                              const source&   src,
-                              bool            verify) -> result<void> {
+auto analyzer::fail_assertion(const gir::value& message,
+                              gir::segment_id   pass,
+                              const source&     src,
+                              bool              verify) -> result<void> {
     const auto at{builtin_name_location(src)};
     if (verify) { return emit_panic(message, at, src); }
     TRY(call_handler("assert_handler", message, at, src));
@@ -1687,7 +1688,7 @@ auto analyzer::failure_branch(gir::value       checked,
                               const source&    src) -> result<failure_path> {
     const auto pass{new_segment()};
     const auto fail{new_segment()};
-    builder_.emit_cond_goto(checked, pass, fail);
+    builder_.emit_cond_goto(std::move(checked), pass, fail);
     switch_to(fail);
 
     const auto branch{runtime_branch()};
@@ -1714,7 +1715,7 @@ auto analyzer::message_text(const operand& op, std::string_view builtin_name, co
     auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};
     const auto text{TRY(coerce(op, text_type, src))};
     if (!text) {
-        auto& found{type_of(op)};
+        const auto& found{type_of(op)};
         if (found.is_poison()) { return stdx::err{stop::POISON}; }
         return comp_.report(u_,
                             src,
@@ -1830,15 +1831,15 @@ auto analyzer::positional_descriptor(gsl::span<const ref>  args,
 }
 
 auto analyzer::builtin_int_type(gsl::span<const ref> args, const source& src) -> result<operand> {
-    const auto desc{TRY(descriptor(args, "@Int", "IntInfo", src))};
-    auto&      pool{comp_.constants()};
-    const auto bits_field{TRY(comptime_field(desc, "bits", src))};
-    const auto sign_field{TRY(comptime_field(desc, "signedness", src))};
-    const auto bits_index{comptime_value(bits_field)};
-    const auto sign_index{comptime_value(sign_field)};
-    const auto bits{bits_index ? int_of(pool, *bits_index) : stdx::none};
-    const auto sign{sign_index ? variant_name(*sign_index) : stdx::none};
-    const bool open{is_unknown(bits_field) || is_unknown(sign_field)};
+    const auto  desc{TRY(descriptor(args, "@Int", "IntInfo", src))};
+    const auto& pool{comp_.constants()};
+    const auto  bits_field{TRY(comptime_field(desc, "bits", src))};
+    const auto  sign_field{TRY(comptime_field(desc, "signedness", src))};
+    const auto  bits_index{comptime_value(bits_field)};
+    const auto  sign_index{comptime_value(sign_field)};
+    const auto  bits{bits_index ? int_of(pool, *bits_index) : stdx::none};
+    const auto  sign{sign_index ? variant_name(*sign_index) : stdx::none};
+    const bool  open{is_unknown(bits_field) || is_unknown(sign_field)};
     if (open) { return comp::bounded_bodies{comp_}.dependent_type("@Int(_)"); }
     if (!bits || !sign) {
         return comp_.report(u_,
@@ -2021,7 +2022,7 @@ auto analyzer::builtin_fn_type(gsl::span<const ref> args, const source& src) -> 
                     "`fn(...)` callable has no C calling convention");
     }
 
-    auto param_types{ctx.pool.get_many_unsafe(elements.size())};
+    const auto param_types{ctx.pool.get_many_unsafe(elements.size())};
     for (usize i{0}; i < elements.size(); ++i) {
         if (!elements[i] || !pool.is_type(*elements[i])) {
             return fail(sema::error::COMPTIME_EVALUATION_FAILED,
@@ -2078,14 +2079,14 @@ auto analyzer::builtin_target(syntax::builtin_t which, const source& src) -> res
 
 auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
     -> result<operand> {
-    auto&      ctx{comp_.ctx()};
-    auto&      pool{comp_.constants()};
-    const auto arg_src{[&](usize i) {
+    auto&       ctx{comp_.ctx()};
+    const auto& pool{comp_.constants()};
+    const auto  arg_src{[&](usize i) {
         return i < args.size()
                    ? as_inst(args[i]).transform([&](inst_id a) { return src_of(a); }).value_or(src)
                    : src;
     }};
-    const auto unknown{[&](usize arg, std::string_view what) -> result<operand> {
+    const auto  unknown{[&](usize arg, std::string_view what) -> result<operand> {
         return comp_.report(u_,
                             arg_src(arg),
                             sema::error::COMPTIME_EVALUATION_FAILED,
@@ -2187,10 +2188,11 @@ auto analyzer::builtin_implements(gsl::span<const ref> args, const source& src) 
 auto analyzer::builtin_instance_of(gsl::span<const ref> args, const source& src)
     -> result<operand> {
     TRY(expect_arity(args, 2, src));
-    const auto subject{TRY(resolve_value(args[0], src))};
-    const auto known{comptime_value(subject)};
-    auto&      target{known && comp_.constants().is_type(*known) ? comp_.constants().type_at(*known)
-                                                                 : type_of(subject)};
+    const auto  subject{TRY(resolve_value(args[0], src))};
+    const auto  known{comptime_value(subject)};
+    const auto& target{known && comp_.constants().is_type(*known)
+                           ? comp_.constants().type_at(*known)
+                           : type_of(subject)};
 
     // The constructor arrives as itself, or as a compile-time value through a `comptime` parameter
     const auto                ctor_operand{TRY(resolve_value(args[1], src))};

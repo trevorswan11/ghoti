@@ -43,12 +43,12 @@ constexpr auto CALLCONV_VALS_TO_NAMES{[] {
 
 constexpr std::array ALL_ATTRIBUTES{
 #define GHOTI_ATTRIBUTE(id, spelling, fewest, most, on, many) \
-    attribute_spec{.name       = spelling,                    \
+    attribute_spec{.name       = (spelling),                  \
                    .kind       = attribute_kind::id,          \
-                   .min_args   = fewest,                      \
-                   .max_args   = most,                        \
-                   .targets    = on,                          \
-                   .repeatable = many},
+                   .min_args   = (fewest),                    \
+                   .max_args   = (most),                      \
+                   .targets    = (on),                        \
+                   .repeatable = (many)},
 #include "ghoti/attribute_names.inc"
 #undef GHOTI_ATTRIBUTE
 };

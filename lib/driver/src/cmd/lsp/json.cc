@@ -117,7 +117,7 @@ auto json::parse_top_level(std::string_view text) -> stdx::option<json> {
     const nlohmann::json::parser_callback_t shallow{
         [](int depth, event kind, nlohmann::json& /*parsed*/) {
             // A container starting below the outer object is skipped, and never built
-            return !((kind == event::object_start || kind == event::array_start) && depth > 0);
+            return (kind != event::object_start && kind != event::array_start) || depth <= 0;
         }};
     auto parsed = nlohmann::json::parse(text, shallow, false);
     if (parsed.is_discarded()) { return stdx::none; }

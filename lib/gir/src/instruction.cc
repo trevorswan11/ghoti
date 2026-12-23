@@ -50,7 +50,7 @@ auto asm_template(std::string_view src) -> std::string {
 
 auto value::constant(ip::pool& pool, ip::value_data payload, stdx::option<types::type&> t)
     -> value {
-    if (auto f{payload.as_opt<f128>()}; f && t) { *f = types::fit_float(*f, *t); }
+    if (const auto f{payload.as_opt<f128>()}; f && t) { *f = types::fit_float(*f, *t); }
     return value{pool.intern(std::move(payload), t), t};
 }
 

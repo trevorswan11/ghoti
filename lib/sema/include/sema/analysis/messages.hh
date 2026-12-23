@@ -9,10 +9,8 @@
 #include "support/big_int.hh"
 #include "types/type.hh"
 
-namespace ghoti::sema::analysis {
-
 // Diagnostic messages shared across checks (messages.cc)
-namespace messages {
+namespace ghoti::sema::analysis::messages {
 
 constexpr std::string_view MUTABLE_TYPE_BINDING{
     "a 'type' value cannot be stored in a 'let' or 'let mut' binding; use 'const' instead"};
@@ -47,6 +45,4 @@ constexpr std::string_view MUTABLE_ADDRESS_OF_ELEMENT{
 [[nodiscard]] auto condition_not_bool(const sema::context& ctx, const types::type& found)
     -> std::string;
 
-} // namespace messages
-
-} // namespace ghoti::sema::analysis
+} // namespace ghoti::sema::analysis::messages

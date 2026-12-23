@@ -86,7 +86,7 @@ auto run_with_runtime(const stdx::option<std::filesystem::path>& mingw_dir,
                       const std::filesystem::path&               c_include) -> void {
     const std::string_view counter{GENERATE(as<std::string_view>{}, "none", "object", "library")};
     CAPTURE(counter);
-    codegen::llvm_scope          scope;
+    const codegen::llvm_scope    scope;
     tempdir                      dir{"mingw_runtime_e2e"};
     const target::target_options target_opts{.triple_str = std::string{TRIPLE}};
     dir.write("fromc.c", LIBRARY);
@@ -150,7 +150,7 @@ TEST_CASE("A library MinGW's headers built runs with an installed MinGW runtime"
 #if !GHOTI_WINDOWS
     SKIP("the program this links only runs on Windows");
 #endif
-    run_with_runtime(*named, named->parent_path() / "include");
+    run_with_runtime(named, named->parent_path() / "include");
 }
 
 } // namespace ghoti::tests

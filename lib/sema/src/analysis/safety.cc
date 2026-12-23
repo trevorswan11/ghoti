@@ -188,14 +188,14 @@ auto analyzer::call_handler(std::string_view name,
                             gir::value       message,
                             source_location  at,
                             const source&    src) -> result<void> {
-    return call_handler(name, message, TRY(location_at(at, src)), src);
+    return call_handler(name, std::move(message), TRY(location_at(at, src)), src);
 }
 
-auto analyzer::call_handler(std::string_view name,
-                            gir::value       message,
-                            gir::value       location,
-                            const source&    src) -> result<void> {
-    auto&                   handler{*TRY(comp_.prelude_function(name, u_, src))};
+auto analyzer::call_handler(std::string_view  name,
+                            const gir::value& message,
+                            gir::value        location,
+                            const source&     src) -> result<void> {
+    const auto&             handler{*TRY(comp_.prelude_function(name, u_, src))};
     std::vector<gir::value> args;
 
     // Known text has no slice of its own yet
@@ -226,7 +226,7 @@ auto analyzer::location_at(source_location at, const source& src) -> result<gir:
 auto analyzer::guard(gir::value ok, std::string_view message, const source& src) -> result<void> {
     const auto pass{new_segment()};
     const auto fail{new_segment()};
-    builder_.emit_cond_goto(ok, pass, fail);
+    builder_.emit_cond_goto(std::move(ok), pass, fail);
     switch_to(fail);
     TRY(emit_panic(message, src));
     switch_to(pass);

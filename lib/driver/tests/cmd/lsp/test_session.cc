@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -180,7 +181,7 @@ TEST_CASE("ghoti lsp renames with versioned document changes when the client tak
 }
 
 TEST_CASE("ghoti lsp refuses to rename a symbol declared in a file outside the workspace") {
-    tempdir dir{"session_rename_outside"};
+    const tempdir dir{"session_rename_outside"};
     dir.write("helper.gh", "pub const value = 42;\n");
     const auto uri{path_utils::path_to_uri(dir.path / "main.gh")};
 
@@ -195,8 +196,8 @@ TEST_CASE("ghoti lsp refuses to rename a symbol declared in a file outside the w
 }
 
 TEST_CASE("ghoti lsp shows a definition in the builtin module in a real, read-only file") {
-    tempdir    cache{"session_builtin_cache"};
-    const auto outer{std::string{get_env("GHOTI_CACHE_DIR").value_or("")}};
+    const tempdir cache{"session_builtin_cache"};
+    const auto    outer{std::string{get_env("GHOTI_CACHE_DIR").value_or("")}};
     set_env("GHOTI_CACHE_DIR", cache.path.string());
     const auto restore{gsl::finally([&] { set_env("GHOTI_CACHE_DIR", outer); })};
 
@@ -244,7 +245,9 @@ TEST_CASE("ghoti lsp keeps reading edits while the client hasn't read what it pu
     lsp_session session{{.workspace = dir.path}};
     const auto  uri{path_utils::path_to_uri(dir.path / "f0.gh")};
     std::string large{broken};
-    while (large.size() < 64 * 1'024) { large += "// padding the edit out to a large message\n"; }
+    while (large.size() < usize{64} * 1'024) {
+        large += "// padding the edit out to a large message\n";
+    }
 
     session.open(uri, "pub const ${x}x = 1;\n");
     for (usize i{0}; i < 16; ++i) { session.send_change(uri, large); }

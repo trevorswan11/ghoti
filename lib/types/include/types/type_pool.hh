@@ -85,7 +85,7 @@ class type_pool {
 
         auto key{t.get_key()};
         key.set_mut(key.get_mut() | types::mut::CONSTANT);
-        auto new_type{(*this)[key]};
+        const auto new_type{(*this)[key]};
         new_type->template resolve_if<type::data_t>(t.get_data());
         new_type->copy_identity_from(t);
         return new_type;
@@ -98,7 +98,7 @@ class type_pool {
 
         auto key{t.get_key()};
         key.set_mut(key.get_mut() | types::mut::VOLATILE);
-        auto new_type{(*this)[key]};
+        const auto new_type{(*this)[key]};
         new_type->template resolve_if<type::data_t>(t.get_data());
         new_type->copy_identity_from(t);
         return new_type;

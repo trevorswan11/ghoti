@@ -32,7 +32,7 @@ auto const_array::operator==(const const_array& other) const noexcept -> bool {
 
 auto const_struct::get_field_opt(std::string_view name) const noexcept
     -> stdx::option<const const_value&> {
-    if (auto it{fields.find(name)}; it != fields.end()) { return it->second; }
+    if (const auto it{fields.find(name)}; it != fields.end()) { return it->second; }
     return stdx::none;
 }
 
@@ -368,6 +368,7 @@ auto const_value::mangle() const -> std::string {
         [](const const_enum& e) { return fmt::format("{}.{}", e.name, e.value); },
         [](const const_array& a) {
             std::vector<std::string> parts;
+            parts.reserve(a.elements.size());
             for (const auto& e : a.elements) { parts.emplace_back(e.mangle()); }
             return fmt::format("arr.{}", fmt::join(parts, "."));
         },
@@ -378,6 +379,7 @@ auto const_value::mangle() const -> std::string {
             std::ranges::sort(ordered, {}, &ordered_field::first);
 
             std::vector<std::string> parts;
+            parts.reserve(ordered.size());
             for (const auto& [k, v] : ordered) {
                 parts.emplace_back(fmt::format("{}.{}", k, v->mangle()));
             }

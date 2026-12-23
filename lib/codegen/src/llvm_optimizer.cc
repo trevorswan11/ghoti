@@ -56,7 +56,7 @@ auto mark_size_optimized(llvm::Module& module, target::opt_level level) -> void 
     }
 }
 
-[[nodiscard]] auto verify_mod(llvm::Module& module, std::string_view phase)
+[[nodiscard]] auto verify_mod(const llvm::Module& module, std::string_view phase)
     -> stdx::result<void, diagnostic> {
     std::string              err_str;
     llvm::raw_string_ostream os{err_str};
@@ -99,8 +99,8 @@ auto llvm_optimizer::optimize(llvm::Module& module, const optimizer_options& opt
     }
 
     // Set up pass builder
-    llvm::PipelineTuningOptions pto;
-    llvm::PassBuilder           pb{
+    const llvm::PipelineTuningOptions pto;
+    llvm::PassBuilder                 pb{
         options.target_machine,
         pto,
         stdx::none,

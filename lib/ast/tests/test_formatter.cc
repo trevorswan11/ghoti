@@ -1832,7 +1832,7 @@ TEST_CASE("Formatting keeps the meaning of the fuzzer's first smoke-round cases"
 
 TEST_CASE("A raw name under a pointer or reference type keeps its quotes (#619)") {
     round_trips("const f = fn(p: ^@\"a b\"): i32 {\n    return 0;\n};");
-    round_trips("const f = fn(p: &@\"x y\", q: ^mut @\"z w\"): void {};");
+    round_trips(R"(const f = fn(p: &@"x y", q: ^mut @"z w"): void {};)");
     round_trips("let p: ^@\"i32\" = undefined;");
     round_trips("let p: ^mut i32 = undefined;");
     round_trips("let x: @TypeOf = 1;");

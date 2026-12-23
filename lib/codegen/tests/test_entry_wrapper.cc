@@ -55,8 +55,8 @@ namespace {
 // Pulls the inline-asm template string out of a naked `_start`
 [[nodiscard]] auto start_asm_text(llvm::Function& start_fn) -> std::string {
     REQUIRE_FALSE(start_fn.empty());
-    auto& call{UNWRAP(llvm::dyn_cast<llvm::CallInst>(&start_fn.getEntryBlock().front()))};
-    auto& inline_asm{UNWRAP(llvm::dyn_cast<llvm::InlineAsm>(call.getCalledOperand()))};
+    const auto& call{UNWRAP(llvm::dyn_cast<llvm::CallInst>(&start_fn.getEntryBlock().front()))};
+    const auto& inline_asm{UNWRAP(llvm::dyn_cast<llvm::InlineAsm>(call.getCalledOperand()))};
     return std::string{inline_asm.getAsmString()};
 }
 
@@ -75,10 +75,10 @@ struct lowered {
 [[nodiscard]] auto lower_for_triple(std::string_view   source,
                                     llvm::LLVMContext& context,
                                     std::string_view   triple_str) -> lowered {
-    auto                       ctx{helpers::program(source, {}, triple_str)};
-    target::target_options     target_opts{.triple_str = std::string{triple_str}};
-    auto                       machine{UNWRAP(codegen::create_target_machine(target_opts))};
-    codegen::optimizer_options opt_opts{.target_machine = machine.get()};
+    auto                             ctx{helpers::program(source, {}, triple_str)};
+    const target::target_options     target_opts{.triple_str = std::string{triple_str}};
+    const auto                       machine{UNWRAP(codegen::create_target_machine(target_opts))};
+    const codegen::optimizer_options opt_opts{.target_machine = machine.get()};
     auto mod{UNWRAP(helpers::emit_llvm_ir_executable(*ctx, context, opt_opts))};
     return {std::move(ctx), std::move(mod)};
 }
@@ -87,9 +87,9 @@ struct lowered {
 [[nodiscard]] auto lower_error_for_triple(helpers::sema_test_context& ctx,
                                           llvm::LLVMContext&          context,
                                           std::string_view triple_str) -> codegen::error {
-    target::target_options     target_opts{.triple_str = std::string{triple_str}};
-    auto                       machine{UNWRAP(codegen::create_target_machine(target_opts))};
-    codegen::optimizer_options opt_opts{.target_machine = machine.get()};
+    const target::target_options     target_opts{.triple_str = std::string{triple_str}};
+    const auto                       machine{UNWRAP(codegen::create_target_machine(target_opts))};
+    const codegen::optimizer_options opt_opts{.target_machine = machine.get()};
     return UNWRAP_ERR(helpers::emit_llvm_ir_executable(ctx, context, opt_opts)).get_error();
 }
 
@@ -318,8 +318,8 @@ TEST_CASE("An entry point whose body makes a parameter compile-time says why") {
 }
 
 TEST_CASE("An executable enters through std/start.gh, which calls main") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto [ctx, llvm_mod]{lower_for_triple(R"(
         pub const main = fn(args: [][:0]u8): void {
@@ -334,7 +334,7 @@ TEST_CASE("An executable enters through std/start.gh, which calls main") {
     CHECK_FALSE(llvm::verifyModule(*llvm_mod, &os));
 
     // The program's `main` is renamed so the entry code's C `main(argc, argv)` can take the name
-    auto& ghoti_main_fn{UNWRAP(llvm_mod->getFunction("_ghoti_main"))};
+    const auto& ghoti_main_fn{UNWRAP(llvm_mod->getFunction("_ghoti_main"))};
     CHECK(ghoti_main_fn.getReturnType()->isVoidTy());
     // It uses ghoti's own convention, which takes the `args` slice as its pointer and length
     CHECK(ghoti_main_fn.getCallingConv() == llvm::CallingConv::Fast);
@@ -342,7 +342,7 @@ TEST_CASE("An executable enters through std/start.gh, which calls main") {
     CHECK(ghoti_main_fn.getArg(0)->getType()->isPointerTy());
     CHECK(ghoti_main_fn.getArg(1)->getType()->isIntegerTy(64));
 
-    auto& c_main_fn{UNWRAP(llvm_mod->getFunction("main"))};
+    const auto& c_main_fn{UNWRAP(llvm_mod->getFunction("main"))};
     CHECK(c_main_fn.getReturnType()->isIntegerTy(32));
     CHECK(c_main_fn.arg_size() == 2);
     CHECK(c_main_fn.getArg(0)->getType()->isIntegerTy(32));
@@ -351,8 +351,8 @@ TEST_CASE("An executable enters through std/start.gh, which calls main") {
 
 TEST_CASE("Windows entry wrapper with an args parameter emits valid, verifiable IR") {
     // Object emission alone needs no real sysroot; linking is covered in test_linker.cc.
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const main = fn(args: [][:0]u8): i32 {
@@ -360,15 +360,15 @@ TEST_CASE("Windows entry wrapper with an args parameter emits valid, verifiable 
         };
     )")};
 
-    tempfile               out_file{"test_windows_args_obj"};
-    target::target_options target_opts{.triple_str = "x86_64-w64-windows-gnu"};
+    const tempfile               out_file{"test_windows_args_obj"};
+    const target::target_options target_opts{.triple_str = "x86_64-w64-windows-gnu"};
     CHECK(helpers::emit_object(*ctx, context, out_file, target_opts));
     CHECK(path_utils::exists(out_file));
 }
 
 TEST_CASE("Parameterless main function lowering") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const main = fn(): i32 {
@@ -381,14 +381,14 @@ TEST_CASE("Parameterless main function lowering") {
     llvm::raw_string_ostream os{err_str};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod, &os));
 
-    auto& ghoti_main_fn{UNWRAP(llvm_mod->getFunction("_ghoti_main"))};
+    const auto& ghoti_main_fn{UNWRAP(llvm_mod->getFunction("_ghoti_main"))};
     CHECK(ghoti_main_fn.getReturnType()->isIntegerTy(32));
     CHECK(ghoti_main_fn.arg_size() == 0);
 }
 
 TEST_CASE("Linux executables get a freestanding _start that calls main and exits") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     struct arch_case {
         std::string_view triple;
@@ -448,17 +448,17 @@ TEST_CASE("Linux executables get a freestanding _start that calls main and exits
 
     // Run the whole `_start` InlineAsm -> MC -> object -> link path so a bad
     // mnemonic for this arch fails here rather than silently at `build-exe` time.
-    auto                   exe_ctx{helpers::program(source, {}, tc.triple)};
-    target::target_options exe_target{.triple_str = std::string{tc.triple}};
-    tempfile               exe_file{"test_start_exe"};
+    auto                         exe_ctx{helpers::program(source, {}, tc.triple)};
+    const target::target_options exe_target{.triple_str = std::string{tc.triple}};
+    const tempfile               exe_file{"test_start_exe"};
     REQUIRE(helpers::emit_executable(*exe_ctx, context, exe_file, exe_target));
     CHECK(path_utils::exists(exe_file));
     CHECK(bin_utils::check_elf_header(exe_file));
 }
 
 TEST_CASE("A Linux executable sets the thread pointer before main runs") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     struct arch_case {
         std::string_view triple;
@@ -495,10 +495,10 @@ TEST_CASE("A Linux executable sets the thread pointer before main runs") {
 }
 
 TEST_CASE("A Windows module with thread-locals leaves its TLS directory to the link") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
-    const auto          triple{GENERATE(std::string_view{"x86_64-pc-windows-msvc"},
-                                        std::string_view{"x86_64-w64-windows-gnu"})};
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
+    const auto                triple{GENERATE(std::string_view{"x86_64-pc-windows-msvc"},
+                                              std::string_view{"x86_64-w64-windows-gnu"})};
 
     // A linked C runtime's `tlssup` defines the directory, and a link with none adds ghoti's
     auto [ctx, llvm_mod]{lower_for_triple(R"(
@@ -515,8 +515,8 @@ TEST_CASE("A Windows module with thread-locals leaves its TLS directory to the l
 }
 
 TEST_CASE("A Linux arch with no freestanding _start is rejected with a diagnostic") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::program(R"(
         pub const main = fn(): i32 {
@@ -536,7 +536,7 @@ TEST_CASE("A Linux arch with no freestanding _start is rejected with a diagnosti
 }
 
 TEST_CASE("Non-Linux targets keep the crt-provided entry and get no _start") {
-    codegen::llvm_scope        scope;
+    const codegen::llvm_scope  scope;
     llvm::LLVMContext          context;
     constexpr std::string_view source{R"(
         pub const main = fn(): i32 {
@@ -560,7 +560,7 @@ TEST_CASE("Non-Linux targets keep the crt-provided entry and get no _start") {
 }
 
 TEST_CASE("main gets every argument, however many and however quoted") {
-    codegen::llvm_scope scope;
+    const codegen::llvm_scope scope;
     // 1 for each argument, plus 100 if the last two arrive intact
     auto ctx{helpers::checked_program(R"(
         const eq = fn(a: [:0]u8, b: []u8): bool {
@@ -596,8 +596,8 @@ TEST_CASE("main gets every argument, however many and however quoted") {
 }
 
 TEST_CASE("@export as 'main' picks the entry point") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         const my_main = fn(): i32 {
@@ -611,7 +611,7 @@ TEST_CASE("@export as 'main' picks the entry point") {
     llvm::raw_string_ostream os{err_str};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod, &os));
 
-    auto& ghoti_main_fn{UNWRAP(llvm_mod->getFunction("_ghoti_main"))};
+    const auto& ghoti_main_fn{UNWRAP(llvm_mod->getFunction("_ghoti_main"))};
     CHECK(ghoti_main_fn.getReturnType()->isIntegerTy(32));
     CHECK(ghoti_main_fn.arg_size() == 0);
     // Linux enters at `start.gh`'s `_start`, which calls the picked function

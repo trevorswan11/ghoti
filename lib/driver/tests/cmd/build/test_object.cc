@@ -27,8 +27,8 @@ namespace ghoti::tests {
 
 TEST_CASE("build_obj command execution") {
     SECTION("Non-existent input file returns FILE_NOT_FOUND") {
-        codegen::llvm_scope scope;
-        cmd::build_obj      cmd{{
+        const codegen::llvm_scope scope;
+        cmd::build_obj            cmd{{
             .input_path  = "non_existent_file_12345.gh",
             .output_path = "out.o",
         }};
@@ -36,9 +36,9 @@ TEST_CASE("build_obj command execution") {
     }
 
     SECTION("Valid source file compiles and emits object file") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_source.gh"};
-        tempfile            obj_file{"test_output.o"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_source.gh"};
+        const tempfile            obj_file{"test_output.o"};
 
         {
             std::ofstream out{src_file.path};
@@ -53,8 +53,8 @@ TEST_CASE("build_obj command execution") {
             )");
         }
 
-        target::target_options     target_opts{.level = target::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
+        const target::target_options     target_opts{.level = target::opt_level::O2};
+        const codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_obj cmd{{
             .input_path  = src_file,
@@ -68,9 +68,9 @@ TEST_CASE("build_obj command execution") {
     }
 
     SECTION("Cross-target compilation for Linux x86_64 emits ELF binary") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_linux_source.gh"};
-        tempfile            obj_file{"test_linux_output.o"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_linux_source.gh"};
+        const tempfile            obj_file{"test_linux_output.o"};
 
         {
             std::ofstream out{src_file.path};
@@ -81,11 +81,11 @@ TEST_CASE("build_obj command execution") {
             )");
         }
 
-        target::target_options target_opts{
+        const target::target_options target_opts{
             .triple_str = "x86_64-unknown-linux-gnu",
             .level      = target::opt_level::O2,
         };
-        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
+        const codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         cmd::build_obj cmd{{
             .input_path  = src_file,
@@ -100,9 +100,9 @@ TEST_CASE("build_obj command execution") {
     }
 
     SECTION("Invalid syntax returns COMPILATION_FAILED") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_invalid.gh"};
-        tempfile            obj_file{"test_invalid.o"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_invalid.gh"};
+        const tempfile            obj_file{"test_invalid.o"};
 
         {
             std::ofstream out{src_file.path};
@@ -114,13 +114,13 @@ TEST_CASE("build_obj command execution") {
     }
 
     SECTION("Multi-file compilation with relative file import on disk") {
-        codegen::llvm_scope scope;
+        const codegen::llvm_scope scope;
         // Place helper in the same directory as main
-        const auto parent_dir{std::filesystem::temp_directory_path()};
-        tempfile   helper_path{std::in_place, parent_dir / "ghoti_test_helper.gh"};
-        tempfile   main_path{std::in_place, parent_dir / "ghoti_test_main.gh"};
+        const auto     parent_dir{std::filesystem::temp_directory_path()};
+        const tempfile helper_path{std::in_place, parent_dir / "ghoti_test_helper.gh"};
+        const tempfile main_path{std::in_place, parent_dir / "ghoti_test_main.gh"};
 
-        tempfile obj_file{"test_multi_out.o"};
+        const tempfile obj_file{"test_multi_out.o"};
         {
             std::ofstream helper_out{helper_path.path};
             fmt::print(helper_out, R"(
@@ -146,9 +146,9 @@ TEST_CASE("build_obj command execution") {
     }
 
     SECTION("Standard library import on disk with generic functions") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_std_import.gh"};
-        tempfile            obj_file{"test_std_output.o"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_std_import.gh"};
+        const tempfile            obj_file{"test_std_output.o"};
 
         {
             std::ofstream out{src_file.path};
@@ -168,10 +168,10 @@ TEST_CASE("build_obj command execution") {
     }
 
     SECTION("Custom library module import via -m on disk") {
-        codegen::llvm_scope scope;
-        tempfile            custom_lib{"test_custom_lib.gh"};
-        tempfile            src_file{"test_custom_import.gh"};
-        tempfile            obj_file{"test_custom_output.o"};
+        const codegen::llvm_scope scope;
+        tempfile                  custom_lib{"test_custom_lib.gh"};
+        const tempfile            src_file{"test_custom_import.gh"};
+        const tempfile            obj_file{"test_custom_output.o"};
 
         {
             std::ofstream lib_out{custom_lib.path};
@@ -204,10 +204,10 @@ TEST_CASE("build_obj command execution") {
 
     SECTION("A syntax error inside a -m library module fails cleanly instead of crashing "
             "codegen") {
-        codegen::llvm_scope scope;
-        tempfile            broken_lib{"test_broken_lib.gh"};
-        tempfile            src_file{"test_broken_lib_import.gh"};
-        tempfile            obj_file{"test_broken_lib_output.o"};
+        const codegen::llvm_scope scope;
+        tempfile                  broken_lib{"test_broken_lib.gh"};
+        const tempfile            src_file{"test_broken_lib_import.gh"};
+        const tempfile            obj_file{"test_broken_lib_output.o"};
 
         {
             std::ofstream lib_out{broken_lib.path};
@@ -238,10 +238,10 @@ TEST_CASE("build_obj command execution") {
     }
 
     SECTION("Custom generic library module import via -m on disk") {
-        codegen::llvm_scope scope;
-        tempfile            custom_lib{"test_custom_generic_lib.gh"};
-        tempfile            src_file{"test_custom_generic_import.gh"};
-        tempfile            obj_file{"test_custom_generic_output.o"};
+        const codegen::llvm_scope scope;
+        tempfile                  custom_lib{"test_custom_generic_lib.gh"};
+        const tempfile            src_file{"test_custom_generic_import.gh"};
+        const tempfile            obj_file{"test_custom_generic_output.o"};
 
         {
             std::ofstream lib_out{custom_lib.path};
@@ -279,13 +279,13 @@ TEST_CASE("build_obj command execution") {
     }
 
     SECTION("--emit-gir / --emit-llvm-ir / --emit-llvm-bc / --emit-asm write the requested dumps") {
-        codegen::llvm_scope scope;
-        tempfile            src_file{"test_emit_src.gh"};
-        tempfile            obj_file{"test_emit_out.o"};
-        tempfile            gir_file{"test_emit_out.gir"};
-        tempfile            ir_file{"test_emit_out.ll"};
-        tempfile            bc_file{"test_emit_out.bc"};
-        tempfile            asm_file{"test_emit_out.s"};
+        const codegen::llvm_scope scope;
+        const tempfile            src_file{"test_emit_src.gh"};
+        const tempfile            obj_file{"test_emit_out.o"};
+        tempfile                  gir_file{"test_emit_out.gir"};
+        tempfile                  ir_file{"test_emit_out.ll"};
+        tempfile                  bc_file{"test_emit_out.bc"};
+        tempfile                  asm_file{"test_emit_out.s"};
 
         {
             std::ofstream out{src_file.path};
@@ -308,8 +308,8 @@ TEST_CASE("build_obj command execution") {
         REQUIRE(cmd.execute());
 
         const auto slurp{[](const std::filesystem::path& p) -> std::string {
-            std::ifstream     in{p, std::ios::binary};
-            std::stringstream ss;
+            const std::ifstream in{p, std::ios::binary};
+            std::stringstream   ss;
             ss << in.rdbuf();
             return ss.str();
         }};
@@ -338,10 +338,10 @@ TEST_CASE("build_obj command execution") {
 }
 
 TEST_CASE("build_obj follows an import written as an absolute path") {
-    codegen::llvm_scope scope;
-    tempfile            helper{"test_abs_import_helper.gh"};
-    tempfile            src_file{"test_abs_import_main.gh"};
-    tempfile            obj_file{"test_abs_import_out.o"};
+    const codegen::llvm_scope scope;
+    const tempfile            helper{"test_abs_import_helper.gh"};
+    const tempfile            src_file{"test_abs_import_main.gh"};
+    const tempfile            obj_file{"test_abs_import_out.o"};
     {
         std::ofstream helper_out{helper.path};
         fmt::print(helper_out, "pub const seven = fn(): i64 {{ return 7; }};\n");
@@ -358,9 +358,9 @@ TEST_CASE("build_obj follows an import written as an absolute path") {
 }
 
 TEST_CASE("build_obj reports an assembler error in inline asm instead of exiting") {
-    codegen::llvm_scope scope;
-    tempfile            src_file{"test_bad_asm_src.gh"};
-    tempfile            obj_file{"test_bad_asm_out.o"};
+    const codegen::llvm_scope scope;
+    const tempfile            src_file{"test_bad_asm_src.gh"};
+    const tempfile            obj_file{"test_bad_asm_out.o"};
     {
         std::ofstream out{src_file.path};
         fmt::print(out, R"(
@@ -371,15 +371,15 @@ TEST_CASE("build_obj reports an assembler error in inline asm instead of exiting
         )");
     }
 
-    target::target_options target_opts{.triple_str = "x86_64-unknown-linux-gnu"};
-    cmd::build_obj         cmd{
+    const target::target_options target_opts{.triple_str = "x86_64-unknown-linux-gnu"};
+    cmd::build_obj               cmd{
         {.input_path = src_file, .output_path = obj_file, .target_opts = target_opts}};
     CHECK(UNWRAP_ERR(cmd.execute()) == clap::error::COMPILATION_FAILED);
 }
 
 TEST_CASE("build_obj creates a missing output directory") {
-    codegen::llvm_scope scope;
-    tempfile            src_file{"test_nested_out_src.gh"};
+    const codegen::llvm_scope scope;
+    const tempfile            src_file{"test_nested_out_src.gh"};
     {
         std::ofstream out{src_file.path};
         fmt::print(out, "pub const one = fn(): i32 {{ return 1; }};\n");

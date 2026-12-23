@@ -86,7 +86,7 @@ auto spelling_help_for(std::string_view                  name,
 }
 
 auto name_span_of(const ast::AST& tree, ast::node_id node) -> source_span {
-    const auto named{[&]() -> ast::node_id {
+    const auto named{[&] -> ast::node_id {
         if (const auto dot{tree.get_as_opt<ast::dot_expr>(node)}) {
             return ast::node_id{dot->member};
         }

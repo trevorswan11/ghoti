@@ -23,7 +23,7 @@ auto type_layout::vector_align(u64 bits) const noexcept -> usize {
 
 auto type_layout::vector_size(u64 bits) const noexcept -> usize {
     const auto align{vector_align(bits)};
-    return static_cast<usize>(((bits + 7) / 8 + align - 1) / align * align);
+    return static_cast<usize>((((bits + 7) / 8) + align - 1) / align * align);
 }
 
 auto type_layout::resolve(const llvm::Triple& triple) -> type_layout {

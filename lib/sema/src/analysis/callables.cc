@@ -150,8 +150,9 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
     // The environment is a type of its own, which the body takes by `&mut` first
     const types::key_t key{
         types::type_kind::CLOSURE, types::mut::CONSTANT, CLOSURE_MARKER, ctx_.declared_types++};
-    auto& env_type{*ctx_.pool[key]};
-    auto  captures{make_uninit_span<types::closure_capture>(ctx_.arena, decl.env_captures.size())};
+    auto&      env_type{*ctx_.pool[key]};
+    const auto captures{
+        make_uninit_span<types::closure_capture>(ctx_.arena, decl.env_captures.size())};
     std::ranges::copy(decl.env_captures, captures.begin());
     auto& env{*arena_.make<closure_env>(closure_env{
         .type       = &env_type,
@@ -186,7 +187,7 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
     // An inferred return is the body's, so the body is analyzed now and the type rebuilt with it
     if (fn.infers_return) {
         TRY(infer_return(fn, u, src));
-        auto params{ctx_.pool.get_many_unsafe(fn.params.size())};
+        const auto params{ctx_.pool.get_many_unsafe(fn.params.size())};
         for (usize i{0}; i < fn.params.size(); ++i) { params[i] = fn.params[i]; }
         const auto conv{signature.get_data().as<types::function>().conv};
         auto&      inferred{ctx_.get_function(params, *fn.return_type, false, conv, false)};
@@ -241,7 +242,7 @@ auto compilation::known_generic(ip::index value) -> stdx::option<generic_fn&> {
 
 auto compilation::with_environment(types::type& signature, types::type& env_type) -> types::type& {
     const auto& sig{signature.get_data().as<types::function>()};
-    auto        params{ctx_.pool.get_many_unsafe(sig.params.size() + 1)};
+    const auto  params{ctx_.pool.get_many_unsafe(sig.params.size() + 1)};
     params[0] = &ctx_.get_reference(types::mut::MUTABLE, env_type);
     for (usize i{0}; i < sig.params.size(); ++i) { params[i + 1] = sig.params[i]; }
     return ctx_.get_function(params, sig.return_type, false, sig.conv, false);
@@ -251,7 +252,7 @@ auto compilation::gir_type(const instance& fn) -> result<gsl::not_null<types::ty
     const auto sig{fn.type->get_data().as_opt<types::function>()};
     if (!sig || !comp::entry{*this}.tracks_caller(fn)) { return fn.type; }
     auto& location{*TRY(prelude_type("SourceLocation", *fn.owner, fn.owner->uir->src_of(fn.func)))};
-    auto  params{ctx_.pool.get_many_unsafe(sig->params.size() + 1)};
+    const auto params{ctx_.pool.get_many_unsafe(sig->params.size() + 1)};
     for (usize i{0}; i < sig->params.size(); ++i) { params[i] = sig->params[i]; }
     params[sig->params.size()] = &location;
     return &ctx_.get_function(params, sig->return_type, sig->is_variadic, sig->conv, sig->erased);
@@ -312,9 +313,9 @@ auto compilation::comptime_copy(const instance&                fn,
 
     if (!const_functions_.contains(symbol)) {
         // A copy holding compile-time memory only runs at compile time, where that memory lives
-        const bool     holds{std::ranges::any_of(
+        const bool           holds{std::ranges::any_of(
             captures, [&](ip::index capture) { return holds_memory(constants(), capture); })};
-        member_context member{
+        const member_context member{
             .captures  = std::move(captures),
             .self_type = fn.self_type,
             .scope     = fn.scope,
@@ -484,8 +485,8 @@ auto callables::local_generic_signature(inst_id func, gsl::span<const ref> captu
         return &a_.comp_.constants().type_at(*value);
     }};
 
-    auto& ctx{a_.comp_.ctx()};
-    auto  types{ctx.pool.get_many_unsafe(params.size())};
+    auto&      ctx{a_.comp_.ctx()};
+    const auto types{ctx.pool.get_many_unsafe(params.size())};
     for (usize i{0}; i < params.size(); ++i) {
         record_reader p{a_.record(params[i])};
         p.skip_str();
@@ -938,7 +939,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
     auto declared{a_.comp_.local_function_of(a_.u_, inst, &*a_.fn_, known)};
     if (!declared) {
         auto member{a_.member_context_here()};
-        member.captures = known;
+        member.captures = std::move(known);
         stdx::option<types::type&> signature;
         if (comp::generics{a_.comp_}.is_generic(a_.u_, func)) {
             signature.emplace(*TRY(local_generic_signature(func, capture_refs)));
@@ -1315,7 +1316,7 @@ auto callables::as_erased_callable(const operand& op, types::type& target, const
     if (const auto g{a_.comp_.closure_generic(from)}; g && g->env) {
         auto&       target_fn{*TRY(instance_for_signature(*g, *erased, src))};
         const auto& impl{target_fn.type->get_data().as<types::function>()};
-        auto        params{ctx.pool.get_many_unsafe(impl.params.size() - 1)};
+        const auto  params{ctx.pool.get_many_unsafe(impl.params.size() - 1)};
         for (usize i{1}; i < impl.params.size(); ++i) { params[i - 1] = impl.params[i]; }
         auto& visible{ctx.get_function(params, impl.return_type, false, impl.conv, false)};
         if (impl.conv != ast::calling_convention::AUTO ||

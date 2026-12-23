@@ -15,8 +15,8 @@
 namespace ghoti::tests {
 
 TEST_CASE("runtime safety on: arithmetic and indexing emit guards") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const f = fn(a: i32, b: i32, xs: []i32, i: i32): i32 {
@@ -32,8 +32,8 @@ TEST_CASE("runtime safety on: arithmetic and indexing emit guards") {
 }
 
 TEST_CASE("runtime safety off: no arithmetic or bounds guards are emitted") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const f = fn(a: i32, b: i32, xs: []i32, i: i32): i32 {
@@ -50,8 +50,8 @@ TEST_CASE("runtime safety off: no arithmetic or bounds guards are emitted") {
 }
 
 TEST_CASE("runtime safety on: pointer dereference emits a null-pointer guard") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const f = fn(p: ^i32): i32 {
@@ -67,8 +67,8 @@ TEST_CASE("runtime safety on: pointer dereference emits a null-pointer guard") {
 }
 
 TEST_CASE("runtime safety on: a pointer that becomes a reference or a slice is checked for null") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     const auto source{GENERATE(R"(
         const S = struct {
@@ -89,8 +89,8 @@ TEST_CASE("runtime safety on: a pointer that becomes a reference or a slice is c
 }
 
 TEST_CASE("runtime safety off: pointer dereference emits no null-pointer guard") {
-    codegen::llvm_scope scope;
-    llvm::LLVMContext   context;
+    const codegen::llvm_scope scope;
+    llvm::LLVMContext         context;
 
     auto ctx{helpers::checked_program(R"(
         pub const f = fn(p: ^i32): i32 {

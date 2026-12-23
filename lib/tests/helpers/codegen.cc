@@ -68,7 +68,9 @@ auto harness_post_main(i32) -> void { ghoti::codegen::llvm_shutdown(); }
 
 namespace ghoti::tests::helpers {
 
-auto ir_text(llvm::Module& mod) -> std::string { return codegen::llvm_lowering::to_ir_string(mod); }
+auto ir_text(const llvm::Module& mod) -> std::string {
+    return codegen::llvm_lowering::to_ir_string(mod);
+}
 
 namespace {
 

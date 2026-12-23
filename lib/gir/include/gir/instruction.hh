@@ -210,7 +210,7 @@ struct value {
 
     constexpr value() noexcept = default;
     constexpr explicit value(data_t val, stdx::option<types::type&> t = stdx::none)
-        : data{val}, type{t} {}
+        : data{std::move(val)}, type{t} {}
 
     // `payload` interned as a constant of type `t`. A float is rounded into `t`'s format first
     [[nodiscard]] static auto constant(ip::pool&                  pool,

@@ -28,8 +28,8 @@ namespace ghoti::tests {
 namespace {
 
 [[nodiscard]] auto slurp(const std::filesystem::path& path) -> std::string {
-    std::ifstream     in{path, std::ios::binary};
-    std::stringstream ss;
+    const std::ifstream in{path, std::ios::binary};
+    std::stringstream   ss;
     ss << in.rdbuf();
     return ss.str();
 }
@@ -38,9 +38,9 @@ namespace {
 [[nodiscard]] auto header_of(std::string_view source,
                              std::string_view name   = "api.h",
                              std::string_view triple = {}) -> std::string {
-    codegen::llvm_scope    scope;
-    tempdir                dir{"emit_h"};
-    target::target_options target_opts{};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"emit_h"};
+    target::target_options    target_opts{};
     if (!triple.empty()) { target_opts.triple_str.emplace(triple); }
     dir.write("lib.gh", source);
     std::ostringstream err;
@@ -57,8 +57,8 @@ namespace {
 
 // What the build that can't write a header for `source` reports
 [[nodiscard]] auto refusal_of(std::string_view source) -> std::string {
-    codegen::llvm_scope scope;
-    tempdir             dir{"emit_h_refused"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"emit_h_refused"};
     dir.write("lib.gh", source);
     std::ostringstream err;
     cmd::build_obj     cmd{{.input_path  = dir.path / "lib.gh",
@@ -354,8 +354,8 @@ export const post = fn(_e: ^Event): void {};
 }
 
 TEST_CASE("--emit-h tells apart types that would share a C name") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"emit_h_names"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"emit_h_names"};
     dir.write("other.gh", R"(
 pub const Point = extern struct { z: f64 };
 export const depth = fn(p: Point): f64 { return p.z; };
@@ -384,8 +384,8 @@ export const width = fn(p: Point, _b: Box(u8), _o: ^other.Point): i32 { return p
 
 TEST_CASE("--emit-h names types the same whichever export reaches them first") {
     // The imported module's export is declared first here, and the root's type keeps its name
-    codegen::llvm_scope scope;
-    tempdir             dir{"emit_h_order"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"emit_h_order"};
     dir.write("zeta.gh", R"(
 pub const Point = extern struct { z: f64 };
 )");
@@ -492,8 +492,8 @@ export threadlocal let mut tls: i32 = 1;
 }
 
 TEST_CASE("--emit-h marks a shared library's symbols as imported") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"emit_h_shared"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"emit_h_shared"};
     dir.write("lib.gh", R"(
 export const add = fn(a: i32, b: i32): i32 { return a +% b; };
 export const stop = fn(): noreturn { while (true) {} };
@@ -638,16 +638,16 @@ export const two = fn(x: i24): void { _ = x; };
 }
 
 TEST_CASE("Without --emit-h an export C has no spelling for still builds") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"emit_h_off"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"emit_h_off"};
     dir.write("lib.gh", "export const wide = fn(x: u128): void { _ = x; };");
     cmd::build_obj cmd{{.input_path = dir.path / "lib.gh", .output_path = dir.path / "lib.o"}};
     CHECK(cmd.execute());
 }
 
 TEST_CASE("--emit-h leaves the entry code's exports out of an executable's header") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"emit_h_exe"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"emit_h_exe"};
     dir.write("main.gh", R"(
 export const twice = fn(x: i32): i32 { return x * 2; };
 
@@ -669,8 +669,8 @@ pub const main = fn(): i32 {
 }
 
 TEST_CASE("analyze writes the header without building anything") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"emit_h_analyze"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"emit_h_analyze"};
     dir.write("lib.gh", "export const one = fn(): c_int { return 1; };");
     cmd::analyze_cmd cmd{{.input_path = dir.path / "lib.gh", .emit_h_path = dir.path / "lib.h"},
                          false};
@@ -682,31 +682,31 @@ TEST_CASE("--emit-h is parsed by the commands that analyze a program") {
     std::ostringstream err;
 
     SECTION("build-lib") {
-        mock_argv    args{"ghoti", "build-lib", "lib.gh", "--emit-h=include/lib.h"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        const auto&  opts{UNWRAP(cmd->as_opt<cmd::build_lib>()).get_opts()};
+        const mock_argv args{"ghoti", "build-lib", "lib.gh", "--emit-h=include/lib.h"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     opts{UNWRAP(cmd->as_opt<cmd::build_lib>()).get_opts()};
         CHECK(UNWRAP(opts.emit_h_path) == "include/lib.h");
     }
 
     SECTION("analyze") {
-        mock_argv    args{"ghoti", "analyze", "lib.gh", "--emit-h=lib.h"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
-        auto         cmd{UNWRAP(parser.parse())};
-        const auto&  opts{UNWRAP(cmd->as_opt<cmd::analyze_cmd>()).get_opts()};
+        const mock_argv args{"ghoti", "analyze", "lib.gh", "--emit-h=lib.h"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
+        auto            cmd{UNWRAP(parser.parse())};
+        const auto&     opts{UNWRAP(cmd->as_opt<cmd::analyze_cmd>()).get_opts()};
         CHECK(UNWRAP(opts.emit_h_path) == "lib.h");
     }
 
     SECTION("Off unless asked for") {
-        mock_argv    args{"ghoti", "build-lib", "lib.gh"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
-        auto         cmd{UNWRAP(parser.parse())};
+        const mock_argv args{"ghoti", "build-lib", "lib.gh"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
+        auto            cmd{UNWRAP(parser.parse())};
         CHECK_FALSE(UNWRAP(cmd->as_opt<cmd::build_lib>()).get_opts().emit_h_path.has_value());
     }
 
     SECTION("A header needs a ghoti program") {
-        mock_argv    args{"ghoti", "build-lib", "impl.o", "--emit-h=lib.h"};
-        clap::parser parser{args.argc(), args.argv(), err, false};
+        const mock_argv args{"ghoti", "build-lib", "impl.o", "--emit-h=lib.h"};
+        clap::parser    parser{args.argc(), args.argv(), err, false};
         CHECK(UNWRAP_ERR(parser.parse()) == clap::error::CONFLICTING_OPTIONS);
     }
 }

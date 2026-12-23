@@ -99,8 +99,8 @@ TEST_CASE("A C runtime setting reads back as the name it is written with") {
 }
 
 TEST_CASE("`-l` finds a library's archive the way MinGW's linker does") {
-    tempdir first{"mingw_libs_first"};
-    tempdir second{"mingw_libs_second"};
+    const tempdir first{"mingw_libs_first"};
+    const tempdir second{"mingw_libs_second"};
     touch(first.path / "libfoo.a");
     touch(second.path / "libfoo.dll.a");
     touch(second.path / "bar.lib");
@@ -120,9 +120,9 @@ TEST_CASE("`-l` finds a library's archive the way MinGW's linker does") {
 }
 
 TEST_CASE("A MinGW lib directory is one for the machine its startup object was built for") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
-    tempdir               dir{"mingw_runtime_machine"};
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
+    tempdir                     dir{"mingw_runtime_machine"};
     write_fake_runtime(dir, X86_64);
 
     CHECK(codegen::is_mingw_runtime_dir(dir.path, llvm::Triple{"x86_64-w64-windows-gnu"}));
@@ -167,9 +167,9 @@ TEST_CASE("The runtime ghoti ships is found for every Windows architecture") {
 }
 
 TEST_CASE("Only an archive calling into the runtime needs it") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
-    tempdir               dir{"mingw_runtime_need"};
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
+    const tempdir               dir{"mingw_runtime_need"};
     write_fake_runtime(dir, X86_64);
     const std::vector dirs{dir.path};
     const auto        runtime{
@@ -192,11 +192,11 @@ TEST_CASE("Only an archive calling into the runtime needs it") {
 }
 
 TEST_CASE("A MinGW runtime asked for that isn't one, or off windows-gnu, is an error") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
-    llvm::LLVMContext     context;
-    tempdir               empty{"mingw_runtime_none"};
-    tempfile              exe{"test_mingw_runtime_missing"};
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
+    llvm::LLVMContext           context;
+    const tempdir               empty{"mingw_runtime_none"};
+    const tempfile              exe{"test_mingw_runtime_missing"};
 
     // A named folder is an error under `detect` too, since naming it says to use it
     const auto [triple, runtime, expected]{
@@ -219,9 +219,9 @@ TEST_CASE("A MinGW runtime asked for that isn't one, or off windows-gnu, is an e
 
 #if GHOTI_WINDOWS
 TEST_CASE("A program linking a library that calls into the MinGW runtime starts in the runtime") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
-    tempdir               dir{"mingw_runtime_link"};
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
+    const tempdir               dir{"mingw_runtime_link"};
     write_fake_runtime(dir, X86_64);
 
     // Each library is named only by the program that calls it, as only a named one is looked at
@@ -257,9 +257,9 @@ TEST_CASE("A program linking a library that calls into the MinGW runtime starts 
 }
 
 TEST_CASE("A library that calls into the MinGW runtime fails to link without it, with a hint") {
-    codegen::llvm_scope   scope;
-    stdx::untracked_scope untracked_guard;
-    tempdir               dir{"mingw_runtime_off"};
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
+    const tempdir               dir{"mingw_runtime_off"};
     write_fake_runtime(dir, X86_64);
 
     constexpr std::string_view program{R"(
@@ -268,7 +268,7 @@ TEST_CASE("A library that calls into the MinGW runtime fails to link without it,
     )"};
     llvm::LLVMContext          context;
     auto                       ctx{helpers::checked_program(program, {}, X86_64, false)};
-    tempfile                   exe{"test_mingw_runtime_off"};
+    const tempfile             exe{"test_mingw_runtime_off"};
     // The runtime is in a search folder but not named, and a search folder is never taken for one
     codegen::extra_linker_options linker_opts{helpers::default_linker_options()};
     std::vector                   dirs{dir.path};

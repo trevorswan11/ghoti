@@ -59,7 +59,7 @@ class formatter {
         stdx::option<syntax::written_list> list{};
 
         list_break(bool forced = false, stdx::option<syntax::written_list> list = {}) noexcept
-            : forced{forced}, list{list} {}
+            : forced{forced}, list{std::move(list)} {}
         operator bool() const noexcept { return forced; }
     };
 
@@ -128,6 +128,7 @@ class formatter {
     }
 
     template <IndexableID ID> auto format(ID id) -> syntax::doc_id {
+        // NOLINTNEXTLINE(misc-const-correctness): only node ids take the branch that reassigns it
         auto doc{ast_[id].visit([&](const auto& data) { return this->visit(id, data); })};
         if constexpr (IndexableNodeID<ID>) {
             for (u8 depth{ast_.paren_depth_of(id)}; depth != 0; --depth) {
@@ -241,54 +242,54 @@ class formatter {
     auto visit(node_id, const binary_expr&) -> syntax::doc_id;
     auto visit(node_id, const dot_expr&) -> syntax::doc_id;
     // The name after a `.`
-    auto member_name(identifier_handle member) -> syntax::doc_id;
-    auto visit(node_id, const range_expr&) -> syntax::doc_id;
-    auto visit(node_id, const initializer_expr&) -> syntax::doc_id;
-    auto visit(node_id, const label_expr&) -> syntax::doc_id;
-    auto visit(node_id, const match_expr&) -> syntax::doc_id;
-    auto visit(node_id, const reference_expr&) -> syntax::doc_id;
-    auto visit(node_id, const address_of_expr&) -> syntax::doc_id;
-    auto visit(node_id, const dereference_expr&) -> syntax::doc_id;
-    auto visit(node_id, const comptime_expr&) -> syntax::doc_id;
-    auto visit(node_id, const move_expr&) -> syntax::doc_id;
-    auto visit(node_id, const unary_expr&) -> syntax::doc_id;
-    auto visit(node_id, const unwrap_expr&) -> syntax::doc_id;
-    auto visit(node_id, const await_expr&) -> syntax::doc_id;
-    auto visit(node_id, const with_expr&) -> syntax::doc_id;
-    auto visit(node_id, const step_expr&) -> syntax::doc_id;
-    auto visit(node_id, const capture_pattern_expr&) -> syntax::doc_id;
-    auto visit(node_id, const bound_pattern_expr&) -> syntax::doc_id;
-    auto visit(node_id, const implicit_access_expr&) -> syntax::doc_id;
-    auto visit(node_id, const string_expr&) -> syntax::doc_id;
-    auto visit(node_id, const int_literal_expr&) -> syntax::doc_id;
-    auto visit(node_id, const float_literal_expr&) -> syntax::doc_id;
-    auto visit(node_id, const bool_expr&) -> syntax::doc_id;
-    auto visit(node_id, const void_expr&) -> syntax::doc_id;
-    auto visit(node_id, const undefined_expr&) -> syntax::doc_id;
-    auto visit(node_id, const nullptr_expr&) -> syntax::doc_id;
-    auto visit(node_id, const unreachable_expr&) -> syntax::doc_id;
-    auto visit(node_id, const error_expr&) -> syntax::doc_id;
-    auto visit(node_id, const type_expr&) -> syntax::doc_id;
-    auto visit(node_id, const struct_expr&) -> syntax::doc_id;
-    auto visit(node_id, const union_expr&) -> syntax::doc_id;
-    auto visit(node_id, const interface_expr&) -> syntax::doc_id;
-    auto visit(node_id, const while_loop_expr&) -> syntax::doc_id;
-    auto visit(node_id, const cfg_value_expr&) -> syntax::doc_id;
-    auto visit(node_id, const block_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const break_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const cfg_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const continue_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const decl_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const defer_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const errdefer_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const discard_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const expr_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const impl_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const import_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const return_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const test_stmt&) -> syntax::doc_id;
-    auto visit(node_id, const yield_stmt&) -> syntax::doc_id;
-    auto visit(node_id, stdx::monostate) -> syntax::doc_id;
+    auto        member_name(identifier_handle member) -> syntax::doc_id;
+    auto        visit(node_id, const range_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const initializer_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const label_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const match_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const reference_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const address_of_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const dereference_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const comptime_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const move_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const unary_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const unwrap_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const await_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const with_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const step_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const capture_pattern_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const bound_pattern_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const implicit_access_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const string_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const int_literal_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const float_literal_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const bool_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const void_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const undefined_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const nullptr_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const unreachable_expr&) -> syntax::doc_id;
+    static auto visit(node_id, const error_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const type_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const struct_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const union_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const interface_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const while_loop_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const cfg_value_expr&) -> syntax::doc_id;
+    auto        visit(node_id, const block_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const break_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const cfg_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const continue_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const decl_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const defer_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const errdefer_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const discard_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const expr_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const impl_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const import_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const return_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const test_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, const yield_stmt&) -> syntax::doc_id;
+    auto        visit(node_id, stdx::monostate) -> syntax::doc_id;
 
     auto visit(explicit_type_id, const identifier_expr&) -> syntax::doc_id;
     auto visit(explicit_type_id, const dot_expr&) -> syntax::doc_id;

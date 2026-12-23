@@ -51,7 +51,7 @@ struct fixture {
           }()},
           module{UNWRAP(session->analyze(path)).get()} {}
 
-    [[nodiscard]] auto references_at(source_location at, bool declarations)
+    [[nodiscard]] auto references_at(source_location at, bool declarations) const
         -> std::vector<located_span> {
         const auto&                manager{session->get_manager()};
         const lsp::reference_index references{manager};

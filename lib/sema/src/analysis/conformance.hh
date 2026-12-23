@@ -12,9 +12,7 @@
 #include "sema/analysis/result.hh"
 #include "types/type.hh"
 
-namespace ghoti::sema::analysis {
-
-namespace comp {
+namespace ghoti::sema::analysis::comp {
 
 class conformance {
   public:
@@ -48,6 +46,4 @@ class conformance {
     compilation& c_;
 };
 
-} // namespace comp
-
-} // namespace ghoti::sema::analysis
+} // namespace ghoti::sema::analysis::comp

@@ -44,7 +44,7 @@ class header_sources {
             return found->second ? stdx::option<const source_file&>{*found->second} : stdx::none;
         }
 
-        std::ifstream in{path, std::ios::binary};
+        const std::ifstream in{path, std::ios::binary};
         if (!in) {
             files_.emplace(path, stdx::nullable_box<source_file>{});
             return stdx::none;

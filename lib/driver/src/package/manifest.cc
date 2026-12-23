@@ -443,7 +443,7 @@ class decoder {
                 if (each->mode) { settled.mode = *each->mode; }
                 if (each->strip) { settled.strip = *each->strip; }
                 if (each->lto) { settled.lto = *each->lto; }
-                if (each->debug_info) { settled.debug_info = *each->debug_info; }
+                if (each->debug_info) { settled.debug_info = each->debug_info; }
             }
             settled.name = from.name;
             return settled;

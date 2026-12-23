@@ -645,7 +645,7 @@ auto compilation::freeze() -> void {
     ASSERT(!frozen_, "an analysis is frozen once");
     // Layers can't lay out types made here, so lay out all now; diagnostics are unattributed
     for (usize i{0}; i < nominals_.size(); ++i) {
-        auto& n{*nominals_[i]};
+        const auto& n{*nominals_[i]};
         if (n.state != nominal_state::DECLARED || n.synthesized) { continue; }
         DISCARD(require_fields(*n.owner, n.owner->uir->src_of(n.inst), *n.type));
     }
@@ -1000,7 +1000,7 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
         }
     }
     if (fn.infers_return && !fn.sealed) {
-        auto span{ctx_.pool.get_many_unsafe(fn.params.size())};
+        const auto span{ctx_.pool.get_many_unsafe(fn.params.size())};
         for (usize i{0}; i < fn.params.size(); ++i) { span[i] = fn.params[i]; }
         const auto conv{fn.type->get_data().as<types::function>().conv};
         fn.type = &ctx_.get_function(span, *fn.return_type, false, conv, false);

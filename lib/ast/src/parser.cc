@@ -601,7 +601,7 @@ auto parser::peek_error(syntax::token_type_t expected) -> syntax::diagnostic {
                              peek_token_};
 
     // A missing closer or separator goes right after the token before it
-    const auto spelling{[&]() -> std::string_view {
+    const auto spelling{[&] -> std::string_view {
         switch (expected) {
         case syntax::token_type_t::SEMICOLON: return ";";
         case syntax::token_type_t::RBRACE:    return "}";

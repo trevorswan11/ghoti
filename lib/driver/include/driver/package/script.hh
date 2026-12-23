@@ -28,7 +28,7 @@ struct script_options {
 };
 
 // Resolves the packages `root` reaches and runs each one's script, whose features join the graph
-[[nodiscard]] auto resolve_with_scripts(manifest              root,
+[[nodiscard]] auto resolve_with_scripts(const manifest&       root,
                                         resolve_options       options,
                                         const script_options& scripts,
                                         std::ostream&         error_stream)

@@ -465,6 +465,7 @@ auto initializers::literal_parts_of(inst_id inst, const source& src) -> result<l
 auto initializers::literal_type(const literal_parts& parts, const source& src)
     -> result<gsl::not_null<types::type*>> {
     std::vector<gsl::not_null<types::type*>> types;
+    types.reserve(parts.values.size());
     for (const auto& value : parts.values) { types.emplace_back(&a_.pack_element_type(value)); }
     if (parts.names.empty()) { return type_checks{a_}.tuple_type(types, false, src); }
     return type_checks{a_}.anonymous_struct_type(parts.names, types, src);
@@ -628,7 +629,7 @@ auto initializers::field_default(types::type&          type,
                                  usize                 index,
                                  const default_source& from,
                                  const source&         src) -> result<operand> {
-    auto value{TRY(evaluate_field_default(type, index, from, src))};
+    const auto value{TRY(evaluate_field_default(type, index, from, src))};
     if (const auto known{a_.comptime_value(value)}) {
         a_.comp_.note_field_default(type, index, *known);
     }
@@ -895,7 +896,7 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
     if (const auto agg{value.data.as_opt<ip::aggregate_value>()};
         agg && type.get_kind() == types::type_kind::ARRAY &&
         agg->elements.size() >= HOISTED_ARRAY_MIN && is_plain_number_array(pool, *agg, type)) {
-        auto  name{comp_.literal_global_name("arr_lit")};
+        const auto name{comp_.literal_global_name("arr_lit")};
         auto& global{comp_.gir().add_global(name, type, true, stdx::none, gir::linkage::INTERNAL)};
         global.const_init.emplace(index);
         return load(global_place(name, type, false));

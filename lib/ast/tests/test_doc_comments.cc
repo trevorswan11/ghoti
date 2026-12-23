@@ -74,7 +74,7 @@ auto doc_in_cfg(const ast::AST& ast, std::string_view name) -> stdx::option<std:
 
 TEST_CASE("a leading `///` block attaches to the following declaration") {
     ghoti::arena arena;
-    auto         ast{helpers::parse(R"(/// The answer to everything.
+    const auto   ast{helpers::parse(R"(/// The answer to everything.
 /// Second line.
 const answer = 42;
 )",
@@ -85,14 +85,14 @@ const answer = 42;
 
 TEST_CASE("a trailing same-line `///` attaches to its declaration") {
     ghoti::arena arena;
-    auto         ast{helpers::parse("const answer = 42; /// on the same line\n", arena)};
+    const auto   ast{helpers::parse("const answer = 42; /// on the same line\n", arena)};
     REQUIRE(first_doc(ast));
     CHECK(*first_doc(ast) == "on the same line");
 }
 
 TEST_CASE("plain comments carry no doc") {
     ghoti::arena arena;
-    auto         ast{helpers::parse(R"(// just a comment
+    const auto   ast{helpers::parse(R"(// just a comment
 const answer = 42;
 )",
                                     arena)};
@@ -101,7 +101,7 @@ const answer = 42;
 
 TEST_CASE("`//!` at the top of the file documents the module") {
     ghoti::arena arena;
-    auto         ast{helpers::parse(R"(//! This module does things.
+    const auto   ast{helpers::parse(R"(//! This module does things.
 //! And more things.
 const x = 1;
 )",
@@ -112,7 +112,7 @@ const x = 1;
 
 TEST_CASE("doc attachment survives an intervening plain comment") {
     ghoti::arena arena;
-    auto         ast{helpers::parse(R"(/// documented
+    const auto   ast{helpers::parse(R"(/// documented
 // noise
 const answer = 1;
 )",
@@ -123,7 +123,7 @@ const answer = 1;
 
 TEST_CASE("a leading `///` on a struct field attaches to that field's name") {
     ghoti::arena arena;
-    auto         ast{helpers::parse(R"(const Point = struct {
+    const auto   ast{helpers::parse(R"(const Point = struct {
     /// The horizontal coordinate.
     x: i32,
     y: i32,
@@ -139,7 +139,7 @@ TEST_CASE("a leading `///` on a struct field attaches to that field's name") {
 
 TEST_CASE("a leading `///` on an enum variant attaches to that variant's name") {
     ghoti::arena arena;
-    auto         ast{helpers::parse(R"(const Color = enum : u32 {
+    const auto   ast{helpers::parse(R"(const Color = enum : u32 {
     /// The warm one.
     red = 1u32,
     green = 2u32,
@@ -155,7 +155,7 @@ TEST_CASE("a leading `///` on an enum variant attaches to that variant's name") 
 
 TEST_CASE("a leading `///` on a union field attaches to that field's name") {
     ghoti::arena arena;
-    auto         ast{helpers::parse(R"(const Value = union(enum) {
+    const auto   ast{helpers::parse(R"(const Value = union(enum) {
     /// Present when the value is an integer.
     int: i64,
     flag: bool,
@@ -170,7 +170,7 @@ TEST_CASE("a leading `///` on a union field attaches to that field's name") {
 
 TEST_CASE("a leading `///` on a `const` member attaches to that member's name") {
     ghoti::arena arena;
-    auto         ast{helpers::parse(R"(const Math = struct {
+    const auto   ast{helpers::parse(R"(const Math = struct {
     dummy: u8,
     /// Ratio of a circle's circumference to its diameter.
     const PI = 3;
@@ -188,7 +188,7 @@ TEST_CASE("a leading `///` on a `const` member attaches to that member's name") 
 TEST_CASE("a trailing same-line `///` attaches to a struct field / enum variant / union field") {
     SECTION("struct field, comma then doc") {
         ghoti::arena arena;
-        auto         ast{helpers::parse(R"(const Stat = struct {
+        const auto   ast{helpers::parse(R"(const Stat = struct {
     st_dev: i32, /// [XSI] ID of device containing file
     st_mode: u16,
 };
@@ -203,7 +203,7 @@ TEST_CASE("a trailing same-line `///` attaches to a struct field / enum variant 
 
     SECTION("enum variant, comma then doc") {
         ghoti::arena arena;
-        auto         ast{helpers::parse(R"(const Errno = enum : i32 {
+        const auto   ast{helpers::parse(R"(const Errno = enum : i32 {
     EPERM = 1, /// Operation not permitted
     ECHILD = 10,
     _,
@@ -218,7 +218,7 @@ TEST_CASE("a trailing same-line `///` attaches to a struct field / enum variant 
 
     SECTION("last field, no trailing comma") {
         ghoti::arena arena;
-        auto         ast{helpers::parse(R"(const U = union(enum) {
+        const auto   ast{helpers::parse(R"(const U = union(enum) {
     a: u8,
     b: u16 /// the wide one
 };
@@ -233,7 +233,7 @@ TEST_CASE("a trailing same-line `///` attaches to a struct field / enum variant 
 
 TEST_CASE("a `///` leading a struct decl does not leak onto its first field") {
     ghoti::arena arena;
-    auto         ast{helpers::parse(R"(/// A 2D point.
+    const auto   ast{helpers::parse(R"(/// A 2D point.
 const Point = struct {
     x: i32,
 };
@@ -366,7 +366,7 @@ TEST_CASE("a trailing `///` on a parameter's last line attaches to its name") {
 
 TEST_CASE("a `///` on an interface member attaches to its name") {
     ghoti::arena arena;
-    auto         ast{helpers::parse(R"(const I = interface {
+    const auto   ast{helpers::parse(R"(const I = interface {
     /// the item
     Item: type;
     /// advances
@@ -401,7 +401,7 @@ TEST_CASE("`///` inside nested `@cfg` blocks documents the declarations there") 
 )"};
     CHECK(misplaced_docs(source) == 0);
     ghoti::arena arena;
-    auto         ast{helpers::parse(source, arena)};
+    const auto   ast{helpers::parse(source, arena)};
     CHECK(doc_in_cfg(ast, "a").value_or("") == "inner");
     CHECK(doc_in_cfg(ast, "b").value_or("") == "middle");
     CHECK(doc_in_cfg(ast, "c").value_or("") == "deepest");

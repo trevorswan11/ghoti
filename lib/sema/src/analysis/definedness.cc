@@ -876,7 +876,7 @@ class definedness {
     auto copy(inst_id at, ref from, ref value, std::vector<diagnostic_fix> fixes = {}) -> void {
         // The prelude is what hands values on for the rest, as `std.mem.replace` does
         if (a_.comp_.is_prelude_source(a_.u_) || !reported_.insert(at).second) { return; }
-        auto&       ctx{a_.comp_.ctx()};
+        const auto& ctx{a_.comp_.ctx()};
         const auto& type{*type_held(value)};
         const auto  shown{ctx.type_display_name(type)};
         const auto  path{types::move_only_path(marked_, type)};
@@ -1370,7 +1370,7 @@ class definedness {
         flow_state       head{in};
         flow_state       tested;
         // Each binding's state at the head changes at most twice before it settles
-        for (usize round{0}; round < 2 * tracked_.size() + 2; ++round) {
+        for (usize round{0}; round < (2 * tracked_.size()) + 2; ++round) {
             auto state{head};
             if (has_cond && !do_while) { tested = state = walk(cond, std::move(state)); }
             state = walk(body, std::move(state));
@@ -1395,7 +1395,7 @@ class definedness {
 
         const flow_state in{std::move(entry)};
         flow_state       head{in};
-        for (usize round{0}; round < 2 * tracked_.size() + 2; ++round) {
+        for (usize round{0}; round < (2 * tracked_.size()) + 2; ++round) {
             auto next{join(in, join(walk(body, head), take(repeats_, inst)))};
             if (same(next, head)) { break; }
             head = std::move(next);

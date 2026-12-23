@@ -17,7 +17,7 @@ template <typename T> auto make_uninit_span(ghoti::arena& arena, usize n) -> gsl
     struct alignas(alignof(T)) raw_slot {
         std::byte bytes[sizeof(T)];
     };
-    auto slots{arena.make_span<raw_slot>(n)};
+    const auto slots{arena.make_span<raw_slot>(n)};
     return gsl::span<T>{reinterpret_cast<T*>(slots.data()), n};
 }
 

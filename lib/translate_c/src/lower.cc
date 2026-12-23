@@ -278,7 +278,7 @@ class lowerer {
         declare(fn.getNameAsString(),
                 symbol_of(fn),
                 fn,
-                [&]() -> stdx::result<declaration::body_t, std::string> {
+                [&] -> stdx::result<declaration::body_t, std::string> {
                     return TRY(function_parts(*type, fn.parameters(), fn.isNoReturn()));
                 });
     }
@@ -292,7 +292,7 @@ class lowerer {
         declare(var.getNameAsString(),
                 symbol_of(var),
                 var,
-                [&]() -> stdx::result<declaration::body_t, std::string> {
+                [&] -> stdx::result<declaration::body_t, std::string> {
                     return global_decl{.type     = TRY(value(var.getType())),
                                        .is_const = var.getType().isConstQualified()};
                 });
@@ -332,7 +332,7 @@ class lowerer {
         typedef_names_.insert_or_assign(alias.getCanonicalDecl(),
                                         named_type{.text = quoted(name), .declared = name});
         const bool declared{
-            declare(name, alias, [&]() -> stdx::result<declaration::body_t, std::string> {
+            declare(name, alias, [&] -> stdx::result<declaration::body_t, std::string> {
                 auto type{TRY(spell(underlying))};
                 // `typedef void nothing;` names no value's type, which only a pointer to it is
                 if (type == "void") { type = "opaque"; }
@@ -618,11 +618,12 @@ class lowerer {
         for (const u64 bits : {u64{8}, u64{16}, u64{32}, u64{64}}) {
             const auto align{packed ? u64{1} : unit_alignment(bits)};
             const auto start{(after + align - 1) / align * align};
-            if (start * 8 > run.low || start * 8 + bits < run.high || start + bits / 8 > before ||
-                align > static_cast<u64>(layout.getAlignment().getQuantity())) {
+            if (start * 8 > run.low || (start * 8) + bits < run.high ||
+                start + (bits / 8) > before ||
+                std::cmp_greater(align, layout.getAlignment().getQuantity())) {
                 continue;
             }
-            if (start + bits / 8 == before) {
+            if (start + (bits / 8) == before) {
                 chosen.emplace(bits, start, align);
                 break;
             }
@@ -653,7 +654,7 @@ class lowerer {
                 "pub {}: {}{}, ", quoted(member->getNameAsString()), is_signed ? 'i' : 'u', width);
             at = offset + width;
         }
-        pad(start * 8 + bits);
+        pad((start * 8) + bits);
         return std::pair{field{.name      = fmt::format("bits{}", units_++),
                                .type      = text + "}",
                                .flattened = true,
@@ -730,7 +731,7 @@ class lowerer {
                 // A zero width, a union's next bitfield and another storage unit each start a run
                 const bool joins{!run.members.empty() && width != 0 && !out.is_union &&
                                  bit_offset / unit == run.low / unit &&
-                                 bit_offset + width - run.low / 8 * 8 <= 64};
+                                 bit_offset + width - (run.low / 8 * 8) <= 64};
                 if (!joins) { TRY(flush(out.is_union ? out.size : bit_offset / 8)); }
                 if (width == 0) { continue; }
                 if (run.members.empty()) { run.low = bit_offset; }
@@ -761,7 +762,7 @@ class lowerer {
                 sized
                     ? static_cast<u64>(context_.getTypeSizeInChars(member->getType()).getQuantity())
                     : u64{0}};
-            end = bit_offset / 8 + size;
+            end = (bit_offset / 8) + size;
             shapes.emplace_back(packed ? std::max<u64>(alignment, 1) : std::max(given, natural),
                                 size);
 
@@ -977,7 +978,7 @@ class lowerer {
                 return text.substr(optional.size(), text.size() - optional.size() - 1);
             }
             // A reference can't be `volatile`, so such a pointer stays one
-            if (text.starts_with("^") && !text.starts_with("^volatile") &&
+            if (text.starts_with('^') && !text.starts_with("^volatile") &&
                 !text.starts_with("^mut volatile")) {
                 text.front() = '&';
             }

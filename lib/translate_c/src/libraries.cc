@@ -75,7 +75,7 @@ class sorter {
     [[nodiscard]] static auto canonical(const std::filesystem::path& path)
         -> std::filesystem::path {
         std::error_code ec;
-        auto            resolved{std::filesystem::weakly_canonical(path, ec)};
+        const auto      resolved{std::filesystem::weakly_canonical(path, ec)};
         return ec ? path.lexically_normal() : resolved;
     }
 

@@ -91,8 +91,8 @@ struct outcome {
 } // namespace
 
 TEST_CASE("A package's script generates a module and turns a feature on before it is built") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"script_runs"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"script_runs"};
     dir.write("app/ghoti.gh", manifest_of("app", PROGRAM));
     dir.write("app/build.gh", SCRIPT);
     dir.write("app/data.txt", "one");
@@ -124,8 +124,8 @@ TEST_CASE("A package's script generates a module and turns a feature on before i
 }
 
 TEST_CASE("A script answers with how the C runtime is linked, which the build reads back") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"script_c_runtime"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"script_c_runtime"};
     dir.write("app/ghoti.gh", manifest_of("app", PROGRAM));
     dir.write("app/main.gh", "pub const main = fn(): i32 { return 42; };\n");
     dir.write("app/data.txt", "");
@@ -151,8 +151,8 @@ pub const main = fn(args: [][:0]u8): void {
 }
 
 TEST_CASE("A script that fails or answers with something else stops the build and says why") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"script_fails"};
+    const codegen::llvm_scope scope;
+    tempdir                   dir{"script_fails"};
     dir.write("app/ghoti.gh", manifest_of("app", PROGRAM));
     dir.write("app/data.txt", "one");
     dir.write("app/main.gh", "pub const main = fn(): i32 { return 0; };\n");
@@ -182,8 +182,8 @@ TEST_CASE("A script that fails or answers with something else stops the build an
 }
 
 TEST_CASE("What a script writes to stderr reaches whoever builds, however much there is") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"script_stderr"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"script_stderr"};
     dir.write("app/ghoti.gh", manifest_of("app", PROGRAM));
     dir.write("app/data.txt", "one");
     dir.write("app/main.gh", "pub const main = fn(): i32 { return 7; };\n");
@@ -221,8 +221,8 @@ pub const main = fn(args: [][:0]u8): i32 {
 }
 
 TEST_CASE("A dependency's script runs for the package that depends on it") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"script_dependency"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"script_dependency"};
     dir.write("common/ghoti.gh",
               manifest_of("common",
                           "    .artifacts = &.{ .{ .name = \"lib\", .kind = .static_lib, .root = "
@@ -247,8 +247,8 @@ TEST_CASE("A dependency's script runs for the package that depends on it") {
 }
 
 TEST_CASE("The editor reads what a script last answered, and never runs one") {
-    codegen::llvm_scope scope;
-    tempdir             dir{"script_editor"};
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"script_editor"};
     dir.write("app/ghoti.gh", manifest_of("app", PROGRAM));
     dir.write("app/build.gh", SCRIPT);
     dir.write("app/data.txt", "one");

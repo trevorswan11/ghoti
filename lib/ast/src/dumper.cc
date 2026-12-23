@@ -450,13 +450,13 @@ auto dumper::visit(node_id, const if_expr& if_expr) -> void {
 
     const auto has_alternate{if_expr.alternate.has_value()};
     {
-        indent::guard g{indent_, !has_alternate};
+        const indent::guard g{indent_, !has_alternate};
         fmt::print(out_, "{}Consequence: ", indent_.current_branch());
         dump(if_expr.consequence);
     }
 
     if (has_alternate) {
-        indent::guard g{indent_, true};
+        const indent::guard g{indent_, true};
         fmt::print(out_, "{}Alternate: ", indent_.current_branch());
         dump(*if_expr.alternate);
     }

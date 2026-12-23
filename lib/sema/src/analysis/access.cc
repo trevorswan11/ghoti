@@ -796,9 +796,9 @@ auto analyzer::field_ptr(inst_id          inst,
 }
 
 auto analyzer::index_operand(ref index_ref, const source& src) -> result<gir::value> {
-    const auto quiet{without_origin_hint()};
-    const auto index{TRY(resolve_value(index_ref, src))};
-    auto&      type{type_of(index)};
+    const auto  quiet{without_origin_hint()};
+    const auto  index{TRY(resolve_value(index_ref, src))};
+    const auto& type{type_of(index)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
     if (type.get_kind() == types::type_kind::COMPTIME_INT) {
         return as_runtime(
@@ -1283,7 +1283,7 @@ auto analyzer::local_constant_address(ref           operand_ref,
 
 auto analyzer::writable_place(ref operand_ref, const operand& target, const source& src)
     -> result<bool> {
-    auto& type{type_of(target)};
+    const auto& type{type_of(target)};
     // A reference held is passed on, as writable as it already is
     if (type.get_kind() == types::type_kind::REFERENCE) { return !type.is_constant(); }
     if (target.is<comptime_place>()) { return true; }
@@ -1682,7 +1682,7 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
 
     // An address of storage only the running program has, or one made from an integer
     if (is_comptime()) { return comp_.needs_runtime(u_, src); }
-    auto& type{type_of(ptr)};
+    const auto& type{type_of(ptr)};
     if (type.get_kind() == types::type_kind::SLICE) {
         return deref_slice(d.un.operand, ptr, as_place, src);
     }
@@ -1741,7 +1741,7 @@ auto analyzer::deref_slice(ref operand_ref, const operand& slice, bool as_place,
         return exact ? exact->to_i128() : stdx::none;
     }};
     // An open end is the end of the array sliced
-    const auto open_end{[&]() -> stdx::option<i128> {
+    const auto open_end{[&] -> stdx::option<i128> {
         const auto object{resolve(object_ref, src)};
         if (!object) { return stdx::none; }
         auto&      type{type_of(*object)};
@@ -1901,8 +1901,9 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
 
         // A packed union's fields share its bits, so any of them reads them
         if (un->active_field != name && ut.is_bit_packed() && !un->payload.empty()) {
-            const auto active{std::ranges::find(ut.field_names, un->active_field)};
-            auto&      active_type{ut.type_at(static_cast<usize>(active - ut.field_names.begin()))};
+            const auto  active{std::ranges::find(ut.field_names, un->active_field)};
+            const auto& active_type{
+                ut.type_at(static_cast<usize>(active - ut.field_names.begin()))};
             const auto payload{un->payload.front()};
             const auto bits{TRY(bits_of(payload, active_type, src))};
             auto&      field_type{ut.type_at(index)};
@@ -1912,9 +1913,10 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
 
         // An untagged union's fields share its bytes
         if (un->active_field != name && ut.is_untagged && !un->payload.empty()) {
-            const auto active{std::ranges::find(ut.field_names, un->active_field)};
-            auto&      active_type{ut.type_at(static_cast<usize>(active - ut.field_names.begin()))};
-            auto&      field_type{ut.type_at(index)};
+            const auto  active{std::ranges::find(ut.field_names, un->active_field)};
+            const auto& active_type{
+                ut.type_at(static_cast<usize>(active - ut.field_names.begin()))};
+            auto& field_type{ut.type_at(index)};
 
             // One of the same size reads them as its own type
             const auto layout{comp_.ctx().target_info.layout};
@@ -1957,7 +1959,7 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
                                  !types::holds_type_values(*elem)};
                 const auto align{sized ? TRY(effective_alignment(*elem, stdx::none, src))
                                        : types::make_alignment(1)};
-                return pool.intern(u64{types::to_bytes(align)}, ptr_type);
+                return pool.intern(types::to_bytes(align), ptr_type);
             }
 
             for (const auto element : agg->elements) {
@@ -2009,7 +2011,7 @@ auto analyzer::untyped_address(const source& src) -> stdx::err<stop> {
 
 auto analyzer::no_field(types::type& type, std::string_view name, const source& src)
     -> stdx::err<stop> {
-    auto& ctx{comp_.ctx()};
+    const auto& ctx{comp_.ctx()};
     if (const auto en{type.get_data().as_opt<types::enum_t>()};
         en && std::ranges::contains(en->variant_names, name)) {
         return comp_.report(

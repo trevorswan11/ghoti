@@ -4,6 +4,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <magic_enum/magic_enum.hpp>
 #include <stdx/types.hh>
+#include <utility>
 
 #include "gir/checks.hh"
 #include "gir/semantics.hh"
@@ -37,8 +38,9 @@ namespace semantics = gir::semantics;
     case checks::condition::DIVISOR_IS_ZERO:  return rhs == 0;
     case checks::condition::MIN_BY_MINUS_ONE: return lhs == min && rhs == -1;
     case checks::condition::LEAVES_REMAINDER: return rhs != 0 && lhs % rhs != 0;
-    case checks::condition::AMOUNT_TOO_WIDE:  return rhs < 0 || rhs >= domain.bits;
-    case checks::condition::OUT_OF_BOUNDS:    return false;
+    case checks::condition::AMOUNT_TOO_WIDE:
+        return rhs < 0 || std::cmp_greater_equal(rhs, domain.bits);
+    case checks::condition::OUT_OF_BOUNDS: return false;
     }
     return false;
 }

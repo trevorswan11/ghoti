@@ -10,10 +10,10 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/type.hh"
-#include "support/big_int.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -24,8 +24,8 @@ class heap_bytes {
     explicit heap_bytes(analyzer& a) noexcept : a_{a} {}
 
     // The place of a view's `i`th element
-    [[nodiscard]] auto view_element(const memory_view& view, u64 i) const -> comptime_place;
-    [[nodiscard]] auto byte_size(const types::type& type) const -> u64;
+    [[nodiscard]] static auto view_element(const memory_view& view, u64 i) -> comptime_place;
+    [[nodiscard]] auto        byte_size(const types::type& type) const -> u64;
     // Whether a heap block is addressed by bytes, with a value at each offset written
     [[nodiscard]] auto is_byte_block(u32 alloc) -> bool;
     // An untyped heap block used as bytes, by pointer arithmetic or `@sliceFromPtr`

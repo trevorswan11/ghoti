@@ -236,6 +236,7 @@ auto to_lsp_diagnostics(const mod::module_t&      module,
     const diagnostic_converter converter{module, lookup};
 
     // module.parse_diagnostics is a permanent record of syntax errors found at parse time
+    out.reserve(module.parse_diagnostics.size());
     for (const auto& d : module.parse_diagnostics) {
         out.emplace_back(converter.convert(d.to_formattable()));
     }

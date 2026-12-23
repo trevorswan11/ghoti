@@ -43,8 +43,8 @@ struct scenario {
 };
 
 [[nodiscard]] auto read_file(const std::filesystem::path& path) -> std::string {
-    std::ifstream      in{path, std::ios::binary};
-    std::ostringstream out;
+    const std::ifstream in{path, std::ios::binary};
+    std::ostringstream  out;
     out << in.rdbuf();
     return out.str();
 }
@@ -79,6 +79,7 @@ struct scenario {
     std::ranges::stable_sort(kept);
 
     std::vector<std::string> labels;
+    labels.reserve(kept.size());
     for (auto& [order, label] : kept) { labels.emplace_back(std::move(label)); }
     return labels;
 }

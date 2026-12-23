@@ -483,10 +483,10 @@ class parity_program {
     explicit parity_program(u64 seed) : rng_{seed}, is_async_{seed % 2 == 1} {}
 
     [[nodiscard]] auto source() -> std::string {
-        std::vector<std::string> visible{"seed"};
-        auto                     body{block(visible, 0)};
-        const auto               keyword{is_async_ ? "async gen fn" : "gen fn"};
-        const auto               argument{rng_() % 1'000};
+        const std::vector<std::string> visible{"seed"};
+        auto                           body{block(visible, 0)};
+        const auto                     keyword{is_async_ ? "async gen fn" : "gen fn"};
+        const auto                     argument{rng_() % 1'000};
         if (!is_async_) {
             return fmt::format(R"(
                 const make = {}(seed: u32): u32 {{

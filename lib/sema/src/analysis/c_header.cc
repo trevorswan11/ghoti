@@ -257,7 +257,7 @@ auto c_header_writer::collect() const -> std::vector<exported> {
     return found;
 }
 
-auto c_header_writer::doc_of(const unit& u, uir::decl_id decl) const -> std::string {
+auto c_header_writer::doc_of(const unit& u, uir::decl_id decl) -> std::string {
     const auto node{u.uir->decl_at(decl).node};
     if (!node) { return {}; }
     const auto& tree{u.source->ast};
@@ -274,8 +274,7 @@ auto c_header_writer::doc_of(const types::type& type) -> std::string {
     return decl ? doc_of(*declared->owner, *decl) : std::string{};
 }
 
-auto c_header_writer::field_doc(const types::type& type, std::string_view field) const
-    -> std::string {
+auto c_header_writer::field_doc(const types::type& type, std::string_view field) -> std::string {
     const auto found{[&](const ast::AST& tree, const std::vector<ast::identifier_handle>& names) {
         for (const auto name : names) {
             if (tree.get_as<ast::identifier_expr>(name).name != field) { continue; }

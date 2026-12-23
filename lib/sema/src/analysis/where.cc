@@ -46,7 +46,7 @@ auto dyn_meets(types::type& subject, types::type& iface) -> bool {
 
 auto where::failed_where_item(gsl::span<const where_check> items)
     -> result<stdx::option<where_failure>> {
-    auto& ctx{a_.comp_.ctx()};
+    const auto& ctx{a_.comp_.ctx()};
     for (usize i{0}; i < items.size(); ++i) {
         const auto& item{items[i]};
         const auto& at{a_.mod().src_of(item.bound.back())};
@@ -84,7 +84,6 @@ auto where::failed_where_item(gsl::span<const where_check> items)
         for (const auto each : TRY(where_subjects(item.subject, at))) {
             if (const auto failure{TRY(unmet_bound(i, *each, iface, at))}) { return failure; }
         }
-        continue;
     }
     return stdx::option<where_failure>{};
 }
@@ -105,8 +104,8 @@ auto where::where_subjects(gsl::span<const inst_id> subject, const source& at)
 
 auto where::unmet_bound(usize index, types::type& subject, types::type& iface, const source& at)
     -> result<stdx::option<where_failure>> {
-    auto&      ctx{a_.comp_.ctx()};
-    const auto i{index};
+    const auto& ctx{a_.comp_.ctx()};
+    const auto  i{index};
     if (TRY(comp::conformance{a_.comp_}.implements(subject, iface))) {
         return stdx::option<where_failure>{};
     }

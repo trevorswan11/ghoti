@@ -76,7 +76,7 @@ TEST_CASE("One extern symbol bound under different names across modules") {
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto& calloc_fn{UNWRAP(llvm_mod->getFunction("calloc"))};
+    const auto& calloc_fn{UNWRAP(llvm_mod->getFunction("calloc"))};
     CHECK(calloc_fn.isDeclaration());
     CHECK(calloc_fn.getNumUses() == 2);
     CHECK_FALSE(llvm_mod->getFunction("c_calloc"));
@@ -124,7 +124,7 @@ TEST_CASE("A wrapper named like the extern it wraps calls the extern, not itself
         CHECK(call->getFunction()->getName() != "abs");
     }
 
-    auto& c_errno{UNWRAP(llvm_mod->getGlobalVariable("errno"))};
+    const auto& c_errno{UNWRAP(llvm_mod->getGlobalVariable("errno"))};
     CHECK(c_errno.isDeclaration());
 }
 
@@ -138,7 +138,7 @@ TEST_CASE("Export link-name override renames the exported symbol") {
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto& renamed{UNWRAP(llvm_mod->getFunction("ghoti_add"))};
+    const auto& renamed{UNWRAP(llvm_mod->getFunction("ghoti_add"))};
     CHECK(renamed.getLinkage() == llvm::GlobalValue::ExternalLinkage);
     CHECK_FALSE(llvm_mod->getFunction("add"));
 }
@@ -154,7 +154,7 @@ TEST_CASE("Threadlocal extern global gets a TLS model") {
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto& gv{UNWRAP(llvm_mod->getGlobalVariable("tls_errno"))};
+    const auto& gv{UNWRAP(llvm_mod->getGlobalVariable("tls_errno"))};
     CHECK(gv.isThreadLocal());
     CHECK(gv.isDeclaration());
 }
@@ -172,7 +172,7 @@ TEST_CASE("Weak extern function uses extern_weak linkage") {
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto& fn{UNWRAP(llvm_mod->getFunction("maybe_present"))};
+    const auto& fn{UNWRAP(llvm_mod->getFunction("maybe_present"))};
     CHECK(fn.hasExternalWeakLinkage());
 }
 
@@ -187,7 +187,7 @@ TEST_CASE("Weak definition uses weak_any linkage") {
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto& fn{UNWRAP(llvm_mod->getFunction("overridable"))};
+    const auto& fn{UNWRAP(llvm_mod->getFunction("overridable"))};
     CHECK(fn.hasWeakAnyLinkage());
 }
 
@@ -204,7 +204,7 @@ TEST_CASE("A bounds check pulls in the weak default panic_handler") {
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto& handler{UNWRAP(llvm_mod->getFunction("panic_handler"))};
+    const auto& handler{UNWRAP(llvm_mod->getFunction("panic_handler"))};
     CHECK(handler.hasWeakAnyLinkage());
 }
 
@@ -224,7 +224,7 @@ TEST_CASE("A non-weak panic_handler overrides the builtin default") {
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto& handler{UNWRAP(llvm_mod->getFunction("panic_handler"))};
+    const auto& handler{UNWRAP(llvm_mod->getFunction("panic_handler"))};
     CHECK_FALSE(handler.isWeakForLinker());
 }
 
@@ -247,7 +247,7 @@ TEST_CASE("A weak panic_handler in the program's root overrides the builtin defa
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
     // The program's own body, which stores to `hits`, is the one kept
-    auto& handler{UNWRAP(llvm_mod->getFunction("panic_handler"))};
+    const auto& handler{UNWRAP(llvm_mod->getFunction("panic_handler"))};
     CHECK(handler.hasWeakAnyLinkage());
     CHECK(helpers::ir_text(*llvm_mod).contains("store i32 1, ptr @hits"));
 }
@@ -329,13 +329,13 @@ TEST_CASE("Naked function carries the naked attribute and no synthesized return"
     auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context))};
     CHECK_FALSE(llvm::verifyModule(*llvm_mod));
 
-    auto& fn{UNWRAP(llvm_mod->getFunction("trap_stub"))};
+    const auto& fn{UNWRAP(llvm_mod->getFunction("trap_stub"))};
     CHECK(fn.hasFnAttribute(llvm::Attribute::Naked));
     CHECK(fn.hasFnAttribute(llvm::Attribute::NoInline));
 
     bool has_ret{false};
-    for (auto& bb : fn) {
-        for (auto& inst : bb) {
+    for (const auto& bb : fn) {
+        for (const auto& inst : bb) {
             if (llvm::isa<llvm::ReturnInst>(&inst)) { has_ret = true; }
         }
     }
@@ -364,11 +364,10 @@ TEST_CASE("Callconv sets the LLVM calling convention on the function and its cal
     bool  found_call{false};
     for (auto& bb : caller) {
         for (auto& inst : bb) {
-            if (auto* call{llvm::dyn_cast<llvm::CallInst>(&inst)}) {
-                if (call->getCalledFunction() == &handler) {
-                    found_call = true;
-                    CHECK(call->getCallingConv() == llvm::CallingConv::Win64);
-                }
+            if (auto* call{llvm::dyn_cast<llvm::CallInst>(&inst)};
+                call && (call->getCalledFunction() == &handler)) {
+                found_call = true;
+                CHECK(call->getCallingConv() == llvm::CallingConv::Win64);
             }
         }
     }
@@ -383,11 +382,11 @@ TEST_CASE("An extern declaration calls with its type's convention, and winapi is
         pub const ticks = fn(): u32 { return GetTickCount(); };
     )"};
     const auto                 conv_of{[&](std::string_view triple) {
-        auto                       ctx{helpers::checked_program(source, {}, triple)};
-        target::target_options     target{.triple_str = std::string{triple}};
-        auto                       machine{UNWRAP(codegen::create_target_machine(target))};
-        codegen::optimizer_options opts{.target_machine = machine.get()};
-        auto                       llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, opts))};
+        auto                             ctx{helpers::checked_program(source, {}, triple)};
+        const target::target_options     target{.triple_str = std::string{triple}};
+        const auto                       machine{UNWRAP(codegen::create_target_machine(target))};
+        const codegen::optimizer_options opts{.target_machine = machine.get()};
+        auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, opts))};
         CHECK_FALSE(llvm::verifyModule(*llvm_mod));
         return UNWRAP(llvm_mod->getFunction("GetTickCount")).getCallingConv();
     }};

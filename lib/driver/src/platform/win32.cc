@@ -10,12 +10,12 @@
 
 #    include <consoleapi.h>
 #    include <consoleapi2.h>
+#    include <cstdio>
 #    include <fcntl.h>
 #    include <handleapi.h>
 #    include <io.h>
 #    include <minwindef.h>
 #    include <processenv.h>
-#    include <stdio.h>
 #    include <winnls.h>
 
 #    include <stdx/profiler.hh>

@@ -32,7 +32,7 @@
 namespace ghoti::tests {
 
 TEST_CASE("Every common triple is one the compiler builds an object for") {
-    codegen::llvm_scope scope;
+    const codegen::llvm_scope scope;
     for (const auto triple : target::common_triples()) {
         INFO(triple);
         CHECK_FALSE(codegen::unsupported_target(triple).has_value());
@@ -42,7 +42,7 @@ TEST_CASE("Every common triple is one the compiler builds an object for") {
         )",
                                                        {},
                                                        triple)};
-        tempfile          object{"common_triple.o"};
+        const tempfile    object{"common_triple.o"};
         llvm::LLVMContext context;
         REQUIRE(
             helpers::emit_object(*ctx, context, object, {.triple_str = std::string{triple}}, {}));
@@ -83,7 +83,7 @@ TEST_CASE("A triple naming something nothing knows is refused with the closest n
 }
 
 TEST_CASE("Target initialization and triple resolution") {
-    codegen::llvm_scope scope;
+    const codegen::llvm_scope scope;
 
     SECTION("Default triple resolves to host") {
         const auto default_triple{target::resolve_target_triple()};
@@ -117,10 +117,10 @@ TEST_CASE("Target initialization and triple resolution") {
 }
 
 TEST_CASE("Target machine creation across architectures") {
-    codegen::llvm_scope scope;
+    const codegen::llvm_scope scope;
 
     SECTION("Host target machine creation") {
-        target::target_options opts;
+        const target::target_options opts;
         REQUIRE(UNWRAP(codegen::create_target_machine(opts)));
     }
 
@@ -132,13 +132,13 @@ TEST_CASE("Target machine creation across architectures") {
                                           "riscv64-unknown-linux-gnu",
                                           "wasm32-unknown-unknown")};
 
-        target::target_options opts{.triple_str = triple};
-        auto                   tm{UNWRAP(codegen::create_target_machine(opts))};
+        const target::target_options opts{.triple_str = triple};
+        auto                         tm{UNWRAP(codegen::create_target_machine(opts))};
         CHECK(tm->getTargetTriple().str().contains(stdx::string::substr(triple, 0, 4)));
     }
 
     SECTION("Invalid target triple returns error") {
-        target::target_options opts{.triple_str = "invalid-unknown-target-triple"};
+        const target::target_options opts{.triple_str = "invalid-unknown-target-triple"};
         CHECK(UNWRAP_ERR(codegen::create_target_machine(opts)).get_error() ==
               codegen::error::TARGET_LOOKUP_FAILED);
     }
@@ -167,13 +167,13 @@ TEST_CASE("Object file emission") {
     )";
 
     SECTION("Emit host object file") {
-        codegen::llvm_scope scope;
-        llvm::LLVMContext   context;
-        auto                ctx{helpers::checked_program(input)};
+        const codegen::llvm_scope scope;
+        llvm::LLVMContext         context;
+        auto                      ctx{helpers::checked_program(input)};
 
-        tempfile                   f{"test_output_host.o"};
-        target::target_options     target_opts{.level = target::opt_level::O2};
-        codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
+        const tempfile                   f{"test_output_host.o"};
+        const target::target_options     target_opts{.level = target::opt_level::O2};
+        const codegen::optimizer_options opt_opts{.level = target::opt_level::O2};
 
         REQUIRE(helpers::emit_object(*ctx, context, f, target_opts, opt_opts));
         CHECK(path_utils::exists(f));
@@ -181,12 +181,12 @@ TEST_CASE("Object file emission") {
     }
 
     SECTION("Emit cross-target object file for Linux x86_64") {
-        codegen::llvm_scope scope;
-        llvm::LLVMContext   context;
-        auto                ctx{helpers::checked_program(input)};
+        const codegen::llvm_scope scope;
+        llvm::LLVMContext         context;
+        auto                      ctx{helpers::checked_program(input)};
 
-        tempfile               f{"test_output_linux_x86_64.o"};
-        target::target_options target_opts{
+        const tempfile               f{"test_output_linux_x86_64.o"};
+        const target::target_options target_opts{
             .triple_str = "x86_64-unknown-linux-gnu",
             .level      = target::opt_level::O2,
         };
@@ -198,12 +198,12 @@ TEST_CASE("Object file emission") {
     }
 
     SECTION("Emit cross-target object file for Windows x86_64 MinGW") {
-        codegen::llvm_scope scope;
-        llvm::LLVMContext   context;
-        auto                ctx{helpers::checked_program(input)};
+        const codegen::llvm_scope scope;
+        llvm::LLVMContext         context;
+        auto                      ctx{helpers::checked_program(input)};
 
-        tempfile               f{"test_output_windows_x86_64.o"};
-        target::target_options target_opts{
+        const tempfile               f{"test_output_windows_x86_64.o"};
+        const target::target_options target_opts{
             .triple_str = "x86_64-w64-windows-gnu",
             .level      = target::opt_level::O1,
         };

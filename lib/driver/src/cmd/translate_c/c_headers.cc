@@ -165,6 +165,7 @@ auto c_header_translator::compiled(const std::filesystem::path&        source,
     }
 
     std::vector<std::filesystem::path> sources;
+    sources.reserve(result.included.size());
     for (const auto& file : result.included) {
         sources.emplace_back(std::filesystem::absolute(file, ec).lexically_normal());
     }

@@ -321,7 +321,7 @@ auto analysis_session::record(sema::outcome&                          out,
         const auto origin{d.origin()};
         const auto before{origin ? manager_.revised_from(origin->path) : stdx::none};
         if (!before || before.get() != origin.get()) { return; }
-        auto& after{*manager_.find_file_module(origin->path)};
+        const auto& after{*manager_.find_file_module(origin->path)};
         if (auto moved{carried(d, *before, after, *manager_.shift_of(after.path), manager_)}) {
             d = std::move(*moved);
         }

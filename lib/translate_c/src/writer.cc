@@ -87,7 +87,7 @@ class writer {
         if (decl.c_name == decl.name) {
             return {fmt::format("extern(\"{}\")", decl.library), named(decl.name)};
         }
-        return {fmt::format("extern(\"{}\", \"{}\")", decl.library, decl.c_name), named(decl.name)};
+        return {fmt::format(R"(extern("{}", "{}"))", decl.library, decl.c_name), named(decl.name)};
     }
 
     auto declare(const declaration& decl, const function_decl& fn) -> void {
