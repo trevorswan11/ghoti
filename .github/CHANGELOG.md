@@ -2219,3 +2219,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: rename, find references and go to definition missed the interface methods called in generic code over `[n]T` or `@Vector(n, T)`, in a generic method, in an `impl` for `@Int(s, n)`, and in a compile-time branch on a length or on `@typeInfo` or `@sizeOf` of a bounded type
 - Fixed: a compile-time branch on an undefined `bool` had no error of its own
 - Fixed: `@backingInt` of an undefined value at compile time crashed the compiler
+- `@cfg (link_libc)` says whether the program's link brings the target's C library (#1487), so code can choose between the C library's way of doing something and its own
+    - It is always true on macOS, and true on Windows when the link brings the MinGW runtime or a C object calls into `ucrtbase`
+    - On Linux it is true when the link names `-lc`, when a shared object it links loads a C library (read from each one's `DT_NEEDED` entries, through the objects those load in turn), or when an object, archive or C source calls a routine only a C library supplies
+    - `--c-runtime` and the manifest's `link.c_runtime` take a new value, `libc`, which brings the target's C library whatever the inputs call for. `none` leaves it out and warns when an input needs it. The language server takes a `cRuntime` setting, or else the workspace manifest's
+    - A library that only an `extern("lib")` declaration names is found after the code is compiled. If it brings the C library into a build that compiled without it, the link is an error that says to pass `--c-runtime libc`
