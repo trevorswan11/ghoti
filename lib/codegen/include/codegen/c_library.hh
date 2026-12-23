@@ -36,9 +36,29 @@ struct c_library_choice {
     bool linked{false};
     // What brings the library, or what would have had `--c-runtime none` not set it aside
     stdx::option<std::string> reason{};
-    // Whether nothing the link names holds the library, so an ELF link has to name it
+    // Whether nothing the link names is the library itself, so an ELF link has to name it
     bool names_library{false};
 };
+
+// A folder that holds an ELF target's C library with the objects a program starts through
+struct elf_c_library {
+    std::filesystem::path dir;
+    // Whether the library is a shared object there, which a link takes over the archive
+    bool shared{true};
+
+    // What goes ahead of a program's own objects, and what goes after its last
+    [[nodiscard]] auto start_objects() const -> std::vector<std::filesystem::path>;
+    [[nodiscard]] auto end_object() const -> std::filesystem::path;
+};
+
+// The library in `dir`, when it holds one with start objects for `triple`'s machine
+[[nodiscard]] auto elf_c_library_in(const std::filesystem::path& dir, const llvm::Triple& triple)
+    -> stdx::option<elf_c_library>;
+
+// The C library a link for `triple` uses: the named folder's, a `-L` folder's, or this machine's
+[[nodiscard]] auto find_elf_c_library(const llvm::Triple&         triple,
+                                      const extra_linker_options& linker_opts)
+    -> stdx::result<elf_c_library, diagnostic>;
 
 // The choice for a link of `linker_opts`'s inputs and libraries, before or after code is compiled
 [[nodiscard]] auto choose_c_library(const llvm::Triple&         triple,

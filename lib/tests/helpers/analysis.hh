@@ -31,7 +31,9 @@ struct analysis_settings {
     target::target_options target_opts{};
     bool                   runtime_safety{true};
     bool                   testing{false};
-    sema::optimize_mode    build_mode{sema::optimize_mode::DEBUG};
+    // What `@cfg (link_libc)` reports, which the entry code is chosen by
+    bool                link_libc{false};
+    sema::optimize_mode build_mode{sema::optimize_mode::DEBUG};
     // The program's entry code is attached, for an executable or, with `testing`, its tests
     bool                entry{false};
     sema::warning_level deprecated_policy{sema::warning_level::WARN};

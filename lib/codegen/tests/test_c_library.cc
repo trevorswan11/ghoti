@@ -73,6 +73,24 @@ auto write_shared(const tempdir&           dir,
         *ctx, context, dir.path / name, {.triple_str = std::string{LINUX}}, {}, linker_opts));
 }
 
+// A stand-in C library's start objects: `_start` calls the program's `main` and never returns
+constexpr std::string_view FAKE_CRT1{R"(
+    extern("c", "main") const program: fn(argc: c_int, argv: ^^u8, envp: ^^u8): c_int;
+    export("_start") const start = fn(): noreturn {
+        _ = program(0, nullptr, nullptr);
+        while (true) {}
+    };
+)"};
+constexpr std::string_view FAKE_CRTI{R"(export("_init") const init = fn(): void {};)"};
+constexpr std::string_view FAKE_CRTN{R"(export("_fini") const fini = fn(): void {};)"};
+
+auto write_fake_c_library(const tempdir& dir) -> void {
+    write_object(FAKE_CRT1, dir.path / "crt1.o");
+    write_object(FAKE_CRTI, dir.path / "crti.o");
+    write_object(FAKE_CRTN, dir.path / "crtn.o");
+    write_shared(dir, "libc.so");
+}
+
 [[nodiscard]] auto chosen(const codegen::extra_linker_options& opts) -> codegen::c_library_choice {
     return UNWRAP(codegen::choose_c_library(linux_triple(), opts));
 }
@@ -173,7 +191,8 @@ TEST_CASE("A shared object that loads a C library brings it, however far down") 
         std::vector<std::string> libraries{library};
         const auto               choice{chosen({.library_paths = dirs, .libraries = libraries})};
         CHECK(choice.linked == linked);
-        CHECK_FALSE(choice.names_library);
+        // The program's own link has to name the library its shared objects only load
+        CHECK(choice.names_library == linked);
         if (linked) { CHECK(UNWRAP(choice.reason).contains("loads 'libc.so'")); }
     }
 
@@ -230,7 +249,7 @@ TEST_CASE("A link can't bring a C library its code was compiled without") {
     const codegen::llvm_scope   scope;
     const stdx::untracked_scope untracked_guard;
     const tempdir               dir{"c_library_surprise"};
-    write_shared(dir, "libc.so");
+    write_fake_c_library(dir);
     write_shared(dir, "libuser.so", {"c"});
 
     llvm::LLVMContext        context;
@@ -241,30 +260,131 @@ TEST_CASE("A link can't bring a C library its code was compiled without") {
     linker_opts.library_paths = dirs;
     linker_opts.libraries     = libraries;
     const target::target_options target_opts{.triple_str = std::string{LINUX}};
-    const auto                   link{[&] {
+    const auto                   link{[&](bool compiled_with) {
         auto ctx{helpers::checked_program(
             R"(pub const main = fn(): i32 { return 0; };)", {}, LINUX, false)};
+        ctx->sema_ctx.link_libc = compiled_with;
+        linker_opts.link_libc   = compiled_with;
         return helpers::emit_executable(*ctx, context, exe, target_opts, {}, linker_opts);
     }};
 
     SECTION("compiled without it") {
-        linker_opts.link_libc = false;
-        const auto linked{link()};
+        const auto linked{link(false)};
         REQUIRE_FALSE(linked);
         const auto message{UNWRAP(linked.error().get_message())};
         CHECK(message.contains("libuser.so loads 'libc.so'"));
         CHECK(message.contains("--c-runtime libc"));
     }
 
-    SECTION("compiled with it, or by a build that never asked") {
-        linker_opts.link_libc = GENERATE(stdx::option<bool>{true}, stdx::option<bool>{});
-        CHECK(link());
-    }
+    SECTION("compiled with it") { CHECK(link(true)); }
 
     SECTION("told to go without") {
-        linker_opts.link_libc = false;
-        linker_opts.runtime   = codegen::c_runtime::NONE;
-        CHECK(link());
+        linker_opts.runtime = codegen::c_runtime::NONE;
+        CHECK(link(false));
+    }
+}
+
+TEST_CASE("A folder is a C library's when it holds the library and its start objects") {
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
+    const tempdir               dir{"c_library_folder"};
+    write_fake_c_library(dir);
+    const auto triple{linux_triple()};
+
+    SECTION("with a shared library") {
+        const auto found{UNWRAP(codegen::elf_c_library_in(dir.path, triple))};
+        CHECK(found.shared);
+        CHECK(found.start_objects() == std::vector{dir.path / "crt1.o", dir.path / "crti.o"});
+        CHECK(found.end_object() == dir.path / "crtn.o");
+    }
+
+    SECTION("with only an archive") {
+        std::filesystem::rename(dir.path / "libc.so", dir.path / "libc.a");
+        CHECK_FALSE(UNWRAP(codegen::elf_c_library_in(dir.path, triple)).shared);
+    }
+
+    SECTION("not without each start object, or the library") {
+        const auto missing{
+            GENERATE(as<std::string_view>{}, "crt1.o", "crti.o", "crtn.o", "libc.so")};
+        CAPTURE(missing);
+        std::filesystem::remove(dir.path / missing);
+        CHECK_FALSE(codegen::elf_c_library_in(dir.path, triple));
+    }
+
+    SECTION("not for another machine") {
+        const llvm::Triple other{target::resolve_target_triple("aarch64-unknown-linux-gnu")};
+        CHECK_FALSE(codegen::elf_c_library_in(dir.path, other));
+    }
+}
+
+TEST_CASE("A Linux link takes its C library from the folder it is told, then from `-L`") {
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
+    const tempdir               dir{"c_library_found"};
+    const tempdir               empty{"c_library_empty"};
+    write_fake_c_library(dir);
+    const auto triple{linux_triple()};
+
+    SECTION("the named folder") {
+        const auto found{UNWRAP(codegen::find_elf_c_library(triple, {.libc_dir = dir.path}))};
+        CHECK(found.dir == dir.path);
+    }
+
+    SECTION("a named folder that isn't one") {
+        const auto found{codegen::find_elf_c_library(triple, {.libc_dir = empty.path})};
+        REQUIRE_FALSE(found);
+        CHECK(UNWRAP(found.error().get_message()).contains("is not a C library folder"));
+    }
+
+    SECTION("a search folder") {
+        std::vector dirs{empty.path, dir.path};
+        CHECK(UNWRAP(codegen::find_elf_c_library(triple, {.library_paths = dirs})).dir == dir.path);
+    }
+
+    SECTION("nowhere, on a machine that isn't the target") {
+        if (codegen::is_native_target(triple)) { return; }
+        const auto found{codegen::find_elf_c_library(triple, {})};
+        REQUIRE_FALSE(found);
+        CHECK(UNWRAP(found.error().get_message()).contains("--libc-dir"));
+    }
+}
+
+TEST_CASE("A Linux program that links a C library starts in the library's start object") {
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
+    const tempdir               dir{"c_library_start"};
+    write_fake_c_library(dir);
+    const auto triple{linux_triple()};
+
+    llvm::LLVMContext            context;
+    const tempfile               exe{"c_library_start_exe"};
+    const target::target_options target_opts{.triple_str = std::string{LINUX}};
+    auto                         linker_opts{helpers::default_linker_options()};
+    linker_opts.runtime  = codegen::c_runtime::LIBC;
+    linker_opts.libc_dir = dir.path;
+    constexpr std::string_view program{R"(
+        threadlocal let mut counter: u64 = 41;
+        pub const main = fn(): i32 { counter += 1; return 0; };
+    )"};
+
+    SECTION("compiled for one") {
+        auto ctx{helpers::checked_program(program, {}, LINUX, false)};
+        ctx->sema_ctx.link_libc = true;
+        linker_opts.link_libc   = true;
+        const auto linked{
+            helpers::emit_executable(*ctx, context, exe, target_opts, {}, linker_opts)};
+        if (!linked) { FAIL(UNWRAP(linked.error().get_message())); }
+        // The library's loader runs the program, which loads the library
+        CHECK(codegen::read_program_interpreter(exe, triple) == codegen::dynamic_linker(triple));
+        CHECK(codegen::needed_libraries(exe) == std::vector<std::string>{"libc.so"});
+    }
+
+    SECTION("compiled for none, whose own `_start` the start object's collides with") {
+        auto       ctx{helpers::checked_program(program, {}, LINUX, false)};
+        const auto linked{
+            helpers::emit_executable(*ctx, context, exe, target_opts, {}, linker_opts)};
+        REQUIRE_FALSE(linked);
+        CHECK(UNWRAP(linked.error().get_message()).contains("'main'"));
     }
 }
 

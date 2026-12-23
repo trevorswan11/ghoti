@@ -38,6 +38,7 @@ namespace {
 
 auto configure(sema::context& ctx, const analysis_settings& settings) -> void {
     ctx.testing     = settings.testing;
+    ctx.link_libc   = settings.link_libc;
     ctx.build_mode  = settings.build_mode;
     ctx.entry_point = settings.entry && !settings.testing;
     DISCARD(ctx.warnings.set("deprecated", settings.deprecated_policy));
@@ -65,6 +66,7 @@ auto configure(sema::context& ctx, const analysis_settings& settings) -> void {
             .build_mode     = ctx.build_mode,
             .runtime_safety = ctx.runtime_safety,
             .testing        = settings.testing,
+            .link_libc      = settings.link_libc,
             .modules        = modules};
 }
 
