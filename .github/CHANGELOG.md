@@ -2237,3 +2237,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An error about a bound such a type can't meet points at the negative impl
     - `ghoti fmt`, the language server's outline and the tree-sitter grammar know the form. A negative impl is not listed as an implementation of its interface
 - Fixed: `@implements(T, I(Name = X))` was always `false`. It now checks the interface and the associated types it pins
+- Negative bounds (#1491): `!I` in a bound asks for a type a negative impl says never implements `I`, as in `where T: !Send`, `x: impl (Show + !Send)` and `interface Rooted : !Send`
+    - Only a negative impl meets it. A type that merely has no impl of `I` does not, so a type gaining an impl later can't change which code is chosen
+    - Inside a body bounded by `T: !I`, `T` can't be used where `I` is required, and can be passed where `!I` is
+    - An impl of an interface that requires `!I` needs `impl !I for T {}` beside it
+    - An unmet `!I` says whether the type implements `I` or simply has no negative impl, and gives the impl that would meet it
+- Fixed: a generic body that passed a bounded type's value to an `impl I` parameter wasn't checked against its bounds. `where T: Show` followed by a call of `fn(x: &impl Send)` with a `&T` is now `BODY_EXCEEDS_BOUNDS`, as the same call through a `where` clause already was
