@@ -133,6 +133,7 @@ namespace {
     case builtin_t::SET_EVAL_UNROLL_LIMIT:
     case builtin_t::SET_EVAL_FRAME_LIMIT:
     case builtin_t::RETURN_ADDRESS:
+    case builtin_t::SPIN_LOOP_HINT:
     case builtin_t::COMPTIME_ALLOC:
     case builtin_t::COMPTIME_FREE:
     case builtin_t::COMPTIME_SEED:            return 0UZ;
@@ -241,6 +242,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::CMPXCHG_WEAK:
     case builtin_t::CMPXCHG_STRONG:
     case builtin_t::FENCE:              return atomics{*this}.builtin_atomic(which, args, src);
+    case builtin_t::SPIN_LOOP_HINT:     return builtin_spin_loop_hint(args, src);
     case builtin_t::BRANCH_HINT:        return builtin_branch_hint(inst, args, src);
     case builtin_t::RESUME:             return generators{*this}.builtin_resume(args, src);
     case builtin_t::SET_RUNTIME_SAFETY: return builtin_set_runtime_safety(args, src);
@@ -1492,6 +1494,15 @@ auto analyzer::builtin_return_address(gsl::span<const ref> args, const source& s
     TRY(require_runtime(src));
     const auto result{builder_.emit_builtin_call("@returnAddress", {}, usize_type)};
     return gir::value{*result, usize_type};
+}
+
+auto analyzer::builtin_spin_loop_hint(gsl::span<const ref> args, const source& src)
+    -> result<operand> {
+    TRY(expect_arity(args, 0, src));
+    // Compile-time code has no other thread to wait for
+    if (is_comptime()) { return void_value(); }
+    DISCARD(builder_.emit_builtin_call("@spinLoopHint", {}, builtin(types::type_kind::VOID_)));
+    return void_value();
 }
 
 auto analyzer::builtin_name_source(const source& src) -> source {

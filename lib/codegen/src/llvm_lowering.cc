@@ -3763,11 +3763,39 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             builder_.CreateFence(to_llvm_ordering(inst.atomic_order.value_or(0)));
             return nullptr;
         }
+        case syntax::builtin_t::SPIN_LOOP_HINT: {
+            emit_spin_loop_hint();
+            return nullptr;
+        }
 
         default: break;
         }
     }
     return emit_call(inst);
+}
+
+auto llvm_lowering::emit_spin_loop_hint() -> void {
+    // Written as assembly so no target feature is asked for, as each is a plain hint encoding
+    const llvm::Triple triple{llvm_module_->getTargetTriple()};
+    const auto         pause{[&]() -> stdx::option<std::string_view> {
+        switch (triple.getArch()) {
+        case llvm::Triple::x86:
+        case llvm::Triple::x86_64:     return "pause";
+        case llvm::Triple::aarch64:
+        case llvm::Triple::aarch64_be: return "isb";
+        case llvm::Triple::arm:
+        case llvm::Triple::thumb:      return "yield";
+        // The `pause` hint's encoding, which an assembler without Zihintpause can't name
+        case llvm::Triple::riscv32:
+        case llvm::Triple::riscv64:    return ".insn i 0x0F, 0, x0, x0, 0x010";
+        default:                       return stdx::none;
+        }
+    }()};
+    if (!pause) { return; }
+    auto* fn_ty{llvm::FunctionType::get(builder_.getVoidTy(), false)};
+    auto* hint{llvm::InlineAsm::get(fn_ty, *pause, "", true)};
+    auto* call{builder_.CreateCall(fn_ty, hint, {})};
+    call->addFnAttr(llvm::Attribute::NoUnwind);
 }
 
 auto llvm_lowering::emit_inline_asm(const gir::instruction& inst) -> llvm::Value* {

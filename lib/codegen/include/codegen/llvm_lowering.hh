@@ -230,6 +230,8 @@ class llvm_lowering {
     // `@vectorLookup` through AArch64's `tbl`
     auto emit_neon_lookup(llvm::Value* table, llvm::Value* indices, u32 len) -> llvm::Value*;
     auto emit_inline_asm(const gir::instruction& inst) -> llvm::Value*;
+    // The target's pause instruction, which a loop waiting on another thread spins with
+    auto emit_spin_loop_hint() -> void;
 
     // Widens or narrows a `@clz`/`@ctz`/`@popCount` intrinsic result to the builtin's sema return
     // type

@@ -1323,6 +1323,8 @@ class analyzer {
                                              const source&        src) -> result<void>;
     [[nodiscard]] auto builtin_return_address(gsl::span<const ref> args, const source& src)
         -> result<operand>;
+    [[nodiscard]] auto builtin_spin_loop_hint(gsl::span<const ref> args, const source& src)
+        -> result<operand>;
     [[nodiscard]] auto builtin_comptime_alloc(gsl::span<const ref> args, const source& src)
         -> result<operand>;
     [[nodiscard]] auto builtin_comptime_free(gsl::span<const ref> args, const source& src)
