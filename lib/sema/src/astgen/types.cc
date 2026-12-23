@@ -144,8 +144,10 @@ auto generator::type_inner(ast::explicit_type_id id) -> ref {
         return add_pl(tag::array_type, writer().ref_field(len).ref_field(elem).u32_field(bits), id);
     }
     case explicit_type_kind::DYN: {
-        const auto&                                   dyn{ast_.get_as<ast::explicit_dyn_type>(id)};
-        const auto                                    iface{type(dyn.interface_type)};
+        const auto& dyn{ast_.get_as<ast::explicit_dyn_type>(id)};
+        const auto  iface{type(dyn.interface_type)};
+        if (dyn.negated) { return add_un(tag::negated_type, iface, 0, id); }
+
         std::vector<std::pair<std::string_view, ref>> bindings;
         bindings.reserve(dyn.assoc_bindings.size());
         for (const auto& binding : dyn.assoc_bindings) {

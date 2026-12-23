@@ -1735,6 +1735,17 @@ auto analyzer::check_bound(analyzer&         sig,
         if (auto fix{TRY(comp::impls{comp_}.derive_fix_for(leaf, iface))}) {
             fixes.emplace_back(std::move(*fix));
         }
+        // Only a negative impl meets a `!I` bound
+        if (const auto never{types::negated_interface(iface)}) {
+            return comp_.report(u_,
+                                at ? src_of(*at) : src,
+                                sema::error::UNSATISFIED_BOUND,
+                                fmt::format("parameter `{}` takes a type that never implements "
+                                            "`{}`, and no negative impl says that of `{}`",
+                                            name,
+                                            comp_.ctx().type_display_name(*never),
+                                            comp_.ctx().type_display_name(leaf)));
+        }
         const auto why{TRY(comp::conformance{comp_}.unmet_binding(leaf, iface))};
         return comp_.report(u_,
                             at ? src_of(*at) : src,
