@@ -729,8 +729,7 @@ auto add_lto_args(std::vector<std::string>& args,
 
 constexpr std::string_view ELF_C_LIBRARY{"c"};
 
-// Code compiled with `@cfg (link_libc)` false can't have a C library arrive at its link where
-// that decides how std makes a thread
+// On hosted ELF, code compiled with `link_libc` false can't have a C library arrive at its link
 [[nodiscard]] auto check_expected_c_library(const llvm::Triple&         triple,
                                             const c_library_choice&     chosen,
                                             const extra_linker_options& linker_opts)

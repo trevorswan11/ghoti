@@ -75,8 +75,7 @@ struct extra_linker_options {
     gsl::span<const std::filesystem::path> c_objects{};
     // The symbol an executable starts at; unset is ghoti's own entry code for the target
     stdx::option<std::string> entry{};
-    // Which C runtime the link brings: the target's own when asked, MinGW's when an archive needs
-    // it
+    // The C runtime the link brings: the target's when asked, MinGW's when an archive needs it
     c_runtime runtime{c_runtime::DETECT};
     // What `@cfg (link_libc)` told the code being linked, unset for code no build compiled
     stdx::option<bool> link_libc{};

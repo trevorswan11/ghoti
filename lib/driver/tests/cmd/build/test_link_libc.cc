@@ -111,8 +111,7 @@ TEST_CASE("A library only the source names turns `link_libc` on when it loads th
                          .dynamic       = true}};
     REQUIRE(user.execute());
 
-    // Only an `extern("user")` declaration names the library, which the build reads before it
-    // decides what `@cfg` says
+    // Only `extern("user")` names the library, which the build reads before it settles `@cfg`
     const auto named{GENERATE(as<std::string_view>{}, "user", "nothing_by_this_name")};
     CAPTURE(named);
     dir.write("main.gh",
