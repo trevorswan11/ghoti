@@ -506,6 +506,16 @@ auto body_edits(std::string_view tag, fixture files) -> void {
     CHECK(workspace.reported_in(workspace.shapes()));
     workspace.edit(workspace.main(), replaced(main, "through.doubled()", "through.area()"));
     CHECK(workspace.revisions() == 13);
+
+    // A name declared outside the bodies is unused or not by what a changed body names
+    const auto spare{shapes + "const spare: i32 = 0;\n"};
+    workspace.edit(workspace.shapes(), spare);
+    CHECK(workspace.reported_in(workspace.shapes()));
+    workspace.edit(workspace.shapes(), replaced(spare, start, "let mut best: i32 = spare;"));
+    CHECK_FALSE(workspace.reported_in(workspace.shapes()));
+    workspace.edit(workspace.shapes(), spare);
+    CHECK(workspace.reported_in(workspace.shapes()));
+    CHECK(workspace.revisions() == 15);
 }
 
 // A statement typed a piece at a time, most of the pieces not yet syntax
