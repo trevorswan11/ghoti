@@ -53,6 +53,7 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
     if (cache) { manager_.set_parse_cache(*cache); }
     // The editor checks test blocks too
     ctx_.testing         = true;
+    ctx_.link_libc       = config.links_c_library();
     ctx_.build_mode      = config.mode;
     ctx_.runtime_safety  = cmd::build::mode_has_runtime_safety(config.mode);
     ctx_.warnings        = config.warnings;

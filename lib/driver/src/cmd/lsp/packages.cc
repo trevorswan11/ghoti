@@ -14,6 +14,7 @@
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
 
+#include "codegen/mingw_runtime.hh"
 #include "codegen/target.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
@@ -88,6 +89,10 @@ auto with_packages(analysis_config              config,
     const auto take{[&](const package::artifact& from) {
         add_missing(config.c_headers.include_dirs, from.include_dirs);
         add_missing(config.c_headers.defines, from.defines);
+        // The first artifact to name a C runtime speaks for the workspace
+        const auto runtime{codegen::parse_c_runtime(from.c_runtime)};
+        const bool named{runtime && *runtime != codegen::c_runtime::DETECT};
+        if (!config.c_runtime && named) { config.c_runtime = runtime; }
     }};
     for (const auto& each : packages->root().declared.artifacts) {
         if (each.when.holds(target)) { take(each); }

@@ -147,4 +147,24 @@ TEST_CASE("an impl its own @[cfg] leaves out is faded whole") {
     CHECK(read<usize>(hints[0]["range"]["end"]["line"]) == 3);
 }
 
+TEST_CASE("ghoti lsp reads `link_libc` from the C runtime its settings name") {
+    constexpr std::string_view source{
+        "@cfg (!link_libc) { comptime { @compileError(\"no C library\"); } }\n"};
+    const auto uri{lsp_session::document_uri("cfg_link_libc.gh")};
+    // The arm is an error where it is kept, and only faded where it is left out
+    const auto only_code{[&](lsp_session& session) {
+        session.open(uri, source);
+        const auto diagnostics = session.diagnostics(uri);
+        REQUIRE(diagnostics.size() == 1);
+        return read<std::string>(diagnostics[0]["code"]);
+    }};
+
+    lsp_session without{{.initialization_options = {{"target", "x86_64-unknown-linux-gnu"}}}};
+    CHECK(only_code(without) == "COMPILE_ERROR_REACHED");
+
+    lsp_session with{
+        {.initialization_options = {{"target", "x86_64-unknown-linux-gnu"}, {"cRuntime", "libc"}}}};
+    CHECK(only_code(with) == "INACTIVE_CFG_ARM");
+}
+
 } // namespace ghoti::tests

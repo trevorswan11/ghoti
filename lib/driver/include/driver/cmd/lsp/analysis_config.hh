@@ -8,6 +8,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "codegen/mingw_runtime.hh"
 #include "codegen/target.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/c_headers.hh"
@@ -35,10 +36,14 @@ struct analysis_config {
     stdx::option<u64> comptime_heap_limit{u64{256} << 20U};
     // What `@comptimeSeed()` gives, the setting's or else the workspace manifest's
     stdx::option<u64> comptime_seed{};
+    // Which C runtime a build would link, the setting's or else the workspace manifest's
+    stdx::option<codegen::c_runtime> c_runtime{};
     // The workspace's package and each one it reaches, with its own imports and features
     std::vector<mod::package_scope> packages{};
 
     [[nodiscard]] auto target_options() const -> target::target_options;
+    // What `@cfg (link_libc)` reports, with no link inputs to look at
+    [[nodiscard]] auto links_c_library() const -> bool;
     [[nodiscard]] auto operator==(const analysis_config& other) const -> bool;
 };
 

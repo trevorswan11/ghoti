@@ -11,6 +11,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "codegen/mingw_runtime.hh"
 #include "codegen/target.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/c_headers.hh"
@@ -136,6 +137,9 @@ auto server_settings::read(json_view options, const std::filesystem::path& root)
     if (!root.empty()) { config.cache_dir = file_cache::local_dir(root); }
     if (const auto steps{options.member("comptimeStepLimit").get_as_opt<u64>()}) {
         config.comptime_step_limit = *steps == 0 ? stdx::none : stdx::option<u64>{steps};
+    }
+    if (const auto runtime{options.member("cRuntime").get_as_opt<std::string>()}) {
+        config.c_runtime = codegen::parse_c_runtime(*runtime);
     }
     if (const auto seed{options.member("comptimeSeed").get_as_opt<u64>()}) {
         config.comptime_seed = seed;
