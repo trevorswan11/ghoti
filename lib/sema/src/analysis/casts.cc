@@ -131,10 +131,12 @@ auto analyzer::builtin_cast(inst_id inst, builtin_t which, gsl::span<const ref> 
             sema::error::ARITY_MISMATCH,
             fmt::format("Builtin expects {} arguments, found {}", count, args.size()));
     }};
-    switch (which) {
-    case builtin_t::SLICE_FROM_PTR: TRY(expect(2)); return slice_from_ptr(inst, args[0], args[1]);
-    default:                        TRY(expect(1)); return unary_cast(inst, which, args[0]);
+    if (which == builtin_t::SLICE_FROM_PTR) {
+        TRY(expect(2));
+        return slice_from_ptr(inst, args[0], args[1]);
     }
+    TRY(expect(1));
+    return unary_cast(inst, which, args[0]);
 }
 
 auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<types::type&> target)
@@ -501,7 +503,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, re
             runtime = TRY(as_runtime(widened, src));
         }
 
-        const auto cast{cast_value(instruction_kind::BIT_CAST, runtime, target)};
+        auto cast{cast_value(instruction_kind::BIT_CAST, runtime, target)};
         TRY(enum_cast_guard(cast, runtime, operand_ref, src));
         return cast;
     }
@@ -521,7 +523,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, re
         auto&      backing{*comp_.ctx().backing_int_type(target, comp_.ptr_bits())};
         const auto coerced{TRY(coerce_to(value, backing, src, {.what = use_site::kind::STORE}))};
         const auto widened{TRY(as_runtime(coerced, src))};
-        const auto cast{cast_value(instruction_kind::BIT_CAST, widened, target)};
+        auto       cast{cast_value(instruction_kind::BIT_CAST, widened, target)};
         TRY(enum_cast_guard(cast, widened, operand_ref, src));
         return cast;
     }
@@ -1483,7 +1485,7 @@ auto analyzer::int_cast_guard(const gir::value& value, const types::type& target
     auto&      scalar_bool{builtin(types::type_kind::BOOL)};
     auto&      bool_type{is_vector ? comp_.ctx().with_lane(from_type, scalar_bool) : scalar_bool};
     const auto bound{[&](const big_int& exact) {
-        const auto scalar{constant(intern_int(pool, exact, from_lane), from_lane)};
+        auto scalar{constant(intern_int(pool, exact, from_lane), from_lane)};
         if (!is_vector) { return scalar; }
         return gir::value{builder_.emit_vector_op(instruction_kind::SPLAT, {scalar}, from_type),
                           from_type};

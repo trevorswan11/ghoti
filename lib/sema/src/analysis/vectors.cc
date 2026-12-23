@@ -392,7 +392,7 @@ auto vectors::vector_binary(const binary_info& info,
 }
 
 auto vectors::vector_unary(tag t, const operand& value, const source& src) -> result<operand> {
-    const auto read{TRY(a_.read_through_reference(value, src))};
+    auto       read{TRY(a_.read_through_reference(value, src))};
     auto&      type{a_.type_of(read)};
     const auto vec{*types::vector_of(type)};
     auto&      lane{vec.underlying};

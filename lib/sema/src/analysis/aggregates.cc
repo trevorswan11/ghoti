@@ -1155,7 +1155,7 @@ auto analyzer::member_of(types::type& owner, std::string_view name, const source
                 }
                 attributes{*this}.warn_deprecated_decl(*n->owner, decl, src);
                 lsp_index{*this}.note_member_decl(src, *n->owner, decl);
-                const auto member{TRY(comp::decls{comp_}.analyze_member(
+                auto member{TRY(comp::decls{comp_}.analyze_member(
                     *n, decl, here ? src : source{*owner_mod.decl_at(decl).node}))};
                 // A method hovers as its signature, which its declaration alone doesn't give
                 if (member.is<function_ref>()) {

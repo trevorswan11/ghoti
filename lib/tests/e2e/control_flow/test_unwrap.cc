@@ -221,7 +221,7 @@ TEST_CASE("`.name(args)?` calls the member of the payload type it is stored as")
             return ok * 10 + (failed - 100);
         };
     )"};
-    CHECK(helpers::compile_and_run(program) == (3 + 4) * 10 + 7);
+    CHECK(helpers::compile_and_run(program) == ((3 + 4) * 10) + 7);
 }
 
 } // namespace ghoti::tests

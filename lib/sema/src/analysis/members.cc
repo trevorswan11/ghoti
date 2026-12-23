@@ -219,7 +219,7 @@ auto analyzer::declare_further_literal(inst_id func, member_context member) -> r
         }
         member.symbol = comp_.lasting_name(fmt::format("{}_{}", base, again));
     }
-    const auto declared{TRY(comp_.declare_function(u_, *declared_, func, member))};
+    auto declared{TRY(comp_.declare_function(u_, *declared_, func, member))};
     if (const auto fn{declared.as_opt<function_ref>()}) { comp_.request_body(*fn->fn); }
     return declared;
 }
@@ -442,7 +442,7 @@ auto analyzer::inner_pointer(ref object_ref, types::type& receiver, const source
 auto analyzer::memory_receiver(ref object_ref, const source& src)
     -> result<stdx::option<comptime_place>> {
     const auto object{TRY(resolve(object_ref, src))};
-    if (const auto through{TRY(memory_target(object, src))}) { return through; }
+    if (auto through{TRY(memory_target(object, src))}) { return through; }
     if (const auto p{object.as_opt<comptime_place>()}) { return *p; }
     return stdx::none;
 }
@@ -753,7 +753,7 @@ auto analyzer::call_method(types::type&               owner,
         for (auto& arg : TRY(spread())) { values.emplace_back(std::move(arg)); }
 
         receiver_first_ = true;
-        const auto result{TRY([&] -> analysis::result<operand> {
+        auto result{TRY([&] -> analysis::result<operand> {
             if (!TRY(memory_place(values.front().value, src)) || is_comptime()) {
                 return call_generic(g, std::move(values), src, src);
             }
@@ -821,7 +821,7 @@ auto analyzer::call_method(types::type&               owner,
     }
 
     // A method given compile-time memory runs at compile time, where alone it may write it
-    const auto result{TRY([&] -> analysis::result<operand> {
+    auto result{TRY([&] -> analysis::result<operand> {
         receiver_first_ = true;
         if (!TRY(memory_place(self.value, src)) || is_comptime()) {
             return calls{*this}.call_with(method, std::move(values), src, false);

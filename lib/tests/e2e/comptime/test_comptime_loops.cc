@@ -136,7 +136,7 @@ TEST_CASE("an `unroll for` body reads a function's parameter at runtime") {
             k = k + 1;
             return scaled(k);
         };
-    )") == 6 * 3 + 2 * 3);
+    )") == (6 * 3) + (2 * 3));
 }
 
 TEST_CASE("`unroll for` unrolls over two arrays in parallel") {
@@ -148,7 +148,7 @@ TEST_CASE("`unroll for` unrolls over two arrays in parallel") {
             unroll for (a, b) |x, y| { sum = sum + x * y; }
             return sum;
         };
-    )") == 1 * 4 + 2 * 5 + 3 * 6);
+    )") == (1 * 4) + (2 * 5) + (3 * 6));
 }
 
 TEST_CASE("`unroll for` unrolls over three iterables (array, range, array) plus a companion "
@@ -175,7 +175,7 @@ TEST_CASE("`unroll for` mixes a parameter pack with an array driver in parallel"
             return sum;
         };
         pub const main = fn(): i32 { return f(1, 2, 3); };
-    )") == 1 * 2 + 2 * 3 + 3 * 5);
+    )") == (1 * 2) + (2 * 3) + (3 * 5));
 }
 
 TEST_CASE("`unroll for`'s parallel iterables must all have the same length") {

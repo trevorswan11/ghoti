@@ -375,7 +375,7 @@ auto comp::decls::symbol_for(const unit& u, decl_id decl, const source& src, boo
 auto comp::decls::scoped_symbol(const unit&           scope,
                                 stdx::option<inst_id> owner,
                                 std::string_view      name) -> result<std::string> {
-    const std::string plain{name};
+    std::string plain{name};
     if (!scope.late && !TRY(collides(plain, true))) { return plain; }
     return fmt::format("m{}.{}", scope_number(scope, owner), name);
 }
@@ -1017,7 +1017,7 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
                "the parser allows one ABI modifier on a declaration");
 
         if (type.get_kind() != types::type_kind::FUNCTION) {
-            const auto value{TRY(declare_extern_global(decl, type))};
+            auto       value{TRY(declare_extern_global(decl, type))};
             const auto attrs{TRY(attributes{a_}.decl_attributes(d, value))};
             const auto symbol{value.as<global_ref>().symbol};
             for (const auto g : a_.comp_.gir().get_globals()) {
@@ -1029,8 +1029,8 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
         }
 
         // Its attributes are the declaration's, for the linker and for `@typeInfo`
-        const auto value{TRY(comp::decls{a_.comp_}.declare_extern(a_.u_, decl, type))};
-        auto&      fn{*value.as<function_ref>().fn};
+        auto  value{TRY(comp::decls{a_.comp_}.declare_extern(a_.u_, decl, type))};
+        auto& fn{*value.as<function_ref>().fn};
         if (!fn.sealed) { fn.attributes = TRY(attributes{a_}.decl_attributes(d, value)); }
         for (const auto gir_fn : a_.comp_.gir().get_functions()) {
             if (gir_fn->get_name() == fn.symbol && gir_fn->get_linkage() == gir::linkage::EXTERN) {
@@ -1273,7 +1273,7 @@ auto decls::analyze_global(decl_id                          decl,
 
     // Heap memory it holds becomes read-only globals, which outlast the compilation
     const auto  index{TRY(a_.freeze_heap(*a_.comptime_value(coerced), src))};
-    const auto  stored{index == *a_.comptime_value(coerced) ? coerced : operand{index}};
+    auto        stored{index == *a_.comptime_value(coerced) ? coerced : operand{index}};
     auto&       type{declared ? *declared : a_.type_of(stored)};
     const bool  is_mutable{d.has(decl_flags::MUT)};
     const auto& data{pool.value_at(index).data};

@@ -110,7 +110,7 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
                              : is_closure ? fmt::format("closure{}", id)
                                           : fmt::format("localfn.{}", id)};
     decl.member.symbol = lasting_name(symbol);
-    const auto declared{TRY(declare_function(u, enclosing.decl, decl.func, decl.member))};
+    auto declared{TRY(declare_function(u, enclosing.decl, decl.func, decl.member))};
 
     // A local function's body is emitted once a runtime use needs it
     if (const auto fn{declared.as_opt<function_ref>()}) {
@@ -385,7 +385,7 @@ auto compilation::declare_comptime_closure(const unit&                        u,
                                            std::vector<stdx::option<operand>> env,
                                            u32 frame) -> result<operand> {
     member.symbol = lasting_name(fmt::format("closure{}", local_count_++));
-    const auto declared{TRY(declare_function(u, enclosing.decl, func, member))};
+    auto declared{TRY(declare_function(u, enclosing.decl, func, member))};
     if (const auto fn{declared.as_opt<function_ref>()}) {
         defer_body(*fn->fn);
         fn->fn->comptime_env = std::move(env);
@@ -911,7 +911,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
         // A generic's instances read the known captures it was declared with
         if (comp::generics{a_.comp_}.is_generic(a_.u_, func)) {
             for (const auto& [slot, value] : folded) { known[slot] = value; }
-            const auto plain{TRY(local_function(func, std::move(known)))};
+            auto plain{TRY(local_function(func, std::move(known)))};
             if (!plain.is<generic_ref>()) { return a_.comp_.needs_runtime(a_.u_, src); }
             return plain;
         }

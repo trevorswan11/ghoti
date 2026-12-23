@@ -133,7 +133,7 @@ TEST_CASE("`unroll for` zips a pack slice with other drivers and a companion ind
             return t;
         };
         pub const main = fn(): i32 { return pairs(@as(u8, 1), @as(i64, 4), @as(u16, 9)); };
-    )") == 3 * 1 + 5 * 2);
+    )") == (3 * 1) + (5 * 2));
 }
 
 TEST_CASE("A closure iterates a slice of the pack it captures") {

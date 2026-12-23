@@ -19,8 +19,8 @@ constexpr u32 MAX_VECTOR_LEN{1U << 12U};
 // A vector's lane type, else `t` itself
 template <typename Type> [[nodiscard]] auto lane_type_of(Type& t) noexcept -> Type& {
     if (const auto v{t.get_data().template as_opt<types::vector>()}) { return v->underlying; }
-    // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter): types live in their context, never
-    // in a temporary
+    // Types live in their context, never in a temporary
+    // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
     return t;
 }
 

@@ -1099,7 +1099,7 @@ auto dyn_objects::dyn_cast_to(types::type&  target,
                              ? known_as<ip::dyn_value>(a_.comp_.constants(), *known)
                              : stdx::none}) {
         const auto vtable{TRY(comp::dyn{a_.comp_}.vtable_for(*applied))};
-        const auto made{TRY([&] -> result<operand> {
+        auto       made{TRY([&] -> result<operand> {
             if (fixed->vtable_symbol != vtable) {
                 return initializers{a_}.union_of(option, variant("none"), a_.void_value(), src);
             }
@@ -1153,7 +1153,7 @@ auto dyn_objects::dyn_cast_to(types::type&  target,
     a_.emit_goto(done);
 
     a_.switch_to(done);
-    const auto result{gir::value{a_.builder_.emit_load(gir::value{slot, option}, option), option}};
+    auto result{gir::value{a_.builder_.emit_load(gir::value{slot, option}, option), option}};
     if (!inferred) { return result; }
     return a_.coerce_to(result, target, src, {.what = use_site::kind::STORE});
 }

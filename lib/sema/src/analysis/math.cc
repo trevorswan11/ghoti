@@ -962,7 +962,7 @@ auto math::analyze_mem_view(inst_id inst) -> result<operand> {
     const auto& src{a_.src_of(inst)};
     const auto  arg_ref{a_.mod().data_of(inst).un.operand};
     const auto  role{a_.mod().data_of(inst).un.aux};
-    const auto  given{TRY(a_.resolve_value(arg_ref, src))};
+    auto        given{TRY(a_.resolve_value(arg_ref, src))};
 
     // At compile time the buffer itself is copied through
     if (a_.is_comptime()) { return given; }

@@ -31,18 +31,18 @@ auto check_overrides() -> stdx::result<void, std::string> {
 
 auto find_stdlib() -> stdx::option<std::filesystem::path> {
     // A set override is used or nothing is, never quietly replaced by the shipped one
-    if (const auto env_path{get_env_path(GHOTI_STDLIB_ENV)}) {
+    if (auto env_path{get_env_path(GHOTI_STDLIB_ENV)}) {
         if (path_utils::is_file(*env_path)) { return env_path; }
         return stdx::none;
     }
 
-    const auto found{find_lib_path("std/std.gh")};
+    auto found{find_lib_path("std/std.gh")};
     if (found && path_utils::is_file(*found)) { return found; }
     return stdx::none;
 }
 
 auto find_start() -> stdx::option<std::filesystem::path> {
-    if (const auto env_path{get_env_path("GHOTI_START")}) {
+    if (auto env_path{get_env_path("GHOTI_START")}) {
         if (path_utils::is_file(*env_path)) { return env_path; }
         return stdx::none;
     }
@@ -50,19 +50,19 @@ auto find_start() -> stdx::option<std::filesystem::path> {
 }
 
 auto find_core() -> stdx::option<std::filesystem::path> {
-    const auto found{find_lib_path("core/core.gh")};
+    auto found{find_lib_path("core/core.gh")};
     if (found && path_utils::is_file(*found)) { return found; }
     return stdx::none;
 }
 
 auto find_build() -> stdx::option<std::filesystem::path> {
-    const auto found{find_lib_path("build/build.gh")};
+    auto found{find_lib_path("build/build.gh")};
     if (found && path_utils::is_file(*found)) { return found; }
     return stdx::none;
 }
 
 auto find_clang_include() -> stdx::option<std::filesystem::path> {
-    if (const auto env_path{get_env_path("GHOTI_CLANG_INCLUDE")}) {
+    if (auto env_path{get_env_path("GHOTI_CLANG_INCLUDE")}) {
         if (path_utils::exists(*env_path)) { return env_path; }
         return stdx::none;
     }
@@ -70,7 +70,7 @@ auto find_clang_include() -> stdx::option<std::filesystem::path> {
 }
 
 auto find_mingw_runtimes() -> stdx::option<std::filesystem::path> {
-    if (const auto env_path{get_env_path("GHOTI_MINGW_RUNTIME")}) {
+    if (auto env_path{get_env_path("GHOTI_MINGW_RUNTIME")}) {
         if (path_utils::exists(*env_path)) { return env_path; }
         return stdx::none;
     }

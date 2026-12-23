@@ -687,11 +687,10 @@ auto parser::parse_statement(syntax::semicolon_behavior behavior)
     const auto nesting{TRY(enter_nesting())};
     // Not all decls are public so the condition needs to be rechecked
     if (current_token_is(syntax::token_type_t::PUBLIC)) {
-        switch (peek_token_.type) {
-        case syntax::token_type_t::IMPORT: return import_stmt::parse(*this);
-        default:                           return decl_stmt::parse(*this);
-        }
-    } else if (current_token_is(syntax::token_type_t::COMPTIME)) {
+        if (peek_token_is(syntax::token_type_t::IMPORT)) { return import_stmt::parse(*this); }
+        return decl_stmt::parse(*this);
+    }
+    if (current_token_is(syntax::token_type_t::COMPTIME)) {
         if (peek_token_is(syntax::token_type_t::LBRACE)) { return block_stmt::parse(*this, true); }
         if (peek_token_is(syntax::token_type_t::LET)) { return decl_stmt::parse(*this); }
         // `comptime x = ...` / `comptime x: T` is a declaration missing its `let mut`; an

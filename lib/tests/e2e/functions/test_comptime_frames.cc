@@ -271,7 +271,7 @@ TEST_CASE("A `gen fn` method and a pack generator run at compile time") {
         };
         const BOTH: i32 = both();
         pub const main = fn(): i32 { return @rem(BOTH, 256); };
-    )") == (12 * 1'000 + 456) % 256);
+    )") == ((12 * 1'000) + 456) % 256);
 }
 
 TEST_CASE("A table a generator fills at compile time is a runtime constant") {

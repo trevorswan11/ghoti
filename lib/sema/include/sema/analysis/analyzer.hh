@@ -777,7 +777,7 @@ class analyzer {
     [[nodiscard]] auto string_as_slice(std::string_view text, types::type& slice_type)
         -> gir::value;
     [[nodiscard]] auto emit_panic(std::string_view message, const source& src) -> result<void>;
-    [[nodiscard]] auto emit_panic(gir::value message, source_location at, const source& src)
+    [[nodiscard]] auto emit_panic(const gir::value& message, source_location at, const source& src)
         -> result<void>;
     // Calls the weak handler `name` with a message and the location it reports
     [[nodiscard]] auto call_handler(std::string_view  name,

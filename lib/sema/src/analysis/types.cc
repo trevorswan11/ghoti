@@ -1057,8 +1057,7 @@ auto type_checks::analyze_func(inst_id inst) -> result<operand> {
             auto       member{a_.member_context_here()};
             member.symbol = a_.comp_.lasting_name(
                 fmt::format("statement{}", node ? node->get_index() : std::to_underlying(inst)));
-            const auto declared{
-                TRY(a_.comp_.declare_function(a_.u_, *a_.statement_, inst, member))};
+            auto declared{TRY(a_.comp_.declare_function(a_.u_, *a_.statement_, inst, member))};
             if (const auto fn{declared.as_opt<function_ref>()}) { a_.comp_.request_body(*fn->fn); }
             return declared;
         }

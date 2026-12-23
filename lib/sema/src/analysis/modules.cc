@@ -102,7 +102,7 @@ auto modules::analyze_import(inst_id inst) -> result<operand> {
 
 auto modules::module_member(const module_ref& m, std::string_view name, const source& src)
     -> result<operand> {
-    const auto value{TRY(comp::modules{a_.comp_}.module_member(m, name, a_.u_, src))};
+    auto value{TRY(comp::modules{a_.comp_}.module_member(m, name, a_.u_, src))};
     if (const auto decl{module_decl(m, name)}) {
         attributes{a_}.warn_deprecated_decl(*m.target, *decl, src);
         lsp_index{a_}.note_member_decl(src, *m.target, *decl);

@@ -722,7 +722,7 @@ auto analyzer::memory_place(const operand& op, const source& src)
         }};
     }
 
-    const auto p{named_place(*memory)};
+    auto       p{named_place(*memory)};
     const auto through{types::pointee_of(type_of(op))};
     const bool twins{p && through && sentinel_twins(type_of(operand{*p}), *through)};
     if (p && memory->is_recast && !twins) {
@@ -1158,7 +1158,7 @@ auto analyzer::view_of(const operand& object, const source& src)
     }};
 
     if (const auto p{held.as_opt<comptime_place>()}) { return array_view(*p, 0, stdx::none); }
-    if (const auto bytes{heap_bytes{*this}.byte_view_of(held)}) { return bytes; }
+    if (auto bytes{heap_bytes{*this}.byte_view_of(held)}) { return bytes; }
 
     const auto index{comptime_value(held)};
     const auto place{TRY(memory_place(held, src))};
@@ -1311,7 +1311,7 @@ auto analyzer::with_length(ip::index slice, ip::index len, const source& src) ->
 
 auto analyzer::pointed_view(const operand& held, const source& src)
     -> result<stdx::option<memory_view>> {
-    if (const auto bytes{heap_bytes{*this}.byte_view_of(held)}) { return bytes; }
+    if (auto bytes{heap_bytes{*this}.byte_view_of(held)}) { return bytes; }
     const auto at{TRY(memory_place(held, src))};
     if (!at || at->path.empty()) { return stdx::none; }
     auto parent{*at};
@@ -1397,7 +1397,7 @@ auto analyzer::comptime_destination(const operand& target, const source& src)
     }};
 
     if (const auto p{target.as_opt<comptime_place>()}) {
-        if (const auto referent{TRY(through(load_comptime(*p)))}) { return referent; }
+        if (auto referent{TRY(through(load_comptime(*p)))}) { return referent; }
         return *p;
     }
 
@@ -2375,7 +2375,7 @@ auto analyzer::store_destination(const operand& target, const source& src) -> re
 
 auto analyzer::analyze_load(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
-    const auto  target{TRY(resolve(mod().data_of(inst).un.operand, src))};
+    auto        target{TRY(resolve(mod().data_of(inst).un.operand, src))};
     if (const auto comptime_slot{target.as_opt<comptime_place>()}) {
         return load_comptime(*comptime_slot);
     }
@@ -2426,7 +2426,7 @@ auto analyzer::analyze_move(inst_id inst) -> result<operand> {
     // An immutable binding is its value, which has no storage of its own to leave undefined
     if (mod().tag_of(*as_inst(from)) != tag::alloc_mut) { return resolve_value(from, src); }
     const auto target{TRY(resolve(from, src))};
-    const auto taken{TRY(analyze_load(inst))};
+    auto       taken{TRY(analyze_load(inst))};
     if (const auto memory{target.as_opt<comptime_place>()}) {
         auto& type{comp_.alloc_at(*memory).type.value_or(builtin(types::type_kind::UNDEFINED))};
         const auto gone{comp_.constants().intern(ip::undefined_value{}, type)};
@@ -2569,9 +2569,9 @@ auto analyzer::declaration_use(const operand& value, bool as_place, const source
                             "time");
     }
 
-    auto&       type{*global->type};
-    const auto  address{builder_.emit_global_addr(std::string{global->symbol}, type, false)};
-    const place slot{.address = gir::value{address, type}, .pointee = &type, .is_mutable = true};
+    auto&      type{*global->type};
+    const auto address{builder_.emit_global_addr(std::string{global->symbol}, type, false)};
+    place      slot{.address = gir::value{address, type}, .pointee = &type, .is_mutable = true};
     if (as_place) { return slot; }
 
     // A tagged union is read where it is used, so its tag is checked in place

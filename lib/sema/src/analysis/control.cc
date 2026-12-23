@@ -975,11 +975,11 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
 auto analyzer::analyze_ret_value(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     if (!fn_) { return return_outside_function(src); }
-    const auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
-    auto&      ret{*fn_->return_type};
+    auto  value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
+    auto& ret{*fn_->return_type};
     if (ret.get_kind() == types::type_kind::AUTO) { return value; }
 
-    const auto returned{TRY(coerce_to(value, ret, src, {.what = use_site::kind::RETURN}))};
+    auto returned{TRY(coerce_to(value, ret, src, {.what = use_site::kind::RETURN}))};
     if (is_comptime() || ret.get_kind() == types::type_kind::VOID_) { return returned; }
     return operand{TRY(as_runtime(returned, src))};
 }

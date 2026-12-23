@@ -104,8 +104,8 @@ class dyn {
     [[nodiscard]] static auto interface_methods(const nominal& iface)
         -> std::vector<interface_method>;
     // The interface's wrapper a call of `name` with `written` arguments goes to, else `name`
-    [[nodiscard]] auto defaulted_method(const nominal& iface, std::string_view name, usize written)
-        -> std::string;
+    [[nodiscard]] static auto
+    defaulted_method(const nominal& iface, std::string_view name, usize written) -> std::string;
     // The vtable of an impl's interface for its target, made and its methods requested on first use
     [[nodiscard]] auto vtable_for(impl_instance& applied) -> result<std::string_view>;
     // Whether `u` is the `builtin` module, whose interfaces the language may compute

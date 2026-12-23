@@ -81,7 +81,7 @@ TEST_CASE("Constructor patterns nest in each other and under views") {
             const n = count(&small) * 10 + count(&wide) + boxes(bs);
             return @as(i32, @intCast(n)) + deep(bb) + @as(i32, if (some(&o)) 1 else 0);
         };
-    )")) == 3 * 10 + 1 + 2 + 9 + 1);
+    )")) == (3 * 10) + 1 + 2 + 9 + 1);
 }
 
 TEST_CASE("A constructor pattern names the constructor through an alias, and binds the instance") {
@@ -259,7 +259,7 @@ TEST_CASE("A defaulted argument reads an earlier constructor pattern parameter")
             return a.unwrap_or(1) * 10 + b;
         };
         pub const main = fn(): i32 { return g() + g(.some(2)) * 2; };
-    )")) == 14 + 22 * 2);
+    )")) == 14 + (22 * 2));
 }
 
 TEST_CASE("A member call settles a constructor pattern on its arguments' types") {

@@ -303,7 +303,7 @@ auto c_header_writer::name_of(const types::type& type) -> spelled {
         return stdx::err{fmt::format("'{}' has no name to declare it under in C", shown(type))};
     }
     const auto ident{as_identifier(*written)};
-    const auto base{is_reserved(ident) ? ident + "_" : ident};
+    auto       base{is_reserved(ident) ? ident + "_" : ident};
     if (!planning_) {
         auto name{unique_name(base)};
         names_.emplace(&type, name);

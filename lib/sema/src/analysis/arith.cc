@@ -1252,7 +1252,7 @@ auto arith::fold_unary(tag t, const operand& value, types::type& type) -> stdx::
 
 auto arith::analyze_int_only(inst_id inst) -> result<operand> {
     const auto& src{a_.src_of(inst)};
-    const auto  value{TRY(a_.resolve_value(a_.mod().data_of(inst).un.operand, src))};
+    auto        value{TRY(a_.resolve_value(a_.mod().data_of(inst).un.operand, src))};
     const auto& type{a_.type_of(value)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
     if (!types::is_integer(type.get_kind()) && type.get_kind() != types::type_kind::COMPTIME_INT) {
@@ -1445,7 +1445,7 @@ auto arith::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
     const auto  rhs_body{rec.body_field()};
     // A reference side is read for the `bool` it refers to, as other operators read one
     const auto given{TRY(a_.resolve_value(lhs_ref, src))};
-    const auto lhs{TRY(read_reference(given, src))};
+    auto       lhs{TRY(read_reference(given, src))};
     auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
 
     // Both sides of a vector `and` / `or` run, combining lane by lane
@@ -1512,7 +1512,7 @@ auto arith::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
         // A right side that returns or traps leaves nothing after it to read the result
         if (a_.jump_ || a_.terminated()) { return operand{pool.intern(!is_and, bool_type)}; }
         ASSERT(out.yielded, "a right side that doesn't jump or trap yields its value");
-        const auto rhs{TRY(as_bool(*out.yielded))};
+        auto rhs{TRY(as_bool(*out.yielded))};
         if (a_.is_comptime() || !a_.gir_fn_ || a_.comptime_value(rhs)) { return rhs; }
 
         // A runtime body keeps the result in its slot, where both paths meet at one load

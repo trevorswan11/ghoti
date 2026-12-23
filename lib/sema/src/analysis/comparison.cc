@@ -180,7 +180,7 @@ auto comparisons::compare_through_interfaces(tag               t,
         auto& type{a_.type_of(value)};
         if (a_.type_of(given).get_kind() == types::type_kind::REFERENCE) { return given; }
         if (written && !converted) {
-            const auto  stored{TRY(a_.resolve(*written, src))};
+            auto        stored{TRY(a_.resolve(*written, src))};
             const auto& stored_type{a_.type_of(stored)};
             if (stored_type.get_kind() == types::type_kind::REFERENCE &&
                 types::is_same_unqualified(*types::pointee_of(stored_type), type)) {

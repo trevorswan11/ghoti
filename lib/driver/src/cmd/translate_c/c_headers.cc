@@ -136,7 +136,7 @@ auto c_header_translator::compiled(const std::filesystem::path&        source,
     key.add(how.bitcode ? "bitcode" : "object");
     key.add(how.debug_info ? "debug" : "bare");
     for (const auto& flag : opts_.flags) { key.add(flag); }
-    const auto cached{
+    auto cached{
         cache_dir_ / "c" /
         fmt::format("{}-{:016x}.{}", found.stem().string(), key.value(), how.bitcode ? "bc" : "o")};
     const auto reuse{[&] {
@@ -200,8 +200,8 @@ auto c_header_translator::translated(const std::filesystem::path& header,
     // One file per header, way of reading it and compiler, so the same import is the same module
     auto key{key_of(*found)};
     key.add(library);
-    const auto cached{cache_dir_ / "c" /
-                      fmt::format("{}-{:016x}.gh", found->stem().string(), key.value())};
+    auto cached{cache_dir_ / "c" /
+                fmt::format("{}-{:016x}.gh", found->stem().string(), key.value())};
 
     const auto reuse{[&] {
         if (!file_cache::is_current(cached)) { return false; }

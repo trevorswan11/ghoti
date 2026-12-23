@@ -447,7 +447,7 @@ auto generator::add_import(ast::node_id node, const ast::import_stmt& import) ->
 }
 
 auto generator::test_name(const ast::test_stmt& test) -> stdx::option<std::string> {
-    const auto description{test.description.transform(
+    auto description{test.description.transform(
         [&](ast::string_handle d) { return std::string{ast_.get_as<ast::string_expr>(d).value}; })};
     if (!test.subject && decl_path_.empty()) { return description; }
 
@@ -1218,7 +1218,7 @@ auto generator::fill_pl(inst_id inst, tag t, record_writer& record) -> void {
 }
 
 auto generator::yields(ref value, source src) -> void {
-    DISCARD(add_un(tag::yield, value, 0, src));
+    DISCARD(add_un(tag::yield, value, 0, std::move(src)));
 }
 
 auto lower_module(const mod::module_t& mod, const settings& cx) -> lowered {

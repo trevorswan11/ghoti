@@ -667,7 +667,7 @@ auto initializers::evaluate_field_default(types::type&          type,
         const auto  typed{TRY(
             owner.coerce_to(*out.yielded, st.type_at(index), at, {.what = use_site::kind::STORE}))};
         const auto  known{owner.comptime_value(typed)};
-        const auto  value{known ? operand{*known} : operand{TRY(owner.as_runtime(typed, at))}};
+        auto        value{known ? operand{*known} : operand{TRY(owner.as_runtime(typed, at))}};
         // This function carries on where the default's code ended
         a_.builder_.set_segment(*owner.builder_.get_segment());
         return value;
@@ -826,7 +826,7 @@ auto initializers::init_array(inst_id inst, types::type& type, const source& src
     }
 
     // Known elements leave a value vector folds may still read
-    const gir::value loaded{a_.builder_.emit_load(gir::value{slot, type}, type), type};
+    gir::value loaded{a_.builder_.emit_load(gir::value{slot, type}, type), type};
     if (known.size() == len && std::ranges::all_of(known, [](auto k) { return k.has_value(); })) {
         vectors{a_}.remember_built(
             loaded, a_.comp_.constants().intern(ip::aggregate_value{std::move(known)}, type));

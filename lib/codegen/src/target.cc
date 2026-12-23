@@ -404,8 +404,8 @@ namespace {
 [[nodiscard]] auto riscv_abi_name(const llvm::TargetMachine& machine) -> std::string {
     const auto requested{machine.Options.MCOptions.getABIName()};
     if (!requested.empty()) { return requested.str(); }
-    const std::string base{machine.getTargetTriple().isRISCV64() ? "lp64" : "ilp32"};
-    const auto&       info{machine.getMCSubtargetInfo()};
+    std::string base{machine.getTargetTriple().isRISCV64() ? "lp64" : "ilp32"};
+    const auto& info{machine.getMCSubtargetInfo()};
     for (const auto* extension : {"e", "d", "f"}) {
         if (info.checkFeatures(fmt::format("+{}", extension))) { return base + extension; }
     }

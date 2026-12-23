@@ -1262,7 +1262,7 @@ auto analyzer::builtin_field(gsl::span<const ref> args, const source& src) -> re
 
     // `@field` reads a field through a pointer without checking it for null
     const auto field_name{TRY(field_name_of(args[1], src))};
-    const auto value{TRY(field_value(args[0], field_name, src, false))};
+    auto       value{TRY(field_value(args[0], field_name, src, false))};
 
     // On a type it reads only static data, never a method to bind
     const auto owner{comptime_value(TRY(resolve(args[0], src)))};
@@ -1515,7 +1515,7 @@ auto analyzer::builtin_expect(gsl::span<const ref> args, const source& src, bool
 
     auto&      ctx{comp_.ctx()};
     const auto cond{TRY(resolve_value(args.front(), src))};
-    const auto checked{TRY(condition(cond, src))};
+    auto       checked{TRY(condition(cond, src))};
     const auto text{string_literal(mod(), args, 1)};
     if (args.size() > 1 && !text) { return expect_with_message(checked, args[1], src, require); }
     auto&      text_type{ctx.get_slice(types::mut::CONSTANT, false, ctx.get_int(8, false))};

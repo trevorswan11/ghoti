@@ -261,7 +261,7 @@ struct server_child {
     const auto      dir{std::filesystem::temp_directory_path(ec)};
     if (ec) { return stdx::none; }
     const auto    now{std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now())};
-    const auto    path{dir / fmt::format("ghoti-lsp-crash-{:%Y%m%d-%H%M%S}.json", now)};
+    auto          path{dir / fmt::format("ghoti-lsp-crash-{:%Y%m%d-%H%M%S}.json", now)};
     std::ofstream file{path};
     if (!file) { return stdx::none; }
     file << report.dump();

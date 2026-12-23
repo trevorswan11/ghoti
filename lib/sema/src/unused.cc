@@ -176,7 +176,8 @@ class writes {
         }
         ++at;
         if (type(at) != BW_OR) { return false; }
-        while (++at < tokens_.size() && type(at) != BW_OR) {}
+        ++at;
+        while (at < tokens_.size() && type(at) != BW_OR) { ++at; }
         return type(at + 1) == DOT && type(at + 2) == AWAIT;
     }
 

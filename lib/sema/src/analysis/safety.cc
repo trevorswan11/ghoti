@@ -177,7 +177,7 @@ auto analyzer::emit_panic(std::string_view message, const source& src) -> result
         string_slice(message, message_type), comp_.location_of(u_, src).one_based(), src);
 }
 
-auto analyzer::emit_panic(gir::value message, source_location at, const source& src)
+auto analyzer::emit_panic(const gir::value& message, source_location at, const source& src)
     -> result<void> {
     TRY(call_handler(PANIC_HANDLER, message, at, src));
     builder_.emit_unreachable();

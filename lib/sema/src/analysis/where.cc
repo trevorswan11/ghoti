@@ -82,7 +82,7 @@ auto where::failed_where_item(gsl::span<const where_check> items)
                             ctx.type_display_name(iface)));
         }
         for (const auto each : TRY(where_subjects(item.subject, at))) {
-            if (const auto failure{TRY(unmet_bound(i, *each, iface, at))}) { return failure; }
+            if (auto failure{TRY(unmet_bound(i, *each, iface, at))}) { return failure; }
         }
     }
     return stdx::option<where_failure>{};

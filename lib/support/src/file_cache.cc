@@ -90,7 +90,7 @@ auto each_stamp(const std::filesystem::path& cached, Visit&& visit) -> void {
 
 auto project_root(const std::filesystem::path& folder) -> std::filesystem::path {
     std::error_code ec;
-    const auto      start{std::filesystem::absolute(folder, ec)};
+    auto            start{std::filesystem::absolute(folder, ec)};
     for (auto dir{start}; !dir.empty(); dir = dir.parent_path()) {
         if (path_utils::is_file(dir / MANIFEST_NAME)) { return dir; }
         if (dir == dir.parent_path()) { break; }

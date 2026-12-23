@@ -245,7 +245,7 @@ auto locate_compiler_rt(const codegen::compiler_rt_options& options)
         if (std::filesystem::is_regular_file(*options.root, ec)) { return options.root; }
         return stdx::none;
     }
-    if (const auto path{get_env_path("GHOTI_COMPILER_RT")}) {
+    if (auto path{get_env_path("GHOTI_COMPILER_RT")}) {
         if (std::filesystem::is_regular_file(*path, ec)) { return path; }
         return stdx::none;
     }

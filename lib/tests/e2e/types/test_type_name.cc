@@ -35,7 +35,7 @@ TEST_CASE("`@typeName` of a user struct reports its declared name") {
             let s = @typeName(Point);
             return @intCast(i32, s.len) * 10 + @as(i32, s[0]) + @as(i32, s[4]) - 187;
         };
-    )") == (5 * 10 + 'P' + 't' - 187));
+    )") == ((5 * 10) + 'P' + 't' - 187));
 }
 
 TEST_CASE("`@typeName` of a user enum reports its declared name") {
@@ -46,7 +46,7 @@ TEST_CASE("`@typeName` of a user enum reports its declared name") {
             let s = @typeName(Color);
             return @intCast(i32, s.len) * 10 + @as(i32, s[0]);
         };
-    )") == (5 * 10 + 'C'));
+    )") == ((5 * 10) + 'C'));
 }
 
 TEST_CASE("`@typeName` takes the type of a value expression") {
@@ -58,7 +58,7 @@ TEST_CASE("`@typeName` takes the type of a value expression") {
             let s = @typeName(@TypeOf(w));
             return @intCast(i32, s.len) * 10 + @as(i32, s[0]) - 100;
         };
-    )") == (6 * 10 + 'W' - 100));
+    )") == ((6 * 10) + 'W' - 100));
 }
 
 TEST_CASE("`@typeName` of a pointer type renders structurally") {

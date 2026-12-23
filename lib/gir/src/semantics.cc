@@ -554,7 +554,7 @@ auto fold_wide_int(int_op op, int_domain domain, const big_int& lhs, const big_i
     case int_op::SUB:
     case int_op::MUL: {
         // Plain arithmetic stays in range, as `+%` and the other wrapping operators need not
-        const auto v{exact()};
+        auto v{exact()};
         if (v.fits(domain.bits, domain.is_signed)) { return v; }
         return stdx::err{int_fault::OVERFLOW_};
     }
@@ -585,8 +585,8 @@ auto fold_wide_int(int_op op, int_domain domain, const big_int& lhs, const big_i
             const bool remainder{op == int_op::REM || op == int_op::MOD};
             return stdx::err{remainder ? int_fault::MODULO_BY_ZERO : int_fault::DIVISION_BY_ZERO};
         }
-        const auto quotient{l / r};
-        const auto remainder{l % r};
+        auto quotient{l / r};
+        auto remainder{l % r};
         if (!quotient.fits(domain.bits, domain.is_signed)) {
             return stdx::err{int_fault::OVERFLOW_};
         }
@@ -616,8 +616,8 @@ auto fold_wide_shift(int_op op, int_domain domain, const big_int& lhs, i128 amou
         return wrap_wide(l.shl(static_cast<u64>(amount)), domain);
     case int_op::SAT_SHL: {
         if (l.is_zero()) { return big_int{}; }
-        const auto limit{l.is_negative() ? big_int::min_of(domain.bits, domain.is_signed)
-                                         : big_int::max_of(domain.bits, domain.is_signed)};
+        auto limit{l.is_negative() ? big_int::min_of(domain.bits, domain.is_signed)
+                                   : big_int::max_of(domain.bits, domain.is_signed)};
         if (!in_range) { return limit; }
         return clamp_wide(l.shl(static_cast<u64>(amount)), domain);
     }
@@ -633,7 +633,7 @@ auto fold_wide_shift(int_op op, int_domain domain, const big_int& lhs, i128 amou
 
 auto fold_wide_unary(int_unary_op op, int_domain domain, const big_int& value)
     -> int_result<big_int> {
-    const auto v{wrap_wide(value, domain)};
+    auto       v{wrap_wide(value, domain)};
     const auto pattern{[&] { return v.to_words(domain.bits); }};
     switch (op) {
     case int_unary_op::NEG:

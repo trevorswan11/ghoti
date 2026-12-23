@@ -245,7 +245,7 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     // `x.name(args)` waiting for its result type calls the impl that type picks
     if (const auto by_result{op.as_opt<implicit_call>()};
         by_result && mod().tag_of(by_result->inst) == tag::field_call) {
-        const auto made{TRY(call_by_result(by_result->inst, target, src))};
+        auto made{TRY(call_by_result(by_result->inst, target, src))};
         return operand{TRY(coerce_to(made, target, src, {.what = use_site::kind::STORE}))};
     }
 

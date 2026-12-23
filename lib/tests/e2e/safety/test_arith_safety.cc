@@ -115,7 +115,7 @@ TEST_CASE("well-formed arithmetic is unaffected by the safety checks") {
             let mut s: i32 = 3;
             return (a * b) / (b - 2) + (a % b) - (a << s) / 100 - (-b);   // 700/5 + 2 - 8 - (-7)
         };
-    )") == (700 / 5 + 2 - 8 + 7));
+    )") == ((700 / 5) + 2 - 8 + 7));
 }
 
 TEST_CASE("unsigned +%, -%, *% wrap without trapping") {
