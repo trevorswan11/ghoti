@@ -3706,7 +3706,7 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
         parser.advance(); // current == :
         do {
             if (!requirements.empty()) { parser.advance(); } // current == +
-            requirements.emplace_back(TRY(explicit_type::parse(parser)));
+            requirements.emplace_back(TRY(parse_interface_bound(parser)));
         } while (parser.peek_token_is(tt::PLUS));
     }
     TRY(parser.expect_peek(tt::LBRACE));

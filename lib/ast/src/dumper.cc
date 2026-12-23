@@ -1460,7 +1460,12 @@ auto dumper::visit(explicit_type_id, const explicit_expr_type& type) -> void {
 
 auto dumper::visit(explicit_type_id, const explicit_dyn_type& dyn) -> void {
     PROFILE_FUNCTION();
-    fmt::println(out_, "{}{}", indent_.current_branch(), dyn.bare ? "BoundType" : "DynType");
+    fmt::println(out_,
+                 "{}{}",
+                 indent_.current_branch(),
+                 dyn.negated ? "NegatedBound"
+                 : dyn.bare  ? "BoundType"
+                             : "DynType");
     if (!dyn.assoc_bindings.empty()) {
         const indent::guard g{indent_, false};
         fmt::println(out_, "{}Bindings:", indent_.current_branch());
