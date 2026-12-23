@@ -11,9 +11,11 @@
 #include "codegen/llvm_scope.hh"
 #include "codegen/mingw_runtime.hh"
 #include "driver/clap/error.hh"
+#include "driver/cmd/build/executable.hh"
 #include "driver/cmd/build/library.hh"
 #include "driver/cmd/build/object.hh"
 #include "driver/cmd/build/options.hh"
+#include "support/subprocess.hh" // IWYU pragma: keep
 #include "support/tempfile.hh"
 #include "support/test.hh"
 #include "target/options.hh"
@@ -135,5 +137,75 @@ TEST_CASE("Asking for a C library where the target has none fails the build") {
     CHECK_FALSE(built.built);
     CHECK(built.said.contains("links no C library"));
 }
+
+TEST_CASE("A folder named for the C library has to hold one") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"link_libc_dir"};
+    dir.write("main.gh", "pub const main = fn(): i32 { return 0; };\n");
+    std::ostringstream said;
+    cmd::build_exe     build{{.input_path  = dir.path / "main.gh",
+                              .output_path = dir.path / "main",
+                              .target_opts = {.triple_str = "x86_64-unknown-linux-gnu"},
+                              .c_runtime   = codegen::c_runtime::LIBC,
+                              .libc_dir    = dir.path},
+                             said};
+    CHECK_FALSE(build.execute());
+    CHECK(said.str().contains("is not a C library folder"));
+}
+
+// Only a Linux machine has a C library to start a Linux program through and run it
+#ifdef __linux__
+TEST_CASE("A Linux program that links the C library starts through it and runs beside it") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"link_libc_run"};
+    // Declared by hand, since the machine may have no C library headers to include
+    dir.write("hooks.c", R"(
+int close(int fd);
+int* __errno_location(void);
+
+static int constructed;
+__attribute__((constructor)) static void construct(void) { constructed = 7; }
+int was_constructed(void) { return constructed; }
+
+int failed_close(void) {
+    close(-1);
+    return *__errno_location();
+}
+)");
+    // Before the C library started the program, its thread pointer was replaced and this crashed
+    dir.write("main.gh", R"(
+import std;
+
+threadlocal let mut counter: u64 = 41;
+
+extern const was_constructed: extern fn(): c_int;
+extern const failed_close: extern fn(): c_int;
+
+pub const main = fn(args: [][:0]u8): u8 {
+    counter += 1;
+    if (!@cfgValue(link_libc)) return 1;
+    if (was_constructed() != 7) return 2;
+    if (failed_close() != 9) return 3;
+    if (counter != 42) return 4;
+    if (args.len != 2) return 5;
+    return match (std.process.env_var(std.heap.page_allocator, "GHOTI_LINK_LIBC_PROBE")) {
+        .ok(|_|) => 0,
+        .err(|_|) => 6,
+    };
+};
+)");
+    // Either the flag brings the library, or the C object's own calls do
+    const auto     runtime{GENERATE(codegen::c_runtime::LIBC, codegen::c_runtime::DETECT)};
+    const auto     exe{dir.path / "main"};
+    cmd::build_exe build{{.input_path    = dir.path / "main.gh",
+                          .output_path   = exe,
+                          .extra_objects = {dir.path / "hooks.c"},
+                          .c_runtime     = runtime,
+                          .c_headers     = {.no_system_includes = true}}};
+    REQUIRE(build.execute());
+    CHECK(UNWRAP(spawn_child(mock_argv{"env", "GHOTI_LINK_LIBC_PROBE=1", exe.string(), "one"})) ==
+          0);
+}
+#endif
 
 } // namespace ghoti::tests

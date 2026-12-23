@@ -219,6 +219,16 @@ auto package_cmd::flags_for(const package::graph&    packages,
             }
         }
     }
+    if (raw.libc_dir.empty()) {
+        raw.libc_dir = artifact.libc_dir.string();
+        for (const auto& each : packages.packages) {
+            if (!raw.libc_dir.empty()) { break; }
+            raw.libc_dir = each.scripted.libc_dir.string();
+            if (raw.libc_dir.empty() && &each != &packages.packages.front()) {
+                raw.libc_dir = each.declared.library(packages.target)->libc_dir.string();
+            }
+        }
+    }
     // What a package's script found is needed wherever the package's code ends up
     for (const auto& each : packages.packages) {
         const auto& found{each.scripted};

@@ -90,6 +90,13 @@ pub const emit = fn(output: build.ScriptOutput): void {
         },
         .none => write(".none"),
     }
+    write(", .libc_dir = ");
+    match (output.link.libc_dir) {
+        .some(|dir|) => {
+            _ = std.io.print(".some({:?})", dir);
+        },
+        .none => write(".none"),
+    }
     write(" } }\n");
 };
 

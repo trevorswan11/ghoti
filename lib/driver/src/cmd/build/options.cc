@@ -187,6 +187,12 @@ auto add_c_runtime_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -
                      "The MinGW lib directory (holding crt2.o) that runtime comes from, in place "
                      "of the one that ships with ghoti")
         ->type_name("DIR");
+    subcmd
+        ->add_option("--libc-dir",
+                     opts.libc_dir,
+                     "The folder (holding crt1.o and libc) a Linux link takes its C library "
+                     "from, in place of this machine's own")
+        ->type_name("DIR");
 }
 
 auto add_stack_size_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
@@ -548,6 +554,8 @@ auto options::process_raw(const raw_options&   raw,
 
     stdx::option<std::filesystem::path> mingw_dir;
     if (!raw.mingw_dir.empty()) { mingw_dir.emplace(std::filesystem::absolute(raw.mingw_dir)); }
+    stdx::option<std::filesystem::path> libc_dir;
+    if (!raw.libc_dir.empty()) { libc_dir.emplace(std::filesystem::absolute(raw.libc_dir)); }
 
     return options{
         .input_path        = std::move(input_path),
@@ -572,6 +580,7 @@ auto options::process_raw(const raw_options&   raw,
         .debug_info        = debug_info,
         .c_runtime  = codegen::parse_c_runtime(raw.c_runtime).value_or(codegen::c_runtime::DETECT),
         .mingw_dir  = std::move(mingw_dir),
+        .libc_dir   = std::move(libc_dir),
         .stack_size = raw.stack_size == 0 ? stdx::none : stdx::option<u64>{raw.stack_size},
         .mode       = *mode,
         .runtime_safety    = mode_has_runtime_safety(*mode),
@@ -967,6 +976,7 @@ auto compilation::linker_options() -> codegen::extra_linker_options {
     linker_opts.runtime    = opts_.c_runtime;
     linker_opts.link_libc  = link_libc_;
     linker_opts.mingw_dir  = opts_.mingw_dir;
+    linker_opts.libc_dir   = opts_.libc_dir;
     linker_opts.stack_size = opts_.stack_size;
     linker_opts.c_objects  = c_objects_;
     if (opts_.compiler_rt) { linker_opts.compiler_rt.emplace(runtime::make_compiler_rt_options()); }

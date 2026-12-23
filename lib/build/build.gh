@@ -104,6 +104,9 @@ pub const Link = struct {
     pub c_runtime: CRuntime = .detect,
     /// The MinGW lib folder (with `crt2.o`) the runtime comes from; `.none` is the shipped one
     pub mingw_dir: builtin.Option([]u8) = .none,
+    /// The folder (with `crt1.o` and libc) a Linux link takes its C library from; `.none` is
+    /// the machine's own
+    pub libc_dir: builtin.Option([]u8) = .none,
 };
 
 /// Which C runtime a link brings, which `@cfg (link_libc)` reports

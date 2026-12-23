@@ -75,7 +75,7 @@ TEST_CASE("A manifest is read into the package it declares") {
             .name = "checks",
             .kind = .tests,
             .root = "src/lib.gh",
-            .link = .{ .c_runtime = .libc },
+            .link = .{ .c_runtime = .libc, .libc_dir = .some("vendor/libc") },
         },
     },
     .profiles = &.{
@@ -118,6 +118,8 @@ TEST_CASE("A manifest is read into the package it declares") {
     CHECK(library.mingw_dir.empty());
     CHECK(manifest.artifacts[2].kind == package::artifact_kind::TESTS);
     CHECK(manifest.artifacts[2].c_runtime == "libc");
+    CHECK(manifest.artifacts[2].libc_dir == package.dir.path / "vendor" / "libc");
+    CHECK(exe.libc_dir.empty());
 
     // `debug` and `release` come first, each declared profile over what it inherits
     REQUIRE(manifest.profiles.size() == 4);

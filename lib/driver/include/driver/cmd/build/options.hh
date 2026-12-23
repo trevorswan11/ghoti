@@ -83,6 +83,8 @@ struct raw_options {
     std::string c_runtime{"detect"};
     // `--mingw-dir`: the MinGW lib directory that runtime comes from, empty for the shipped one
     std::string mingw_dir;
+    // `--libc-dir`: the folder a Linux link takes its C library from, empty for the machine's own
+    std::string libc_dir;
     // `--stack-size` in bytes, zero when not given
     u64                      stack_size{0};
     std::vector<std::string> warnings;
@@ -145,6 +147,7 @@ struct options {
     bool                                keeps_output{true};
     codegen::c_runtime                  c_runtime{codegen::c_runtime::DETECT};
     stdx::option<std::filesystem::path> mingw_dir{};
+    stdx::option<std::filesystem::path> libc_dir{};
     // `--stack-size`: how far an executable's stack may grow, over the 16 MiB default
     stdx::option<u64>    stack_size{};
     sema::optimize_mode  mode{sema::optimize_mode::DEBUG};
