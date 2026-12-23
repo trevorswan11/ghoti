@@ -1728,6 +1728,24 @@ auto analyzer::check_bound(analyzer&         sig,
         auto& iface{pool.type_at(*index)};
         if (TRY(comp::conformance{comp_}.implements(leaf, iface))) { continue; }
 
+        // Inside a check, a stand-in falling short is the checked body's to answer for
+        const auto stand_in{comp_.checking_bounds()
+                                ? comp::bounded_bodies{comp_}.stand_in_within(leaf)
+                                : stdx::none};
+        if (stand_in) {
+            const auto info{comp::bounded_bodies{comp_}.stand_in_of(*stand_in)};
+            if (!info || info->dependent) { return stdx::err{stop::POISON}; }
+            return bounded_bodies{*this}.exceeds_bounds(
+                *stand_in,
+                fmt::format("'{}' passes '{}' to '{}', which requires '{}: {}'",
+                            info->generic,
+                            comp_.ctx().type_display_name(leaf),
+                            g.name,
+                            comp_.ctx().type_display_name(leaf),
+                            comp_.ctx().type_display_name(iface)),
+                src);
+        }
+
         record_reader               p{m, m.data_of(param).pl.extra};
         const auto                  name{p.str_field()};
         const auto                  at{arg.written.and_then(as_inst)};
