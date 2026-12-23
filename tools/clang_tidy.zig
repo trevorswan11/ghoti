@@ -99,7 +99,7 @@ const Scanner = struct {
         while (index < visited.count()) : (index += 1) {
             const path = visited.keys()[index];
             const scanned = (try self.get(path)).?;
-            hasher.update(path);
+            hasher.update(withoutCacheDir(path));
             hasher.update(&scanned.digest);
 
             for (scanned.includes) |include| {
@@ -284,7 +284,7 @@ pub fn run(gpa: Allocator, io: Io, options: Options) !void {
         hasher.update(&tool);
         hasher.update(config);
         for (arguments) |argument| {
-            hasher.update(argument);
+            hasher.update(withoutCacheDir(argument));
             hasher.update("\x00");
         }
         // A source the tree no longer has lingers in the database until its fragment is dropped
@@ -451,6 +451,20 @@ fn normalized(gpa: Allocator, path: []const u8) ![]const u8 {
         first = false;
     }
     return out.items;
+}
+
+/// The path past a build cache output directory, whose name changes with how its contents were
+/// made though the contents, which are hashed themselves, may not
+fn withoutCacheDir(path: []const u8) []const u8 {
+    const marker = ".zig-cache";
+    const start = std.mem.indexOf(u8, path, marker) orelse return path;
+    // `.zig-cache`, `o` and the directory's hash each end at a run of separators
+    var rest = path[start..];
+    for (0..3) |_| {
+        const sep = std.mem.indexOfAny(u8, rest, "/\\") orelse return path;
+        rest = std.mem.trimStart(u8, rest[sep..], "/\\");
+    }
+    return rest;
 }
 
 fn inScope(path: []const u8, scopes: []const []const u8) bool {
