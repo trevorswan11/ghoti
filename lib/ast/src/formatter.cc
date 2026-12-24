@@ -995,11 +995,12 @@ auto formatter::format_struct(const struct_expr& node, usize close_line) -> synt
         keyword,
         [&](const struct_expr::field& field) -> syntax::doc_id {
             std::vector<syntax::doc_id> parts;
-            parts.emplace_back(
-                with_attributes(field.attributes,
-                                doc_manager_.concat({field.is_public() ? doc_manager_.text("pub ")
-                                                                       : doc_manager_.nil(),
-                                                     format(field.name)})));
+            parts.emplace_back(with_attributes(
+                field.attributes,
+                doc_manager_.concat(
+                    {field.is_public() ? doc_manager_.text("pub ") : doc_manager_.nil(),
+                     field.is_mutable ? doc_manager_.text("mut ") : doc_manager_.nil(),
+                     format(field.name)})));
             parts.emplace_back(doc_manager_.text(": "));
             parts.emplace_back(format(field.explicit_type));
             if (field.default_value) {

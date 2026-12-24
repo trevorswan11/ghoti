@@ -248,6 +248,15 @@ TEST_CASE("formatter round-trips types") {
           "let mut m: &dyn Map(Key = []u8, Value = i32) = undefined;\n");
 }
 
+TEST_CASE("formatter keeps a field's `mut` after its `pub` and attributes") {
+    CHECK(format_source("const S = struct { mut   a: u32, pub  mut b: u8, c: u8 };") ==
+          "const S = struct { mut a: u32, pub mut b: u8, c: u8 };\n");
+    CHECK(format_source("const S = struct { @[align(8)]  mut a: u32 = 1 };") ==
+          "const S = struct { @[align(8)] mut a: u32 = 1 };\n");
+    CHECK(format_source("const S = struct {\n    mut a: u32,\n    const B = 1;\n};") ==
+          "const S = struct {\n    mut a: u32,\n\n    const B = 1;\n};\n");
+}
+
 TEST_CASE("formatter keeps a negative impl's `!` beside its interface") {
     CHECK(format_source("impl  ! Show for P {\n}") == "impl !Show for P {}\n");
     CHECK(format_source("impl(T: type) !a.Send for Box(T) where T: Marked {}") ==

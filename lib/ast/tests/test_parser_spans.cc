@@ -146,6 +146,52 @@ TEST_CASE("interface_expr records associated items and required vs default metho
     CHECK_FALSE(ast.get_as<ast::function_expr>(*iface.methods[2].signature).is_type_expr);
 }
 
+TEST_CASE("struct_expr records which fields are `mut`, alone or after `pub` and attributes") {
+    ghoti::arena arena;
+    auto         ast{helpers::parse(R"(const S = struct {
+    mut hits: u32,
+    pub mut seen: u8 = 0,
+    @[align(8)] mut wide: u64,
+    name: u8,
+    pub tag: u8,
+
+    const LIMIT = 1;
+};
+)",
+                                    arena)};
+
+    const auto& decl{ast.get_as<ast::decl_stmt>(*ast.begin())};
+    REQUIRE(decl.value);
+    const auto& st{ast.get_as<ast::struct_expr>(*decl.value)};
+    REQUIRE(st.fields.size() == 5);
+    CHECK(st.fields[0].is_mutable);
+    CHECK_FALSE(st.fields[0].is_public());
+    CHECK(st.fields[1].is_mutable);
+    CHECK(st.fields[1].is_public());
+    CHECK(st.fields[1].default_value.has_value());
+    CHECK(st.fields[2].is_mutable);
+    CHECK(st.fields[2].explicit_alignment().has_value());
+    CHECK_FALSE(st.fields[3].is_mutable);
+    CHECK_FALSE(st.fields[4].is_mutable);
+    CHECK(st.fields[4].is_public());
+}
+
+TEST_CASE("A leading `mut` field makes a named struct, and a `mut` type a tuple") {
+    ghoti::arena arena;
+    auto         ast{helpers::parse("const S = struct { mut a: u32 };\n"
+                                    "const T = struct { ^mut u8, u8 };\n",
+                                    arena)};
+
+    auto        it{ast.begin()};
+    const auto& named{ast.get_as<ast::struct_expr>(*ast.get_as<ast::decl_stmt>(*it).value)};
+    REQUIRE(named.fields.size() == 1);
+    CHECK(named.fields[0].is_mutable);
+    CHECK_FALSE(named.is_tuple());
+    ++it;
+    const auto& tuple{ast.get_as<ast::struct_expr>(*ast.get_as<ast::decl_stmt>(*it).value)};
+    CHECK(tuple.is_tuple());
+}
+
 TEST_CASE("impl_stmt distinguishes trait, inherent, and parameterized forms") {
     ghoti::arena arena;
     auto         inherent{helpers::parse("impl File { pub const f = fn(&self): void {}; }", arena)};

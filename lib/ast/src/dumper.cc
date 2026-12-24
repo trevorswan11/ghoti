@@ -863,6 +863,10 @@ auto dumper::visit(stdx::option<node_id>, const struct_expr& node) -> void {
                 const indent::guard g_ident{indent_, false};
                 fmt::println(out_, "{}Public: {}", indent_.current_branch(), field.is_public());
             }
+            if (field.is_mutable) {
+                const indent::guard g_ident{indent_, false};
+                fmt::println(out_, "{}Mutable: true", indent_.current_branch());
+            }
 
             const auto has_default{field.default_value.has_value()};
             const auto alignment{field.explicit_alignment()};
