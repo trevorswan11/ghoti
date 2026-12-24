@@ -885,6 +885,7 @@ auto for_loop_expr::parse(ast::parser& parser, bool is_unrolled)
                                start_token);
     }
 
+    const auto               errors_before{parser.recovered_errors()};
     std::vector<expr_handle> iterables;
     bool                     iterables_force_break{false};
     {
@@ -898,6 +899,10 @@ auto for_loop_expr::parse(ast::parser& parser, bool is_unrolled)
             iterables.emplace_back(iterable);
 
             if (!parser.peek_token_is(syntax::token_type_t::RPAREN)) {
+                if (parser.cuts_header(syntax::token_type_t::COMMA)) {
+                    return parser.header_alone(
+                        parser.peek_error(syntax::token_type_t::RPAREN), iterable, errors_before);
+                }
                 TRY(parser.expect_peek(syntax::token_type_t::COMMA));
                 iterables_force_break = parser.peek_token_is(syntax::token_type_t::RPAREN);
             }
@@ -906,10 +911,14 @@ auto for_loop_expr::parse(ast::parser& parser, bool is_unrolled)
 
     TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
     if (!parser.peek_token_is(syntax::token_type_t::BW_OR)) {
-        return make_syntax_err("For loops must contain the same number of captures iterables, "
-                               "which can be discarded with an underscore",
-                               syntax::error::FOR_ITERABLE_CAPTURE_MISMATCH,
-                               start_token);
+        syntax::diagnostic error{"For loops must contain the same number of captures iterables, "
+                                 "which can be discarded with an underscore",
+                                 syntax::error::FOR_ITERABLE_CAPTURE_MISMATCH,
+                                 start_token};
+        if (parser.cuts_header(syntax::token_type_t::BW_OR)) {
+            return parser.header_alone(std::move(error), iterables.back(), errors_before);
+        }
+        return stdx::err{std::move(error)};
     }
 
     // Captures take on something similar to zig's capture syntax
@@ -959,6 +968,10 @@ auto for_loop_expr::parse(ast::parser& parser, bool is_unrolled)
     }
 
     // Loops must have a well formed block and may have an alternate in non-break cases
+    if (parser.cuts_header(syntax::token_type_t::LBRACE)) {
+        return parser.header_alone(
+            parser.peek_error(syntax::token_type_t::LBRACE), iterables.back(), errors_before);
+    }
     TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
     block_handle block{TRY(block_stmt::parse(parser))};
     for (const auto& capture : captures | std::views::reverse) {
@@ -2202,6 +2215,8 @@ auto if_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::di
         parser.advance();
     }
 
+    const auto errors_before{parser.recovered_errors()};
+
     // `if comptime a else b` has no condition: it branches on the evaluation context itself
     stdx::option<expr_handle> condition;
     if (!comptime_condition || parser.peek_token_is(syntax::token_type_t::LPAREN)) {
@@ -2216,20 +2231,34 @@ auto if_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::di
 
         const ast::parser::compile_time_scope cx_scope{parser, comptime_condition};
         condition.emplace(TRY(parser.parse_expression()));
+        if (parser.cuts_header(syntax::token_type_t::RPAREN)) {
+            return parser.header_alone(
+                parser.peek_error(syntax::token_type_t::RPAREN), *condition, errors_before);
+        }
         TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
     }
     const auto payload_capture{condition ? TRY(try_parse_capture(parser)) : stdx::none};
 
+    // With its branch still to be written, the next line's statement isn't one
+    if (condition && parser.ends_before_body(start_token, errors_before)) {
+        return parser.header_alone(
+            parser.peek_error(syntax::token_type_t::LBRACE), *condition, errors_before);
+    }
+
     // The consequence and alternate are trivially handled by restricted statement parsers
+    const auto header_end{parser.mark_statement()};
     parser.advance();
-    const auto consequence{wrap_captured_body(
-        parser,
-        payload_capture,
-        TRY(parser.parse_restricted_statement(syntax::error::ILLEGAL_IF_BRANCH,
-                                              syntax::semicolon_behavior::ALLOWED)),
-        comptime_condition,
-        false)};
-    auto       alternate{TRY(try_parse_capturing_alternate(
+    auto branch{parser.parse_restricted_statement(syntax::error::ILLEGAL_IF_BRANCH,
+                                                  syntax::semicolon_behavior::ALLOWED)};
+    if (!branch) {
+        if (header_end && condition && parser.rewind_to_header(*header_end, branch.error())) {
+            return parser.header_alone(std::move(branch.error()), *condition, errors_before);
+        }
+        return stdx::err{std::move(branch.error())};
+    }
+    const auto consequence{
+        wrap_captured_body(parser, payload_capture, *branch, comptime_condition, false)};
+    auto alternate{TRY(try_parse_capturing_alternate(
         parser, payload_capture.has_value(), syntax::error::ILLEGAL_IF_BRANCH))};
     if (alternate.body) {
         alternate.body = wrap_captured_body(
@@ -2687,6 +2716,9 @@ auto label_expr::parse(ast::parser& parser, expr_handle name)
                          parser.current_token_is(token_type_t::UNROLL)};
     const auto raw_stmt{TRY(parser.parse_statement(
         loop_body ? syntax::semicolon_behavior::ALLOWED : syntax::semicolon_behavior::REQUIRE))};
+    // A loop with its body still to be written has nothing to label, only what did read
+    const auto unread{parser.get_ast().get_as_opt<expr_stmt>(raw_stmt)};
+    if (unread && unread->expression.is<error_expr>()) { return unread->expression; }
     const auto body{TRY(deconstruct_body(parser, raw_stmt))};
 
     return parser.add_expr<label_expr>(
@@ -2981,15 +3013,23 @@ auto match_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax:
                                start_token);
     }
 
+    const auto errors_before{parser.recovered_errors()};
     const auto matcher{TRY(parse_compile_time_expression(parser, is_comptime))};
-    TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
-
-    TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
+    for (const auto expected : {syntax::token_type_t::RPAREN, syntax::token_type_t::LBRACE}) {
+        if (parser.cuts_header(expected)) {
+            return parser.header_alone(parser.peek_error(expected), matcher, errors_before);
+        }
+        TRY(parser.expect_peek(expected));
+    }
     if (parser.peek_token_is(syntax::token_type_t::RBRACE)) {
         parser.advance();
-        return make_syntax_err("Match expressions must have at least one arm",
-                               syntax::error::ARMLESS_MATCH_EXPR,
-                               start_token);
+        syntax::diagnostic error{"Match expressions must have at least one arm",
+                                 syntax::error::ARMLESS_MATCH_EXPR,
+                                 start_token};
+        if (parser.recovers()) {
+            return parser.header_alone(std::move(error), matcher, errors_before);
+        }
+        return stdx::err{std::move(error)};
     }
 
     std::vector<arm> arms;
@@ -3626,7 +3666,12 @@ auto while_loop_expr::parse(ast::parser& parser, bool is_unrolled)
                                start_token);
     }
 
+    const auto errors_before{parser.recovered_errors()};
     const auto condition{TRY(parse_compile_time_expression(parser, is_unrolled))};
+    if (parser.cuts_header(syntax::token_type_t::RPAREN)) {
+        return parser.header_alone(
+            parser.peek_error(syntax::token_type_t::RPAREN), condition, errors_before);
+    }
     TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
     const auto payload_capture{TRY(try_parse_capture(parser))};
 
@@ -3646,10 +3691,19 @@ auto while_loop_expr::parse(ast::parser& parser, bool is_unrolled)
         }
 
         continuation.emplace(TRY(parser.parse_expression()));
+        if (parser.cuts_header(syntax::token_type_t::RPAREN)) {
+            return parser.header_alone(
+                parser.peek_error(syntax::token_type_t::RPAREN), *continuation, errors_before);
+        }
         TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
     }
 
     // Loops must have a well formed block and may have an alternate in non-break cases
+    if (parser.cuts_header(syntax::token_type_t::LBRACE)) {
+        return parser.header_alone(parser.peek_error(syntax::token_type_t::LBRACE),
+                                   continuation.value_or(condition),
+                                   errors_before);
+    }
     TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
     const block_handle block{
         wrap_captured_block(parser, payload_capture, TRY(block_stmt::parse(parser)), is_unrolled)};
