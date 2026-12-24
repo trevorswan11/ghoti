@@ -2010,6 +2010,8 @@ pub const StructFieldInfo = struct {
     pub excludes: Option(ExcludedRange) = .none,
     /// Whether the field is marked `@[flatten]`, exposing its fields directly on the struct.
     pub is_flattened: bool = false,
+    /// Whether the field is `mut`, written through a shared reference to the struct.
+    pub is_mut: bool = false,
 };
 
 /// Type descriptor for `@Struct(fields, layout, backing_bits)`.

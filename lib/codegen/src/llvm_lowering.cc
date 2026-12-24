@@ -82,6 +82,7 @@
 #include "types/kinds.hh"
 #include "types/names.hh"
 #include "types/numbers.hh"
+#include "types/ownership.hh"
 #include "types/type.hh"
 #include "types/valid_range.hh"
 #include "types/vectors.hh"
@@ -962,9 +963,10 @@ auto llvm_lowering::anonymous_pointee(gsl::span<const ip::index> pointee,
     for (const auto value : pointee) { elems.emplace_back(const_to_llvm(value, elem_ty)); }
     if (std::ranges::contains(elems, nullptr)) { return nullptr; }
     auto* arr_ty{llvm::ArrayType::get(elem_ty, elems.size())};
+    // A `mut` field is written through the reference, so what holds one isn't read-only
     auto* data_gv{new llvm::GlobalVariable{*llvm_module_,
                                            arr_ty,
-                                           true,
+                                           !types::holds_mutable_field(*elem),
                                            llvm::GlobalValue::PrivateLinkage,
                                            llvm::ConstantArray::get(arr_ty, elems),
                                            ".ref.data"}};

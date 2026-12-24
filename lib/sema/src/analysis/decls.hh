@@ -44,7 +44,8 @@ class decls {
     // A module-level `comptime let mut`, a compile-time allocation of its own
     [[nodiscard]] auto comptime_global(const decl& d, const source& src) -> result<operand>;
     // A global the linker provides, declared with its type alone
-    [[nodiscard]] auto declare_extern_global(decl_id decl, types::type& type) -> result<operand>;
+    [[nodiscard]] auto declare_extern_global(decl_id decl, types::type& type, const source& src)
+        -> result<operand>;
     [[nodiscard]] auto analyze_global(decl_id                          decl,
                                       const operand&                   value,
                                       stdx::option<types::type&>       declared,

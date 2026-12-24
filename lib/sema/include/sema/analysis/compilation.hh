@@ -586,6 +586,9 @@ class compilation {
     // Resolves `t`'s fields the first time something needs them, detecting cycles
     [[nodiscard]] auto require_fields(const unit& u, const source& use, types::type& t)
         -> result<void>;
+    // Whether `t` is a struct with a `mut` field or holds one by value, resolving what it holds
+    [[nodiscard]] auto holds_mutable_field(const unit& u, const source& use, types::type& t)
+        -> result<bool>;
     // Whether some type's fields are being resolved, which a slice field's element waits out
     [[nodiscard]] auto resolving_fields() const noexcept -> bool { return fields_depth_ != 0; }
     // Whether `t` is a struct, union or enum no declaration has named

@@ -601,6 +601,8 @@ struct struct_expr {
         explicit_type_id             explicit_type;
         stdx::option<expr_handle>    default_value;
         stdx::option<attribute_list> attributes;
+        // Declared `mut`: writable through a shared reference to the struct
+        bool is_mutable{false};
 
         [[nodiscard]] constexpr auto is_public() const noexcept -> bool {
             return name->get_token_type() == syntax::token_type_t::PUBLIC;

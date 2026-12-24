@@ -438,8 +438,9 @@ auto type_body_of(const found_declaration& found) -> stdx::option<std::string> {
     }
     if (st) {
         for (const auto& field : st->fields) {
-            lines.emplace_back(fmt::format("{}{}: {},",
+            lines.emplace_back(fmt::format("{}{}{}: {},",
                                            field.is_public() ? "pub " : "",
+                                           field.is_mutable ? "mut " : "",
                                            name_of(field.name),
                                            written(field.explicit_type)));
         }

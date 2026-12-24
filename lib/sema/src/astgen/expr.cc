@@ -292,10 +292,12 @@ auto generator::identifier(const source& src, source_location at, std::string_vi
                 // A capture listed as a copy or a shared read can't be written
                 const auto listed{std::ranges::find_if(hit->crossed, [&](const auto& boundary) {
                     const auto entry{boundary->listed.find(name)};
-                    return entry != boundary->listed.end() &&
-                           (entry->second.how == ast::closure_capture::mode::COPY ||
-                            entry->second.how == ast::closure_capture::mode::MOVE ||
-                            entry->second.how == ast::closure_capture::mode::SHARED);
+                    if (entry == boundary->listed.end()) { return false; }
+                    // A part of a shared capture may be a `mut` field, which Sema knows
+                    const auto how{entry->second.how};
+                    return how == ast::closure_capture::mode::COPY ||
+                           how == ast::closure_capture::mode::MOVE ||
+                           (how == ast::closure_capture::mode::SHARED && !writing_part_);
                 })};
                 if (listed != hit->crossed.end() || (b.is_capture_copy && hit->crossed.empty())) {
                     const bool shared{listed != hit->crossed.end() &&
@@ -558,13 +560,19 @@ auto generator::field_builtin_name(ast::node_id id) const -> stdx::option<std::s
     return text->value;
 }
 
+auto generator::place_of_part(ast::expr_handle h, use u) -> place_result {
+    const auto outer{std::exchange(writing_part_, u == use::MUTATE)};
+    const auto restore{gsl::finally([&] { writing_part_ = outer; })};
+    return place(h, u);
+}
+
 auto generator::place(ast::expr_handle h, use u, bool assigned) -> place_result {
     const ast::node_id id{h};
     const auto         inner{u == use::MUTATE ? use::MUTATE : use::PLACE};
     const u32          mutated{u == use::MUTATE ? flags::MUTATED : 0U};
     if (id.is<ast::identifier_expr>()) { return identifier_node(id, u); }
     if (const auto dot{ast_.get_as_opt<ast::dot_expr>(id)}) {
-        const auto object{place(dot->object, inner)};
+        const auto object{place_of_part(dot->object, inner)};
         return {add_pl(tag::field_ptr,
                        writer()
                            .ref_field(object.value)
@@ -577,7 +585,7 @@ auto generator::place(ast::expr_handle h, use u, bool assigned) -> place_result 
     }
     if (const auto index{ast_.get_as_opt<ast::index_expr>(id)};
         index && !index->index.is<ast::range_expr>()) {
-        const auto object{place(index->array, inner)};
+        const auto object{place_of_part(index->array, inner)};
         const auto at{expr(index->index)};
         return {add_pl(tag::elem_ptr,
                        writer()
@@ -590,7 +598,7 @@ auto generator::place(ast::expr_handle h, use u, bool assigned) -> place_result 
     // `@field(x, "name")` names the field as `x.name` does
     if (const auto name{field_builtin_name(id)}) {
         const auto& call{ast_.get_as<ast::call_expr>(id)};
-        const auto  object{place(call.arguments[0].as<ast::expr_handle>(), inner)};
+        const auto  object{place_of_part(call.arguments[0].as<ast::expr_handle>(), inner)};
         return {add_pl(tag::field_ptr,
                        writer()
                            .ref_field(object.value)

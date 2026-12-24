@@ -395,6 +395,8 @@ struct struct_t {
     bool is_pinned{false};
     // `@[layout(.declared)]`: fields stay in declaration order
     bool is_declared_order{false};
+    // Whether each field is `mut`, for a struct with no declaration in any AST
+    gsl::span<const bool> field_mutable{};
 
     [[nodiscard]] constexpr auto is_bit_packed() const noexcept -> bool {
         return is_packed && !is_c_abi;
@@ -407,6 +409,19 @@ struct struct_t {
     [[nodiscard]] constexpr auto is_field_public(usize idx) const noexcept -> bool {
         if (idx < ast_fields.size()) { return ast_fields[idx].is_public(); }
         return idx < field_public.size() && field_public[idx];
+    }
+
+    // Whether field `idx` is `mut`, written through a shared reference to the struct
+    [[nodiscard]] constexpr auto is_field_mutable(usize idx) const noexcept -> bool {
+        if (idx < ast_fields.size()) { return ast_fields[idx].is_mutable; }
+        return idx < field_mutable.size() && field_mutable[idx];
+    }
+
+    [[nodiscard]] constexpr auto has_mutable_field() const noexcept -> bool {
+        for (usize i{0}; i < fields.size(); ++i) {
+            if (is_field_mutable(i)) { return true; }
+        }
+        return false;
     }
 
     // The values field `idx` may hold, none for a field with no `@[excludes(...)]`

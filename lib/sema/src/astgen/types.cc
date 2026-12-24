@@ -264,7 +264,8 @@ auto generator::struct_decl(const source& src, const ast::struct_expr& node) -> 
     for (const auto& field : fields) {
         field_record record{
             .name = name_of(field.name),
-            .bits = field.is_public() ? flags::PUBLIC : 0U,
+            .bits = (field.is_public() ? flags::PUBLIC : 0U) |
+                    (field.is_mutable ? flags::FIELD_MUT : 0U),
         };
         functions_.emplace_back();
         record.type = type_body(field.explicit_type);

@@ -187,6 +187,8 @@ enum class error : u8 {
     ILLEGAL_MOVE,
     MOVE_UNDER_DEFER,
     MOVE_ONLY_COPY,
+    CONST_HOLDS_MUTABLE_FIELD,
+    ILLEGAL_MUTABLE_FIELD,
 };
 
 using diagnostic  = diagnostic<error>;

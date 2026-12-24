@@ -72,6 +72,8 @@ struct synthetic_field {
     gsl::not_null<types::type*>    type;
     stdx::option<types::alignment> alignment{};
     bool                           is_public{true};
+    // A `@Struct` descriptor's `is_mut`
+    bool is_mutable{false};
     // The value a `@Struct` descriptor's `default_value` points at
     stdx::option<ip::index>                  default_value{};
     std::vector<gsl::not_null<types::type*>> markers{};

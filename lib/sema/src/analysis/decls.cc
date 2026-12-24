@@ -1017,7 +1017,7 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
                "the parser allows one ABI modifier on a declaration");
 
         if (type.get_kind() != types::type_kind::FUNCTION) {
-            auto       value{TRY(declare_extern_global(decl, type))};
+            auto       value{TRY(declare_extern_global(decl, type, src))};
             const auto attrs{TRY(attributes{a_}.decl_attributes(d, value))};
             const auto symbol{value.as<global_ref>().symbol};
             for (const auto g : a_.comp_.gir().get_globals()) {
@@ -1278,6 +1278,16 @@ auto decls::analyze_global(decl_id                          decl,
     const bool  is_mutable{d.has(decl_flags::MUT)};
     const auto& data{pool.value_at(index).data};
     TRY(a_.reject_escaping_memory(index, src));
+    // A `mut` field is written at runtime, so its global is storage and never a folded value
+    const bool live{TRY(a_.comp_.holds_mutable_field(a_.u_, src, type))};
+    if (live && !is_mutable && !d.has(decl_flags::LET)) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::CONST_HOLDS_MUTABLE_FIELD,
+                               fmt::format("A `const` can't be a '{}', which holds a `mut` field "
+                                           "and so changes at runtime; declare it `let`",
+                                           a_.comp_.ctx().type_display_name(type)));
+    }
 
     // A compile-time frame stays a compile-time value, which runtime code can't read
     if (comp::frames{a_.comp_}.holds_comptime_frame(index)) {
@@ -1324,7 +1334,7 @@ auto decls::analyze_global(decl_id                          decl,
     auto&      global{a_.comp_.gir().add_global(
         std::move(symbol_name),
         type,
-        !is_mutable,
+        !is_mutable && !live,
         is_undefined || is_aggregate ? stdx::none
                                      : stdx::option<gir::value>{a_.constant(index, init_type)},
         comp::decls::linkage_of(d))};
@@ -1338,38 +1348,49 @@ auto decls::analyze_global(decl_id                          decl,
     if (a_.comp_.is_root(a_.u_)) { a_.comp_.note_root_global(global.name); }
     // A string array is read where the global stores it, a volatile one at each read
     const bool is_volatile{type.is_volatile()};
-    if (!is_mutable && !is_aggregate && !text_array && !is_volatile && !instance_let) {
+    if (!is_mutable && !is_aggregate && !text_array && !is_volatile && !instance_let && !live) {
         return stored;
     }
     const auto symbol{a_.comp_.lasting_name(global.name)};
+    if (live && !is_mutable) {
+        return global_ref{.symbol = symbol, .type = &type, .is_mutable = false};
+    }
     if (!is_mutable && !is_volatile) {
         return global_const{.symbol = symbol, .type = &type, .value = index};
     }
     return global_ref{symbol, &type};
 }
 
-auto decls::declare_extern_global(decl_id decl, types::type& type) -> result<operand> {
+auto decls::declare_extern_global(decl_id decl, types::type& type, const source& src)
+    -> result<operand> {
     const auto&       d{a_.mod().decl_at(decl)};
     const std::string name{a_.mod().string(d.name)};
     const auto target{d.extern_target.len != 0 ? std::string{a_.mod().string(d.extern_target)}
                                                : std::string{"c"}};
 
+    // An `extern let` that holds a `mut` field is used where it lives, as one defined here is
+    const bool is_mutable{d.has(decl_flags::MUT)};
+    const bool live{TRY(a_.comp_.holds_mutable_field(a_.u_, src, type))};
+    const auto reached{[&](std::string_view symbol) {
+        return global_ref{.symbol = symbol, .type = &type, .is_mutable = is_mutable || !live};
+    }};
+
     // Modules declaring the same extern global share one declaration
     if (const auto existing{a_.comp_.global_named(name)};
         existing && existing->name == name && existing->linkage == gir::linkage::EXTERN) {
         a_.comp_.note_storage(a_.u_, decl);
-        return global_ref{a_.comp_.lasting_name(existing->name), &type};
+        return reached(a_.comp_.lasting_name(existing->name));
     }
 
     auto& global{a_.comp_.gir().add_global(
-        name, type, !d.has(decl_flags::MUT), stdx::none, gir::linkage::EXTERN, target)};
+        name, type, !is_mutable && !live, stdx::none, gir::linkage::EXTERN, target)};
     global.link_name = d.link_name.len != 0 ? std::string{a_.mod().string(d.link_name)} : name;
     global.is_thread_local = d.has(decl_flags::THREADLOCAL);
     global.is_weak         = d.has(decl_flags::WEAK);
     a_.comp_.note_storage(a_.u_, decl);
 
     // Its value is the linker's, so every read loads it
-    return global_ref{a_.comp_.lasting_name(global.name), &type};
+    return reached(a_.comp_.lasting_name(global.name));
 }
 
 } // namespace ghoti::sema::analysis

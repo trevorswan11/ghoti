@@ -696,6 +696,8 @@ class analyzer {
         -> result<place>;
     // The place a pointer or reference value points at
     [[nodiscard]] auto pointer_place(const operand& ptr, const source& src) -> result<place>;
+    // Where a global with runtime storage lives, writable as far as its binding is
+    [[nodiscard]] auto live_global_place(const global_ref& global) -> place;
     // What a pointer points at, read at compile time where it can be, as `*p` reads it
     [[nodiscard]] auto read_through_pointer(const operand& ptr, const source& src)
         -> result<operand>;

@@ -51,6 +51,7 @@
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/numbers.hh"
+#include "types/ownership.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
 #include "unwrap.hh"
@@ -982,8 +983,10 @@ auto analyzer::slice_literal_as(slice_literal lit, types::type& target, const so
     }()};
     comp_.abandon(before);
 
+    // Elements with a `mut` field are written, so each evaluation builds its own
+    const bool shared{!TRY(comp_.holds_mutable_field(u_, src, array))};
     gir::value address;
-    if (const auto known{folded ? comptime_value(*folded) : stdx::option<ip::index>{}}) {
+    if (const auto known{folded && shared ? comptime_value(*folded) : stdx::option<ip::index>{}}) {
         auto  name{comp_.literal_global_name("slice_lit")};
         auto& global{comp_.gir().add_global(name, array, true, stdx::none, gir::linkage::INTERNAL)};
         global.const_init.emplace(*known);
@@ -1424,7 +1427,8 @@ auto analyzer::stored_pointee(const ip::address_value& address, types::type& typ
 
     // A typed value is hoisted into a hidden read-only global
     const auto value{address.pointee.front()};
-    if (!types::is_comptime_numeric(pointee_type->get_kind())) {
+    if (!types::is_comptime_numeric(pointee_type->get_kind()) &&
+        !types::holds_mutable_field(*pointee_type)) {
         auto  name{comp_.literal_global_name("ref_lit")};
         auto& global{
             comp_.gir().add_global(name, *pointee_type, true, stdx::none, gir::linkage::INTERNAL)};

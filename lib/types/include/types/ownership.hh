@@ -22,6 +22,9 @@ using move_only_set = ankerl::unordered_dense::set<const type*>;
 [[nodiscard]] auto move_only_root(const move_only_set& marked, const type& t) noexcept
     -> stdx::option<const type&>;
 
+// Whether `t` is a struct with a `mut` field or holds one by value, so it changes behind `&t`
+[[nodiscard]] auto holds_mutable_field(const type& t) noexcept -> bool;
+
 // Gives `frame` the layout its split body made, once
 auto settle_frame(type& frame, type& layout) -> void;
 // What `frame` is laid out as, settling it first when it has a way to

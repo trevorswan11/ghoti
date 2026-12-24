@@ -159,6 +159,8 @@ struct global_ref {
     gsl::not_null<types::type*> type;
     // Field and element indices to the part of it a module initializer names, of type `type`
     std::vector<u64> path{};
+    // False for a `let` that holds a `mut` field: stored like a `let mut`, written only there
+    bool is_mutable{true};
 };
 
 // One step from a comptime value into one of its elements or fields
@@ -174,6 +176,8 @@ struct comptime_place {
     std::vector<comptime_step> path{};
     // Reached through a compile-time reference, which any analysis may write through
     bool borrowed{false};
+    // An immutable binding that holds a `mut` field: only what is under such a field is written
+    bool read_only{false};
 };
 
 // A run of a compile-time array's elements, which a slice of it views

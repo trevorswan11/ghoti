@@ -714,6 +714,9 @@ using member_cfg_group = cfg_item_group<member_handle>;
         parser.advance();
         is_public = true;
     }
+    // `mut` lets the field be written through a shared reference to the struct
+    const bool is_mutable{parser.peek_token_is(tt::MUT)};
+    if (is_mutable) { parser.advance(); }
 
     TRY(parser.expect_peek(tt::IDENT));
     identifier_handle ident{TRY(identifier_expr::parse(parser))};
@@ -726,7 +729,7 @@ using member_cfg_group = cfg_item_group<member_handle>;
         value.emplace(TRY(parser.parse_expression()));
     }
     if (is_public) { ident->set_token_type(tt::PUBLIC); }
-    return struct_expr::field{ident, type, value, std::move(attributes)};
+    return struct_expr::field{ident, type, value, std::move(attributes), is_mutable};
 }
 
 [[nodiscard]] auto parse_union_field(ast::parser& parser)
@@ -3267,12 +3270,15 @@ parse_backing_type(ast::parser& parser, std::string_view keyword, bool is_extern
     return backing;
 }
 
-// Whether the peek token is a field's name, an identifier with its `:` after it
+// Whether the peek token starts a field: its name with a `:` after it, behind an optional `mut`
 [[nodiscard]] auto peek_names_field(ast::parser& parser) -> bool {
-    if (!parser.peek_token_is(syntax::token_type_t::IDENT)) { return false; }
+    using tt = syntax::token_type_t;
+    if (!parser.peek_token_is(tt::IDENT) && !parser.peek_token_is(tt::MUT)) { return false; }
     const ast::parser::transaction lookahead{parser};
+    if (parser.peek_token_is(tt::MUT)) { parser.advance(); }
+    if (!parser.peek_token_is(tt::IDENT)) { return false; }
     parser.advance();
-    return parser.peek_token_is(syntax::token_type_t::COLON);
+    return parser.peek_token_is(tt::COLON);
 }
 
 // Whether the peek token is the `extern` of a type, as in `extern struct { ... }` or `extern fn()`
@@ -3380,6 +3386,11 @@ auto struct_expr::parse(ast::parser& parser, bool is_extern, bool is_packed)
 
         const auto doc_floor{parser.get_current_token().line};
         bool       is_public{false};
+        bool       is_mutable{false};
+        const auto take_mut{[&] {
+            is_mutable = parser.peek_token_is(syntax::token_type_t::MUT);
+            if (is_mutable) { parser.advance(); }
+        }};
         if (parser.peek_token_is(syntax::token_type_t::AT_LBRACKET) &&
             attributes_precede_member(parser)) {
             break;
@@ -3397,11 +3408,13 @@ auto struct_expr::parse(ast::parser& parser, bool is_extern, bool is_packed)
             // There must an ident here since pub is the only modifier
             is_public = true;
             transaction.commit();
+            take_mut();
             TRY(parser.expect_peek(syntax::token_type_t::IDENT));
 
         } else if (parser.get_peek_token().is_member_token()) {
             break;
         } else {
+            take_mut();
             TRY(parser.expect_peek(syntax::token_type_t::IDENT));
         }
 
@@ -3418,7 +3431,7 @@ auto struct_expr::parse(ast::parser& parser, bool is_extern, bool is_packed)
 
         // The identifier holds public information to save space in the field
         if (is_public) { ident->set_token_type(syntax::token_type_t::PUBLIC); }
-        fields.emplace_back(ident, type, value, std::move(attributes));
+        fields.emplace_back(ident, type, value, std::move(attributes), is_mutable);
 
         // No comma means that its the end or that there is a decl list starting
         const bool had_comma{parser.peek_token_is(syntax::token_type_t::COMMA)};

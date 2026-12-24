@@ -307,6 +307,8 @@ enum : u32 {
 
     // field public, struct field
     PUBLIC = 1U << 0,
+    // a struct field declared `mut`
+    FIELD_MUT = 1U << 1,
 
     // deref's aux: the pointee as a place to store through, not a value read from it
     DEREF_PLACE = 1U << 0,

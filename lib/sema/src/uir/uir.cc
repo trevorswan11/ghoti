@@ -88,6 +88,7 @@ constexpr auto LOOP_FLAGS{
 constexpr auto MATCH_FLAGS{
     std::to_array<std::string_view>({"comptime", "binding", "subjects", "capture", "unroll"})};
 constexpr auto PUBLIC_FLAGS{std::to_array<std::string_view>({"pub"})};
+constexpr auto FIELD_FLAGS{std::to_array<std::string_view>({"pub", "mut"})};
 constexpr auto SIGNED_FLAGS{std::to_array<std::string_view>({"signed"})};
 constexpr auto ASM_OPTIONS{
     std::to_array<std::string_view>({"volatile", "noreturn", "intel", "att", "align_stack"})};
@@ -99,7 +100,7 @@ constexpr std::array NAME_ITEMS{field{STR, "name"}};
 constexpr std::array OPERAND_BODY_ITEMS{field{BODY, "operand"}};
 constexpr std::array BINDING_ITEMS{field{STR, "name"}, field{REF, "type"}};
 constexpr std::array STRUCT_FIELD_ITEMS{field{STR, "name"},
-                                        field{U32, "flags", {}, PUBLIC_FLAGS},
+                                        field{U32, "flags", {}, FIELD_FLAGS},
                                         field{BODY, "type"},
                                         field{BODY, "default"},
                                         field{BODY, "attrs"}};

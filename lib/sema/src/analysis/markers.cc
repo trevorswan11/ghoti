@@ -19,6 +19,7 @@
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/result.hh"
 #include "types/kinds.hh"
+#include "types/ownership.hh"
 #include "types/type.hh"
 
 namespace ghoti::sema::analysis {
@@ -156,6 +157,11 @@ auto comp::markers::shape_obstacle(types::type& target, marker what, inquiry& q)
             if (!fields[i]) { continue; }
             const auto part{i < names.size() ? fmt::format("its field `{}`", names[i])
                                              : fmt::format("its element {}", i)};
+            // A `mut` field is written through `&self`, which two threads could do at once
+            if (what == marker::SYNC && st && st->is_field_mutable(i)) {
+                return stdx::option<std::string>{
+                    fmt::format("{} is `mut`, written through a shared reference", part)};
+            }
             if (auto found{TRY(part_obstacle(part, *fields[i], what, q))}) { return found; }
         }
         return nothing;

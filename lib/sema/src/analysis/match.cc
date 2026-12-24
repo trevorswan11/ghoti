@@ -993,9 +993,13 @@ auto match::aggregate_pattern(inst_id pat, types::type& type, bool place_is_cons
         // The name is a use of the field, which references and rename find
         lsp_index{a_}.note_init_field(pat, name, type, *index);
         auto&      field_type{st->type_at(*index)};
-        auto       sub{TRY(pattern_node(sub_pat, field_type, place_is_const, false))};
+        const bool is_mut_field{st->is_field_mutable(*index)};
+        auto sub{TRY(pattern_node(sub_pat, field_type, place_is_const && !is_mut_field, false))};
         const bool bit_packed{st->is_bit_packed()};
         if (bit_packed) { mark_bit_packed(*sub); }
+        if (is_mut_field) {
+            for (auto& site : sub->captures) { site.under_mut_field = true; }
+        }
         if (st->valid_of(*index)) {
             for (auto& site : sub->captures) { site.excluding_field = name; }
         }
@@ -2477,7 +2481,8 @@ auto match::capture_type(const pattern::capture_site& site, capture_access root)
     const bool wants_mutable{modifier.is_mutable_ref() || modifier.is_mutable_ptr()};
     return alias_type(modifier,
                       site.value_type,
-                      {.is_const = site.place_is_const || (!site.behind_deref && root.is_const),
+                      {.is_const = site.place_is_const ||
+                                   (!site.behind_deref && !site.under_mut_field && root.is_const),
                        .is_addressable = site.behind_deref || root.is_addressable || !wants_mutable,
                        .is_poly        = root.is_poly},
                       "value",
