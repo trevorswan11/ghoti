@@ -2186,7 +2186,8 @@ auto comp::impls::impl_symbol_prefix(const impl_entry& entry, types::type& targe
             iface && iface->declaring_decl
                 ? iface->owner->uir->string(iface->owner->uir->decl_at(*iface->declaring_decl).name)
                 : std::string_view{}};
-        return fmt::format("derived{}{}{}#{}",
+        return fmt::format("derived{}.{}{}{}#{}",
+                           entry.owner->index,
                            std::to_underlying(entry.inst),
                            iface_name.empty() ? "" : ".",
                            iface_name,
