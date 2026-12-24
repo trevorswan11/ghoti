@@ -275,6 +275,22 @@
                             ]
                         },
                         {
+                            "name": "@compiles",
+                            "signature": "@compiles(code: { ... }): bool",
+                            "doc": [
+                                "Whether a block of code compiles where it is written. The block is real code: it is parsed with the file, so a syntax error in it is still an error, and it sees every name in scope. It is analyzed and never run, and nothing it does is kept: no diagnostic is reported, no code is emitted, a name it declares is gone after it, and compile-time memory it writes is put back.",
+                                "The answer is `true` exactly when writing the block there for real would add no error, so the body of every function it reaches is analyzed too. A warning doesn't count. Inside a generic the answer is per instance, as with `if comptime`. A misspelled name reads as code that doesn't compile, so a test should prefer `@compileErrors`, and a generic should prefer a bound where one says the same thing."
+                            ]
+                        },
+                        {
+                            "name": "@compileErrors",
+                            "signature": "@compileErrors(code: { ... }): []CompileError",
+                            "doc": [
+                                "The code of each error a block of code gives where it is written, in the order the compiler reports them, as a slice of `builtin.CompileError`, also named `std.meta.CompileError`. It is empty for code that compiles. The block is analyzed as `@compiles` analyzes it.",
+                                "`CompileError` has one variant per error the compiler's analysis reports, named as the printed code in lower case: `error[MOVE_ONLY_COPY]` is `.move_only_copy`. The codes are less stable than the rest of the language: one may be renamed, split or merged between releases."
+                            ]
+                        },
+                        {
                             "name": "@instanceOf",
                             "signature": "@instanceOf(T_or_value: auto, comptime Ctor: auto): bool",
                             "doc": [

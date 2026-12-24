@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <iterator>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -383,6 +384,67 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
     return interned_type(**peer);
 }
 
+auto analyzer::analyze_probe(inst_id inst) -> result<operand> {
+    auto        rec{record(inst)};
+    const auto  which{static_cast<syntax::builtin_t>(rec.u32_field())};
+    const auto  lowering{rec.words_field()};
+    const auto  body{rec.body_field()};
+    const auto& src{src_of(inst)};
+    const bool  lists{which == syntax::builtin_t::COMPILE_ERRORS};
+    auto&       ctx{comp_.ctx()};
+    auto&       code_type{*TRY(comp_.prelude_type("CompileError", u_, src))};
+    auto&       answer_type{lists ? ctx.get_slice(types::mut::CONSTANT, false, code_type)
+                                  : builtin(types::type_kind::BOOL)};
+
+    // A check holds for every type its stand-ins take, and whether code compiles depends on which
+    if (comp_.checking_bounds()) {
+        return operand{comp::bounded_bodies{comp_}.unknown_of(answer_type)};
+    }
+
+    std::vector<sema::error> found;
+    for (const auto code : lowering) { found.emplace_back(static_cast<sema::error>(code)); }
+    const auto codes{probe_errors(body, std::move(found))};
+    if (!lists) { return operand{comp_.constants().intern(codes.empty(), answer_type)}; }
+
+    std::vector<stdx::option<ip::index>> named;
+    for (const auto code : codes) {
+        const auto variant{sema::compile_error_variant(code)};
+        named.emplace_back(comptime_value(TRY(enum_constant(code_type, variant, src))));
+    }
+    return operand{comp_.constants().intern(ip::aggregate_value{std::move(named)}, answer_type)};
+}
+
+auto analyzer::probe_errors(gsl::span<const inst_id> body, std::vector<sema::error> found)
+    -> std::vector<sema::error> {
+    const auto warnings{comp_.warning_count()};
+    const auto before{comp_.speculate()};
+    // The block's stores go ahead and are put back, where a speculation would refuse them
+    const auto own{comp_.declaration_scope()};
+    const auto probing{comp_.probe_scope()};
+
+    // What the block binds, jumps to and fails at is its own, and gone with it
+    auto       bound{values_};
+    auto       failed{failed_};
+    auto       outer_jump{std::exchange(jump_, {})};
+    const auto restore{gsl::finally([&] {
+        values_ = std::move(bound);
+        failed_ = std::move(failed);
+        jump_   = std::move(outer_jump);
+    })};
+
+    const auto reported{comp_.report_count()};
+    const auto out{analyze_unemitted(body)};
+    if (out && comp_.report_count() == reported) { check_definedness(body); }
+    comp_.analyze_probed_bodies();
+
+    std::ranges::copy(comp_.errors_since(before), std::back_inserter(found));
+    comp_.abandon(before);
+    comp_.drop_warnings(warnings);
+    // A block that stopped with nothing reported needed something only compile time lacks
+    if (!out && found.empty()) { found.emplace_back(sema::error::COMPTIME_EVALUATION_FAILED); }
+    return found;
+}
+
 auto analyzer::unevaluated(gsl::span<const inst_id> body) -> result<operand> {
     // An operand that never finishes, like `unreachable` or a `return`, is a `noreturn`
     const auto never_yields{[&] -> operand {
@@ -413,7 +475,12 @@ auto analyzer::analyze_unemitted(gsl::span<const inst_id> body) -> result<flow> 
     const auto outer_segment{builder_.get_segment()};
     const auto restore{gsl::finally([&] {
         gir_fn_ = outer_fn;
-        if (outer_fn && outer_segment) { builder_.set_insert_point(*outer_fn, *outer_segment); }
+        // With no function to go back to, nothing may be read off the one that is gone
+        if (outer_fn && outer_segment) {
+            builder_.set_insert_point(*outer_fn, *outer_segment);
+        } else {
+            builder_.clear_insert_point();
+        }
     })};
     const auto depth{std::exchange(comptime_depth_, 0)};
     const auto restore_depth{gsl::finally([&] { comptime_depth_ = depth; })};

@@ -2447,4 +2447,27 @@ TEST_CASE("std settles without its output being parsed", "[.fmt-settle]") {
     }
 }
 
+TEST_CASE("formatter lays a probe's block out as any block") {
+    CHECK(format_source("const ok=@compiles({_=a+b;});") ==
+          "const ok = @compiles({\n    _ = a + b;\n});\n");
+    CHECK(format_source("const none = @compileErrors({ });") ==
+          "const none = @compileErrors({});\n");
+    round_trips(R"(const describe = fn(v: &auto): i32 {
+    if comptime (@compiles({
+        _ = v.show();
+    })) {
+        return v.show();
+    }
+    const found = @compileErrors({
+        // A comment inside the block stays with its statement
+        let wrong: bool = v;
+        comptime {
+            _ = wrong;
+        }
+    });
+    return @intCast(found.len);
+};
+)");
+}
+
 } // namespace ghoti::tests

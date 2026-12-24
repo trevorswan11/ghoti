@@ -195,6 +195,47 @@ let x = b.at(0);        // b is not, so at returns &i32` }
 		<li>You can get the exact bit width of a type by using the <code>{ "@bitSizeOf" }</code> builtin &mdash; for <code>iN</code>/<code>uN</code> this is <code>N</code>, for a bit-packed <code>packed</code> aggregate it is the backing-integer width, and for everything else it is <code>{ "@sizeOf" }(T) * 8</code></li>
 		<li>You can get the align of a type by using the <code>{ "@alignOf" }</code> builtin</li>
 	</ul>
+	<h2>Asking Whether Code Compiles</h2>
+	<ul>
+		<li><code>{ "@compiles({ ... })" }</code> is a compile-time <code>bool</code>: whether the block of code compiles where it is written</li>
+		<li><code>{ "@compileErrors({ ... })" }</code> gives the code of each error the block gives, in order, as a <code>{ "[]builtin.CompileError" }</code>, a type also named <code>std.meta.CompileError</code>. It is empty for code that compiles</li>
+		<li>
+			The block is real code, not a string
+			<ul>
+				<li>It is parsed with the file, so a syntax error in it is still an error, and it is formatted, highlighted and renamed like any other code</li>
+				<li>It sees every name in scope, runtime locals included, and is analyzed as code that would run there</li>
+				<li>It never runs, and nothing it does is kept: no error or warning is reported, no code is emitted, a name it declares is gone after it, and compile-time memory it writes is put back</li>
+			</ul>
+		</li>
+		<li>The answer is that of writing the block there for real, so the body of every function it reaches is checked too: a generic that rejects a type inside its body makes the probe false</li>
+		<li>Both work wherever compile-time code does: an <code>{ "if comptime" }</code>, a <code>where</code> condition, a <code>const</code> initializer. Inside a generic the answer is per instance, and a body checked against its bounds leaves the block unchecked</li>
+		<li>A value of a type to probe comes from a parameter or a call, since reading a local set to <code>undefined</code> is itself an error: <code>{ "@compiles({ _ = make(T) + make(T); })" }</code></li>
+		<li>A misspelled name reads as code that doesn't compile. A test should use <code>{ "@compileErrors" }</code>, where the expected code catches that, and a generic should use a bound where one says the same thing</li>
+		<li><code>CompileError</code> has a variant per error the compiler's analysis reports, the printed code in lower case: <code>{ "error[MOVE_ONLY_COPY]" }</code> is <code>.move_only_copy</code>. The codes are less stable than the rest of the language</li>
+		<li>A generator's or a future's body is the exception to "nothing is kept": it is laid out once, so a probe that reaches one leaves it to be analyzed with the rest of the program</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const describe = fn(v: &auto): i32 {
+    if comptime (@compiles({
+        _ = v.show();
+    })) {
+        return v.show();
+    }
+    return -1;
+};
+
+test Atomic "refuses an operation its value has no meaning for" {
+    testing.expect_equal(
+        @compileErrors({
+            let flag: Atomic(bool) = .new(true);
+            _ = flag.fetch_add(true, .seq_cst);
+        }),
+        &.{.compile_error_reached},
+    )?;
+}` }
+		</code>
+	</pre>
 	<h2>User-Defined Types</h2>
 	<ul>
 		<li>User defined types (enums, unions, and structs) can be declared inline (as an explicit type) or out of line (as an expression)</li>

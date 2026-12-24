@@ -791,6 +791,9 @@ auto generator::builtin_call(const source&         src,
                syntax::builtin_name(builtin));
     }
     if (builtin == builtin_t::TYPE_OF) { return type_of(src, node); }
+    if (builtin == builtin_t::COMPILES || builtin == builtin_t::COMPILE_ERRORS) {
+        return probe(src, builtin, node);
+    }
 
     // A memory builtin takes each buffer apart right after evaluating it
     const bool copies{builtin == builtin_t::MEMCPY || builtin == builtin_t::MEMMOVE};
@@ -873,6 +876,24 @@ auto generator::type_of(source src, const ast::call_expr& node) -> ref {
     record.count(operands.size());
     for (const auto& body : operands) { record.body_field(body); }
     return add_pl(tag::type_of, record, std::move(src));
+}
+
+auto generator::probe(source src, syntax::builtin_t builtin, const ast::call_expr& node) -> ref {
+    // The parser gives a probe its block and nothing else
+    const auto  code{node.arguments.front().as<ast::expr_handle>()};
+    const auto& block{ast_.get_as<ast::label_expr>(code)};
+
+    // What lowering finds wrong with the block is the probe's answer, not the file's error
+    const auto       reported{diags_.size()};
+    const auto       body{scoped_block(ast::block_handle{ast::node_id{block.body}})};
+    std::vector<u32> errors;
+    for (const auto& found : diags_.split_off(reported)) {
+        errors.emplace_back(std::to_underlying(found.get_error()));
+    }
+    return add_pl(
+        tag::probe,
+        writer().u32_field(static_cast<u32>(builtin)).words_field(errors).body_field(body),
+        std::move(src));
 }
 
 auto generator::lower_node(ast::node_id id, const ast::dot_expr& node) -> ref {

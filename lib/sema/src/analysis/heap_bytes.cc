@@ -472,6 +472,7 @@ auto heap_bytes::frozen_bytes(u32 alloc, frozen_values& done, const source& src)
 
     // Named before its values are frozen, so a block that reaches itself ends there
     auto name{a_.comp_.literal_global_name("comptime_heap")};
+    a_.comp_.note_probe_write(p.alloc);
     a_.comp_.alloc_at(p).heap->frozen = name;
     a_.comp_.note_frozen_block(name, alloc);
 

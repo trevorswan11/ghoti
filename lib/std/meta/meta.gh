@@ -26,6 +26,7 @@ pub const Visibility = builtin.Visibility;
 pub const StructLayout = builtin.StructLayout;
 pub const Linkage = builtin.Linkage;
 pub const ExportOptions = builtin.ExportOptions;
+pub const CompileError = builtin.CompileError;
 
 pub const has_marker = builtin.has_marker;
 

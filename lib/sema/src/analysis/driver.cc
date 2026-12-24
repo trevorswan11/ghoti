@@ -143,6 +143,7 @@ compilation::compilation(sema::context&     ctx,
       sealed_growth_{parent.sealed_growth_}, sealed_values_{parent.sealed_values_},
       comptime_read_{parent.comptime_read_} {
     unreadable_  = parent.unreadable_;
+    probe_made_  = parent.probe_made_;
     names_units_ = parent.names_units_;
     names_impls_ = parent.names_impls_;
     ASSERT(parent.frozen_, "an analysis is layered only over a frozen one");
@@ -303,6 +304,7 @@ auto compilation::run(bool keep) -> outcome {
     }
     analyze_roots();
     drain_queue();
+    settle_probe_leftovers();
     comp::bounded_bodies{*this}.check_bounded_generics();
     report_unused();
     // A frame still suspended once analysis ends can't be resumed by anything
@@ -641,6 +643,117 @@ auto compilation::drain_queue() -> void {
     }
 }
 
+auto compilation::settle_probe_leftovers() -> void {
+    if (probe_made_.empty()) { return; }
+    PROFILE_FUNCTION();
+    ankerl::unordered_dense::map<std::string_view, gsl::not_null<instance*>> functions;
+    for (const auto fn : instances_) { functions.try_emplace(fn->symbol, fn); }
+
+    // The constants still to read, each with whether something a probe made holds it
+    std::vector<std::pair<ip::index, bool>> pending;
+    std::vector<std::string_view>           opened;
+    ankerl::unordered_dense::set<u32>       seen_kept;
+    ankerl::unordered_dense::set<u32>       seen_held;
+
+    // The first kept use of what a probe made opens it, and a function it names gets a body
+    const auto note{[&](std::string_view name, bool held) {
+        if (probe_made_.erase(name) != 0) {
+            opened.emplace_back(name);
+            return;
+        }
+        const auto fn{held ? functions.find(name) : functions.end()};
+        if (fn != functions.end()) { request_body(*fn->second); }
+    }};
+    const auto read{[&](const gir::value& v, bool held) {
+        if (const auto at{v.data.as_opt<ip::index>()}) { pending.emplace_back(*at, held); }
+    }};
+    const auto open{[&](std::string_view name) {
+        if (const auto global{global_named(name)}) {
+            if (global->init_value) { read(*global->init_value, true); }
+            if (global->const_init) { pending.emplace_back(*global->const_init, true); }
+        }
+        for (const auto& u : units()) {
+            for (const auto& vtable : u.source->dyn_vtables) {
+                if (vtable.symbol != name) { continue; }
+                for (const auto& slot : vtable.slots) { note(slot, true); }
+            }
+        }
+    }};
+    const auto scan{[&](ip::index at, bool held) {
+        auto& seen{held ? seen_held : seen_kept};
+        if (constants().is_type(at) || !seen.insert(std::to_underlying(at)).second) { return; }
+        const auto& known{constants().value_at(at)};
+        const auto  kind{known.type.transform([](const types::type& t) { return t.get_kind(); })};
+        const bool  callable{kind == types::type_kind::FUNCTION ||
+                             kind == types::type_kind::CLOSURE};
+        if (const auto symbol{known.data.as_opt<std::string>()}; symbol && held && callable) {
+            note(*symbol, true);
+        }
+        if (const auto address{known.data.as_opt<ip::address_value>()}) {
+            note(address->symbol, held);
+            for (const auto pointee : address->pointee) { pending.emplace_back(pointee, held); }
+        }
+        if (const auto object{known.data.as_opt<ip::dyn_value>()}) {
+            note(object->data_symbol, held);
+            note(object->vtable_symbol, held);
+            if (object->object) { pending.emplace_back(*object->object, held); }
+        }
+        if (const auto aggregate{known.data.as_opt<ip::aggregate_value>()}) {
+            for (const auto element : aggregate->elements) {
+                if (element) { pending.emplace_back(*element, held); }
+            }
+        }
+        if (const auto variant{known.data.as_opt<ip::union_value>()}) {
+            for (const auto part : variant->payload) { pending.emplace_back(part, held); }
+        }
+    }};
+    const auto settle{[&] {
+        while (!pending.empty() || !opened.empty()) {
+            if (!opened.empty()) {
+                const auto name{opened.back()};
+                opened.pop_back();
+                open(name);
+                continue;
+            }
+            const auto [at, held]{pending.back()};
+            pending.pop_back();
+            scan(at, held);
+        }
+    }};
+
+    usize next_function{0};
+    usize next_global{0};
+    while (!probe_made_.empty() && !cancelled()) {
+        const auto& kept{gir_.get_functions()};
+        for (; next_function < kept.size(); ++next_function) {
+            for (const auto segment : kept[next_function]->get_segments()) {
+                for (const auto inst : segment->get_instructions()) {
+                    if (inst->callee_name) { note(*inst->callee_name, false); }
+                    for (const auto& operand : inst->operands) { read(operand, false); }
+                    if (inst->destination) { read(*inst->destination, false); }
+                }
+            }
+        }
+        // A global or a vtable kept code made may point at one a probe made
+        const auto& globals{gir_.get_globals()};
+        for (; next_global < globals.size(); ++next_global) {
+            const auto& global{*globals[next_global]};
+            if (probe_made_.contains(global.name)) { continue; }
+            if (global.init_value) { read(*global.init_value, false); }
+            if (global.const_init) { pending.emplace_back(*global.const_init, false); }
+        }
+        for (const auto& u : units()) {
+            for (const auto& vtable : u.source->dyn_vtables) {
+                if (probe_made_.contains(vtable.symbol)) { continue; }
+                for (const auto& slot : vtable.slots) { note(slot, false); }
+            }
+        }
+        settle();
+        if (queue_.empty()) { break; }
+        drain_queue();
+    }
+}
+
 auto compilation::freeze() -> void {
     ASSERT(!frozen_, "an analysis is frozen once");
     // Layers can't lay out types made here, so lay out all now; diagnostics are unattributed
@@ -651,6 +764,7 @@ auto compilation::freeze() -> void {
     }
     DISCARD(declared_names());
     drain_queue();
+    settle_probe_leftovers();
     // A layer can't analyze a body made here, so a frame still unsplit settles now
     settle_frames();
     finish_indexes();
@@ -824,6 +938,11 @@ auto compilation::root_values() -> root_value_map {
 }
 
 auto compilation::request_body(instance& fn) -> void {
+    // A probe analyzes what it reaches itself, except a frame's body, which is laid out once
+    if (probing() && checking_bounds_ == 0 && !fn.generator) {
+        if (!fn.comptime_only && !body_analyzed(fn)) { probes_.back().reached.emplace_back(&fn); }
+        return;
+    }
     // A check queues nothing; a body it reached is queued again when real code reaches it
     if (fn.queued || fn.comptime_only || checking_bounds_ > 0) { return; }
     // A sealed function no parent wanted the body of is analyzed here, and noted here
@@ -965,9 +1084,17 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
         TRY(infer_peer_return(fn));
     }
 
+    // A probe's bodies go into a module nothing keeps, and real code analyzes them again
+    stdx::option<gir::module_t> unkept;
+    if (probing() && !fn.generator) {
+        unkept.emplace(*fn.owner->source, arena_, constants());
+        probes_.back().analyzed.emplace_back(&fn);
+    }
+    auto& emitted{unkept ? *unkept : gir_};
+
     const auto variadic{fn.type->get_data().as_opt<types::function>().transform(
         [](const types::function& sig) { return sig.is_variadic; })};
-    auto&      gir_fn{gir_.add_function(
+    auto&      gir_fn{emitted.add_function(
         fn.symbol, *TRY(gir_type(fn)), false, false, variadic.value_or(false), fn.linkage)};
     if (const auto sig{fn.type->get_data().as_opt<types::function>()}) {
         gir_fn.set_calling_conv(sig->conv);

@@ -2307,3 +2307,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `HashMap.try_insert` and `HashSet`'s insert moved a key they used to copy, and `std.mem.eql` and an array's `hash` read their items in place, so all four now take a move-only type
 - A by-value `for` over a slice of move-only values is `MOVE_ONLY_COPY`: each item was copied out of the memory the slice views with no error. Capture `|&x|` to borrow each item instead
 - Fixed: `for (xs) |&x|` over a slice of a builtin type gave `x` none of that type's impls, so `x.method()` was `'method' has no method to call`. With a parameterized impl such as `impl(n: u16) I for @Float(n)` the build stopped on a duplicate symbol instead. A `mut` view of a builtin type has the type's impls, as a struct's already did
+- `@compiles({ ... })` and `@compileErrors({ ... })` ask whether a block of code compiles where it is written (#1522). `@compiles` is a compile-time `bool`, and `@compileErrors` gives the code of each error in order, as a `[]builtin.CompileError`
+    - The operand is a block of real code, not a string: it is parsed with the file, so a syntax error in it is still an error, and it sees every name in scope
+    - The block never runs and nothing it does is kept: no error or warning is reported, no code is emitted, a name it declares is gone after it, and compile-time memory it writes is put back
+    - The answer is that of writing the block there for real, so the body of every function it reaches is checked too. `!@compiles({ _ = flag.fetch_add(true, .seq_cst); })` holds for an `Atomic(bool)`, whose `fetch_add` refuses a `bool` inside its body
+    - Both work in an `if comptime`, a `where` condition and a `const` initializer. Inside a generic the answer is per instance, and a body checked against its bounds leaves the block unchecked
+    - `builtin.CompileError`, also named `std.meta.CompileError`, is an enum with a variant per error the analysis reports, the printed code in lower case: `error[MOVE_ONLY_COPY]` is `.move_only_copy`. The codes are less stable than the rest of the language
+    - A test can now assert that code is refused: `testing.expect_equal(@compileErrors({ ... }), &.{.move_only_copy})?`
+    - A generator's or a future's body is laid out once, so a probe that reaches one leaves it to be analyzed with the rest of the program

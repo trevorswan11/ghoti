@@ -119,6 +119,7 @@ enum class error : u8 {
     ILLEGAL_TUPLE_BODY,
     ILLEGAL_OPAQUE_BODY,
     MISPLACED_FILE_CFG,
+    PROBE_WITHOUT_BLOCK,
 };
 
 using diagnostic  = diagnostic<error>;

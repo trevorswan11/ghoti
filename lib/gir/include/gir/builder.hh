@@ -36,6 +36,12 @@ class builder {
         segment_.emplace(seg);
     }
 
+    // Leaves the builder with nowhere to emit, as it is before any function is being built
+    constexpr auto clear_insert_point() noexcept -> void {
+        function_.reset();
+        segment_.reset();
+    }
+
     constexpr auto set_segment(segment& seg) noexcept -> void { segment_.emplace(seg); }
     constexpr auto set_location(stdx::option<source_location> loc) noexcept -> void {
         location_ = loc;

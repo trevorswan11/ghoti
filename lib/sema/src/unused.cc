@@ -25,6 +25,7 @@
 #include "module/sema/error.hh"
 #include "sema/suppressions.hh"
 #include "support/diagnostic.hh"
+#include "syntax/builtins.hh"
 #include "syntax/token.hh"
 #include "syntax/token_type.hh"
 
@@ -248,12 +249,35 @@ class finder {
     auto run() -> std::vector<unused_name> {
         for (const auto root : tree_) { top_level(root); }
         functions();
+        // A probe's block is never run, so what it leaves unused is no one's to fix
+        const auto probed{probe_blocks()};
+        std::erase_if(out_, [&](const unused_name& found) {
+            return std::ranges::any_of(probed, [&](const source_span& block) {
+                return block.start <= found.named.start && found.named.end <= block.end;
+            });
+        });
         return std::move(out_);
     }
 
   private:
     [[nodiscard]] auto span_of(ast::node_id id) const -> source_span {
         return {tree_.location_of(id), tree_.end_location_of(id)};
+    }
+
+    // The block each `@compiles` and `@compileErrors` is given
+    [[nodiscard]] auto probe_blocks() const -> std::vector<source_span> {
+        std::vector<source_span> blocks;
+        for (const auto id : tree_.nodes_of<ast::call_expr>()) {
+            const auto& call{tree_.get_as<ast::call_expr>(id)};
+            const auto  builtin{ast::node_id{call.function}.get_builtin()};
+            const bool  probes{builtin == syntax::builtin_t::COMPILES ||
+                               builtin == syntax::builtin_t::COMPILE_ERRORS};
+            const auto  code{probes && !call.arguments.empty()
+                                 ? call.arguments.front().as_opt<ast::expr_handle>()
+                                 : stdx::none};
+            if (code) { blocks.emplace_back(span_of(ast::node_id{*code})); }
+        }
+        return blocks;
     }
 
     // A type's or an impl's member declarations, which aren't locals however deep they sit

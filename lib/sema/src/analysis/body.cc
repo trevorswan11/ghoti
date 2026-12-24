@@ -647,6 +647,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::poison:           comp_.note_unreadable(); return stdx::err{stop::POISON};
     case tag::builtin:          return analyze_builtin(inst);
     case tag::type_of:          return analyze_type_of(inst);
+    case tag::probe:            return analyze_probe(inst);
     // The builtin that takes it runs its body where it needs the value
     case tag::deferred:         return void_value();
     case tag::loop:             return analyze_loop(inst);

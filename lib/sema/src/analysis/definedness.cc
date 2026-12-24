@@ -264,7 +264,8 @@ using pending    = ankerl::unordered_dense::map<inst_id, flow_state>;
     case tag::enum_decl:
     case tag::interface_decl:
     case tag::impl_decl:
-    case tag::type_of:        return true;
+    case tag::type_of:
+    case tag::probe:          return true;
     default:                  return false;
     }
 }

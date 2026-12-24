@@ -2025,7 +2025,7 @@ pub const StructFieldInfo = struct {
 pub const StructInfo = struct {
     pub fields: []StructFieldInfo,
     /// How the fields are placed in memory. A tuple msut be either `.auto` or `.extern`.
-    pub layout: StructLayout = .@"auto",
+    pub layout: StructLayout = .auto,
     /// Backing integer bit width for packed structs, or `.none` otherwise.
     pub backing_bits: Option(u32) = .none,
     /// Whether this is a tuple (`struct { T0, T1 }`), with fields named `"0"`, `"1"`, etc.

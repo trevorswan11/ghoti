@@ -20,6 +20,7 @@
 #include <gsl/pointers>
 #include <gsl/span>
 #include <incbin.h>
+#include <magic_enum/magic_enum.hpp>
 #include <stdx/assert.hh>
 #include <stdx/hash.hh>
 #include <stdx/option.hh>
@@ -414,8 +415,8 @@ INCBIN(builtin_mod, "builtin.gh");
 const std::string_view BUILTIN_MODULE_SOURCE{reinterpret_cast<const char*>(g_builtin_mod_data),
                                              g_builtin_mod_size};
 
-// A feature name that can't be a bare identifier is written as a raw one: `@"64bit"`
-[[nodiscard]] auto feature_identifier(std::string_view name) -> std::string {
+// A generated name that can't be a bare identifier is written as a raw one: `@"64bit"`
+[[nodiscard]] auto generated_identifier(std::string_view name) -> std::string {
     const bool int_like{name.size() > 1 && (name.front() == 'i' || name.front() == 'u') &&
                         std::ranges::all_of(stdx::string::substr(name, 1),
                                             [](char c) { return c >= '0' && c <= '9'; })};
@@ -425,6 +426,23 @@ const std::string_view BUILTIN_MODULE_SOURCE{reinterpret_cast<const char*>(g_bui
                                 (c >= '0' && c <= '9') || c == '_';
                      })};
     return plain ? std::string{name} : fmt::format("@\"{}\"", name);
+}
+
+// `builtin.CompileError`, which has a variant for each code the analysis reports, in their order
+[[nodiscard]] auto compile_error_source() -> std::string {
+    std::string out{R"(
+/// The code of an error the compiler's analysis reports, as `@compileErrors` gives them.
+///
+/// A variant is the printed code in lower case: `error[MOVE_ONLY_COPY]` is `.move_only_copy`.
+/// The codes are less stable than the rest of the language, and one may be renamed, split or
+/// merged between releases.
+pub const CompileError = enum : u8 {
+)"};
+    for (const auto code : magic_enum::enum_values<error>()) {
+        out += fmt::format("    {},\n", generated_identifier(compile_error_variant(code)));
+    }
+    out += "};\n";
+    return out;
 }
 
 // The `builtin` declarations that depend on the target CPU: the target architecture family's
@@ -447,7 +465,7 @@ const std::string_view BUILTIN_MODULE_SOURCE{reinterpret_cast<const char*>(g_bui
             out += fmt::format("        /// {} (LLVM: `{}`)\n        {},\n",
                                f.descriptions[i],
                                f.llvm_names[i],
-                               feature_identifier(f.ghoti_names[i]));
+                               generated_identifier(f.ghoti_names[i]));
         }
         out += "    };\n};\n";
     }
@@ -517,8 +535,14 @@ pub const cpu: Cpu = .{{
 
 } // namespace
 
+auto compile_error_variant(error code) -> std::string {
+    return std::string{string_utils::lowercase_str<64>(magic_enum::enum_name(code)).view()};
+}
+
 auto builtin_module_source(const target::target_options& target_opts) -> std::string {
-    return fmt::format("{}{}", BUILTIN_MODULE_SOURCE, cpu_builtin_source(target_opts));
+    static const std::string compile_errors{compile_error_source()};
+    return fmt::format(
+        "{}{}{}", BUILTIN_MODULE_SOURCE, compile_errors, cpu_builtin_source(target_opts));
 }
 
 context::context(mod::module_manager& modules,

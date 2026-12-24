@@ -175,4 +175,22 @@ TEST_CASE("Illegal inner member of dot expression") {
     helpers::test_parser_fail("A.(b);", syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, 0, 2});
 }
 
+TEST_CASE("A probe takes a block of code and nothing else") {
+    helpers::test_parser_fail(
+        "const ok = @compiles(1 + 2);",
+        syntax::diagnostic{syntax::error::PROBE_WITHOUT_BLOCK, std::pair{0UZ, 21UZ}});
+    helpers::test_parser_fail(
+        "const found = @compileErrors();",
+        syntax::diagnostic{syntax::error::PROBE_WITHOUT_BLOCK, std::pair{0UZ, 29UZ}});
+    helpers::test_parser_fail(
+        "const ok = @compiles({ _ = 1; }, 2);",
+        syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, std::pair{0UZ, 33UZ}});
+}
+
+TEST_CASE("A syntax error in a probe's block is still an error") {
+    helpers::test_parser_fail(
+        "const ok = @compiles({ let = ; });",
+        syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, std::pair{0UZ, 27UZ}});
+}
+
 } // namespace ghoti::tests
