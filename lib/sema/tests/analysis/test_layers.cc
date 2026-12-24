@@ -684,6 +684,84 @@ TEST_CASE("A test revised inside its body is checked again in a test build") {
     }
 }
 
+TEST_CASE("A body revised around the functions written inside it makes them again") {
+    constexpr std::string_view WALKER{R"(
+pub const Walker = struct {
+    pub at: i32,
+
+    pub const step = fn(&mut self, by: i32, times: i32): void {
+        let doubled = fn(n: i32): i32 { return n * 2; };
+        let offset = fn(n: i32): i32 { return n + by; };
+        self.at += doubled(by) * times + offset(1);
+    };
+};
+
+pub const sum = fn(n: i32): i32 {
+    let add = fn(a: i32, b: i32, c: i32): i32 { return a + b + c; };
+    return add(n, n, n);
+};
+
+test "walker" {
+    let twice = fn(n: i32): i32 { return n * 2; };
+    @assert(twice(1) == 2);
+}
+)"};
+    constexpr std::string_view MAIN{R"(
+import "revised_walker.gh" as walker;
+
+pub const run = fn(): i32 {
+    let mut w = walker.Walker{ .at = 0 };
+    w.step(1, 2);
+    return w.at + walker.sum(1);
+};
+)"};
+    mod::overlay_loader        loader;
+    const auto                 walker{program_dir() / "revised_walker.gh"};
+    const auto                 main{program_dir() / "revised_walker_main.gh"};
+    REQUIRE(loader.add(walker, std::string{WALKER}));
+    REQUIRE(loader.add(main, std::string{MAIN}));
+
+    analysis whole{loader, stdx::none};
+    whole.ctx->testing = true;
+    whole.run(std::vector{main, walker}, stdx::none);
+    REQUIRE(whole.reported().empty());
+    whole.layer->freeze();
+
+    const auto revised{[&](std::string_view from, std::string_view to) {
+        return check_revised(loader, whole, walker, main, with(WALKER, from, to));
+    }};
+    SECTION("a statement beside a function taking fewer parameters than the body's own") {
+        CHECK(revised("self.at += doubled(by)", "// stepped\n        self.at += doubled(by)")
+                  .empty());
+
+        // A call of one is reported by the name it is bound to, which no analysis numbers
+        for (const std::string_view name : {"doubled", "offset"}) {
+            const auto call{fmt::format("{}(true)", name)};
+            const auto reported{revised(name == "doubled" ? "doubled(by)" : "offset(1)", call)};
+            REQUIRE(reported.size() == 1);
+            CHECK(reported.front().contains(fmt::format("in call to '{}'", name)));
+        }
+    }
+    SECTION("a statement beside a function taking more parameters than the body's own") {
+        CHECK(revised("return add(n, n, n);", "return add(n, 2, n);").empty());
+        CHECK_FALSE(revised("return add(n, n, n);", "return add(n, n);").empty());
+    }
+    SECTION("a function written inside the body is checked where it is now") {
+        CHECK_FALSE(revised("return n * 2; };\n        let offset",
+                            "return n * true; };\n        let offset")
+                        .empty());
+        CHECK_FALSE(revised("return n + by;", "return n + by + times.missing;").empty());
+        CHECK(revised("let doubled = fn(n: i32): i32 { return n * 2; };",
+                      "let doubled = fn(n: i32, m: i32): i32 { return n * m; };\n"
+                      "        _ = doubled(1, 2);")
+                  .size() == 1);
+    }
+    SECTION("a test's body with a function written inside it") {
+        CHECK(revised("@assert(twice(1) == 2);", "@assert(twice(2) == 4);").empty());
+        CHECK_FALSE(revised("@assert(twice(1) == 2);", "@assert(twice(true) == 2);").empty());
+    }
+}
+
 TEST_CASE("A change outside the bodies the interface leaves out is no body revision") {
     mod::overlay_loader loader;
     const auto          shapes{program_dir() / "unrevised_shapes.gh"};

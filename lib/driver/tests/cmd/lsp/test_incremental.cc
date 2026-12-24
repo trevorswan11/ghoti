@@ -518,6 +518,42 @@ auto body_edits(std::string_view tag, fixture files) -> void {
     CHECK(workspace.revisions() == 15);
 }
 
+// Bodies holding functions of their own, which take fewer and more parameters than they do
+auto closure_edits(std::string_view tag, fixture files) -> void {
+    edited_workspace workspace{tag, std::move(files)};
+    const auto       built{layers().bases.builds()};
+    const auto       nested{
+        replaced(replaced(workspace.files().shapes,
+                          "let mut best: i32 = 0;",
+                          "let scaled = fn(n: i32, by: i32): i32 { return n * by; };\n"
+                          "    let offset = fn(n: i32): i32 { return n + tally.count; };\n"
+                          "    let mut best: i32 = scaled(offset(0), 2);"),
+                 "{ return self.count + by; }",
+                 "{\n        let twice = fn(n: i32): i32 { return n * 2; };\n"
+                 "        return self.count + twice(by) - by;\n    }")};
+    workspace.edit(workspace.shapes(), nested);
+    INFO(workspace.shown());
+    CHECK_FALSE(workspace.reported_in(workspace.shapes()));
+
+    // The kept analysis now holds the functions written inside the two bodies
+    workspace.settle();
+    const auto before{workspace.revisions()};
+    const auto edited{[&](std::string_view from, std::string_view to) {
+        workspace.edit(workspace.shapes(), replaced(nested, from, to));
+        return workspace.reported_in(workspace.shapes());
+    }};
+    CHECK_FALSE(edited("scaled(offset(0), 2);", "scaled(offset(0), 3);"));
+    CHECK_FALSE(edited("twice(by) - by;", "twice(by) - by - by;"));
+    CHECK(edited("twice(by) - by;", "twice() - by;"));
+    CHECK(edited("return n * by;", "return n * missing;"));
+    CHECK(edited("return n * 2;", "return n.missing;"));
+    CHECK_FALSE(edited("return n + tally.count;", "return n + tally.step;"));
+    CHECK(edited("let twice = fn(n: i32): i32 {", "let twice = fn(n: i32, m: i32): i32 {"));
+    CHECK_FALSE(edited("scaled(offset(0), 2);", "scaled(offset(0), 2); // none"));
+    CHECK(workspace.revisions() == before + 8);
+    CHECK(layers().bases.builds() == built);
+}
+
 // A statement typed a piece at a time, most of the pieces not yet syntax
 auto unfinished_edits(std::string_view tag, fixture files) -> void {
     edited_workspace workspace{tag, std::move(files)};
@@ -708,6 +744,10 @@ auto embed_edits(std::string_view tag, fixture files) -> void {
 
 TEST_CASE("Body edits over the base answer as a fresh analysis does") {
     body_edits("incremental_body", plain_fixture());
+}
+
+TEST_CASE("Edits to a body holding functions of its own answer as a fresh analysis does") {
+    closure_edits("incremental_closure", plain_fixture());
 }
 
 TEST_CASE("A statement being typed in a body answers as a fresh analysis does") {

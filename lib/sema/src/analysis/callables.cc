@@ -114,6 +114,7 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
 
     // A local function's body is emitted once a runtime use needs it
     if (const auto fn{declared.as_opt<function_ref>()}) {
+        fn->fn->local_name  = decl.name;
         fn->fn->known_packs = decl.known_packs;
         defer_body(*fn->fn);
     }
@@ -1102,8 +1103,9 @@ auto callables::call_thunk(instance& body, gsl::span<const ref> args, const sour
     TRY(require_runtime_body(body, src));
     std::vector<gir::value> values;
     for (usize i{0}; i < args.size(); ++i) {
-        const use_site site{
-            .what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = body.symbol};
+        const use_site site{.what      = use_site::kind::ARGUMENT,
+                            .arg_index = i + 1,
+                            .callee    = a_.comp_.callee_name(body)};
         const auto given{TRY(calls{a_}.argument_for(*impl.params[i], args[i], site, src))};
         const auto coerced{TRY(a_.coerce_to(given, *impl.params[i], src, site))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
@@ -1144,8 +1146,9 @@ auto callables::call_closure(const operand&       callee,
     env.type.emplace(*impl.params[0]);
     std::vector<gir::value> values{env};
     for (usize i{0}; i < args.size(); ++i) {
-        const use_site site{
-            .what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = body.symbol};
+        const use_site site{.what      = use_site::kind::ARGUMENT,
+                            .arg_index = i + 1,
+                            .callee    = a_.comp_.callee_name(body)};
         const auto given{TRY(calls{a_}.argument_for(*body.params[i], args[i], site, src))};
         const auto coerced{TRY(a_.coerce_to(given, *body.params[i], src, site))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));

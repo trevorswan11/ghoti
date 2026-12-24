@@ -127,6 +127,8 @@ struct instance {
     bool        infers_return{false};
     bool        analyzed{false};
     std::string source_name{};
+    // The name a function written in a body is bound to, which a call of it is reported by
+    std::string_view local_name{};
     // The values the body's `capture`s read, and which of them hold a pack as an array
     std::vector<ip::index> captures{};
     std::vector<u32>       pack_captures{};

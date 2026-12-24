@@ -1143,6 +1143,7 @@ auto compilation::qualified_name(const instance& fn) -> std::string {
 }
 
 auto compilation::callee_name(const instance& fn) -> std::string_view {
+    if (!fn.local_name.empty()) { return fn.local_name; }
     const auto& owner{*fn.owner};
     const auto  name{fn.source_name.empty()
                          ? std::string{owner.uir->string(owner.uir->decl_at(fn.decl).name)}
