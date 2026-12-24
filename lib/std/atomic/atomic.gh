@@ -11,6 +11,11 @@ pub const spin_loop_hint = fn(): void {
     @spinLoopHint();
 };
 
+test spin_loop_hint "returns, at runtime and at compile time" {
+    spin_loop_hint();
+    comptime spin_loop_hint();
+}
+
 /// Whether the target reads and writes 128 bits atomically.
 const HAS_WIDE = @targetArch() == .x86_64 or @targetArch() == .aarch64;
 
@@ -268,23 +273,6 @@ impl(T: type) std.Send for Atomic(T) {}
 
 @[testing] const Light = enum { red, amber, green };
 
-/// A module-level atomic, which every test below that names it shares.
-@[testing] let HITS: Atomic(u32) = .new(40);
-
-@[testing] let TABLE: [2]Atomic(u8) = .{ .new(1), .new(2) };
-
-/// Runs each kind of operation on a counter and folds what they returned into one number.
-@[testing] const counted = fn(): u32 {
-    let a: Atomic(u32) = .new(5);
-    let before = a.fetch_add(3, .seq_cst);
-    _ = a.fetch_max(2, .relaxed);
-    _ = a.fetch_xor(0xf0, .acq_rel);
-    a.store(a.load(.acquire) ^ 0xf0, .release);
-    let seen = a.compare_exchange(8, 100, .seq_cst, .seq_cst).unwrap();
-    let lost = a.compare_exchange(8, 7, .seq_cst, .relaxed).err_value().unwrap();
-    return before + seen * 10 + lost * 100 + a.swap(0, .seq_cst) * 100000;
-};
-
 test Atomic "is the size of its value and aligned to it" {
     unroll for ([_]type{ u8, i16, u32, i64, usize, f32, f64, bool, ^u8, Light }) |T| {
         testing.expect_equal(@sizeOf(Atomic(T)), @sizeOf(T))?;
@@ -292,13 +280,31 @@ test Atomic "is the size of its value and aligned to it" {
     }
 }
 
-test Atomic "loads, stores, swaps and compares an integer" {
-    testing.expect_equal(counted(), 5 + 80 + 10000 + 10000000)?;
+test Atomic "loads, stores and swaps" {
+    let a: Atomic(u32) = .new(5);
+    testing.expect_equal(a.load(.acquire), 5)?;
+    a.store(8, .release);
+    testing.expect_equal(a.swap(13, .acq_rel), 8)?;
+    testing.expect_equal(a.load(.seq_cst), 13)?;
 }
 
-test Atomic "runs at compile time as it does at run time" {
-    const AT_COMPILE_TIME = counted();
-    testing.expect_equal(AT_COMPILE_TIME, counted())?;
+test Atomic "compare_exchange writes only over the value it expects" {
+    let a: Atomic(u32) = .new(8);
+    testing.expect_equal(testing.expect_ok(a.compare_exchange(8, 100, .seq_cst, .seq_cst))?, 8)?;
+    testing.expect_equal(testing.expect_err(a.compare_exchange(8, 7, .seq_cst, .relaxed))?, 100)?;
+    testing.expect_equal(a.load(.seq_cst), 100)?;
+}
+
+test Atomic "compare_exchange_weak succeeds in a retry loop" {
+    let total: Atomic(u32) = .new(1);
+    let mut seen = total.load(.relaxed);
+    while (true) {
+        let .err(|found|) =
+            total.compare_exchange_weak(seen, seen * 2, .acq_rel, .relaxed) else break;
+        seen = found;
+        spin_loop_hint();
+    }
+    testing.expect_equal(total.load(.relaxed), 2)?;
 }
 
 test Atomic "wraps, and orders as its integer does" {
@@ -310,7 +316,8 @@ test Atomic "wraps, and orders as its integer does" {
     testing.expect_equal(small.fetch_nand(1, .relaxed), 3)?;
     testing.expect_equal(small.fetch_and(0x0f, .relaxed), 0xfe)?;
     testing.expect_equal(small.fetch_or(0x30, .relaxed), 0x0e)?;
-    testing.expect_equal(small.load(.relaxed), 0x3e)?;
+    testing.expect_equal(small.fetch_xor(0x0f, .relaxed), 0x3e)?;
+    testing.expect_equal(small.load(.relaxed), 0x31)?;
 
     let signed: Atomic(i8) = .new(-5);
     testing.expect_equal(signed.fetch_max(3, .relaxed), -5)?;
@@ -332,7 +339,7 @@ test Atomic "holds an enum as its backing integer" {
     let light: Atomic(Light) = .new(.red);
     testing.expect_equal(light.swap(.green, .seq_cst), Light.red)?;
     let seen = light.compare_exchange(.red, .amber, .seq_cst, .seq_cst);
-    testing.expect_equal(seen.err_value().unwrap(), Light.green)?;
+    testing.expect_equal(testing.expect_err(seen)?, Light.green)?;
     light.store(.amber, .release);
     testing.expect_equal(light.load(.acquire), Light.amber)?;
 }
@@ -360,39 +367,6 @@ test Atomic "steps a pointer by elements" {
     testing.expect_equal(*cursor.load(.seq_cst), 10)?;
 }
 
-test Atomic "weak compare-exchange succeeds in a retry loop" {
-    let total: Atomic(u32) = .new(1);
-    let mut seen = total.load(.relaxed);
-    while (true) {
-        let .err(|found|) =
-            total.compare_exchange_weak(seen, seen * 2, .acq_rel, .relaxed) else break;
-        seen = found;
-        spin_loop_hint();
-    }
-    testing.expect_equal(total.load(.relaxed), 2)?;
-}
-
-test Atomic "is written through a shared reference, a closure and a module-level let" {
-    let local: Atomic(u32) = .new(1);
-    const bump = fn(a: &Atomic(u32)): u32 {
-        return a.fetch_add(1, .seq_cst);
-    };
-
-    _ = bump(&local);
-    let again = fn(): u32 |&local| {
-        return bump(&local);
-    };
-
-    _ = again();
-    testing.expect_equal(local.load(.seq_cst), 3)?;
-
-    _ = HITS.fetch_add(2, .relaxed);
-    testing.expect_equal(HITS.load(.relaxed), 42)?;
-    _ = TABLE[1].fetch_add(5, .relaxed);
-    testing.expect_equal(TABLE[1].load(.relaxed), 7)?;
-    testing.expect_equal(TABLE[0].load(.relaxed), 1)?;
-}
-
 test Atomic "gives its value out exclusively and by value" {
     let mut count: Atomic(u64) = .new(1);
     count.get_mut() += 4;
@@ -402,12 +376,55 @@ test Atomic "gives its value out exclusively and by value" {
     testing.expect_equal((move light).into_inner(), Light.green)?;
 }
 
+/// Adds one to `a` through a shared reference, returning what it held
+@[testing] const bump = fn(a: &Atomic(u32)): u32 {
+    return a.fetch_add(1, .seq_cst);
+};
+
+test Atomic "is written through a shared reference and a closure that borrows it" {
+    let local: Atomic(u32) = .new(1);
+    testing.expect_equal(bump(&local), 1)?;
+    let again = fn(): u32 |&local| {
+        return bump(&local);
+    };
+
+    testing.expect_equal(again(), 2)?;
+    testing.expect_equal(local.load(.seq_cst), 3)?;
+}
+
+@[testing] let hits: Atomic(u32) = .new(40);
+
+@[testing] let table: [2]Atomic(u8) = .{ .new(1), .new(2) };
+
+test Atomic "is written as a module-level let, alone and in an array" {
+    testing.expect_equal(hits.fetch_add(2, .relaxed), 40)?;
+    testing.expect_equal(hits.load(.relaxed), 42)?;
+    testing.expect_equal(table[1].fetch_add(5, .relaxed), 2)?;
+    testing.expect_equal(table[1].load(.relaxed), 7)?;
+    testing.expect_equal(table[0].load(.relaxed), 1)?;
+}
+
+/// Counts up from 5 with each kind of operation, returning where it ends
+@[testing] const counted = fn(): u32 {
+    let a: Atomic(u32) = .new(5);
+    _ = a.fetch_add(3, .seq_cst);
+    _ = a.fetch_max(2, .relaxed);
+    _ = a.compare_exchange(8, 100, .seq_cst, .seq_cst);
+    a.store(a.load(.acquire) + 1, .release);
+    return a.swap(0, .acq_rel);
+};
+
+@[testing] const COUNTED: u32 = counted();
+
+test Atomic "runs at compile time too" {
+    testing.expect_equal(COUNTED, 101)?;
+    testing.expect_equal(counted(), 101)?;
+}
+
 test Atomic "is Send, Sync and Owned whatever it holds" {
-    comptime {
-        unroll for ([_]type{ u32, bool, f32, Light, ^mut u8 }) |T| {
-            @assert(@implements(Atomic(T), std.Send));
-            @assert(@implements(Atomic(T), std.Sync));
-            @assert(@implements(Atomic(T), std.Owned));
-        }
+    unroll for ([_]type{ u32, bool, f32, Light, ^mut u8 }) |T| {
+        testing.expect(@implements(Atomic(T), std.Send))?;
+        testing.expect(@implements(Atomic(T), std.Sync))?;
+        testing.expect(@implements(Atomic(T), std.Owned))?;
     }
 }
