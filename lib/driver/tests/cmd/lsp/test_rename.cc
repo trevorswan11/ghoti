@@ -320,9 +320,9 @@ TEST_CASE("rename takes a field into the overrides of a `with`") {
 TEST_CASE("rename reaches the calls in generic methods of a generic impl or type") {
     const auto generic{GENERATE(values<std::string_view>({
         "impl(T: type, n: usize) Shape for [n]T where T: Shape { pub const area = fn(&self, out: "
-        "&mut impl Sink): void { for (*self) |item| { item.area(out); } }; }",
+        "&mut impl Sink): void { for (*self) |&item| { item.area(out); } }; }",
         "impl(T: type) Shape for []T where T: Shape { pub const area = fn(&self, out: &mut impl "
-        "Sink): void { for (*self) |item| { item.area(out); } }; }",
+        "Sink): void { for (*self) |&item| { item.area(out); } }; }",
         "const Row = fn(comptime T: type): type where T: Shape { return struct { x: T, pub const "
         "send = fn(&self, out: &mut impl Sink): void { self.x.area(out); }; }; };",
         "impl Shape for bool { pub const area = fn(&self, out: &mut impl Sink): void { let x: i32 "
@@ -373,7 +373,7 @@ TEST_CASE("rename reaches a generic method of an impl for an integer of any widt
 
 TEST_CASE("rename reaches the calls in generic code over an array of any length") {
     const auto  body{GENERATE(values<std::string_view>({
-        "for (*xs) |item| { sum += item.area(); }",
+        "for (*xs) |&item| { sum += item.area(); }",
         "for (xs[..], 0..) |&item, i| { sum += item.area(); }",
         "sum += xs[0].area();",
         "if comptime (T == u8) { return 0; } else { sum += xs[0].area(); }",

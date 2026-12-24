@@ -517,15 +517,20 @@ class definedness {
             return destination ? load_use::WRITE : load_use::READ;
         }
 
-        // A `for` names what it iterates just before it, and its captures say how it takes it
+        return loop_use(loaded, rest).value_or(load_use::READ);
+    }
+
+    // How a `for` among `rest` takes `iterated`, as its captures say, none when none walks it
+    [[nodiscard]] auto loop_use(ref iterated, gsl::span<const inst_id> rest) const
+        -> stdx::option<load_use> {
         const auto loop{
             std::ranges::find(rest, tag::for_iter, [&](inst_id i) { return mod_.tag_of(i); })};
-        if (loop == rest.end()) { return load_use::READ; }
+        if (loop == rest.end()) { return stdx::none; }
         auto rec{a_.record(*loop)};
         rec.skip_str().skip_u32();
         const auto iterables{rec.refs_field()};
-        const auto slot{std::ranges::find(iterables, loaded)};
-        if (slot == iterables.end()) { return load_use::READ; }
+        const auto slot{std::ranges::find(iterables, iterated)};
+        if (slot == iterables.end()) { return stdx::none; }
 
         using enum ast::type_modifier::modifier;
         for (const auto inst : rec.body_field()) {
@@ -773,6 +778,9 @@ class definedness {
         const bool reads_through{t == tag::deref &&
                                  (mod_.data_of(inst).un.aux & flags::DEREF_PLACE) == 0};
         if (reads_through && move_only(inst_ref(inst)) && !only_lent(inst_ref(inst))) {
+            // A `for` that borrows each item walks `*p` where it is
+            const auto walked{loop_use(inst_ref(inst), rest_)};
+            if (walked == load_use::NONE || walked == load_use::WRITE) { return; }
             return copy(inst, ref{}, inst_ref(inst));
         }
         // `@field(x, name)` read by value copies the field out, as `x.name` does

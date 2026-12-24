@@ -361,6 +361,20 @@ TEST_CASE("A by-value `for` over a move-only array copies it, whatever kind of b
 )");
 }
 
+TEST_CASE("A `for` that borrows the items of `*p` walks them where they are") {
+    accepts(R"(pub const f = fn(p: &[2]Conn, q: &mut [2]Conn): i32 {
+    let mut t: i32 = 0;
+    for (*p) |&c| { t += look(c); }
+    for (*q) |&mut c| { c.close(); }
+    return t;
+};
+)");
+    rejects("pub const f = fn(p: &[2]Conn): i32 {\n    let mut t: i32 = 0;\n"
+            "    for (*p) |c| { t += take(move c); }\n    return t;\n};\n",
+            2,
+            9);
+}
+
 TEST_CASE("A by-value `for` over a slice of move-only values copies each one out of it") {
     rejects("pub const f = fn(cs: []Conn): i32 {\n    let mut t: i32 = 0;\n"
             "    for (cs) |c| { t += take(move c); }\n    return t;\n};\n",
