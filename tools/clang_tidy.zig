@@ -510,8 +510,7 @@ fn takesDroppedValue(argument: []const u8) bool {
 /// `-Xclang -target-feature -Xclang <feature>`
 const feature_group_len = 4;
 
-/// Whether the arguments start by disabling a target feature like `-outline-atomics`.
-/// Clang's tooling takes any `-o` prefix for an output path and drops it, orphaning the flags before it
+/// Whether the arguments start by disabling a target feature
 fn isStrippedFeature(arguments: []const []const u8) bool {
     if (arguments.len < feature_group_len) return false;
     return std.mem.eql(u8, arguments[0], "-Xclang") and
