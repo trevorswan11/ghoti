@@ -186,8 +186,7 @@ auto carry_results(const mod::module_t&       before,
     after.index.adopt(std::move(kept_names), after);
     after.index.adopt_values(before.index, node_now_at);
 
-    // What the parent reported outside the changed bodies still holds, but for the unused names,
-    // which the new analysis finds again over the whole file
+    // What the parent reported outside the changed bodies still holds
     sema::diagnostics kept{};
     if (const auto old{before.diagnostics.as_opt<sema::diagnostics>()}) {
         for (const auto& d : *old) {
