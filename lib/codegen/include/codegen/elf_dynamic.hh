@@ -23,9 +23,8 @@ namespace ghoti::codegen {
                                          gsl::span<const std::filesystem::path> search_dirs)
     -> std::vector<std::filesystem::path>;
 
-// The names `shared_object`'s `DT_NEEDED` entries load, none when it isn't an ELF shared object
-[[nodiscard]] auto needed_libraries(const std::filesystem::path& shared_object)
-    -> std::vector<std::string>;
+// The names `image`'s `DT_NEEDED` entries load, none when it isn't a linked ELF image
+[[nodiscard]] auto needed_libraries(const std::filesystem::path& image) -> std::vector<std::string>;
 
 // Whether `name` is the file a C library installs itself as
 [[nodiscard]] auto is_c_library_name(std::string_view name) -> bool;

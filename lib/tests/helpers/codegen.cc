@@ -100,6 +100,7 @@ const shared_test_cache SHARED_TEST_CACHE;
                       {.target_opts       = target_opts,
                        .runtime_safety    = ctx.runtime_safety,
                        .testing           = for_tests,
+                       .link_libc         = ctx.link_libc,
                        .build_mode        = ctx.build_mode,
                        .entry             = entry,
                        .deprecated_policy = ctx.warnings.of(sema::error::DEPRECATED_USE)},

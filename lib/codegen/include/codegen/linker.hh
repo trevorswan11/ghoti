@@ -77,6 +77,8 @@ struct extra_linker_options {
     stdx::option<std::string> entry{};
     // The C runtime the link brings: the target's when asked, MinGW's when an archive needs it
     c_runtime runtime{c_runtime::DETECT};
+    // The folder an ELF link takes its C library and start objects from; unset is this machine's
+    stdx::option<std::filesystem::path> libc_dir{};
     // What `@cfg (link_libc)` told the code being linked, unset for code no build compiled
     stdx::option<bool> link_libc{};
     // The MinGW lib directory that runtime comes from; unset is the one that ships with ghoti

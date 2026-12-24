@@ -187,6 +187,9 @@ class decoder {
         if (const auto mingw{link ? link->field("mingw_dir") : stdx::none}) {
             if (const auto held{mingw->some()}) { built.mingw_dir = rooted(held->text()); }
         }
+        if (const auto libc{link ? link->field("libc_dir") : stdx::none}) {
+            if (const auto held{libc->some()}) { built.libc_dir = rooted(held->text()); }
+        }
         for (const auto& dir : texts_of(link, "search_dirs")) {
             built.search_dirs.emplace_back(rooted(dir));
         }

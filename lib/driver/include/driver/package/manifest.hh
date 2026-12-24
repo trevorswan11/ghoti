@@ -84,7 +84,9 @@ struct artifact {
     // `link.c_runtime` by its enumerator, `detect` when the manifest leaves it out
     std::string c_runtime{"detect"};
     // `link.mingw_dir` from the package's folder, empty when the manifest leaves it out
-    std::filesystem::path  mingw_dir{};
+    std::filesystem::path mingw_dir{};
+    // `link.libc_dir` from the package's folder, empty when the manifest leaves it out
+    std::filesystem::path  libc_dir{};
     bool                   emit_h{false};
     std::vector<emit_kind> emit{};
     // How far an executable's stack may grow, the linker's default when left out
@@ -116,6 +118,7 @@ struct script_output {
     std::vector<std::filesystem::path> inputs{};
     std::string                        c_runtime{"detect"};
     std::filesystem::path              mingw_dir{};
+    std::filesystem::path              libc_dir{};
 };
 
 // A switch code reads as `@cfg(feature.<name>)`, and what it turns on with it

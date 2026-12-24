@@ -181,9 +181,13 @@ auto linked_shared_objects(gsl::span<const std::filesystem::path> inputs,
     return shared;
 }
 
-auto needed_libraries(const std::filesystem::path& shared_object) -> std::vector<std::string> {
-    if (!is_shared_object(shared_object)) { return {}; }
-    auto binary{llvm::object::ObjectFile::createObjectFile(shared_object.string())};
+auto needed_libraries(const std::filesystem::path& image) -> std::vector<std::string> {
+    llvm::file_magic magic;
+    if (llvm::identify_magic(image.string(), magic)) { return {}; }
+    const bool linked{magic == llvm::file_magic::elf_shared_object ||
+                      magic == llvm::file_magic::elf_executable};
+    if (!linked) { return {}; }
+    auto binary{llvm::object::ObjectFile::createObjectFile(image.string())};
     if (!binary) {
         llvm::consumeError(binary.takeError());
         return {};

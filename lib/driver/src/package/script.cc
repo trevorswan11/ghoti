@@ -275,6 +275,9 @@ class runner {
                 if (const auto mingw{link->field("mingw_dir")}) {
                     if (const auto held{mingw->some()}) { out.mingw_dir = rooted(held->text()); }
                 }
+                if (const auto libc{link->field("libc_dir")}) {
+                    if (const auto held{libc->some()}) { out.libc_dir = rooted(held->text()); }
+                }
             }
         }));
         TRY(file.settle(std::move(problems)));

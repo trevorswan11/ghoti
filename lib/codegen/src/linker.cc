@@ -422,12 +422,15 @@ struct elf_dynamic_link {
 };
 
 // An executable that loads shared objects names the dynamic linker, which otherwise never runs
-[[nodiscard]] auto resolve_elf_dynamic_link(const llvm::Triple&         triple,
-                                            const extra_linker_options& linker_opts,
-                                            bool                        is_dylib)
+[[nodiscard]] auto resolve_elf_dynamic_link(const llvm::Triple&                triple,
+                                            const extra_linker_options&        linker_opts,
+                                            const stdx::option<elf_c_library>& libc,
+                                            bool                               is_dylib)
     -> stdx::result<elf_dynamic_link, diagnostic> {
-    const auto shared{linked_shared_objects(
+    auto shared{linked_shared_objects(
         linker_opts.objects, linker_opts.libraries, linker_opts.library_paths)};
+    // A C library's `libc.so` may be a linker script, which no search for shared objects finds
+    if (libc && libc->shared && shared.empty()) { shared.emplace_back(libc->dir / "libc.so"); }
     if (shared.empty()) { return elf_dynamic_link{}; }
 
     elf_dynamic_link link;
@@ -455,15 +458,24 @@ struct elf_dynamic_link {
 }
 
 // Default to ELF for Linux and other Unix-like systems
-auto add_elf_args(std::vector<std::string>&   args,
-                  const llvm::Triple&         triple,
-                  const std::string&          obj_path_str,
-                  const std::string&          out_path_str,
-                  const extra_linker_options& linker_opts,
-                  const elf_dynamic_link&     dynamic,
-                  bool                        is_dylib) -> void {
+auto add_elf_args(std::vector<std::string>&          args,
+                  const llvm::Triple&                triple,
+                  const std::string&                 obj_path_str,
+                  const std::string&                 out_path_str,
+                  const extra_linker_options&        linker_opts,
+                  const elf_dynamic_link&            dynamic,
+                  const stdx::option<elf_c_library>& libc,
+                  bool                               is_dylib) -> void {
     args.emplace_back("ld.lld");
     if (is_dylib) { args.emplace_back("-shared"); }
+    // A program a C library starts is laid out as a C compiler's driver lays one out
+    const bool starts_in_libc{libc && !is_dylib};
+    if (starts_in_libc) {
+        if (!libc->shared) { args.emplace_back("-static"); }
+        // An unwinder finds a program's frames through the header only this asks for
+        args.emplace_back("--eh-frame-hdr");
+        for (const auto& object : libc->start_objects()) { args.emplace_back(object.string()); }
+    }
     if (dynamic.interpreter) {
         args.emplace_back("--dynamic-linker");
         args.emplace_back(*dynamic.interpreter);
@@ -476,11 +488,13 @@ auto add_elf_args(std::vector<std::string>&   args,
     add_extra_inputs(args, linker_opts, "-L");
     add_unix_libraries(args, linker_opts);
     add_builtins(args, linker_opts);
+    if (starts_in_libc) { args.emplace_back(libc->end_object().string()); }
     args.emplace_back("--gc-sections");
     if (linker_opts.strip) { args.emplace_back("--strip-all"); }
     args.emplace_back("-o");
     args.emplace_back(out_path_str);
-    if (!is_dylib) {
+    // The C library's start object holds `_start`, which a linker looks for by default
+    if (!is_dylib && !starts_in_libc) {
         args.emplace_back("-e");
         args.emplace_back(entry_point(triple, linker_opts));
     }
@@ -745,6 +759,21 @@ constexpr std::string_view ELF_C_LIBRARY{"c"};
         error::LINKING_FAILED);
 }
 
+// The C library folder a Linux link that brings one takes it from
+[[nodiscard]] auto resolve_elf_c_library(const llvm::Triple&         triple,
+                                         const extra_linker_options& linker_opts,
+                                         const c_library_choice&     chosen,
+                                         bool                        is_dylib)
+    -> stdx::result<stdx::option<elf_c_library>, diagnostic> {
+    if (!triple.isOSLinux() || !chosen.linked) { return stdx::none; }
+    auto found{find_elf_c_library(triple, linker_opts)};
+    if (found) { return stdx::option<elf_c_library>{std::move(*found)}; }
+    // A shared library may leave what it calls to the program that loads it
+    const bool asked{linker_opts.runtime == c_runtime::LIBC || linker_opts.libc_dir};
+    if (is_dylib && !asked) { return stdx::none; }
+    return stdx::err{std::move(found.error())};
+}
+
 [[nodiscard]] auto link_image(const std::filesystem::path&  object_file,
                               const std::filesystem::path&  output_file,
                               const target::target_options& target_opts,
@@ -765,8 +794,15 @@ constexpr std::string_view ELF_C_LIBRARY{"c"};
     const auto               mingw{TRY(resolve_mingw_runtime(triple, linker_opts))};
     const auto               c_library{TRY(choose_c_library(triple, linker_opts))};
     TRY(check_expected_c_library(triple, c_library, linker_opts));
-    // Nothing else on the link line holds the library the inputs or the options call for
-    if (c_library.names_library && triple.isOSBinFormatELF()) {
+    // On Linux a linked C library starts the program, and its folder is where `-lc` is found
+    const auto elf_libc{TRY(resolve_elf_c_library(triple, linker_opts, c_library, is_dylib))};
+    if (elf_libc) {
+        library_paths.emplace_back(elf_libc->dir);
+        effective_opts.library_paths = library_paths;
+    }
+    // Nothing else on the link line is the library the inputs or the options call for
+    const bool found_or_elsewhere{elf_libc || !triple.isOSLinux()};
+    if (c_library.names_library && triple.isOSBinFormatELF() && found_or_elsewhere) {
         libraries.emplace_back(ELF_C_LIBRARY);
         effective_opts.libraries = libraries;
     }
@@ -807,7 +843,9 @@ constexpr std::string_view ELF_C_LIBRARY{"c"};
     }
     // A linker only warns when nothing defines the entry, and the program then can't start
     if (!is_dylib) {
-        const auto entry{mingw ? std::string{"main"} : entry_point(triple, effective_opts)};
+        // A C runtime holds the program's first instruction, and calls its `main`
+        const auto entry{mingw || elf_libc ? std::string{"main"}
+                                           : entry_point(triple, effective_opts)};
         if (defines_symbol(inputs, triple, entry) == false) {
             return make_codegen_err(
                 fmt::format("none of the inputs defines '{}', where a program for '{}' starts; an "
@@ -837,8 +875,8 @@ constexpr std::string_view ELF_C_LIBRARY{"c"};
     } else if (triple.isWasm()) {
         add_wasm_args(args, triple, obj_path_str, out_path_str, opts, is_dylib);
     } else {
-        const auto dynamic{TRY(resolve_elf_dynamic_link(triple, opts, is_dylib))};
-        add_elf_args(args, triple, obj_path_str, out_path_str, opts, dynamic, is_dylib);
+        const auto dynamic{TRY(resolve_elf_dynamic_link(triple, opts, elf_libc, is_dylib))};
+        add_elf_args(args, triple, obj_path_str, out_path_str, opts, dynamic, elf_libc, is_dylib);
     }
     if (linker_opts.lto) { add_lto_args(args, triple, target_opts.level); }
     if (tls_support) {
