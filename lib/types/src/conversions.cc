@@ -376,6 +376,9 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
     case type_kind::FRAME:
         return a.get_data().as<types::frame_t>().id == b.get_data().as<types::frame_t>().id;
     case type_kind::BOUND: {
+        const auto n_a{a.get_data().as_opt<types::negated_t>()};
+        const auto n_b{b.get_data().as_opt<types::negated_t>()};
+        if (n_a || n_b) { return n_a && n_b && &n_a->interface == &n_b->interface; }
         const auto b_a{a.get_data().as_opt<types::bound_t>()};
         const auto b_b{b.get_data().as_opt<types::bound_t>()};
         if (!b_a || !b_b || &b_a->interface != &b_b->interface) { return false; }

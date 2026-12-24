@@ -116,7 +116,9 @@ relation_index::relation_index(const mod::module_manager& manager) {
     PROFILE_FUNCTION();
     manager.each_module([&](const std::filesystem::path&, const mod::module_t& m) {
         for (const auto id : m.ast.nodes_of<ast::impl_stmt>()) {
-            const auto&      written{m.ast.get_as<ast::impl_stmt>(id)};
+            const auto& written{m.ast.get_as<ast::impl_stmt>(id)};
+            // A negative impl implements nothing for either side to be listed under
+            if (written.negative) { continue; }
             const impl_block block{
                 .owner     = &m,
                 .block     = id,

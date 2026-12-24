@@ -215,6 +215,7 @@ struct impl_stmt {
     explicit_type_id                      target_type;
     member_list                           members;
     bool impl_params_force_break{false}; // trailing comma before `)`
+    bool negative{false};                // `impl !I for T {}`: the target never implements `I`
     // `where T: A + B, (cond)`, which limits the instantiations the impl applies to
     std::vector<where_item> where_clause{};
     // `@[testing]` or `@[cfg(...)]`, which keep or drop the whole impl

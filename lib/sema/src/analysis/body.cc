@@ -684,6 +684,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::interface_decl:  return impls{*this}.analyze_interface_decl(inst);
     case tag::dyn_type:        return dyn_objects{*this}.analyze_dyn_type(inst);
     case tag::bound_type:      return dyn_objects{*this}.analyze_bound_type(inst);
+    case tag::negated_type:    return dyn_objects{*this}.analyze_negated_type(inst);
     case tag::gen_yield:       return generators{*this}.analyze_gen_yield(inst);
     case tag::await_future:    return generators{*this}.analyze_await_future(inst);
     case tag::await_iterables: return generators{*this}.analyze_await_iterables(inst);

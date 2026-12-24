@@ -32,6 +32,12 @@ class conformance {
         -> gsl::span<const interface_requirement>;
     // Whether `target` implements `iface` and every interface it requires
     [[nodiscard]] auto implements(types::type& target, types::type& iface) -> result<bool>;
+    // The negative impl by which `target` never implements `iface`, its own or one it requires
+    [[nodiscard]] auto denial_of(types::type& target, types::type& iface)
+        -> result<stdx::option<denial>>;
+    // A note at that impl, for an error saying `target` doesn't implement `iface`
+    [[nodiscard]] auto denial_note(types::type& target, types::type& iface)
+        -> stdx::option<diagnostic_note>;
     // Why `target` misses a bound `I(Name = T)` whose interface it implements, if it does
     [[nodiscard]] auto unmet_binding(types::type& target, types::type& iface)
         -> result<stdx::option<std::string>>;
@@ -39,6 +45,8 @@ class conformance {
   private:
     // Reports what an interface's impl lacks, adds, or declares differently from it
     auto check_conformance(impl_instance& applied) -> void;
+    // Reports a negative impl whose claim can never hold
+    auto check_negative(impl_instance& applied) -> void;
     // Which of `builtin`'s comparison interfaces `iface` is, if it is one
     [[nodiscard]] auto comparison_of(const types::type& iface) -> stdx::option<comparison>;
 

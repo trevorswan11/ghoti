@@ -329,6 +329,7 @@ enum : u32 {
     // impl_decl
     IMPL_DERIVED = 1U
         << 0, // written by `@[derive(...)]`, so its interface's defaults are all of it
+    IMPL_NEGATIVE = 1U << 1, // `impl !I for T {}`, so its target never implements the interface
 };
 
 } // namespace flags

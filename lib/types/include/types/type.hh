@@ -472,6 +472,11 @@ struct dyn_t {
     type_span assoc_bindings; // bound assoc types in interface order
 };
 
+// `!I` as a bound, met by a type a negative impl says never implements `interface`
+struct negated_t {
+    type& interface;
+};
+
 struct bound_t {
     type&                             interface;
     gsl::span<const std::string_view> names; // the bound associated types, as written
@@ -682,6 +687,7 @@ class type {
                                  types::interface_t,
                                  types::dyn_t,
                                  types::bound_t,
+                                 types::negated_t,
                                  types::frame_t,
                                  types::module_t,
                                  types::function,

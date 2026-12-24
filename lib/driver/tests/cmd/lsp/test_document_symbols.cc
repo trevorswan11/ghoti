@@ -205,4 +205,17 @@ TEST_CASE("document_symbols selectionRange lands on the name; range covers the w
     CHECK(read<usize>(range["end"]["character"]) > read<usize>(selection["end"]["character"]));
 }
 
+TEST_CASE("A negative impl is outlined with its `!`") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_document_symbols_negative.gh"};
+    CHECK(loader.add(path,
+                     "const Shape = interface { pub const area = fn(&self): i32; };\n"
+                     "const Blob = struct { w: i32 };\n"
+                     "impl !Shape for Blob {}\n"));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto outline{lsp::outline_of(*module)};
+    CHECK(named(outline, "impl !Shape for Blob").children.empty());
+}
+
 } // namespace ghoti::tests

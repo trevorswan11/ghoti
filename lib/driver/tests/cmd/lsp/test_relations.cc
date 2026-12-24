@@ -122,6 +122,30 @@ TEST_CASE("An impl block is found from the interface it implements and the type 
     CHECK_FALSE(lsp::interface_member_of(manager, grow));
 }
 
+TEST_CASE("A negative impl is no implementation of its interface or for its target") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_negative_impl_blocks.gh"};
+    CHECK(loader.add(path,
+                     "const Shape = interface { pub const area = fn(&self): i32; };\n"
+                     "const Box = struct { w: i32 };\n"
+                     "const Blob = struct { w: i32 };\n"
+                     "impl Shape for Box { pub const area = fn(&self): i32 { return self.w; }; }\n"
+                     "impl !Shape for Blob {}\n"));
+    auto        session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto  module{UNWRAP(session->analyze(path))};
+    const auto& manager{session->get_manager()};
+    CHECK(module->is_ok());
+
+    const lsp::relation_index relations{manager};
+    const auto                shape{UNWRAP(lsp::symbol_at(manager, *module, {0, 6}))};
+    const auto                blob{UNWRAP(lsp::symbol_at(manager, *module, {2, 6}))};
+    CHECK(relations.impls_of(shape).size() == 1);
+    CHECK(relations.impls_for(blob).empty());
+    // The names in its head are still uses of what they name
+    CHECK(UNWRAP(lsp::symbol_at(manager, *module, {4, 6})) == shape);
+    CHECK(UNWRAP(lsp::symbol_at(manager, *module, {4, 16})) == blob);
+}
+
 TEST_CASE("A symbol's record gathers its value, doc, deprecation, holder and visibility") {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_symbol_record.gh"};

@@ -67,6 +67,9 @@ class impls {
     // as `impl(T: type, U: type) Into(U) for T` is for `Into(u64)`
     [[nodiscard]] auto impl_for(types::type& target, types::type& iface)
         -> result<stdx::option<impl_instance&>>;
+    // The negative impl by which `target` never implements `iface`, when the narrowest is one
+    [[nodiscard]] auto denial_for(types::type& target, types::type& iface)
+        -> result<stdx::option<impl_instance&>>;
     // Compares the impls of each interface once all are registered: one whose pattern another's
     // covers wins for the types it names, and any other overlap is reported where it's written
     auto check_impl_coherence() -> void;
@@ -207,6 +210,9 @@ class impls {
                                       pair_stack&       open) -> bool;
     // Matches every impl to `target` without asking any `where` clause
     [[nodiscard]] auto match_impls(types::type& target) -> result<gsl::not_null<matched_impls*>>;
+    // The narrowest impl of `iface` among those whose parameters only the interface fixes
+    [[nodiscard]] auto interface_bound_impl(types::type& target, types::type& iface)
+        -> result<stdx::option<impl_instance&>>;
     // The impls of one group that hold for `target`, most specific only
     [[nodiscard]] auto settle_impls(types::type& target, impl_group& group)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;

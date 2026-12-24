@@ -209,6 +209,7 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
             return fmt::format("dyn {}({})", iface_name, fmt::join(bound, ", "));
         },
         [](types::frame_t f) { return fmt::format("@Frame({})", f.name); },
+        [names](types::negated_t n) { return fmt::format("!{}", n.interface.to_string(names)); },
         [names](types::bound_t b) {
             std::vector<std::string> bound;
             for (usize i{0}; i < b.names.size(); ++i) {

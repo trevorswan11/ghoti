@@ -23,6 +23,8 @@ namespace ghoti::types {
 [[nodiscard]] auto pointee_of(const type& t) noexcept -> stdx::option<type&>;
 // The interface a bound names: `I` for `I(Name = T)`, else the type itself
 [[nodiscard]] auto bound_interface(type& t) noexcept -> type&;
+// The interface a `!I` bound says a type must never implement, none for any other type
+[[nodiscard]] auto negated_interface(type& t) noexcept -> stdx::option<type&>;
 
 // Unwraps meta_type to obtain the denoted underlying instance type
 template <typename Type> [[nodiscard]] auto denoted_type(Type& t) noexcept -> Type& {

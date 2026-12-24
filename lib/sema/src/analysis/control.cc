@@ -826,7 +826,8 @@ auto analyzer::check_return_bound(types::type& ret, const source& src) -> result
                                         name,
                                         ctx.type_display_name(ret),
                                         ctx.type_display_name(iface),
-                                        why ? fmt::format(": {}", *why) : std::string{}));
+                                        why ? fmt::format(": {}", *why) : std::string{}),
+                            comp::conformance{comp_}.denial_note(ret, iface));
     }
     return {};
 }

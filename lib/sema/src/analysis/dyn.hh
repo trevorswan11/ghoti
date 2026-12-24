@@ -39,6 +39,8 @@ class dyn_objects {
     [[nodiscard]] auto        analyze_dyn_type(inst_id inst) -> result<operand>;
     // `I(Name = T)` in a bound
     [[nodiscard]] auto analyze_bound_type(inst_id inst) -> result<operand>;
+    // `!I` as a bound, which only an interface can follow
+    [[nodiscard]] auto analyze_negated_type(inst_id inst) -> result<operand>;
     // A pointer or reference to a type that implements the interface as a `&dyn I` or `^dyn I`
     [[nodiscard]] auto coerce_to_dyn(const operand& op, types::type& target, const source& src)
         -> result<stdx::option<operand>>;

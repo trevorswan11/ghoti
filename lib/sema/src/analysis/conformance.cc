@@ -114,14 +114,17 @@ auto impl_where(const module_t& m, inst_id impl) -> std::vector<where_check> {
     return where_items(rec);
 }
 
-auto is_derived(const impl_entry& entry) -> bool {
-    if (entry.derived_as) { return true; }
-    const auto&   m{*entry.owner->uir};
-    record_reader rec{m, m.data_of(entry.inst).pl.extra};
+auto impl_flags(const module_t& m, inst_id impl) -> u32 {
+    record_reader rec{m, m.data_of(impl).pl.extra};
     rec.skip_body().skip_body().skip_body();
     for (u32 i{0}, count{rec.count()}; i < count; ++i) { DISCARD(rec.decl_field()); }
     DISCARD(where_items(rec));
-    return (rec.u32_field() & flags::IMPL_DERIVED) != 0;
+    return rec.u32_field();
+}
+
+auto is_derived(const impl_entry& entry) -> bool {
+    if (entry.derived_as) { return true; }
+    return (impl_flags(*entry.owner->uir, entry.inst) & flags::IMPL_DERIVED) != 0;
 }
 
 namespace {
@@ -245,15 +248,19 @@ auto comp::conformance::check_impls(types::type&                                
             }
             const auto& u{*later.entry->owner};
             const auto& first{*applied[j]->entry->owner};
-            DISCARD(c_.report(u,
-                              u.uir->src_of(later.entry->inst),
-                              sema::error::DUPLICATE_IMPL,
-                              fmt::format("`{}` already implements `{}`",
-                                          ctx.type_display_name(target),
-                                          ctx.type_display_name(*later.interface)),
-                              c_.located_note(first,
-                                              first.uir->src_of(applied[j]->entry->inst),
-                                              "the first impl is here")));
+            const bool  opposed{later.entry->negative != applied[j]->entry->negative};
+            DISCARD(c_.report(
+                u,
+                u.uir->src_of(later.entry->inst),
+                opposed ? sema::error::IMPL_CONTRADICTS_NEGATIVE : sema::error::DUPLICATE_IMPL,
+                opposed ? fmt::format("`{}` both implements `{}` and is said never to",
+                                      ctx.type_display_name(target),
+                                      ctx.type_display_name(*later.interface))
+                        : fmt::format("`{}` already implements `{}`",
+                                      ctx.type_display_name(target),
+                                      ctx.type_display_name(*later.interface)),
+                c_.located_note(
+                    first, first.uir->src_of(applied[j]->entry->inst), "the first impl is here")));
             break;
         }
     }
@@ -349,7 +356,27 @@ auto comp::conformance::check_impls(types::type&                                
     }
 
     for (const auto impl : applied) {
-        if (!reported(*impl)) { check_conformance(*impl); }
+        if (reported(*impl)) { continue; }
+        // A negative impl has nothing to conform with, only a claim to check
+        if (impl->entry->negative) {
+            check_negative(*impl);
+        } else {
+            check_conformance(*impl);
+        }
+    }
+}
+
+auto comp::conformance::check_negative(impl_instance& applied) -> void {
+    if (!applied.interface) { return; }
+    const auto& u{*applied.entry->owner};
+    const auto& site{u.uir->src_of(applied.entry->inst)};
+    const auto  dynamic{applied.target->get_data().as_opt<types::dyn_t>()};
+    if (dynamic && &dynamic->interface == &*applied.interface) {
+        DISCARD(c_.report(u,
+                          site,
+                          sema::error::IMPL_CONTRADICTS_NEGATIVE,
+                          fmt::format("`{}` is the interface itself, which it always implements",
+                                      c_.ctx_.type_display_name(*applied.target))));
     }
 }
 
@@ -479,6 +506,46 @@ auto comp::conformance::comparison_of(const types::type& iface) -> stdx::option<
     return stdx::none;
 }
 
+auto comp::conformance::denial_of(types::type& target, types::type& iface)
+    -> result<stdx::option<denial>> {
+    // A stand-in has only the impls its bounds name
+    if (comp::bounded_bodies{c_}.stand_in_of(target)) { return stdx::option<denial>{}; }
+    if (const auto bound{iface.get_data().as_opt<types::bound_t>()}) {
+        return denial_of(target, bound->interface);
+    }
+
+    // A type that never implements what an interface requires never implements the interface
+    std::vector<gsl::not_null<types::type*>> pending{&iface};
+    std::vector<gsl::not_null<types::type*>> seen;
+    while (!pending.empty()) {
+        auto& wanted{*pending.back()};
+        pending.pop_back();
+        if (std::ranges::contains(seen, gsl::not_null{&wanted})) { continue; }
+        seen.emplace_back(&wanted);
+        if (const auto by{TRY(comp::impls{c_}.denial_for(target, wanted))}) {
+            return stdx::option<denial>{denial{.by = by.raw(), .interface = &wanted}};
+        }
+        if (const auto n{c_.nominal_of(wanted)}) {
+            for (const auto& required : interface_requirements(*n)) {
+                pending.emplace_back(required.type);
+            }
+        }
+    }
+    return stdx::option<denial>{};
+}
+
+auto comp::conformance::denial_note(types::type& target, types::type& iface)
+    -> stdx::option<diagnostic_note> {
+    const auto found{denial_of(target, iface)};
+    if (!found || !*found) { return stdx::none; }
+    const auto& entry{*(*found)->by->entry};
+    return c_.located_note(*entry.owner,
+                           entry.owner->uir->src_of(entry.inst),
+                           fmt::format("`{}` never implements `{}`, by this impl",
+                                       c_.ctx_.type_display_name(target),
+                                       c_.ctx_.type_display_name(*(*found)->interface)));
+}
+
 auto comp::conformance::implements(types::type& target, types::type& iface) -> result<bool> {
     // A stand-in implements exactly its bounds, and a type built from one what the clause says
     if (const auto info{comp::bounded_bodies{c_}.stand_in_of(target)}) {
@@ -491,11 +558,19 @@ auto comp::conformance::implements(types::type& target, types::type& iface) -> r
         return true;
     }
 
+    // `!I` holds only where a negative impl says so, never for want of an impl
+    if (const auto never{types::negated_interface(iface)}) {
+        return TRY(denial_of(target, *never)).has_value();
+    }
+
     // `I(Name = T)` holds where `I` does with each named associated type as written
     if (const auto bound{iface.get_data().as_opt<types::bound_t>()}) {
         if (!TRY(implements(target, bound->interface))) { return false; }
         return !TRY(unmet_binding(target, iface));
     }
+
+    // A negative impl is the answer whatever else would give the interface
+    if (TRY(denial_of(target, iface))) { return false; }
 
     // The language's own types compare as their operators do, with no impl to find
     if (const auto level{comparison_of(iface)}) {
@@ -638,6 +713,17 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
                 continue;
             }
             const auto required_name{c_.ctx_.type_display_name(*required.type)};
+            if (auto never{denial_note(*applied.target, *required.type)}) {
+                DISCARD(c_.report(u,
+                                  site,
+                                  sema::error::IMPL_CONTRADICTS_NEGATIVE,
+                                  fmt::format("`{}` can't implement `{}`, which requires `{}`",
+                                              target_name,
+                                              iface_name,
+                                              required_name),
+                                  never));
+                continue;
+            }
             DISCARD(
                 c_.report(u,
                           site,
