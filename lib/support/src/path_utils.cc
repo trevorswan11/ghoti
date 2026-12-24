@@ -80,6 +80,7 @@ auto uri_to_path(std::string_view uri) -> stdx::option<std::filesystem::path> {
         return stdx::none;
     }
 
+    // NOLINTNEXTLINE(misc-const-correctness): Windows erases from it below
     auto decoded{percent_decode(stdx::string::substr(uri, scheme.size()))};
 #if GHOTI_WINDOWS
     // `file:///C:/...` carries a leading slash before the drive letter that Windows paths lack

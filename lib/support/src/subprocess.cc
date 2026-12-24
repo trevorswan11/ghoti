@@ -53,15 +53,12 @@
 #    include <sys/signal.h>
 #elif GHOTI_LINUX
 #    include <fstream>
-#    include <signal.h>
 #endif
 
 #if !GHOTI_WINDOWS
 #    include <algorithm>
 #    include <csignal>
 #    include <fcntl.h>
-#    include <signal.h>
-#    include <stdlib.h>
 #    include <sys/wait.h>
 #    include <thread>
 #    include <unistd.h>
@@ -351,7 +348,7 @@ auto spawn(const mock_argv&                           args,
     std::vector<std::string> env_storage;
     std::vector<char*>       envp;
     if (!setup.env.empty()) {
-        for (char** at{environ}; *at != nullptr; ++at) {
+        for (char* const* at{environ}; *at != nullptr; ++at) {
             const std::string_view entry{*at};
             const auto             name{stdx::string::substr(entry, 0, entry.find('='))};
             if (std::ranges::none_of(setup.env, [&](const auto& o) { return o.first == name; })) {
@@ -560,8 +557,7 @@ struct piped_process::impl {
     impl(i32 child_pid, i32 in_w, i32 out_r, i32 err_r)
         : pid{child_pid}, stdin_write{in_w}, stdout_read{out_r}, stderr_read{err_r},
           stdin_buf{stdin_write}, stdout_buf{stdout_read}, stderr_buf{stderr_read},
-          stdin_stream{&stdin_buf}, stdout_stream{&stdout_buf}, stderr_stream{&stderr_buf},
-          reaped{false} {}
+          stdin_stream{&stdin_buf}, stdout_stream{&stdout_buf}, stderr_stream{&stderr_buf} {}
 #endif
 };
 
