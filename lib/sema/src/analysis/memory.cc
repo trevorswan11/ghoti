@@ -1871,11 +1871,10 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
         builder_.emit_store(slot, TRY(as_runtime(value, src))).is_initializer = true;
     }
 
-    // An immutable binding of a known value reads as that value at compile time, unless a `mut`
-    // field lets it change
+    // An immutable binding of a known value reads as that value at compile time
     const bool undefined_init{
         (init_index && known_is<ip::undefined_value>(comp_.constants(), *init_index)) ||
-        TRY(comp_.holds_mutable_field(u_, src, type))};
+        TRY(comp_.holds_mutable_field(u_, src, type))}; // mutable fields are an exception
     name_variable(slot_value{.address = gir::value{slot, type}, .type = &type}, name, src);
     // A closure's environment is a body's `&mut self`, so its binding is always writable
     return slot_value{.address    = gir::value{slot, type},
@@ -2607,7 +2606,7 @@ auto analyzer::declaration_use(const operand& value, bool as_place, const source
     }
 
     auto&      type{*global->type};
-    const auto slot{live_global_place(*global)};
+    auto slot{live_global_place(*global)};
     if (as_place) { return slot; }
 
     // A `let` that holds a `mut` field is used where it lives, never as a copy

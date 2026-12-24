@@ -27,7 +27,7 @@ templ SyntaxStructsPage() {
 						<li>Such a type isn't <code>Sync</code> unless an impl says it is, since two threads holding <code>&amp;T</code> could write the field at once</li>
 						<li>At compile time a <code>let</code> of such a type gets memory of its own, so the same writes work there</li>
 						<li>A <code>packed struct</code> has no <code>mut</code> field, since writing one field rewrites the ones packed beside it. An <code>extern struct</code> may have one</li>
-						<li><code>StructFieldInfo.is_mut</code> reports it, and <code>@Struct</code> builds a struct with one</li>
+						<li><code>StructFieldInfo.is_mut</code> reports it, and <code>{ "@Struct" }</code> builds a struct with one</li>
 					</ul>
 				</li>
 				<li>
