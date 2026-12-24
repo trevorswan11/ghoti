@@ -31,6 +31,7 @@
 #include "decls.hh"
 #include "dyn.hh"
 #include "generics.hh"
+#include "markers.hh"
 #include "module/sema/error.hh"
 #include "modules.hh"
 #include "sema/analysis/analyzer.hh"
@@ -1489,6 +1490,12 @@ auto comp::impls::disjoint_by_bounds(const impl_pattern& first, const impl_patte
                 return stdx::option<disjoint_proof>{
                     disjoint_proof{.interface = denied->interface, .by = *denied->by->entry}};
             }
+
+            // A type that isn't copied never will be, with no impl needed to say so
+            if (comp::markers{c_}.is_copy(*wanted) &&
+                !TRY(comp::markers{c_}.holds(real, *wanted))) {
+                return stdx::option<disjoint_proof>{disjoint_proof{.interface = wanted}};
+            }
         }
     }
     return stdx::option<disjoint_proof>{};
@@ -1506,6 +1513,8 @@ auto comp::impls::check_impl_coherence() -> void {
         stdx::option<std::string> remedy{};
     };
     std::vector<conflict> conflicts;
+    // The impls of `Copy`, which only the compiler answers
+    std::vector<gsl::not_null<const impl_entry*>> copy_impls;
 
     // A layer builds the patterns of its own impls and compares them with every other
     if (c_.impls_.size() == c_.inherited_impls_) { return; }
@@ -1555,6 +1564,10 @@ auto comp::impls::check_impl_coherence() -> void {
             const auto target{a.eval_type(shape.target, src)};
             const auto iface{a.eval_type(shape.interface, src)};
             if (!target || !iface || (*iface)->get_kind() != types::type_kind::INTERFACE) {
+                continue;
+            }
+            if (comp::markers{c_}.is_copy(**iface)) {
+                copy_impls.emplace_back(entry);
                 continue;
             }
             patterns.emplace_back(pattern{
@@ -1649,6 +1662,20 @@ auto comp::impls::check_impl_coherence() -> void {
             }
         }
     });
+
+    for (const auto entry : copy_impls) {
+        const auto& u{*entry->owner};
+        DISCARD(c_.report(
+            u,
+            u.uir->src_of(entry->inst),
+            sema::error::ILLEGAL_COPY_IMPL,
+            entry->negative
+                ? std::string{"no impl says a type is never copied: mark the type "
+                              "`@[move_only]` where it is declared"}
+                : std::string{"no impl makes a type `Copy`: the compiler answers it from what "
+                              "the type is, and a type is copied unless it is `@[move_only]` or "
+                              "`@[pinned]`, has a `mut` field, or holds a value that is"}));
+    }
 
     for (const auto& c : conflicts) {
         c_.overlapping_.insert({c.earlier.get(), c.later.get()});

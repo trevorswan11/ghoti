@@ -26,6 +26,7 @@ pub const Clone = builtin.Clone;
 pub const Send = builtin.Send;
 pub const Sync = builtin.Sync;
 pub const Owned = builtin.Owned;
+pub const Copy = builtin.Copy;
 
 test {
     import "types/result.gh";

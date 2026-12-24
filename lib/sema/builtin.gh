@@ -161,6 +161,13 @@ impl(T: type) !Send for ^T {}
 
 impl(T: type) !Sync for ^T {}
 
+/// A type whose values are copied by an assignment, an argument or a by-value read.
+///
+/// The compiler answers it and no impl can: a type is `Copy` unless it is `@[move_only]` or
+/// `@[pinned]`, has a `mut` field, is a generator's or a future's frame, or holds one of those
+/// by value. `where T: !Copy` takes only the types that aren't.
+pub const Copy = interface {};
+
 /// Interface for types that duplicate themselves on purpose.
 pub const Clone = interface {
     /// What a clone needs, such as an allocator. `void` for a type that needs nothing.

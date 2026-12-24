@@ -19,6 +19,7 @@ enum class marker : u8 {
     SEND,  // may be moved to another thread
     SYNC,  // a `&T` may be used from two threads at once
     OWNED, // holds no reference, so it can outlive what made it
+    COPY,  // copied by a by-value use, which no impl can say
 };
 
 class markers {
@@ -27,6 +28,8 @@ class markers {
 
     // Which marker `iface` is, when it is one
     [[nodiscard]] auto marker_of(const types::type& iface) -> stdx::option<marker>;
+    // Whether `iface` is `Copy`, which a type has or lacks with nothing left for an impl to say
+    [[nodiscard]] auto is_copy(const types::type& iface) -> bool;
     // Whether `target` has the marker `iface`: by an impl written for it, else by its parts
     [[nodiscard]] auto holds(types::type& target, types::type& iface) -> result<bool>;
     // What keeps `target` from the marker `iface`, as the rest of a sentence about it
@@ -66,6 +69,11 @@ class markers {
     [[nodiscard]] auto
     part_obstacle(std::string_view part, types::type& type, marker what, inquiry& q)
         -> result<stdx::option<std::string>>;
+    // What keeps `target` from being copied, by what it is or by what it holds
+    [[nodiscard]] auto copy_obstacle(types::type& target, inquiry& q)
+        -> result<stdx::option<std::string>>;
+    // Resolves the fields of everything `target` holds by value, which a copy would copy too
+    [[nodiscard]] auto resolve_held(types::type& target) -> result<void>;
     // What a borrow of `pointee` needs of it for `what`, and what stops it
     [[nodiscard]] auto borrow_obstacle(types::type& pointee, bool is_mut, marker what, inquiry& q)
         -> result<stdx::option<std::string>>;

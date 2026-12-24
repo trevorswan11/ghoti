@@ -1782,6 +1782,15 @@ auto analyzer::check_bound(analyzer&         sig,
         }
         // Only a negative impl meets a `!I` bound
         if (const auto never{types::negated_interface(iface)}) {
+            if (comp::markers{comp_}.is_copy(*never)) {
+                return comp_.report(u_,
+                                    at ? src_of(*at) : src,
+                                    sema::error::UNSATISFIED_BOUND,
+                                    fmt::format("parameter `{}` takes a type that is never "
+                                                "copied, and `{}` is copied by any by-value use",
+                                                name,
+                                                comp_.ctx().type_display_name(leaf)));
+            }
             return comp_.report(u_,
                                 at ? src_of(*at) : src,
                                 sema::error::UNSATISFIED_BOUND,

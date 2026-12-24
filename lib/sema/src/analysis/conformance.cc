@@ -620,6 +620,10 @@ auto comp::conformance::implements(types::type& target, types::type& iface) -> r
 
     // `!I` holds only where a negative impl says so, never for want of an impl
     if (const auto never{types::negated_interface(iface)}) {
+        // Whether a type is copied is never left open, so `!Copy` is its plain opposite
+        if (comp::markers{c_}.is_copy(*never)) {
+            return !TRY(comp::markers{c_}.holds(target, *never));
+        }
         return TRY(denial_of(target, *never)).has_value();
     }
 
