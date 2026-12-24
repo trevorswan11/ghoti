@@ -131,10 +131,10 @@ TEST_CASE("a generic whose only type is unbounded isn't checked") {
 
 TEST_CASE("passing a bounded type on checks the callee's bounds against the caller's (#810)") {
     const auto lines{exceeded_lines(R"(
-        const smallest = fn(comptime T: type, items: []T): T where T: builtin.PartialComparable {
-            return items[0];
+        const smallest = fn(comptime T: type, items: []T): &T where T: builtin.PartialComparable {
+            return &items[0];
         };
-        const caller = fn(comptime T: type, items: []T): T where T: builtin.PartialEquatable {
+        const caller = fn(comptime T: type, items: []T): &T where T: builtin.PartialEquatable {
             return smallest(T, items);
         };
     )")};
@@ -158,11 +158,13 @@ TEST_CASE("passing a bounded value to an `impl` parameter checks that bound too"
 
 TEST_CASE("bounds a caller's bounds imply pass, and a callee's body isn't checked for it") {
     CHECK(exceeded_lines(R"(
-        const smallest = fn(comptime T: type, items: []T): T where T: builtin.PartialComparable {
+        const smallest = fn(comptime T: type, items: []T): T
+            where T: builtin.PartialComparable + builtin.Copy {
             return items[0];
         };
         const loose = fn(comptime T: type, x: T): i32 { return x.anything(); };
-        const caller = fn(comptime T: type, items: []T): bool where T: builtin.Comparable {
+        const caller = fn(comptime T: type, items: []T): bool
+            where T: builtin.Comparable + builtin.Copy {
             const low = smallest(T, items);
             _ = loose(T, low);
             let maybe: builtin.Option(T) = .of(low);
@@ -296,12 +298,12 @@ TEST_CASE("a bounded type constructor's struct methods are checked (#813)") {
                 len: usize,
                 pub const total = fn(&self): i32 {
                     let mut sum: i32 = 0;
-                    for (self.items[0..self.len]) |it| {
+                    for (self.items[0..self.len]) |&it| {
                         sum += it.area() + it.weight();
                     }
                     return sum;
                 };
-                pub const top = fn(&self): T { return self.items[self.len - 1]; };
+                pub const top = fn(&self): &T { return &self.items[self.len - 1]; };
             };
         };
     )")};

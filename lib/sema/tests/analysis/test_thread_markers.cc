@@ -217,7 +217,7 @@ pub const main = fn(): i32 {
     SECTION("a type parameter bounded by a marker, and one that isn't") {
         helpers::expect_accepted(R"(
 const run = fn(f: impl builtin.Send): void { _ = f; };
-const forward = fn(comptime T: type, x: T): void where T: builtin.Send { run(x); };
+const forward = fn(comptime T: type, x: T): void where T: builtin.Send { run(move x); };
 pub const main = fn(): i32 { forward(i32, 1); return 0; };
 )");
         rejects(R"(
