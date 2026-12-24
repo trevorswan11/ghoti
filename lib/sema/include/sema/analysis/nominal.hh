@@ -104,6 +104,8 @@ struct impl_entry {
     inst_id                    inst;
     // An interface a derived impl's interface requires, which the derive implements beside it
     stdx::option<types::type&> derived_as{};
+    // The nested or local type that derives it, where a module-level derive names its target
+    stdx::option<types::type&> derived_for{};
     // `impl !I for T {}`, by which the types it covers never implement its interface
     bool negative{false};
 };
@@ -180,6 +182,8 @@ struct where_check {
 [[nodiscard]] auto impl_where(const module_t& m, inst_id impl) -> std::vector<where_check>;
 // The flags an impl was lowered with
 [[nodiscard]] auto impl_flags(const module_t& m, inst_id impl) -> u32;
+// The `impl_decl`s of the derives a nested or local struct, union or enum carries
+[[nodiscard]] auto aggregate_derives(const module_t& m, inst_id aggregate) -> std::vector<inst_id>;
 // Whether `@[derive(...)]` wrote the impl, or brought it along for another it wrote
 [[nodiscard]] auto is_derived(const impl_entry& entry) -> bool;
 

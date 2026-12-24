@@ -339,9 +339,7 @@ class compilation {
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
 
     // Whether `more` covers fewer types than `less`, so it's the impl a type both name takes
-    [[nodiscard]] auto more_specific(const impl_entry& more, const impl_entry& less) const -> bool {
-        return specific_over_.contains({&more, &less});
-    }
+    [[nodiscard]] auto more_specific(const impl_entry& more, const impl_entry& less) const -> bool;
     // Why `a` and `b` were taken never to apply to one type, when their bounds showed it
     [[nodiscard]] auto disjoint_proof_of(const impl_entry& a, const impl_entry& b) const
         -> stdx::option<const disjoint_proof&> {
@@ -1022,6 +1020,10 @@ class compilation {
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
                                            requirements_;
     std::vector<derived_requirement_entry> derived_requirements_;
+    // The derives each nested or local type carries, made when its impls are first asked for
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>,
+                                 std::vector<gsl::not_null<const impl_entry*>>>
+        own_derives_;
     // Each stand-in's knowledge by its id
     std::vector<gsl::not_null<stand_in_info*>> stand_ins_;
     u32                                        checking_bounds_{0};

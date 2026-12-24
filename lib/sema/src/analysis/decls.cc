@@ -278,6 +278,7 @@ auto comp::decls::analyze_members(const unit& u, types::type& owner) -> void {
             comp::impls{c_}.note_derived_defaults(owner);
         }
     }
+    comp::impls{c_}.check_own_derives(owner);
 
     const auto ns{u.uir->namespace_of(n->inst)};
     if (!ns) { return; }

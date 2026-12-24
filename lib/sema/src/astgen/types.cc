@@ -231,6 +231,7 @@ auto generator::struct_decl(const source& src, const ast::struct_expr& node) -> 
     // Taken first, so a struct its fields name isn't pinned too
     const bool pinned{std::exchange(pending_pinned_, false)};
     const bool move_only{std::exchange(pending_move_only_, false)};
+    const auto deriving{std::exchange(pending_derives_, {})};
     const bool declared{std::exchange(pending_declared_, false)};
     if (node.is_tuple()) {
         std::vector<ref> elements;
@@ -245,6 +246,7 @@ auto generator::struct_decl(const source& src, const ast::struct_expr& node) -> 
     const auto           inst{begin_aggregate(src)};
     std::vector<inst_id> backing;
     if (node.backing_type) { backing = type_body(*node.backing_type); }
+    const auto derives{lower_aggregate_derives(deriving)};
     const auto fields{spliced_group(node.fields, node.cfg_groups, inst)};
     const auto members{spliced_group(node.members, node.member_cfg_groups)};
     for (const auto& field : fields) {
@@ -296,18 +298,21 @@ auto generator::struct_decl(const source& src, const ast::struct_expr& node) -> 
     }
     record.count(decls.size());
     for (const auto d : decls) { record.decl_field(d); }
+    write_derives(record, derives);
     fill_pl(inst, tag::struct_decl, record);
     return inst_ref(inst);
 }
 
 auto generator::union_decl(const source& src, const ast::union_expr& node) -> ref {
     const bool move_only{std::exchange(pending_move_only_, false)};
+    const auto deriving{std::exchange(pending_derives_, {})};
     // Tag type lowers in enclosing scope before union members, so referenced locals capture
     const auto           inst{begin_aggregate(src)};
     std::vector<inst_id> tag_type;
     std::vector<inst_id> backing;
     if (node.tag_type) { tag_type = type_body(*node.tag_type); }
     if (node.backing_type) { backing = type_body(*node.backing_type); }
+    const auto derives{lower_aggregate_derives(deriving)};
     const auto fields{spliced_group(node.fields, node.cfg_groups, inst)};
     const auto members{spliced_group(node.members, node.member_cfg_groups)};
     for (const auto& field : fields) {
@@ -348,16 +353,19 @@ auto generator::union_decl(const source& src, const ast::union_expr& node) -> re
     }
     record.count(decls.size());
     for (const auto d : decls) { record.decl_field(d); }
+    write_derives(record, derives);
     fill_pl(inst, tag::union_decl, record);
     return inst_ref(inst);
 }
 
 auto generator::enum_decl(const source& src, const ast::enum_expr& node) -> ref {
     const bool move_only{std::exchange(pending_move_only_, false)};
+    const auto deriving{std::exchange(pending_derives_, {})};
     // Like a union's tag, the backing type is lowered before the enum's own members exist
     const auto           inst{begin_aggregate(src)};
     std::vector<inst_id> underlying;
     if (node.underlying) { underlying = type_body(*node.underlying); }
+    const auto derives{lower_aggregate_derives(deriving)};
     const auto values{spliced_group(node.enumerations, node.cfg_groups, inst)};
     const auto members{spliced_group(node.members, node.member_cfg_groups)};
     for (const auto& value : values) {
@@ -385,6 +393,7 @@ auto generator::enum_decl(const source& src, const ast::enum_expr& node) -> ref 
     for (const auto& [name, body] : lowered_values) { record.str_field(name).body_field(body); }
     record.count(decls.size());
     for (const auto d : decls) { record.decl_field(d); }
+    write_derives(record, derives);
     fill_pl(inst, tag::enum_decl, record);
     return inst_ref(inst);
 }
@@ -702,7 +711,11 @@ auto generator::lower_function(ast::node_id                        id,
     // Only this function's own `return`s are marked, not those of the functions inside it
     const bool outer_marks{
         std::exchange(move_only_returns_, std::exchange(pending_fn_move_only_, false))};
-    const auto restore_marks{gsl::finally([&] { move_only_returns_ = outer_marks; })};
+    auto outer_derives{std::exchange(returned_derives_, std::exchange(pending_fn_derives_, {}))};
+    const auto restore_marks{gsl::finally([&] {
+        move_only_returns_ = outer_marks;
+        returned_derives_  = std::move(outer_derives);
+    })};
     auto&      boundary{push_scope(scope_kind::FUNCTION)};
     boundary.mutated   = mutated_within(id);
     boundary.receivers = receivers_within(id);

@@ -161,7 +161,7 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
                          .name_node = ast::node_id{decl.name}}));
         const ast::node_id value_node{*decl.value};
         if (!is_comptime) {
-            const auto init{lower_function(value_node, *initializes_fn, decl)};
+            const auto init{lower_deriving_function(*decl.value, *initializes_fn, decl)};
             fill_pl(inst,
                     tag::let_value,
                     writer().str_field(name).ref_field(type_ref).ref_field(init).body_field(attrs));
@@ -171,7 +171,7 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
         {
             const body_guard guard{*this, value};
             pending_fn_move_only_ = marks_move_only(decl);
-            yields(lower_function(value_node, *initializes_fn, decl), value_node);
+            yields(lower_deriving_function(*decl.value, *initializes_fn, decl), value_node);
         }
         fill_pl(inst,
                 tag::const_local,
@@ -188,7 +188,7 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
             ref              result{};
             if (const auto fn{ast_.get_as_opt<ast::function_expr>(initializer)}) {
                 pending_fn_move_only_ = marks_move_only(decl);
-                result                = lower_function(initializer, *fn, decl);
+                result                = lower_deriving_function(initializer, *fn, decl);
             } else {
                 if (initializer.any<ast::struct_expr,
                                     ast::union_expr,
@@ -200,7 +200,9 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
                 pending_pinned_    = pins_struct(decl);
                 pending_move_only_ = marks_move_only(decl);
                 pending_declared_  = keeps_declared_layout(decl);
+                pending_derives_   = nested_derives(decl);
                 result             = expr(initializer);
+                pending_derives_.clear();
                 pending_type_name_ = {};
                 pending_pinned_    = false;
                 pending_move_only_ = false;
@@ -214,12 +216,14 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
                  writer().str_field(name).ref_field(type_ref).body_field(value).body_field(attrs),
                  id)};
     } else if (is_mut) {
+        DISCARD(derives_apply(decl));
         const auto slot{add_pl(is_comptime ? tag::alloc_comptime : tag::alloc_mut,
                                writer().str_field(name).ref_field(type_ref).body_field(attrs),
                                id)};
         if (decl.value) { DISCARD(add_bin(tag::store, slot, expr(*decl.value), id)); }
         b = {.kind = binding_kind::PLACE, .value = slot};
     } else {
+        DISCARD(derives_apply(decl));
         const auto init{decl.value ? expr(*decl.value) : to_ref(well_known::undefined)};
         b = {.kind  = binding_kind::VALUE,
              .value = add_pl(
@@ -384,10 +388,17 @@ auto generator::await_value(ast::node_id id, place_result future) -> ref {
 
 auto generator::return_stmt(ast::node_id id, const ast::return_stmt& node) -> void {
     // A `@[move_only]` function that returns a type marks the aggregate it returns
-    pending_move_only_ = move_only_returns_ && node.expression &&
-                         node.expression->any<ast::struct_expr, ast::union_expr, ast::enum_expr>();
+    const bool returns_aggregate{
+        node.expression &&
+        node.expression->any<ast::struct_expr, ast::union_expr, ast::enum_expr>()};
+    pending_move_only_ = move_only_returns_ && returns_aggregate;
+    if (returns_aggregate && !returned_derives_.empty()) {
+        pending_derives_  = returned_derives_;
+        derives_returned_ = true;
+    }
     const auto value{node.expression ? expr(*node.expression) : to_ref(well_known::void_value)};
     pending_move_only_ = false;
+    pending_derives_.clear();
     if (!in_function()) {
         report(location_of(id),
                sema::error::ILLEGAL_CONTROL_FLOW,

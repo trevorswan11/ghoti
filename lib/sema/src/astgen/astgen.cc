@@ -343,13 +343,18 @@ auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> voi
         ref              result{};
         if (initializes_fn) {
             pending_fn_move_only_ = marks_move_only(decl);
-            result = lower_function(value, ast_.get_as<ast::function_expr>(value), decl);
+            const auto& fn{ast_.get_as<ast::function_expr>(value)};
+            // A module-level declaration's derives are impls of the module's own
+            result = out_.decl_at(id).owner ? lower_deriving_function(value, fn, decl)
+                                            : lower_function(value, fn, decl);
         } else {
             if (is_aggregate_value(value)) { pending_type_name_ = name_of(decl.name); }
             pending_pinned_    = pins_struct(decl);
             pending_move_only_ = marks_move_only(decl);
             pending_declared_  = keeps_declared_layout(decl);
+            if (out_.decl_at(id).owner) { pending_derives_ = nested_derives(decl); }
             result             = expr(value);
+            pending_derives_.clear();
             pending_type_name_ = {};
             pending_pinned_    = false;
             pending_move_only_ = false;
@@ -535,26 +540,97 @@ namespace {
 
 } // namespace
 
+auto generator::derives_apply(const ast::decl_stmt& decl) -> bool {
+    const auto derive{decl.attributes ? decl.attributes->find(ast::attribute_kind::DERIVE)
+                                      : stdx::none};
+    if (!derive) { return false; }
+
+    // A struct, union or enum, or a type constructor whose instances take the impls
+    const bool names_type{
+        decl.value &&
+        ast::node_id{*decl.value}.any<ast::struct_expr, ast::union_expr, ast::enum_expr>()};
+    if (names_type || type_constructor(ast_, decl)) { return true; }
+    report(location_of(derive->name),
+           sema::error::ILLEGAL_ATTRIBUTE,
+           "Attribute 'derive' applies to a struct, union or enum declaration, or to a "
+           "type constructor: a function of `comptime` parameters returning `type`");
+    return false;
+}
+
+auto generator::nested_derives(const ast::decl_stmt& decl) -> std::vector<ast::expr_handle> {
+    std::vector<ast::expr_handle> interfaces;
+    if (!derives_apply(decl)) { return interfaces; }
+    if (const auto tuple{ast_.get_as_opt<ast::struct_expr>(*decl.value)};
+        tuple && tuple->is_tuple()) {
+        report(location_of(decl.attributes->find(ast::attribute_kind::DERIVE)->name),
+               sema::error::ILLEGAL_ATTRIBUTE,
+               "A tuple's type is shared by every tuple of its elements, so it derives nothing of "
+               "its own; declare a struct with named fields");
+        return interfaces;
+    }
+    for (const auto& item : decl.attributes->items) {
+        if (item.kind != ast::attribute_kind::DERIVE) { continue; }
+        interfaces.insert(interfaces.end(), item.args.begin(), item.args.end());
+    }
+    return interfaces;
+}
+
+auto generator::lower_deriving_function(ast::expr_handle          value,
+                                        const ast::function_expr& fn,
+                                        const ast::decl_stmt&     decl) -> ref {
+    pending_fn_derives_ = nested_derives(decl);
+    const bool derives{!pending_fn_derives_.empty()};
+    const bool outer{std::exchange(derives_returned_, false)};
+    const auto lowered{lower_function(value, fn, decl)};
+    if (!std::exchange(derives_returned_, outer) && derives) {
+        report(location_of(decl.attributes->find(ast::attribute_kind::DERIVE)->name),
+               sema::error::ILLEGAL_ATTRIBUTE,
+               "Attribute 'derive' on a nested type constructor applies to the struct, union or "
+               "enum written in its `return`; derive on the declaration of the type it returns");
+    }
+    return lowered;
+}
+
+auto generator::lower_aggregate_derives(gsl::span<const ast::expr_handle> derives)
+    -> std::vector<std::vector<inst_id>> {
+    std::vector<std::vector<inst_id>> impls;
+    impls.reserve(derives.size());
+    functions_.emplace_back();
+    const auto pop_state{gsl::finally([this] { functions_.pop_back(); })};
+    for (const auto iface : derives) {
+        const body_guard guard{*this, impls.emplace_back()};
+        const auto       inst{reserve(iface)};
+
+        std::vector<inst_id> interface;
+        {
+            const body_guard iface_guard{*this, interface};
+            yields(expr(iface), iface);
+        }
+
+        // Its target is the aggregate that carries it
+        auto record{writer()};
+        record.body_field({}).body_field(interface).body_field({}).count(0);
+        write_where(record, {});
+        record.u32_field(flags::IMPL_DERIVED);
+        fill_pl(inst, tag::impl_decl, record);
+        yields(inst_ref(inst), iface);
+    }
+    return impls;
+}
+
+auto generator::write_derives(record_writer&                           record,
+                              const std::vector<std::vector<inst_id>>& derives) -> void {
+    record.count(derives.size());
+    for (const auto& derive : derives) { record.body_field(derive); }
+}
+
 auto generator::declare_derives(ast::node_id               id,
                                 const ast::decl_stmt&      decl,
                                 decl_id                    declared,
                                 std::vector<pending_decl>& pending) -> void {
-    if (!decl.attributes) { return; }
+    if (!derives_apply(decl)) { return; }
     for (const auto& item : decl.attributes->items) {
         if (item.kind != ast::attribute_kind::DERIVE) { continue; }
-
-        // A struct, union or enum, or a type constructor whose instances take the impls
-        const bool names_type{
-            decl.value &&
-            ast::node_id{*decl.value}.any<ast::struct_expr, ast::union_expr, ast::enum_expr>()};
-        if (!names_type && !type_constructor(ast_, decl)) {
-            report(location_of(item.name),
-                   sema::error::ILLEGAL_ATTRIBUTE,
-                   "Attribute 'derive' applies to a struct, union or enum declaration, or to a "
-                   "type constructor: a function of `comptime` parameters returning `type`");
-            continue;
-        }
-
         for (const auto arg : item.args) {
             const auto index{out_.add_decl({.kind = decl_kind::IMPL, .node = id})};
             out_.root_namespace_mut().decls.emplace_back(index);
@@ -914,7 +990,7 @@ auto generator::lower_attributes(const stdx::option<ast::attribute_list>& attrib
     const body_guard guard{*this, into};
     for (const auto& item : attributes->items) {
         if (routed && ast::routes_to_fn_literal(item.kind) != *routed) { continue; }
-        // A derive is expanded into impls where its declaration is declared
+        // A derive becomes an impl of the module, or of the nested type that carries it
         if (item.kind == ast::attribute_kind::DERIVE) { continue; }
         // A predicate is no expression to lower, and was read where declarations are gathered
         if (item.kind == ast::attribute_kind::CFG) {
