@@ -1010,6 +1010,9 @@ class analyzer {
     [[nodiscard]] auto analyze_store(inst_id inst) -> result<operand>;
     // What a store writes, which for `@field(x, name)` is the field its name picks
     [[nodiscard]] auto store_target(ref lhs_ref, const source& src) -> result<operand>;
+    // Where the field `@field(x, name)` names lives, none when `r` is no such call
+    [[nodiscard]] auto field_builtin_place(ref r, const source& src)
+        -> result<stdx::option<operand>>;
     // Where a store to `target` writes: a place, a written parameter, or what a pointer points at
     [[nodiscard]] auto store_destination(const operand& target, const source& src) -> result<place>;
     [[nodiscard]] auto analyze_load(inst_id inst) -> result<operand>;
@@ -1627,6 +1630,8 @@ class analyzer {
     bool binds_runtime_{false};
     // Inside an operand that is never run, like `@TypeOf`'s, which copies nothing
     bool unevaluated_{false};
+    // Analyzing into a function nothing keeps, whose slots no binding may remember
+    bool scratch_{false};
     // The rounded values each float match's arms have taken so far, innermost match last
     std::vector<ankerl::unordered_dense::set<ip::index>> float_arms_;
     // The values `capture` instructions read, and the type whose namespace holds the body

@@ -2164,26 +2164,31 @@ auto analyzer::check_range_copy(inst_id view, ref from_ref, const operand& from,
 }
 
 auto analyzer::store_target(ref lhs_ref, const source& src) -> result<operand> {
-    const auto lhs{as_inst(lhs_ref)};
-    if (!lhs || mod().tag_of(*lhs) != tag::builtin) { return resolve(lhs_ref, src); }
-    auto rec{record(*lhs)};
+    // `@field(x, name)` lowers as a read, so the field's place is found here
+    if (auto field{TRY(field_builtin_place(lhs_ref, src))}) { return std::move(*field); }
+    return resolve(lhs_ref, src);
+}
+
+auto analyzer::field_builtin_place(ref r, const source& src) -> result<stdx::option<operand>> {
+    const auto call{as_inst(r)};
+    if (!call || mod().tag_of(*call) != tag::builtin) { return stdx::option<operand>{}; }
+    auto rec{record(*call)};
     if (static_cast<syntax::builtin_t>(rec.u32_field()) != syntax::builtin_t::FIELD) {
-        return resolve(lhs_ref, src);
+        return stdx::option<operand>{};
     }
 
-    // `@field(x, name)` lowers as a read, so the field's place is found here
     const auto args{rec.refs_field()};
     TRY(expect_arity(args, 2, src));
     const auto name{TRY(field_name_of(args[1], src))};
     if (const auto object{as_inst(args[0])}; object && mod().tag_of(*object) == tag::load) {
         const auto held{TRY(resolve(mod().data_of(*object).un.operand, src))};
         if (const auto memory{held.as_opt<comptime_place>()}) {
-            return comptime_field_place(*memory, name, src);
+            return stdx::option<operand>{TRY(comptime_field_place(*memory, name, src))};
         }
     }
 
     const auto base{TRY(address_of(args[0], src))};
-    return operand{TRY(field_place(base, name, src))};
+    return stdx::option<operand>{operand{TRY(field_place(base, name, src))}};
 }
 
 auto analyzer::analyze_store(inst_id inst) -> result<operand> {

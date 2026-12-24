@@ -157,7 +157,13 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
         if (const auto p{use.as_opt<place>()}) { return *p; }
     }
 
-    const auto op{TRY(resolve(r, src))};
+    auto op{TRY(resolve(r, src))};
+
+    // `@field(x, name)` of a runtime value is addressed where the field lives, as `x.name` is
+    if (op.is<gir::value>()) {
+        auto field{TRY(field_builtin_place(r, src))};
+        if (field && field->is<place>()) { op = std::move(*field); }
+    }
     if (const auto p{op.as_opt<place>()}) {
         if (!p->pending && !p->address.type) {
             return comp_.report(u_,
@@ -241,7 +247,7 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
     auto&      type{*value.type};
     auto       slot{spill(value, type, to_entry)};
     // A slot stored where it is first used only dominates that use, so only an entry slot is kept
-    if (binding && (to_entry || !op.is<gir::value>())) {
+    if (binding && !scratch_ && (to_entry || !op.is<gir::value>())) {
         // A by-value parameter is the function's own copy, as writable as a `let mut`
         slot.is_mutable =
             slot.is_mutable || (mod().tag_of(*inst) == tag::param && op.is<gir::value>());
@@ -1842,7 +1848,7 @@ auto analyzer::entry_aggregate(const operand& op, const source& src)
     })};
     const auto value{TRY(as_runtime(op, src))};
     auto       built{spill(value, *value.type, false)};
-    entry_built_.insert_or_assign(*known, built);
+    if (!scratch_) { entry_built_.insert_or_assign(*known, built); }
     return built;
 }
 
