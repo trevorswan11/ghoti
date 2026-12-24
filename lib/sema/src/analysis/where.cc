@@ -13,6 +13,7 @@
 #include <stdx/types.hh>
 
 #include "conformance.hh"
+#include "markers.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -156,6 +157,8 @@ auto where::unmet_bound(usize index, types::type& subject, types::type& iface, c
                                     ctx.type_display_name(subject),
                                     ctx.type_display_name(types::bound_interface(iface)),
                                     *why);
+    } else if (auto shape{TRY(comp::markers{a_.comp_}.explained(subject, iface))}) {
+        failure.close = std::move(*shape);
     } else if (has && lacks) {
         failure.close = fmt::format("'{}' implements '{}', but not '{}'",
                                     ctx.type_display_name(subject),

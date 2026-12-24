@@ -2250,3 +2250,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A type with no impl of a bound proves nothing, since it may gain one. Only a negative impl does
     - An impl that is an exception inside the negative impl, and makes a type meet both impls after all, is `IMPL_CONTRADICTS_NEGATIVE` at that impl, with notes at the negative impl and at both impls that relied on it. This is found wherever in the program the exception is written
     - A pair still reported as a duplicate names the negative impl that would let both stand, when each side bounds its types by one interface
+- `Send`, `Sync` and `Owned` (#1493): three `builtin` interfaces the compiler answers from what a type is made of, also named `std.Send`, `std.Sync` and `std.Owned`
+    - `Send`: the value may be moved to another thread. `Sync`: a `&T` may be used from two threads at once. `Owned`: the value holds no reference or slice, so it can outlive what made it
+    - Plain data has all three. A struct, union, tuple, array or vector has what every field or element has. A closure has what its captures have, a capture by reference counting as a borrow. A generator's or future's frame has what it keeps across a suspend
+    - A raw pointer never has `Send` or `Sync`, by negative impls in `builtin`, and is `Owned`
+    - A reference or slice is `Send` when a shared one's pointee is `Sync` or an exclusive one's is `Send`, is `Sync` when the pointee is, and is never `Owned`
+    - A function and an `extern fn` have all three. An erased `fn` value has none, since anything may sit behind it. A `dyn I` has a marker only when `I` requires it
+    - `impl Send for T {}` opts a type in, as an unchecked promise, and `impl !Send for T {}` opts one out. Either wins over the parts
+    - A bound on one is checked like any bound, and an error names the field, capture or element in the way. A marker bound on an `impl` parameter is asked of the type `impl` stands for, so `x: impl Send` given a `^T` is refused

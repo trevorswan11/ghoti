@@ -33,6 +33,7 @@
 #include "gir/instruction.hh"
 #include "impls.hh"
 #include "init.hh"
+#include "markers.hh"
 #include "members.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -101,6 +102,20 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
     if (const auto slice{t.get_data().as_opt<types::slice>()}) { return slice->underlying; }
 
     return types::pointee_of(t);
+}
+
+// The part of `given` a parameter's `auto` stands for, behind the pointers its type writes
+[[nodiscard]] auto auto_part(types::type& declared, types::type& given) -> types::type& {
+    auto* want{&declared};
+    auto* have{&given};
+    while (want->get_kind() != types::type_kind::AUTO) {
+        const auto inner{element_of(*want)};
+        const auto behind{element_of(*have)};
+        if (!inner || !behind) { break; }
+        want = inner.raw();
+        have = behind.raw();
+    }
+    return *have;
 }
 
 // Whether a parameter's type is an `impl Fn(...)` bound, which binds the callable passed
@@ -1691,7 +1706,7 @@ auto analyzer::check_bound(analyzer&         sig,
                            const call_arg&   arg,
                            const source&     src) -> result<void> {
     const auto& m{*g.owner->uir};
-    auto&       leaf{element_of(type).value_or(type)};
+    auto&       pointee{element_of(type).value_or(type)};
     for (const auto interface_ref : bound.interfaces) {
         // A bound whose speculative read failed is read again, to report why
         if (const auto named{as_inst(interface_ref)}; named && !sig.values_.contains(*named)) {
@@ -1726,6 +1741,18 @@ auto analyzer::check_bound(analyzer&         sig,
         }
 
         auto& iface{pool.type_at(*index)};
+        // What may cross threads is asked of the type `impl` stands for, a pointer included
+        stdx::option<types::type&> exact;
+        if (comp::markers{comp_}.marker_of(iface)) {
+            record_reader written{m, m.data_of(param).pl.extra};
+            written.skip_str();
+            const auto type_body{written.body_field()};
+            const bool untyped{type_body.empty() ||
+                               written_type(m, type_body) == well_known::auto_type};
+            exact = untyped ? type
+                            : auto_part(*TRY(sig.signature_type(type_body, m.src_of(param))), type);
+        }
+        auto& leaf{exact ? *exact : pointee};
         if (TRY(comp::conformance{comp_}.implements(leaf, iface))) { continue; }
 
         // Inside a check, a stand-in falling short is the checked body's to answer for
@@ -1764,7 +1791,8 @@ auto analyzer::check_bound(analyzer&         sig,
                                             comp_.ctx().type_display_name(*never),
                                             comp_.ctx().type_display_name(leaf)));
         }
-        const auto why{TRY(comp::conformance{comp_}.unmet_binding(leaf, iface))};
+        auto why{TRY(comp::conformance{comp_}.unmet_binding(leaf, iface))};
+        if (!why) { why = TRY(comp::markers{comp_}.explained(leaf, iface)); }
         return comp_.report(u_,
                             at ? src_of(*at) : src,
                             sema::error::UNSATISFIED_BOUND,
