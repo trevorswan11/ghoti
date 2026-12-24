@@ -223,6 +223,13 @@ class llvm_lowering {
     [[nodiscard]] auto emit_pointer_offset(const gir::instruction& inst) -> llvm::Value*;
     [[nodiscard]] auto emit_va_arg(llvm::Value* list, llvm::Type* ty) -> llvm::Value*;
     [[nodiscard]] auto lane_align(const types::type& vector) const -> llvm::Align;
+    // The type an atomic access of `type` reads and writes, and a value to and from it
+    [[nodiscard]] auto atomic_memory_type(llvm::Type* type) -> llvm::Type*;
+    [[nodiscard]] auto to_atomic_memory(llvm::Value* value) -> llvm::Value*;
+    [[nodiscard]] auto from_atomic_memory(llvm::Value* value, llvm::Type* type) -> llvm::Value*;
+    // A value as `cmpxchg` compares it, a float by its bits, and back to `type`
+    [[nodiscard]] auto to_atomic_bits(llvm::Value* value) -> llvm::Value*;
+    [[nodiscard]] auto from_atomic_bits(llvm::Value* value, llvm::Type* type) -> llvm::Value*;
     [[nodiscard]] auto promote_c_variadic_arg(llvm::Value* arg_val, stdx::option<types::type&> type)
         -> llvm::Value*;
     auto load_aggregate_arg(const gir::value& op, llvm::Value* arg_val) -> llvm::Value*;
