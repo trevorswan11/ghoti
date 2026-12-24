@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,6 +15,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arith.hh"
 #include "gir/instruction.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -22,6 +24,7 @@
 #include "sema/analysis/result.hh"
 #include "sema/context.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
 #include "support/float128.hh"
 #include "syntax/builtins.hh"
 #include "target/info.hh"
@@ -58,6 +61,21 @@ using syntax::builtin_t;
     return std::ranges::contains(names, name);
 }
 
+// The operations `@atomicRmw` has for a kind of operand, none for one it only swaps
+[[nodiscard]] auto rmw_ops_of(const types::type& t) noexcept -> std::string_view {
+    if (t.get_kind() == types::type_kind::BOOL) { return "xchg, band, bor, bxor"; }
+    if (types::is_float(t.get_kind())) { return "xchg, add, sub, max, min"; }
+    if (t.get_kind() == types::type_kind::POINTER) { return "xchg"; }
+    return {};
+}
+
+[[nodiscard]] auto rmw_op_fits(std::string_view op, const types::type& t) noexcept -> bool {
+    const auto allowed{rmw_ops_of(t)};
+    if (allowed.empty()) { return true; }
+    return std::ranges::any_of(allowed | std::views::split(std::string_view{", "}),
+                               [&](auto&& name) { return std::string_view{name} == op; });
+}
+
 } // namespace
 
 auto atomics::atomic_enum_arg(builtin_t            which,
@@ -89,6 +107,64 @@ auto atomics::atomic_enum_arg(builtin_t            which,
 
     return atomic_choice{
         .name = std::string{*variant}, .value = static_cast<u8>(*number->to_i128()), .at = at};
+}
+
+auto atomics::store_known(const operand& ptr, const operand& value, const source& src)
+    -> result<void> {
+    const auto memory{TRY(a_.memory_place(ptr, src))};
+    if (!memory) { return a_.comp_.needs_runtime(a_.u_, src); }
+    return a_.store_comptime(*memory, value, src);
+}
+
+auto atomics::rmw_result(std::string_view op,
+                         types::type&     type,
+                         ip::index        before,
+                         ip::index        given,
+                         const source&    src) -> result<operand> {
+    using gir::instruction_kind;
+    auto&         pool{a_.comp_.constants()};
+    const operand lhs{before};
+    const operand rhs{given};
+    if (op == "xchg") { return rhs; }
+    const auto folded{[&](binary_info info) -> result<operand> {
+        const auto value{TRY(arith{a_}.fold_binary(info, type, lhs, rhs, src))};
+        if (!value) { return a_.comp_.needs_runtime(a_.u_, src); }
+        return *value;
+    }};
+    const bool is_int{types::is_integer(type.get_kind())};
+    if (op == "add") { return folded({instruction_kind::ADD, op_class::ARITHMETIC, is_int}); }
+    if (op == "sub") { return folded({instruction_kind::SUB, op_class::ARITHMETIC, is_int}); }
+    if (op == "bor") { return folded({instruction_kind::OR, op_class::BITWISE}); }
+    if (op == "bxor") { return folded({instruction_kind::XOR, op_class::BITWISE}); }
+    if (op == "band" || op == "nand") {
+        const auto both{TRY(folded({instruction_kind::AND, op_class::BITWISE}))};
+        if (op == "band") { return both; }
+        const auto inverted{arith{a_}.fold_unary(tag::bit_not, both, type)};
+        if (!inverted) { return a_.comp_.needs_runtime(a_.u_, src); }
+        return *inverted;
+    }
+
+    // `max` and `min` order as the type does, `umax` and `umin` by the bits read unsigned
+    const bool  wants_max{op == "max" || op == "umax"};
+    const auto& lv{pool.value_at(before)};
+    const auto& rv{pool.value_at(given)};
+    if (const auto lf{lv.data.as_opt<f128>()}) {
+        const auto rf{rv.data.as_opt<f128>()};
+        ASSERT(rf, "both operands take the float type of the location");
+        // A NaN loses to a number, as `fmax` and `fmin` have it
+        if (*lf != *lf) { return rhs; }
+        if (*rf != *rf) { return lhs; }
+        return (wants_max ? *lf < *rf : *rf < *lf) ? rhs : lhs;
+    }
+
+    const auto l{int_of(lv)};
+    const auto r{int_of(rv)};
+    if (!l || !r) { return a_.comp_.needs_runtime(a_.u_, src); }
+    const bool by_bits{op == "umax" || op == "umin"};
+    const u64  bits{a_.domain_of(type).bits};
+    const auto left{by_bits ? wrap_int(*l, bits, false) : *l};
+    const auto right{by_bits ? wrap_int(*r, bits, false) : *r};
+    return (wants_max ? left < right : right < left) ? rhs : lhs;
 }
 
 auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const source& src)
@@ -201,7 +277,7 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
     }
 
     // Every value operand is a `T`, an untyped number taking it
-    const auto operand_as_t{[&](usize written, std::string_view what) -> result<gir::value> {
+    const auto operand_as_t{[&](usize written, std::string_view what) -> result<operand> {
         const auto  i{written - skip};
         const auto  at{a_.arg_src(src, i).value_or(src)};
         const auto  given{TRY(a_.resolve_value(args[i], src))};
@@ -229,8 +305,10 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
                                     display(from)));
         }
 
-        return a_.as_runtime(TRY(a_.coerce_to(given, t, at, {.what = use_site::kind::STORE})), src);
+        return a_.coerce_to(given, t, at, {.what = use_site::kind::STORE});
     }};
+    // Compile-time code has one thread, so an atomic access is the plain one
+    const auto known{[&](const operand& value) { return a_.require_comptime(value, src); }};
 
     switch (which) {
     case builtin_t::ATOMIC_LOAD: {
@@ -243,7 +321,7 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
                                     order.name));
         }
 
-        TRY(a_.require_runtime(src));
+        if (a_.is_comptime()) { return a_.read_through_pointer(ptr, src); }
         const auto address{TRY(a_.as_runtime(ptr, src))};
         const auto loaded{
             a_.builder_.emit_builtin_call(name, {address}, t, stdx::none, order.value)};
@@ -260,10 +338,13 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
                                     order.name));
         }
 
-        TRY(a_.require_runtime(src));
+        if (a_.is_comptime()) {
+            TRY(store_known(ptr, stored, src));
+            return a_.void_value();
+        }
         const auto address{TRY(a_.as_runtime(ptr, src))};
         DISCARD(a_.builder_.emit_builtin_call(
-            name, {address, stored}, void_type, stdx::none, order.value));
+            name, {address, TRY(a_.as_runtime(stored, src))}, void_type, stdx::none, order.value));
         return a_.void_value();
     }
     case builtin_t::ATOMIC_RMW: {
@@ -271,6 +352,14 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
         if (!is_rmw_op(op.name)) {
             return fail(op.at,
                         fmt::format("'{}' has no atomic RMW operation named '{}'", name, op.name));
+        }
+        if (!rmw_op_fits(op.name, t)) {
+            return fail(op.at,
+                        fmt::format("'{}' has no '{}' for '{}', which takes {}",
+                                    name,
+                                    op.name,
+                                    display(t),
+                                    rmw_ops_of(t)));
         }
 
         const auto operand_value{TRY(operand_as_t(3, "val"))};
@@ -280,10 +369,16 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
                         fmt::format("'{}' cannot use memory order '{}'", name, order.name));
         }
 
-        TRY(a_.require_runtime(src));
+        if (a_.is_comptime()) {
+            const auto before{TRY(a_.read_through_pointer(ptr, src))};
+            const auto after{
+                TRY(rmw_result(op.name, t, TRY(known(before)), TRY(known(operand_value)), src))};
+            TRY(store_known(ptr, after, src));
+            return before;
+        }
         const auto address{TRY(a_.as_runtime(ptr, src))};
         const auto old{a_.builder_.emit_builtin_call(
-            name, {address, operand_value}, t, op.value, order.value)};
+            name, {address, TRY(a_.as_runtime(operand_value, src))}, t, op.value, order.value)};
         return operand{gir::value{*old, t}};
     }
     default: break;
@@ -329,16 +424,24 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
                                 display(out_type)));
     }
 
-    TRY(a_.require_runtime(src));
-    auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
+    auto& bool_type{a_.builtin(types::type_kind::BOOL)};
+    if (a_.is_comptime()) {
+        // The weak form has nothing to fail on but a difference
+        const auto found{TRY(a_.read_through_pointer(ptr, src))};
+        const bool same{TRY(known(found)) == TRY(known(expected))};
+        if (same) { TRY(store_known(ptr, desired, src)); }
+        TRY(store_known(out, found, src));
+        return operand{a_.comp_.constants().intern(same, bool_type)};
+    }
     const auto address{TRY(a_.as_runtime(ptr, src))};
     const auto out_address{TRY(a_.as_runtime(out, src))};
-    const auto swapped{a_.builder_.emit_builtin_call(name,
-                                                     {address, expected, desired, out_address},
-                                                     bool_type,
-                                                     stdx::none,
-                                                     success.value,
-                                                     failure.value)};
+    const auto swapped{a_.builder_.emit_builtin_call(
+        name,
+        {address, TRY(a_.as_runtime(expected, src)), TRY(a_.as_runtime(desired, src)), out_address},
+        bool_type,
+        stdx::none,
+        success.value,
+        failure.value)};
     return operand{gir::value{*swapped, bool_type}};
 }
 

@@ -70,6 +70,53 @@ TEST_CASE("@cmpxchgStrong fails and reports the actual value when 'expected' doe
     )") == 0);
 }
 
+TEST_CASE("Atomics on a bool, a float and a pointer run, and agree with compile time") {
+    CHECK(helpers::compile_and_run(R"(
+        const bools = fn(): bool {
+            let mut b = true;
+            @atomicStore(^mut b, false, .seq_cst);
+            let was = @atomicRmw(bool, ^mut b, .bor, true, .seq_cst);
+            let mut seen = false;
+            let won = @cmpxchgStrong(bool, ^mut b, true, false, .seq_cst, .seq_cst, &mut seen);
+            return !was and won and seen and !@atomicLoad(bool, ^mut b, .seq_cst);
+        };
+        const floats = fn(): f32 {
+            let mut f: f32 = 1.5;
+            _ = @atomicRmw(f32, ^mut f, .add, 2.5, .seq_cst);
+            _ = @atomicRmw(f32, ^mut f, .max, 3.0, .seq_cst);
+            let mut seen: f32 = 0;
+            let won = @cmpxchgStrong(f32, ^mut f, 4.0, 8.0, .seq_cst, .seq_cst, &mut seen);
+            let lost = @cmpxchgStrong(f32, ^mut f, 4.0, 9.0, .seq_cst, .seq_cst, &mut seen);
+            return if (won and !lost) f + seen else 0;
+        };
+        const ints = fn(): u32 {
+            let mut x: u8 = 250;
+            let a = @atomicRmw(u8, ^mut x, .add, 10, .seq_cst);
+            let b = @atomicRmw(u8, ^mut x, .max, 200, .seq_cst);
+            let c = @atomicRmw(u8, ^mut x, .nand, 0x0f, .seq_cst);
+            return @as(u32, a) + @as(u32, b) * 1000 + @as(u32, c) * 1000000 + @as(u32, x);
+        };
+        const pointers = fn(): u32 {
+            let mut a: [3]u32 = .{ 1, 2, 3 };
+            let mut p: ^mut u32 = ^mut a[0];
+            let old = @atomicRmw(^mut u32, ^mut p, .xchg, ^mut a[1], .seq_cst);
+            let mut seen: ^mut u32 = ^mut a[0];
+            let won = @cmpxchgStrong(^mut u32, ^mut p, ^mut a[1], ^mut a[2], .seq_cst, .seq_cst, &mut seen);
+            return if (won) *old * 100 + *seen * 10 + *p else 0;
+        };
+        const BOOLS = bools();
+        const FLOATS = floats();
+        const INTS = ints();
+        pub const main = fn(): i32 {
+            if (!bools() or !BOOLS) { return 1; }
+            if (floats() != 16.0 or FLOATS != 16.0) { return 2; }
+            if (ints() != 200004497 or INTS != 200004497) { return 3; }
+            if (pointers() != 123) { return 4; }
+            return 0;
+        };
+    )") == 0);
+}
+
 TEST_CASE("@fence compiles and runs without effect on a single thread") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
