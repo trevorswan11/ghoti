@@ -392,6 +392,7 @@ auto is_same_unqualified(const type& a, const type& b) noexcept -> bool {
         const auto p_a{a.get_data().as_opt<types::pointer>()};
         const auto p_b{b.get_data().as_opt<types::pointer>()};
         if (!p_a || !p_b || p_a->alignment != p_b->alignment) { return false; }
+        if (p_a->to_fn_slot != p_b->to_fn_slot) { return false; }
         return is_same_unqualified(p_a->underlying, p_b->underlying);
     }
     case type_kind::REFERENCE: {
@@ -517,6 +518,12 @@ auto is_assignable(const type& src, const type& dest) noexcept -> bool {
                 return is_aggregate(p_src->underlying.get_kind());
             }
             if (p_src->alignment != p_dest->alignment) { return false; }
+
+            // Memory holding a `fn` is read for the callable a `^fn` is, which has no such memory
+            if (p_dest->to_fn_slot) {
+                return p_src->to_fn_slot &&
+                       is_same_unqualified(p_src->underlying, p_dest->underlying);
+            }
             if (p_dest->underlying.get_kind() == type_kind::FUNCTION) {
                 return is_fn_assignable(p_src->underlying, p_dest->underlying);
             }

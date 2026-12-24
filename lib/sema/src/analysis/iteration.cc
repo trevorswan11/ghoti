@@ -493,7 +493,7 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
                             : !source_type.is_constant()};
     const auto mut{writable ? types::mut::MUTABLE : types::mut::CONSTANT};
     auto&      result_type{ctx.get_slice(mut, false, *elem)};
-    auto&      ptr_type{ctx.get_pointer(mut, *elem)};
+    auto&      ptr_type{ctx.get_slot_pointer(mut, *elem)};
 
     gir::value base_ptr;
     gir::value length;
@@ -1243,7 +1243,7 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
         gir::value base{info.container};
         if (info.is_slice) {
             const auto& s{info.container.type->get_data().as<types::slice>()};
-            auto&       ptr_type{a_.comp_.ctx().get_pointer(
+            auto&       ptr_type{a_.comp_.ctx().get_slot_pointer(
                 info.container.type->is_constant() ? types::mut::CONSTANT : types::mut::MUTABLE,
                 s.underlying)};
             const auto  ptr_slot{a_.builder_.emit_get_element_ptr(

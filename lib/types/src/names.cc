@@ -124,10 +124,12 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
     }
     return data_.visit(
         [this, names](types::pointer ptr) {
+            const auto pointee{ptr.underlying.to_string(names)};
+            // A `^fn(...)` is a callable, so a pointer to one in memory is spelled apart
             return fmt::format("^{}{}{}",
                                ptr.alignment ? fmt::format("align({}) ", *ptr.alignment) : "",
                                container_qualifier(*this),
-                               ptr.underlying.to_string(names));
+                               ptr.to_fn_slot ? fmt::format("({})", pointee) : pointee);
         },
         [this, names](types::reference ref) {
             return fmt::format(

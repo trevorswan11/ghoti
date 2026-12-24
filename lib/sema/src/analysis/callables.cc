@@ -1070,10 +1070,22 @@ auto callables::bind_environment(const closure_env& env, const gir::value& self)
     }
 }
 
+namespace {
+
+// Whether `thin` erased is `wanted`, whose own qualifiers a `mut` slot adds and its value ignores
+[[nodiscard]] auto erases_to(context& ctx, types::type& thin, const types::type& wanted) -> bool {
+    const auto fn{wanted.get_data().as_opt<types::function>()};
+    if (!fn) { return false; }
+    const auto& plain{
+        ctx.get_function(fn->params, fn->return_type, fn->is_variadic, fn->conv, fn->erased)};
+    return &ctx.with_erasure(thin, true) == &plain;
+}
+
+} // namespace
+
 auto callables::names_function(const function_ref& fn, types::type& declared) -> bool {
     auto& thin{*fn.fn->type};
-    return &declared == &thin || (declared.get_data().is<types::function>() &&
-                                  &a_.comp_.ctx().with_erasure(thin, true) == &declared);
+    return &declared == &thin || erases_to(a_.comp_.ctx(), thin, declared);
 }
 
 auto callables::require_runtime_body(const instance& body, const source& src) -> result<void> {
@@ -1176,7 +1188,7 @@ auto callables::comptime_callable(const operand& op, types::type& target, const 
     // A known closure is its body's copy over the environment
     if (const auto body{a_.comp_.closure_body(a_.type_of(op))}; index && body) {
         const auto& closure{a_.type_of(op).get_data().as<types::closure_t>()};
-        if (&a_.comp_.ctx().with_erasure(closure.signature, true) != &signature &&
+        if (!erases_to(a_.comp_.ctx(), closure.signature, signature) &&
             &closure.signature != &signature) {
             return stdx::none;
         }
@@ -1269,7 +1281,7 @@ auto callables::as_erased_callable(const operand& op, types::type& target, const
     // A function item is its code address, called through a trampoline
     if (const auto fn{op.as_opt<function_ref>()}) {
         auto& thin{*fn->fn->type};
-        if (&ctx.with_erasure(thin, true) != &signature) { return stdx::none; }
+        if (!erases_to(ctx, thin, signature)) { return stdx::none; }
         TRY(comp::entry{a_.comp_}.reject_tracked_value(*fn->fn, a_.u_, src));
         TRY(a_.require_runtime(src));
         a_.comp_.request_body(*fn->fn);
@@ -1282,7 +1294,7 @@ auto callables::as_erased_callable(const operand& op, types::type& target, const
     if (const auto generic{op.as_opt<generic_ref>()}; generic && !generic->fn->env) {
         auto& target_fn{*TRY(instance_for_signature(*generic->fn, *erased, src))};
         auto& thin{*target_fn.type};
-        if (&ctx.with_erasure(thin, true) != &signature) { return misfit(thin); }
+        if (!erases_to(ctx, thin, signature)) { return misfit(thin); }
         TRY(a_.require_runtime(src));
         a_.comp_.request_body(target_fn);
         const auto code{a_.constant(a_.comp_.constants().intern(target_fn.symbol, thin), thin)};
@@ -1305,7 +1317,7 @@ auto callables::as_erased_callable(const operand& op, types::type& target, const
         // Its body is called as the erased code itself, so it must be ghoti's own
         const auto conv{closure.signature.get_data().as<types::function>().conv};
         if (conv != ast::calling_convention::AUTO ||
-            &ctx.with_erasure(closure.signature, true) != &signature) {
+            !erases_to(ctx, closure.signature, signature)) {
             return stdx::none;
         }
         TRY(a_.require_runtime(src));
@@ -1322,8 +1334,7 @@ auto callables::as_erased_callable(const operand& op, types::type& target, const
         const auto  params{ctx.pool.get_many_unsafe(impl.params.size() - 1)};
         for (usize i{1}; i < impl.params.size(); ++i) { params[i - 1] = impl.params[i]; }
         auto& visible{ctx.get_function(params, impl.return_type, false, impl.conv, false)};
-        if (impl.conv != ast::calling_convention::AUTO ||
-            &ctx.with_erasure(visible, true) != &signature) {
+        if (impl.conv != ast::calling_convention::AUTO || !erases_to(ctx, visible, signature)) {
             return misfit(visible);
         }
         TRY(a_.require_runtime(src));
@@ -1335,7 +1346,7 @@ auto callables::as_erased_callable(const operand& op, types::type& target, const
 
     // A thin function value, such as an `extern fn`, is wrapped the same way
     const auto thin{from.get_data().as_opt<types::function>()};
-    if (!thin || thin->erased || &ctx.with_erasure(from, true) != &signature) { return stdx::none; }
+    if (!thin || thin->erased || !erases_to(ctx, from, signature)) { return stdx::none; }
     const auto code{TRY(a_.as_runtime(op, src))};
     return operand{gir::value{a_.builder_.emit_make_callable(code, stdx::none, target), target}};
 }

@@ -44,6 +44,7 @@
 #include "target/info.hh"
 #include "tuples.hh"
 #include "types/alignment.hh"
+#include "types/callables.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
@@ -170,6 +171,13 @@ auto calls::call_expanding(const operand&       callee,
     if (generic) { return a_.call_generic(*generic->fn, std::move(values), src, callee_src); }
     if (function) { return call_expanded(*function->fn, std::move(values), src, callee_src); }
 
+    if (const auto held{TRY(held_callable(callee, src))}) {
+        return call_value(TRY(a_.as_runtime(*held, src)),
+                          a_.type_of(*held).get_data().as<types::function>(),
+                          values,
+                          src);
+    }
+
     // A function value takes the values in order, as its type lists them
     auto&      callee_type{a_.type_of(callee)};
     const auto pointee{callee_type.get_data().as_opt<types::pointer>()};
@@ -185,6 +193,20 @@ auto calls::call_expanding(const operand&       callee,
             "or a function value");
     }
     return call_value(TRY(a_.as_runtime(callee, src)), *fn_type, values, src);
+}
+
+auto calls::held_callable(const operand& callee, const source& src)
+    -> result<stdx::option<operand>> {
+    auto& type{a_.type_of(callee)};
+    if (type.get_kind() != types::type_kind::REFERENCE && !types::is_fn_slot_pointer(type)) {
+        return stdx::option<operand>{};
+    }
+    auto& held{*types::pointee_of(type)};
+    if (held.get_kind() != types::type_kind::FUNCTION || held.is_generic_value()) {
+        return stdx::option<operand>{};
+    }
+    if (a_.is_comptime()) { return a_.comptime_deref(callee, src); }
+    return stdx::option<operand>{operand{a_.load(TRY(a_.pointer_place(callee, src)))}};
 }
 
 auto calls::expanded_args(gsl::span<const ref> args,
@@ -238,6 +260,11 @@ auto calls::call_operand(const operand&       callee,
         }
 
         return a_.call_generic(*generic->fn, std::move(values), src, callee_src);
+    }
+
+    // A function reached through a reference or a slot's address is called as the one held there
+    if (const auto held{TRY(held_callable(callee, src))}) {
+        return call_operand(*held, args, src, callee_src);
     }
 
     if (const auto body{a_.comp_.closure_body(a_.type_of(callee))}) {
@@ -473,6 +500,12 @@ auto calls::call_through_field(ref                  object_ref,
     if (a_.comp_.closure_body(field_type) || a_.comp_.closure_generic(field_type)) {
         const slot_value env{.address = field.address, .type = &field_type};
         return call_operand(env, args, src, src);
+    }
+
+    // One holding a function's address is read before the function is called through it
+    if (field_type.get_kind() == types::type_kind::REFERENCE ||
+        types::is_fn_slot_pointer(field_type)) {
+        return call_expanding(operand{TRY(a_.read(field, src))}, args, pack_mask, src, src);
     }
 
     const auto pointer{field_type.get_data().as_opt<types::pointer>()};

@@ -2228,7 +2228,8 @@ auto comp::impls::structural_symbol(const types::type& t) -> std::string {
                            structural_symbol(a->underlying));
     }
     if (const auto p{data.as_opt<types::pointer>()}) {
-        return fmt::format("P{}.{}", mut, structural_symbol(p->underlying));
+        return fmt::format(
+            "P{}{}.{}", p->to_fn_slot ? "s" : "", mut, structural_symbol(p->underlying));
     }
     if (const auto r{data.as_opt<types::reference>()}) {
         return fmt::format("R{}.{}", mut, structural_symbol(r->underlying));

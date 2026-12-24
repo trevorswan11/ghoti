@@ -578,7 +578,7 @@ auto heap_bytes::frozen_byte_address(const ip::memory_value& memory,
 
         const auto& pool{a_.comp_.constants()};
         if (!pointee.empty()) {
-            auto& pointer{a_.comp_.ctx().get_pointer(types::mut::CONSTANT, *elem)};
+            auto& pointer{a_.comp_.ctx().get_slot_pointer(types::mut::CONSTANT, *elem)};
             const ip::address_value held{.symbol = {}, .pointee = std::move(pointee)};
             pointee = TRY(addresses{a_}.recast_address(held, pointer, src)).pointee;
         }

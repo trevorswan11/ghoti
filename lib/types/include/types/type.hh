@@ -280,6 +280,8 @@ struct pointer {
     type& underlying;
     // `^align(n) T`'s `n`
     stdx::option<types::alignment> alignment{};
+    // The address of memory holding a `fn(...)`, where a `^fn(...)` is itself the callable
+    bool to_fn_slot{false};
 };
 
 struct reference {
