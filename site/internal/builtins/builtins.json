@@ -271,7 +271,7 @@
                             "signature": "@implements(T_or_value: auto, comptime I: type): bool",
                             "doc": [
                                 "A compile-time is-a predicate. The first argument may be a type or a value (a value is treated as `@TypeOf(value)`); `I` is an interface or an intersection `(A + B)`. Folds to `true` when the type implements every interface named, `false` otherwise.",
-                                "`@implements(T, !I)` asks about a promise instead: it is `true` only when a negative impl, `impl !I for T {}`, says `T` never implements `I`. A type that merely has no impl of `I` gives `false` both ways."
+                                "`@implements(T, !I)` asks about a promise instead: it is `true` only when a negative impl, `impl !I for T {}`, says `T` never implements `I`. A type that merely has no impl of `I` gives `false` both ways. `Copy` is the exception, since no impl says it: `@implements(T, !Copy)` is `true` exactly when `@implements(T, Copy)` is `false`."
                             ]
                         },
                         {

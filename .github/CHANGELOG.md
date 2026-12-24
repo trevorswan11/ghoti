@@ -2282,3 +2282,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a language server restarted after a crash could be given a document without its latest edits, and so answer for text the editor didn't hold. A change from the editor that carried no edits made the supervisor forget the ones before it, and the crash file's copy of the document had the same gap (#1511)
 - Fixed: a wrong argument to a function written inside a body was reported "in call to" the enclosing function, or to a numbered name like `closure3` when it captures. It is reported by the name the function is bound to, as `in call to 'apply'`
 - Fixed: the language server offered no completions in the condition of an `if` with its body still to be written, as in `if (self.)`. The same goes for `while`, `for` and `match`, and for an unfinished statement in the body of a function passed as an argument (#1515)
+- `Copy` (#1521): a `builtin` interface, also named `std.Copy`, that says a type is copied by a by-value use. The compiler answers it from what the type is, with the check behind `MOVE_ONLY_COPY`, so the two never disagree
+    - A type is `Copy` unless it is `@[move_only]` or `@[pinned]`, has a `mut` field, is a generator's or a future's frame, or holds one of those by value. A reference, a pointer or a slice to such a type is still `Copy`
+    - A closure is `Copy` when every value it captured is. One that took a move-only value with `move x` is move-only itself, so copying it is `MOVE_ONLY_COPY`: hand it on with `move`, or pass a reference to it
+    - `where T: Copy` and `impl Copy` are bounds like any other, and an unmet one says what is in the way: `it holds a 'Conn' in `.conn`, which is `@[move_only]``
+    - `where T: !Copy` takes only a type that is never copied. Unlike other `!I` bounds it needs no negative impl, since whether a type is copied is never left open
+    - `@implements(T, Copy)` asks at compile time
+    - No impl says it: `impl Copy for T {}` and `impl !Copy for T {}` are `ILLEGAL_COPY_IMPL`, which names `@[move_only]` as the way to opt out
+    - An impl bounded by `Copy` never overlaps one bounded by `!Copy`, or one for a move-only type
