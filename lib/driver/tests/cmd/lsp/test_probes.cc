@@ -1,17 +1,25 @@
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <gsl/util>
 #include <stdx/memory.hh>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/session.hh"
+#include "driver/cmd/lsp/snapshot.hh"
 #include "module/overlay_loader.hh"
+#include "module/parse_cache.hh"
+#include "support/env.hh"
+#include "support/tempfile.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
@@ -79,6 +87,45 @@ TEST_CASE("A name used in a probe's block resolves to its declaration, and is on
     CHECK(holds(reads, 3, 20));
     CHECK(holds(reads, 7, 28));
     CHECK(holds(reads, 11, 42));
+}
+
+TEST_CASE("A code a probe gives is found by its uses over a base layer as without one") {
+    const tempdir dir{"probe_layers"};
+    dir.write("std/std.gh", "pub const used = 1;\n");
+    dir.write("user.gh",
+              "import std;\n"
+              "pub const FOUND = @compileErrors({ let a: i32 = \"s\"; _ = a; });\n"
+              "pub const same = FOUND.len == std.used and FOUND[0] == .type_mismatch;\n"
+              "pub const other = FOUND[0] != .type_mismatch;\n");
+    const auto std_file{std::filesystem::weakly_canonical(dir.path / "std" / "std.gh")};
+    const auto user_file{std::filesystem::weakly_canonical(dir.path / "user.gh")};
+
+    const auto        held{std::getenv("GHOTI_STDLIB")};
+    const std::string previous{held ? held : ""};
+    const auto        restore{gsl::finally([&] { set_env("GHOTI_STDLIB", previous); })};
+    set_env("GHOTI_STDLIB", std_file.string());
+
+    // The uses of the variant the first `.type_mismatch` names
+    const auto                 uses_in{[&](lsp::analysis_snapshot& snapshot) {
+        const auto& module{UNWRAP(snapshot.module_of(user_file))};
+        const auto  variant{lsp::definition_location_at(snapshot.manager(), module, {2, 58})};
+        REQUIRE(variant);
+        return snapshot.references().uses_of(snapshot.manager(), *variant).size();
+    }};
+    const lsp::analysis_inputs inputs{
+        .revision = 1, .files = mod::overlay_loader{}, .roots = {user_file}};
+
+    mod::parse_cache fresh_cache;
+    const auto       fresh{UNWRAP(lsp::analysis_snapshot::build(inputs, fresh_cache, std::cerr))};
+    CHECK(uses_in(*fresh) == 2);
+
+    mod::parse_cache       base_cache, layered_cache;
+    const auto             files{inputs.files};
+    auto                   built{UNWRAP(lsp::base_layer::build(files, base_cache, std::cerr))};
+    const lsp::shared_base base{built.release()};
+    const auto             layered{UNWRAP(
+        lsp::analysis_snapshot::build(inputs, layered_cache, std::cerr, stdx::none, base, true))};
+    CHECK(uses_in(*layered) == 2);
 }
 
 } // namespace ghoti::tests
