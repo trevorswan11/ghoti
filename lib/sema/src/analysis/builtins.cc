@@ -11,11 +11,9 @@
 #include <gsl/pointers>
 #include <gsl/span>
 #include <gsl/util>
-#include <magic_enum/magic_enum.hpp>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
-#include <stdx/string.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
@@ -410,9 +408,7 @@ auto analyzer::analyze_probe(inst_id inst) -> result<operand> {
 
     std::vector<stdx::option<ip::index>> named;
     for (const auto code : codes) {
-        // A code's variant is its printed name in lower case
-        std::string variant{magic_enum::enum_name(code)};
-        stdx::string::inplace_lower(variant);
+        const auto variant{sema::compile_error_variant(code)};
         named.emplace_back(comptime_value(TRY(enum_constant(code_type, variant, src))));
     }
     return operand{comp_.constants().intern(ip::aggregate_value{std::move(named)}, answer_type)};

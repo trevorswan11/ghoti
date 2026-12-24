@@ -7,12 +7,12 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <magic_enum/magic_enum.hpp>
-#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "helpers/analysis.hh"
 #include "helpers/sema.hh"
 #include "module/sema/error.hh"
+#include "sema/context.hh"
 
 namespace ghoti::tests {
 
@@ -44,13 +44,6 @@ const Checked = fn(comptime T: type): type {
                        "    comptime @assert({});\n    return c.fd + p.x;\n}};\n",
                        PRELUDE,
                        condition);
-}
-
-// The variant of `builtin.CompileError` a code is
-[[nodiscard]] auto variant_of(error code) -> std::string {
-    std::string name{magic_enum::enum_name(code)};
-    stdx::string::inplace_lower(name);
-    return name;
 }
 
 } // namespace
@@ -288,7 +281,7 @@ TEST_CASE("`builtin.CompileError` has one variant for each code, in the compiler
     std::string checks;
     for (const auto code : magic_enum::enum_values<error>()) {
         checks += fmt::format("    @assert(@backingInt(builtin.CompileError.{}) == {});\n",
-                              variant_of(code),
+                              sema::compile_error_variant(code),
                               std::to_underlying(code));
     }
     helpers::expect_accepted(

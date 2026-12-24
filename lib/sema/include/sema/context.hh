@@ -286,5 +286,7 @@ struct context {
 
 // The `builtin` module's source for a target including the target CPU's
 [[nodiscard]] auto builtin_module_source(const target::target_options& target_opts) -> std::string;
+// The variant of `builtin.CompileError` that names `code`, which is the code's name in lower case
+[[nodiscard]] auto compile_error_variant(error code) -> std::string;
 
 } // namespace ghoti::sema
