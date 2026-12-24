@@ -208,7 +208,7 @@ let x = b.at(0);        // b is not, so at returns &i32` }
 			</ul>
 		</li>
 		<li>The answer is that of writing the block there for real, so the body of every function it reaches is checked too: a generic that rejects a type inside its body makes the probe false</li>
-		<li>Both work wherever compile-time code does: an <code>if comptime</code>, a <code>where</code> condition, a <code>const</code> initializer. Inside a generic the answer is per instance, and a body checked against its bounds leaves the block unchecked</li>
+		<li>Both work wherever compile-time code does: an <code>{ "if comptime" }</code>, a <code>where</code> condition, a <code>const</code> initializer. Inside a generic the answer is per instance, and a body checked against its bounds leaves the block unchecked</li>
 		<li>A value of a type to probe comes from a parameter or a call, since reading a local set to <code>undefined</code> is itself an error: <code>{ "@compiles({ _ = make(T) + make(T); })" }</code></li>
 		<li>A misspelled name reads as code that doesn't compile. A test should use <code>{ "@compileErrors" }</code>, where the expected code catches that, and a generic should use a bound where one says the same thing</li>
 		<li><code>CompileError</code> has a variant per error the compiler's analysis reports, the printed code in lower case: <code>{ "error[MOVE_ONLY_COPY]" }</code> is <code>.move_only_copy</code>. The codes are less stable than the rest of the language</li>
