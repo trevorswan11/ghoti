@@ -83,6 +83,7 @@
 (interface_method return_type: (identifier) @type)
 (impl_statement type: (identifier) @type)
 (impl_statement target: (identifier) @type)
+(negated_bound interface: (identifier) @type)
 (impl_parameter type: (identifier) @type)
 (dyn_type interface: (identifier) @type)
 (dyn_type interface: (dot_expression member: (identifier) @type))

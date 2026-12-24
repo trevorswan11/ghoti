@@ -324,6 +324,13 @@ class compilation {
     [[nodiscard]] auto more_specific(const impl_entry& more, const impl_entry& less) const -> bool {
         return specific_over_.contains({&more, &less});
     }
+    // Why `a` and `b` were taken never to apply to one type, when their bounds showed it
+    [[nodiscard]] auto disjoint_proof_of(const impl_entry& a, const impl_entry& b) const
+        -> stdx::option<const disjoint_proof&> {
+        const auto found{disjoint_impls_.find({&a, &b})};
+        if (found == disjoint_impls_.end()) { return stdx::none; }
+        return found->second;
+    }
 
     // Whether a bounded-body check is running
     [[nodiscard]] auto checking_bounds() const noexcept -> bool { return checking_bounds_ > 0; }
@@ -868,6 +875,9 @@ class compilation {
     ankerl::unordered_dense::set<std::pair<const impl_entry*, const impl_entry*>> specific_over_;
     // Pairs of impls already reported as overlapping, which a use doesn't report again
     ankerl::unordered_dense::set<std::pair<const impl_entry*, const impl_entry*>> overlapping_;
+    // Pairs of impls whose patterns meet and whose bounds no type can meet together, with why
+    ankerl::unordered_dense::map<std::pair<const impl_entry*, const impl_entry*>, disjoint_proof>
+        disjoint_impls_;
     ankerl::unordered_dense::map<instance_key, gsl::not_null<instance*>, instance_key_hash>
                                                                         instances_by_key_;
     ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>> instances_by_symbol_;

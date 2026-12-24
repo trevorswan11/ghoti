@@ -218,6 +218,14 @@ struct denial {
     gsl::not_null<types::type*>   interface;
 };
 
+// Why two impls whose patterns meet never apply to one type: what one asks the other rules out
+struct disjoint_proof {
+    // The interface one impl's bounds require and the other's types never implement
+    gsl::not_null<types::type*> interface;
+    // The negative impl that says so, none when one bound is the other's `!I`
+    stdx::option<const impl_entry&> by{};
+};
+
 struct impl_key {
     gsl::not_null<const impl_entry*>  entry;
     gsl::not_null<const types::type*> target;

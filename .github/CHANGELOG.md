@@ -2243,3 +2243,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An impl of an interface that requires `!I` needs `impl !I for T {}` beside it
     - An unmet `!I` says whether the type implements `I` or simply has no negative impl, and gives the impl that would meet it
 - Fixed: a generic body that passed a bounded type's value to an `impl I` parameter wasn't checked against its bounds. `where T: Show` followed by a call of `fn(x: &impl Send)` with a `&T` is now `BODY_EXCEEDS_BOUNDS`, as the same call through a `where` clause already was
+- Negative impls keep impls apart (#1492): two impls of one interface whose patterns cover the same types are no longer a duplicate when no type can meet both sets of bounds
+    - A negative impl is the proof. With `impl(T: type) !Text for T where T: Number {}`, the impls `impl(T: type) Describe for T where T: Number` and `impl(T: type) Describe for T where T: Text` both stand
+    - So is a bound against its own denial, `where T: Send` on one impl and `where T: !Send` on the other
+    - What a bound requires counts: `T: Sub` meets `T: !Base` nowhere when `Sub` requires `Base`. Where the patterns meet at a real type, that type's own impls answer
+    - A type with no impl of a bound proves nothing, since it may gain one. Only a negative impl does
+    - An impl that is an exception inside the negative impl, and makes a type meet both impls after all, is `IMPL_CONTRADICTS_NEGATIVE` at that impl, with notes at the negative impl and at both impls that relied on it. This is found wherever in the program the exception is written
+    - A pair still reported as a duplicate names the negative impl that would let both stand, when each side bounds its types by one interface
