@@ -299,17 +299,18 @@ TEST_CASE("A borrowing closure can't escape however the returned value holds it 
 
 // #1531: a `[]fn(...)`'s pointer addresses the callables, where a `^fn(...)` is one
 TEST_CASE("a slice of `fn(...)` values is indexed, iterated and called") {
-    const auto use{GENERATE(as<std::string_view>{},
-                            "let fs = pick(); return fs[i]();",
-                            "return pick()[i]();",
-                            "return pick()[1]();",
-                            "let fs = pick(); let tail = fs[1..]; return tail[i - 1]();",
-                            "return TABLE[i]();",
-                            "let h = Holder{ .fs = pick() }; return h.fs[i]();",
-                            "let mut t: i32 = -1; for (pick()) |f| { t += f(); } return t;",
-                            "let mut t: i32 = -1; for (pick()) |&f| { t += f(); } return t;",
-                            "let fs = pick(); let r = &fs[i]; return r();",
-                            "let fs = pick(); let p = fs.ptr; return p[i]() + (*p)() - p();")};
+    const auto use{
+        GENERATE(as<std::string_view>{},
+                 "let fs = pick(); return fs[i]();",
+                 "return pick()[i]();",
+                 "return pick()[1]();",
+                 "let fs = pick(); let tail = fs[1..]; return tail[i - 1]();",
+                 "return TABLE[i]();",
+                 "let h = Holder{ .fs = pick() }; return h.fs[i]();",
+                 "let mut t: i32 = -1; for (pick()) |f| { t += f(); } return t;",
+                 "let fs = pick(); let mut t: i32 = -1; for (fs) |&f| { t += f(); } return t;",
+                 "let fs = pick(); let r = &fs[i]; return r();",
+                 "let fs = pick(); let p = fs.ptr; return p[i]() + (*p)() - p();")};
     CHECK(helpers::compile_and_run(fmt::format(R"(
         const one = fn(): i32 {{ return 1; }};
         const two = fn(): i32 {{ return 2; }};

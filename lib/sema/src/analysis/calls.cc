@@ -197,11 +197,11 @@ auto calls::call_expanding(const operand&       callee,
 
 auto calls::held_callable(const operand& callee, const source& src)
     -> result<stdx::option<operand>> {
-    auto& type{a_.type_of(callee)};
+    const auto& type{a_.type_of(callee)};
     if (type.get_kind() != types::type_kind::REFERENCE && !types::is_fn_slot_pointer(type)) {
         return stdx::option<operand>{};
     }
-    auto& held{*types::pointee_of(type)};
+    const auto& held{*types::pointee_of(type)};
     if (held.get_kind() != types::type_kind::FUNCTION || held.is_generic_value()) {
         return stdx::option<operand>{};
     }
