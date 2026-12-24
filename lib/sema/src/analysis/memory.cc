@@ -259,6 +259,7 @@ auto analyzer::check_store(const comptime_place& p, const source& src) -> result
                             "This compile-time memory became a read-only global, so it can't be "
                             "written");
     }
+    comp_.note_probe_write(p.alloc);
     return {};
 }
 
@@ -911,6 +912,7 @@ auto analyzer::frozen_block(u32 alloc, frozen_values& done, const source& src)
 
     // Named before its contents are frozen, so a block that reaches itself ends there
     auto name{comp_.literal_global_name("comptime_heap")};
+    comp_.note_probe_write(p.alloc);
     comp_.alloc_at(p).heap->frozen = name;
     const auto contents{materialize(comp_.alloc_at(p).contents, type)};
     const auto frozen{TRY(freeze_value(contents, done, src))};
@@ -1027,6 +1029,7 @@ auto analyzer::builtin_comptime_free(gsl::span<const ref> args, const source& sr
                             std::string{STORE_UNDER_RUNTIME});
     }
 
+    comp_.note_probe_write(p.alloc);
     comp_.give_heap_bytes(block->heap->len);
     block->contents    = {};
     block->heap->freed = comp_.located_note(u_, src, "freed here");

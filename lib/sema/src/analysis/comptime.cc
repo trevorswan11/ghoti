@@ -259,6 +259,50 @@ auto compilation::drop_value_errors(usize from) -> bool {
     return dropped;
 }
 
+auto compilation::errors_since(const speculation& s) const -> std::vector<sema::error> {
+    std::vector<sema::error> codes;
+    for (usize i{s.diagnostics}; i < diagnostics_.size(); ++i) {
+        codes.emplace_back(diagnostics_[i].get_error());
+    }
+    return codes;
+}
+
+auto compilation::note_probe_write(u32 alloc) -> void {
+    for (auto& probe : probes_) {
+        const bool kept{std::ranges::contains(
+            probe.written, alloc, [](const auto& saved) { return saved.first; })};
+        if (alloc < probe.allocs && !kept) { probe.written.emplace_back(alloc, allocs_[alloc]); }
+    }
+}
+
+auto compilation::analyze_probed_bodies() -> void {
+    // A body may start a probe of its own, so the innermost is found again each time
+    const auto depth{probes_.size() - 1};
+    while (probes_[depth].taken < probes_[depth].reached.size() && !cancelled()) {
+        auto& fn{*probes_[depth].reached[probes_[depth].taken++]};
+        if (body_analyzed(fn)) { continue; }
+        const auto& d{fn.owner->uir->decl_at(fn.decl)};
+        if (d.node) {
+            const auto settled{settle_comptime_only(fn, *fn.owner, source{*d.node})};
+            if (!settled || *settled) { continue; }
+        }
+        DISCARD(analyze_body(fn));
+    }
+}
+
+auto compilation::end_probe() -> void {
+    auto ended{std::move(probes_.back())};
+    probes_.pop_back();
+    for (const auto fn : ended.analyzed) {
+        fn->analyzed = false;
+        analyzed_sealed_.erase(fn);
+    }
+    for (auto& [alloc, before] : ended.written) { allocs_[alloc] = std::move(before); }
+    for (const auto n : ended.failed_types) {
+        if (n->state == nominal_state::FAILED) { n->state = nominal_state::DECLARED; }
+    }
+}
+
 auto compilation::reported_at(const unit&      u,
                               const source&    src,
                               sema::error      code,

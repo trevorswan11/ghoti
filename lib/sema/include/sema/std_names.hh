@@ -56,6 +56,7 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"StructLayout", "std.meta.StructLayout"},
     std_name{"Linkage", "std.meta.Linkage"},
     std_name{"ExportOptions", "std.meta.ExportOptions"},
+    std_name{"CompileError", "std.meta.CompileError"},
     std_name{"Skip", "std.cmp.Skip"},
     std_name{"has_marker", "std.meta.has_marker"},
     std_name{"anonymous_with", "std.meta.anonymous_with"},

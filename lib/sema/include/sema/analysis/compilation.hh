@@ -110,6 +110,21 @@ class compilation {
         MAKE_PINNED(speculation);
     };
 
+    // What one `@compiles` or `@compileErrors` block changed, put back once it is answered
+    struct probe {
+        // The allocations that predate the block, whose contents it may not keep changed
+        u32 allocs;
+        // The bodies the block reached, and how many of them have been analyzed
+        std::vector<gsl::not_null<instance*>> reached{};
+        usize                                 taken{0};
+        // The bodies analyzed into a module nothing keeps, which real code analyzes again
+        std::vector<gsl::not_null<instance*>> analyzed{};
+        // Compile-time memory as it was before the block first wrote it
+        std::vector<std::pair<u32, comptime_alloc>> written{};
+        // The types whose fields failed to resolve, which their next use resolves again
+        std::vector<gsl::not_null<nominal*>> failed_types{};
+    };
+
     // A note for the type errors reported at one place, not those of what is analyzed on the way
     struct origin_hint {
         diagnostic_note                     note;
@@ -603,6 +618,22 @@ class compilation {
         -> result<gsl::not_null<types::type*>>;
 
     [[nodiscard]] auto speculate() -> speculation;
+    // Whether a `@compiles` or `@compileErrors` block is being analyzed
+    [[nodiscard]] auto probing() const noexcept -> bool { return !probes_.empty(); }
+    // Starts a probe, which lasts until the guard ends and puts back what the block changed
+    [[nodiscard]] auto probe_scope() {
+        probes_.emplace_back(probe{.allocs = alloc_count()});
+        return gsl::finally([this] { end_probe(); });
+    }
+    // Analyzes each body the innermost probe reached, and those they reach in turn
+    auto analyze_probed_bodies() -> void;
+    // Keeps what `alloc` holds for each probe it predates, before a store changes it
+    auto note_probe_write(u32 alloc) -> void;
+    // The errors reported since `s` began, in the order they were reported
+    [[nodiscard]] auto errors_since(const speculation& s) const -> std::vector<sema::error>;
+    // Drops the warnings reported since there were `from` of them
+    auto               drop_warnings(usize from) -> void { DISCARD(warnings_.split_off(from)); }
+    [[nodiscard]] auto warning_count() const noexcept -> usize { return warnings_.size(); }
     // Whether a speculative attempt is in progress, which never builds a compile-time closure
     [[nodiscard]] auto speculating() const noexcept -> bool { return speculating_ > 0; }
     // Whether the evaluation stands in for code that runs later, so must answer as that would
@@ -778,6 +809,8 @@ class compilation {
     };
 
   private:
+    // Puts back what the innermost probe changed, and ends it
+    auto end_probe() -> void;
     // Resolves the fields of each type declared while others resolved theirs
     auto resolve_pending_fields() -> void;
     // A copy of `fn` over the known `captures`, named for `named` and a value of `type`
@@ -849,6 +882,8 @@ class compilation {
     function_names plain_functions_;
     u32            local_count_{0};
     u32            speculating_{0};
+    // The probes in progress, innermost last
+    std::vector<probe> probes_;
     // The allocations made before the innermost speculation began
     u32  speculation_allocs_{0};
     u32  speculation_floor_{0};

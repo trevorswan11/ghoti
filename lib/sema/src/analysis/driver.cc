@@ -824,6 +824,11 @@ auto compilation::root_values() -> root_value_map {
 }
 
 auto compilation::request_body(instance& fn) -> void {
+    // A probe analyzes what it reaches itself, except a frame's body, which is laid out once
+    if (probing() && checking_bounds_ == 0 && !fn.generator) {
+        if (!fn.comptime_only && !body_analyzed(fn)) { probes_.back().reached.emplace_back(&fn); }
+        return;
+    }
     // A check queues nothing; a body it reached is queued again when real code reaches it
     if (fn.queued || fn.comptime_only || checking_bounds_ > 0) { return; }
     // A sealed function no parent wanted the body of is analyzed here, and noted here
@@ -965,9 +970,17 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
         TRY(infer_peer_return(fn));
     }
 
+    // A probe's bodies go into a module nothing keeps, and real code analyzes them again
+    stdx::option<gir::module_t> unkept;
+    if (probing() && !fn.generator) {
+        unkept.emplace(*fn.owner->source, arena_, constants());
+        probes_.back().analyzed.emplace_back(&fn);
+    }
+    auto& emitted{unkept ? *unkept : gir_};
+
     const auto variadic{fn.type->get_data().as_opt<types::function>().transform(
         [](const types::function& sig) { return sig.is_variadic; })};
-    auto&      gir_fn{gir_.add_function(
+    auto&      gir_fn{emitted.add_function(
         fn.symbol, *TRY(gir_type(fn)), false, false, variadic.value_or(false), fn.linkage)};
     if (const auto sig{fn.type->get_data().as_opt<types::function>()}) {
         gir_fn.set_calling_conv(sig->conv);

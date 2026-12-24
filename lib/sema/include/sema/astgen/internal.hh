@@ -440,6 +440,9 @@ class generator {
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::cfg_value_expr& node) -> ref;
     [[nodiscard]] auto lower_node(ast::node_id id, const ast::function_expr& node) -> ref;
     [[nodiscard]] auto type_of(source src, const ast::call_expr& node) -> ref;
+    // A `@compiles` or `@compileErrors` call, which keeps what lowering its block reports
+    [[nodiscard]] auto probe(source src, syntax::builtin_t builtin, const ast::call_expr& node)
+        -> ref;
     [[nodiscard]] auto call_args(const ast::call_expr& call)
         -> std::pair<std::vector<ref>, std::vector<u32>>;
     [[nodiscard]] auto builtin_call(const source&         src,

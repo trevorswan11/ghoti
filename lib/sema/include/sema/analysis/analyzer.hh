@@ -1215,6 +1215,11 @@ class analyzer {
 
     [[nodiscard]] auto analyze_builtin(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_type_of(inst_id inst) -> result<operand>;
+    // `@compiles({ ... })` and `@compileErrors({ ... })`: the errors a block gives, kept by no one
+    [[nodiscard]] auto analyze_probe(inst_id inst) -> result<operand>;
+    // The codes of the errors `body` gives where it is, lowering's `found` first
+    [[nodiscard]] auto probe_errors(gsl::span<const inst_id> body, std::vector<sema::error> found)
+        -> std::vector<sema::error>;
 
     [[nodiscard]] auto builtin_bit_size(gsl::span<const ref> args, const source& src)
         -> result<operand>;
