@@ -182,7 +182,10 @@ auto comp::markers::copy_obstacle(types::type& target, inquiry& q)
     const auto root{types::move_only_root(marked, target)};
     const auto bar{root ? types::copy_bar_of(marked, *root) : stdx::none};
     if (!root || !bar) { return stdx::option<std::string>{std::string{"is move-only"}}; }
-    const auto why{barred_because(*bar, *root)};
+    // A type parameter it holds is copied only when a bound says so
+    const auto why{root->get_kind() == types::type_kind::STAND_IN
+                       ? std::string{"isn't bounded by `Copy`"}
+                       : barred_because(*bar, *root)};
     const auto path{types::move_only_path(marked, target)};
     if (path.empty()) { return stdx::option<std::string>{why}; }
     return stdx::option<std::string>{fmt::format(

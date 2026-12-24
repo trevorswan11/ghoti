@@ -108,7 +108,7 @@ std.mem.swap(&mut a, &mut b);` }
 			<ul>
 				<li>Passing it, binding it, assigning it, putting it in a literal, capturing it, and calling a by-value <code>self</code> method on it</li>
 				<li>A temporary needs no <code>move</code>: it is built where it is used, so it is never copied</li>
-				<li>Reading <code>*p</code> or <code>{ "@field(x, name)" }</code> by value, and a <code>for</code> that takes the items of an array by value</li>
+				<li>Reading <code>*p</code> or <code>{ "@field(x, name)" }</code> by value, and a <code>for</code> that takes the items of an array or a slice by value</li>
 				<li>A reference, a copyable field, a <code>&amp;self</code> method, a comparison with <code>==</code> and an argument borrowed for a <code>&amp;T</code> parameter copy nothing</li>
 			</ul>
 		</li>
@@ -127,6 +127,7 @@ std.mem.swap(&mut a, &mut b);` }
 		<li>
 			<code>std.Copy</code> is the interface of every type that isn't move-only, which the compiler answers from what the type is
 			<ul>
+				<li>A generic body checked against its bounds copies a <code>T</code> only where <code>T: Copy</code> is one of them, so a copy of a type parameter is an error where the generic is written, not at an instance</li>
 				<li><code>{ "where T: Copy" }</code> and <code>impl Copy</code> take only a type a by-value use copies, and the error for one that isn't says what is in the way: the attribute, the <code>mut</code> field, or the field that holds it</li>
 				<li><code>{ "where T: !Copy" }</code> takes only a move-only type, and <code>{ "@implements(T, Copy)" }</code> asks at compile time</li>
 				<li>A closure is <code>Copy</code> when every value it captured is. One that took a move-only value with <code>move x</code> is move-only itself</li>

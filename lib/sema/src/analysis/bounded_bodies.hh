@@ -89,6 +89,8 @@ class bounded_bodies {
     auto add_stand_in_fact(types::type& subject, types::type& iface) -> void;
     // Bounds a stand-in by `iface`, written at `at`, until `undo_bounds` takes it back
     auto add_bound(stand_in_info& info, types::type& iface, const source& at) -> void;
+    // Says whether a check judges `info`'s uses, which an unbounded parameter's it doesn't
+    auto set_dependent(stand_in_info& info, bool dependent) -> void;
     // Checks a generic's body against its `where` bounds, keeping only the uses they don't allow
     auto check_bounded_body(generic_fn& g) -> void;
     // A type the check knows nothing about, whose uses aren't judged
@@ -117,6 +119,8 @@ class bounded_bodies {
     auto add_required(stand_in_info& info, types::type& iface) -> void;
     // Takes back every bound added since the log held `mark` entries
     auto undo_bounds(usize mark) -> void;
+    // Marks `info`'s stand-in move-only unless it is unjudged or `Copy` is among its bounds
+    auto settle_copy(const stand_in_info& info) -> void;
 
   private:
     compilation& c_;

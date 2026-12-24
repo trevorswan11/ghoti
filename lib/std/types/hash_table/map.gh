@@ -402,9 +402,9 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             key: K,
             value: V,
         ): Result(Result(&mut V, OccupiedError(K, V)), AllocError) {
-            return .ok(match (self.entry(allocator, key)?) {
+            return .ok(match (self.entry(allocator, move key)?) {
                 .occupied(|occupied|) => .err(.{ .entry = occupied, .value = move value }),
-                .vacant(|vacant|) => .ok(vacant.insert(move value)),
+                .vacant(|vacant|) => .ok(move vacant.insert(move value)),
             });
         };
 

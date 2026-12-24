@@ -324,6 +324,129 @@ pub const main = fn(): i32 {
 )");
 }
 
+TEST_CASE("A bounded body copies a type parameter only when `Copy` is among its bounds") {
+    constexpr std::string_view PRELUDE{R"(
+const Show = interface { pub const show = fn(&self): i32; };
+const Value = interface : builtin.Copy { pub const get = fn(&self): i32; };
+)"};
+    const auto                 with{[&](std::string_view generic) {
+        return std::string{PRELUDE} + std::string{generic} +
+               "\npub const main = fn(): i32 { return 0; };\n";
+    }};
+
+    SECTION("a binding copied, a value read out of a reference, and a type that holds one") {
+        rejects(with("const twice = fn(comptime T: type, x: T): i32 where T: Show {\n"
+                     "    let y = x;\n    return y.show() + x.show();\n};"),
+                error::BODY_EXCEEDS_BOUNDS,
+                4,
+                4);
+        rejects(with("const read = fn(comptime T: type, p: &T): T where T: Show {\n"
+                     "    return *p;\n};"),
+                error::BODY_EXCEEDS_BOUNDS,
+                4,
+                11);
+        rejects(with("const both = fn(comptime T: type, xs: [2]T): i32 where T: Show {\n"
+                     "    let ys = xs;\n    return ys[0].show() + xs[1].show();\n};"),
+                error::BODY_EXCEEDS_BOUNDS,
+                4,
+                4);
+    }
+
+    SECTION("a slice's items taken by value, and a by-value `self` called twice") {
+        rejects(with("const total = fn(comptime T: type, xs: []T): i32 where T: Show {\n"
+                     "    let mut sum: i32 = 0;\n    for (xs) |x| { sum += x.show(); }\n"
+                     "    return sum;\n};"),
+                error::BODY_EXCEEDS_BOUNDS,
+                5,
+                4);
+        rejects(with("const Eat = interface { pub const eat = fn(self): i32; };\n"
+                     "const twice = fn(comptime T: type, x: T): i32 where T: Eat {\n"
+                     "    let first = x.eat();\n    return first + x.eat();\n};"),
+                error::BODY_EXCEEDS_BOUNDS,
+                5,
+                21);
+    }
+
+    SECTION("a `!Copy` bound says the type is never copied") {
+        rejects(with("const twice = fn(comptime T: type, x: T): i32 where T: Show + !builtin.Copy "
+                     "{\n    let y = x;\n    return y.show() + x.show();\n};"),
+                error::BODY_EXCEEDS_BOUNDS,
+                4,
+                4);
+    }
+
+    SECTION("a parameterized impl's methods") {
+        rejects(with("const Box = fn(comptime T: type): type { return struct { value: T }; };\n"
+                     "impl(T: type) Show for Box(T) where T: Show {\n"
+                     "    pub const show = fn(&self): i32 {\n        let inner = self.value;\n"
+                     "        return inner.show();\n    };\n}"),
+                error::BODY_EXCEEDS_BOUNDS,
+                6,
+                24);
+    }
+
+    SECTION("a `Copy` bound, a move, a reference and a hand-on copy nothing they may not") {
+        helpers::expect_accepted(with(R"(
+const twice = fn(comptime T: type, x: T): i32 where T: Show + builtin.Copy {
+    let y = x;
+    return y.show() + x.show();
+};
+const through = fn(comptime T: type, x: T): i32 where T: Value {
+    let y = x;
+    return y.get() + x.get();
+};
+const moved = fn(comptime T: type, x: T): i32 where T: Show {
+    let y = move x;
+    return y.show();
+};
+const lent = fn(comptime T: type, x: &T): i32 where T: Show { return x.show(); };
+const look = fn(x: &auto): i32 { return @sizeOf(@TypeOf(x)); };
+const borrowed = fn(comptime T: type, x: T, xs: []T): i32 where T: Show {
+    let mut sum = look(x) + lent(T, x) + look(x);
+    for (xs) |&each| { sum += each.show(); }
+    return sum + x.show();
+};
+const Same = interface { pub const same = fn(&self, other: &@This()): bool; };
+const alike = fn(comptime T: type, a: T, b: T): bool where T: Same {
+    return a.same(b) and b.same(a);
+};
+const handed = fn(comptime T: type, x: T): T where T: Show { return x; };
+const wrapped = fn(comptime T: type, x: T): struct { T, i32 } where T: Show {
+    return .{ x, 1 };
+};
+const read = fn(comptime T: type, p: &T): T where T: Show + builtin.Copy { return *p; };
+const Box = fn(comptime T: type): type { return struct { value: T }; };
+impl(T: type) Show for Box(T) where T: Show {
+    pub const show = fn(&self): i32 { return self.value.show(); };
+})"));
+    }
+
+    SECTION("an unbounded parameter beside a bounded one stays duck-typed") {
+        helpers::expect_accepted(with(R"(
+const pair = fn(comptime T: type, comptime U: type, x: &T, u: U): i32 where T: Show {
+    let v = u;
+    let w = u;
+    return x.show() + @sizeOf(@TypeOf(v)) + @sizeOf(@TypeOf(w));
+};)"));
+    }
+}
+
+TEST_CASE("A copy the bounds don't allow offers to add `Copy` to them") {
+    const auto found{helpers::analysis_diagnostics(R"(
+const Show = interface { pub const show = fn(&self): i32; };
+const twice = fn(comptime T: type, x: T): i32 where T: Show {
+    let y = x;
+    return y.show() + x.show();
+};
+pub const main = fn(): i32 { return 0; };
+)")};
+    REQUIRE(found.errors.size() == 1);
+    const auto fixes{found.errors[0].get_fixes()};
+    REQUIRE(fixes.size() == 1);
+    REQUIRE(fixes[0].edits.size() == 1);
+    CHECK(fixes[0].edits[0].replacement == " + builtin.Copy");
+}
+
 TEST_CASE("`Copy` holds for each type a body may copy") {
     const auto type{GENERATE(as<std::string_view>{},
                              "Point",

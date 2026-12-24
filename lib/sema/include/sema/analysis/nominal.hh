@@ -140,6 +140,8 @@ struct stand_in_info {
     stdx::option<source> bound_at{};
     // An unbounded type parameter, whose uses the check can't judge
     bool dependent{false};
+    // The stand-in itself, none for the bounds of a type that only holds one
+    stdx::option<const types::type&> type{};
 };
 
 // What a stand-in held before a bound was added, so a method's own bounds can be taken back

@@ -268,6 +268,16 @@ auto written_type(const module_t& m, gsl::span<const inst_id> body) -> stdx::opt
 
 namespace {
 
+// Whether a parameter's type is written as a reference, which borrows a value passed for it
+[[nodiscard]] auto takes_reference(const module_t& m, inst_id param) -> bool {
+    record_reader p{m, m.data_of(param).pl.extra};
+    p.skip_str();
+    const auto type{p.body_field()};
+    if (type.empty() || m.tag_of(type.back()) != tag::yield) { return false; }
+    const auto written{as_inst(m.data_of(type.back()).un.operand)};
+    return written && m.tag_of(*written) == tag::ref_type;
+}
+
 // Whether `at` spells `auto`, behind views or as an argument of a type constructor's call
 [[nodiscard]] auto spells_auto(const module_t& m, ref at) -> bool {
     while (const auto inst{as_inst(at)}) {
@@ -1490,6 +1500,12 @@ auto analyzer::call_generic(generic_fn&                     g,
 
     // Only a type constructor runs over a stand-in; anything else gives what its type says
     if (over_stand_ins) {
+        // A `T` passed for a `&T` is borrowed where it lives, with no instance made to say so
+        for (usize i{0}; i < args.size() && i < params.size(); ++i) {
+            const bool lent{args[i].written && takes_reference(m, params[i]) &&
+                            type_of(args[i].value).get_kind() != types::type_kind::REFERENCE};
+            if (lent) { note_borrowed_argument(*args[i].written); }
+        }
         if (ast::wrapped_name(g.name)) {
             return bounded_bodies{*this}.follow_default_wrapper(g, std::move(binding), src);
         }

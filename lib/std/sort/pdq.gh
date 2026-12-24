@@ -28,7 +28,7 @@ const Range = struct {
 };
 
 /// Sorts the index range `[a, b)` of `context` using pattern-defeating quicksort.
-pub const pdq_context = fn(a: usize, b: usize, context: impl sort.SortContext): void {
+pub const pdq_context = fn(a: usize, b: usize, context: &impl sort.SortContext): void {
     // Ranges up to this length are insertion sorted
     const max_insertion = 24uz;
     if (b - a <= max_insertion) return sort.insertion_context(a, b, context);
@@ -126,7 +126,7 @@ const Partition = struct {
 };
 
 /// Partitions `[a, b)` around `pivot` into `< pivot`, `pivot`, and `>= pivot`.
-const partition = fn(a: usize, b: usize, pivot: usize, context: impl sort.SortContext): Partition {
+const partition = fn(a: usize, b: usize, pivot: usize, context: &impl sort.SortContext): Partition {
     // Park the pivot at the front
     context.swap(a, pivot);
 
@@ -166,7 +166,7 @@ const partition_equal = fn(
     a: usize,
     b: usize,
     pivot: usize,
-    context: impl sort.SortContext,
+    context: &impl sort.SortContext,
 ): usize {
     context.swap(a, pivot);
 
@@ -191,7 +191,7 @@ const partition_equal = fn(
 };
 
 /// Shifts a few out-of-order elements into place in O(n). Returns whether `[a, b)` is now sorted.
-const partial_insertion_sort = fn(a: usize, b: usize, context: impl sort.SortContext): bool {
+const partial_insertion_sort = fn(a: usize, b: usize, context: &impl sort.SortContext): bool {
     @branchHint(.cold);
 
     // The most adjacent out-of-order pairs that get shifted
@@ -233,7 +233,7 @@ const partial_insertion_sort = fn(a: usize, b: usize, context: impl sort.SortCon
 };
 
 /// Swaps a few elements near the middle with pseudorandom positions to break adversarial patterns.
-const break_patterns = fn(a: usize, b: usize, context: impl sort.SortContext): void {
+const break_patterns = fn(a: usize, b: usize, context: &impl sort.SortContext): void {
     @branchHint(.cold);
 
     let len = b - a;
@@ -258,7 +258,7 @@ const PivotChoice = struct {
 };
 
 /// Selects a pivot in `[a, b)` from sample medians and estimates whether the range is sorted.
-const choose_pivot = fn(a: usize, b: usize, context: impl sort.SortContext): PivotChoice {
+const choose_pivot = fn(a: usize, b: usize, context: &impl sort.SortContext): PivotChoice {
     // Long ranges take the median of three medians (Tukey's ninther)
     const shortest_ninther = 50uz;
     // Every comparison swapped
@@ -286,7 +286,7 @@ const choose_pivot = fn(a: usize, b: usize, context: impl sort.SortContext): Piv
 };
 
 /// Sorts elements at `a`, `b`, and `c` in place and returns the number of swaps performed.
-const sort3 = fn(a: usize, b: usize, c: usize, context: impl sort.SortContext): usize {
+const sort3 = fn(a: usize, b: usize, c: usize, context: &impl sort.SortContext): usize {
     let mut swaps: usize = 0;
     if (context.less_than(b, a)) {
         swaps += 1;
@@ -303,7 +303,7 @@ const sort3 = fn(a: usize, b: usize, c: usize, context: impl sort.SortContext): 
     return swaps;
 };
 
-const reverse_range = fn(a: usize, b: usize, context: impl sort.SortContext): void {
+const reverse_range = fn(a: usize, b: usize, context: &impl sort.SortContext): void {
     let mut i = a;
     let mut j = b - 1;
     while (i < j) {

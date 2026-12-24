@@ -22,7 +22,7 @@ constexpr std::string_view size_interface{R"(
     impl(T: type) Size for []T where T: Size {
         pub const size = fn(&self): usize {
             let mut sum: usize = 0;
-            for (*self) |x| { sum += x.size(); }
+            for (*self) |&x| { sum += x.size(); }
             return sum;
         };
     }
@@ -269,6 +269,33 @@ TEST_CASE("an impl over a ctor nested in a slice binds through both") {
             return items.get();
         };
     )") == 8);
+}
+
+TEST_CASE("a borrowed element of a builtin type has that type's impls") {
+    constexpr std::string_view sized{R"(
+        const Size = interface { pub const size = fn(&self): usize; };
+        impl Size for u8 { pub const size = fn(&self): usize { return 8; }; }
+        impl(n: u16) Size for @Float(n) { pub const size = fn(&self): usize { return n; }; }
+        const total = fn(comptime T: type, xs: []T): usize where T: Size {
+            let mut sum: usize = 0;
+            for (xs) |&x| { sum += x.size(); }
+            return sum;
+        };
+    )"};
+    const auto                 run{[&](std::string_view main_body) {
+        return helpers::compile_and_run(std::string{sized} + "pub const main = fn(): i32 {" +
+                                        std::string{main_body} + "};");
+    }};
+
+    // One method instance serves the element however it is reached
+    CHECK(run("const xs: []u8 = &[_]u8{ 1, 2 }; let mut sum: usize = 0; "
+              "for (xs) |&x| { sum += x.size(); } return @intCast(sum + xs[0].size());") == 24);
+    CHECK(run("let mut buf: [2]u8 = .{ 1, 2 }; let mut sum: usize = 0; "
+              "for (buf[..]) |&mut x| { x += 1; sum += x.size(); } "
+              "return @intCast(sum + buf[0]);") == 18);
+    CHECK(run("const xs: []u8 = &[_]u8{ 1, 2, 3 }; return @intCast(total(u8, xs));") == 24);
+    CHECK(run("const fs: []f32 = &[_]f32{ 1, 2 }; const one: f32 = 0; "
+              "return @intCast(total(f32, fs) + one.size());") == 96);
 }
 
 } // namespace ghoti::tests

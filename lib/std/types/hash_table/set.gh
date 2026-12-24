@@ -512,7 +512,8 @@ const HashTable = table_.HashTable;
                 return hash_value(seed, stored);
             };
 
-            let inserted = self.table.insert_unique(allocator, self.hash(value), value, hasher)?;
+            let hashed = self.hash(value);
+            let inserted = self.table.insert_unique(allocator, hashed, move value, hasher)?;
             return .ok(inserted.into_mut());
         };
 

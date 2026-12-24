@@ -18,7 +18,7 @@ pub const stable = fn(
 };
 
 /// Sorts the index range `[a, b)` of `context` stably using only `less_than` and `swap`.
-pub const stable_context = fn(a: usize, b: usize, context: impl sort.SortContext): void {
+pub const stable_context = fn(a: usize, b: usize, context: &impl sort.SortContext): void {
     @assert(a <= b);
     const block_size = 20uz;
 
@@ -41,7 +41,7 @@ pub const stable_context = fn(a: usize, b: usize, context: impl sort.SortContext
 };
 
 /// Merges adjacent sorted runs `[a, m)` and `[m, b)` in place.
-const sym_merge = fn(a: usize, m: usize, b: usize, context: impl sort.SortContext): void {
+const sym_merge = fn(a: usize, m: usize, b: usize, context: &impl sort.SortContext): void {
     // Insert a single left element after all elements <= it to preserve stability.
     if (m - a == 1) {
         let mut i = m;
@@ -94,14 +94,14 @@ const sym_merge = fn(a: usize, m: usize, b: usize, context: impl sort.SortContex
 };
 
 /// Swaps `n` elements starting at `a` with `n` elements starting at `b`.
-const swap_range = fn(a: usize, b: usize, n: usize, context: impl sort.SortContext): void {
+const swap_range = fn(a: usize, b: usize, n: usize, context: &impl sort.SortContext): void {
     for (0..n) |i| {
         context.swap(a + i, b + i);
     }
 };
 
 /// Rotates `[a, b)` in place so that `[m, b)` precedes `[a, m)`.
-const rotate = fn(a: usize, m: usize, b: usize, context: impl sort.SortContext): void {
+const rotate = fn(a: usize, m: usize, b: usize, context: &impl sort.SortContext): void {
     let mut i = m - a;
     let mut j = b - m;
     while (i != j) {

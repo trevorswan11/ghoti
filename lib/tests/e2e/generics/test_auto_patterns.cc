@@ -167,7 +167,7 @@ TEST_CASE("`impl I` under a pattern checks its bound on the innermost type") {
         impl Area for Sq { pub const area = fn(&self): i32 { return self.s * self.s; }; }
         const total = fn(xs: []impl Area): i32 {
             let mut t: i32 = 0;
-            for (xs) |x| { t += x.area(); }
+            for (xs) |&x| { t += x.area(); }
             return t;
         };
         const one = fn(x: &impl Area): i32 { return x.area(); };

@@ -133,7 +133,8 @@ auto analyzer::eval_comptime(gsl::span<const inst_id> body) -> result<operand> {
     auto       analyzed{analyze_body(body)};
     if (!analyzed && !gir_fn_) { return stdx::err{explain_failed_eval(body, analyzed.error())}; }
     const auto out{TRY(std::move(analyzed))};
-    if (!gir_fn_) { check_definedness(body, true); }
+    // A written type names its arguments, which nothing copies or moves
+    if (!gir_fn_ && !typing_) { check_definedness(body, true); }
     // Nothing encloses the body here to return from or break out of
     if (jump_) {
         jump_.reset();

@@ -361,6 +361,38 @@ TEST_CASE("A by-value `for` over a move-only array copies it, whatever kind of b
 )");
 }
 
+TEST_CASE("A `for` that borrows the items of `*p` walks them where they are") {
+    accepts(R"(pub const f = fn(p: &[2]Conn, q: &mut [2]Conn): i32 {
+    let mut t: i32 = 0;
+    for (*p) |&c| { t += look(c); }
+    for (*q) |&mut c| { c.close(); }
+    return t;
+};
+)");
+    rejects("pub const f = fn(p: &[2]Conn): i32 {\n    let mut t: i32 = 0;\n"
+            "    for (*p) |c| { t += take(move c); }\n    return t;\n};\n",
+            2,
+            9);
+}
+
+TEST_CASE("A by-value `for` over a slice of move-only values copies each one out of it") {
+    rejects("pub const f = fn(cs: []Conn): i32 {\n    let mut t: i32 = 0;\n"
+            "    for (cs) |c| { t += take(move c); }\n    return t;\n};\n",
+            2,
+            4);
+    rejects("pub const f = fn(ps: []Pair): i32 {\n    let mut t: i32 = 0;\n"
+            "    for (ps, 0..) |p, i| { t += p.n + @intCast(i32, i); }\n    return t;\n};\n",
+            2,
+            4);
+    accepts(R"(pub const f = fn(cs: []Conn, ns: []i32): i32 {
+    let mut t: i32 = 0;
+    for (cs) |&c| { t += look(c); }
+    for (cs, ns) |&c, n| { t += look(c) + n; }
+    return t;
+};
+)");
+}
+
 TEST_CASE("`*p` read by value copies a move-only value, and a comparison or a borrow doesn't") {
     rejects(
         "pub const f = fn(p: ^mut Conn): i32 {\n    let c = *p;\n    return take(move c);\n};\n",
@@ -374,6 +406,26 @@ pub const f = fn(p: ^mut Conn, c: Conn, d: Conn): i32 {
     return look(pair.a) + @intFromBool(i32, same(pair, pair));
 };
 )");
+}
+
+TEST_CASE(
+    "An element lent to a `&T` parameter isn't copied, whatever the later arguments work out") {
+    accepts(R"(const both = fn(a: &Conn, b: &Conn, n: i32): i32 { return a.fd + b.fd + n; };
+pub const f = fn(cs: []Conn, i: usize, n: i32): i32 {
+    return both(cs[i], cs[i - 1], (n + 1) * 2 - n);
+};
+pub const g = fn(cs: []Conn, i: usize, less: impl Fn(a: &Conn, b: &Conn): bool): bool {
+    return less(cs[i], cs[(i + 1) * 2 - i - 2]);
+};
+pub const h = fn(p: &Pair, q: &Pair, n: i32): i32 {
+    return both(p.a, q.a, (n + 1) * 2 - n) + @intFromBool(i32, p.n == (q.n + 1) * 2 - q.n);
+};
+)");
+    rejects("const keep = fn(c: Conn, n: i32): i32 { return c.fd + n; };\n"
+            "pub const f = fn(cs: []Conn, i: usize, n: i32): i32 {\n"
+            "    return keep(cs[i], (n + 1) * 2 - n);\n};\n",
+            2,
+            18);
 }
 
 TEST_CASE("`@[move_only]` and `@[pinned]` apply to a type declared in a function body") {

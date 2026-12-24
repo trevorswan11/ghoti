@@ -344,7 +344,7 @@ impl(T: type) Hashable for []T where T: Hashable {
         if comptime (T == u8) {
             hasher.write(*self);
         } else {
-            for (*self) |item| {
+            for (self[..]) |&item| {
                 item.hash(hasher);
             }
         }
@@ -357,7 +357,7 @@ impl(T: type, n: usize) Hashable for [n]T where T: Hashable {
         if comptime (T == u8) {
             hasher.write(self[..]);
         } else {
-            for (*self) |item| {
+            for (self[..]) |&item| {
                 item.hash(hasher);
             }
         }

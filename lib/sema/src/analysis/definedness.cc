@@ -18,11 +18,13 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "ast/kind.hh"
+#include "bounded_bodies.hh"
 #include "gir/instruction.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
+#include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/fixes.hh"
@@ -393,9 +395,12 @@ class definedness {
 
     [[nodiscard]] auto move_only(ref r) -> bool {
         const auto type{type_held(r)};
-        if (!type) { return false; }
-        const auto [known, fresh]{copyable_.try_emplace(type.get(), false)};
-        if (fresh) { known->second = !types::is_move_only(marked_, *type); }
+        return type && move_only_type(*type);
+    }
+
+    [[nodiscard]] auto move_only_type(const types::type& type) -> bool {
+        const auto [known, fresh]{copyable_.try_emplace(&type, false)};
+        if (fresh) { known->second = !types::is_move_only(marked_, type); }
         copies_matter_ = copies_matter_ || !known->second;
         return !known->second;
     }
@@ -512,15 +517,20 @@ class definedness {
             return destination ? load_use::WRITE : load_use::READ;
         }
 
-        // A `for` names what it iterates just before it, and its captures say how it takes it
+        return loop_use(loaded, rest).value_or(load_use::READ);
+    }
+
+    // How a `for` among `rest` takes `iterated`, as its captures say, none when none walks it
+    [[nodiscard]] auto loop_use(ref iterated, gsl::span<const inst_id> rest) const
+        -> stdx::option<load_use> {
         const auto loop{
             std::ranges::find(rest, tag::for_iter, [&](inst_id i) { return mod_.tag_of(i); })};
-        if (loop == rest.end()) { return load_use::READ; }
+        if (loop == rest.end()) { return stdx::none; }
         auto rec{a_.record(*loop)};
         rec.skip_str().skip_u32();
         const auto iterables{rec.refs_field()};
-        const auto slot{std::ranges::find(iterables, loaded)};
-        if (slot == iterables.end()) { return load_use::READ; }
+        const auto slot{std::ranges::find(iterables, iterated)};
+        if (slot == iterables.end()) { return stdx::none; }
 
         using enum ast::type_modifier::modifier;
         for (const auto inst : rec.body_field()) {
@@ -547,10 +557,9 @@ class definedness {
                which == syntax::builtin_t::COMPILE_ERROR || which == syntax::builtin_t::FAIL;
     }
 
-    // Whether the value `made` is only lent: compared with `==`, or borrowed for a `&T` parameter
+    // Whether what uses the value `made` only borrows it, however much is evaluated in between
     [[nodiscard]] auto only_lent(ref made) const -> bool {
-        const auto upcoming{rest_.first(std::min<usize>(rest_.size(), 4))};
-        return std::ranges::any_of(upcoming, [&](const auto next) {
+        return std::ranges::any_of(rest_, [&](const auto next) {
             const auto  t{mod_.tag_of(next)};
             const auto& d{mod_.data_of(next)};
             const bool  compares{t >= tag::cmp_eq && t <= tag::cmp_ge};
@@ -761,13 +770,16 @@ class definedness {
         const auto t{mod_.tag_of(inst)};
         if (t >= tag::cmp_eq && t <= tag::cmp_ge) { return; }
         if (t == tag::field_val || t == tag::elem_val) {
-            if (!only_lent(inst_ref(inst))) { check_part_copy(inst); }
+            if (move_only(inst_ref(inst)) && !only_lent(inst_ref(inst))) { check_part_copy(inst); }
             return;
         }
         // `*p` read by value copies what `p` points at, which stays where it is
         const bool reads_through{t == tag::deref &&
                                  (mod_.data_of(inst).un.aux & flags::DEREF_PLACE) == 0};
         if (reads_through && move_only(inst_ref(inst)) && !only_lent(inst_ref(inst))) {
+            // A `for` that borrows each item walks `*p` where it is
+            const auto walked{loop_use(inst_ref(inst), rest_)};
+            if (walked == load_use::NONE || walked == load_use::WRITE) { return; }
             return copy(inst, ref{}, inst_ref(inst));
         }
         // `@field(x, name)` read by value copies the field out, as `x.name` does
@@ -854,7 +866,17 @@ class definedness {
             const bool borrows{by == REF || by == MUT_REF || by == PTR || by == MUT_PTR};
             if (borrows || slot >= iterables.size()) { continue; }
             const auto walked{iterables[slot]};
-            if (names_value(walked) && move_only(walked)) { copy(inst, walked, walked); }
+            if (names_value(walked) && move_only(walked)) {
+                copy(inst, walked, walked);
+                continue;
+            }
+
+            // Each item of a slice is copied out of the memory the slice views
+            const auto type{type_held(walked)};
+            const auto viewed{type ? type->get_data().as_opt<types::slice>() : stdx::none};
+            if (viewed && move_only_type(viewed->underlying)) {
+                copy_of(inst, ref{}, viewed->underlying);
+            }
         }
     }
 
@@ -909,10 +931,16 @@ class definedness {
 
     // Reports a copy of the move-only value `value`, read from `from`, at `at`
     auto copy(inst_id at, ref from, ref value, std::vector<diagnostic_fix> fixes = {}) -> void {
+        copy_of(at, from, *type_held(value), std::move(fixes));
+    }
+
+    // Reports a copy of a move-only `type`, read from `from`, at `at`
+    auto
+    copy_of(inst_id at, ref from, const types::type& type, std::vector<diagnostic_fix> fixes = {})
+        -> void {
         // The prelude is what hands values on for the rest, as `std.mem.replace` does
         if (a_.comp_.is_prelude_source(a_.u_) || !reported_.insert(at).second) { return; }
         const auto& ctx{a_.comp_.ctx()};
-        const auto& type{*type_held(value)};
         const auto  shown{ctx.type_display_name(type)};
         const auto  path{types::move_only_path(marked_, type)};
         const auto  root{types::move_only_root(marked_, type)};
@@ -937,6 +965,30 @@ class definedness {
 
         const auto source_inst{as_inst(from)};
         const bool whole{source_inst && (names_value(from) || tracks_alloc(from))};
+
+        // A type parameter is copied only where `Copy` is among its bounds
+        if (root && root->get_kind() == types::type_kind::STAND_IN) {
+            const auto info{comp::bounded_bodies{a_.comp_}.stand_in_of(*root)};
+            const auto generic{info ? info->generic : std::string_view{}};
+            const auto bound{ctx.type_display_name(*root)};
+            DISCARD(bounded_bodies{a_}.exceeds_bounds(
+                *root,
+                whole ? fmt::format("'{0}' copies '{1}' here, but nothing bounds '{2}' by "
+                                    "`Copy`; hand it on with `move {1}`, or pass a reference "
+                                    "to it",
+                                    generic,
+                                    a_.record(*source_inst).str_field(),
+                                    bound)
+                      : fmt::format("'{}' copies a '{}' out of where it is, but nothing bounds "
+                                    "'{}' by `Copy`; take it with `std.mem.replace`, or use it "
+                                    "through a reference",
+                                    generic,
+                                    shown,
+                                    bound),
+                mod_.src_of(at),
+                std::string{"builtin.Copy"}));
+            return;
+        }
         const auto message{
             whole ? fmt::format("'{0}' is copied here, but '{1}' is move-only{2}; hand it over "
                                 "with `move {0}`, or pass a reference to it",

@@ -2,7 +2,7 @@
 //!
 //! Slice sorts take the element type, slice, and an optional `less_than(lhs: &T, rhs: &T): bool`
 //! comparator (defaulting to `<` via `std.cmp.PartialComparable`). Comparators take references
-//! to avoid copying large elements.
+//! and elements are swapped where they are, so a slice of move-only elements sorts.
 //!
 //! The `_context` variants sort the index range `[a, b)` of a `SortContext`, which supports
 //! non-slice layouts such as parallel arrays.
@@ -26,9 +26,10 @@ test {
 }
 
 /// Interface abstracting comparisons and swaps over indexable data.
+/// A sort borrows its context, so one that can't be copied sorts like any other.
 pub const SortContext = interface {
-    pub const less_than = fn(self, a: usize, b: usize): bool;
-    pub const swap = fn(self, a: usize, b: usize): void;
+    pub const less_than = fn(&self, a: usize, b: usize): bool;
+    pub const swap = fn(&self, a: usize, b: usize): void;
 };
 
 /// Adapter exposing a slice and comparator as a `SortContext`.
@@ -40,14 +41,12 @@ pub const SliceContext = fn(comptime T: type, comptime LessThan: type): type {
 };
 
 impl(T: type, LessThan: type) SortContext for SliceContext(T, LessThan) {
-    pub const less_than = fn(self, a: usize, b: usize): bool {
+    pub const less_than = fn(&self, a: usize, b: usize): bool {
         return self.less_than_fn(self.items[a], self.items[b]);
     };
 
-    pub const swap = fn(self, a: usize, b: usize): void {
-        let tmp = self.items[a];
-        self.items[a] = self.items[b];
-        self.items[b] = tmp;
+    pub const swap = fn(&self, a: usize, b: usize): void {
+        std.mem.swap(&mut self.items[a], &mut self.items[b]);
     };
 }
 
@@ -71,7 +70,7 @@ pub const insertion = fn(
 };
 
 /// Sorts the index range `[a, b)` of `context` using insertion sort.
-pub const insertion_context = fn(a: usize, b: usize, context: impl SortContext): void {
+pub const insertion_context = fn(a: usize, b: usize, context: &impl SortContext): void {
     @assert(a <= b);
     let mut i = a + 1;
     while (i < b) : (i += 1) {
@@ -92,7 +91,7 @@ pub const heap = fn(
 };
 
 /// Sorts the index range `[a, b)` of `context` using heapsort.
-pub const heap_context = fn(a: usize, b: usize, context: impl SortContext): void {
+pub const heap_context = fn(a: usize, b: usize, context: &impl SortContext): void {
     @assert(a <= b);
     // Build the heap in linear time
     let mut i = a + (b - a) / 2;
@@ -111,7 +110,7 @@ pub const heap_context = fn(a: usize, b: usize, context: impl SortContext): void
 };
 
 /// Restores the max-heap property below `target` in `[a, b)`.
-const sift_down = fn(a: usize, target: usize, b: usize, context: impl SortContext): void {
+const sift_down = fn(a: usize, target: usize, b: usize, context: &impl SortContext): void {
     let mut cur = target;
     // Children of offset `k` are at offsets `2k + 1` and `2k + 2`.
     let half = (b - a) / 2; // Compare against half the length to avoid overflow.
@@ -359,6 +358,35 @@ test "a comparable type sorts with no comparator" {
     testing.expect_equal(versions[2], .{ .major = 2, .minor = 0 })?;
 }
 
+@[testing, move_only, derive(std.cmp.Comparable)] const Ticket = struct { number: usize };
+
+test "elements that can't be copied sort in place" {
+    const latest_first = fn(lhs: &Ticket, rhs: &Ticket): bool {
+        return lhs.number > rhs.number;
+    };
+
+    for (algorithms) |algorithm| {
+        let mut tickets = [_]Ticket{
+            .{ .number = 4 },
+            .{ .number = 1 },
+            .{ .number = 5 },
+            .{ .number = 2 },
+            .{ .number = 3 },
+        };
+
+        run(Ticket, algorithm, tickets[..]);
+        testing.expect(is_sorted(Ticket, tickets[..]))?;
+        for (tickets[..], 1..) |&ticket, number| {
+            testing.expect_equal(ticket.number, number)?;
+        }
+
+        run(Ticket, algorithm, tickets[..], latest_first);
+        for (tickets[..], 0..) |&ticket, i| {
+            testing.expect_equal(ticket.number, 5 - i)?;
+        }
+    }
+}
+
 test "sort with a capturing closure" {
     let mut items = [_]i32{ 5, -3, 2, -8, 0 };
     let target: i32 = 0;
@@ -465,11 +493,11 @@ test "stable sort keeps equal items in order across merges" {
 };
 
 @[testing] impl SortContext for ParallelContext {
-    pub const less_than = fn(self, a: usize, b: usize): bool {
+    pub const less_than = fn(&self, a: usize, b: usize): bool {
         return self.keys[a] < self.keys[b];
     };
 
-    pub const swap = fn(self, a: usize, b: usize): void {
+    pub const swap = fn(&self, a: usize, b: usize): void {
         let k = self.keys[a];
         self.keys[a] = self.keys[b];
         self.keys[b] = k;
@@ -499,4 +527,38 @@ test "context sorts move parallel arrays within a range" {
         }
         testing.expect_equal(values, "abcdez")?;
     }
+}
+
+/// A context that is never copied, which every sort borrows.
+@[testing, move_only] const OwnedContext = struct {
+    keys: []mut u8,
+};
+
+@[testing] impl SortContext for OwnedContext {
+    pub const less_than = fn(&self, a: usize, b: usize): bool {
+        return self.keys[a] < self.keys[b];
+    };
+
+    pub const swap = fn(&self, a: usize, b: usize): void {
+        let k = self.keys[a];
+        self.keys[a] = self.keys[b];
+        self.keys[b] = k;
+    };
+}
+
+test "a sort borrows a context that can't be copied" {
+    let mut keys = [_]u8{ 0, 0, 0, 0, 0 };
+    let ctx: OwnedContext = .{ .keys = keys[..] };
+
+    for (0..4) |which| {
+        keys = .{ 5, 3, 4, 1, 2 };
+        match (which) {
+            0 => insertion_context(0, 5, ctx),
+            1 => heap_context(0, 5, ctx),
+            2 => stable_context(0, 5, &ctx),
+            _ => pdq_context(0, 5, &ctx),
+        }
+        testing.expect_equal(keys, [_]u8{ 1, 2, 3, 4, 5 })?;
+    }
+    testing.expect(!@implements(OwnedContext, std.Copy))?;
 }

@@ -26,7 +26,7 @@ namespace {
 }
 
 constexpr std::string_view MAX_OF{R"(
-const max_of = fn(comptime T: type, items: []T): T where T: builtin.Comparable {
+const max_of = fn(comptime T: type, items: []T): T where T: builtin.Comparable + builtin.Copy {
     let mut best = items[0];
     for (items[1..]) |item| {
         if (item > best) best = item;
