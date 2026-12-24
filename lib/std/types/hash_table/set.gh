@@ -553,6 +553,10 @@ impl(K: type, H: type) std.Clone for HashSet(K, H) where K: Hashable, H: Hasher 
     const Error = AllocError;
 }
 
+test HashSet "is never copied" {
+    comptime testing.expect(!@implements(HashSet(u32), std.Copy))?;
+}
+
 test HashSet "empty sets allocate nothing and hold nothing" {
     let mut set: Set = .new();
     defer set.deinit(testing.allocator);

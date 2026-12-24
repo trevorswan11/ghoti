@@ -238,6 +238,10 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         return .ok(std.mem.eql(u8, buf[..len], "piped"));
     };
 
+    test PipeEnd "is never copied" {
+        comptime testing.expect(!@implements(PipeEnd, std.Copy))?;
+    }
+
     test pipe "carries bytes from the write end to the read end" {
         let mut ev = Loop.init(std.testing.allocator)?;
         defer ev.deinit();

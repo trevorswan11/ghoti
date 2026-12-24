@@ -323,6 +323,11 @@ impl(T: type) std.Clone for ArrayList(T) where (@sizeOf(T) > 0) {
     const Error = AllocError;
 }
 
+test ArrayList "is never copied, nor is what holds one" {
+    comptime testing.expect(!@implements(ArrayList(u8), std.Copy))?;
+    comptime testing.expect(!@implements(std.Option(ArrayList(u8)), std.Copy))?;
+}
+
 test ArrayList "empty initialization" {
     let a1: ArrayList(u8) = .new();
     testing.expect_equal(a1.capacity, 0)?;

@@ -1,5 +1,6 @@
 //! Core `File` abstraction over OS file handles.
 import std;
+@[testing] const testing = std.testing;
 
 const Result = std.Result;
 const os = std.os;
@@ -73,6 +74,10 @@ pub const OpenFlags = struct {
         };
     };
 };
+
+test File "is never copied" {
+    comptime testing.expect(!@implements(File, std.Copy))?;
+}
 
 impl io.Reader for File {
     const Error = io.Error;
