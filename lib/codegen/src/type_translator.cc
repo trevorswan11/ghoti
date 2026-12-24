@@ -588,6 +588,7 @@ auto type_translator::layout_disagreements(const types::type& type, llvm::Type* 
     return found;
 }
 
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static): a debug build reads the module
 auto type_translator::check_layout(const types::type& type, llvm::Type* translated) -> void {
 #ifndef NDEBUG
     const auto found{layout_disagreements(type, translated)};

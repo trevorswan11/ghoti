@@ -354,7 +354,8 @@ class splitter {
         ASSERT(out_.get_params().size() >= CALL_PARAMS &&
                    body_.get_params().size() >= out_.get_params().size(),
                "a split body takes what each call passes first: the frame's address and the flag");
-        ASSERT(out_.get_segments().empty(), "a split writes into a function with no body yet");
+        const bool bodiless{out_.get_segments().empty()};
+        ASSERT(bodiless, "a split writes into a function with no body yet");
         out_.reserve_locals(body_.local_count());
         for (const auto& block : body_.get_blocks()) { DISCARD(out_.add_block(block)); }
 
