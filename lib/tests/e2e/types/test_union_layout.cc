@@ -99,4 +99,19 @@ TEST_CASE("`union(E)` keeps its tag in `E`'s backing integer") {
     )") == 3);
 }
 
+TEST_CASE("A tagged union whose payloads all take no space is its tag") {
+    CHECK(helpers::compile_and_run(R"(
+        const Unit = struct {};
+        const U = union(enum) { a: Unit, b: Unit };
+        const KNOWN: U = .{ .b = .{} };
+        const which = fn(u: U): i32 { return match (u) { .a => 4, .b => 2 }; };
+        pub const main = fn(): i32 {
+            let mut u: U = .{ .a = .{} };
+            let first = which(u);
+            u = KNOWN;
+            return first * 10 + which(u);
+        };
+    )") == 42);
+}
+
 } // namespace ghoti::tests

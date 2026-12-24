@@ -2142,8 +2142,10 @@ auto llvm_lowering::emit_union_payload_ptr(const gir::instruction& inst) -> llvm
         if (types_.union_layout_of(union_type).tag.is<gir::niche_filled>()) {
             return union_address(inst);
         }
-        return builder_.CreateStructGEP(
-            types_.translate(union_type), union_address(inst), 1, "payload.ptr");
+        // Payloads that all take no space leave the union its tag alone
+        auto* union_ty{types_.translate(union_type)};
+        if (union_ty->getStructNumElements() < 2) { return union_address(inst); }
+        return builder_.CreateStructGEP(union_ty, union_address(inst), 1, "payload.ptr");
     }()};
     if (inst.result) { set_local(*inst.result, at); }
     return at;
