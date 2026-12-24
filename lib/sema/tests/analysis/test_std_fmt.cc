@@ -128,4 +128,55 @@ pub const main = fn(): i32 { return 0; };
     CHECK(compared.errors.size() == 1);
 }
 
+TEST_CASE("A move-only value is formatted through a reference with no copy") {
+    const auto found{errors_with_std(R"(
+import std;
+@[move_only, derive(std.fmt.Debug)]
+const Token = struct { id: u32 };
+@[derive(std.fmt.Debug)]
+const Session = struct { token: Token, hits: std.Atomic(u32), user: u32 };
+pub const main = fn(): i32 {
+    let t: Token = .{ .id = 7 };
+    let s: Session = .{ .token = .{ .id = 3 }, .hits = .new(1), .user = 9 };
+    let held: std.Option(Token) = .some(.{ .id = 6 });
+    std.io.print("{:?} {:?} {:?} {:?}", &t, &s, &held, &s.hits)!;
+    return 0;
+};
+)")};
+    CHECK(found.errors.empty());
+}
+
+TEST_CASE("A move-only value passed to print by value is one error, at the call") {
+    const auto found{errors_with_std(R"(
+import std;
+@[move_only, derive(std.fmt.Debug)]
+const Token = struct { id: u32 };
+pub const main = fn(): i32 {
+    let t: Token = .{ .id = 7 };
+    std.io.print("{:?}", t)!;
+    return 0;
+};
+)")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors[0].get_error() == sema::error::MOVE_ONLY_COPY);
+    CHECK(UNWRAP(found.errors[0].get_span()).start == source_location{6, 16});
+}
+
+TEST_CASE("A move-only value moved into print is reported at the call, with the copy in a note") {
+    const auto found{errors_with_std(R"(
+import std;
+@[move_only, derive(std.fmt.Debug)]
+const Token = struct { id: u32 };
+pub const main = fn(): i32 {
+    let t: Token = .{ .id = 7 };
+    std.io.print("{:?}", move t)!;
+    return 0;
+};
+)")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors[0].get_error() == sema::error::MOVE_ONLY_COPY);
+    CHECK(UNWRAP(found.errors[0].get_span()).start == source_location{6, 16});
+    CHECK_FALSE(found.errors[0].get_notes().empty());
+}
+
 } // namespace ghoti::tests

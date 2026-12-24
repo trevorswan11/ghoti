@@ -117,4 +117,42 @@ TEST_CASE("`@field` on a type rejects a method (bound access is not supported)")
     )");
 }
 
+TEST_CASE("`&@field(x, name)` with a computed name borrows the field itself, not a copy of it") {
+    CHECK(helpers::compile_and_run(R"(
+        const Point = struct { x: i32, y: i32 };
+        const bump = fn(n: &mut i32): void { n += 5; };
+        const bump_named = fn(p: &mut Point, comptime name: []u8): void {
+            bump(&mut @field(p, name));
+        };
+        const same = fn(p: &Point, comptime name: []u8): bool {
+            return @intFromPtr(^*&@field(p, name)) == @intFromPtr(^p.y);
+        };
+        pub const main = fn(): i32 {
+            let mut p = Point{ .x = 1, .y = 2 };
+            bump_named(&mut p, "y");
+            return p.y + (if (same(&p, "y")) 10 else 0);
+        };
+    )") == 17);
+}
+
+TEST_CASE("`@TypeOf(@field(x, name))` leaves a later use of `x` reading `x`") {
+    CHECK(helpers::compile_and_run(R"(
+        const Point = struct { x: i32, y: i32 };
+        const read = fn(owner: &auto, comptime name: []u8): i32 {
+            const T = @TypeOf(@field(owner, name));
+            return @as(T, @field(owner, name));
+        };
+        const lent = fn(owner: &auto, comptime name: []u8): i32 {
+            if comptime (@typeInfo(@TypeOf(@field(owner, name))) == .reference) {
+                return 0;
+            }
+            return *&@field(owner, name);
+        };
+        pub const main = fn(): i32 {
+            let p = Point{ .x = 30, .y = 4 };
+            return read(&p, "x") + lent(&p, "y");
+        };
+    )") == 34);
+}
+
 } // namespace ghoti::tests

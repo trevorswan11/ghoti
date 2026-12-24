@@ -298,6 +298,9 @@ auto each_field(gsl::span<const field> schema,
 
 } // namespace
 
+// The note on a copy reported at the call that led to it
+constexpr std::string_view COPY_MADE_HERE{"the copy is made here"};
+
 // Walks a function's analyzed body in order, tracking which locals hold a value
 class definedness {
   public:
@@ -554,9 +557,35 @@ class definedness {
             if (compares && (d.bin.lhs == made || d.bin.rhs == made)) { return true; }
             // A call runs the closure it calls where it is
             if (t == tag::call && *a_.record(next).ref_field() == made) { return true; }
+            if (t == tag::builtin && reads_tag_only(next, made)) { return true; }
             const bool calls{t == tag::call || t == tag::field_call};
             return calls && a_.borrowed_args_.contains(analyzer::borrowed_key(next, made));
         });
+    }
+
+    // Whether the builtin `call` reads no more of `value` than which variant it is
+    [[nodiscard]] auto reads_tag_only(inst_id call, ref value) const -> bool {
+        auto       rec{a_.record(call)};
+        const auto which{static_cast<syntax::builtin_t>(rec.u32_field())};
+        return which == syntax::builtin_t::TAG_NAME &&
+               std::ranges::contains(rec.refs_field(), value);
+    }
+
+    [[nodiscard]] auto reads_field_by_name(inst_id inst) const -> bool {
+        if (mod_.tag_of(inst) != tag::builtin) { return false; }
+        const auto which{static_cast<syntax::builtin_t>(a_.record(inst).u32_field())};
+        return which == syntax::builtin_t::FIELD;
+    }
+
+    // Whether what follows borrows or assigns the place `inst` names, reading nothing out of it
+    [[nodiscard]] auto used_as_place(inst_id inst) const -> bool {
+        if (rest_.empty()) { return false; }
+        const auto  next{rest_.front()};
+        const auto  t{mod_.tag_of(next)};
+        const auto& d{mod_.data_of(next)};
+        if (t == tag::store) { return d.bin.lhs == inst_ref(inst); }
+        const bool borrows{t == tag::ref_of || t == tag::address_of};
+        return borrows && *a_.record(next).ref_field() == inst_ref(inst);
     }
 
     // Whether `inst` is the `return` or `break` that carries `value` out
@@ -741,6 +770,11 @@ class definedness {
         if (reads_through && move_only(inst_ref(inst)) && !only_lent(inst_ref(inst))) {
             return copy(inst, ref{}, inst_ref(inst));
         }
+        // `@field(x, name)` read by value copies the field out, as `x.name` does
+        if (reads_field_by_name(inst) && move_only(inst_ref(inst)) && !used_as_place(inst) &&
+            !only_lent(inst_ref(inst))) {
+            return copy(inst, ref{}, inst_ref(inst));
+        }
         if (t == tag::move || (uses_place_only(t) && t != tag::for_iter)) { return; }
         if (t == tag::closure) { return check_capture_copies(inst); }
         if (t == tag::for_iter) { return check_iterated_copies(inst); }
@@ -915,14 +949,19 @@ class definedness {
                                 why)};
 
         // A copy inside a generic is the mistake of whoever made the instance with this type
-        const auto made{a_.fn_ ? a_.fn_->made_at : stdx::none};
+        const auto made{first_use()};
         if (made && made->u.get() != &a_.u_) {
+            // A call that passes the value by value is told so there, which says it better
+            if (a_.comp_.reported_at(
+                    *made->u, made->src, sema::error::MOVE_ONLY_COPY, COPY_MADE_HERE)) {
+                return;
+            }
             DISCARD(a_.comp_.report(
                 *made->u,
                 made->src,
                 sema::error::MOVE_ONLY_COPY,
                 message,
-                a_.comp_.located_note(a_.u_, mod_.src_of(at), "the copy is made here")));
+                a_.comp_.located_note(a_.u_, mod_.src_of(at), std::string{COPY_MADE_HERE})));
             return;
         }
         DISCARD(a_.comp_.report(a_.u_,
@@ -931,6 +970,20 @@ class definedness {
                                 message,
                                 stdx::none,
                                 std::move(fixes)));
+    }
+
+    // The call outside every generic that led to this body's instance, none for a plain function
+    [[nodiscard]] auto first_use() const -> stdx::option<const instance_use&> {
+        if (!a_.fn_ || !a_.fn_->made_at) { return stdx::none; }
+        gsl::not_null<const instance_use*>          use{&a_.fn_->made_at.value()};
+        std::vector<gsl::not_null<const instance*>> seen;
+        while (use->by && use->by->made_at) {
+            const gsl::not_null<const instance*> maker{use->by.raw()};
+            if (std::ranges::contains(seen, maker)) { break; }
+            seen.emplace_back(maker);
+            use = &maker->made_at.value();
+        }
+        return *use;
     }
 
     [[nodiscard]] auto name_of(usize binding) const -> std::string_view {

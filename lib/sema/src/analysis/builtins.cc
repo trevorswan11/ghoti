@@ -417,6 +417,8 @@ auto analyzer::analyze_unemitted(gsl::span<const inst_id> body) -> result<flow> 
     })};
     const auto depth{std::exchange(comptime_depth_, 0)};
     const auto restore_depth{gsl::finally([&] { comptime_depth_ = depth; })};
+    const auto outer_scratch{std::exchange(scratch_, true)};
+    const auto restore_scratch{gsl::finally([&] { scratch_ = outer_scratch; })};
     gir_fn_.emplace(scratch);
     builder_.set_insert_point(scratch, scratch.add_segment());
     return analyze_body(body);

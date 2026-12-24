@@ -2290,3 +2290,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `@implements(T, Copy)` asks at compile time
     - No impl says it: `impl Copy for T {}` and `impl !Copy for T {}` are `ILLEGAL_COPY_IMPL`, which names `@[move_only]` as the way to opt out
     - An impl bounded by `Copy` never overlaps one bounded by `!Copy`, or one for a move-only type
+- `std.fmt` formats a value reached by reference where it is, with no copy, so a move-only value can be formatted (#1520): `std.io.print("{:?}", &token)`
+    - `f.debug`, `f.display`, `f.value` and the builders' `field` and `entry` take a reference to a value that can't be copied, as in `s.field("lock", &self.lock)`
+    - A derived `Debug` formats each field in place, so a struct that holds a move-only value, a `std.Atomic` or another struct with a `mut` field can derive it. Arrays, slices, tuples, `Option` and `Result` format what they hold in place too
+    - `std.Atomic(T)` implements `Debug` and prints the value it holds
+    - Passing a move-only value to `print` by value is one `MOVE_ONLY_COPY`, at the call. A copy made inside a chain of generics is reported at the call outside all of them, with a note where the copy is made, where it used to point into the library
+    - `@field(x, name)` read by value copies a move-only field as `x.name` does, and is the same error. `@tagName(*p)` reads only the tag, so it copies nothing
+- Fixed: `&@field(x, name)` with a name that isn't a string literal borrowed a copy of the field, so a write through `&mut @field(x, name)` was lost. It borrows the field itself, as `&x.name` does
+- Fixed: `@TypeOf(@field(x, name))`, or any other unevaluated operand that took the address of a parameter, made the code after it read the wrong memory for that parameter
