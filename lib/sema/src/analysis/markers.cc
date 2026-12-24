@@ -33,8 +33,28 @@ using comp::marker;
     case marker::SEND:  return "Send";
     case marker::SYNC:  return "Sync";
     case marker::OWNED: return "Owned";
+    case marker::COPY:  return "Copy";
     }
     return "Send";
+}
+
+// Why a type barred from a copy is, as the rest of a sentence about it
+[[nodiscard]] auto barred_because(types::copy_bar bar, const types::type& t) -> std::string {
+    switch (bar) {
+    case types::copy_bar::MARKED:        return "is `@[move_only]`";
+    case types::copy_bar::FRAME:         return "is a frame, which stays where it was made";
+    case types::copy_bar::PINNED:        return "is `@[pinned]`";
+    case types::copy_bar::MUTABLE_FIELD: {
+        const auto& st{t.get_data().as<types::struct_t>()};
+        for (usize i{0}; i < st.field_names.size(); ++i) {
+            if (st.is_field_mutable(i)) {
+                return fmt::format("has a `mut` field, `{}`", st.field_names[i]);
+            }
+        }
+        break;
+    }
+    }
+    return "has a `mut` field";
 }
 
 } // namespace
@@ -45,10 +65,14 @@ auto comp::markers::marker_of(const types::type& iface) -> stdx::option<marker> 
     if (!n || !c_.is_prelude_source(*n->owner) || !n->declaring_decl) { return stdx::none; }
     const auto& m{*n->owner->uir};
     const auto  name{m.string(m.decl_at(*n->declaring_decl).name)};
-    for (const auto what : {marker::SEND, marker::SYNC, marker::OWNED}) {
+    for (const auto what : {marker::SEND, marker::SYNC, marker::OWNED, marker::COPY}) {
         if (name == marker_name(what)) { return what; }
     }
     return stdx::none;
+}
+
+auto comp::markers::is_copy(const types::type& iface) -> bool {
+    return marker_of(iface) == stdx::option<marker>{marker::COPY};
 }
 
 auto comp::markers::holds(types::type& target, types::type& iface) -> result<bool> {
@@ -91,6 +115,9 @@ auto comp::markers::why_not(types::type& target, marker what, inquiry& q)
     q.open.emplace_back(here);
     const auto closes{gsl::finally([&] { q.open.pop_back(); })};
 
+    // No impl says whether a type is copied, so only what it is answers
+    if (what == marker::COPY) { return copy_obstacle(target, q); }
+
     auto&      iface{*TRY(interface_of(what, q))};
     const auto kind{target.get_kind()};
     // A reference's impls are its pointee's, which says nothing of the borrow itself
@@ -103,6 +130,63 @@ auto comp::markers::why_not(types::type& target, marker what, inquiry& q)
         if (TRY(comp::impls{c_}.impl_for(target, iface))) { return stdx::option<std::string>{}; }
     }
     return shape_obstacle(target, what, q);
+}
+
+auto comp::markers::resolve_held(types::type& target) -> result<void> {
+    std::vector<gsl::not_null<types::type*>> pending{&target};
+    std::vector<gsl::not_null<types::type*>> seen;
+    while (!pending.empty()) {
+        auto& next{*pending.back()};
+        pending.pop_back();
+        if (std::ranges::contains(seen, gsl::not_null{&next})) { continue; }
+        seen.emplace_back(&next);
+
+        const auto& data{next.get_data()};
+        if (const auto arr{data.as_opt<types::array>()}) {
+            pending.emplace_back(&arr->underlying);
+            continue;
+        }
+        if (const auto fn{data.as_opt<types::closure_t>()}) {
+            for (const auto& capture : fn->captures) {
+                pending.emplace_back(capture.captured_type);
+            }
+            continue;
+        }
+        // An enum is marked `@[move_only]` when it resolves, as a struct or a union is
+        if (const auto n{c_.nominal_of(next)}) {
+            TRY(c_.require_fields(*n->owner, n->owner->uir->src_of(n->inst), next));
+        }
+        const auto st{data.as_opt<types::struct_t>()};
+        const auto un{data.as_opt<types::union_t>()};
+        if (!st && !un) { continue; }
+        for (const auto field : st ? st->fields : un->fields) {
+            if (field) { pending.emplace_back(field.raw()); }
+        }
+    }
+    return {};
+}
+
+auto comp::markers::copy_obstacle(types::type& target, inquiry& q)
+    -> result<stdx::option<std::string>> {
+    // A type parameter has only what its bounds give it
+    if (target.get_kind() == types::type_kind::STAND_IN) {
+        if (TRY(comp::conformance{c_}.implements(target, *TRY(interface_of(marker::COPY, q))))) {
+            return stdx::option<std::string>{};
+        }
+        return stdx::option<std::string>{std::string{"isn't bounded by `Copy`"}};
+    }
+
+    TRY(resolve_held(target));
+    const auto& marked{c_.ctx().move_only_types};
+    if (!types::is_move_only(marked, target)) { return stdx::option<std::string>{}; }
+    const auto root{types::move_only_root(marked, target)};
+    const auto bar{root ? types::copy_bar_of(marked, *root) : stdx::none};
+    if (!root || !bar) { return stdx::option<std::string>{std::string{"is move-only"}}; }
+    const auto why{barred_because(*bar, *root)};
+    const auto path{types::move_only_path(marked, target)};
+    if (path.empty()) { return stdx::option<std::string>{why}; }
+    return stdx::option<std::string>{fmt::format(
+        "holds a '{}' in `{}`, which {}", c_.ctx().type_display_name(*root), path, why)};
 }
 
 auto comp::markers::part_obstacle(std::string_view part, types::type& type, marker what, inquiry& q)

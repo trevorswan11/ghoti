@@ -241,6 +241,23 @@ TEST_CASE("A `move x` capture takes the binding, and a plain capture of a move-o
             14);
 }
 
+TEST_CASE("A closure that took a move-only value is move-only itself, and a call doesn't copy it") {
+    rejects("pub const f = fn(): i32 {\n    let c = open(4);\n"
+            "    let get = fn(): i32 |move c| { return look(&c); };\n    let again = get;\n"
+            "    return get() + again();\n};\n",
+            3,
+            4);
+    accepts(R"(const run = fn(g: impl Fn(): i32): i32 { return g(); };
+pub const f = fn(): i32 {
+    let c = open(4);
+    let get = fn(): i32 |move c| { return look(&c); };
+    let first = get();
+    let mut handed = move get;
+    return first + handed() + run(move handed);
+};
+)");
+}
+
 TEST_CASE("A copied capture of a move-only binding offers `move x` and `&x`") {
     const auto found{helpers::analysis_diagnostics(
         fmt::format("{}{}",

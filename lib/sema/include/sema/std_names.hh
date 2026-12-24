@@ -81,6 +81,7 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"Send", "std.Send"},
     std_name{"Sync", "std.Sync"},
     std_name{"Owned", "std.Owned"},
+    std_name{"Copy", "std.Copy"},
     std_name{"Iterator", "std.Iterator"},
     std_name{"Generator", "std.Generator"},
     std_name{"Future", "std.async.Future"},

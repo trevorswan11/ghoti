@@ -144,7 +144,11 @@ auto where::unmet_bound(usize index, types::type& subject, types::type& iface, c
     if (const auto never{types::negated_interface(iface)}) {
         // Only a negative impl meets `!I`, so a type with no impl of `I` still falls short
         const bool implemented{TRY(comp::conformance{a_.comp_}.implements(subject, *never))};
-        failure.close = implemented
+        failure.close = comp::markers{a_.comp_}.is_copy(*never)
+                            ? fmt::format("'{}' is copied by any by-value use, and only a type "
+                                          "that never is meets `!Copy`",
+                                          ctx.type_display_name(subject))
+                        : implemented
                             ? fmt::format("'{}' implements '{}'",
                                           ctx.type_display_name(subject),
                                           ctx.type_display_name(*never))

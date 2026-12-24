@@ -552,6 +552,8 @@ class definedness {
             const auto& d{mod_.data_of(next)};
             const bool  compares{t >= tag::cmp_eq && t <= tag::cmp_ge};
             if (compares && (d.bin.lhs == made || d.bin.rhs == made)) { return true; }
+            // A call runs the closure it calls where it is
+            if (t == tag::call && *a_.record(next).ref_field() == made) { return true; }
             const bool calls{t == tag::call || t == tag::field_call};
             return calls && a_.borrowed_args_.contains(analyzer::borrowed_key(next, made));
         });
@@ -744,10 +746,11 @@ class definedness {
         if (t == tag::for_iter) { return check_iterated_copies(inst); }
         const auto assigned{t == tag::store ? mod_.data_of(inst).bin.lhs : ref{}};
         const auto receiver{t == tag::field_call ? *a_.record(inst).ref_field() : ref{}};
+        const auto callee{t == tag::call ? *a_.record(inst).ref_field() : ref{}};
         each_operand(
             inst,
             [&](ref r) {
-                if (!names_value(r) || r == assigned || !move_only(r)) { return; }
+                if (!names_value(r) || r == assigned || r == callee || !move_only(r)) { return; }
                 // A hidden binding a destructuring made is taken apart once, piece by piece
                 if (is_hidden(a_.record(*as_inst(r)).str_field())) { return; }
                 if (r == receiver && !takes_by_value(inst)) { return; }

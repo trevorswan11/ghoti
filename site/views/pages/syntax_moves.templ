@@ -123,6 +123,15 @@ std.mem.swap(&mut a, &mut b);` }
 			</ul>
 		</li>
 		<li>A generic is checked at each instance, so a container that copies its items reports the copy when it is used with a move-only type</li>
+		<li>
+			<code>std.Copy</code> is the interface of every type that isn't move-only, which the compiler answers from what the type is
+			<ul>
+				<li><code>{ "where T: Copy" }</code> and <code>impl Copy</code> take only a type a by-value use copies, and the error for one that isn't says what is in the way: the attribute, the <code>mut</code> field, or the field that holds it</li>
+				<li><code>{ "where T: !Copy" }</code> takes only a move-only type, and <code>{ "@implements(T, Copy)" }</code> asks at compile time</li>
+				<li>A closure is <code>Copy</code> when every value it captured is. One that took a move-only value with <code>move x</code> is move-only itself</li>
+				<li>No impl says it: <code>{ "impl Copy for T {}" }</code> and <code>{ "impl !Copy for T {}" }</code> are errors, since <code>{ "@[move_only]" }</code> is how a type opts out</li>
+			</ul>
+		</li>
 		<li><code>std.Clone</code> is how a move-only type is duplicated on purpose: <code>clone(&amp;self, cx)</code>, where <code>cx</code> is what the type needs, such as an allocator</li>
 		<li>In std, the owning types are move-only: <code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code>, <code>std.io.File</code>, the sockets, and the event loop's <code>Loop</code>, <code>Task</code> and <code>Group</code></li>
 	</ul>
@@ -141,6 +150,19 @@ serve(open());               // a temporary needs no move
 
 let mut list: std.ArrayList(u8) = .new();
 let copy = list.clone(alloc)?;` }
+		</code>
+	</pre>
+	<pre>
+		<code class="language-ghoti">
+			{ `const duplicate = fn(comptime T: type, value: &T): T where T: std.Copy {
+    return *value;
+};
+
+comptime {
+    @assert(@implements(u32, std.Copy));
+    @assert(!@implements(Conn, std.Copy));
+    @assert(@implements(&Conn, std.Copy));       // a reference is copied, not what it refers to
+}` }
 		</code>
 	</pre>
 	<h2>Closures</h2>
