@@ -75,8 +75,10 @@ struct extra_linker_options {
     gsl::span<const std::filesystem::path> c_objects{};
     // The symbol an executable starts at; unset is ghoti's own entry code for the target
     stdx::option<std::string> entry{};
-    // Whether a windows-gnu link brings the MinGW C runtime, which then owns the entry
+    // The C runtime the link brings: the target's when asked, MinGW's when an archive needs it
     c_runtime runtime{c_runtime::DETECT};
+    // What `@cfg (link_libc)` told the code being linked, unset for code no build compiled
+    stdx::option<bool> link_libc{};
     // The MinGW lib directory that runtime comes from; unset is the one that ships with ghoti
     stdx::option<std::filesystem::path> mingw_dir{};
     // Bytes an executable's stack may grow to; unset is `DEFAULT_STACK_SIZE`, or wasm's own

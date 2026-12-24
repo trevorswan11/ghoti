@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <gsl/span>
 #include <llvm/ADT/STLExtras.h>
@@ -280,6 +281,26 @@ auto undefined_symbols(const std::filesystem::path& object) -> std::vector<std::
         each_symbol(file, true, [&](std::string_view name) { names.emplace_back(name); });
     }));
     return names;
+}
+
+auto unresolved_symbols(gsl::span<const std::filesystem::path> objects, const llvm::Triple& triple)
+    -> std::vector<unresolved_symbol> {
+    ankerl::unordered_dense::set<std::string> defined;
+    std::vector<unresolved_symbol>            wanted;
+    for (const auto& path : objects) {
+        DISCARD(each_object(path, [&](const llvm::object::SymbolicFile& file) {
+            each_symbol(file, false, [&](std::string_view name) {
+                defined.emplace(strip_global_prefix(triple, name));
+            });
+            each_symbol(file, true, [&](std::string_view name) {
+                wanted.emplace_back<unresolved_symbol>(
+                    {path, std::string{strip_global_prefix(triple, name)}});
+            });
+        }));
+    }
+    std::erase_if(wanted,
+                  [&](const unresolved_symbol& symbol) { return defined.contains(symbol.name); });
+    return wanted;
 }
 
 auto uses_thread_locals(gsl::span<const std::filesystem::path> objects) -> bool {

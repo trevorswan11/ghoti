@@ -109,12 +109,14 @@ auto c_runtime_name(c_runtime runtime) noexcept -> std::string_view {
     case c_runtime::DETECT: return "detect";
     case c_runtime::NONE:   return "none";
     case c_runtime::MINGW:  return "mingw";
+    case c_runtime::LIBC:   return "libc";
     }
     return "detect";
 }
 
 auto parse_c_runtime(std::string_view name) noexcept -> stdx::option<c_runtime> {
-    for (const auto runtime : {c_runtime::DETECT, c_runtime::NONE, c_runtime::MINGW}) {
+    for (const auto runtime :
+         {c_runtime::DETECT, c_runtime::NONE, c_runtime::MINGW, c_runtime::LIBC}) {
         if (name == c_runtime_name(runtime)) { return runtime; }
     }
     return stdx::none;

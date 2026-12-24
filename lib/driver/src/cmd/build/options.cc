@@ -27,6 +27,7 @@
 #include <stdx/types.hh>
 
 #include "codegen/backend.hh"
+#include "codegen/c_library.hh"
 #include "codegen/error.hh"
 #include "codegen/foreign_input.hh"
 #include "codegen/linker.hh"
@@ -173,11 +174,12 @@ auto add_debug_info_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) 
 
 auto add_c_runtime_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {
     subcmd
-        ->add_option("--c-runtime",
-                     opts.c_runtime,
-                     "Whether a windows-gnu link brings the MinGW C runtime: detect (when a linked "
-                     "archive calls into it), none or mingw")
-        ->check(CLI::IsMember({"detect", "none", "mingw"}))
+        ->add_option(
+            "--c-runtime",
+            opts.c_runtime,
+            "Which C runtime the link brings: detect (the target's own when an input needs "
+            "it), none, libc (the target's own regardless) or mingw (on windows-gnu)")
+        ->check(CLI::IsMember({"detect", "none", "libc", "mingw"}))
         ->default_val(opts.c_runtime);
     subcmd
         ->add_option("--mingw-dir",
@@ -632,6 +634,7 @@ auto compilation::analyze(bool for_test_executable) -> stdx::result<analyzed_mod
     TRY(validate_input_path());
     TRY(ensure_output_directory());
     TRY(prepare_link_inputs());
+    TRY(settle_c_library());
     TRY(setup_module_manager());
     const auto lowered{TRY(run_astgen(for_test_executable))};
     return run_sema(lowered, for_test_executable);
@@ -661,17 +664,24 @@ auto compilation::run_astgen(bool for_test_executable)
         (*root)->state = mod::module_state::PARSED;
     }
 
-    auto cfg{sema::cfg_context::from(ctx_)};
-    cfg.testing = cfg.testing || for_test_executable;
-    auto lowered{sema::astgen::lower_reachable(
-        **root, {.cfg = cfg, .modules = manager_, .lenient = opts_.recover_syntax})};
+    const auto lower{[&]() -> stdx::result<std::vector<sema::astgen::lowered_module>, clap::error> {
+        auto cfg{sema::cfg_context::from(ctx_)};
+        cfg.testing = cfg.testing || for_test_executable;
+        auto made{sema::astgen::lower_reachable(
+            **root, {.cfg = cfg, .modules = manager_, .lenient = opts_.recover_syntax})};
 
-    if (for_test_executable || ctx_.entry_point) {
-        if (auto attached{sema::astgen::lower_start({.cfg = cfg, .modules = manager_}, lowered)};
-            !attached) {
-            return clap::fatal(error_stream_, attached.error(), clap::error::COMPILATION_FAILED);
+        if (for_test_executable || ctx_.entry_point) {
+            if (auto attached{sema::astgen::lower_start({.cfg = cfg, .modules = manager_}, made)};
+                !attached) {
+                return clap::fatal(
+                    error_stream_, attached.error(), clap::error::COMPILATION_FAILED);
+            }
         }
-    }
+        return made;
+    }};
+    auto       lowered{TRY(lower())};
+    // A library only the source names can bring the C library too, which `@cfg` then has to say
+    if (TRY(settle_source_libraries(lowered))) { lowered = TRY(lower()); }
 
     if (opts_.emit_uir_path) {
         std::string text;
@@ -811,6 +821,46 @@ auto compilation::prepare_link_inputs() -> stdx::result<void, clap::error> {
     return {};
 }
 
+auto compilation::settle_c_library() -> stdx::result<void, clap::error> {
+    const auto chosen{codegen::choose_c_library(opts_.target_opts, linker_options())};
+    if (!chosen) { return report_codegen_error(error_stream_, chosen.error()); }
+    if (!chosen->linked && chosen->reason) {
+        clap::warning(
+            error_stream_,
+            fmt::format("--c-runtime none leaves the C library out, though {}", *chosen->reason));
+    }
+    ctx_.link_libc = chosen->linked;
+    link_libc_     = chosen->linked;
+    return {};
+}
+
+auto compilation::settle_source_libraries(gsl::span<const sema::astgen::lowered_module> lowered)
+    -> stdx::result<bool, clap::error> {
+    if (link_libc_.value_or(false)) { return false; }
+    auto libraries{opts_.libraries};
+    for (const auto& item : lowered) {
+        const auto& uir{item.result.uir};
+        for (const auto& decl : uir.decls()) {
+            if (decl.extern_target.len == 0) { continue; }
+            std::string named{uir.string(decl.extern_target)};
+            // `extern("c")` names the target's default ABI, not a library to link
+            if (named != "c" && !std::ranges::contains(libraries, named)) {
+                libraries.emplace_back(std::move(named));
+            }
+        }
+    }
+    if (libraries.size() == opts_.libraries.size()) { return false; }
+
+    auto linker_opts{linker_options()};
+    linker_opts.libraries = libraries;
+    const auto chosen{codegen::choose_c_library(opts_.target_opts, linker_opts)};
+    if (!chosen) { return report_codegen_error(error_stream_, chosen.error()); }
+    if (!chosen->linked) { return false; }
+    ctx_.link_libc = true;
+    link_libc_     = true;
+    return true;
+}
+
 auto compilation::compile_c(const std::filesystem::path& source)
     -> stdx::result<std::filesystem::path, clap::error> {
     // Clang's levels, by what ghoti's own code is optimized for
@@ -915,6 +965,7 @@ auto compilation::linker_options() -> codegen::extra_linker_options {
     // A debug file beside an image deleted after it runs would be left behind
     linker_opts.debug_info = opts_.debug_info && opts_.keeps_output;
     linker_opts.runtime    = opts_.c_runtime;
+    linker_opts.link_libc  = link_libc_;
     linker_opts.mingw_dir  = opts_.mingw_dir;
     linker_opts.stack_size = opts_.stack_size;
     linker_opts.c_objects  = c_objects_;
@@ -1106,6 +1157,8 @@ auto setup_analysis_flags(gsl::not_null<CLI::App*> subcmd, raw_options& opts) ->
     add_c_header_options(subcmd, opts.c_headers);
     add_cache_dir_option(subcmd, opts);
     add_feature_option(subcmd, opts);
+    // Code is compiled for the C runtime its link brings, whether or not this command links it
+    add_c_runtime_options(subcmd, opts);
     subcmd->add_flag("--check-all",
                      opts.check_all,
                      "Analyze every declaration, not only what main, exports and tests reach");

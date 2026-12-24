@@ -77,11 +77,12 @@ auto emit_static_lib(helpers::sema_test_context&       test_ctx,
                      const codegen::optimizer_options& opt_options = {})
     -> stdx::result<void, codegen::diagnostic>;
 
-auto emit_dynamic_lib(helpers::sema_test_context&       test_ctx,
-                      llvm::LLVMContext&                context,
-                      const std::filesystem::path&      output_path,
-                      const target::target_options&     target_opts = {},
-                      const codegen::optimizer_options& opt_options = {})
+auto emit_dynamic_lib(helpers::sema_test_context&          test_ctx,
+                      llvm::LLVMContext&                   context,
+                      const std::filesystem::path&         output_path,
+                      const target::target_options&        target_opts = {},
+                      const codegen::optimizer_options&    opt_options = {},
+                      const codegen::extra_linker_options& linker_opts = default_linker_options())
     -> stdx::result<void, codegen::diagnostic>;
 
 // The names a shared library, DLL, or dylib exports, without the target's global prefix

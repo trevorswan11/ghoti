@@ -46,6 +46,7 @@
 #include <stdx/string.hh>
 #include <stdx/types.hh>
 
+#include "codegen/c_library.hh"
 #include "codegen/elf_dynamic.hh"
 #include "codegen/error.hh"
 #include "codegen/foreign_input.hh"
@@ -699,91 +700,6 @@ auto add_lto_args(std::vector<std::string>& args,
     return wrote;
 }
 
-// What ucrtbase.dll exports, which is where Windows keeps the C library
-constexpr std::array UCRT_EXPORTS{
-#include "ucrt_exports.inc"
-};
-
-constexpr auto UCRT_EXPORT_SET{std::apply(
-    [](const auto&... exported) { return string_utils::make_constexpr_set(exported...); },
-    UCRT_EXPORTS)};
-
-constexpr std::string_view WINDOWS_C_RUNTIME{"ucrtbase"};
-constexpr std::string_view IMPORT_PREFIX{"__imp_"};
-
-// What `objects` call that the C runtime supplies, as imports of it.
-//
-// Ghoti links no C runtime on Windows, so nothing else would say where a C function lives
-[[nodiscard]] auto c_runtime_imports(const llvm::Triple&                    triple,
-                                     gsl::span<const std::filesystem::path> objects)
-    -> std::vector<library_import> {
-    std::vector<library_import> imports;
-    for (const auto& path : objects) {
-        for (const auto& undefined : undefined_symbols(path)) {
-            std::string_view name{undefined};
-            if (name.starts_with(IMPORT_PREFIX)) { name.remove_prefix(IMPORT_PREFIX.size()); }
-            // 32-bit x86 puts an underscore ahead of every C name
-            if (triple.getArch() == llvm::Triple::x86 && name.starts_with('_')) {
-                name.remove_prefix(1);
-            }
-            const bool known{UCRT_EXPORT_SET.contains(name)};
-            if (known && !std::ranges::contains(imports, name, &library_import::symbol)) {
-                imports.emplace_back<library_import>(
-                    {std::string{WINDOWS_C_RUNTIME}, std::string{name}, false});
-            }
-        }
-    }
-    return imports;
-}
-
-// The MinGW runtime a windows-gnu link brings: as asked, or on `DETECT` when an archive needs it
-[[nodiscard]] auto resolve_mingw_runtime(const llvm::Triple&         triple,
-                                         const extra_linker_options& linker_opts)
-    -> stdx::result<stdx::option<mingw_runtime>, diagnostic> {
-    if (linker_opts.runtime == c_runtime::NONE) { return stdx::none; }
-    if (!triple.isWindowsGNUEnvironment()) {
-        if (linker_opts.runtime == c_runtime::MINGW) {
-            return make_codegen_err(
-                fmt::format("the MinGW C runtime links only for a windows-gnu target, not '{}'",
-                            triple.str()),
-                error::LINKING_FAILED);
-        }
-        return stdx::none;
-    }
-
-    // A named directory is used as named, otherwise the runtime that ships with ghoti
-    stdx::option<mingw_runtime> runtime;
-    if (linker_opts.mingw_dir) {
-        runtime = mingw_runtime_in(*linker_opts.mingw_dir, triple);
-        if (!runtime) {
-            return make_codegen_err(
-                fmt::format("{} is not a MinGW lib directory for '{}', which holds crt2.o, "
-                            "libmingw32.a and libmingwex.a built for its machine",
-                            *linker_opts.mingw_dir,
-                            triple.str()),
-                error::LINKING_FAILED);
-        }
-    } else {
-        runtime = shipped_mingw_runtime(triple);
-    }
-    if (linker_opts.runtime == c_runtime::MINGW && !runtime) {
-        return make_codegen_err(
-            fmt::format("no MinGW C runtime ships with ghoti for '{}'; name a MinGW lib directory "
-                        "with --mingw-dir",
-                        triple.str()),
-            error::LINKING_FAILED);
-    }
-    if (!runtime || linker_opts.runtime == c_runtime::MINGW) { return runtime; }
-
-    std::vector<std::filesystem::path> search{linker_opts.library_paths.begin(),
-                                              linker_opts.library_paths.end()};
-    search.emplace_back(runtime->dir);
-    if (find_runtime_need(*runtime, linker_opts.objects, linker_opts.libraries, search)) {
-        return runtime;
-    }
-    return stdx::none;
-}
-
 // Gathers the DWARF a Mach-O image's objects hold, which go with the build, into a dSYM beside it
 [[nodiscard]] auto write_dsym(const std::filesystem::path& image)
     -> stdx::result<void, diagnostic> {
@@ -811,6 +727,24 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     return {};
 }
 
+constexpr std::string_view ELF_C_LIBRARY{"c"};
+
+// On hosted ELF, code compiled with `link_libc` false can't have a C library arrive at its link
+[[nodiscard]] auto check_expected_c_library(const llvm::Triple&         triple,
+                                            const c_library_choice&     chosen,
+                                            const extra_linker_options& linker_opts)
+    -> stdx::result<void, diagnostic> {
+    const bool hosted_elf{triple.isOSBinFormatELF() && triple.getOS() != llvm::Triple::UnknownOS};
+    const bool surprised{hosted_elf && chosen.linked && linker_opts.link_libc == false};
+    if (!surprised) { return {}; }
+    return make_codegen_err(
+        fmt::format("the link brings the C library ({}), which the build did not know when it "
+                    "compiled; pass `--c-runtime libc`, or name the library with `-l` or the "
+                    "manifest's `link.libraries` where the build sees it first",
+                    chosen.reason.value_or("an input needs it")),
+        error::LINKING_FAILED);
+}
+
 [[nodiscard]] auto link_image(const std::filesystem::path&  object_file,
                               const std::filesystem::path&  output_file,
                               const target::target_options& target_opts,
@@ -829,6 +763,13 @@ constexpr std::string_view IMPORT_PREFIX{"__imp_"};
     std::vector<library_import> imports{linker_opts.imports.begin(), linker_opts.imports.end()};
     std::vector<std::string> libraries{linker_opts.libraries.begin(), linker_opts.libraries.end()};
     const auto               mingw{TRY(resolve_mingw_runtime(triple, linker_opts))};
+    const auto               c_library{TRY(choose_c_library(triple, linker_opts))};
+    TRY(check_expected_c_library(triple, c_library, linker_opts));
+    // Nothing else on the link line holds the library the inputs or the options call for
+    if (c_library.names_library && triple.isOSBinFormatELF()) {
+        libraries.emplace_back(ELF_C_LIBRARY);
+        effective_opts.libraries = libraries;
+    }
     // The runtime's archives call builtins such as `___chkstk_ms`, which gcc's libgcc would supply,
     // and code the linker compiles from bitcode calls whichever builtins its codegen picks
     if ((mingw || linker_opts.lto) && !effective_opts.builtins && linker_opts.compiler_rt) {

@@ -478,7 +478,7 @@
                 {
                     "title": "Conditional Compilation",
                     "intro": [
-                        "A predicate is written with bare atoms rather than values: `os`, `arch`, `abi`, `family`, `endian`, `ptr_bits`, `optimize`, `safety`, and `testing`."
+                        "A predicate is written with bare atoms rather than values: `os`, `arch`, `abi`, `family`, `endian`, `ptr_bits`, `optimize`, `safety`, `testing`, and `link_libc`."
                     ],
                     "builtins": [
                         {
