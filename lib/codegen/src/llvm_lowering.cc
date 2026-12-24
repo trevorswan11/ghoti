@@ -394,20 +394,29 @@ enum class atomic_rmw_op_t : u8 { // Mirrors builtin.gh.inc
     return llvm::Align{llvm::PowerOf2Ceil(module.getDataLayout().getTypeStoreSize(type))};
 }
 
-// `op` is an `AtomicRmwOp` enum ordinal
+// How an `atomicrmw` reads its operand, which decides what `add`, `max` and `min` mean
+enum class rmw_operand : u8 {
+    SIGNED,
+    UNSIGNED,
+    FLOAT,
+};
 
-[[nodiscard]] auto to_llvm_rmw_op(u8 op) noexcept -> llvm::AtomicRMWInst::BinOp {
+// `op` is an `AtomicRmwOp` enum ordinal
+[[nodiscard]] auto to_llvm_rmw_op(u8 op, rmw_operand operand) noexcept
+    -> llvm::AtomicRMWInst::BinOp {
     using Op = llvm::AtomicRMWInst::BinOp;
+    const bool is_float{operand == rmw_operand::FLOAT};
+    const bool is_unsigned{operand == rmw_operand::UNSIGNED};
     switch (static_cast<atomic_rmw_op_t>(op)) {
     case atomic_rmw_op_t::xchg: return Op::Xchg;
-    case atomic_rmw_op_t::add:  return Op::Add;
-    case atomic_rmw_op_t::sub:  return Op::Sub;
+    case atomic_rmw_op_t::add:  return is_float ? Op::FAdd : Op::Add;
+    case atomic_rmw_op_t::sub:  return is_float ? Op::FSub : Op::Sub;
     case atomic_rmw_op_t::band: return Op::And;
     case atomic_rmw_op_t::nand: return Op::Nand;
     case atomic_rmw_op_t::bor:  return Op::Or;
     case atomic_rmw_op_t::bxor: return Op::Xor;
-    case atomic_rmw_op_t::max:  return Op::Max;
-    case atomic_rmw_op_t::min:  return Op::Min;
+    case atomic_rmw_op_t::max:  return is_float ? Op::FMax : is_unsigned ? Op::UMax : Op::Max;
+    case atomic_rmw_op_t::min:  return is_float ? Op::FMin : is_unsigned ? Op::UMin : Op::Min;
     case atomic_rmw_op_t::umax: return Op::UMax;
     case atomic_rmw_op_t::umin:
     default:                    return Op::UMin;
@@ -415,6 +424,32 @@ enum class atomic_rmw_op_t : u8 { // Mirrors builtin.gh.inc
 }
 
 } // namespace
+
+// A `bool` is a whole byte in memory, which is the least an atomic access takes
+auto llvm_lowering::atomic_memory_type(llvm::Type* type) -> llvm::Type* {
+    return type->isIntegerTy(1) ? builder_.getInt8Ty() : type;
+}
+
+auto llvm_lowering::to_atomic_memory(llvm::Value* value) -> llvm::Value* {
+    auto* type{atomic_memory_type(value->getType())};
+    return type == value->getType() ? value : builder_.CreateZExt(value, type);
+}
+
+auto llvm_lowering::from_atomic_memory(llvm::Value* value, llvm::Type* type) -> llvm::Value* {
+    return type == value->getType() ? value : builder_.CreateTrunc(value, type);
+}
+
+auto llvm_lowering::to_atomic_bits(llvm::Value* value) -> llvm::Value* {
+    auto* type{value->getType()};
+    if (!type->isFloatingPointTy()) { return to_atomic_memory(value); }
+    return builder_.CreateBitCast(value,
+                                  llvm::Type::getIntNTy(context_, type->getScalarSizeInBits()));
+}
+
+auto llvm_lowering::from_atomic_bits(llvm::Value* value, llvm::Type* type) -> llvm::Value* {
+    if (!type->isFloatingPointTy()) { return from_atomic_memory(value, type); }
+    return builder_.CreateBitCast(value, type);
+}
 
 // The alignment of a vector's lane, which masked and indexed memory operations keep
 auto llvm_lowering::lane_align(const types::type& vector) const -> llvm::Align {
@@ -3710,19 +3745,18 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             auto* ptr{lower_value(inst.operands[0])};
             if (!ptr || !inst.type) { return nullptr; }
             auto* type{types_.translate(*inst.type)};
-            auto* load{builder_.CreateLoad(type, ptr)};
-            // Naturally aligned like `atomicrmw`/`cmpxchg`, even where the ABI aligns less
-            // (`u64` on i686 Linux), so it stays an instruction rather than a libcall
+            auto* load{builder_.CreateLoad(atomic_memory_type(type), ptr)};
+            // Aligned to its size like `atomicrmw`, so `u64` on i686 Linux stays an instruction
             load->setAlignment(natural_atomic_align(*llvm_module_, type));
             load->setAtomic(to_llvm_ordering(inst.atomic_order.value_or(0)));
-            return load;
+            return from_atomic_memory(load, type);
         }
         case syntax::builtin_t::ATOMIC_STORE: {
             VERIFY(inst.operands.size() >= 2, "Arity mismatch not verified during resolution");
             auto* ptr{lower_value(inst.operands[0])};
             auto* val{lower_value(inst.operands[1])};
             if (!ptr || !val) { return nullptr; }
-            auto* store{builder_.CreateStore(val, ptr)};
+            auto* store{builder_.CreateStore(to_atomic_memory(val), ptr)};
             store->setAlignment(natural_atomic_align(*llvm_module_, val->getType()));
             store->setAtomic(to_llvm_ordering(inst.atomic_order.value_or(0)));
             return nullptr;
@@ -3732,11 +3766,16 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             auto* ptr{lower_value(inst.operands[0])};
             auto* val{lower_value(inst.operands[1])};
             if (!ptr || !val) { return nullptr; }
-            return builder_.CreateAtomicRMW(to_llvm_rmw_op(inst.atomic_op.value_or(0)),
-                                            ptr,
-                                            val,
-                                            llvm::MaybeAlign(),
-                                            to_llvm_ordering(inst.atomic_order.value_or(0)));
+            const bool is_unsigned{inst.type && types::is_unsigned_integer(*inst.type)};
+            const auto operand{val->getType()->isFloatingPointTy() ? rmw_operand::FLOAT
+                               : is_unsigned                       ? rmw_operand::UNSIGNED
+                                                                   : rmw_operand::SIGNED};
+            auto* old{builder_.CreateAtomicRMW(to_llvm_rmw_op(inst.atomic_op.value_or(0), operand),
+                                               ptr,
+                                               to_atomic_memory(val),
+                                               llvm::MaybeAlign(),
+                                               to_llvm_ordering(inst.atomic_order.value_or(0)))};
+            return from_atomic_memory(old, val->getType());
         }
         case syntax::builtin_t::CMPXCHG_WEAK:
         case syntax::builtin_t::CMPXCHG_STRONG: {
@@ -3746,15 +3785,17 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
             auto* new_val{lower_value(inst.operands[2])};
             auto* out_ptr{lower_value(inst.operands[3])};
             if (!ptr || !expected || !new_val || !out_ptr) { return nullptr; }
+            // A float is compared by its bits, since `cmpxchg` takes integers and pointers
+            auto* type{expected->getType()};
             auto* cmpxchg{
                 builder_.CreateAtomicCmpXchg(ptr,
-                                             expected,
-                                             new_val,
+                                             to_atomic_bits(expected),
+                                             to_atomic_bits(new_val),
                                              llvm::MaybeAlign(),
                                              to_llvm_ordering(inst.atomic_order.value_or(0)),
                                              to_llvm_ordering(inst.atomic_fail_order.value_or(0)))};
             cmpxchg->setWeak(*builtin_tok == syntax::builtin_t::CMPXCHG_WEAK);
-            auto* cx_result{builder_.CreateExtractValue(cmpxchg, {0U})};
+            auto* cx_result{from_atomic_bits(builder_.CreateExtractValue(cmpxchg, {0U}), type)};
             auto* success{builder_.CreateExtractValue(cmpxchg, {1U})};
             builder_.CreateStore(cx_result, out_ptr);
             return success;
