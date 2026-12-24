@@ -2272,6 +2272,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A pattern borrows a `mut` field with `|&mut x|` through an immutable value, and a closure that captures `&c` writes `c`'s `mut` fields
     - A `packed struct` can't have one. `StructFieldInfo` gained `is_mut`, which `@typeInfo` reports and `@Struct` reads
     - `ghoti fmt`, the hover of a struct's body and the tree-sitter grammar know the form
+- `std.Atomic(T)` is a value any number of threads read and write at once, each access one indivisible step (#1387). `T` is an integer, a `bool`, an enum, a pointer or a float at a width the target has an atomic instruction for; anything else is a compile error that names the widths
+    - `new`, `load`, `store`, `swap`, `compare_exchange` and `compare_exchange_weak`, which return `.ok` with the old value or `.err` with the value found, `get_mut` and `into_inner`
+    - `fetch_add`, `fetch_sub`, `fetch_max` and `fetch_min` for an integer or a float, `fetch_and`, `fetch_or` and `fetch_xor` for an integer or a `bool`, and `fetch_nand` for an integer. A pointer's `fetch_add` and `fetch_sub` move it by a count of elements
+    - Every operation takes `&self` and its `MemoryOrder` as a compile-time constant: `hits.fetch_add(1, .relaxed)`. A module-level `let HITS: std.Atomic(u32) = .new(0);` is a counter every thread shares
+    - It is `Send` and `Sync` whatever it holds, move-only, aligned to its size, and runs at compile time as the plain read or write
+    - `std.atomic.spin_loop_hint()` wraps `@spinLoopHint`
 - Fixed: the language server crashed on an edit inside a function body that holds a function of its own, such as `let apply = fn(...) { ... };`, once a whole analysis had seen that function. Checking only the edited body again took the inner function for the body's own (#1511)
 - Fixed: a language server restarted after a crash could be given a document without its latest edits, and so answer for text the editor didn't hold. A change from the editor that carried no edits made the supervisor forget the ones before it, and the crash file's copy of the document had the same gap (#1511)
 - Fixed: a wrong argument to a function written inside a body was reported "in call to" the enclosing function, or to a numbered name like `closure3` when it captures. It is reported by the name the function is bound to, as `in call to 'apply'`
