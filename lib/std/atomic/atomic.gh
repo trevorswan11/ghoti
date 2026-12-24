@@ -1,3 +1,413 @@
-//! Memory orderings and operations for atomic builtins.
+//! Values shared between threads without a lock, and the orderings of the atomic builtins.
+import std;
+@[testing] const testing = std.testing;
+
 pub const MemoryOrder = builtin.MemoryOrder;
 pub const AtomicRmwOp = builtin.AtomicRmwOp;
+
+/// Tells the processor the code is spinning while it waits for another thread.
+/// Call it between the tries of a loop that waits on an `Atomic`.
+pub const spin_loop_hint = fn(): void {
+    @spinLoopHint();
+};
+
+/// Whether the target reads and writes 128 bits atomically.
+const HAS_WIDE = @targetArch() == .x86_64 or @targetArch() == .aarch64;
+
+/// What an `Atomic(T)` holds in memory: an enum's backing integer, and `T` itself otherwise.
+/// A `T` that no atomic instruction of the target takes is a compile error.
+const Repr = fn(comptime T: type): type {
+    const info = @typeInfo(T);
+    if comptime (info == .enum) {
+        return Repr(info.enum.tag_type);
+    }
+    const scalar = info == .int or info == .float or info == .bool or info == .pointer;
+    if comptime (!scalar) {
+        @compileError(
+            "`Atomic(" ++ @typeName(T) ++
+                ")` needs an integer, a `bool`, an enum, a pointer or a float",
+        );
+    }
+    const bits = @sizeOf(T) * 8;
+    const native =
+        bits == 8 or bits == 16 or bits == 32 or bits == 64 or (bits == 128 and HAS_WIDE);
+    const whole = info == .bool or info == .pointer or @bitSizeOf(T) == bits;
+    if comptime (!native or !whole) {
+        @compileError(
+            "`Atomic(" ++ @typeName(T) ++ ")` has no atomic width on this target, which has " ++
+                (if (HAS_WIDE) "8, 16, 32, 64 and 128 bits" else "8, 16, 32 and 64 bits"),
+        );
+    }
+    return T;
+};
+
+/// A `T` that any number of threads read and write at once, each access one indivisible step.
+///
+/// `T` is an integer, a `bool`, an enum, a pointer or a float, at a width the target has an
+/// atomic instruction for: 8, 16, 32 or 64 bits, and 128 on x86_64 and aarch64.
+///
+/// - Every operation takes `&self`, so a `let` binding or a shared reference is enough.
+/// - Each takes its `MemoryOrder` as a compile-time constant, e.g. `a.load(.acquire)`.
+/// - The value is aligned to its size.
+/// - It is move-only: share it by reference, or read it out with `load` or `into_inner`.
+/// - At compile time each operation is the plain read or write.
+pub const Atomic = fn(comptime T: type): type {
+    return struct {
+        @[align(@sizeOf(Repr(T)))] mut value: Repr(T),
+
+        const Self = @This();
+        const R = Repr(T);
+        const INFO = @typeInfo(T);
+        const IS_ENUM = INFO == .enum;
+        const IS_INT = INFO == .int;
+        const IS_FLOAT = INFO == .float;
+        const IS_BOOL = INFO == .bool;
+        const IS_POINTER = INFO == .pointer;
+
+        /// What `fetch_add` and `fetch_sub` take: a count of elements for a pointer, else a `T`.
+        pub const Step = if (IS_POINTER) usize else T;
+
+        /// Makes an atomic that holds `value`.
+        pub const new = fn(value: T): Self {
+            return .{ .value = to_repr(value) };
+        };
+
+        /// Reads the value. `order` is `relaxed`, `acquire` or `seq_cst`.
+        pub const load = fn(&self, comptime order: MemoryOrder): T {
+            return from_repr(@atomicLoad(R, self.ptr(), order));
+        };
+
+        /// Writes `value`. `order` is `relaxed`, `release` or `seq_cst`.
+        pub const store = fn(&self, value: T, comptime order: MemoryOrder): void {
+            @atomicStore(self.ptr(), to_repr(value), order);
+        };
+
+        /// Writes `value` and returns what was there.
+        pub const swap = fn(&self, value: T, comptime order: MemoryOrder): T {
+            return from_repr(@atomicRmw(R, self.ptr(), .xchg, to_repr(value), order));
+        };
+
+        /// Writes `desired` if the value is `expected`.
+        /// Returns `.ok` with the old value when it wrote, and `.err` with the value it found
+        /// when it didn't.
+        ///
+        /// - `success` orders the write, and `failure` the read when nothing is written.
+        /// - `failure` is `relaxed`, `acquire` or `seq_cst`, and no stronger than `success`.
+        /// - A float is compared by its bits.
+        pub const compare_exchange = fn(
+            &self,
+            expected: T,
+            desired: T,
+            comptime success: MemoryOrder,
+            comptime failure: MemoryOrder,
+        ): std.Result(T, T) {
+            let mut found: R = to_repr(expected);
+            let swapped = @cmpxchgStrong(
+                R,
+                self.ptr(),
+                to_repr(expected),
+                to_repr(desired),
+                success,
+                failure,
+                &mut found,
+            );
+            return if (swapped) .ok(from_repr(found)) else .err(from_repr(found));
+        };
+
+        /// Like `compare_exchange`, but may fail though the value is `expected`.
+        /// It is cheaper on some targets, and is meant for a loop that tries again.
+        pub const compare_exchange_weak = fn(
+            &self,
+            expected: T,
+            desired: T,
+            comptime success: MemoryOrder,
+            comptime failure: MemoryOrder,
+        ): std.Result(T, T) {
+            let mut found: R = to_repr(expected);
+            let swapped = @cmpxchgWeak(
+                R,
+                self.ptr(),
+                to_repr(expected),
+                to_repr(desired),
+                success,
+                failure,
+                &mut found,
+            );
+            return if (swapped) .ok(from_repr(found)) else .err(from_repr(found));
+        };
+
+        /// The value itself, which nothing else can reach while this borrow lasts.
+        pub const get_mut = fn(&mut self): &mut T {
+            if comptime (IS_ENUM) {
+                return &mut *@ptrCast(^mut T, ^mut self.value);
+            } else {
+                return &mut self.value;
+            }
+        };
+
+        /// Takes the value out, ending the atomic.
+        pub const into_inner = fn(self): T {
+            return from_repr(self.value);
+        };
+
+        /// Adds `step` and returns the old value.
+        /// An integer wraps. A pointer moves forward by `step` elements.
+        pub const fetch_add = fn(&self, step: Step, comptime order: MemoryOrder): T {
+            if comptime (IS_POINTER) {
+                return self.step_by(step, true, order);
+            } else {
+                comptime needs("fetch_add", IS_INT or IS_FLOAT, "an integer, a float or a pointer");
+                return @atomicRmw(R, self.ptr(), .add, step, order);
+            }
+        };
+
+        /// Subtracts `step` and returns the old value.
+        /// An integer wraps. A pointer moves back by `step` elements.
+        pub const fetch_sub = fn(&self, step: Step, comptime order: MemoryOrder): T {
+            if comptime (IS_POINTER) {
+                return self.step_by(step, false, order);
+            } else {
+                comptime needs("fetch_sub", IS_INT or IS_FLOAT, "an integer, a float or a pointer");
+                return @atomicRmw(R, self.ptr(), .sub, step, order);
+            }
+        };
+
+        /// Ands the value with `value` and returns the old one, for an integer or a `bool`.
+        pub const fetch_and = fn(&self, value: T, comptime order: MemoryOrder): T {
+            comptime needs("fetch_and", IS_INT or IS_BOOL, "an integer or a `bool`");
+            return @atomicRmw(R, self.ptr(), .band, value, order);
+        };
+
+        /// Stores `~(old & value)` and returns the old value, for an integer.
+        pub const fetch_nand = fn(&self, value: T, comptime order: MemoryOrder): T {
+            comptime needs("fetch_nand", IS_INT, "an integer");
+            return @atomicRmw(R, self.ptr(), .nand, value, order);
+        };
+
+        /// Ors the value with `value` and returns the old one, for an integer or a `bool`.
+        pub const fetch_or = fn(&self, value: T, comptime order: MemoryOrder): T {
+            comptime needs("fetch_or", IS_INT or IS_BOOL, "an integer or a `bool`");
+            return @atomicRmw(R, self.ptr(), .bor, value, order);
+        };
+
+        /// Xors the value with `value` and returns the old one, for an integer or a `bool`.
+        pub const fetch_xor = fn(&self, value: T, comptime order: MemoryOrder): T {
+            comptime needs("fetch_xor", IS_INT or IS_BOOL, "an integer or a `bool`");
+            return @atomicRmw(R, self.ptr(), .bxor, value, order);
+        };
+
+        /// Stores the larger of the value and `value` and returns the old one.
+        /// For an integer, ordered as its type is, or a float.
+        pub const fetch_max = fn(&self, value: T, comptime order: MemoryOrder): T {
+            comptime needs("fetch_max", IS_INT or IS_FLOAT, "an integer or a float");
+            return @atomicRmw(R, self.ptr(), .max, value, order);
+        };
+
+        /// Stores the smaller of the value and `value` and returns the old one.
+        /// For an integer, ordered as its type is, or a float.
+        pub const fetch_min = fn(&self, value: T, comptime order: MemoryOrder): T {
+            comptime needs("fetch_min", IS_INT or IS_FLOAT, "an integer or a float");
+            return @atomicRmw(R, self.ptr(), .min, value, order);
+        };
+
+        /// Refuses a call to `name` on a `T` it has no meaning for.
+        const needs = fn(comptime name: []u8, comptime fits: bool, comptime wanted: []u8): void {
+            if comptime (!fits) {
+                @compileError(
+                    "`" ++ name ++ "` needs " ++ wanted ++ ", not `" ++ @typeName(T) ++ "`",
+                );
+            }
+        };
+
+        const ptr = fn(&self): ^mut R {
+            return ^mut self.value;
+        };
+
+        const to_repr = fn(value: T): R {
+            if comptime (IS_ENUM) {
+                return @backingInt(value);
+            } else {
+                return value;
+            }
+        };
+
+        const from_repr = fn(raw: R): T {
+            if comptime (IS_ENUM) {
+                return @fromBackingInt(T, raw);
+            } else {
+                return raw;
+            }
+        };
+
+        /// Moves a pointer by `count` elements, as one add of the bytes to its address.
+        const step_by = fn(
+            &self,
+            count: usize,
+            comptime forward: bool,
+            comptime order: MemoryOrder,
+        ): T {
+            if comptime {
+                let old = @atomicLoad(R, self.ptr(), .seq_cst);
+                @atomicStore(self.ptr(), if (forward) old + count else old - count, .seq_cst);
+                return old;
+            } else {
+                let bytes = count *% @sizeOf(std.meta.Child(T));
+                let address = @ptrCast(^mut usize, self.ptr());
+                const op: AtomicRmwOp = if (forward) .add else .sub;
+                return @ptrFromInt(T, @atomicRmw(usize, address, op, bytes, order));
+            }
+        };
+    };
+};
+
+// Every access is one indivisible step, so any number of threads may hold `&Atomic(T)`
+impl(T: type) std.Sync for Atomic(T) {}
+
+// An atomic pointer is an address handed from thread to thread, which is what it is for
+impl(T: type) std.Send for Atomic(T) {}
+
+@[testing] const Light = enum { red, amber, green };
+
+/// A module-level atomic, which every test below that names it shares.
+@[testing] let HITS: Atomic(u32) = .new(40);
+
+@[testing] let TABLE: [2]Atomic(u8) = .{ .new(1), .new(2) };
+
+/// Runs each kind of operation on a counter and folds what they returned into one number.
+@[testing] const counted = fn(): u32 {
+    let a: Atomic(u32) = .new(5);
+    let before = a.fetch_add(3, .seq_cst);
+    _ = a.fetch_max(2, .relaxed);
+    _ = a.fetch_xor(0xf0, .acq_rel);
+    a.store(a.load(.acquire) ^ 0xf0, .release);
+    let seen = a.compare_exchange(8, 100, .seq_cst, .seq_cst).unwrap();
+    let lost = a.compare_exchange(8, 7, .seq_cst, .relaxed).err_value().unwrap();
+    return before + seen * 10 + lost * 100 + a.swap(0, .seq_cst) * 100000;
+};
+
+test Atomic "is the size of its value and aligned to it" {
+    unroll for ([_]type{ u8, i16, u32, i64, usize, f32, f64, bool, ^u8, Light }) |T| {
+        testing.expect_equal(@sizeOf(Atomic(T)), @sizeOf(T))?;
+        testing.expect_equal(@alignOf(Atomic(T)), @sizeOf(T))?;
+    }
+}
+
+test Atomic "loads, stores, swaps and compares an integer" {
+    testing.expect_equal(counted(), 5 + 80 + 10000 + 10000000)?;
+}
+
+test Atomic "runs at compile time as it does at run time" {
+    const AT_COMPILE_TIME = counted();
+    testing.expect_equal(AT_COMPILE_TIME, counted())?;
+}
+
+test Atomic "wraps, and orders as its integer does" {
+    let small: Atomic(u8) = .new(250);
+    testing.expect_equal(small.fetch_add(10, .relaxed), 250)?;
+    testing.expect_equal(small.fetch_sub(5, .relaxed), 4)?;
+    testing.expect_equal(small.fetch_max(200, .relaxed), 255)?;
+    testing.expect_equal(small.fetch_min(3, .relaxed), 255)?;
+    testing.expect_equal(small.fetch_nand(1, .relaxed), 3)?;
+    testing.expect_equal(small.fetch_and(0x0f, .relaxed), 0xfe)?;
+    testing.expect_equal(small.fetch_or(0x30, .relaxed), 0x0e)?;
+    testing.expect_equal(small.load(.relaxed), 0x3e)?;
+
+    let signed: Atomic(i8) = .new(-5);
+    testing.expect_equal(signed.fetch_max(3, .relaxed), -5)?;
+    testing.expect_equal(signed.fetch_min(-9, .relaxed), 3)?;
+    testing.expect_equal(signed.load(.relaxed), -9)?;
+}
+
+test Atomic "holds a bool" {
+    let flag: Atomic(bool) = .new(false);
+    testing.expect(!flag.fetch_or(true, .seq_cst))?;
+    testing.expect(flag.fetch_and(true, .seq_cst))?;
+    testing.expect(flag.fetch_xor(true, .seq_cst))?;
+    testing.expect(!flag.load(.seq_cst))?;
+    testing.expect(flag.compare_exchange(false, true, .seq_cst, .seq_cst).is_ok())?;
+    testing.expect(flag.swap(false, .seq_cst))?;
+}
+
+test Atomic "holds an enum as its backing integer" {
+    let light: Atomic(Light) = .new(.red);
+    testing.expect_equal(light.swap(.green, .seq_cst), Light.red)?;
+    let seen = light.compare_exchange(.red, .amber, .seq_cst, .seq_cst);
+    testing.expect_equal(seen.err_value().unwrap(), Light.green)?;
+    light.store(.amber, .release);
+    testing.expect_equal(light.load(.acquire), Light.amber)?;
+}
+
+test Atomic "holds a float, compared by its bits" {
+    let level: Atomic(f64) = .new(1.5);
+    testing.expect_equal(level.fetch_add(1.0, .seq_cst), 1.5)?;
+    testing.expect_equal(level.fetch_sub(0.5, .seq_cst), 2.5)?;
+    testing.expect_equal(level.fetch_max(8.0, .seq_cst), 2.0)?;
+    testing.expect_equal(level.fetch_min(4.0, .seq_cst), 8.0)?;
+    testing.expect(level.compare_exchange(4.0, 0.0, .seq_cst, .seq_cst).is_ok())?;
+    testing.expect(level.compare_exchange(-0.0, 1.0, .seq_cst, .seq_cst).is_err())?;
+    testing.expect_equal((move level).into_inner(), 0.0)?;
+}
+
+test Atomic "steps a pointer by elements" {
+    let mut xs: [4]u32 = .{ 10, 20, 30, 40 };
+    let cursor: Atomic(^mut u32) = .new(^mut xs[0]);
+    testing.expect_equal(*cursor.fetch_add(2, .seq_cst), 10)?;
+    testing.expect_equal(*cursor.fetch_sub(1, .seq_cst), 30)?;
+    testing.expect_equal(*cursor.load(.seq_cst), 20)?;
+    testing.expect_equal(*cursor.swap(^mut xs[3], .seq_cst), 20)?;
+    let back = cursor.compare_exchange(^mut xs[3], ^mut xs[0], .seq_cst, .seq_cst);
+    testing.expect(back.is_ok())?;
+    testing.expect_equal(*cursor.load(.seq_cst), 10)?;
+}
+
+test Atomic "weak compare-exchange succeeds in a retry loop" {
+    let total: Atomic(u32) = .new(1);
+    let mut seen = total.load(.relaxed);
+    while (true) {
+        let .err(|found|) =
+            total.compare_exchange_weak(seen, seen * 2, .acq_rel, .relaxed) else break;
+        seen = found;
+        spin_loop_hint();
+    }
+    testing.expect_equal(total.load(.relaxed), 2)?;
+}
+
+test Atomic "is written through a shared reference, a closure and a module-level let" {
+    let local: Atomic(u32) = .new(1);
+    const bump = fn(a: &Atomic(u32)): u32 {
+        return a.fetch_add(1, .seq_cst);
+    };
+
+    _ = bump(&local);
+    let again = fn(): u32 |&local| {
+        return bump(&local);
+    };
+
+    _ = again();
+    testing.expect_equal(local.load(.seq_cst), 3)?;
+
+    _ = HITS.fetch_add(2, .relaxed);
+    testing.expect_equal(HITS.load(.relaxed), 42)?;
+    _ = TABLE[1].fetch_add(5, .relaxed);
+    testing.expect_equal(TABLE[1].load(.relaxed), 7)?;
+    testing.expect_equal(TABLE[0].load(.relaxed), 1)?;
+}
+
+test Atomic "gives its value out exclusively and by value" {
+    let mut count: Atomic(u64) = .new(1);
+    count.get_mut() += 4;
+    testing.expect_equal(count.load(.relaxed), 5)?;
+    let mut light: Atomic(Light) = .new(.red);
+    light.get_mut() = .green;
+    testing.expect_equal((move light).into_inner(), Light.green)?;
+}
+
+test Atomic "is Send, Sync and Owned whatever it holds" {
+    comptime {
+        unroll for ([_]type{ u32, bool, f32, Light, ^mut u8 }) |T| {
+            @assert(@implements(Atomic(T), std.Send));
+            @assert(@implements(Atomic(T), std.Sync));
+            @assert(@implements(Atomic(T), std.Owned));
+        }
+    }
+}
