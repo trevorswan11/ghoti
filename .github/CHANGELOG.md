@@ -2318,3 +2318,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a slice of `fn` values aborted the build when indexed at runtime or iterated, and crashed the program when indexed by a constant (#1531). `fs[i]()`, `for (fs) |f|`, `fs.ptr[i]()` and writes through a `[]mut fn(...)` all work
     - A pointer to memory that holds a `fn(...)`, such as `fs.ptr`, `^f` of a local or a generic's `^mut T`, is its own type, shown as `^(fn(...))` in messages. It converts to a `^fn(...)`, which takes the callable held there, but a `^fn(...)` doesn't convert back
     - A `&T` or `|&f|` that refers to a `fn(...)` can be called: `f()`
+- Fixed: `@[derive(...)]` on a type declared in a function body or inside another type was ignored, with nothing to say so (#1532). It gives the type its impls, as at module level
+    - An unmet field is `UNMET_BOUND` at the derive. In a type constructor, an instance whose fields don't allow the derive goes without the impl
+    - The interface can be one local to the function, and in a generic each instance derives for its own fields
+    - On a nested or local type constructor the derive applies to the struct, union or enum written in its `return`. One that returns anything else is `ILLEGAL_ATTRIBUTE`, as is a derive on a local value or a nested tuple type
+- Fixed: two modules that each derived an interface at the same place in their source stopped the build on a duplicate symbol
+- Fixed: a tagged union whose payloads are all empty structs, as `union(enum) { a: Unit, b: Unit }`, failed to build with a `module verification failed` error

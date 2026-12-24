@@ -171,6 +171,14 @@ auto impl_group_key_hash::operator()(const impl_group_key& key) const noexcept -
     return h.finalize();
 }
 
+auto compilation::more_specific(const impl_entry& more, const impl_entry& less) const -> bool {
+    // A type's own derive names one type, where a parameterized impl covers many
+    if (more.derived_for && !less.derived_for) {
+        return !shape_of(*less.owner->uir, less.inst).params.empty();
+    }
+    return specific_over_.contains({&more, &less});
+}
+
 auto comp::impls::register_impl(const unit& u, decl_id decl) -> void {
     const auto& d{u.uir->decl_at(decl)};
     const auto  impl{yielded_inst(*u.uir, u.uir->body(d.value_body))};
@@ -250,6 +258,12 @@ auto comp::impls::note_derived_defaults(types::type& target) -> void {
     for (const auto impl : *found) {
         if (is_derived(*impl->entry)) { analyze_defaults(*impl); }
     }
+}
+
+auto comp::impls::check_own_derives(types::type& target) -> void {
+    if (own_derives(target).empty()) { return; }
+    DISCARD(scan_impls(target));
+    note_derived_defaults(target);
 }
 
 auto comp::impls::check_bounded_impl(const impl_entry& entry) -> void {
@@ -431,6 +445,12 @@ auto comp::impls::impl_params_for(const impl_entry&                     entry,
                                   stdx::option<types::type&>            wanted,
                                   std::vector<stdx::option<ip::index>>* partial)
     -> result<stdx::option<std::vector<ip::index>>> {
+    // A nested or local type's derive applies to that type alone
+    if (entry.derived_for) {
+        if (entry.derived_for.raw() != &target) { return stdx::option<std::vector<ip::index>>{}; }
+        return stdx::option<std::vector<ip::index>>{std::vector<ip::index>{}};
+    }
+
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
     const auto& src{m.src_of(entry.inst)};
@@ -1132,26 +1152,30 @@ auto comp::impls::match_impls(types::type& target) -> result<gsl::not_null<match
     const auto unresolved_before{c_.unresolved_impls_};
 
     auto&      matched{*c_.arena_.make<matched_impls>(matched_impls{.among = c_.impls_.size()})};
+    const auto own{own_derives(target)};
+    const auto entry_at{[&](usize i) -> const impl_entry& {
+        return i < matched.among ? *c_.impls_[i] : *own[i - matched.among];
+    }};
     const auto group_of{[&](stdx::option<types::type&> iface) -> impl_group& {
         for (auto& group : matched.groups) {
             if (group.interface.raw() == iface.raw()) { return group; }
         }
         return matched.groups.emplace_back(impl_group{.interface = iface});
     }};
-    for (usize i{0}; i < matched.among; ++i) {
-        const auto found{TRY(match_impl(*c_.impls_[i], target))};
+    for (usize i{0}; i < matched.among + own.size(); ++i) {
+        const auto found{TRY(match_impl(entry_at(i), target))};
         if (!found) { continue; }
         group_of(found->interface).matched.emplace_back(found.raw());
         matched.order.emplace_back(found.raw());
     }
 
     // A derive brings along every interface its interface requires
-    for (usize i{0}; i < matched.among; ++i) {
-        const auto entry{c_.impls_[i]};
-        if (!c_.derived_matches_.contains(impl_key{.entry = entry, .target = &target})) {
+    for (usize i{0}; i < matched.among + own.size(); ++i) {
+        const auto& entry{entry_at(i)};
+        if (!c_.derived_matches_.contains(impl_key{.entry = &entry, .target = &target})) {
             continue;
         }
-        const auto iface{TRY(impl_interface(*entry))};
+        const auto iface{TRY(impl_interface(entry))};
         if (!iface) { continue; }
         std::vector<gsl::not_null<types::type*>> required;
         if (const auto n{c_.nominal_of(*iface)}) {
@@ -1168,7 +1192,7 @@ auto comp::impls::match_impls(types::type& target) -> result<gsl::not_null<match
                     }
                 }
             }
-            group_of(wanted).derives.emplace_back(entry.get());
+            group_of(wanted).derives.emplace_back(&entry);
         }
     }
 
@@ -1178,6 +1202,31 @@ auto comp::impls::match_impls(types::type& target) -> result<gsl::not_null<match
         std::ranges::contains(c_.matching_targets_, gsl::not_null{&std::as_const(target)})};
     if (!held_back) { c_.matched_impls_.insert_or_assign(&target, &matched); }
     return gsl::not_null{&matched};
+}
+
+auto comp::impls::own_derives(types::type& target)
+    -> std::vector<gsl::not_null<const impl_entry*>> {
+    if (const auto known{c_.own_derives_.find(&target)}; known != c_.own_derives_.end()) {
+        return known->second;
+    }
+    std::vector<gsl::not_null<const impl_entry*>> made;
+    const auto                                    n{c_.nominal_of(target)};
+    const auto                                    kind{target.get_kind()};
+    const bool declares{kind == types::type_kind::STRUCT || kind == types::type_kind::UNION ||
+                        kind == types::type_kind::ENUM || kind == types::type_kind::OPAQUE};
+    if (!n || n->synthesized || !declares) { return made; }
+
+    const auto& m{*n->owner->uir};
+    for (const auto inst : aggregate_derives(m, n->inst)) {
+        made.emplace_back(c_.arena_.make<impl_entry>(impl_entry{
+            .owner       = n->owner,
+            .decl        = n->declaring_decl.value_or(m.root_namespace().decls.front()),
+            .inst        = inst,
+            .derived_for = target,
+        }));
+    }
+    c_.own_derives_.emplace(&target, made);
+    return made;
 }
 
 auto comp::impls::settle_impls(types::type& target, impl_group& group)
@@ -1882,7 +1931,7 @@ auto comp::impls::impl_holds(impl_instance& matched, stdx::option<types::type&> 
 
 auto comp::impls::note_applied_impl(const impl_entry& entry, const types::type& target) -> void {
     // A negative impl implements nothing for a target to be listed under
-    if (entry.negative) { return; }
+    if (entry.negative || entry.derived_for) { return; }
 
     // A derive has no block of its own to list members from
     const auto node{entry.owner->uir->decl_at(entry.decl).node};
@@ -1898,10 +1947,11 @@ auto comp::impls::derived_requirement(const impl_entry& entry, types::type& requ
         if (known.base == &entry && known.required == &required) { return *known.entry; }
     }
     auto& made{*c_.arena_.make<impl_entry>(impl_entry{
-        .owner      = entry.owner,
-        .decl       = entry.decl,
-        .inst       = entry.inst,
-        .derived_as = required,
+        .owner       = entry.owner,
+        .decl        = entry.decl,
+        .inst        = entry.inst,
+        .derived_as  = required,
+        .derived_for = entry.derived_for,
     })};
     c_.derived_requirements_.emplace_back<derived_requirement_entry>(
         {.base = &entry, .required = &required, .entry = &made});
@@ -1918,7 +1968,11 @@ auto comp::impls::derived_fields_hold(impl_instance& applied) -> result<bool> {
                                            : m.src_of(shape.interface.back())};
 
     // A plain type's own derive is reported where it's written, an instance's leaves the impl off
-    const bool reports{shape.params.empty() && !applied.entry->derived_as};
+    const auto declared{c_.nominal_of(target)};
+    const bool of_instance{!shape.params.empty() || (applied.entry->derived_for && declared &&
+                                                     (declared->in_call || declared->enclosing ||
+                                                      declared->enclosing_impl))};
+    const bool reports{!of_instance && !applied.entry->derived_as};
     const auto fail{[&](std::string why) -> result<bool> {
         if (reports) {
             DISCARD(c_.report(u,
@@ -2132,6 +2186,9 @@ auto comp::impls::impl_interface(const impl_entry& entry, gsl::span<const ip::in
     const auto  shape{shape_of(m, entry.inst)};
     if (shape.interface.empty()) { return stdx::option<types::type&>{}; }
     analyzer a{c_, *entry.owner};
+    // A nested or local type's derive reads what the type captured
+    if (entry.derived_for) { a.enter(*c_.nominal_of(*entry.derived_for)); }
+
     // An interface argument may name the impl's parameters, as in `impl(T: type) Eq(T) for Box(T)`
     for (usize k{0}; k < params.size() && k < shape.params.size(); ++k) {
         bind_impl_param(a, m, shape.params[k], params[k]);
@@ -2186,7 +2243,8 @@ auto comp::impls::impl_symbol_prefix(const impl_entry& entry, types::type& targe
             iface && iface->declaring_decl
                 ? iface->owner->uir->string(iface->owner->uir->decl_at(*iface->declaring_decl).name)
                 : std::string_view{}};
-        return fmt::format("derived{}{}{}#{}",
+        return fmt::format("derived{}.{}{}{}#{}",
+                           entry.owner->index,
                            std::to_underlying(entry.inst),
                            iface_name.empty() ? "" : ".",
                            iface_name,
@@ -2377,7 +2435,8 @@ auto comp::impls::default_method(impl_instance& applied, std::string_view name)
                 ? TRY(comp::decls{c_}.scoped_symbol(impl_unit, applied.entry->inst, method))
                 : fmt::format("{}.{}", applied.prefix, method)};
         member.symbol = symbol;
-        const auto owner_decl{*iface->declaring_decl};
+        // An interface local to a function has no declaration to report it under
+        const auto owner_decl{iface->declaring_decl.value_or(m.root_namespace().decls.front())};
         const auto value{TRY(c_.declare_function(u, owner_decl, *func, member))};
         if (applied.sealed) {
             c_.sealed_defaults_.emplace(std::pair{&applied, i}, value);

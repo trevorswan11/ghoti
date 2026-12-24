@@ -123,6 +123,30 @@ auto impl_flags(const module_t& m, inst_id impl) -> u32 {
     return rec.u32_field();
 }
 
+auto aggregate_derives(const module_t& m, inst_id aggregate) -> std::vector<inst_id> {
+    const auto    t{m.tag_of(aggregate)};
+    record_reader rec{m, m.data_of(aggregate).pl.extra};
+    rec.skip_u32();
+    if (t == tag::union_decl) { rec.skip_u32().skip_body(); }
+    rec.skip_body();
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_ref().skip_u32().skip_str(); }
+
+    // Fields or values, then member declarations
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+        rec.skip_str();
+        if (t == tag::struct_decl) { rec.skip_u32().skip_body(); }
+        if (t != tag::enum_decl) { rec.skip_body(); }
+        rec.skip_body();
+    }
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) { DISCARD(rec.decl_field()); }
+
+    std::vector<inst_id> derives;
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+        derives.emplace_back(*as_inst(m.data_of(rec.body_field().back()).un.operand));
+    }
+    return derives;
+}
+
 auto is_derived(const impl_entry& entry) -> bool {
     if (entry.derived_as) { return true; }
     return (impl_flags(*entry.owner->uir, entry.inst) & flags::IMPL_DERIVED) != 0;

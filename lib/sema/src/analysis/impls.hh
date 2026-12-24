@@ -44,6 +44,8 @@ class impls {
     auto analyze_impl_roots(const unit& u, decl_id decl) -> void;
     // Queues the defaults a type's derived impls take, those generic themselves, for their check
     auto note_derived_defaults(types::type& target) -> void;
+    // Checks the derives `target`'s own declaration carries, where it is declared
+    auto check_own_derives(types::type& target) -> void;
     // The generic `I.f` is as a value, one per interface method
     [[nodiscard]] auto interface_dispatcher(nominal& iface, std::string_view name) -> generic_fn&;
     // `impls_naming` for member lookup in `user`, ignoring impls from other co-analyzed programs
@@ -135,6 +137,9 @@ class impls {
     [[nodiscard]] auto interface_names(const nominal& iface, std::string_view name) -> bool;
     // Records that `entry`'s block applies to `target`, for completion to list its members
     auto note_applied_impl(const impl_entry& entry, const types::type& target) -> void;
+    // The derives a nested or local type's own declaration carries
+    [[nodiscard]] auto own_derives(types::type& target)
+        -> std::vector<gsl::not_null<const impl_entry*>>;
     // The impl of `required` that a derive of `entry`'s interface brings along
     [[nodiscard]] auto derived_requirement(const impl_entry& entry, types::type& required)
         -> const impl_entry&;

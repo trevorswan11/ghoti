@@ -27,6 +27,7 @@
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "heap_bytes.hh"
+#include "impls.hh"
 #include "index.hh"
 #include "init.hh"
 #include "iteration.hh"
@@ -2052,6 +2053,9 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
         if (n && as_inst(mod().data_of(body.back()).un.operand) == n->inst) {
             comp_.name_nominal(type, name);
             TRY(comp_.require_fields(u_, src, type));
+
+            // Its derives are checked here, and those of a call's types where they're used
+            if (!n->in_call) { comp::impls{comp_}.check_own_derives(type); }
         }
     }
 

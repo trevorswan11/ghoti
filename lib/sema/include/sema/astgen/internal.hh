@@ -524,6 +524,19 @@ class generator {
                          const ast::decl_stmt&      decl,
                          decl_id                    declared,
                          std::vector<pending_decl>& pending) -> void;
+    // Whether `@[derive(...)]` can apply to `decl`, reporting one that can't
+    [[nodiscard]] auto derives_apply(const ast::decl_stmt& decl) -> bool;
+    // The interfaces a nested or local declaration derives, which its aggregate carries
+    [[nodiscard]] auto nested_derives(const ast::decl_stmt& decl) -> std::vector<ast::expr_handle>;
+    // A nested or local declaration's function value, whose derives apply to the types it returns
+    [[nodiscard]] auto lower_deriving_function(ast::expr_handle          value,
+                                               const ast::function_expr& fn,
+                                               const ast::decl_stmt&     decl) -> ref;
+    // An `impl_decl` per derived interface, lowered where the aggregate is written
+    [[nodiscard]] auto lower_aggregate_derives(gsl::span<const ast::expr_handle> derives)
+        -> std::vector<std::vector<inst_id>>;
+    static auto write_derives(record_writer&                           record,
+                              const std::vector<std::vector<inst_id>>& derives) -> void;
     // `impl Interface for T {}`, or `impl(P...) Interface for T(P...)` for a type constructor
     auto lower_derived_impl(decl_id          id,
                             ast::node_id     decl_node,
@@ -655,6 +668,11 @@ class generator {
     bool             pending_pinned_{false}; // the struct it initializes is `@[pinned]`
     bool pending_move_only_{false};          // the aggregate being lowered next is `@[move_only]`
     bool pending_declared_{false};           // the struct it initializes is `@[layout(.declared)]`
+    // The interfaces the aggregate being lowered next derives, and those a function's returns do
+    std::vector<ast::expr_handle> pending_derives_;
+    std::vector<ast::expr_handle> pending_fn_derives_;
+    std::vector<ast::expr_handle> returned_derives_;
+    bool                          derives_returned_{false}; // a `return` took the function's
     bool pending_fn_move_only_{false};       // the function being lowered next is `@[move_only]`
     bool move_only_returns_{false};          // the function being lowered marks what it returns
     stdx::option<std::string_view> pending_label_; // a label waiting for the loop it names

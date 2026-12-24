@@ -145,23 +145,27 @@ constexpr std::array FN_TYPE{field{REFS, "params"},
                              field{U32, "flags", {}, FN_FLAGS}};
 constexpr std::array TUPLE_TYPE{field{REFS, "elements"}, field{U32, "flags", {}, TUPLE_FLAGS}};
 constexpr std::array DYN_TYPE{field{REF, "interface"}, field{LIST, "bindings", BINDING_ITEMS}};
+constexpr std::array DERIVE_ITEMS{field{BODY, "impl"}};
 constexpr std::array STRUCT_DECL{field{U32, "flags", {}, AGG_FLAGS},
                                  field{BODY, "backing"},
                                  field{LIST, "captures", CAPTURE_ITEMS},
                                  field{LIST, "fields", STRUCT_FIELD_ITEMS},
-                                 field{LIST, "decls", DECL_ITEMS}};
+                                 field{LIST, "decls", DECL_ITEMS},
+                                 field{LIST, "derives", DERIVE_ITEMS}};
 constexpr std::array UNION_DECL{field{U32, "flags", {}, AGG_FLAGS},
                                 field{U32, "tag", {}, {}, describe_union_tag},
                                 field{BODY, "tag_type"},
                                 field{BODY, "backing"},
                                 field{LIST, "captures", CAPTURE_ITEMS},
                                 field{LIST, "fields", UNION_FIELD_ITEMS},
-                                field{LIST, "decls", DECL_ITEMS}};
+                                field{LIST, "decls", DECL_ITEMS},
+                                field{LIST, "derives", DERIVE_ITEMS}};
 constexpr std::array ENUM_DECL{field{U32, "flags", {}, ENUM_FLAGS},
                                field{BODY, "underlying"},
                                field{LIST, "captures", CAPTURE_ITEMS},
                                field{LIST, "values", ENUM_VALUE_ITEMS},
-                               field{LIST, "decls", DECL_ITEMS}};
+                               field{LIST, "decls", DECL_ITEMS},
+                               field{LIST, "derives", DERIVE_ITEMS}};
 constexpr std::array INTERFACE_DECL{field{LIST, "captures", CAPTURE_ITEMS},
                                     field{BODY, "header"},
                                     field{LIST, "assoc_types", ASSOC_ITEMS},

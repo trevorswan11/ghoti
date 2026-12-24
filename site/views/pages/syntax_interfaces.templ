@@ -247,6 +247,7 @@ impl(T: type) std.cmp.PartialEquatable for Box(T) where T: std.cmp.PartialEquata
 	<h2>Deriving</h2>
 	<ul>
 		<li><code>{ "@[derive(I, ...)]" }</code> on a struct, union or enum declaration, or on a type constructor, implements each interface through its default methods, as if written <code>{ "impl I for T {}" }</code>; the interfaces they require come along</li>
+		<li>A derive works the same on a type declared in a function body or inside another type. There a type constructor's derive applies to the struct, union or enum written in its <code>return</code></li>
 		<li>Every member of a derived interface must have a default</li>
 		<li>The comparison interfaces are the main use; see <a href="/doc/syntax/comparisons">Comparisons</a></li>
 	</ul>
