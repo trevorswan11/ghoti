@@ -454,7 +454,7 @@ TEST_CASE("Compile-time memory mistakes are errors") {
                           sema::error::TYPE_MISMATCH));
     CHECK(helpers::raised(R"(
         const g = fn(): i32 { return 1; };
-        const f = fn(): void { let mut h: fn(): i32 = g; let p = ^mut h; *p = g; };
+        const f = fn(): void { let p: ^fn(): i32 = g; *p = g; };
     )",
                           sema::error::ASSIGNMENT_TO_CONST));
     CHECK(helpers::raised(R"(

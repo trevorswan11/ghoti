@@ -405,8 +405,8 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
                                             name));
         }
 
-        auto&      field_type{is_len ? builtin(types::type_kind::USIZE)
-                                     : ctx.get_pointer(type.get_key().get_mut(), s->underlying)};
+        auto& field_type{is_len ? builtin(types::type_kind::USIZE)
+                                : ctx.get_slot_pointer(type.get_key().get_mut(), s->underlying)};
         const auto at{builder_.emit_get_element_ptr(
             base.address,
             {usize_constant(is_len ? SLICE_LEN_FIELD : SLICE_PTR_FIELD)},
@@ -627,7 +627,7 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
         if (name == "len") { return length_value(arr->len); }
 
         if (name == "ptr") {
-            auto&      ptr_type{comp_.ctx().get_pointer(array_ptr_mut(base), arr->underlying)};
+            auto&      ptr_type{comp_.ctx().get_slot_pointer(array_ptr_mut(base), arr->underlying)};
             const auto at{builder_.emit_get_element_ptr(
                 base.address, {usize_constant(ARRAY_PTR_FIELD)}, ptr_type)};
             return gir::value{at, ptr_type};
@@ -792,7 +792,7 @@ auto analyzer::field_ptr(inst_id          inst,
     // An array's `.ptr` is the address of its first element
     if (const auto arr{base.pointee->get_data().as_opt<types::array>()};
         arr && name == "ptr" && !assigned) {
-        auto&      ptr_type{comp_.ctx().get_pointer(array_ptr_mut(base), arr->underlying)};
+        auto&      ptr_type{comp_.ctx().get_slot_pointer(array_ptr_mut(base), arr->underlying)};
         const auto at{builder_.emit_get_element_ptr(
             base.address, {usize_constant(ARRAY_PTR_FIELD)}, ptr_type)};
         return operand{gir::value{at, ptr_type}};
@@ -942,7 +942,7 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
     }
 
     if (const auto s{type.get_data().as_opt<types::slice>()}) {
-        auto&      ptr_type{ctx.get_pointer(
+        auto&      ptr_type{ctx.get_slot_pointer(
             type.is_constant() ? types::mut::CONSTANT : types::mut::MUTABLE, s->underlying)};
         const auto ptr_slot{builder_.emit_get_element_ptr(
             base.address, {usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
@@ -1325,7 +1325,7 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
         (mod().tag_of(*residual) == tag::failure_residual ||
          mod().tag_of(*residual) == tag::residual)) {
         if (const auto slot{target.as_opt<slot_value>()}) {
-            auto&            alias_type{is_pointer ? ctx.get_pointer(mut, *slot->type)
+            auto&            alias_type{is_pointer ? ctx.get_slot_pointer(mut, *slot->type)
                                                    : ctx.get_reference(mut, *slot->type)};
             const gir::value alias{slot->address.data, alias_type};
             const auto       kept{spill(alias, alias_type, false)};
@@ -1405,7 +1405,7 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
     // An address of compile-time memory names it, so writes through it reach the memory
     if (const auto memory{target.as_opt<comptime_place>()}; memory && is_comptime()) {
         auto& pointee{type_of(target)};
-        auto& address_type{is_pointer ? ctx.get_pointer(mut, pointee)
+        auto& address_type{is_pointer ? ctx.get_slot_pointer(mut, pointee)
                                       : ctx.get_reference(mut, pointee)};
         return operand{memory_address(*memory, address_type)};
     }
@@ -1493,7 +1493,7 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
 
         const auto field{target.as_opt<place>()};
         const auto held{field ? TRY(read(*field, src)) : TRY(as_runtime(target, src))};
-        auto&      pointer_type{ctx.get_pointer(mut, ref.underlying)};
+        auto&      pointer_type{ctx.get_slot_pointer(mut, ref.underlying)};
         return gir::value{held.data, pointer_type};
     }
 
@@ -1560,7 +1560,8 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
     }
 
     auto& pointee{*slot.pointee};
-    auto& result_type{is_pointer ? ctx.get_pointer(mut, pointee) : ctx.get_reference(mut, pointee)};
+    auto& result_type{is_pointer ? ctx.get_slot_pointer(mut, pointee)
+                                 : ctx.get_reference(mut, pointee)};
     return gir::value{builder_.emit_address_of(slot.address, result_type), result_type};
 }
 
@@ -1712,7 +1713,10 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
                                 "A `^fn` points at code, which can't be written; assign the `^fn` "
                                 "itself to call something else");
         }
-        return ptr;
+        auto&      callable{*types::pointee_of(type)};
+        const auto held{TRY(as_runtime(ptr, src))};
+        TRY(check_not_null(held, src));
+        return operand{gir::value{held.data, callable}};
     }
 
     auto target{TRY(pointer_place(ptr, src))};
@@ -1883,7 +1887,7 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
         }
         if (name == "ptr" && address && address->len) {
             auto& ptr_type{
-                comp_.ctx().get_pointer(type.get_key().get_mut(), *element_type_of(type))};
+                comp_.ctx().get_slot_pointer(type.get_key().get_mut(), *element_type_of(type))};
             auto bare{*address};
             bare.len.reset();
             return pool.intern(std::move(bare), ptr_type);
@@ -1960,7 +1964,7 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
         // A slice's pointer has the slice's mutability, whatever value it holds
         const auto mut{type.get_kind() == types::type_kind::SLICE ? type.get_key().get_mut()
                                                                   : types::mut::CONSTANT};
-        auto&      ptr_type{comp_.ctx().get_pointer(mut, *elem)};
+        auto&                  ptr_type{comp_.ctx().get_slot_pointer(mut, *elem)};
         std::vector<ip::index> pointee;
         if (const auto text{value.data.as_opt<std::string>()}) {
             const std::string bytes{*text};

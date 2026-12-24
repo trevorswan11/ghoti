@@ -52,9 +52,10 @@ using peer_result = stdx::result<gsl::not_null<types::type*>, peer_error>;
     if (!any_volatile) { return peer; }
     auto&      volatile_pointee{*ctx.pool.with_volatile(*pointee, true)};
     const auto mutability{peer.is_constant() ? types::mut::CONSTANT : types::mut::MUTABLE};
-    return peer.get_kind() == types::type_kind::POINTER
-               ? ctx.get_pointer(mutability, volatile_pointee)
-               : ctx.get_reference(mutability, volatile_pointee);
+    if (const auto ptr{peer.get_data().as_opt<types::pointer>()}) {
+        return ctx.get_pointer_like(*ptr, mutability, volatile_pointee, stdx::none);
+    }
+    return ctx.get_reference(mutability, volatile_pointee);
 }
 
 struct sequence_shape {

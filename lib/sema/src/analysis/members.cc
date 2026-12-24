@@ -927,7 +927,7 @@ auto analyzer::with_mutability(types::type&                     type,
         auto& inner{*TRY(with_mutability(*pointee, mut, src, depth + 1))};
         if (!type.is_poly() && &inner == pointee.get()) { return &type; }
         if (const auto ptr{data.as_opt<types::pointer>()}) {
-            return &ctx.get_pointer(own, inner, ptr->alignment);
+            return &ctx.get_pointer_like(*ptr, own, inner, ptr->alignment);
         }
         return &ctx.get_reference(own, inner);
     }

@@ -557,6 +557,17 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
             gir::value{builder_.emit_load(gir::value{base.address.data, target}, target), target}};
     }
 
+    // The address of memory holding a `fn` gives a `^fn` the callable held there
+    if (types::is_fn_slot_pointer(from) && types::is_fat_callable(target) &&
+        types::is_assignable(from, target)) {
+        if (is_comptime()) {
+            const auto held{TRY(comptime_deref(op, src))};
+            return held ? coerce(*held, target, src) : stdx::option<operand>{};
+        }
+        const auto at{TRY(pointer_place(op, src))};
+        return operand{gir::value{load(at).data, target}};
+    }
+
     // An array (non-comptime) is not an implicit slice: only `arr[..]` or `&arr` views one
     if (from.get_kind() == types::type_kind::ARRAY &&
         target.get_kind() == types::type_kind::SLICE && is_known_text(op)) {
@@ -770,8 +781,9 @@ auto analyzer::lowered_alignment(const operand& op,
                 std::tuple<types::type*, stdx::option<types::alignment>, types::type*>> {
             const auto mut{t.get_key().get_mut()};
             if (const auto p{t.get_data().as_opt<types::pointer>()}) {
-                return std::tuple{
-                    &p->underlying, p->alignment, &ctx.get_pointer(mut, p->underlying)};
+                return std::tuple{&p->underlying,
+                                  p->alignment,
+                                  &ctx.get_pointer_like(*p, mut, p->underlying, stdx::none)};
             }
             if (const auto s{t.get_data().as_opt<types::slice>()}) {
                 return std::tuple{&s->underlying,
@@ -1004,7 +1016,7 @@ auto analyzer::slice_of_array(const gir::value& address, types::type& from) -> r
     const auto& arr{from.get_data().as<types::array>()};
     auto&       ctx{comp_.ctx()};
     const auto  mut{from.is_constant() ? types::mut::CONSTANT : types::mut::MUTABLE};
-    auto&       ptr_type{ctx.get_pointer(mut, arr.underlying)};
+    auto&       ptr_type{ctx.get_slot_pointer(mut, arr.underlying)};
     auto&       slice_type{ctx.get_slice(mut, arr.null_terminated, arr.underlying)};
     const auto  elem0{builder_.emit_get_element_ptr(address, {usize_constant(0)}, ptr_type)};
     return assemble_slice(gir::value{elem0, ptr_type}, length_constant(arr.len), slice_type);
@@ -1404,7 +1416,7 @@ auto analyzer::global_part(const ip::address_value& address, types::type& type) 
     const auto slice{type.get_data().as_opt<types::slice>()};
     if (!slice || !address.len) { return gir::value{part, type}; }
     const auto mut{type.is_constant() ? types::mut::CONSTANT : types::mut::MUTABLE};
-    auto&      ptr_type{comp_.ctx().get_pointer(mut, slice->underlying)};
+    auto&      ptr_type{comp_.ctx().get_slot_pointer(mut, slice->underlying)};
     return assemble_slice(gir::value{part, ptr_type}, usize_constant(*address.len), type);
 }
 

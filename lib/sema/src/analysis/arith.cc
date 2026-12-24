@@ -1573,8 +1573,10 @@ auto arith::stepped_pointer(types::type& ptr_type, const operand& count, const s
     const u64  had{std::to_underlying(*pointer->alignment)};
     const u64  kept{step == 0 ? had : std::min(had, step & (~step + 1))};
     const auto mut{ptr_type.get_key().get_mut()};
-    if (kept == natural) { return &a_.comp_.ctx().get_pointer(mut, pointee); }
-    return &a_.comp_.ctx().get_pointer(mut, pointee, types::alignment{kept});
+    if (kept == natural) {
+        return &a_.comp_.ctx().get_pointer_like(*pointer, mut, pointee, stdx::none);
+    }
+    return &a_.comp_.ctx().get_pointer_like(*pointer, mut, pointee, types::alignment{kept});
 }
 
 } // namespace ghoti::sema::analysis

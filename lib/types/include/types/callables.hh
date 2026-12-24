@@ -11,6 +11,8 @@ namespace ghoti::types {
 
 // `fn(...)` or `^fn(...)`: both lower to the same two-word `{ctx, code}` pair
 [[nodiscard]] auto is_fat_callable(const type& t) noexcept -> bool;
+// A pointer to memory holding a `fn(...)`, as a `[]fn(...)`'s `.ptr` is
+[[nodiscard]] auto is_fn_slot_pointer(const type& t) noexcept -> bool;
 // The erased function behind a `fn(...)` or `^fn(...)`
 [[nodiscard]] auto fat_callable_fn(const type& t) noexcept -> stdx::option<const types::function&>;
 

@@ -197,7 +197,7 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
     const auto inner{match_auto(comp, leaf, *given_leaf)};
     if (!inner) { return stdx::none; }
     if (const auto ptr{declared.get_data().as_opt<types::pointer>()}) {
-        return ctx.get_pointer(mut, *inner, ptr->alignment);
+        return ctx.get_pointer_like(*ptr, mut, *inner, ptr->alignment);
     }
     return ctx.get_reference(mut, *inner);
 }
@@ -223,7 +223,7 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
         return ctx.get_slice(mut, slice->null_terminated, *inner, slice->alignment);
     }
     if (const auto ptr{data.as_opt<types::pointer>()}) {
-        return ctx.get_pointer(mut, *inner, ptr->alignment);
+        return ctx.get_pointer_like(*ptr, mut, *inner, ptr->alignment);
     }
     return ctx.get_reference(mut, *inner);
 }
@@ -519,7 +519,8 @@ auto comp::generics::mangle_type(const types::type& t) -> std::string {
     }
     case types::type_kind::POINTER: {
         const auto& p{data.as<types::pointer>()};
-        return fmt::format("ptr_{}{}{}",
+        return fmt::format("{}_{}{}{}",
+                           p.to_fn_slot ? "slot" : "ptr",
                            p.alignment ? fmt::format("a{}_", *p.alignment) : "",
                            mut_prefix(t),
                            mangle_type(p.underlying));

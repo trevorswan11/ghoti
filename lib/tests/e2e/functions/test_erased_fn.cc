@@ -1,3 +1,5 @@
+#include <string_view>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -293,6 +295,102 @@ TEST_CASE("A borrowing closure can't escape however the returned value holds it 
         pub const main = fn(): i32 { let s = mk(); return s(4); };
     )") == 12);
     }
+}
+
+// #1531: a `[]fn(...)`'s pointer addresses the callables, where a `^fn(...)` is one
+TEST_CASE("a slice of `fn(...)` values is indexed, iterated and called") {
+    const auto use{
+        GENERATE(as<std::string_view>{},
+                 "let fs = pick(); return fs[i]();",
+                 "return pick()[i]();",
+                 "return pick()[1]();",
+                 "let fs = pick(); let tail = fs[1..]; return tail[i - 1]();",
+                 "return TABLE[i]();",
+                 "let h = Holder{ .fs = pick() }; return h.fs[i]();",
+                 "let mut t: i32 = -1; for (pick()) |f| { t += f(); } return t;",
+                 "let fs = pick(); let mut t: i32 = -1; for (fs) |&f| { t += f(); } return t;",
+                 "let fs = pick(); let r = &fs[i]; return r();",
+                 "let fs = pick(); let p = fs.ptr; return p[i]() + (*p)() - p();")};
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const one = fn(): i32 {{ return 1; }};
+        const two = fn(): i32 {{ return 2; }};
+        const TABLE: []fn(): i32 = &.{{ one, two }};
+        const Holder = struct {{ fs: []fn(): i32 }};
+        const pick = fn(): []fn(): i32 {{ return &.{{ one, two }}; }};
+        pub const main = fn(): i32 {{
+            let mut i: usize = 1;
+            _ = &mut i;
+            {}
+        }};
+    )",
+                                               use)) == 2);
+}
+
+TEST_CASE("a `[]mut fn(...)` slice is written and then called") {
+    const auto write{GENERATE(as<std::string_view>{},
+                              "fs[i] = two;",
+                              "fs[1] = two;",
+                              "fs[i] = near;",
+                              "for (fs) |&mut f| { f = two; }",
+                              "for (fs) |^mut f| { *f = two; }",
+                              "let p = fs.ptr; p[i] = two;",
+                              "put(fn(): i32, ^mut fs[i], two);")};
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const one = fn(): i32 {{ return 1; }};
+        const two = fn(): i32 {{ return 2; }};
+        const put = fn(comptime T: type, at: ^mut T, value: T): void {{ *at = value; }};
+        pub const main = fn(): i32 {{
+            let mut i: usize = 1;
+            _ = &mut i;
+            let near = fn(): i32 {{ return 1 + @intCast(i32, i); }};
+            _ = near;
+            let mut table = [_]fn(): i32{{ one, one }};
+            let fs: []mut fn(): i32 = table[..];
+            {}
+            return fs[i]() * 10 + table[1]();
+        }};
+    )",
+                                               write)) == 22);
+}
+
+TEST_CASE("the address of a `fn(...)` in memory gives a `^fn(...)` the callable there") {
+    CHECK(helpers::compile_and_run(R"(
+        const F = fn(): i32;
+        const one = fn(): i32 { return 1; };
+        const two = fn(): i32 { return 2; };
+        const run = fn(f: ^F): i32 { return f(); };
+        const read = fn(comptime T: type, p: ^T): T { return *p; };
+        pub const main = fn(): i32 {
+            let mut f: F = one;
+            f = two;
+            let p: ^F = ^f;
+            return p() + run(^f) * 10 + read(F, ^f)() * 100;
+        };
+    )") == 222);
+}
+
+TEST_CASE("a `^fn(...)` isn't the address of memory holding one") {
+    CHECK(helpers::raised(R"(
+        const F = fn(): i32;
+        const one = fn(): i32 { return 1; };
+        const put = fn(comptime T: type, at: ^mut T, value: T): void { *at = value; };
+        pub const main = fn(): i32 {
+            let p: ^F = one;
+            put(F, p, one);
+            return 0;
+        };
+    )",
+                          sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("a slice of `fn(...)` values is called at compile time") {
+    CHECK(helpers::compile_and_run(R"(
+        const one = fn(): i32 { return 1; };
+        const two = fn(): i32 { return 2; };
+        const sum = fn(comptime fs: []fn(): i32): i32 { return fs[0]() + fs[1](); };
+        const RESULT = sum(&.{ one, two });
+        pub const main = fn(): i32 { return RESULT; };
+    )") == 3);
 }
 
 } // namespace ghoti::tests

@@ -1379,9 +1379,10 @@ auto analyzer::memory_field(const operand& object, std::string_view name, const 
         auto& slice_type{type_of(held)};
         auto  bare{*memory};
         bare.len = 0;
-        return operand{comp_.constants().intern(
-            std::move(bare),
-            comp_.ctx().get_pointer(slice_type.get_key().get_mut(), *element_type_of(slice_type)))};
+        return operand{
+            comp_.constants().intern(std::move(bare),
+                                     comp_.ctx().get_slot_pointer(slice_type.get_key().get_mut(),
+                                                                  *element_type_of(slice_type)))};
     }
 
     if (!held.is<comptime_place>() && !TRY(memory_place(held, src))) { return stdx::none; }
@@ -1392,7 +1393,7 @@ auto analyzer::memory_field(const operand& object, std::string_view name, const 
     }
 
     const auto first{heap_bytes{*this}.view_element(*view, 0)};
-    auto&      ptr_type{comp_.ctx().get_pointer(
+    auto&      ptr_type{comp_.ctx().get_slot_pointer(
         view->is_mutable ? types::mut::MUTABLE : types::mut::CONSTANT, *view->elem)};
     return operand{memory_address(first, ptr_type)};
 }

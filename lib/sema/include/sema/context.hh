@@ -199,6 +199,18 @@ struct context {
                                    stdx::option<types::alignment>   align = stdx::none)
         -> types::type&;
 
+    // The address of memory holding an `underlying`, apart from the callable a `^fn(...)` is
+    [[nodiscard]] auto get_slot_pointer(types::mut::mutability_modifiers mutability,
+                                        types::type&                     underlying,
+                                        stdx::option<types::alignment>   align = stdx::none)
+        -> types::type&;
+
+    // `like` with another pointee, mutability or alignment, still a slot's address if it was one
+    [[nodiscard]] auto get_pointer_like(const types::pointer&            like,
+                                        types::mut::mutability_modifiers mutability,
+                                        types::type&                     underlying,
+                                        stdx::option<types::alignment>   align) -> types::type&;
+
     // Calls resolve_if on the resulting type
     [[nodiscard]] auto get_reference(types::mut::mutability_modifiers mutability,
                                      types::type&                     underlying) -> types::type&;

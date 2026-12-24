@@ -34,6 +34,9 @@ class calls {
     [[nodiscard]] auto expanded_args(gsl::span<const ref> args,
                                      gsl::span<const u32> pack_mask,
                                      const source&        src) -> result<std::vector<call_arg>>;
+    // The function a reference to one, or the address of a slot holding one, is called as
+    [[nodiscard]] auto held_callable(const operand& callee, const source& src)
+        -> result<stdx::option<operand>>;
     // The implicit `&arg` of an argument passed for a read-only `&T`
     [[nodiscard]] auto
     borrow_argument(const types::type& param, ref arg, const use_site& site, const source& src)

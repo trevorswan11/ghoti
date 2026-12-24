@@ -23,12 +23,20 @@ auto is_erased_fn(const type& t) noexcept -> bool {
 
 auto fat_callable_fn(const type& t) noexcept -> stdx::option<const types::function&> {
     gsl::not_null<const type*> target{&t};
-    if (const auto p{t.get_data().as_opt<types::pointer>()}) { target = &p->underlying; }
+    if (const auto p{t.get_data().as_opt<types::pointer>()}) {
+        if (p->to_fn_slot) { return stdx::none; }
+        target = &p->underlying;
+    }
     const auto fn{target->get_data().as_opt<types::function>()};
     if (!fn || !fn->erased) { return stdx::none; }
     return *fn;
 }
 
 auto is_fat_callable(const type& t) noexcept -> bool { return fat_callable_fn(t).has_value(); }
+
+auto is_fn_slot_pointer(const type& t) noexcept -> bool {
+    const auto p{t.get_data().as_opt<types::pointer>()};
+    return p && p->to_fn_slot;
+}
 
 } // namespace ghoti::types

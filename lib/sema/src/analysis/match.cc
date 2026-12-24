@@ -962,7 +962,7 @@ auto match::aggregate_pattern(inst_id pat, types::type& type, bool place_is_cons
             const bool is_len{name == "len"};
             auto&      field_type{
                 is_len ? a_.builtin(types::type_kind::USIZE)
-                       : a_.comp_.ctx().get_pointer(types::mut::CONSTANT, slice->underlying)};
+                       : a_.comp_.ctx().get_slot_pointer(types::mut::CONSTANT, slice->underlying)};
             auto sub{TRY(pattern_node(sub_pat, field_type, place_is_const, false))};
             out->children.emplace_back(is_len ? SLICE_LEN_FIELD : SLICE_PTR_FIELD,
                                        name,
@@ -2529,7 +2529,7 @@ auto match::alias_type(ast::type_modifier modifier,
     auto&      ctx{a_.comp_.ctx()};
     const auto mut{*types::mut::from_type_modifier(modifier)};
     return modifier.is_ref() ? &ctx.get_reference(mut, value_type)
-                             : &ctx.get_pointer(mut, value_type);
+                             : &ctx.get_slot_pointer(mut, value_type);
 }
 
 auto match::occurrence_address(const match_lowering& m, usize occ) -> result<gir::value> {
@@ -2560,7 +2560,7 @@ auto match::occurrence_address(const match_lowering& m, usize occ) -> result<gir
     }
     case pattern::step_kind::SLICE_BYTES: {
         auto&      slice_type{*m.tree.occurrences[*at.parent].value_type};
-        auto&      ptr_type{a_.comp_.ctx().get_pointer(
+        auto&      ptr_type{a_.comp_.ctx().get_slot_pointer(
             types::mut::CONSTANT, slice_type.get_data().as<types::slice>().underlying)};
         const auto ptr_at{a_.builder_.emit_get_element_ptr(
             parent, {a_.usize_constant(SLICE_PTR_FIELD)}, ptr_type)};
@@ -2731,7 +2731,7 @@ void match::bind_slots(const match_lowering& m, usize arm, bool read_only) {
         }
         auto& view{type.get_kind() == types::type_kind::REFERENCE
                        ? ctx.get_reference(types::mut::CONSTANT, *pointee)
-                       : ctx.get_pointer(types::mut::CONSTANT, *pointee)};
+                       : ctx.get_slot_pointer(types::mut::CONSTANT, *pointee)};
         return operand{slot_value{.address = gir::value{slot->address.data, view}, .type = &view}};
     });
 }

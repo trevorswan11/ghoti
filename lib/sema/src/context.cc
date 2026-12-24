@@ -37,6 +37,7 @@
 #include "syntax/token_type.hh"
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
+#include "types/callables.hh"
 #include "types/conversions.hh"
 #include "types/names.hh"
 #include "types/numbers.hh"
@@ -61,10 +62,15 @@ auto context::get_int(u16 bits, bool is_signed, types::mut::mutability_modifiers
 
 // Marks an explicit alignment in a pointer's or slice's key, which its own alignment leaves out
 constexpr u64 ALIGNMENT_MARKER{0x414c49474e00000};
+constexpr u64 FN_SLOT_MARKER{0x464e534c4f54}; // the address of a `fn`, apart from a `^fn`
 
 auto context::get_pointer(types::mut::mutability_modifiers mutability,
                           types::type&                     underlying,
                           stdx::option<types::alignment>   align) -> types::type& {
+    // Code can't be written, so a mutable pointer is to the memory holding the callable
+    if (mutability == types::mut::MUTABLE && types::is_erased_fn(underlying)) {
+        return get_slot_pointer(mutability, underlying, align);
+    }
     auto& type{align ? *pool[{types::type_kind::POINTER,
                               mutability,
                               underlying,
@@ -72,6 +78,25 @@ auto context::get_pointer(types::mut::mutability_modifiers mutability,
                      : *pool[{types::type_kind::POINTER, mutability, underlying}]};
     type.resolve_if<types::pointer>(underlying, align);
     return type;
+}
+
+auto context::get_slot_pointer(types::mut::mutability_modifiers mutability,
+                               types::type&                     underlying,
+                               stdx::option<types::alignment>   align) -> types::type& {
+    if (!types::is_erased_fn(underlying)) { return get_pointer(mutability, underlying, align); }
+    types::key_t key{types::type_kind::POINTER, mutability, underlying, FN_SLOT_MARKER};
+    if (align) { key.imprint(ALIGNMENT_MARKER + to_bytes(*align)); }
+    auto& type{*pool[key]};
+    type.resolve_if<types::pointer>(underlying, align, true);
+    return type;
+}
+
+auto context::get_pointer_like(const types::pointer&            like,
+                               types::mut::mutability_modifiers mutability,
+                               types::type&                     underlying,
+                               stdx::option<types::alignment>   align) -> types::type& {
+    return like.to_fn_slot ? get_slot_pointer(mutability, underlying, align)
+                           : get_pointer(mutability, underlying, align);
 }
 
 auto context::get_reference(types::mut::mutability_modifiers mutability, types::type& underlying)
