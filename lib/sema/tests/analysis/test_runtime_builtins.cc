@@ -41,6 +41,15 @@ TEST_CASE("Atomic loads, stores, read-modify-writes, exchanges and fences") {
     CHECK(outcome.built);
 }
 
+TEST_CASE("@spinLoopHint takes no arguments, at run time or compile time") {
+    CHECK(built_source(R"(
+        pub const f = fn(): void { @spinLoopHint(); };
+        comptime { @spinLoopHint(); }
+    )")
+              .built);
+    CHECK_FALSE(built_source("pub const f = fn(): void { @spinLoopHint(1); };").built);
+}
+
 TEST_CASE("An atomic's memory orders are checked") {
     const auto load{helpers::analyze_rejected(R"(
         pub const f = fn(): i32 {

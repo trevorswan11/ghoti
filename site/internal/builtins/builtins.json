@@ -947,6 +947,13 @@
                             "doc": [
                                 "A standalone memory fence. Any `MemoryOrder` is accepted; a `relaxed` fence is a legal no-op."
                             ]
+                        },
+                        {
+                            "name": "@spinLoopHint",
+                            "signature": "@spinLoopHint(): void",
+                            "doc": [
+                                "Tells the processor the code is spinning while it waits for another thread, as a lock does between tries. It lowers to the target's pause instruction (`pause` on x86, `isb` on AArch64, `yield` on Arm, the `pause` hint on RISC-V) and to nothing where there is none, or at compile time."
+                            ]
                         }
                     ]
                 },
