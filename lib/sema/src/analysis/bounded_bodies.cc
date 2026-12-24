@@ -25,6 +25,7 @@
 #include "gir/module.hh"
 #include "impls.hh"
 #include "index.hh"
+#include "markers.hh"
 #include "members.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -81,8 +82,29 @@ auto comp::bounded_bodies::make_stand_in(const unit&      owner,
     auto&              type{*c_.ctx_.pool[key]};
     const auto         id{static_cast<u32>(c_.stand_ins_.size())};
     type.resolve<types::stand_in>(c_.lasting_name(name), id);
-    c_.stand_ins_.emplace_back(c_.arena_.make<stand_in_info>(&owner, c_.lasting_name(generic)));
+    auto& info{*c_.stand_ins_.emplace_back(
+        c_.arena_.make<stand_in_info>(&owner, c_.lasting_name(generic)))};
+    info.type = stdx::option<const types::type&>{type};
+    settle_copy(info);
     return type;
+}
+
+auto comp::bounded_bodies::settle_copy(const stand_in_info& info) -> void {
+    if (!info.type) { return; }
+    const bool copied{info.dependent || std::ranges::any_of(info.bounds, [&](const auto bound) {
+                          return comp::markers{c_}.is_copy(*bound);
+                      })};
+    auto&      marked{c_.ctx_.move_only_types};
+    if (copied) {
+        marked.erase(info.type.raw());
+    } else {
+        marked.insert(info.type.raw());
+    }
+}
+
+auto comp::bounded_bodies::set_dependent(stand_in_info& info, bool dependent) -> void {
+    info.dependent = dependent;
+    settle_copy(info);
 }
 
 auto comp::bounded_bodies::stand_in_of(const types::type& t) -> stdx::option<stand_in_info&> {
@@ -130,6 +152,7 @@ auto comp::bounded_bodies::add_bound(stand_in_info& info, types::type& iface, co
     add_required(info, iface);
     info.written.emplace_back(&iface);
     if (!info.bound_at) { info.bound_at.emplace(at); }
+    settle_copy(info);
 }
 
 auto comp::bounded_bodies::undo_bounds(usize mark) -> void {
@@ -140,6 +163,7 @@ auto comp::bounded_bodies::undo_bounds(usize mark) -> void {
         info.written.erase(info.written.begin() + static_cast<isize>(undo.written),
                            info.written.end());
         if (!undo.had_bound_at) { info.bound_at.reset(); }
+        settle_copy(info);
         c_.bound_log_.pop_back();
     }
 }
@@ -207,7 +231,7 @@ auto comp::bounded_bodies::check_bounded_body(generic_fn& g) -> void {
 
 auto comp::bounded_bodies::dependent_type(std::string_view name) -> operand {
     const auto& type{make_stand_in(c_.root_unit(), name, {})};
-    stand_in_of(type)->dependent = true;
+    set_dependent(*stand_in_of(type), true);
     return operand{type.get_ip_index()};
 }
 
@@ -439,8 +463,8 @@ auto bounded_bodies::check_bounded_body(generic_fn& g, bool judged) -> result<vo
     bool any_bounded{false};
     for (const auto stand_in : stand_ins) {
         auto& info{*comp::bounded_bodies{a_.comp_}.stand_in_of(*stand_in)};
-        info.dependent = info.bounds.empty();
-        any_bounded    = any_bounded || !info.dependent;
+        comp::bounded_bodies{a_.comp_}.set_dependent(info, info.bounds.empty());
+        any_bounded = any_bounded || !info.dependent;
     }
     // A duck-typed body waits for a real type, though a type constructor's methods may have bounds
     const bool constructs{written_type(m, ret) == well_known::type_type};
@@ -610,6 +634,8 @@ auto bounded_bodies::call_stand_in(const operand&             object,
         const auto bits{self.u32_field()};
         const auto how{static_cast<ast::type_modifier::modifier>(self.u32_field())};
         if ((bits & flags::PARAM_SELF) == 0) { return stdx::err{stop::POISON}; }
+        // A by-value `self` takes the receiver, which the copy check then asks about
+        if (a_.calling_) { a_.receiver_uses_.insert_or_assign(*a_.calling_, how); }
         const auto self_type{comp::members{a_.comp_}.self_param_type({.self_type = stand_in}, how)};
         if (!self_type) { return stdx::err{stop::POISON}; }
         sig.bind(params.front(), operand{gir::value{gir::local_id{}, *self_type}});
@@ -624,6 +650,11 @@ auto bounded_bodies::call_stand_in(const operand&             object,
         const auto arg{TRY(a_.resolve_value(args[i], src))};
         auto&      param_type{*TRY(a_.matched_type(written, arg, src))};
         given.emplace_back(&param_type);
+        // A value passed for a `&T` parameter is borrowed where it lives
+        if (param_type.get_kind() == types::type_kind::REFERENCE &&
+            a_.type_of(arg).get_kind() != types::type_kind::REFERENCE) {
+            a_.note_borrowed_argument(args[i]);
+        }
         sig.bind(params[i + 1], operand{gir::value{gir::local_id{}, param_type}});
         DISCARD(TRY(a_.coerce_to(
             arg, param_type, src, {.what = use_site::kind::ARGUMENT, .arg_index = i + 1})));

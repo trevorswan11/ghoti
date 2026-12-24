@@ -287,7 +287,9 @@ auto comp::impls::bound_impl_stand_ins(analyzer&                                
     bool any_bounded{false};
     for (const auto stand_in : stand_ins) {
         auto& info{*comp::bounded_bodies{c_}.stand_in_of(*stand_in)};
-        if (unbounded_dependent) { info.dependent = info.bounds.empty(); }
+        if (unbounded_dependent) {
+            comp::bounded_bodies{c_}.set_dependent(info, info.bounds.empty());
+        }
         any_bounded = any_bounded || !info.bounds.empty();
     }
     return any_bounded;
@@ -339,7 +341,8 @@ auto comp::impls::bounded_impl_methods(const impl_entry& entry) -> result<void> 
     const bool judged{bounded || stand_ins.empty()};
     if (!judged) {
         for (const auto stand_in : stand_ins) {
-            comp::bounded_bodies{c_}.stand_in_of(*stand_in)->dependent = true;
+            comp::bounded_bodies{c_}.set_dependent(*comp::bounded_bodies{c_}.stand_in_of(*stand_in),
+                                                   true);
         }
     }
 

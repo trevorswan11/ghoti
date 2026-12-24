@@ -361,6 +361,24 @@ TEST_CASE("A by-value `for` over a move-only array copies it, whatever kind of b
 )");
 }
 
+TEST_CASE("A by-value `for` over a slice of move-only values copies each one out of it") {
+    rejects("pub const f = fn(cs: []Conn): i32 {\n    let mut t: i32 = 0;\n"
+            "    for (cs) |c| { t += take(move c); }\n    return t;\n};\n",
+            2,
+            4);
+    rejects("pub const f = fn(ps: []Pair): i32 {\n    let mut t: i32 = 0;\n"
+            "    for (ps, 0..) |p, i| { t += p.n + @intCast(i32, i); }\n    return t;\n};\n",
+            2,
+            4);
+    accepts(R"(pub const f = fn(cs: []Conn, ns: []i32): i32 {
+    let mut t: i32 = 0;
+    for (cs) |&c| { t += look(c); }
+    for (cs, ns) |&c, n| { t += look(c) + n; }
+    return t;
+};
+)");
+}
+
 TEST_CASE("`*p` read by value copies a move-only value, and a comparison or a borrow doesn't") {
     rejects(
         "pub const f = fn(p: ^mut Conn): i32 {\n    let c = *p;\n    return take(move c);\n};\n",
