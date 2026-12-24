@@ -756,6 +756,16 @@ auto compilation::settle_probe_leftovers() -> void {
 
 auto compilation::freeze() -> void {
     ASSERT(!frozen_, "an analysis is frozen once");
+    // A layer can't index the `builtin` module's names, so each type it declares is declared now
+    if (opts_.index && prelude_unit_ && owns(*units_[*prelude_unit_])) {
+        const auto& u{*units_[*prelude_unit_]};
+        for (const auto decl : u.uir->root_namespace().decls) {
+            const auto& d{u.uir->decl_at(decl)};
+            if (d.kind != decl_kind::VALUE || !d.node || !d.value_body) { continue; }
+            if (!comp::decls::declared_nominal(u, d)) { continue; }
+            DISCARD(comp::decls{*this}.analyze_decl(u, decl, *d.node));
+        }
+    }
     // Layers can't lay out types made here, so lay out all now; diagnostics are unattributed
     for (usize i{0}; i < nominals_.size(); ++i) {
         const auto& n{*nominals_[i]};
