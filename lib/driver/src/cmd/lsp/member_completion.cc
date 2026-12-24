@@ -25,6 +25,7 @@
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
+#include "driver/cmd/lsp/references.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
@@ -257,7 +258,7 @@ class member_list {
                 (reach_ == member_reach::IMPLICIT && takes_self)) {
                 continue;
             }
-            if (&owner != &from_ && !decl->has_modifier(ast::decl_modifiers::PUBLIC)) { continue; }
+            if (!is_own(owner) && !decl->has_modifier(ast::decl_modifiers::PUBLIC)) { continue; }
             const sema::index::symbol_ref declared{.owner = &owner,
                                                    .name  = ast::node_id{decl->name}};
             if (!fn) {
@@ -275,7 +276,7 @@ class member_list {
 
     // A module's top-level declarations, the ones another module can't name left out
     auto add_module(const mod::module_t& imported) -> void {
-        const bool foreign{&imported != &from_};
+        const bool foreign{!is_own(imported)};
         for (const auto root : imported.ast.get_roots()) {
             // A module it imports under a name is reached through it when the import is `pub`
             if (const auto import_node{imported.ast.get_as_opt<ast::import_stmt>(root)}) {
@@ -304,7 +305,15 @@ class member_list {
 
     // The methods of each `impl` block written for the type `symbol` declares
     auto add_impls(const relation_index& relations, const sema::index::symbol_ref& symbol) -> void {
-        for (const auto& impl : relations.impls_for(symbol)) { add_block(*impl.owner, impl.block); }
+        // Blocks are found by the symbol as it is now, and a type may name it as it was
+        const auto now{current_symbol(manager_, symbol)};
+        if (!now) { return; }
+        for (const auto& impl : relations.impls_for(*now)) { add_block(*impl.owner, impl.block); }
+    }
+
+    // Whether what `owner` declares without `pub` can be named here
+    [[nodiscard]] auto is_own(const mod::module_t& owner) const -> bool {
+        return manager_.is_same_module(owner, from_);
     }
 
     // The methods of `block`, then what it leaves to its interface's defaults
@@ -369,7 +378,6 @@ class member_list {
 [[nodiscard]] auto add_value_members(member_list&                members,
                                      const relation_index&       relations,
                                      const types::type_name_map& type_names,
-                                     const mod::module_t&        from,
                                      const types::type&          type) -> bool {
     const auto& data{type.get_data()};
     const auto  declared{
@@ -406,7 +414,7 @@ class member_list {
     }};
 
     if (const auto st{data.as_opt<types::struct_t>()}) {
-        const bool foreign{&st->enclosing != &from};
+        const bool foreign{!members.is_own(st->enclosing)};
         for (usize i{0}; i < st->field_names.size(); ++i) {
             if (foreign && !st->is_field_public(i)) { continue; }
             members.add_field(st->field_names[i], st->fields[i]);
@@ -524,7 +532,7 @@ auto receiver_member_completions(const mod::module_manager&                  man
 
     member_list members{manager, type_names, module, member_reach::VALUE};
     const auto& value_type{read_through(*typed)};
-    bool        listed{add_value_members(members, relations, type_names, module, value_type)};
+    bool        listed{add_value_members(members, relations, type_names, value_type)};
 
     // An impl analysis applied to the type gives its methods to any type
     if (applied) {
@@ -614,8 +622,9 @@ auto field_name_completions(const mod::module_manager& manager,
     return out;
 }
 
-auto struct_field_completions(const mod::module_t& module, const completion_context& context)
-    -> json {
+auto struct_field_completions(const mod::module_manager& manager,
+                              const mod::module_t&       module,
+                              const completion_context&  context) -> json {
     PROFILE_FUNCTION();
     if (!context.dot) { return nullptr; }
     const auto& tree{module.ast};
@@ -640,11 +649,12 @@ auto struct_field_completions(const mod::module_t& module, const completion_cont
     }
     if (!found) { return nullptr; }
 
-    auto out = json::array();
+    const bool foreign{!manager.is_same_module(found->enclosing, module)};
+    auto       out = json::array();
     for (usize i{0}; i < found->field_names.size(); ++i) {
         const auto name{found->field_names[i]};
         if (std::ranges::contains(context.written, name)) { continue; }
-        if (&found->enclosing != &module && !found->is_field_public(i)) { continue; }
+        if (foreign && !found->is_field_public(i)) { continue; }
         json item = {
             {"label", std::string{name}},
             {"kind", std::to_underlying(completion_kind::FIELD)},

@@ -365,6 +365,11 @@ class module_manager {
         return std::as_const(*parent_).find_loaded(path);
     }
 
+    // Whether `a` and `b` are one file's module, as a revised one and the parent's it revises are
+    [[nodiscard]] auto is_same_module(const module_t& a, const module_t& b) const -> bool {
+        return &a == &b || (a.path == b.path && revised_.contains(a.path));
+    }
+
     // Records how the text of the parent's module at `path` lines up with its revision here
     auto note_shift(const std::filesystem::path& path, text_shift shift) -> void {
         revised_.insert_or_assign(path, std::move(shift));

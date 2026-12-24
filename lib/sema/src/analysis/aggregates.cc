@@ -1143,7 +1143,7 @@ auto analyzer::member_of(types::type& owner, std::string_view name, const source
                 const bool here{n->owner.get() == &u_};
                 // A member without `pub` is only reached from the module declaring its type
                 if (!here && !owner_mod.decl_at(decl).has(decl_flags::PUBLIC) &&
-                    n->owner->source.get() != u_.source.get()) {
+                    !comp_.ctx().modules.is_same_module(*n->owner->source, *u_.source)) {
                     const auto kind{default_name(owner.get_kind())};
                     return comp_.report(u_,
                                         src,

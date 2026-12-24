@@ -48,10 +48,11 @@ auto comp::modules::module_member(const module_ref& m,
                                   const source&     src) -> result<operand> {
     const auto& target{*m.target};
     const auto& uir{*target.uir};
+    const bool  own{c_.ctx_.modules.is_same_module(*target.source, *user.source)};
     for (const auto decl : uir.root_namespace().decls) {
         const auto& d{uir.decl_at(decl)};
         if (uir.string(d.name) != name) { continue; }
-        if (target.index != user.index && !d.has(decl_flags::PUBLIC)) {
+        if (!own && !d.has(decl_flags::PUBLIC)) {
             // The declaration is in another file, which is where `pub` goes
             std::vector<diagnostic_fix> fixes;
             const auto written{d.node ? target.source->ast.get_as_opt<ast::decl_stmt>(*d.node)
@@ -78,9 +79,7 @@ auto comp::modules::module_member(const module_ref& m,
     std::vector<std::string_view> candidates;
     for (const auto decl : uir.root_namespace().decls) {
         const auto& d{uir.decl_at(decl)};
-        if (target.index == user.index || d.has(decl_flags::PUBLIC)) {
-            candidates.emplace_back(uir.string(d.name));
-        }
+        if (own || d.has(decl_flags::PUBLIC)) { candidates.emplace_back(uir.string(d.name)); }
     }
     const auto node{src.as_opt<ast::node_id>()};
     auto       help{node ? sema::spelling_help_for(

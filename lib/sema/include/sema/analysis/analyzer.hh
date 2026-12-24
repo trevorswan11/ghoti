@@ -1058,8 +1058,9 @@ class analyzer {
     // Whether this analysis may reach the private fields of a type declared in `enclosing`: in
     // that module, or in an interface's default method for an impl that module writes
     [[nodiscard]] auto may_read_private(const mod::module_t& enclosing) const -> bool {
-        if (&enclosing == u_.source.get()) { return true; }
-        return impl_ && impl_->entry->owner->source.get() == &enclosing;
+        const auto& modules{comp_.ctx().modules};
+        if (modules.is_same_module(enclosing, *u_.source)) { return true; }
+        return impl_ && modules.is_same_module(enclosing, *impl_->entry->owner->source);
     }
     // What a reference refers to, loaded, and any other operand as it is
     [[nodiscard]] auto read_through_reference(const operand& op, const source& src)
