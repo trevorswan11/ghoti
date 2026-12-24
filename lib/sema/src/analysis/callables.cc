@@ -1106,8 +1106,8 @@ auto callables::call_thunk(instance& body, gsl::span<const ref> args, const sour
         const use_site site{.what      = use_site::kind::ARGUMENT,
                             .arg_index = i + 1,
                             .callee    = a_.comp_.callee_name(body)};
-        const auto given{TRY(calls{a_}.argument_for(*impl.params[i], args[i], site, src))};
-        const auto coerced{TRY(a_.coerce_to(given, *impl.params[i], src, site))};
+        const auto     given{TRY(calls{a_}.argument_for(*impl.params[i], args[i], site, src))};
+        const auto     coerced{TRY(a_.coerce_to(given, *impl.params[i], src, site))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
     if (comp::entry{a_.comp_}.tracks_caller(body)) {
@@ -1149,8 +1149,8 @@ auto callables::call_closure(const operand&       callee,
         const use_site site{.what      = use_site::kind::ARGUMENT,
                             .arg_index = i + 1,
                             .callee    = a_.comp_.callee_name(body)};
-        const auto given{TRY(calls{a_}.argument_for(*body.params[i], args[i], site, src))};
-        const auto coerced{TRY(a_.coerce_to(given, *body.params[i], src, site))};
+        const auto     given{TRY(calls{a_}.argument_for(*body.params[i], args[i], site, src))};
+        const auto     coerced{TRY(a_.coerce_to(given, *body.params[i], src, site))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
     if (comp::entry{a_.comp_}.tracks_caller(body)) {

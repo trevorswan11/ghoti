@@ -567,7 +567,7 @@ namespace {
     case tag::cmp_lt:
     case tag::cmp_le:
     case tag::cmp_gt:
-    case tag::cmp_ge:    return std::vector{d.bin.lhs, d.bin.rhs};
+    case tag::cmp_ge:       return std::vector{d.bin.lhs, d.bin.rhs};
     case tag::neg:
     case tag::neg_wrap:
     case tag::pos:
@@ -575,7 +575,7 @@ namespace {
     case tag::bool_not:
     case tag::negated_type:
     case tag::bit_not:      return std::vector{d.un.operand};
-    case tag::let_value: {
+    case tag::let_value:    {
         record_reader rec{m, d.pl.extra};
         rec.skip_str().skip_ref();
         return std::vector{*rec.ref_field()};
