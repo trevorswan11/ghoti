@@ -781,7 +781,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
                 continue;
             }
             const auto required_name{c_.ctx_.type_display_name(*required.type)};
-            if (auto never{denial_note(*applied.target, *required.type)}) {
+            if (const auto never{denial_note(*applied.target, *required.type)}) {
                 DISCARD(c_.report(u,
                                   site,
                                   sema::error::IMPL_CONTRADICTS_NEGATIVE,

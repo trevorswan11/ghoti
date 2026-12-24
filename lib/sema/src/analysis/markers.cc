@@ -128,7 +128,7 @@ auto comp::markers::borrow_obstacle(types::type& pointee, bool is_mut, marker wh
 auto comp::markers::shape_obstacle(types::type& target, marker what, inquiry& q)
     -> result<stdx::option<std::string>> {
     using types::type_kind;
-    const auto  nothing{stdx::option<std::string>{}};
+    auto        nothing{stdx::option<std::string>{}};
     const bool  is_mut{target.get_key().get_mut() == types::mut::MUTABLE};
     const auto& data{target.get_data()};
     switch (target.get_kind()) {

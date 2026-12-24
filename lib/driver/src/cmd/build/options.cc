@@ -673,7 +673,7 @@ auto compilation::run_astgen(bool for_test_executable)
         (*root)->state = mod::module_state::PARSED;
     }
 
-    const auto lower{[&]() -> stdx::result<std::vector<sema::astgen::lowered_module>, clap::error> {
+    const auto lower{[&] -> stdx::result<std::vector<sema::astgen::lowered_module>, clap::error> {
         auto cfg{sema::cfg_context::from(ctx_)};
         cfg.testing = cfg.testing || for_test_executable;
         auto made{sema::astgen::lower_reachable(

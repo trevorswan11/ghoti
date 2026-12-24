@@ -74,20 +74,20 @@ auto write_shared(const tempdir&           dir,
 }
 
 // A stand-in C library's start objects: `_start` calls the program's `main` and never returns
-constexpr std::string_view FAKE_CRT1{R"(
+constexpr std::string_view FAKE_START{R"(
     extern("c", "main") const program: fn(argc: c_int, argv: ^^u8, envp: ^^u8): c_int;
     export("_start") const start = fn(): noreturn {
         _ = program(0, nullptr, nullptr);
         while (true) {}
     };
 )"};
-constexpr std::string_view FAKE_CRTI{R"(export("_init") const init = fn(): void {};)"};
-constexpr std::string_view FAKE_CRTN{R"(export("_fini") const fini = fn(): void {};)"};
+constexpr std::string_view FAKE_INIT{R"(export("_init") const init = fn(): void {};)"};
+constexpr std::string_view FAKE_FINI{R"(export("_fini") const fini = fn(): void {};)"};
 
 auto write_fake_c_library(const tempdir& dir) -> void {
-    write_object(FAKE_CRT1, dir.path / "crt1.o");
-    write_object(FAKE_CRTI, dir.path / "crti.o");
-    write_object(FAKE_CRTN, dir.path / "crtn.o");
+    write_object(FAKE_START, dir.path / "crt1.o");
+    write_object(FAKE_INIT, dir.path / "crti.o");
+    write_object(FAKE_FINI, dir.path / "crtn.o");
     write_shared(dir, "libc.so");
 }
 

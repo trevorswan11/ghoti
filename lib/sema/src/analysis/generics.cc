@@ -105,9 +105,9 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
 }
 
 // The part of `given` a parameter's `auto` stands for, behind the pointers its type writes
-[[nodiscard]] auto auto_part(types::type& declared, types::type& given) -> types::type& {
-    auto* want{&declared};
-    auto* have{&given};
+[[nodiscard]] auto auto_part(const types::type& declared, types::type& given) -> types::type& {
+    const auto* want{&declared};
+    auto*       have{&given};
     while (want->get_kind() != types::type_kind::AUTO) {
         const auto inner{element_of(*want)};
         const auto behind{element_of(*have)};

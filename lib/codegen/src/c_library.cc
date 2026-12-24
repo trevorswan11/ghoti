@@ -245,8 +245,8 @@ auto elf_c_library_in(const std::filesystem::path& dir, const llvm::Triple& trip
     -> stdx::option<elf_c_library> {
     const bool shared{is_file(dir / "libc.so")};
     if (!shared && !is_file(dir / "libc.a")) { return stdx::none; }
-    const elf_c_library found{.dir = dir, .shared = shared};
-    const auto          starts{found.start_objects()};
+    elf_c_library found{.dir = dir, .shared = shared};
+    const auto    starts{found.start_objects()};
     if (!std::ranges::all_of(starts, is_file) || !is_file(found.end_object())) {
         return stdx::none;
     }

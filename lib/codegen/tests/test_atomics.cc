@@ -141,7 +141,7 @@ TEST_CASE("@spinLoopHint lowers to the target's pause instruction, or to nothing
                                       triple,
                                       false)};
     codegen::initialize_all_targets();
-    auto       machine{UNWRAP(codegen::create_target_machine({.triple_str = std::string{triple}}))};
+    const auto machine{UNWRAP(codegen::create_target_machine({.triple_str = std::string{triple}}))};
     const auto llvm_mod{UNWRAP(helpers::emit_llvm_ir(
         *ctx, context, {.target_machine = machine.get(), .level = target::opt_level::O0}))};
     const auto ir{helpers::ir_text(*llvm_mod)};
