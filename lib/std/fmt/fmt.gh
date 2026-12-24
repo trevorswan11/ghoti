@@ -461,6 +461,84 @@ test Skip "leaves a field out of a derived Debug, where std.cmp.Skip doesn't" {
     check(".{ .key = 1, .hits = 3 }", "{:?}", c)?;
 }
 
+@[testing] const Bare = struct { x: i32 };
+
+test format "refuses at compile time what a placeholder can't print" {
+    let bare: Bare = .{ .x = 1 };
+    let cached: Cached = .{ .key = 1, .scratch = .{ .lo = 0, .hi = 1 }, .hits = 3 };
+
+    // A type with no Debug, and one with only Debug under `{}`
+    testing.expect_equal(
+        @compileErrors({
+            _ = count("{:?}", bare);
+        }),
+        &.{ .unsatisfied_bound },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            _ = count("{}", cached);
+        }),
+        &.{ .compile_error_reached },
+    )?;
+
+    // A tuple is never displayed, and is debugged only when each element can be
+    testing.expect_equal(
+        @compileErrors({
+            _ = count("{}", .{ 1, true });
+        }),
+        &.{ .compile_error_reached },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            _ = count("{:?}", .{ 1, bare });
+        }),
+        &.{ .unsatisfied_bound },
+    )?;
+}
+
+@[testing, derive(Debug)] const Skipping = fn(comptime T: type): type {
+    return struct {
+        @[mark(Skip)] pub inner: T,
+        pub n: u8,
+    };
+};
+
+@[testing, derive(Debug)] const CmpSkipping = fn(comptime T: type): type {
+    return struct {
+        @[mark(std.cmp.Skip)] pub inner: T,
+    };
+};
+
+test Debug "a derived one needs each field's Debug, except a field Skip marks" {
+    let boxed: Boxed(Bare) = .{ .inner = .{ .x = 1 } };
+    testing.expect_equal(
+        @compileErrors({
+            _ = count("{:?}", boxed);
+        }),
+        &.{ .unsatisfied_bound },
+    )?;
+
+    let skipping: Skipping(Bare) = .{ .inner = .{ .x = 1 }, .n = 2 };
+    check(".{ .n = 2 }", "{:?}", skipping)?;
+
+    // `std.cmp.Skip` is for the comparisons and the hash, so the field still needs Debug
+    comptime testing.expect(!@implements(CmpSkipping(Bare), Debug))?;
+}
+
+test Debug "a move-only value passed by value is copied, which is an error" {
+    testing.expect_equal(
+        @compileErrors({
+            let token: Token = .{ .id = 7 };
+            _ = count("{:?}", move token);
+        }),
+        &.{ .move_only_copy },
+    )?;
+    testing.expect(!@compiles({
+        let token: Token = .{ .id = 7 };
+        _ = count("{:?}", token);
+    }))?;
+}
+
 pub const Case = enum : u1 { lower, upper };
 
 /// Writes `fmt` to `w`, replacing each placeholder with its formatted argument.

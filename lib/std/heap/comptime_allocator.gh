@@ -71,6 +71,16 @@ const sum_of_squares = fn(allocator: std.mem.Allocator, n: usize): std.Result(us
     return .ok(total);
 };
 
+test ComptimeAllocator "is an error to use at runtime" {
+    testing.expect_equal(
+        @compileErrors({
+            let mut list: std.ArrayList(i32) = .new();
+            list.push(std.heap.comptime_allocator, 1)!;
+        }),
+        &.{ .comptime_mut_address_of },
+    )?;
+}
+
 test ComptimeAllocator "an ArrayList grows, is read and freed at compile time" {
     const total = sum_of_squares(std.heap.comptime_allocator, 100uz)?;
     testing.expect_equal(total, 328350uz)?;

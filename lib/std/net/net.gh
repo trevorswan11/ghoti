@@ -606,10 +606,37 @@ pub const Address = union(enum) {
         return .ok(server.await?);
     };
 
+    test TcpListener "a socket is never copied" {
+        comptime testing.expect(!@implements(TcpListener, std.Copy))?;
+        comptime testing.expect(!@implements(TcpStream, std.Copy))?;
+        comptime testing.expect(!@implements(UdpSocket, std.Copy))?;
+    }
+
     test TcpListener "takes connections from `incoming`, and their lines from `lines`" {
         let mut ev = Loop.init(std.testing.allocator)?;
         defer ev.deinit();
         testing.expect_equal(ev.run(lines_over_tcp(&mut ev))??, 3)?;
+    }
+
+    /// Opens a socket on a virtual loop at compile time, where there is no network
+    @[testing] const dial_at_compile_time = fn(): u32 {
+        if comptime {
+            let mut ev = std.async.Loop.init_virtual(std.heap.comptime_allocator);
+            defer ev.deinit();
+            let made = ev.run(TcpStream.connect(&mut ev, Address.localhost(80)));
+            return if (made.is_ok()) 1 else 2;
+        } else {
+            return 0;
+        }
+    };
+
+    test TcpStream "a socket can't be opened at compile time, even on a virtual loop" {
+        testing.expect_equal(
+            @compileErrors({
+                _ = comptime dial_at_compile_time();
+            }),
+            &.{ .comptime_evaluation_failed },
+        )?;
     }
 
     test TcpStream "echoes over loopback" {

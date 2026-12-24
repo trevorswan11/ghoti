@@ -387,6 +387,12 @@ const wake_main = fn(ctx: ^mut opaque) callconv(.c): void {
     return .ok(a.await + b.await * 10 + c.await * 100);
 };
 
+test Loop "is never copied, nor is a task or a group" {
+    comptime testing.expect(!@implements(Loop, std.Copy))?;
+    comptime testing.expect(!@implements(Task(i32), std.Copy))?;
+    comptime testing.expect(!@implements(Group, std.Copy))?;
+}
+
 test Loop "a virtual clock jumps straight to each deadline, in order" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
     defer ev.deinit();
@@ -414,6 +420,26 @@ test Loop "a virtual clock jumps straight to each deadline, in order" {
 
 test Loop "runs tasks and timers at compile time on a virtual clock" {
     testing.expect_equal(SPAWNED, 3 + 10 + 200 + 30)?;
+}
+
+/// Makes a loop over the OS at compile time, where there is no OS to ask
+@[testing] const real_at_compile_time = fn(): u32 {
+    if comptime {
+        let mut ev = Loop.init(std.heap.comptime_allocator).unwrap();
+        defer ev.deinit();
+        return 0;
+    } else {
+        return 1;
+    }
+};
+
+test Loop "one over the OS can't be made at compile time" {
+    testing.expect_equal(
+        @compileErrors({
+            _ = comptime real_at_compile_time();
+        }),
+        &.{ .comptime_evaluation_failed },
+    )?;
 }
 
 @cfg (std.os.HAS_BACKEND) {

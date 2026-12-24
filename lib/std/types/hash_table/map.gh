@@ -485,6 +485,10 @@ impl(K: type, V: type, H: type) std.Clone for HashMap(K, V, H) where K: Hashable
     const Error = AllocError;
 }
 
+test HashMap "is never copied" {
+    comptime testing.expect(!@implements(HashMap(u32, u32), std.Copy))?;
+}
+
 test HashMap "insert, get and remove" {
     let mut map: HashMap(u32, u32) = .new();
     defer map.deinit(testing.allocator);
