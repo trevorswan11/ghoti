@@ -365,8 +365,7 @@ class module_manager {
         return std::as_const(*parent_).find_loaded(path);
     }
 
-    // Whether `a` and `b` are one file's module, as a revised one and the parent's it revises are.
-    // A type declared outside the revised bodies still belongs to the parent's.
+    // Whether `a` and `b` are one file's module, as a revised one and the parent's it revises are
     [[nodiscard]] auto is_same_module(const module_t& a, const module_t& b) const -> bool {
         return &a == &b || (a.path == b.path && revised_.contains(a.path));
     }
