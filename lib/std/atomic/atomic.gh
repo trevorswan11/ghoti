@@ -461,6 +461,115 @@ test Atomic "formats as the value it holds, alone and as a field" {
     )?;
 }
 
+@[testing] const Plain = struct { x: u32 };
+
+test Atomic "refuses a value with no atomic width" {
+    unroll for ([_]type{ Plain, [2]u8, []u8, u24, u7, f80 }) |T| {
+        testing.expect_equal(
+            @compileErrors({
+                let a: Atomic(T) = undefined;
+                _ = &a;
+            }),
+            &.{ .compile_error_reached },
+        )?;
+    }
+}
+
+test Atomic "refuses an operation its value has no meaning for" {
+    testing.expect_equal(
+        @compileErrors({
+            let flag: Atomic(bool) = .new(true);
+            _ = flag.fetch_add(true, .seq_cst);
+        }),
+        &.{ .compile_error_reached },
+    )?;
+    testing.expect(!@compiles({
+        let flag: Atomic(bool) = .new(true);
+        _ = flag.fetch_max(true, .seq_cst);
+    }))?;
+    testing.expect(!@compiles({
+        let light: Atomic(Light) = .new(.red);
+        _ = light.fetch_or(.green, .seq_cst);
+    }))?;
+    testing.expect(!@compiles({
+        let level: Atomic(f64) = .new(1);
+        _ = level.fetch_and(1, .seq_cst);
+    }))?;
+    testing.expect(!@compiles({
+        let level: Atomic(f64) = .new(1);
+        _ = level.fetch_nand(1, .seq_cst);
+    }))?;
+    testing.expect(!@compiles({
+        let at: Atomic(^Plain) = .new(@ptrFromInt(^Plain, 8));
+        _ = at.fetch_xor(@ptrFromInt(^Plain, 8), .seq_cst);
+    }))?;
+
+    // The same calls compile on a value they have a meaning for
+    testing.expect(@compiles({
+        let count: Atomic(u32) = .new(1);
+        _ = count.fetch_add(1, .seq_cst) + count.fetch_max(2, .seq_cst);
+        _ = count.fetch_or(4, .seq_cst) + count.fetch_nand(8, .seq_cst);
+    }))?;
+}
+
+test Atomic "checks each operation's memory order at the call" {
+    let a: Atomic(u32) = .new(1);
+    testing.expect_equal(
+        @compileErrors({
+            _ = a.load(.release);
+        }),
+        &.{ .type_mismatch },
+    )?;
+    testing.expect(!@compiles({
+        a.store(1, .acquire);
+    }))?;
+    testing.expect(!@compiles({
+        _ = a.compare_exchange(1, 2, .relaxed, .seq_cst);
+    }))?;
+    testing.expect(!@compiles({
+        _ = a.compare_exchange_weak(1, 2, .seq_cst, .release);
+    }))?;
+    testing.expect(@compiles({
+        a.store(a.load(.acquire), .release);
+        _ = a.compare_exchange(1, 2, .seq_cst, .relaxed);
+    }))?;
+}
+
+test Atomic "is never copied, and never a const" {
+    let a: Atomic(u32) = .new(1);
+    testing.expect_equal(
+        @compileErrors({
+            let b = a;
+            _ = &b;
+        }),
+        &.{ .move_only_copy },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            let read = fn(): u32 {
+                return a.load(.relaxed);
+            };
+
+            _ = read();
+        }),
+        &.{ .move_only_copy },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            const fixed: Atomic(u32) = .new(1);
+            _ = &fixed;
+        }),
+        &.{ .const_holds_mutable_field },
+    )?;
+    testing.expect(@compiles({
+        let read = fn(): u32 |&a| {
+            return a.load(.relaxed);
+        };
+
+        _ = read();
+    }))?;
+}
+
 test Atomic "is Send, Sync and Owned whatever it holds" {
     unroll for ([_]type{ u32, bool, f32, Light, ^mut u8 }) |T| {
         testing.expect(@implements(Atomic(T), std.Send))?;
