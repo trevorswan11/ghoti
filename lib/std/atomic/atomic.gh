@@ -6,7 +6,7 @@ pub const MemoryOrder = builtin.MemoryOrder;
 pub const AtomicRmwOp = builtin.AtomicRmwOp;
 
 /// Tells the processor the code is spinning while it waits for another thread.
-/// Call it between the tries of a loop that waits on an `Atomic`.
+/// This is meant to be called between the tries of a loop that waits on an `Atomic`.
 pub const spin_loop_hint = fn(): void {
     @spinLoopHint();
 };
@@ -19,8 +19,9 @@ test spin_loop_hint "returns, at runtime and at compile time" {
 /// Whether the target reads and writes 128 bits atomically.
 const HAS_WIDE = @targetArch() == .x86_64 or @targetArch() == .aarch64;
 
-/// What an `Atomic(T)` holds in memory: an enum's backing integer, and `T` itself otherwise.
-/// A `T` that no atomic instruction of the target takes is a compile error.
+/// What an `Atomic(T)` actually holds in memory.
+/// - Enums are stored as their backing integer, and itself otherwise.
+/// - A `T` that no atomic instruction of the target takes is a compile error.
 const Repr = fn(comptime T: type): type {
     const info = @typeInfo(T);
     if comptime (info == .enum) {
@@ -46,16 +47,17 @@ const Repr = fn(comptime T: type): type {
     return T;
 };
 
-/// A `T` that any number of threads read and write at once, each access one indivisible step.
+/// A `T` that any number of threads read and write at the same time.
 ///
-/// `T` is an integer, a `bool`, an enum, a pointer or a float, at a width the target has an
-/// atomic instruction for: 8, 16, 32 or 64 bits, and 128 on x86_64 and aarch64.
+/// `T` must be an integer, `bool`, enum, pointer, or float, at a width the target has an
+/// atomic instruction for. These must be standard widths (power of two) when appropriate
+/// with only 128 bits being supported on x86_64 and aarch64.
 ///
-/// - Every operation takes `&self`, so a `let` binding or a shared reference is enough.
-/// - Each takes its `MemoryOrder` as a compile-time constant, e.g. `a.load(.acquire)`.
-/// - The value is aligned to its size.
-/// - It is move-only: share it by reference, or read it out with `load` or `into_inner`.
-/// - At compile time each operation is the plain read or write.
+/// - Every operation takes `&self` so declarations need not be `mut`
+/// - Each takes its `MemoryOrder` as a compile-time constant
+/// - The value is aligned to its size
+/// - It is move-only and thus must be shared by reference or read with `load` or `into_inner`
+/// - At compile time each operation is the plain read or write
 pub const Atomic = fn(comptime T: type): type {
     return struct {
         @[align(@sizeOf(Repr(T)))] mut value: Repr(T),
@@ -69,7 +71,7 @@ pub const Atomic = fn(comptime T: type): type {
         const IS_BOOL = INFO == .bool;
         const IS_POINTER = INFO == .pointer;
 
-        /// What `fetch_add` and `fetch_sub` take: a count of elements for a pointer, else a `T`.
+        /// Acount of elements for a pointer, otherwise a `T`.
         pub const Step = if (IS_POINTER) usize else T;
 
         /// Makes an atomic that holds `value`.
@@ -93,6 +95,7 @@ pub const Atomic = fn(comptime T: type): type {
         };
 
         /// Writes `desired` if the value is `expected`.
+        ///
         /// Returns `.ok` with the old value when it wrote, and `.err` with the value it found
         /// when it didn't.
         ///
@@ -119,8 +122,10 @@ pub const Atomic = fn(comptime T: type): type {
             return if (swapped) .ok(from_repr(found)) else .err(from_repr(found));
         };
 
-        /// Like `compare_exchange`, but may fail though the value is `expected`.
-        /// It is cheaper on some targets, and is meant for a loop that tries again.
+        /// Writes `desired` if the value is `expected`.
+        ///
+        /// This is like `compare_exchange` but it may fail even if the value is `expected`.
+        /// It is cheaper on some targets. This is primarily meant for a loop.
         pub const compare_exchange_weak = fn(
             &self,
             expected: T,
@@ -141,7 +146,7 @@ pub const Atomic = fn(comptime T: type): type {
             return if (swapped) .ok(from_repr(found)) else .err(from_repr(found));
         };
 
-        /// The value itself, which nothing else can reach while this borrow lasts.
+        /// The value itself, which nothing else should reach while this borrow lasts.
         pub const get_mut = fn(&mut self): &mut T {
             if comptime (IS_ENUM) {
                 return &mut *@ptrCast(^mut T, ^mut self.value);
@@ -244,7 +249,7 @@ pub const Atomic = fn(comptime T: type): type {
             }
         };
 
-        /// Moves a pointer by `count` elements, as one add of the bytes to its address.
+        /// Moves a pointer by `count` elements
         const step_by = fn(
             &self,
             count: usize,
@@ -268,7 +273,7 @@ pub const Atomic = fn(comptime T: type): type {
 // Every access is one indivisible step, so any number of threads may hold `&Atomic(T)`
 impl(T: type) std.Sync for Atomic(T) {}
 
-// An atomic pointer is an address handed from thread to thread, which is what it is for
+// An atomic pointer is an address handed from thread to thread
 impl(T: type) std.Send for Atomic(T) {}
 
 @[testing] const Light = enum { red, amber, green };
@@ -298,7 +303,7 @@ test Atomic "compare_exchange writes only over the value it expects" {
 test Atomic "compare_exchange_weak succeeds in a retry loop" {
     let total: Atomic(u32) = .new(1);
     let mut seen = total.load(.relaxed);
-    while (true) {
+    loop {
         let .err(|found|) =
             total.compare_exchange_weak(seen, seen * 2, .acq_rel, .relaxed) else break;
         seen = found;
