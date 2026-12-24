@@ -2315,3 +2315,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `builtin.CompileError`, also named `std.meta.CompileError`, is an enum with a variant per error the analysis reports, the printed code in lower case: `error[MOVE_ONLY_COPY]` is `.move_only_copy`. The codes are less stable than the rest of the language
     - A test can now assert that code is refused: `testing.expect_equal(@compileErrors({ ... }), &.{.move_only_copy})?`
     - A generator's or a future's body is laid out once, so a probe that reaches one leaves it to be analyzed with the rest of the program
+- Fixed: a slice of `fn` values aborted the build when indexed at runtime or iterated, and crashed the program when indexed by a constant (#1531). `fs[i]()`, `for (fs) |f|`, `fs.ptr[i]()` and writes through a `[]mut fn(...)` all work
+    - A pointer to memory that holds a `fn(...)`, such as `fs.ptr`, `^f` of a local or a generic's `^mut T`, is its own type, shown as `^(fn(...))` in messages. It converts to a `^fn(...)`, which takes the callable held there, but a `^fn(...)` doesn't convert back
+    - A `&T` or `|&f|` that refers to a `fn(...)` can be called: `f()`
