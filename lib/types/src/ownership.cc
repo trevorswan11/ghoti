@@ -54,12 +54,14 @@ struct held_part {
     const type& part; // the part's type
 };
 
-// Marked `@[move_only]`, or pinned where it is as a frame or a `@[pinned]` struct is
+// Whether a closure keeps the captured value itself, not a reference to it
+[[nodiscard]] auto holds_capture(const closure_capture& capture) noexcept -> bool {
+    return capture.mode == capture_mode::VALUE || capture.mode == capture_mode::OWNED;
+}
+
+// Whether `t` itself is barred from a copy, whatever it holds
 [[nodiscard]] auto never_copied(const move_only_set& marked, const type& t) noexcept -> bool {
-    if (marked.contains(&t) || t.get_kind() == type_kind::FRAME) { return true; }
-    // A copy of a struct with a `mut` field would change apart from the one it was copied from
-    const auto st{t.get_data().as_opt<types::struct_t>()};
-    return st && (st->is_pinned || st->has_mutable_field());
+    return copy_bar_of(marked, t).has_value();
 }
 
 [[nodiscard]] auto move_only_part(const move_only_set& marked, const type& t)
@@ -86,10 +88,28 @@ struct held_part {
         arr && is_move_only(marked, arr->underlying)) {
         return held_part{"[..]", arr->underlying};
     }
+    if (const auto fn{t.get_data().as_opt<types::closure_t>()}) {
+        for (const auto& capture : fn->captures) {
+            if (!holds_capture(capture) || !is_move_only(marked, *capture.captured_type)) {
+                continue;
+            }
+            return held_part{fmt::format(".{}", capture.name), *capture.captured_type};
+        }
+    }
     return stdx::none;
 }
 
 } // namespace
+
+auto copy_bar_of(const move_only_set& marked, const type& t) noexcept -> stdx::option<copy_bar> {
+    if (marked.contains(&t)) { return copy_bar::MARKED; }
+    if (t.get_kind() == type_kind::FRAME) { return copy_bar::FRAME; }
+    const auto st{t.get_data().as_opt<types::struct_t>()};
+    if (st && st->is_pinned) { return copy_bar::PINNED; }
+    // A copy of a struct with a `mut` field would change apart from the one it was copied from
+    if (st && st->has_mutable_field()) { return copy_bar::MUTABLE_FIELD; }
+    return stdx::none;
+}
 
 auto is_move_only(const move_only_set& marked, const type& t) noexcept -> bool {
     if (never_copied(marked, t)) { return true; }
@@ -103,6 +123,11 @@ auto is_move_only(const move_only_set& marked, const type& t) noexcept -> bool {
     }
     if (const auto arr{t.get_data().as_opt<types::array>()}) {
         return is_move_only(marked, arr->underlying);
+    }
+    if (const auto fn{t.get_data().as_opt<types::closure_t>()}) {
+        return std::ranges::any_of(fn->captures, [&](const auto& capture) {
+            return holds_capture(capture) && is_move_only(marked, *capture.captured_type);
+        });
     }
     return false;
 }

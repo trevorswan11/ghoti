@@ -4,6 +4,7 @@
 
 #include <ankerl/unordered_dense.h>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "types/type.hh"
 
@@ -14,6 +15,18 @@ namespace ghoti::types {
 
 // The types declared `@[move_only]`
 using move_only_set = ankerl::unordered_dense::set<const type*>;
+
+// What keeps a type itself from being copied, whatever it holds
+enum class copy_bar : u8 {
+    MARKED,        // declared `@[move_only]`
+    FRAME,         // a generator's or a future's frame
+    PINNED,        // a `@[pinned]` struct
+    MUTABLE_FIELD, // a struct with a `mut` field
+};
+// What bars `t` itself from a copy, none when only something it holds could
+[[nodiscard]] auto copy_bar_of(const move_only_set& marked, const type& t) noexcept
+    -> stdx::option<copy_bar>;
+
 // Whether `t` is in `marked` or holds such a value, so a by-value use of one needs `move`
 [[nodiscard]] auto is_move_only(const move_only_set& marked, const type& t) noexcept -> bool;
 // The way from `t` to the move-only value it holds, like `.conn.fd`: empty when `t` is marked
