@@ -972,6 +972,11 @@ namespace {
             subject = n->type.get();
             continue;
         }
+        // A `mut` or `volatile` view of a builtin type is that type, as a borrowed element is
+        if (auto& plain{*comp.ctx().pool.value_type(*subject)}; &plain != subject) {
+            subject = &plain;
+            continue;
+        }
         const auto pointee{subject->get_kind() == types::type_kind::REFERENCE
                                ? types::pointee_of(*subject)
                                : stdx::none};
