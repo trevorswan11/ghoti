@@ -118,6 +118,7 @@ auto comp::synthesized::synthesize_struct(nominal&                         n,
     const auto alignments{c_.ctx_.arena.make_span<stdx::option<types::alignment>>(fields.size())};
     const auto names{make_uninit_span<std::string_view>(c_.ctx_.arena, fields.size())};
     const auto publics{make_uninit_span<bool>(c_.ctx_.arena, fields.size())};
+    const auto mutables{make_uninit_span<bool>(c_.ctx_.arena, fields.size())};
     const auto markers{
         c_.ctx_.arena.make_span<gsl::span<const gsl::not_null<types::type*>>>(fields.size())};
     const auto valid{c_.ctx_.arena.make_span<stdx::option<types::valid_range>>(fields.size())};
@@ -126,6 +127,7 @@ auto comp::synthesized::synthesize_struct(nominal&                         n,
         alignments[i]  = fields[i].alignment;
         names[i]       = c_.lasting_name(fields[i].name);
         publics[i]     = fields[i].is_public;
+        mutables[i]    = fields[i].is_mutable;
         markers[i]     = c_.lasting_markers(fields[i].markers);
         valid[i]       = fields[i].valid;
         n.synthetic_defaults.emplace_back(fields[i].default_value);
@@ -148,7 +150,8 @@ auto comp::synthesized::synthesize_struct(nominal&                         n,
                                      valid,
                                      gsl::span<const bool>{},
                                      false,
-                                     is_declared);
+                                     is_declared,
+                                     gsl::span<const bool>{mutables});
     n.state       = nominal_state::RESOLVED;
     n.synthesized = true;
 }
@@ -548,6 +551,9 @@ auto synthesized::descriptor_fields(ip::index        desc,
             field.alignment = types::make_alignment(static_cast<u64>(alignment));
         }
         field.is_public = is_pub && *is_pub;
+        const auto mut_index{TRY(known_field(*element, "is_mut", src))};
+        const auto is_mut{mut_index ? known_as<bool>(pool, *mut_index) : stdx::none};
+        field.is_mutable = is_mut && *is_mut;
         out.emplace_back(std::move(field));
     }
 
@@ -611,6 +617,18 @@ auto synthesized::builtin_struct(inst_id inst, gsl::span<const ref> args, const 
     TRY(descriptor_excludes(desc, fields, !is_extern && !is_packed, src));
     const auto is_tuple_index{TRY(known_field(desc, "is_tuple", src))};
     const auto is_tuple{is_tuple_index ? known_as<bool>(pool, *is_tuple_index) : stdx::none};
+    const auto anonymous_at{TRY(known_field(desc, "is_anonymous", src))};
+    const auto unnamed{anonymous_at ? known_as<bool>(pool, *anonymous_at) : stdx::none};
+    // Only a declared struct that isn't bit-packed has a field to write apart from the rest
+    const bool structural{(is_tuple && *is_tuple) || (unnamed && *unnamed)};
+    const bool has_mut{std::ranges::any_of(fields, &synthetic_field::is_mutable)};
+    if (has_mut && (structural || (is_packed && !is_extern))) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::ILLEGAL_MUTABLE_FIELD,
+                               "'@Struct': a packed struct, a tuple or an anonymous struct can't "
+                               "have a `mut` field");
+    }
     if (is_tuple && *is_tuple) {
         return built_tuple(fields, is_extern, is_packed || is_declared, src);
     }

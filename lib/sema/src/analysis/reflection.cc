@@ -368,6 +368,7 @@ auto reflection::struct_info(types::type& type, const source& src) -> result<ip:
                                       : gsl::span<const gsl::not_null<types::type*>>{})},
             info_field{"excludes", TRY(info_excludes(st.valid_of(i), st.type_at(i), src))},
             info_field{"is_flattened", info_bool(st.is_field_flattened(i))},
+            info_field{"is_mut", info_bool(st.is_field_mutable(i))},
         };
         fields.emplace_back(TRY(info_struct("StructFieldInfo", field, src)));
     }

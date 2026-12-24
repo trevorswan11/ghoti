@@ -219,6 +219,10 @@ auto analyzer::analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result
 }
 
 auto analyzer::check_store(const comptime_place& p, const source& src) -> result<void> {
+    if (p.read_only) {
+        return comp_.report(
+            u_, src, sema::error::ASSIGNMENT_TO_CONST, std::string{ASSIGN_CONSTANT});
+    }
     auto& alloc{comp_.alloc_at(p)};
     // Initializers may run in any order, so none may change what another reads
     if (alloc.lasting && !alloc.heap && comp_.in_initializer()) {
@@ -912,7 +916,9 @@ auto analyzer::frozen_block(u32 alloc, frozen_values& done, const source& src)
     const auto frozen{TRY(freeze_value(contents, done, src))};
     comp_.alloc_at(p).heap->frozen_value = frozen;
 
-    auto& global{comp_.gir().add_global(name, type, true, stdx::none, gir::linkage::INTERNAL)};
+    // Memory that holds a `mut` field is still written once it is a global
+    auto& global{comp_.gir().add_global(
+        name, type, !types::holds_mutable_field(type), stdx::none, gir::linkage::INTERNAL)};
     global.const_init.emplace(frozen);
     return name;
 }
@@ -1607,6 +1613,7 @@ auto analyzer::comptime_field_place(const comptime_place& p,
 
     auto inner{p};
     inner.path.emplace_back(comptime_step{static_cast<u32>(index), &*field});
+    inner.read_only = p.read_only && !st->is_field_mutable(index);
     return operand{std::move(inner)};
 }
 
@@ -1803,7 +1810,21 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
         value = TRY(concrete(init, src));
     }
 
-    if (is_comptime()) { return value; }
+    if (is_comptime()) {
+        // A value with a `mut` field is written where it is bound, so it gets memory of its own
+        const auto known{comptime_value(value)};
+        if (known && !comp_.constants().is_type(*known) &&
+            TRY(comp_.holds_mutable_field(u_, src, type_of(value)))) {
+            auto bound{comp_.new_alloc({.type                = type_of(value),
+                                        .contents            = {.whole = *known, .parts = {}},
+                                        .frame               = frame_,
+                                        .runtime_depth       = absolute_runtime_depth(),
+                                        .keeps_comptime_type = false})};
+            bound.read_only = true;
+            return operand{std::move(bound)};
+        }
+        return value;
+    }
     if (types::is_vector(type_of(value))) {
         TRY(require_runtime(src));
 
@@ -1850,9 +1871,11 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
         builder_.emit_store(slot, TRY(as_runtime(value, src))).is_initializer = true;
     }
 
-    // An immutable binding of a known value reads as that value at compile time
-    const bool undefined_init{init_index &&
-                              known_is<ip::undefined_value>(comp_.constants(), *init_index)};
+    // An immutable binding of a known value reads as that value at compile time, unless a `mut`
+    // field lets it change
+    const bool undefined_init{
+        (init_index && known_is<ip::undefined_value>(comp_.constants(), *init_index)) ||
+        TRY(comp_.holds_mutable_field(u_, src, type))};
     name_variable(slot_value{.address = gir::value{slot, type}, .type = &type}, name, src);
     // A closure's environment is a body's `&mut self`, so its binding is always writable
     return slot_value{.address    = gir::value{slot, type},
@@ -2005,6 +2028,17 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     if (!known) {
         return comp_.report(
             u_, init_src, sema::error::COMPTIME_MUT_NOT_FOLDABLE, std::string{CONST_CONSTANT});
+    }
+
+    // A `mut` field changes at runtime, which a value folded wherever it is read can't
+    if (!comp_.constants().is_type(*known) &&
+        TRY(comp_.holds_mutable_field(u_, src, type_of(yielded)))) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::CONST_HOLDS_MUTABLE_FIELD,
+                            fmt::format("A `const` can't be a '{}', which holds a `mut` field and "
+                                        "so changes at runtime; declare it `let`",
+                                        comp_.ctx().type_display_name(type_of(yielded))));
     }
 
     // A type declared here is named for the local, `Local` rather than `struct`
@@ -2565,14 +2599,22 @@ auto analyzer::declaration_use(const operand& value, bool as_place, const source
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_EVALUATION_FAILED,
-                            "A `let mut` global changes at runtime, so it isn't known at compile "
-                            "time");
+                            global->is_mutable
+                                ? "A `let mut` global changes at runtime, so it isn't known at "
+                                  "compile time"
+                                : "A global that holds a `mut` field changes at runtime, so it "
+                                  "isn't known at compile time");
     }
 
     auto&      type{*global->type};
-    const auto address{builder_.emit_global_addr(std::string{global->symbol}, type, false)};
-    place      slot{.address = gir::value{address, type}, .pointee = &type, .is_mutable = true};
+    const auto slot{live_global_place(*global)};
     if (as_place) { return slot; }
+
+    // A `let` that holds a `mut` field is used where it lives, never as a copy
+    if (!global->is_mutable) {
+        return slot_value{.address = slot.address, .type = &type, .is_mutable = false};
+    }
+    const auto address{slot.address.data.as<gir::local_id>()};
 
     // A tagged union is read where it is used, so its tag is checked in place
     if (const auto ut{type.get_data().as_opt<types::union_t>()}; ut && !ut->is_untagged) {

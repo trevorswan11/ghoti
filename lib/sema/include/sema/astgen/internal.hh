@@ -402,6 +402,8 @@ class generator {
     // None when the operand is absent
     [[nodiscard]] auto optional_expr(stdx::option<ast::expr_handle> h) -> stdx::option<ref>;
     [[nodiscard]] auto place(ast::expr_handle h, use u, bool assigned = false) -> place_result;
+    // The place a field or an element is taken from, which a write changes only part of
+    [[nodiscard]] auto place_of_part(ast::expr_handle h, use u) -> place_result;
     // The field `@field(x, "name")` names, when its name is a string literal
     [[nodiscard]] auto field_builtin_name(ast::node_id id) const -> stdx::option<std::string_view>;
     [[nodiscard]] auto
@@ -643,6 +645,7 @@ class generator {
     ankerl::unordered_dense::map<u32, std::vector<closure_use>>    closure_uses_;
 
     bool in_match_alias_{false}; // a match's alias captures read the subject, not write it
+    bool writing_part_{false};   // the name being lowered is written only in a field or element
     // Capture clause entries already reported
     ankerl::unordered_dense::set<std::pair<usize, usize>> reported_listings_;
     std::string_view pending_type_name_;     // the declaration an aggregate value initializes

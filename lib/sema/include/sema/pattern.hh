@@ -56,6 +56,8 @@ struct capture_site {
     bool behind_deref{false};
     // The `@[excludes(...)]` field it binds, which is never borrowed mutably
     stdx::option<std::string_view> excluding_field{};
+    // Under a `mut` field, which is written whatever the matched value is bound as
+    bool under_mut_field{false};
 };
 
 struct node {

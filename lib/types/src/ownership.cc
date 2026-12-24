@@ -30,6 +30,22 @@ auto is_pinned(const type& t) noexcept -> bool {
     return false;
 }
 
+auto holds_mutable_field(const type& t) noexcept -> bool {
+    if (const auto st{t.get_data().as_opt<types::struct_t>()}) {
+        if (st->has_mutable_field()) { return true; }
+        return std::ranges::any_of(st->fields,
+                                   [](const auto f) { return f && holds_mutable_field(*f); });
+    }
+    if (const auto un{t.get_data().as_opt<types::union_t>()}) {
+        return std::ranges::any_of(un->fields,
+                                   [](const auto f) { return f && holds_mutable_field(*f); });
+    }
+    if (const auto arr{t.get_data().as_opt<types::array>()}) {
+        return holds_mutable_field(arr->underlying);
+    }
+    return false;
+}
+
 namespace {
 
 // One step toward the move-only value `t` holds
@@ -41,8 +57,9 @@ struct held_part {
 // Marked `@[move_only]`, or pinned where it is as a frame or a `@[pinned]` struct is
 [[nodiscard]] auto never_copied(const move_only_set& marked, const type& t) noexcept -> bool {
     if (marked.contains(&t) || t.get_kind() == type_kind::FRAME) { return true; }
+    // A copy of a struct with a `mut` field would change apart from the one it was copied from
     const auto st{t.get_data().as_opt<types::struct_t>()};
-    return st && st->is_pinned;
+    return st && (st->is_pinned || st->has_mutable_field());
 }
 
 [[nodiscard]] auto move_only_part(const move_only_set& marked, const type& t)

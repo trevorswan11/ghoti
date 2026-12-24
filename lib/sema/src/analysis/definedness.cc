@@ -879,10 +879,24 @@ class definedness {
         const auto  shown{ctx.type_display_name(type)};
         const auto  path{types::move_only_path(marked_, type)};
         const auto  root{types::move_only_root(marked_, type)};
-        const auto  why{path.empty() || !root ? std::string{}
-                                              : fmt::format(", since it holds a '{}' in `{}`",
-                                                            ctx.type_display_name(*root),
-                                                            path)};
+        const auto  held{path.empty() || !root ? std::string{}
+                                               : fmt::format(", since it holds a '{}' in `{}`",
+                                                             ctx.type_display_name(*root),
+                                                             path)};
+        // A `mut` field is what makes an unmarked struct move-only
+        const auto& owner{root ? *root : type};
+        const auto  mut_field{[&] -> stdx::option<std::string_view> {
+            const auto st{owner.get_data().as_opt<types::struct_t>()};
+            if (!st || marked_.contains(&owner)) { return stdx::none; }
+            for (usize i{0}; i < st->field_names.size(); ++i) {
+                if (st->is_field_mutable(i)) { return st->field_names[i]; }
+            }
+            return stdx::none;
+        }()};
+        const auto  why{!mut_field ? held
+                        : held.empty()
+                            ? fmt::format(", since its field `{}` is `mut`", *mut_field)
+                            : fmt::format("{}, whose field `{}` is `mut`", held, *mut_field)};
 
         const auto source_inst{as_inst(from)};
         const bool whole{source_inst && (names_value(from) || tracks_alloc(from))};

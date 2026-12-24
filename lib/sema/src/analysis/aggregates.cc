@@ -53,6 +53,7 @@
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/numbers.hh"
+#include "types/ownership.hh"
 #include "types/type.hh"
 #include "types/valid_range.hh"
 
@@ -279,6 +280,23 @@ auto compilation::name_nominal(types::type& t, std::string_view name) -> void {
 auto compilation::is_anonymous(const types::type& t) -> bool {
     const auto n{nominal_of(t)};
     return n && n->name == default_name(t.get_kind());
+}
+
+auto compilation::holds_mutable_field(const unit& u, const source& use, types::type& t)
+    -> result<bool> {
+    const auto& data{t.get_data()};
+    if (const auto arr{data.as_opt<types::array>()}) {
+        return holds_mutable_field(u, use, arr->underlying);
+    }
+    const auto st{data.as_opt<types::struct_t>()};
+    const auto un{data.as_opt<types::union_t>()};
+    if (!st && !un) { return false; }
+    TRY(require_fields(u, use, t));
+    if (st && st->has_mutable_field()) { return true; }
+    for (const auto field : st ? st->fields : un->fields) {
+        if (field && TRY(holds_mutable_field(u, use, *field))) { return true; }
+    }
+    return false;
 }
 
 auto compilation::require_fields(const unit& u, const source& use, types::type& t) -> result<void> {
@@ -564,11 +582,20 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
     const auto flattened{ctx.arena.make_span<bool>(count)};
     for (u32 i{0}; i < count; ++i) {
         const auto name{rec.str_field()};
-        rec.skip_u32();
+        const auto  field_bits{rec.u32_field()};
         const auto  type_body{rec.body_field()};
         const auto  default_body{rec.body_field()};
         const auto  attrs{rec.body_field()};
         const auto& field_src{type_body.empty() ? src : src_of(type_body.back())};
+        // A bit-packed field is written by rewriting the whole integer, its neighbours included
+        if (bit_packed && (field_bits & flags::FIELD_MUT) != 0) {
+            return comp_.report(u_,
+                                field_src,
+                                sema::error::ILLEGAL_MUTABLE_FIELD,
+                                fmt::format("A packed struct's field can't be `mut`: writing "
+                                            "'{}' would rewrite the fields packed beside it",
+                                            name));
+        }
         const auto  resolved{TRY(
             attributes{*this}.fold_attributes(attrs, {.target = ast::attribute_target::FIELD}))};
         alignments[i]  = resolved.alignment;

@@ -132,6 +132,14 @@ auto analyzer::global_place(std::string_view symbol, types::type& type, bool is_
     return place{.address = gir::value{address, type}, .pointee = &type, .is_mutable = is_mutable};
 }
 
+auto analyzer::live_global_place(const global_ref& global) -> place {
+    // Its storage is written at runtime even when the binding itself can't be
+    const auto address{builder_.emit_global_addr(std::string{global.symbol}, *global.type, false)};
+    return place{.address    = gir::value{address, *global.type},
+                 .pointee    = global.type,
+                 .is_mutable = global.is_mutable};
+}
+
 auto analyzer::address_of(ref r, const source& src) -> result<place> {
     TRY(require_runtime(src));
 
@@ -166,7 +174,7 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
         return place{.address = s->address, .pointee = s->type, .is_mutable = s->is_mutable};
     }
 
-    if (const auto g{op.as_opt<global_ref>()}) { return global_place(g->symbol, *g->type, true); }
+    if (const auto g{op.as_opt<global_ref>()}) { return live_global_place(*g); }
     if (const auto g{op.as_opt<global_const>()}) {
         return global_place(g->symbol, *g->type, false);
     }
@@ -449,12 +457,14 @@ auto analyzer::field_place(const place& object, std::string_view name, const sou
     const auto& st{type.get_data().as<types::struct_t>()};
     auto&       field_type{*comp_.ctx().pool.with_volatile(st.type_at(index), type.is_volatile())};
     const auto at{builder_.emit_get_element_ptr(base.address, {usize_constant(index)}, field_type)};
+    // A `mut` field is written whatever reached its struct
+    const bool is_mut_field{st.is_field_mutable(index)};
     return place{
         .address    = gir::value{at, field_type},
         .pointee    = &field_type,
-        .is_mutable = base.is_mutable,
+        .is_mutable = base.is_mutable || is_mut_field,
         .alignment  = base.alignment,
-        .poly       = base.poly,
+        .poly       = base.poly && !is_mut_field,
         .indirect   = base.indirect,
         .ranged     = st.valid_of(index).transform([&](const types::valid_range& valid) {
             return ranged_field{.valid = valid, .name = st.field_names[index]};
@@ -1785,7 +1795,7 @@ auto analyzer::operand_address(const operand& op, const source& src) -> result<p
     }
 
     if (const auto p{op.as_opt<place>()}) { return settle(*p); }
-    if (const auto g{op.as_opt<global_ref>()}) { return global_place(g->symbol, *g->type, true); }
+    if (const auto g{op.as_opt<global_ref>()}) { return live_global_place(*g); }
     if (const auto g{op.as_opt<global_const>()}) {
         return global_place(g->symbol, *g->type, false);
     }
