@@ -226,7 +226,12 @@ pub const Debug = interface {
             let mut s = f.debug_struct();
             unroll for (info.struct.fields) |field| {
                 if comptime (!std.meta.has_marker(field, Skip)) {
-                    s.field(field.name, @field(self, field.name));
+                    // A field that is a reference is passed as the reference it is.
+                    if comptime (@typeInfo(field.type) == .reference) {
+                        s.field(field.name, @field(self, field.name));
+                    } else {
+                        formatter_.field_at(&mut s, field.name, &@field(self, field.name));
+                    }
                 }
             }
             return s.finish();
@@ -242,7 +247,11 @@ pub const Debug = interface {
                         return f.write_all(" = ... }");
                     }
                     let mut s = f.debug_struct();
-                    s.field(field.name, @field(self, field.name));
+                    if comptime (@typeInfo(field.type) == .reference) {
+                        s.field(field.name, @field(self, field.name));
+                    } else {
+                        formatter_.field_at(&mut s, field.name, &@field(self, field.name));
+                    }
                     return s.finish();
                 }
             }
@@ -322,6 +331,80 @@ test Debug "derived for unions and enums" {
     check(".{ ... }", "{:?}", raw)?;
     check("green", "{:?}", Hue.green)?;
     check("[red, green]", "{:?}", [_]Hue{ .red, .green })?;
+}
+
+@[testing, move_only] const Token = struct {
+    id: u32,
+};
+
+@[testing] impl Debug for Token {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        f.write_all("Token#")?;
+        return f.debug(self.id);
+    };
+}
+
+@[testing, derive(Debug)] const Session = struct {
+    token: Token,
+    user: u32,
+};
+
+@[testing, derive(Debug)] const Door = union(enum) {
+    locked: Token,
+    open: void,
+};
+
+@[testing, move_only, derive(Debug)] const Seal = enum { whole, broken };
+
+@[testing] const Vault = struct {
+    token: Token,
+    mut opened: u32,
+};
+
+@[testing] impl Debug for Vault {
+    pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
+        let mut s = f.debug_struct();
+        return s.field("token", &self.token).field("opened", self.opened).finish();
+    };
+}
+
+test Debug "formats a move-only value through a reference, where it is" {
+    let token: Token = .{ .id = 7 };
+    check("Token#7", "{:?}", &token)?;
+
+    let session: Session = .{ .token = .{ .id = 3 }, .user = 9 };
+    check(".{ .token = Token#3, .user = 9 }", "{:?}", &session)?;
+    let door: Door = .{ .locked = .{ .id = 4 } };
+    check(".{ .locked = Token#4 }", "{:?}", &door)?;
+    let seal: Seal = .broken;
+    check("broken", "{:?}", &seal)?;
+
+    let vault: Vault = .{ .token = .{ .id = 5 }, .opened = 2 };
+    check(".{ .token = Token#5, .opened = 2 }", "{:?}", &vault)?;
+}
+
+test Debug "formats move-only values held in an array, a slice, a tuple and an Option" {
+    let pair: [2]Token = .{ .{ .id = 1 }, .{ .id = 2 } };
+    check("[Token#1, Token#2]", "{:?}", &pair)?;
+    check("[Token#1, Token#2]", "{:?}", pair[..])?;
+    let both: struct { Token, u8 } = .{ .{ .id = 4 }, 5 };
+
+    check(".{ Token#4, 5 }", "{:?}", &both)?;
+    let held: std.Option(Token) = .some(.{ .id = 6 });
+    check("some(Token#6)", "{:?}", &held)?;
+    let failed: Result(u8, Token) = .err(.{ .id = 8 });
+    check("err(Token#8)", "{:?}", &failed)?;
+}
+
+test Formatter "prints where a reference points under {:p}, and what a field holds" {
+    let n: u32 = 5;
+    let at: struct { &u32, ^u32 } = .{ &n, ^n };
+
+    let mut backing: [64]u8 = undefined;
+    let address = testing.expect_ok(buf_print(backing[..], "{:p}", &n))?;
+    let mut both: [160]u8 = undefined;
+    let wanted = testing.expect_ok(buf_print(both[..], ".{{ {}, {} }}", address, address))?;
+    check(wanted, "{:p?}", at)?;
 }
 
 @[testing, derive(Debug)] const Boxed = fn(comptime T: type): type {
@@ -659,98 +742,98 @@ test comptime_print "formats at compile time into an exact array" {
 
 impl(s: std.meta.Signedness, n: u16) Display for @Int(s, n) {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
+        return formatter_.write_at(f, self, .display);
     };
 }
 
 impl(s: std.meta.Signedness, n: u16) Debug for @Int(s, n) {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
+        return formatter_.write_at(f, self, .debug);
     };
 }
 
 impl Display for usize {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
+        return formatter_.write_at(f, self, .display);
     };
 }
 
 impl Debug for usize {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
+        return formatter_.write_at(f, self, .debug);
     };
 }
 
 impl Display for isize {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
+        return formatter_.write_at(f, self, .display);
     };
 }
 
 impl Debug for isize {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
+        return formatter_.write_at(f, self, .debug);
     };
 }
 
 impl(n: u16) Display for @Float(n) {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
+        return formatter_.write_at(f, self, .display);
     };
 }
 
 impl(n: u16) Debug for @Float(n) {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
+        return formatter_.write_at(f, self, .debug);
     };
 }
 
 impl Display for bool {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
+        return formatter_.write_at(f, self, .display);
     };
 }
 
 impl Debug for bool {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
+        return formatter_.write_at(f, self, .debug);
     };
 }
 
 impl Display for void {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
+        return formatter_.write_at(f, self, .display);
     };
 }
 
 impl Debug for void {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
+        return formatter_.write_at(f, self, .debug);
     };
 }
 
 // `[]u8` formats as text (quoted under `{:?}`); other slices format as lists of elements.
 impl(T: type) Display for []T where T: Display {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
+        return formatter_.write_at(f, self, .display);
     };
 }
 
 impl(T: type) Debug for []T where T: Debug {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
+        return formatter_.write_at(f, self, .debug);
     };
 }
 
 impl(T: type, n: usize) Display for [n]T where T: Display {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
+        return formatter_.write_at(f, self, .display);
     };
 }
 
 impl(T: type, n: usize) Debug for [n]T where T: Debug {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
+        return formatter_.write_at(f, self, .debug);
     };
 }
 
@@ -759,7 +842,11 @@ impl(Ts: type...) Debug for struct { Ts... } where Ts...: Debug {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         let mut t = f.debug_tuple();
         unroll for (0..Ts.len) |i| {
-            t.entry(self[i]);
+            if comptime (@typeInfo(Ts[i]) == .reference) {
+                t.entry(self[i]);
+            } else {
+                formatter_.entry_at(&mut t, &self[i]);
+            }
         }
         return t.finish();
     };
@@ -769,7 +856,11 @@ impl(Ts: type...) Debug for extern struct { Ts... } where Ts...: Debug {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         let mut t = f.debug_tuple();
         unroll for (0..Ts.len) |i| {
-            t.entry(self[i]);
+            if comptime (@typeInfo(Ts[i]) == .reference) {
+                t.entry(self[i]);
+            } else {
+                formatter_.entry_at(&mut t, &self[i]);
+            }
         }
         return t.finish();
     };
@@ -781,20 +872,20 @@ impl(T: type) Debug for T where (std.meta.anonymous_with(T, Debug)) {}
 // Formats a vector's lanes as a list: `[1, 2, 3, 4]`.
 impl(n: u32, T: type) Display for @Vector(n, T) where T: Display {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.display(*self);
+        return formatter_.write_at(f, self, .display);
     };
 }
 
 impl(n: u32, T: type) Debug for @Vector(n, T) where T: Debug {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
+        return formatter_.write_at(f, self, .debug);
     };
 }
 
 // Formats the pointer address.
 impl(T: type) Debug for ^T {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
-        return f.debug(*self);
+        return formatter_.write_at(f, self, .debug);
     };
 }
 
@@ -802,7 +893,7 @@ impl(T: type) Debug for ^T {
 impl(T: type) Debug for std.Option(T) where T: Debug {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         return match (self) {
-            .some(|inner|) => wrapped(f, "some(", inner),
+            .some(|&inner|) => wrapped(f, "some(", inner),
             .none => f.pad("none"),
         };
     };
@@ -812,8 +903,8 @@ impl(T: type) Debug for std.Option(T) where T: Debug {
 impl(T: type, E: type) Debug for Result(T, E) where T: Debug {
     pub const format = fn(&self, f: &mut Formatter): Result(void, Error) {
         return match (self) {
-            .ok(|inner|) => wrapped(f, "ok(", inner),
-            .err(|e|) => wrapped(f, "err(", e),
+            .ok(|&inner|) => wrapped(f, "ok(", inner),
+            .err(|&e|) => wrapped(f, "err(", e),
         };
     };
 }
@@ -837,8 +928,8 @@ impl Debug for std.cmp.Order {}
 
 impl Debug for Case {}
 
-const wrapped = fn(f: &mut Formatter, open: []u8, inner: auto): Result(void, Error) {
+const wrapped = fn(f: &mut Formatter, open: []u8, inner: &auto): Result(void, Error) {
     f.write_all(open)?;
-    f.debug(inner)?;
+    formatter_.write_at(f, inner, .debug)?;
     return f.write_byte(')');
 };

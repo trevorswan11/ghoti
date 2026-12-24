@@ -276,6 +276,16 @@ impl(T: type) std.Sync for Atomic(T) {}
 // An atomic pointer is an address handed from thread to thread
 impl(T: type) std.Send for Atomic(T) {}
 
+// Formats as the value it holds, read with `relaxed`.
+impl(T: type) std.fmt.Debug for Atomic(T) {
+    pub const format = fn(
+        &self,
+        f: &mut std.fmt.Formatter,
+    ): std.Result(void, std.fmt.Error) {
+        return f.debug(self.load(.relaxed));
+    };
+}
+
 @[testing] const Light = enum { red, amber, green };
 
 test Atomic "is the size of its value and aligned to it" {
@@ -424,6 +434,31 @@ test Atomic "is written as a module-level let, alone and in an array" {
 test Atomic "runs at compile time too" {
     testing.expect_equal(COUNTED, 101)?;
     testing.expect_equal(counted(), 101)?;
+}
+
+@[testing, derive(std.fmt.Debug)] const Gauge = struct {
+    level: Atomic(u32),
+    on: Atomic(bool),
+    light: Atomic(Light),
+};
+
+test Atomic "formats as the value it holds, alone and as a field" {
+    let mut backing: [64]u8 = undefined;
+    let count: Atomic(u32) = .new(26);
+    testing.expect_equal(
+        testing.expect_ok(std.fmt.buf_print(backing[..], "{:?}", &count))?,
+        "26",
+    )?;
+    testing.expect_equal(
+        testing.expect_ok(std.fmt.buf_print(backing[..], "{:x?}", &count))?,
+        "1a",
+    )?;
+
+    let gauge: Gauge = .{ .level = .new(255), .on = .new(true), .light = .new(.amber) };
+    testing.expect_equal(
+        testing.expect_ok(std.fmt.buf_print(backing[..], "{:?}", &gauge))?,
+        ".{ .level = 255, .on = true, .light = amber }",
+    )?;
 }
 
 test Atomic "is Send, Sync and Owned whatever it holds" {

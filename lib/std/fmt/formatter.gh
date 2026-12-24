@@ -159,10 +159,11 @@ pub const DebugStruct = struct {
     fields: usize = 0,
     failed: std.Option(Error) = .none,
 
-    /// Appends a `.name = v` field.
+    /// Appends a `.name = v` field. A `v` that is a reference is formatted where it is, which
+    /// is how a field that can't be copied is passed: `s.field("lock", &self.lock)`.
     @[discardable] pub const field = fn(&mut self, name: []u8, v: auto): &mut DebugStruct {
         if (self.failed == .none) {
-            if (self.write_field(name, v).err_value()) |e| self.failed = .some(e);
+            if (self.write_field(name, v, false).err_value()) |e| self.failed = .some(e);
         }
         self.fields += 1;
         return self;
@@ -183,7 +184,13 @@ pub const DebugStruct = struct {
         return self.f.write_all(" }");
     };
 
-    const write_field = fn(&mut self, name: []u8, v: auto): Result(void, Error) {
+    /// Writes one field: the value at `v` when `place`, and `v` itself otherwise.
+    const write_field = fn(
+        &mut self,
+        name: []u8,
+        v: auto,
+        comptime place: bool,
+    ): Result(void, Error) {
         let f = self.f;
         if (f.spec.pretty()) {
             if (self.fields == 0) {
@@ -197,10 +204,19 @@ pub const DebugStruct = struct {
         f.write_byte('.')?;
         f.write_all(name)?;
         f.write_all(" = ")?;
-        f.debug(v)?;
+        if comptime (place) write_at(f, v, .debug)? else write_value(f, v, .debug)?;
         if (f.spec.pretty()) f.write_byte(',')?;
         return .ok;
     };
+};
+
+/// Appends the field at `v` to `s`, formatted where it is. This is how a derived `Debug`
+/// passes each field, so one that can't be copied never is.
+pub const field_at = fn(s: &mut DebugStruct, name: []u8, v: &auto): void {
+    if (s.failed == .none) {
+        if (s.write_field(name, v, true).err_value()) |e| s.failed = .some(e);
+    }
+    s.fields += 1;
 };
 
 /// Builder that formats list elements using the parent formatter's spec.
@@ -210,10 +226,10 @@ pub const DebugList = struct {
     entries: usize = 0,
     failed: std.Option(Error) = .none,
 
-    /// Writes one element
+    /// Writes one element. A `v` that is a reference is formatted where it is.
     @[discardable] pub const entry = fn(&mut self, v: auto): &mut DebugList {
         if (self.failed == .none) {
-            if (self.write_entry(v).err_value()) |e| self.failed = .some(e);
+            if (self.write_entry(v, false).err_value()) |e| self.failed = .some(e);
         }
         self.entries += 1;
         return self;
@@ -233,7 +249,8 @@ pub const DebugList = struct {
         return self.f.write_byte(']');
     };
 
-    const write_entry = fn(&mut self, v: auto): Result(void, Error) {
+    /// Writes one element: the value at `v` when `place`, and `v` itself otherwise.
+    const write_entry = fn(&mut self, v: auto, comptime place: bool): Result(void, Error) {
         let f = self.f;
         if (self.entries == 0) {
             f.write_byte('[')?;
@@ -242,7 +259,7 @@ pub const DebugList = struct {
             f.write_all(", ")?;
         }
         if (f.spec.pretty()) f.new_line()?;
-        f.debug(v)?;
+        if comptime (place) write_at(f, v, .debug)? else write_value(f, v, .debug)?;
         if (f.spec.pretty()) f.write_byte(',')?;
         return .ok;
     };
@@ -255,10 +272,10 @@ pub const DebugTuple = struct {
     entries: usize = 0,
     failed: std.Option(Error) = .none,
 
-    /// Writes one element
+    /// Writes one element. A `v` that is a reference is formatted where it is.
     @[discardable] pub const entry = fn(&mut self, v: auto): &mut DebugTuple {
         if (self.failed == .none) {
-            if (self.write_entry(v).err_value()) |e| self.failed = .some(e);
+            if (self.write_entry(v, false).err_value()) |e| self.failed = .some(e);
         }
         self.entries += 1;
         return self;
@@ -279,7 +296,8 @@ pub const DebugTuple = struct {
         return self.f.write_all(" }");
     };
 
-    const write_entry = fn(&mut self, v: auto): Result(void, Error) {
+    /// Writes one element: the value at `v` when `place`, and `v` itself otherwise.
+    const write_entry = fn(&mut self, v: auto, comptime place: bool): Result(void, Error) {
         let f = self.f;
         if (f.spec.pretty()) {
             if (self.entries == 0) {
@@ -290,10 +308,18 @@ pub const DebugTuple = struct {
         } else {
             f.write_all(if (self.entries == 0) ".{ " else ", ")?;
         }
-        f.debug(v)?;
+        if comptime (place) write_at(f, v, .debug)? else write_value(f, v, .debug)?;
         if (f.spec.pretty()) f.write_byte(',')?;
         return .ok;
     };
+};
+
+/// Appends the element at `v` to `list`, a `DebugList` or a `DebugTuple`, formatted where it is.
+pub const entry_at = fn(list: &mut auto, v: &auto): void {
+    if (list.failed == .none) {
+        if (list.write_entry(v, true).err_value()) |e| list.failed = .some(e);
+    }
+    list.entries += 1;
 };
 
 /// Selects whether to format a value with `Display` or `Debug`.
@@ -314,38 +340,48 @@ pub const supports = fn(comptime T: type, comptime mode: Mode): bool {
 
 /// Formats one value according to the formatter's spec.
 const write_value = fn(f: &mut Formatter, value: auto, comptime mode: Mode): Result(void, Error) {
-    const T = @TypeOf(value);
-    let spec = f.spec;
-    return match comptime (@typeInfo(T)) {
-        .int => int.format(f.w, value, spec),
+    return match comptime (@typeInfo(@TypeOf(value))) {
         // Format using the narrowest integer type that can hold the value.
         .comptime_int => int.format(
             f.w,
             @as(std.math.IntFittingRange(@min(value, 0), @max(value, 1)), value),
-            spec,
+            f.spec,
         ),
-        .float, .comptime_float => float.format(f.w, value, spec),
-        .bool => format_str(f, if (value) "true" else "false"),
+        .comptime_float => float.format(f.w, value, f.spec),
+        // `{:p}` formats the referenced address; all other specs format the pointee where it is.
+        .reference => if (f.spec.kind == .some(.p)) format_address(f, @intFromPtr(^*value))
+            else write_at(f, value, mode),
+        _ => write_at(f, &value, mode),
+    };
+};
+
+/// Formats the value at `value` according to the formatter's spec, where it is.
+/// Nothing is copied but a number, a `bool`, an enum's tag, a pointer or a slice.
+pub const write_at = fn(f: &mut Formatter, value: &auto, comptime mode: Mode): Result(void, Error) {
+    const T = std.meta.Child(@TypeOf(value));
+    let spec = f.spec;
+    return match comptime (@typeInfo(T)) {
+        .int => int.format(f.w, *value, spec),
+        .float => float.format(f.w, *value, spec),
+        .bool => format_str(f, if (*value) "true" else "false"),
         .void => format_str(f, "void"),
         // Prefer an explicit interface impl on the enum; otherwise format its tag name.
-        .enum => if comptime (mode == .debug and @implements(T, fmt.Debug)) debug_of(&value, f)
-            else if comptime (mode == .display and @implements(T, fmt.Display))
-                display_of(&value, f)
-            else format_str(f, @tagName(value)),
+        .enum => if comptime (mode == .debug and @implements(T, fmt.Debug)) debug_of(value, f)
+            else if comptime (mode == .display and @implements(T, fmt.Display)) display_of(value, f)
+            else format_str(f, @tagName(*value)),
         .array(|info|) => if comptime (info.child == u8) format_text(f, value[..], mode)
             else format_list(f, value[..], mode),
-        .slice(|info|) => if comptime (info.child == u8) format_text(f, value, mode)
-            else format_list(f, value, mode),
-        .vector(|info|) => format_vector(f, value, info.len, mode),
-        // `{:p}` formats the referenced address; all other specs format the pointee value.
-        .reference => if (spec.kind == .some(.p)) format_address(f, @intFromPtr(^*value))
-            else write_value(f, *value, mode),
-        .pointer => format_address(f, @intFromPtr(value)),
-        .struct, .union => if comptime (mode == .debug) debug_of(&value, f)
+        .slice(|info|) => if comptime (info.child == u8) format_text(f, *value, mode)
+            else format_list(f, *value, mode),
+        .vector(|info|) => format_vector(f, *value, info.len, mode),
+        .pointer => format_address(f, @intFromPtr(*value)),
+        // A reference held in place, as a pattern borrows one, formats as the reference it is.
+        .reference => write_value(f, *value, mode),
+        .struct, .union => if comptime (mode == .debug) debug_of(value, f)
             else if comptime (!@implements(T, fmt.Display) and @implements(T, fmt.Debug))
                 @compileError(@typeName(T) ++
                     " implements only `std.fmt.Debug`; format it with `{:?}`")
-            else display_of(&value, f),
+            else display_of(value, f),
         _ => @compileError("no formatter for " ++ @typeName(T)),
     };
 };
@@ -449,18 +485,18 @@ const format_address = fn(f: &mut Formatter, address: usize): Result(void, Error
 const format_list = fn(f: &mut Formatter, items: auto, comptime mode: Mode): Result(void, Error) {
     if comptime (mode == .debug) {
         let mut list = f.debug_list();
-        for (items) |item| {
-            list.entry(item);
+        for (items) |&item| {
+            entry_at(&mut list, item);
         }
         return list.finish();
     }
 
     f.write_byte('[')?;
-    for (items, 0..) |item, i| {
+    for (items, 0..) |&item, i| {
         if (i > 0) {
             f.write_all(", ")?;
         }
-        write_value(f, item, .display)?;
+        write_at(f, item, .display)?;
     }
     return f.write_byte(']');
 };
