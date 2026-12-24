@@ -130,9 +130,13 @@ auto comp::revisions::analyze_revision(const revision& rev) -> void {
         }
 
         // The parent made a function of the body for each analysis it ran of it
+        const auto&                           was{*rev.before->uir};
+        const auto                            own{function_of(was, was.decl_at(*home))};
         std::vector<gsl::not_null<instance*>> made;
         for (const auto fn : c_.instances_) {
-            if (fn->owner == rev.before && fn->decl == *home) { made.emplace_back(fn); }
+            if (fn->owner != rev.before || fn->decl != *home) { continue; }
+            // A function written in the body shares its declaration, and is made again with it
+            if (fn->is_test || (own && fn->func == *own)) { made.emplace_back(fn); }
         }
         for (const auto old : made) {
             if (old->is_test) {
