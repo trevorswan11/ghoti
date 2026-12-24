@@ -243,6 +243,109 @@ TEST_CASE("A dot with no name yet and a call left open keep their statement, wit
     CHECK(strict.errors > 0);
 }
 
+TEST_CASE("A header with its body still to be written keeps what it reads, with one error") {
+    struct probe {
+        std::string_view broken;
+        std::string_view next{"let c = 2;"};
+        std::string_view shape{"c"};
+        // Whether the statement after it reads as the body, as in text that parses
+        bool takes_next{false};
+    };
+    const auto [broken, next, shape, takes_next]{
+        GENERATE(probe{"if (a.)"},
+                 probe{"if (a.b)"},
+                 probe{"if (a"},
+                 probe{"if (a."},
+                 probe{"if (a.) |x|"},
+                 probe{"if (a and a.)"},
+                 probe{"if (a == .)"},
+                 probe{"if comptime (a.)"},
+                 probe{"if (a.);"},
+                 probe{"if (a.)", "_ = a;", "other"},
+                 probe{"if (a.)", "defer foo();", "other"},
+                 // A statement that could be the branch isn't one unless it's indented as one
+                 probe{"if (a.)", "foo();", "expr"},
+                 probe{"if (a.)", "    foo();", "", true},
+                 probe{"while (a.)"},
+                 probe{"while (a.b"},
+                 probe{"while (a) : (a.)"},
+                 probe{"while (a.)", "foo();", "expr"},
+                 probe{"blk: while (a.)"},
+                 probe{"for (a.)"},
+                 probe{"for (a, a."},
+                 probe{"for (a.) |x|"},
+                 probe{"for (a.)", "foo();", "expr"},
+                 probe{"match (a.)"},
+                 probe{"match (a.b"},
+                 probe{"match (a.) {}"},
+                 probe{"match (a.)", "foo();", "expr"})};
+    CAPTURE(broken, next);
+
+    parsed out;
+    parse_into(out,
+               fmt::format("const f = fn(): i32 {{\n"
+                           "    let a = 1;\n"
+                           "    {}\n"
+                           "    {}\n"
+                           "    return a;\n"
+                           "}};\n",
+                           broken,
+                           next),
+               true);
+    CHECK(out.errors == 1);
+    CHECK(shape_of(out.ast) ==
+          (takes_next ? "f{a expr return}" : fmt::format("f{{a !+ {} return}}", shape)));
+
+    // At the end of its block, where only the `}` follows
+    parsed last;
+    parse_into(last, fmt::format("const f = fn(): void {{\n    {}\n}};\n", broken), true);
+    CHECK(last.errors == 1);
+    CHECK(shape_of(last.ast) == "f{!+}");
+
+    // A parser that doesn't recover still refuses it
+    parsed strict;
+    parse_into(strict, fmt::format("const f = fn(): void {{\n    {}\n}};\n", broken), false);
+    CHECK(strict.errors > 0);
+}
+
+TEST_CASE("A statement cut short in a function passed as an argument keeps the call") {
+    const auto broken{GENERATE("a.", "let b = a.", "if (a.)", "while (a.)", "match (a.)")};
+    CAPTURE(broken);
+
+    parsed out;
+    parse_into(out,
+               fmt::format("const f = fn(): void {{\n"
+                           "    run(fn(): void {{\n"
+                           "        {}\n"
+                           "        let c = 2;\n"
+                           "    }});\n"
+                           "    let d = 3;\n"
+                           "}};\n",
+                           broken),
+               true);
+    CHECK(out.errors == 1);
+    CHECK(shape_of(out.ast) == "f{expr d}");
+    usize kept{0};
+    for (const auto id : out.ast.nodes_of<ast::error_expr>()) {
+        if (out.ast.get_as<ast::error_expr>(id).partial) { ++kept; }
+    }
+    CHECK(kept > 0);
+}
+
+TEST_CASE("An `else if` with its body still to be written keeps the branches before it") {
+    parsed out;
+    parse_into(out,
+               "const f = fn(): void {\n"
+               "    if (a) {\n"
+               "        foo();\n"
+               "    } else if (a.)\n"
+               "    let b = 1;\n"
+               "};\n",
+               true);
+    CHECK(out.errors == 1);
+    CHECK(shape_of(out.ast) == "f{expr b}");
+}
+
 TEST_CASE("A missing closing token is one error and nothing is lost") {
     struct probe {
         std::string_view broken;

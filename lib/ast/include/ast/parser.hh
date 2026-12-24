@@ -542,6 +542,28 @@ class parser {
     [[nodiscard]] auto unreadable(syntax::diagnostic error, stdx::option<expr_handle> partial)
         -> expr_handle;
 
+    // How many errors the statements being read went on past so far
+    [[nodiscard]] auto recovered_errors() const noexcept -> usize { return recovered_.size(); }
+
+    // Whether a recovering parser's header, such as `if (a`, ends its line before `expected`
+    [[nodiscard]] auto cuts_header(syntax::token_type_t expected) const noexcept -> bool {
+        return recovers_ && !peek_token_is(expected) && expression_ends();
+    }
+
+    // Whether the line after the header `opener` starts is no body of it: the header has an error
+    // of its own since `errors_before`, and the line is indented no deeper
+    [[nodiscard]] auto ends_before_body(const syntax::token_t& opener, usize errors_before) const
+        -> bool;
+
+    // Goes back to the end of the header when nothing after it read as its body, which `error` says
+    [[nodiscard]] auto rewind_to_header(const checkpoint&         header_end,
+                                        const syntax::diagnostic& error) -> bool;
+
+    // Stands `header` for a construct whose body is still to be written, reporting `error` unless
+    // the header has had one of its own since `errors_before`
+    [[nodiscard]] auto
+    header_alone(syntax::diagnostic error, expr_handle header, usize errors_before) -> expr_handle;
+
     // Whether the body `opener`'s brace opened holds nothing more: its `}` is next, the text
     // ends, or with braces matched by indentation the next line belongs further out
     [[nodiscard]] auto at_body_end(const syntax::token_t& opener) -> bool;
@@ -572,12 +594,20 @@ class parser {
     // Fills `ast` once, by the braces alone or with indentation ending the ones left open
     [[nodiscard]] auto read_all(AST& ast, ghoti::arena& arena) -> syntax::diagnostics;
 
+    // Whether the statement being read ended unfinished at the current token
+    [[nodiscard]] auto is_cut_short() const noexcept -> bool {
+        return unreadable_end_ == current_token_.slice.data();
+    }
+
     // Whether a recovering parser reads on as if `expected` stood before the peek token
     [[nodiscard]] auto inserts(syntax::token_type_t expected) const noexcept -> bool;
 
     // With braces matched by indentation, reports a body whose `}` is missing before the peek
     // token and answers whether it is
     [[nodiscard]] auto ends_unclosed(const syntax::token_t& opener) -> bool;
+
+    // How far the line holding `token` is indented
+    [[nodiscard]] auto line_indent(const syntax::token_t& token) const noexcept -> usize;
 
     [[nodiscard]] auto starts_extern_type() const noexcept -> bool;
 

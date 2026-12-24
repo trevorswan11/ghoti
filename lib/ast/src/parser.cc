@@ -452,16 +452,26 @@ auto parser::abandon_statement(const checkpoint& start, syntax::diagnostic error
     }
 }
 
-auto parser::expression_ends() const noexcept -> bool {
-    switch (peek_token_.type) {
+namespace {
+
+// Whether `next` can't continue an expression that `last` is in
+[[nodiscard]] auto ends_expression(const syntax::token_t& last,
+                                   const syntax::token_t& next) noexcept -> bool {
+    switch (next.type) {
     case syntax::token_type_t::SEMICOLON:
     case syntax::token_type_t::COMMA:
     case syntax::token_type_t::RPAREN:
     case syntax::token_type_t::RBRACKET:
     case syntax::token_type_t::RBRACE:
     case syntax::token_type_t::END:       return true;
-    default:                              return peek_token_.line > current_token_.line;
+    default:                              return next.line > last.line;
     }
+}
+
+} // namespace
+
+auto parser::expression_ends() const noexcept -> bool {
+    return ends_expression(current_token_, peek_token_);
 }
 
 auto parser::unreadable(syntax::diagnostic error, stdx::option<expr_handle> partial)
@@ -473,6 +483,30 @@ auto parser::unreadable(syntax::diagnostic error, stdx::option<expr_handle> part
     unreadable_end_ = current_token_.slice.data();
     if (!partial) { return add_expr<error_expr>(current_token_); }
     return add_expr<error_expr>(get_location_of(**partial), current_token_, partial);
+}
+
+auto parser::ends_before_body(const syntax::token_t& opener, usize errors_before) const -> bool {
+    return recovers_ && recovered_.size() > errors_before &&
+           peek_token_.line > current_token_.line && !peek_token_is(syntax::token_type_t::LBRACE) &&
+           peek_token_.column <= line_indent(opener);
+}
+
+auto parser::rewind_to_header(const checkpoint& header_end, const syntax::diagnostic& error)
+    -> bool {
+    const auto& next{header_end.peek_};
+    if (!same_place(error.location(), source_location{next.line, next.column}) ||
+        !ends_expression(header_end.current_, next)) {
+        return false;
+    }
+    rollback(header_end);
+    return true;
+}
+
+auto parser::header_alone(syntax::diagnostic error, expr_handle header, usize errors_before)
+    -> expr_handle {
+    if (recovered_.size() == errors_before) { return unreadable(std::move(error), header); }
+    mark_cut_short();
+    return add_expr<error_expr>(get_location_of(*header), current_token_, header);
 }
 
 auto parser::abandoned_statement(const checkpoint& start, syntax::diagnostic error) -> stmt_handle {
@@ -520,8 +554,7 @@ auto parser::expect_peek(syntax::token_type_t expected) -> stdx::result<void, sy
     if (inserts(expected)) {
         if (expected == syntax::token_type_t::RBRACE) { unclosed_at_end_ = true; }
         // A statement cut short by an unreadable expression has said why its `;` is missing
-        const bool explained{expected == syntax::token_type_t::SEMICOLON &&
-                             unreadable_end_ == current_token_.slice.data()};
+        const bool explained{expected == syntax::token_type_t::SEMICOLON && is_cut_short()};
         if (!explained) { note_recovered(peek_error(expected)); }
         return {};
     }
@@ -540,8 +573,10 @@ auto parser::ends_arguments() -> bool {
 }
 
 auto parser::inserts(syntax::token_type_t expected) const noexcept -> bool {
-    // A speculative parse fails so that another reading is tried
-    if (!recovers_ || speculation_depth_ > 0) { return false; }
+    // A speculative parse fails so that another reading is tried, but no other reading finishes a
+    // statement cut short, as in the body of a function passed as an argument
+    const bool finishes{expected == syntax::token_type_t::SEMICOLON && is_cut_short()};
+    if (!recovers_ || (speculation_depth_ > 0 && !finishes)) { return false; }
     const bool at_end{peek_token_is(syntax::token_type_t::END)};
     switch (expected) {
     case syntax::token_type_t::SEMICOLON:
@@ -555,17 +590,19 @@ auto parser::inserts(syntax::token_type_t expected) const noexcept -> bool {
     }
 }
 
+auto parser::line_indent(const syntax::token_t& token) const noexcept -> usize {
+    const auto before{stdx::string::substr(input_, 0, offset_of(token.slice))};
+    const auto line_start{before.find_last_of('\n') + 1};
+    const auto indent{before.find_first_not_of(" \t", line_start)};
+    return (indent == std::string_view::npos ? before.size() : indent) - line_start;
+}
+
 auto parser::ends_unclosed(const syntax::token_t& opener) -> bool {
     if (!closes_by_indentation_ || speculation_depth_ > 0 ||
         peek_token_is(syntax::token_type_t::END) || peek_token_.line <= current_token_.line) {
         return false;
     }
-    // How far the line holding `opener` is indented
-    const auto before{stdx::string::substr(input_, 0, offset_of(opener.slice))};
-    const auto line_start{before.find_last_of('\n') + 1};
-    const auto indent{before.find_first_not_of(" \t", line_start)};
-    const auto opener_indent{(indent == std::string_view::npos ? before.size() : indent) -
-                             line_start};
+    const auto opener_indent{line_indent(opener)};
 
     // The body's own `}` sits where its opener's line starts
     const bool outside{peek_token_is(syntax::token_type_t::RBRACE)

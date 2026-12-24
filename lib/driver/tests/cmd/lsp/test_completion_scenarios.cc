@@ -110,6 +110,20 @@ TEST_CASE("completion answers each scenario of the plan with what's wanted first
          .wanted = {"w", "h", "area", "scaled"},
          .after  = "    pub const scaled = fn(&self, by: i32): Box {"},
         {.typed = "util.Point.zero().", .wanted = {"x", "y", "dist"}},
+        // In a header with its body still to be written
+        {.typed  = "        if (self.$here)",
+         .wanted = {"w", "h", "area", "scaled"},
+         .after  = "    pub const scaled = fn(&self, by: i32): Box {"},
+        {.typed = "if (b.$here)", .wanted = {"w", "h", "area", "scaled"}},
+        {.typed = "if (b.w$here)", .wanted = {"w"}},
+        {.typed = "if (b.", .wanted = {"w", "h", "area", "scaled"}},
+        {.typed = "if (acc > 0 and b.$here)", .wanted = {"w", "h", "area", "scaled"}},
+        {.typed  = "if (acc > 0) {\n        acc += 1;\n    } else if (b.$here)",
+         .wanted = {"w", "h", "area", "scaled"}},
+        {.typed = "while (b.$here)", .wanted = {"w", "h", "area", "scaled"}},
+        {.typed = "for (sl.$here)", .wanted = {"len", "ptr"}},
+        {.typed = "match (p.$here)", .wanted = {"x", "y", "dist"}},
+        {.typed = "match (p.$here) {}", .wanted = {"x", "y", "dist"}},
         // A struct pattern's `.|` offers the fields its other entries leave out
         {.typed = "let .{ .y = |yy|, .|x$here| } = p;", .wanted = {"x"}, .unwanted = {"y"}},
         // So does a `with`'s override list
