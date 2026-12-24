@@ -441,7 +441,7 @@ auto llvm_lowering::from_atomic_memory(llvm::Value* value, llvm::Type* type) -> 
 }
 
 auto llvm_lowering::to_atomic_bits(llvm::Value* value) -> llvm::Value* {
-    auto* type{value->getType()};
+    const auto* type{value->getType()};
     if (!type->isFloatingPointTy()) { return to_atomic_memory(value); }
     return builder_.CreateBitCast(value,
                                   llvm::Type::getIntNTy(context_, type->getScalarSizeInBits()));

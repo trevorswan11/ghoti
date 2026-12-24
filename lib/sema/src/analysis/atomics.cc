@@ -122,9 +122,9 @@ auto atomics::rmw_result(std::string_view op,
                          ip::index        given,
                          const source&    src) -> result<operand> {
     using gir::instruction_kind;
-    auto&         pool{a_.comp_.constants()};
-    const operand lhs{before};
-    const operand rhs{given};
+    const auto& pool{a_.comp_.constants()};
+    operand     lhs{before};
+    operand     rhs{given};
     if (op == "xchg") { return rhs; }
     const auto folded{[&](binary_info info) -> result<operand> {
         const auto value{TRY(arith{a_}.fold_binary(info, type, lhs, rhs, src))};
@@ -137,7 +137,7 @@ auto atomics::rmw_result(std::string_view op,
     if (op == "bor") { return folded({instruction_kind::OR, op_class::BITWISE}); }
     if (op == "bxor") { return folded({instruction_kind::XOR, op_class::BITWISE}); }
     if (op == "band" || op == "nand") {
-        const auto both{TRY(folded({instruction_kind::AND, op_class::BITWISE}))};
+        auto both{TRY(folded({instruction_kind::AND, op_class::BITWISE}))};
         if (op == "band") { return both; }
         const auto inverted{arith{a_}.fold_unary(tag::bit_not, both, type)};
         if (!inverted) { return a_.comp_.needs_runtime(a_.u_, src); }
@@ -152,8 +152,8 @@ auto atomics::rmw_result(std::string_view op,
         const auto rf{rv.data.as_opt<f128>()};
         ASSERT(rf, "both operands take the float type of the location");
         // A NaN loses to a number, as `fmax` and `fmin` have it
-        if (*lf != *lf) { return rhs; }
-        if (*rf != *rf) { return lhs; }
+        if (lf->is_nan()) { return rhs; }
+        if (rf->is_nan()) { return lhs; }
         return (wants_max ? *lf < *rf : *rf < *lf) ? rhs : lhs;
     }
 
@@ -370,7 +370,7 @@ auto atomics::builtin_atomic(builtin_t which, gsl::span<const ref> args, const s
         }
 
         if (a_.is_comptime()) {
-            const auto before{TRY(a_.read_through_pointer(ptr, src))};
+            auto       before{TRY(a_.read_through_pointer(ptr, src))};
             const auto after{
                 TRY(rmw_result(op.name, t, TRY(known(before)), TRY(known(operand_value)), src))};
             TRY(store_known(ptr, after, src));
