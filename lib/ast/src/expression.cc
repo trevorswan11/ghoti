@@ -362,6 +362,33 @@ namespace {
     }
 }
 
+// `@compiles({ ... })` and `@compileErrors({ ... })`: a block of code that is analyzed, never run
+[[nodiscard]] auto parse_probe(ast::parser& parser, expr_handle function, syntax::builtin_t which)
+    -> stdx::result<expr_handle, syntax::diagnostic> {
+    const auto start_token{parser.get_current_token()};
+    if (!parser.peek_token_is(syntax::token_type_t::LBRACE)) {
+        return make_syntax_err(fmt::format("'{0}' takes a block of code: `{0}({{ ... }})`",
+                                           syntax::builtin_name(which)),
+                               syntax::error::PROBE_WITHOUT_BLOCK,
+                               parser.get_peek_token());
+    }
+    parser.advance();
+    const auto block_token{parser.get_current_token()};
+    const auto block{TRY([&] {
+        const ast::parser::runtime_code_scope runtime{parser};
+        return block_stmt::parse(parser, false);
+    }())};
+    const auto code{
+        parser.add_expr<label_expr>(block_token, stdx::option<identifier_handle>{}, block)};
+    if (parser.peek_token_is(syntax::token_type_t::COMMA)) { parser.advance(); }
+    TRY(parser.expect_peek(syntax::token_type_t::RPAREN));
+    return parser.add_expr<call_expr>(start_token,
+                                      function,
+                                      std::vector<call_expr::argument>{code},
+                                      false,
+                                      std::vector<bool>{false});
+}
+
 } // namespace
 
 auto call_expr::parse(ast::parser& parser, expr_handle function)
@@ -371,6 +398,9 @@ auto call_expr::parse(ast::parser& parser, expr_handle function)
     std::vector<argument> arguments;
     std::vector<bool>     pack_expansions;
     const auto            builtin{function->get_builtin()};
+    if (builtin == syntax::builtin_t::COMPILES || builtin == syntax::builtin_t::COMPILE_ERRORS) {
+        return parse_probe(parser, function, *builtin);
+    }
     const auto            type_only_scope{[&] -> stdx::option<counter<u32>::guard> {
         if (!builtin) { return stdx::none; }
         switch (*builtin) {

@@ -218,6 +218,39 @@ class parser {
         bool           outside_functions_{false};
     };
 
+    // While alive, code is runtime code wherever it is written, as a probe's block is
+    class runtime_code_scope {
+      public:
+        explicit runtime_code_scope(parser& p) noexcept
+            : parser_{p}, outside_{std::exchange(p.compile_time_depth_outside_functions_, 0)} {
+            ++p.runtime_code_depth_;
+            if (p.comptime_param_frames_.empty()) { return; }
+            auto& frame{p.comptime_param_frames_.back()};
+            frame_.emplace(p.comptime_param_frames_.size() - 1);
+            depth_        = std::exchange(frame.compile_time_depth, 0);
+            array_length_ = std::exchange(frame.array_length_depth, 0);
+            initializer_  = std::exchange(frame.const_initializer_depth, 0);
+        }
+        ~runtime_code_scope() {
+            --parser_.runtime_code_depth_;
+            parser_.compile_time_depth_outside_functions_ = outside_;
+            if (!frame_) { return; }
+            auto& frame{parser_.comptime_param_frames_[*frame_]};
+            frame.compile_time_depth      = depth_;
+            frame.array_length_depth      = array_length_;
+            frame.const_initializer_depth = initializer_;
+        }
+        MAKE_PINNED(runtime_code_scope);
+
+      private:
+        parser&        parser_;
+        u32            outside_;
+        stdx::opt_size frame_;
+        u32            depth_{0};
+        u32            array_length_{0};
+        u32            initializer_{0};
+    };
+
     // While alive, a `:` ends an expression instead of starting a label
     class colon_ends_scope {
       public:
@@ -501,7 +534,8 @@ class parser {
     // block or `const` initializer, or anywhere outside a function or test body
     [[nodiscard]] auto in_compile_time_position() const noexcept -> bool {
         if (comptime_param_frames_.empty()) {
-            return compile_time_depth_outside_functions_ > 0 || !in_test_block();
+            return compile_time_depth_outside_functions_ > 0 ||
+                   (!in_test_block() && runtime_code_depth_ == 0);
         }
         return comptime_param_frames_.back().compile_time_depth > 0;
     }
@@ -691,6 +725,8 @@ class parser {
     usize       block_depth_{0};
     usize       hidden_name_count_{0};
     u32         compile_time_depth_outside_functions_{0};
+    // How many probe blocks enclose the code being parsed, outside any function
+    u32 runtime_code_depth_{0};
 
     // How many `(`, `[` and `{` enclose the current token, and that depth for an open type
     // expression
