@@ -108,6 +108,43 @@ TEST_CASE("The client record folds a document's many changes into one opening") 
     CHECK(report["documents"]["file:///c.gh"]["version"] == 70);
 }
 
+TEST_CASE("The client record keeps a document's edits through a change that changes nothing") {
+    lsp::client_record record;
+    const auto         ranged{[](i64 version, usize character, std::string_view text) -> lsp::json {
+        const lsp::json at{{"line", 0}, {"character", character}};
+        return {
+            {"jsonrpc", "2.0"},
+            {"method", "textDocument/didChange"},
+            {"params",
+             {{"textDocument", {{"uri", "file:///d.gh"}, {"version", version}}},
+              {"contentChanges",
+               lsp::json::array({{{"range", {{"start", at}, {"end", at}}}, {"text", text}}})}}}};
+    }};
+    send(record,
+         {{"jsonrpc", "2.0"},
+          {"method", "textDocument/didOpen"},
+          {"params",
+           {{"textDocument", {{"uri", "file:///d.gh"}, {"version", 1}, {"text", "ad"}}}}}});
+    send(record, ranged(2, 1, "b"));
+    // An editor may send a change that holds no edits, only a new version
+    send(record,
+         {{"jsonrpc", "2.0"},
+          {"method", "textDocument/didChange"},
+          {"params",
+           {{"textDocument", {{"uri", "file:///d.gh"}, {"version", 3}}},
+            {"contentChanges", lsp::json::array()}}}});
+    send(record, ranged(4, 2, "c"));
+
+    const auto report = record.report(stdx::none);
+    CHECK(report["documents"]["file:///d.gh"]["text"] == "abcd");
+    CHECK(report["documents"]["file:///d.gh"]["version"] == 4);
+
+    // A change of the whole text still stands in for the edits before it
+    send(record, change("file:///d.gh", 5, "whole"));
+    const auto replaced = record.report(stdx::none);
+    CHECK(replaced["documents"]["file:///d.gh"]["text"] == "whole");
+}
+
 TEST_CASE("A large document change is scanned for its method, uri and version") {
     const auto changed = change("file:///big.gh", 9, std::string(40'000, 'x') + R"(" "uri": )");
     const auto head    = lsp::client_head(changed.dump());

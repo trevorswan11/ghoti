@@ -124,9 +124,10 @@ auto client_record::client_sent(std::string frame, json_view head) -> void {
         documents_.insert_or_assign(uri, document{.frames = {frame}});
     } else if (method == "textDocument/didChange") {
         if (const auto held{documents_.find(uri)}; held != documents_.end()) {
-            // A change with no range replaces the whole text, and so the changes before it
-            auto& frames{held->second.frames};
-            if (!frame.contains(R"("range":)")) { frames.resize(1); }
+            // A change of the whole text replaces those before it, which an empty one doesn't
+            auto&      frames{held->second.frames};
+            const bool whole_text{!frame.contains(R"("range":)") && frame.contains(R"("text":)")};
+            if (whole_text) { frames.resize(1); }
             frames.push_back(frame);
             compact(held->second);
         }
