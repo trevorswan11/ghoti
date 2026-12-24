@@ -477,6 +477,10 @@ fn rewriteArguments(gpa: Allocator, io: Io, arguments: []const []const u8, resou
             index += 1;
             continue;
         }
+        if (isStrippedFeature(arguments[index..])) {
+            index += feature_group_len - 1;
+            continue;
+        }
         try out.append(gpa, argument);
 
         const headers = resource_headers orelse continue;
@@ -501,6 +505,19 @@ fn takesDroppedValue(argument: []const u8) bool {
         if (std.mem.eql(u8, argument, flag)) return true;
     }
     return false;
+}
+
+/// `-Xclang -target-feature -Xclang <feature>`
+const feature_group_len = 4;
+
+/// Whether the arguments start by disabling a target feature like `-outline-atomics`.
+/// Clang's tooling takes any `-o` prefix for an output path and drops it, orphaning the flags before it
+fn isStrippedFeature(arguments: []const []const u8) bool {
+    if (arguments.len < feature_group_len) return false;
+    return std.mem.eql(u8, arguments[0], "-Xclang") and
+        std.mem.eql(u8, arguments[1], "-target-feature") and
+        std.mem.eql(u8, arguments[2], "-Xclang") and
+        std.mem.startsWith(u8, arguments[3], "-o");
 }
 
 fn includeDirs(gpa: Allocator, arguments: []const []const u8) ![]const []const u8 {
