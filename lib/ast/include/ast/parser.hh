@@ -550,8 +550,7 @@ class parser {
         return recovers_ && !peek_token_is(expected) && expression_ends();
     }
 
-    // Whether the line after the header `opener` starts is no body of it: the header has an error
-    // of its own since `errors_before`, and the line is indented no deeper
+    // Whether the line after the header `opener` starts is no body of it
     [[nodiscard]] auto ends_before_body(const syntax::token_t& opener, usize errors_before) const
         -> bool;
 
@@ -559,21 +558,18 @@ class parser {
     [[nodiscard]] auto rewind_to_header(const checkpoint&         header_end,
                                         const syntax::diagnostic& error) -> bool;
 
-    // Stands `header` for a construct whose body is still to be written, reporting `error` unless
-    // the header has had one of its own since `errors_before`
+    // Stands `header` for a construct whose body is still to be written
     [[nodiscard]] auto
     header_alone(syntax::diagnostic error, expr_handle header, usize errors_before) -> expr_handle;
 
-    // Whether the body `opener`'s brace opened holds nothing more: its `}` is next, the text
-    // ends, or with braces matched by indentation the next line belongs further out
+    // Whether the body `opener`'s brace opened holds nothing more
     [[nodiscard]] auto at_body_end(const syntax::token_t& opener) -> bool;
 
     // Takes the `}` of the body `opener`'s brace opened, unless indentation ended it already
     [[nodiscard]] auto expect_body_end(const syntax::token_t& opener)
         -> stdx::result<void, syntax::diagnostic>;
 
-    // Bounds recursive-descent depth so deep nesting reports a syntax::diagnostic, not a stack
-    // overflow.
+    // Bounds recursive-descent depth so deep nesting reports a syntax::diagnostic
     [[nodiscard]] auto enter_nesting() -> stdx::result<counter<u32>::guard, syntax::diagnostic>;
 
   private:

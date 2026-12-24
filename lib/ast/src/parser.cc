@@ -573,8 +573,6 @@ auto parser::ends_arguments() -> bool {
 }
 
 auto parser::inserts(syntax::token_type_t expected) const noexcept -> bool {
-    // A speculative parse fails so that another reading is tried, but no other reading finishes a
-    // statement cut short, as in the body of a function passed as an argument
     const bool finishes{expected == syntax::token_type_t::SEMICOLON && is_cut_short()};
     if (!recovers_ || (speculation_depth_ > 0 && !finishes)) { return false; }
     const bool at_end{peek_token_is(syntax::token_type_t::END)};
