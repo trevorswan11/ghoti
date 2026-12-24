@@ -557,10 +557,9 @@ class definedness {
                which == syntax::builtin_t::COMPILE_ERROR || which == syntax::builtin_t::FAIL;
     }
 
-    // Whether the value `made` is only lent: compared with `==`, or borrowed for a `&T` parameter
+    // Whether what uses the value `made` only borrows it, however much is evaluated in between
     [[nodiscard]] auto only_lent(ref made) const -> bool {
-        const auto upcoming{rest_.first(std::min<usize>(rest_.size(), 4))};
-        return std::ranges::any_of(upcoming, [&](const auto next) {
+        return std::ranges::any_of(rest_, [&](const auto next) {
             const auto  t{mod_.tag_of(next)};
             const auto& d{mod_.data_of(next)};
             const bool  compares{t >= tag::cmp_eq && t <= tag::cmp_ge};
@@ -771,7 +770,7 @@ class definedness {
         const auto t{mod_.tag_of(inst)};
         if (t >= tag::cmp_eq && t <= tag::cmp_ge) { return; }
         if (t == tag::field_val || t == tag::elem_val) {
-            if (!only_lent(inst_ref(inst))) { check_part_copy(inst); }
+            if (move_only(inst_ref(inst)) && !only_lent(inst_ref(inst))) { check_part_copy(inst); }
             return;
         }
         // `*p` read by value copies what `p` points at, which stays where it is

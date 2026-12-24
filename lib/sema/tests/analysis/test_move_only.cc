@@ -408,6 +408,26 @@ pub const f = fn(p: ^mut Conn, c: Conn, d: Conn): i32 {
 )");
 }
 
+TEST_CASE(
+    "An element lent to a `&T` parameter isn't copied, whatever the later arguments work out") {
+    accepts(R"(const both = fn(a: &Conn, b: &Conn, n: i32): i32 { return a.fd + b.fd + n; };
+pub const f = fn(cs: []Conn, i: usize, n: i32): i32 {
+    return both(cs[i], cs[i - 1], (n + 1) * 2 - n);
+};
+pub const g = fn(cs: []Conn, i: usize, less: impl Fn(a: &Conn, b: &Conn): bool): bool {
+    return less(cs[i], cs[(i + 1) * 2 - i - 2]);
+};
+pub const h = fn(p: &Pair, q: &Pair, n: i32): i32 {
+    return both(p.a, q.a, (n + 1) * 2 - n) + @intFromBool(i32, p.n == (q.n + 1) * 2 - q.n);
+};
+)");
+    rejects("const keep = fn(c: Conn, n: i32): i32 { return c.fd + n; };\n"
+            "pub const f = fn(cs: []Conn, i: usize, n: i32): i32 {\n"
+            "    return keep(cs[i], (n + 1) * 2 - n);\n};\n",
+            2,
+            18);
+}
+
 TEST_CASE("`@[move_only]` and `@[pinned]` apply to a type declared in a function body") {
     const auto codes{helpers::analysis_diagnostics(R"(
 pub const f = fn(): i32 {
