@@ -26,7 +26,8 @@ test {
 }
 
 /// Interface abstracting comparisons and swaps over indexable data.
-pub const SortContext = interface {
+/// A context is a view of the data, handed from one step of a sort to the next by value.
+pub const SortContext = interface : std.Copy {
     pub const less_than = fn(self, a: usize, b: usize): bool;
     pub const swap = fn(self, a: usize, b: usize): void;
 };
