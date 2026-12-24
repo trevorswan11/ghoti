@@ -19,7 +19,19 @@ templ SyntaxStructsPage() {
 				<li>An optional <code>{ "@[align(N)]" }</code> attribute can precede a field to enforce an explicit alignment of <code>N</code> bytes: e.g. <code>{ "@[align(16)] data: [4]f32" }</code>. It can only raise a field's alignment; placing one below its type's alignment takes an <code>extern packed struct</code></li>
 				<li>An optional <code>{ "@[flatten]" }</code> attribute on a field whose type is a struct or an untagged union makes that type's fields reachable from this one, as a C anonymous member's are: with <code>{ "@[flatten] body: extern union { key: Key, mouse: Mouse }" }</code>, <code>event.key</code> is <code>event.body.key</code>. The field keeps its name, an initializer still names it, and a name it brings in that the struct already has is an error. A bit-packed struct flattens too, which is how C's bitfields read: <code>flags.ready</code> { "for" } <code>flags.bits.ready</code></li>
 				<li>
-					Members do not have an individual idea of mutability, simply inheriting the mutability of their enclosing object when used
+					A field declared <code>mut</code>, after any <code>pub</code>, is written through a shared reference to its struct: <code>{ "struct { mut hits: u32, name: u8 }" }</code> lets a <code>&amp;self</code> method, a plain <code>let</code> binding or a <code>^T</code> pointer assign <code>hits</code> and borrow it <code>&amp;mut</code>, while <code>name</code> stays read-only there. It is how a type such as <code>std.Atomic</code> or a lock changes while many readers hold it
+					<ul>
+						<li>A struct that holds a <code>mut</code> field, directly or in a field, array or union it holds by value, is move-only: a copy would change apart from the value it was copied from, so a by-value use needs <code>move</code> and a closure captures it as <code>&amp;x</code></li>
+						<li>A module-level <code>let</code> of such a type lives in writable memory and is never folded to its initializer. It isn't known at compile time</li>
+						<li>A <code>const</code> can't be of such a type, at module level or in a body, since a <code>const</code> is a value folded wherever it is read. Declare it <code>let</code></li>
+						<li>Such a type isn't <code>Sync</code> unless an impl says it is, since two threads holding <code>&amp;T</code> could write the field at once</li>
+						<li>At compile time a <code>let</code> of such a type gets memory of its own, so the same writes work there</li>
+						<li>A <code>packed struct</code> has no <code>mut</code> field, since writing one field rewrites the ones packed beside it. An <code>extern struct</code> may have one</li>
+						<li><code>StructFieldInfo.is_mut</code> reports it, and <code>@Struct</code> builds a struct with one</li>
+					</ul>
+				</li>
+				<li>
+					Every other member has no mutability of its own, simply inheriting the mutability of their enclosing object when used
 					<ul>
 						<li>This is of course only applied to value types as pointers and references enforce local immutability</li>
 					</ul>

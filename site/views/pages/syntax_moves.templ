@@ -114,6 +114,7 @@ std.mem.swap(&mut a, &mut b);` }
 		</li>
 		<li>A struct, union, array or tuple that holds a move-only value is move-only too, and the error says where it holds it</li>
 		<li>A pinned type is move-only: a generator, a future, a stream, and any <code>{ "@[pinned]" }</code> struct</li>
+		<li>A struct with a <code>mut</code> field is move-only with no attribute, and the error names the field</li>
 		<li>
 			A <code>return</code> hands on what it returns with no <code>move</code>, since nothing can use the binding afterward
 			<ul>

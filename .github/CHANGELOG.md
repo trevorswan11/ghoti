@@ -2263,6 +2263,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an atomic builtin on a `bool`, a `@cmpxchgWeak`/`@cmpxchgStrong` on a float and an `@atomicRmw` `add`, `sub`, `max` or `min` on a float all failed the build with an LLVM verification error. A `bool` is now accessed as the byte it is in memory, a float is compared by its bits, and float arithmetic uses the float forms
 - Fixed: `@atomicRmw`'s `max` and `min` on an unsigned integer compared as if it were signed. They now order as the type does; `umax` and `umin` still compare the bits unsigned
 - `@atomicRmw` checks its operation against the operand: a `bool` takes `xchg`, `band`, `bor` and `bxor`, a float `xchg`, `add`, `sub`, `max` and `min`, and a pointer only `xchg`. Anything else was invalid code and is now a compile error
+- A struct field can be declared `mut`, after any `pub`: `struct { mut hits: u32, name: u8 }` (#1387). A `mut` field is assigned and borrowed `&mut` through a shared reference to its struct, so a `&self` method, a plain `let` binding or a `^T` pointer can write `hits` while `name` stays read-only. It is what lets a type such as `std.Atomic` or a lock change while many readers hold it
+    - A struct that holds a `mut` field, directly or in something it holds by value, is move-only with no `@[move_only]`: a copy would change apart from its original. The error names the field
+    - A module-level `let` of such a type lives in writable memory and is never folded to its initializer, and reading it at compile time is an error. So is a reference to a literal of one, which is built again each time its code runs
+    - A `const` of such a type is an error at module level and in a body, which says to declare it `let`
+    - Such a type isn't `Sync` unless an impl says it is, and the error about a `Sync` bound names the `mut` field
+    - A `let` of such a type gets memory of its own at compile time, so the writes work there too
+    - A pattern borrows a `mut` field with `|&mut x|` through an immutable value, and a closure that captures `&c` writes `c`'s `mut` fields
+    - A `packed struct` can't have one. `StructFieldInfo` gained `is_mut`, which `@typeInfo` reports and `@Struct` reads
+    - `ghoti fmt`, the hover of a struct's body and the tree-sitter grammar know the form
 - Fixed: the language server crashed on an edit inside a function body that holds a function of its own, such as `let apply = fn(...) { ... };`, once a whole analysis had seen that function. Checking only the edited body again took the inner function for the body's own (#1511)
 - Fixed: a language server restarted after a crash could be given a document without its latest edits, and so answer for text the editor didn't hold. A change from the editor that carried no edits made the supervisor forget the ones before it, and the crash file's copy of the document had the same gap (#1511)
 - Fixed: a wrong argument to a function written inside a body was reported "in call to" the enclosing function, or to a numbered name like `closure3` when it captures. It is reported by the name the function is bound to, as `in call to 'apply'`
