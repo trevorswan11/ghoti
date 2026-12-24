@@ -259,6 +259,20 @@ auto compilation::drop_value_errors(usize from) -> bool {
     return dropped;
 }
 
+auto compilation::reported_at(const unit&      u,
+                              const source&    src,
+                              sema::error      code,
+                              std::string_view unless_noted) const -> bool {
+    const auto span{span_of(u, src)};
+    return std::ranges::any_of(diagnostics_, [&](const sema::diagnostic& seen) {
+        return seen.get_error() == code && seen.get_span() == span &&
+               seen.origin().get() == u.source.get() &&
+               std::ranges::none_of(seen.get_notes(), [&](const diagnostic_note& note) {
+                   return note.text == unless_noted;
+               });
+    });
+}
+
 auto compilation::abandon(const speculation& s) -> void {
     DISCARD(diagnostics_.split_off(s.diagnostics));
     DISCARD(logs_.split_off(s.logs));

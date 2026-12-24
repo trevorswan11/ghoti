@@ -633,6 +633,11 @@ class compilation {
         return gsl::finally([this] { bodies_.pop_back(); });
     }
     auto drop_value_errors(usize from) -> bool;
+    // Whether `code` is reported at `src` by a diagnostic with no note reading `unless_noted`
+    [[nodiscard]] auto reported_at(const unit&      u,
+                                   const source&    src,
+                                   sema::error      code,
+                                   std::string_view unless_noted) const -> bool;
     // Drops the diagnostics and runtime need recorded since `s`
     auto abandon(const speculation& s) -> void;
 

@@ -146,6 +146,25 @@ TEST_CASE("Reading a move-only field or element by value copies it out of its bi
             13);
 }
 
+TEST_CASE("`@field` read by value copies a move-only field, and borrowed or assigned it doesn't") {
+    rejects("const first = fn(p: &Pair, comptime name: []u8): i32 {\n"
+            "    let c = @field(p, name);\n    return take(move c);\n};\n"
+            "pub const f = fn(p: &Pair): i32 { return first(p, \"a\"); };\n",
+            1,
+            18);
+    accepts(R"(const peek = fn(p: &Pair, comptime name: []u8): i32 {
+    return look(&@field(p, name));
+};
+const swap_in = fn(p: &mut Pair, comptime name: []u8): void {
+    @field(p, name) = open(9);
+};
+pub const f = fn(p: &mut Pair): i32 {
+    swap_in(p, "a");
+    return peek(p, "a") + @field(p, "n");
+};
+)");
+}
+
 TEST_CASE("`return x` and `break :label x` hand a move-only binding on without `move`") {
     accepts(R"(pub const wrapped = fn(c: Conn): Pair { return .{ .a = c, .n = 1 }; };
 pub const called = fn(c: Conn): i32 { return take(c); };
