@@ -896,7 +896,8 @@
                     "intro": [
                         "The order and (for `@atomicRmw`) op arguments below are `MemoryOrder` / `AtomicRmwOp` members, both compiler-provided enums in the `builtin` module. The argument already has that type, so a bare variant names it: `.seq_cst` and `.add` mean `builtin.MemoryOrder.seq_cst` and `builtin.AtomicRmwOp.add`, the same way `@Int(.unsigned, 8)` takes an implicit `Signedness`. Either way the argument must be a compile-time constant; a runtime value is a compile error.",
                         "```ghoti\npub const MemoryOrder = enum { relaxed, acquire, release, acq_rel, seq_cst };\npub const AtomicRmwOp = enum {\n    xchg, add, sub, band, nand, bor, bxor, max, min, umax, umin,\n};\n```",
-                        "`ptr` is the atomic memory location itself, evaluated as a normal expression, so no `&` is needed. Every operand's width must be a native atomic width for the target: 8/16/32/64 bits always, 128 only on x86_64/aarch64. `ptr` must be aligned to the operand's size, even where the ABI aligns that type less (a `u64` on i686 Linux). A target with no instruction for a width (64 bits on riscv32 or thumb) calls compiler_rt's `__atomic_*` routines instead."
+                        "`ptr` is the atomic memory location itself, evaluated as a normal expression, so no `&` is needed. Every operand's width must be a native atomic width for the target: 8/16/32/64 bits always, 128 only on x86_64/aarch64. `ptr` must be aligned to the operand's size, even where the ABI aligns that type less (a `u64` on i686 Linux). A target with no instruction for a width (64 bits on riscv32 or thumb) calls compiler_rt's `__atomic_*` routines instead.",
+                        "An operand is an integer, a `bool`, a pointer or a float. `@cmpxchgWeak` and `@cmpxchgStrong` compare a float by its bits, so a NaN matches the same NaN and `0.0` doesn't match `-0.0`. At compile time each builtin is the plain load, store or update, since compile-time code has one thread."
                     ],
                     "builtins": [
                         {
@@ -920,7 +921,8 @@
                             "signature":
                                 "@atomicRmw(comptime T: type, ptr: auto, op: AtomicRmwOp, val: auto, order: MemoryOrder): T",
                             "doc": [
-                                "Atomically applies `op` to `*ptr` and `val`, storing the result and returning `*ptr`'s *previous* value. Any `MemoryOrder` is accepted. `T` can be omitted when used in a typed context."
+                                "Atomically applies `op` to `*ptr` and `val`, storing the result and returning `*ptr`'s *previous* value. Any `MemoryOrder` is accepted. `T` can be omitted when used in a typed context.",
+                                "An integer takes every op. `add` and `sub` wrap, `max` and `min` order as the type does, and `umax` and `umin` compare the bits as unsigned. A `bool` takes `xchg`, `band`, `bor` and `bxor`, a float takes `xchg`, `add`, `sub`, `max` and `min`, and a pointer takes only `xchg`."
                             ]
                         },
                         {
