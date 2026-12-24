@@ -58,7 +58,7 @@ stack_thread::stack_thread(std::function<void(const std::stop_token&)> body, usi
     const auto made{pthread_create(thread, &attr, start, this)};
     pthread_attr_destroy(&attr);
     ASSERT(made == 0, "a thread starts");
-    handle_ = thread;
+    handle_ = static_cast<void*>(thread);
 #endif
 }
 
@@ -68,7 +68,7 @@ stack_thread::~stack_thread() {
     WaitForSingleObject(handle_, INFINITE);
     CloseHandle(handle_);
 #else
-    auto* thread{static_cast<pthread_t*>(handle_)};
+    const auto* thread{static_cast<pthread_t*>(handle_)};
     pthread_join(*thread, nullptr);
     delete thread;
 #endif

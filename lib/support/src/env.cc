@@ -15,8 +15,6 @@
 
 #if GHOTI_WINDOWS
 #    include <sec_api/stdlib_s.h>
-#else
-#    include <stdlib.h>
 #endif
 
 namespace ghoti {

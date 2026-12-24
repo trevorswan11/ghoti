@@ -86,8 +86,9 @@ template <typename ELFT>
     const auto room{static_cast<usize>(file.end() - *strings)};
     for (const auto& entry : *entries) {
         if (entry.getTag() != llvm::ELF::DT_NEEDED || entry.getVal() >= room) { continue; }
-        const auto       offset{static_cast<usize>(entry.getVal())};
-        std::string_view name{reinterpret_cast<const char*>(*strings) + offset, room - offset};
+        const auto             offset{static_cast<usize>(entry.getVal())};
+        const std::string_view name{reinterpret_cast<const char*>(*strings) + offset,
+                                    room - offset};
         names.emplace_back(stdx::string::substr(name, 0, name.find('\0')));
     }
     return names;

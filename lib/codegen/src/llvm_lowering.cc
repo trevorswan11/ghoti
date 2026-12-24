@@ -3777,7 +3777,7 @@ auto llvm_lowering::emit_builtin_call(const gir::instruction& inst) -> llvm::Val
 auto llvm_lowering::emit_spin_loop_hint() -> void {
     // Written as assembly so no target feature is asked for, as each is a plain hint encoding
     const llvm::Triple triple{llvm_module_->getTargetTriple()};
-    const auto         pause{[&]() -> stdx::option<std::string_view> {
+    const auto         pause{[&] -> stdx::option<std::string_view> {
         switch (triple.getArch()) {
         case llvm::Triple::x86:
         case llvm::Triple::x86_64:     return "pause";

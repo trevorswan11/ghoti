@@ -745,9 +745,9 @@ class compilation {
         // The impls that hold for the type, once settled
         std::vector<gsl::not_null<impl_instance*>> held{};
         // The negative impl that holds for the type, by which it never implements the interface
-        stdx::option<impl_instance&>               denied{};
-        bool                                       settling{false};
-        bool                                       settled{false};
+        stdx::option<impl_instance&> denied{};
+        bool                         settling{false};
+        bool                         settled{false};
     };
     // A type's impls by interface, and how many impls there were to match then
     struct matched_impls {
