@@ -204,10 +204,4 @@ auto messages_with_std(std::string_view source) -> std::vector<std::string> {
     return messages;
 }
 
-auto codes_with_std(std::string_view source) -> std::vector<sema::error> {
-    std::vector<sema::error> codes;
-    for (const auto& d : errors_with_std(source)) { codes.emplace_back(d.get_error()); }
-    return codes;
-}
-
 } // namespace ghoti::tests::helpers

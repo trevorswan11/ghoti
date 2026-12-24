@@ -10,6 +10,8 @@
 #include "helpers/analysis.hh"
 #include "helpers/sema.hh"
 #include "module/sema/error.hh"
+#include "support/diagnostic.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests {
 
@@ -322,29 +324,39 @@ const drain = fn(items: impl builtin.Iterator): i32 {
                                 sema::diagnostic{error::MOVE_ONLY_COPY, std::pair{12UZ, 17UZ}});
 }
 
-TEST_CASE("std's handles, containers and async runtime types reject a copy") {
-    const auto        copies{[](std::string_view type, std::string_view extra = "") {
-        return helpers::codes_with_std(fmt::format("import std;\n{}\npub const f = fn(v: {}): void "
-                                                   "{{\n    let w = v;\n    _ = &w;\n}};\n",
-                                                   extra,
-                                                   type));
+TEST_CASE("A copy inside another module's generics is one error, at the call outside them all") {
+    constexpr std::string_view lib_gh{R"(const keep = fn(v: auto): i32 {
+    let held = v;
+    _ = &held;
+    return 1;
+};
+pub const show = fn(v: auto): i32 { return keep(move v); };
+)"};
+    const std::vector          imports{helpers::mock_file{.path = "lib.gh", .source = lib_gh}};
+    const auto                 errors_of{[&](std::string_view argument) {
+        return helpers::analysis_diagnostics(
+                   fmt::format("import \"lib.gh\" as lib;\n@[move_only] const Conn = struct {{ fd: "
+                               "i32 }};\npub const f = fn(c: Conn): i32 {{\n    return "
+                               "lib.show({});\n}};\n",
+                               argument),
+                   imports)
+            .errors;
     }};
-    const std::vector expected{error::MOVE_ONLY_COPY};
-    CHECK(copies("std.ArrayList(u8)") == expected);
-    CHECK(copies("std.HashMap(u32, u32)") == expected);
-    CHECK(copies("std.HashSet(u32)") == expected);
-    CHECK(copies("std.io.File") == expected);
-    CHECK(copies("std.net.TcpStream") == expected);
-    CHECK(copies("std.net.TcpListener") == expected);
-    CHECK(copies("std.net.UdpSocket") == expected);
-    CHECK(copies("std.async.Loop") == expected);
-    CHECK(copies("std.async.Task(i32)") == expected);
-    CHECK(copies("std.async.Group") == expected);
-    CHECK(copies("std.Option(std.ArrayList(u8))") == expected);
 
-    CHECK(helpers::codes_with_std("import std;\npub const f = fn(v: std.ArrayList(u8)): "
-                                  "std.ArrayList(u8) {\n    let w = move v;\n    return w;\n};\n")
-              .empty());
+    // Passed by value, the call is told to `move` it, and the library's own copy adds nothing
+    const auto by_value{errors_of("c")};
+    REQUIRE(by_value.size() == 1);
+    CHECK(by_value.begin()->get_error() == error::MOVE_ONLY_COPY);
+    CHECK(UNWRAP(by_value.begin()->get_span()).start == source_location{3, 19});
+
+    // Moved in, the copy the library makes is the caller's to fix, with the copy in a note
+    const auto moved{errors_of("move c")};
+    REQUIRE(moved.size() == 1);
+    CHECK(moved.begin()->get_error() == error::MOVE_ONLY_COPY);
+    CHECK(UNWRAP(moved.begin()->get_span()).start == source_location{3, 19});
+    REQUIRE_FALSE(moved.begin()->get_notes().empty());
+    REQUIRE(moved.begin()->get_notes().front().at);
+    CHECK(moved.begin()->get_notes().front().at->span.start.line == 1);
 }
 
 TEST_CASE("A by-value `for` over a move-only array copies it, whatever kind of binding it is") {

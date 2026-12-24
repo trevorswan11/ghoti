@@ -8,6 +8,7 @@
 
 #include "helpers/sema.hh"
 #include "module/sema/error.hh"
+#include "support/diagnostic.hh"
 #include "support/test.hh"
 
 namespace ghoti::tests {
@@ -988,6 +989,34 @@ TEST_CASE("a bounded body's stand-in meets the same bound with associated types"
         }
         const go = fn(x: &Ints): i32 { return outer(Ints, x); };
     )");
+}
+
+TEST_CASE("a struct an `impl I` parameter turns away is offered a derive, and a tuple isn't") {
+    const auto found{helpers::analysis_diagnostics(R"(const Named = interface {
+    pub const name = fn(&self): []u8 { return "x"; };
+};
+const Thing = struct {};
+const show = fn(v: impl Named): []u8 { return v.name(); };
+pub const s = show(Thing{});
+)")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors[0].get_error() == sema::error::UNSATISFIED_BOUND);
+    REQUIRE(found.errors[0].get_fixes().size() == 1);
+    const auto& fix{found.errors[0].get_fixes()[0]};
+    CHECK(fix.title == "Derive 'Named'");
+    REQUIRE(fix.edits.size() == 1);
+    CHECK(fix.edits[0].replacement == "@[derive(Named)] ");
+    CHECK(fix.edits[0].span.start == source_location{3, 0});
+
+    const auto tuple{helpers::analysis_diagnostics(R"(const Named = interface {
+    pub const name = fn(&self): []u8 { return "x"; };
+};
+const show = fn(v: impl Named): []u8 { return v.name(); };
+pub const s = show(.{ 1, true });
+)")};
+    REQUIRE(tuple.errors.size() == 1);
+    CHECK(tuple.errors[0].get_error() == sema::error::UNSATISFIED_BOUND);
+    CHECK(tuple.errors[0].get_fixes().empty());
 }
 
 } // namespace ghoti::tests

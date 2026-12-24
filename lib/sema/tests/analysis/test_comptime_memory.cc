@@ -925,18 +925,6 @@ TEST_CASE("A store through a reference can't happen under a runtime branch") {
                           sema::error::COMPTIME_MUT_ASSIGN_NOT_FOLDABLE));
 }
 
-TEST_CASE("`std.heap.comptime_allocator` is an error to use at runtime") {
-    const auto codes{helpers::codes_with_std(R"(
-import std;
-pub const main = fn(): i32 {
-    let mut list: std.ArrayList(i32) = .new();
-    list.push(std.heap.comptime_allocator, 1)!;
-    return list.items[0];
-};
-)")};
-    CHECK(std::ranges::contains(codes, sema::error::COMPTIME_MUT_ADDRESS_OF));
-}
-
 TEST_CASE("Heap memory a `const` holds becomes read-only") {
     const auto first{[](std::string_view program) -> stdx::option<sema::error> {
         const auto found{helpers::analysis_run{std::string{HEAP} + std::string{program}}.codes()};

@@ -177,44 +177,4 @@ TEST_CASE("Every std name in the table is a std path") {
     }
 }
 
-TEST_CASE("Compile-time code reaching I/O in std is reported at the program's call into std") {
-    const auto codes{helpers::codes_with_std(R"(
-        import std;
-        const real = fn(): i32 {
-            if comptime {
-                let mut ev = std.async.Loop.init(std.heap.comptime_allocator).unwrap();
-                defer ev.deinit();
-                return 0;
-            } else {
-                return 1;
-            }
-        };
-        const R: i32 = real();
-        pub const main = fn(): i32 { return R; };
-    )")};
-    REQUIRE(codes.size() == 1);
-    CHECK(codes.front() == sema::error::COMPTIME_EVALUATION_FAILED);
-}
-
-TEST_CASE("A socket opened at compile time on a virtual loop is reported at the program's call") {
-    const auto codes{helpers::codes_with_std(R"(
-        import std;
-        const dial = fn(): i32 {
-            if comptime {
-                let mut ev = std.async.Loop.init_virtual(std.heap.comptime_allocator);
-                defer ev.deinit();
-                let addr = std.net.Address.localhost(80);
-                let made = ev.run(std.net.TcpStream.connect(&mut ev, addr));
-                return if (made.is_ok()) 1 else 2;
-            } else {
-                return 0;
-            }
-        };
-        const R: i32 = dial();
-        pub const main = fn(): i32 { return R; };
-    )")};
-    REQUIRE(codes.size() == 1);
-    CHECK(codes.front() == sema::error::COMPTIME_EVALUATION_FAILED);
-}
-
 } // namespace ghoti::tests

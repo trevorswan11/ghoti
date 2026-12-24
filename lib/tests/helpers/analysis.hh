@@ -115,8 +115,6 @@ struct program_diagnostics {
                                   const analysis_settings&     settings) -> program_diagnostics;
 // The error messages of a program whose root is `source`, built with std available
 [[nodiscard]] auto messages_with_std(std::string_view source) -> std::vector<std::string>;
-// The error codes of a program whose root is `source`, built with std available
-[[nodiscard]] auto codes_with_std(std::string_view source) -> std::vector<sema::error>;
 // The GIR dump, with instruction flags, of a program Sema must accept
 [[nodiscard]] auto analyzed_gir(std::string_view source) -> std::string;
 
