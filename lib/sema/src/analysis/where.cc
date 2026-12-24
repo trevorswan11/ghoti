@@ -140,7 +140,18 @@ auto where::unmet_bound(usize index, types::type& subject, types::type& iface, c
         .close   = stdx::none,
         .subject = subject,
     };
-    if (const auto why{TRY(comp::conformance{a_.comp_}.unmet_binding(subject, iface))}) {
+    if (const auto never{types::negated_interface(iface)}) {
+        // Only a negative impl meets `!I`, so a type with no impl of `I` still falls short
+        const bool implemented{TRY(comp::conformance{a_.comp_}.implements(subject, *never))};
+        failure.close = implemented
+                            ? fmt::format("'{}' implements '{}'",
+                                          ctx.type_display_name(subject),
+                                          ctx.type_display_name(*never))
+                            : fmt::format("no negative impl says '{0}' never implements '{1}'; "
+                                          "`impl !{1} for {0} {{}}` would",
+                                          ctx.type_display_name(subject),
+                                          ctx.type_display_name(*never));
+    } else if (const auto why{TRY(comp::conformance{a_.comp_}.unmet_binding(subject, iface))}) {
         failure.close = fmt::format("'{}' implements '{}', but {}",
                                     ctx.type_display_name(subject),
                                     ctx.type_display_name(types::bound_interface(iface)),

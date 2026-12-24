@@ -1728,12 +1728,41 @@ auto analyzer::check_bound(analyzer&         sig,
         auto& iface{pool.type_at(*index)};
         if (TRY(comp::conformance{comp_}.implements(leaf, iface))) { continue; }
 
+        // Inside a check, a stand-in falling short is the checked body's to answer for
+        const auto stand_in{comp_.checking_bounds()
+                                ? comp::bounded_bodies{comp_}.stand_in_within(leaf)
+                                : stdx::none};
+        if (stand_in) {
+            const auto info{comp::bounded_bodies{comp_}.stand_in_of(*stand_in)};
+            if (!info || info->dependent) { return stdx::err{stop::POISON}; }
+            return bounded_bodies{*this}.exceeds_bounds(
+                *stand_in,
+                fmt::format("'{}' passes '{}' to '{}', which requires '{}: {}'",
+                            info->generic,
+                            comp_.ctx().type_display_name(leaf),
+                            g.name,
+                            comp_.ctx().type_display_name(leaf),
+                            comp_.ctx().type_display_name(iface)),
+                src);
+        }
+
         record_reader               p{m, m.data_of(param).pl.extra};
         const auto                  name{p.str_field()};
         const auto                  at{arg.written.and_then(as_inst)};
         std::vector<diagnostic_fix> fixes;
         if (auto fix{TRY(comp::impls{comp_}.derive_fix_for(leaf, iface))}) {
             fixes.emplace_back(std::move(*fix));
+        }
+        // Only a negative impl meets a `!I` bound
+        if (const auto never{types::negated_interface(iface)}) {
+            return comp_.report(u_,
+                                at ? src_of(*at) : src,
+                                sema::error::UNSATISFIED_BOUND,
+                                fmt::format("parameter `{}` takes a type that never implements "
+                                            "`{}`, and no negative impl says that of `{}`",
+                                            name,
+                                            comp_.ctx().type_display_name(*never),
+                                            comp_.ctx().type_display_name(leaf)));
         }
         const auto why{TRY(comp::conformance{comp_}.unmet_binding(leaf, iface))};
         return comp_.report(u_,

@@ -225,6 +225,19 @@ namespace {
 
 auto parse_interface_bound(ast::parser& parser, bool allow_trailing_brace)
     -> stdx::result<explicit_type_id, syntax::diagnostic> {
+    // `!I` asks for a type a negative impl says never implements `I`
+    if (parser.peek_token_is(syntax::token_type_t::BANG)) {
+        const auto negation{parser.get_peek_token()};
+        parser.advance(); // current == !
+        explicit_dyn_type never{
+            .interface_type             = TRY(explicit_type::parse(parser, allow_trailing_brace)),
+            .assoc_bindings             = {},
+            .assoc_bindings_force_break = false,
+            .bare                       = true,
+            .negated                    = true,
+        };
+        return parser.add_type<explicit_dyn_type>(negation, type_modifier{}, std::move(never));
+    }
     if (!bindings_ahead(parser)) { return explicit_type::parse(parser, allow_trailing_brace); }
     const auto start{parser.get_peek_token()};
     auto       bound{TRY(explicit_dyn_type::parse(parser, allow_trailing_brace))};

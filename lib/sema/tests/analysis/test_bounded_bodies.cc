@@ -142,6 +142,20 @@ TEST_CASE("passing a bounded type on checks the callee's bounds against the call
     CHECK(lines == std::vector<usize>{5});
 }
 
+TEST_CASE("passing a bounded value to an `impl` parameter checks that bound too") {
+    const auto lines{exceeded_lines(R"(
+        const Send = interface { pub const send = fn(&self): i32 { return 1; }; };
+        const Show = interface { pub const show = fn(&self): i32 { return 1; }; };
+        const by_ref = fn(x: &impl Send): i32 { return x.send(); };
+        const by_value = fn(x: impl Send): i32 { return x.send(); };
+        const borrows = fn(comptime T: type, x: &T): i32 where T: Show { return by_ref(x); };
+        const copies = fn(comptime T: type, x: T): i32 where T: Show { return by_value(x); };
+        const allowed = fn(comptime T: type, x: &T): i32 where T: Send { return by_ref(x); };
+    )")};
+    // The arguments of `borrows` and `copies`, whose `T` has no `Send`
+    CHECK(lines == std::vector<usize>{5, 6});
+}
+
 TEST_CASE("bounds a caller's bounds imply pass, and a callee's body isn't checked for it") {
     CHECK(exceeded_lines(R"(
         const smallest = fn(comptime T: type, items: []T): T where T: builtin.PartialComparable {

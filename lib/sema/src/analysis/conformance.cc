@@ -476,7 +476,10 @@ auto comp::conformance::interface_requirements(nominal& iface)
         a.enter(iface);
         const auto type{a.eval_type(body, at)};
         if (!type) { continue; }
-        if ((*type)->get_kind() != types::type_kind::INTERFACE) {
+        // `!J` requires that an implementer never implement `J`
+        const bool names_interface{(*type)->get_kind() == types::type_kind::INTERFACE ||
+                                   types::negated_interface(**type)};
+        if (!names_interface) {
             DISCARD(c_.report(*iface.owner,
                               at,
                               sema::error::TYPE_MISMATCH,
@@ -612,6 +615,11 @@ auto comp::conformance::implements(types::type& target, types::type& iface) -> r
         if (std::ranges::contains(seen, gsl::not_null{&wanted})) { continue; }
         seen.emplace_back(&wanted);
 
+        // A required `!J` holds as it does anywhere, with nothing of its own to require
+        if (types::negated_interface(wanted)) {
+            if (!TRY(implements(target, wanted))) { return false; }
+            continue;
+        }
         const bool direct{TRY(comp::impls{c_}.impl_for(target, wanted)).has_value()};
 
         // A required comparison interface may hold with no impl, as `Equatable` does for `u8`
@@ -729,12 +737,13 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
                           site,
                           sema::error::MISSING_REQUIRED_IMPL,
                           fmt::format("`{}` implements `{}`, which requires `{}`; add `impl {} for "
-                                      "{}`",
+                                      "{}{}`",
                                       target_name,
                                       iface_name,
                                       required_name,
                                       required_name,
-                                      target_name),
+                                      target_name,
+                                      types::negated_interface(*required.type) ? " {}" : ""),
                           c_.located_note(
                               *iface->owner,
                               required.at,

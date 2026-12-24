@@ -2975,7 +2975,9 @@ auto formatter::visit(explicit_type_id id, const explicit_expr_type& node) -> sy
 }
 
 auto formatter::visit(explicit_type_id id, const explicit_dyn_type& node) -> syntax::doc_id {
-    std::vector<syntax::doc_id> parts{doc_manager_.text(node.bare ? "" : "dyn "),
+    std::vector<syntax::doc_id> parts{doc_manager_.text(node.negated ? "!"
+                                                        : node.bare  ? ""
+                                                                     : "dyn "),
                                       format(node.interface_type)};
     if (!node.assoc_bindings.empty()) {
         std::vector<syntax::doc_id> binds;

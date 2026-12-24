@@ -256,6 +256,17 @@ TEST_CASE("formatter keeps a negative impl's `!` beside its interface") {
           "const b = @implements(P, !Show);\n");
 }
 
+TEST_CASE("formatter keeps `!I` in bounds and interface requirements") {
+    CHECK(format_source("const f = fn(comptime T: type): void where T: A + ! b.Send {};") ==
+          "const f = fn(comptime T: type): void where T: A + !b.Send {};\n");
+    CHECK(format_source("const f = fn(x: impl (Show + ! Send), y: &impl !Sync): void {};") ==
+          "const f = fn(x: impl (Show + !Send), y: &impl !Sync): void {};\n");
+    CHECK(format_source("const Rooted = interface : Base + ! Send {};") ==
+          "const Rooted = interface : Base + !Send {};\n");
+    CHECK(format_source("impl(T: type) Local for T where T: !Send {}") ==
+          "impl(T: type) Local for T where T: !Send {}\n");
+}
+
 TEST_CASE("formatter keeps `impl` bounds with associated types, and `impl` return types") {
     CHECK(format_source("const f = fn(s: &impl Src(Item = i32)): void {};") ==
           "const f = fn(s: &impl Src(Item = i32)): void {};\n");

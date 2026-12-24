@@ -76,6 +76,7 @@ struct explicit_dyn_type {
     std::vector<assoc_binding> assoc_bindings;
     bool                       assoc_bindings_force_break{false}; // trailing comma before `)`
     bool                       bare{false}; // `I(Name = T)` in a bound, written without `dyn`
+    bool negated{false}; // `!I` in a bound: an interface the type must never implement
 
     // With the interface's name the peek token
     [[nodiscard]] static auto parse(ast::parser& parser, bool allow_trailing_brace = false)
