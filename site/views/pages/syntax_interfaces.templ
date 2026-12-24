@@ -196,8 +196,16 @@ impl(T: type) Size for []T where T: Size {           // []u8, []mut u16, [:0]u8,
 		<li>
 			A bounded generic's body is checked against its bounds where it's declared, even when nothing calls it: a bounded type may only be used as its bounds promise
 			<ul>
-				<li>Allowed: the methods of its bounds and of the interfaces they require, the operators those back (<code>==</code> from <code>PartialEquatable</code>, <code>&lt;</code> from <code>PartialComparable</code>), copying and passing values, and passing the type to a generic whose bounds yours imply</li>
+				<li>Allowed: the methods of its bounds and of the interfaces they require, the operators those back (<code>==</code> from <code>PartialEquatable</code>, <code>&lt;</code> from <code>PartialComparable</code>), moving and borrowing values, and passing the type to a generic whose bounds yours imply</li>
 				<li>Anything else, such as a method or a field the bounds don't give, is <code>BODY_EXCEEDS_BOUNDS</code>, with a note at the bound</li>
+				<li>
+					A bounded type's value is copied only where <code>std.Copy</code> is among its bounds. Without it the value is <a href="/doc/syntax/moves">move-only</a> to the body: hand it on with <code>move</code>, pass a reference, or add the bound, which the error offers as a fix
+					<ul>
+						<li>A copy is a second by-value use of a binding, a value read out of a reference, a slice or a field, a by-value <code>for</code> over a slice, and a by-value <code>self</code> method called on a binding</li>
+						<li>A <code>return</code> hands its value on, and a value passed for a <code>&amp;T</code> parameter is borrowed, so neither is a copy</li>
+						<li>An interface can require it for every implementer: <code>{ "interface Number : Comparable + Copy" }</code></li>
+					</ul>
+				</li>
 			</ul>
 		</li>
 		<li>Only a type a <code>where</code> item names is restricted, or one an <code>impl I</code> parameter takes. An unbounded <code>comptime T: type</code> stays duck-typed</li>
@@ -207,9 +215,9 @@ impl(T: type) Size for []T where T: Size {           // []u8, []mut u16, [:0]u8,
 	</ul>
 	<pre>
 		<code class="language-ghoti">
-			{ `const heaviest = fn(comptime T: type, items: []T): T where T: std.cmp.Comparable {
-    let mut best = items[0];
-    for (items) |x| {
+			{ `const heaviest = fn(comptime T: type, items: []T): &T where T: std.cmp.Comparable {
+    let mut best = &items[0];
+    for (items) |&x| {
         if (x.weight() > best.weight()) best = x;   // error: weight isn't in the bounds
     }
     return best;
@@ -218,8 +226,10 @@ impl(T: type) Size for []T where T: Size {           // []u8, []mut u16, [:0]u8,
 	</pre>
 	<pre>
 		<code class="language-ghoti">
-			{ `const largest = fn(comptime T: type, items: []T): T where T: std.cmp.Comparable, (@sizeOf(T) > 0) {
-    let mut best = items[0];
+			{ `const largest = fn(comptime T: type, items: []T): T
+    where T: std.cmp.Comparable + std.Copy, (@sizeOf(T) > 0)
+{
+    let mut best = items[0];        // a copy, which the Copy bound allows
     for (items) |x| {
         if (x > best) best = x;
     }
