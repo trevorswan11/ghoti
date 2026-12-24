@@ -2,7 +2,7 @@
 //!
 //! Slice sorts take the element type, slice, and an optional `less_than(lhs: &T, rhs: &T): bool`
 //! comparator (defaulting to `<` via `std.cmp.PartialComparable`). Comparators take references
-//! to avoid copying large elements.
+//! and elements are swapped where they are, so a slice of move-only elements sorts.
 //!
 //! The `_context` variants sort the index range `[a, b)` of a `SortContext`, which supports
 //! non-slice layouts such as parallel arrays.
@@ -46,9 +46,7 @@ impl(T: type, LessThan: type) SortContext for SliceContext(T, LessThan) {
     };
 
     pub const swap = fn(&self, a: usize, b: usize): void {
-        let tmp = self.items[a];
-        self.items[a] = self.items[b];
-        self.items[b] = tmp;
+        std.mem.swap(&mut self.items[a], &mut self.items[b]);
     };
 }
 
@@ -358,6 +356,35 @@ test "a comparable type sorts with no comparator" {
     pdq(Version, versions[..]);
     testing.expect_equal(versions[0], .{ .major = 1, .minor = 2 })?;
     testing.expect_equal(versions[2], .{ .major = 2, .minor = 0 })?;
+}
+
+@[testing, move_only, derive(std.cmp.Comparable)] const Ticket = struct { number: usize };
+
+test "elements that can't be copied sort in place" {
+    const latest_first = fn(lhs: &Ticket, rhs: &Ticket): bool {
+        return lhs.number > rhs.number;
+    };
+
+    for (algorithms) |algorithm| {
+        let mut tickets = [_]Ticket{
+            .{ .number = 4 },
+            .{ .number = 1 },
+            .{ .number = 5 },
+            .{ .number = 2 },
+            .{ .number = 3 },
+        };
+
+        run(Ticket, algorithm, tickets[..]);
+        testing.expect(is_sorted(Ticket, tickets[..]))?;
+        for (tickets[..], 1..) |&ticket, number| {
+            testing.expect_equal(ticket.number, number)?;
+        }
+
+        run(Ticket, algorithm, tickets[..], latest_first);
+        for (tickets[..], 0..) |&ticket, i| {
+            testing.expect_equal(ticket.number, 5 - i)?;
+        }
+    }
 }
 
 test "sort with a capturing closure" {
