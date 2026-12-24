@@ -20,6 +20,7 @@
 #include <stdx/utility.hh>
 
 #include "bounded_bodies.hh"
+#include "dyn.hh"
 #include "entry.hh"
 #include "frames.hh"
 #include "gir/instruction.hh"
@@ -290,9 +291,24 @@ auto compilation::analyze_probed_bodies() -> void {
     }
 }
 
+auto compilation::begin_probe() -> void {
+    probes_.emplace_back(probe{.allocs  = alloc_count(),
+                               .globals = gir_.get_globals().size(),
+                               .vtables = comp::dyn{*this}.root_source().dyn_vtables.size()});
+}
+
 auto compilation::end_probe() -> void {
     auto ended{std::move(probes_.back())};
     probes_.pop_back();
+    // What it made stays in the program, with functions only the block analyzed
+    const auto& globals{gir_.get_globals()};
+    for (usize i{ended.globals}; i < globals.size(); ++i) {
+        probe_made_.insert(lasting_name(globals[i]->name));
+    }
+    const auto& vtables{comp::dyn{*this}.root_source().dyn_vtables};
+    for (usize i{ended.vtables}; i < vtables.size(); ++i) {
+        probe_made_.insert(lasting_name(vtables[i].symbol));
+    }
     for (const auto fn : ended.analyzed) {
         fn->analyzed = false;
         analyzed_sealed_.erase(fn);

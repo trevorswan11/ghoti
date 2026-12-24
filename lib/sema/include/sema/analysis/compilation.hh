@@ -114,6 +114,9 @@ class compilation {
     struct probe {
         // The allocations that predate the block, whose contents it may not keep changed
         u32 allocs;
+        // How many globals and vtables the program held before the block, which keeps what it makes
+        usize globals;
+        usize vtables;
         // The bodies the block reached, and how many of them have been analyzed
         std::vector<gsl::not_null<instance*>> reached{};
         usize                                 taken{0};
@@ -622,7 +625,7 @@ class compilation {
     [[nodiscard]] auto probing() const noexcept -> bool { return !probes_.empty(); }
     // Starts a probe, which lasts until the guard ends and puts back what the block changed
     [[nodiscard]] auto probe_scope() {
-        probes_.emplace_back(probe{.allocs = alloc_count()});
+        begin_probe();
         return gsl::finally([this] { end_probe(); });
     }
     // Analyzes each body the innermost probe reached, and those they reach in turn
@@ -809,8 +812,11 @@ class compilation {
     };
 
   private:
+    auto begin_probe() -> void;
     // Puts back what the innermost probe changed, and ends it
     auto end_probe() -> void;
+    // Gives a body to each function named by what a probe made and kept code now refers to
+    auto settle_probe_leftovers() -> void;
     // Resolves the fields of each type declared while others resolved theirs
     auto resolve_pending_fields() -> void;
     // A copy of `fn` over the known `captures`, named for `named` and a value of `type`
@@ -884,6 +890,8 @@ class compilation {
     u32            speculating_{0};
     // The probes in progress, innermost last
     std::vector<probe> probes_;
+    // The globals and vtables made in a probe, whose functions only the probe has analyzed
+    ankerl::unordered_dense::set<std::string_view> probe_made_;
     // The allocations made before the innermost speculation began
     u32  speculation_allocs_{0};
     u32  speculation_floor_{0};

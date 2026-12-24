@@ -66,4 +66,60 @@ TEST_CASE("the codes a probe gives are compared and counted at runtime") {
     )") == 11);
 }
 
+TEST_CASE("a vtable a probe built first has its methods when the program uses it") {
+    CHECK(helpers::compile_and_run(R"(
+        const Shape = interface { pub const area = fn(&self): i32; };
+        const Sized = interface : Shape { pub const sides = fn(&self): i32; };
+        const Square = struct { side: i32 };
+        impl Shape for Square { pub const area = fn(&self): i32 { return self.side * self.side; }; }
+        impl Sized for Square { pub const sides = fn(&self): i32 { return 4; }; }
+        const measure = fn(s: &dyn Shape): i32 { return s.area(); };
+        const count = fn(s: &dyn Sized): i32 { return s.sides() + s.area(); };
+        pub const main = fn(): i32 {
+            let sq: Square = .{ .side = 3 };
+            const ok = @compiles({ _ = measure(&sq) + count(&sq); });
+            return if (ok) measure(&sq) + count(&sq) else 1;
+        };
+    )") == 9 + 4 + 9);
+}
+
+TEST_CASE("a constant a probe read first has the functions it holds when the program calls them") {
+    CHECK(helpers::compile_and_run(R"(
+        const one = fn(): i32 { return 1; };
+        const two = fn(): i32 { return 2; };
+        const Ops = struct { first: fn(): i32, second: fn(): i32 };
+        const TABLE = [_]fn(): i32{ one, two };
+        const OPS: Ops = .{ .first = two, .second = one };
+        pub const main = fn(): i32 {
+            let mut i: usize = 1;
+            _ = &i;
+            const ok = @compiles({ _ = TABLE[i]() + OPS.first(); });
+            return if (ok) TABLE[i]() * 10 + OPS.second() else 1;
+        };
+    )") == 21);
+}
+
+TEST_CASE("what only a probe uses stays out of the program, broken bodies included") {
+    CHECK(helpers::compile_and_run(R"(
+        const Shape = interface { pub const area = fn(&self): i32; };
+        const Odd = fn(comptime T: type): type { return struct { v: T }; };
+        impl(T: type) Shape for Odd(T) {
+            pub const area = fn(&self): i32 { return self.v.missing(); };
+        }
+        const measure = fn(s: &dyn Shape): i32 { return s.area(); };
+        const broken = fn(comptime T: type): fn(): i32 {
+            return fn(): i32 { return T.missing(); };
+        };
+        pub const main = fn(): i32 {
+            let odd: Odd(i32) = .{ .v = 1 };
+            const through_vtable = @compileErrors({ _ = measure(&odd); });
+            const through_table = @compiles({
+                const table = [_]fn(): i32{ broken(i32) };
+                _ = table[0]();
+            });
+            return @intCast(i32, through_vtable.len) * 10 + @intFromBool(i32, through_table);
+        };
+    )") == 10);
+}
+
 } // namespace ghoti::tests
