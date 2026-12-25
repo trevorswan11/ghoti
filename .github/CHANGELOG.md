@@ -2459,3 +2459,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `notify_one()` wakes one waiter and `notify_all()` every one. A `wait` may return with no notification, so the condition is checked in a loop
     - It waits with a `Mutex(T)` guard, or anything that is a `std.sync.Relock`. `wait_raw(&lock)` and `wait_raw_timeout` are for a bare `Lock` such as a `RawMutex`
     - It is one word counting notifications, over `std.sync.futex`. `std.sync.CondVarOver(B)` is the same over any backend, and `Backend` gains `wait_for`, a wait with a time limit
+- `std.RwLock(T)` (#1500): a lock whose value any number of threads read at once, or one writes. `read()` and `try_read()` give a guard that reaches `&T`, `write()` and `try_write()` one that reaches `&mut T`, and both let go as a `Mutex` guard does
+    - Writers come first: once one waits, new readers wait behind it. So a thread that reads again while it holds a read guard may wait for ever
+    - `RwLock(T)` is `Send` when `T` is, and `Sync` when `T: Send + Sync`, since readers share the value
+    - `std.sync.RawRwLock` is the lock with nothing inside it, two words over `std.sync.futex`. `std.sync.SharedLock` is the interface it adds to `Lock`: `lock_shared`, `try_lock_shared` and `unlock_shared`. `RawRwLockOver(B)` and `RwLockOver(T, L)` are the same over any backend and any `SharedLock`
+    - `Backend` gains `SPINS`, how many times a lock looks again before it waits. It is 100, and 0 under the explorer, where a spin only uses up a schedule's bounds

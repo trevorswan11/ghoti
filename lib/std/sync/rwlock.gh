@@ -1,0 +1,786 @@
+//! Locks that many readers share, or one writer has to itself.
+import std;
+@[testing] const testing = std.testing;
+
+const Backend = std.sync.Backend;
+const Lock = std.sync.Lock;
+
+/// A lock that is also taken shared: any number of threads hold it that way at once, and none
+/// while a thread holds it through `lock`.
+pub const SharedLock = interface : Lock {
+    /// Waits until no thread holds the lock exclusively, and takes it shared.
+    pub const lock_shared = fn(&self): void;
+    /// Takes the lock shared if it can at once, and says whether it did.
+    pub const try_lock_shared = fn(&self): bool;
+    /// Lets go of a shared hold, which the calling thread has.
+    pub const unlock_shared = fn(&self): void;
+};
+
+// The low bits of the state count the readers, and are all set while a writer holds the lock
+const ONE_READER: u32 = 1;
+const MASK: u32 = (1 << 30) - 1;
+const WRITE_LOCKED: u32 = MASK;
+const MAX_READERS: u32 = MASK - 1;
+const READERS_WAITING: u32 = 1 << 30; /// Readers wait on the state word.
+const WRITERS_WAITING: u32 = 1 << 31; /// Writers wait on the other word.
+
+const is_unlocked = fn(state: u32): bool {
+    return state & MASK == 0;
+};
+
+const is_write_locked = fn(state: u32): bool {
+    return state & MASK == WRITE_LOCKED;
+};
+
+/// Whether a reader may come in: no writer holds the lock, and none waits for it. A reader
+/// that found other readers waiting waits with them, since a writer is why they do.
+const is_read_lockable = fn(state: u32): bool {
+    return state & MASK < MAX_READERS and state & (READERS_WAITING | WRITERS_WAITING) == 0;
+};
+
+/// A writer holds the lock and no one waits yet, so it may be about to let go
+const reader_spins = fn(state: u32): bool {
+    return is_write_locked(state) and state & (READERS_WAITING | WRITERS_WAITING) == 0;
+};
+
+/// The lock is held and no other writer waits yet
+const writer_spins = fn(state: u32): bool {
+    return !is_unlocked(state) and state & WRITERS_WAITING == 0;
+};
+
+/// A reader-writer lock over the backend `B`: two words, where taking and letting go of a lock
+/// no one waits for is one atomic step each.
+///
+/// - Writers come first: once one waits, new readers wait behind it, so a steady stream of
+///   readers can't keep a writer out
+/// - It isn't reentrant. A thread that takes it shared twice may wait for ever, if a writer
+///   came to wait in between
+/// - Each unlock is for a thread that holds the lock that way, which nothing checks
+pub const RawRwLockOver = fn(comptime B: type): type where B: Backend {
+    return struct {
+        state: B.Word,
+        /// Counts the times a writer was woken, which is what writers wait on.
+        writer_notify: B.Word,
+
+        const Self = @This();
+
+        /// A lock that no thread holds.
+        pub const new = fn(): Self {
+            return .{ .state = .new(0), .writer_notify = .new(0) };
+        };
+
+        /// Waits until no thread holds the lock, and takes it exclusively.
+        pub const lock = fn(&self): void {
+            if (self.state.compare_exchange_weak(0, WRITE_LOCKED, .acquire, .relaxed) ==
+                .ok) return;
+            self.lock_contended();
+        };
+
+        /// Takes the lock exclusively if no thread holds it, and says whether it did.
+        pub const try_lock = fn(&self): bool {
+            let mut state = self.state.load(.relaxed);
+            while (is_unlocked(state)) {
+                match (self.state.compare_exchange_weak(
+                    state,
+                    state + WRITE_LOCKED,
+                    .acquire,
+                    .relaxed,
+                )) {
+                    .ok => return true,
+                    .err(|seen|) => state = seen,
+                }
+            }
+            return false;
+        };
+
+        /// Lets go of an exclusive hold, and wakes whoever waits.
+        pub const unlock = fn(&self): void {
+            let state = self.state.fetch_sub(WRITE_LOCKED, .release) - WRITE_LOCKED;
+            if (state & (READERS_WAITING | WRITERS_WAITING) != 0) self.wake(state);
+        };
+
+        /// Waits until no writer holds the lock or waits for it, and takes it shared.
+        pub const lock_shared = fn(&self): void {
+            let state = self.state.load(.relaxed);
+            if (is_read_lockable(state) and
+                self.state.compare_exchange_weak(state, state + ONE_READER, .acquire, .relaxed) ==
+                    .ok) {
+                return;
+            }
+            self.lock_shared_contended();
+        };
+
+        /// Takes the lock shared if no writer holds it or waits for it, and says whether it did.
+        pub const try_lock_shared = fn(&self): bool {
+            let mut state = self.state.load(.relaxed);
+            while (is_read_lockable(state)) {
+                match (self.state.compare_exchange_weak(
+                    state,
+                    state + ONE_READER,
+                    .acquire,
+                    .relaxed,
+                )) {
+                    .ok => return true,
+                    .err(|seen|) => state = seen,
+                }
+            }
+            return false;
+        };
+
+        /// Lets go of a shared hold. The last reader out wakes a writer that waits.
+        pub const unlock_shared = fn(&self): void {
+            let state = self.state.fetch_sub(ONE_READER, .release) - ONE_READER;
+            // Readers only wait behind a writer, so with no writer waiting there is no one
+            if (is_unlocked(state) and state & WRITERS_WAITING != 0) self.wake(state);
+        };
+
+        /// Whether some thread holds the lock exclusively right now.
+        pub const is_locked = fn(&self): bool {
+            return is_write_locked(self.state.load(.relaxed));
+        };
+
+        /// How many threads hold the lock shared right now.
+        pub const readers = fn(&self): u32 {
+            let state = self.state.load(.relaxed);
+            return if (is_write_locked(state)) 0 else state & MASK;
+        };
+
+        /// Looks again a few times while `busy` says the state is worth waiting out, and returns
+        /// what it last saw.
+        const spin = fn(&self, busy: fn(state: u32): bool): u32 {
+            let mut left = B.SPINS;
+            loop {
+                let state = self.state.load(.relaxed);
+                if (!busy(state) or left == 0) return state;
+                B.spin_hint();
+                left -= 1;
+            }
+        };
+
+        /// The slow way in for a reader.
+        const lock_shared_contended = fn(&self): void {
+            let mut state = self.spin(reader_spins);
+            loop {
+                if (is_read_lockable(state)) {
+                    match (self.state.compare_exchange_weak(
+                        state,
+                        state + ONE_READER,
+                        .acquire,
+                        .relaxed,
+                    )) {
+                        .ok => return,
+                        .err(|seen|) => {
+                            state = seen;
+                            continue;
+                        },
+                    }
+                }
+                if (state & MASK == MAX_READERS) @panic("too many threads hold a lock shared");
+
+                // Says that readers wait, so that the unlock that frees the lock wakes them
+                if (state & READERS_WAITING == 0) {
+                    match (self.state.compare_exchange(
+                        state,
+                        state | READERS_WAITING,
+                        .relaxed,
+                        .relaxed,
+                    )) {
+                        .ok => {},
+                        .err(|seen|) => {
+                            state = seen;
+                            continue;
+                        },
+                    }
+                }
+                B.wait(&self.state, state | READERS_WAITING);
+                state = self.spin(reader_spins);
+            }
+        };
+
+        /// The slow way in for a writer.
+        const lock_contended = fn(&self): void {
+            let mut state = self.spin(writer_spins);
+            // Once this thread has waited, others may too, and only one of them was woken. So
+            // it takes the lock still marked as waited for, and its unlock wakes the next
+            let mut others: u32 = 0;
+            loop {
+                if (is_unlocked(state)) {
+                    match (self.state.compare_exchange_weak(
+                        state,
+                        state | WRITE_LOCKED | others,
+                        .acquire,
+                        .relaxed,
+                    )) {
+                        .ok => return,
+                        .err(|seen|) => {
+                            state = seen;
+                            continue;
+                        },
+                    }
+                }
+
+                if (state & WRITERS_WAITING == 0) {
+                    match (self.state.compare_exchange(
+                        state,
+                        state | WRITERS_WAITING,
+                        .relaxed,
+                        .relaxed,
+                    )) {
+                        .ok => {},
+                        .err(|seen|) => {
+                            state = seen;
+                            continue;
+                        },
+                    }
+                }
+                others = WRITERS_WAITING;
+
+                // The count is read before the state is looked at again: an unlock after that
+                // look changes the count, and the wait below then returns at once
+                let seq = self.writer_notify.load(.acquire);
+                state = self.state.load(.relaxed);
+                if (is_unlocked(state) or state & WRITERS_WAITING == 0) continue;
+                B.wait(&self.writer_notify, seq);
+                state = self.spin(writer_spins);
+            }
+        };
+
+        /// Wakes a writer, or the readers where no writer waits, after an unlock that left the
+        /// lock free in `state` with someone waiting.
+        const wake = fn(&self, seen: u32): void {
+            let mut state = seen;
+            // A thread that got in since then wakes the waiters itself when it lets go
+            if (state == WRITERS_WAITING) {
+                match (self.state.compare_exchange(state, 0, .relaxed, .relaxed)) {
+                    .ok => {
+                        self.wake_writer();
+                        return;
+                    },
+                    .err(|found|) => state = found,
+                }
+            }
+            if (state == READERS_WAITING | WRITERS_WAITING) {
+                if (self.state.compare_exchange(state, READERS_WAITING, .relaxed, .relaxed) !=
+                    .ok) {
+                    return;
+                }
+                // Whether a writer was really there to wake isn't known: one that had set the
+                // mark may not have reached its wait. So the readers are woken as well, and a
+                // writer that does wait marks the lock again
+                self.wake_writer();
+                state = READERS_WAITING;
+            }
+            if (state == READERS_WAITING) {
+                if (self.state.compare_exchange(state, 0, .relaxed, .relaxed) == .ok) {
+                    B.wake_all(&self.state);
+                }
+            }
+        };
+
+        const wake_writer = fn(&self): void {
+            _ = self.writer_notify.fetch_add(1, .release);
+            B.wake_one(&self.writer_notify);
+        };
+    };
+};
+
+impl(B: type) Lock for RawRwLockOver(B) where B: Backend {}
+
+impl(B: type) SharedLock for RawRwLockOver(B) where B: Backend {}
+
+impl(B: type) std.Deinit for RawRwLockOver(B) where B: Backend {
+    const TRIVIAL: bool = true;
+
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        _ = self;
+    };
+}
+
+@[testing] const Spun = RawRwLockOver(std.sync.SpinBackend);
+
+test RawRwLockOver "is shared by readers, and held by one writer alone" {
+    let lock: Spun = .new();
+    lock.lock_shared();
+    testing.expect(lock.try_lock_shared())?;
+    testing.expect_equal(lock.readers(), 2)?;
+    testing.expect(!lock.try_lock(), "readers hold it")?;
+    lock.unlock_shared();
+    lock.unlock_shared();
+    testing.expect_equal(lock.readers(), 0)?;
+
+    lock.lock();
+    testing.expect(lock.is_locked())?;
+    testing.expect(!lock.try_lock())?;
+    testing.expect(!lock.try_lock_shared(), "a writer holds it")?;
+    testing.expect_equal(lock.readers(), 0)?;
+    lock.unlock();
+    testing.expect(lock.try_lock())?;
+    lock.unlock();
+    testing.expect(!lock.is_locked())?;
+}
+
+test RawRwLockOver "locks at compile time, where no one else wants it" {
+    const went = fn(): bool {
+        let lock: Spun = .new();
+        lock.lock_shared();
+        let shared = lock.try_lock_shared() and !lock.try_lock();
+        lock.unlock_shared();
+        lock.unlock_shared();
+        lock.lock();
+        let alone = !lock.try_lock_shared();
+        lock.unlock();
+        return shared and alone;
+    }();
+    testing.expect(went)?;
+}
+
+test RawRwLockOver "is a `SharedLock`, shared between threads and never copied" {
+    comptime testing.expect(@implements(Spun, SharedLock))?;
+    comptime testing.expect(@implements(Spun, Lock))?;
+    comptime testing.expect(@implements(Spun, std.Sync))?;
+    comptime testing.expect(@implements(Spun, std.Send))?;
+    comptime testing.expect(!@implements(Spun, std.Copy))?;
+}
+
+/// A `T` behind the shared lock `L`: any number of threads read it at once, or one writes it.
+///
+/// ```ghoti
+/// let config: std.RwLock(Config) = .new(defaults());
+/// let mut reading = config.read();
+/// defer reading.unlock();
+/// use(reading.get().limit);
+/// ```
+///
+/// - `read` gives a guard that reaches `&T`, and `write` one that reaches `&mut T`
+/// - A panic ends the process, so there is no poisoning
+/// - It is as fair as `L`. `std.RwLock` puts writers first, so a thread that reads again while
+///   it still holds a read guard may wait for ever behind a writer
+pub const RwLockOver = fn(comptime T: type, comptime L: type): type where L: SharedLock {
+    return struct {
+        raw: L,
+        mut value: T,
+
+        const Self = @This();
+
+        /// What `read` gives.
+        pub const ReadGuard = RwLockReadGuard(T, L);
+        /// What `write` gives.
+        pub const WriteGuard = RwLockWriteGuard(T, L);
+
+        /// A lock that no thread holds, around `value`.
+        pub const new = fn(value: T): Self {
+            return .{ .raw = .new(), .value = move value };
+        };
+
+        /// Waits until no writer holds the lock or waits for it, and gives a guard that reads
+        /// the value, held until its `unlock`.
+        pub const read = fn(&self): ReadGuard {
+            self.raw.lock_shared();
+            return .{ .raw = ^self.raw, .value = ^self.value, .held = true };
+        };
+
+        /// Gives a read guard if the lock can be shared at once.
+        pub const try_read = fn(&self): std.Option(ReadGuard) {
+            if (!self.raw.try_lock_shared()) return .none;
+            return .some(.{ .raw = ^self.raw, .value = ^self.value, .held = true });
+        };
+
+        /// Waits until no thread holds the lock, and gives a guard that writes the value, held
+        /// until its `unlock`.
+        pub const write = fn(&self): WriteGuard {
+            self.raw.lock();
+            return .{ .raw = ^self.raw, .value = ^mut self.value, .held = true };
+        };
+
+        /// Gives a write guard if no thread holds the lock.
+        pub const try_write = fn(&self): std.Option(WriteGuard) {
+            if (!self.raw.try_lock()) return .none;
+            return .some(.{ .raw = ^self.raw, .value = ^mut self.value, .held = true });
+        };
+
+        /// The value itself, with no locking: `&mut self` says no other thread has the lock.
+        pub const get_mut = fn(&mut self): &mut T {
+            return &mut self.value;
+        };
+
+        /// Gives up the lock for the value it held.
+        pub const into_inner = fn(self): T {
+            return std.mem.read(&self.value);
+        };
+    };
+};
+
+// Readers on several threads reach the value at once, so sharing the lock shares the value
+impl(
+    T: type,
+    L: type
+) std.Sync for RwLockOver(T, L) where T: std.Send + std.Sync, L: SharedLock + std.Sync {}
+
+impl(T: type, L: type) std.Send for RwLockOver(T, L) where T: std.Send, L: SharedLock + std.Send {}
+
+impl(T: type, L: type) std.Deinit for RwLockOver(T, L) where T: std.Deinit, L: SharedLock {
+    pub const deinit = fn(&mut self, allocator: std.mem.Allocator): void {
+        self.value.deinit(allocator);
+    };
+}
+
+/// A shared hold of an `RwLockOver(T, L)`, and the way to read its value.
+///
+/// `unlock` lets go and is harmless a second time. `get` after it panics where runtime safety
+/// is on. The guard stays on the thread that took the lock.
+@[move_only]
+pub const RwLockReadGuard = fn(comptime T: type, comptime L: type): type where L: SharedLock {
+    return struct {
+        raw: ^L,
+        value: ^T,
+        held: bool,
+
+        /// What the guard reaches.
+        pub const Value = T;
+
+        /// The value the lock guards, for as long as the guard holds the lock.
+        pub const get = fn(&self): &T {
+            if (@runtimeSafety() and !self.held) {
+                @panic("a guard was asked for its value after it let go of the lock");
+            }
+            return &*self.value;
+        };
+
+        /// Lets go of the lock, if the guard still holds it.
+        pub const unlock = fn(&mut self): void {
+            if (!self.held) return;
+            self.held = false;
+            self.raw.unlock_shared();
+        };
+
+        /// Whether the guard still holds the lock.
+        pub const is_held = fn(&self): bool {
+            return self.held;
+        };
+    };
+};
+
+/// An exclusive hold of an `RwLockOver(T, L)`, and the way to its value.
+///
+/// `unlock` lets go and is harmless a second time. `get` after it panics where runtime safety
+/// is on. The guard stays on the thread that took the lock.
+@[move_only]
+pub const RwLockWriteGuard = fn(comptime T: type, comptime L: type): type where L: SharedLock {
+    return struct {
+        raw: ^L,
+        value: ^mut T,
+        held: bool,
+
+        /// What the guard reaches.
+        pub const Value = T;
+
+        /// The value the lock guards, for as long as the guard holds the lock.
+        pub const get = fn(&mut self): &mut T {
+            if (@runtimeSafety() and !self.held) {
+                @panic("a guard was asked for its value after it let go of the lock");
+            }
+            return &mut *self.value;
+        };
+
+        /// Lets go of the lock, if the guard still holds it.
+        pub const unlock = fn(&mut self): void {
+            if (!self.held) return;
+            self.held = false;
+            self.raw.unlock();
+        };
+
+        /// Whether the guard still holds the lock.
+        pub const is_held = fn(&self): bool {
+            return self.held;
+        };
+    };
+};
+
+// A lock is let go by the thread that took it
+impl(T: type, L: type) !std.Send for RwLockReadGuard(T, L) where L: SharedLock {}
+
+impl(T: type, L: type) !std.Send for RwLockWriteGuard(T, L) where L: SharedLock {}
+
+impl(T: type, L: type) std.Sync for RwLockReadGuard(T, L) where T: std.Sync, L: SharedLock {}
+
+impl(T: type, L: type) std.Sync for RwLockWriteGuard(T, L) where T: std.Sync, L: SharedLock {}
+
+// Each borrows the lock it came from
+impl(T: type, L: type) !std.Owned for RwLockReadGuard(T, L) where L: SharedLock {}
+
+impl(T: type, L: type) !std.Owned for RwLockWriteGuard(T, L) where L: SharedLock {}
+
+impl(T: type, L: type) std.Deinit for RwLockReadGuard(T, L) where L: SharedLock {
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        self.unlock();
+    };
+}
+
+impl(T: type, L: type) std.Deinit for RwLockWriteGuard(T, L) where L: SharedLock {
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        self.unlock();
+    };
+}
+
+@[testing] const Table = RwLockOver(u64, Spun);
+
+test RwLockOver "is read through many guards, and written through one" {
+    let table: Table = .new(40);
+    let mut first = table.read();
+    let mut second = testing.expect_some(table.try_read())?;
+    testing.expect_equal(*first.get() + *second.get(), 80)?;
+    testing.expect(table.try_write().is_none(), "readers hold it")?;
+    first.unlock();
+    second.unlock();
+    second.unlock();
+    testing.expect(!second.is_held())?;
+
+    let mut writing = table.write();
+    writing.get() += 2;
+    testing.expect(table.try_read().is_none(), "a writer holds it")?;
+    testing.expect(table.try_write().is_none())?;
+    writing.unlock();
+
+    let mut again = testing.expect_some(table.try_write())?;
+    defer again.unlock();
+    testing.expect_equal(*again.get(), 42)?;
+}
+
+test RwLockOver "is opened without its lock by whoever owns it" {
+    let mut table: Table = .new(1);
+    table.get_mut() += 1;
+    testing.expect_equal((move table).into_inner(), 2)?;
+}
+
+@[testing] const Borrowed = struct { at: ^u32 };
+
+test RwLockOver "is shared between threads only when its value can be" {
+    comptime testing.expect(@implements(Table, std.Send))?;
+    comptime testing.expect(@implements(Table, std.Sync))?;
+    comptime testing.expect(!@implements(Table, std.Copy))?;
+    comptime testing.expect(!@implements(RwLockOver(Borrowed, Spun), std.Sync))?;
+    // Readers share the value, which a mutex never does
+    const Cell = struct { mut seen: u32 };
+
+    comptime testing.expect(@implements(std.sync.MutexOver(Cell, std.sync.SpinLock), std.Sync))?;
+    comptime testing.expect(!@implements(RwLockOver(Cell, Spun), std.Sync))?;
+    comptime testing.expect(!@implements(Table.ReadGuard, std.Send))?;
+    comptime testing.expect(!@implements(Table.WriteGuard, std.Send))?;
+    comptime testing.expect(!@implements(Table.WriteGuard, std.Owned))?;
+    comptime testing.expect(!@implements(Table.ReadGuard, std.Copy))?;
+}
+
+@cfg (std.os.HAS_BACKEND) {
+    /// A reader-writer lock with nothing inside it, for code that keeps what it guards
+    /// somewhere else.
+    pub const RawRwLock = RawRwLockOver(std.sync.OsBackend);
+
+    /// A `T` behind a `std.sync.RawRwLock`.
+    pub const RwLock = fn(comptime T: type): type {
+        return RwLockOver(T, RawRwLock);
+    };
+
+    @[testing] const Pair = struct { low: u64, high: u64 };
+
+    @[testing] let pair: RwLock(Pair) = .new(.{ .low = 0, .high = 0 });
+    @[testing] let torn: std.Atomic(u32) = .new(0);
+
+    test RwLock "shows readers whole values while writers change them" {
+        const READERS = 4;
+        const WRITERS = 2;
+        const EACH = 5000;
+        {
+            let mut guard = pair.write();
+            defer guard.unlock();
+            guard.get() = .{ .low = 0, .high = 0 };
+        }
+        torn.store(0, .relaxed);
+        let mut running: [READERS + WRITERS]std.Option(std.Thread(void)) = @splat(.none);
+        for (0..WRITERS) |i| {
+            running[i] = .some(std.thread.spawn(
+                testing.allocator,
+                fn(): void {
+                    for (0..EACH) |_| {
+                        let mut guard = pair.write();
+                        defer guard.unlock();
+                        guard.get().low += 1;
+                        guard.get().high += 1;
+                    }
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        for (WRITERS..READERS + WRITERS) |i| {
+            running[i] = .some(std.thread.spawn(
+                testing.allocator,
+                fn(): void {
+                    for (0..EACH) |_| {
+                        let mut guard = pair.read();
+                        defer guard.unlock();
+                        if (guard.get().low != guard.get().high) {
+                            _ = torn.fetch_add(1, .relaxed);
+                        }
+                    }
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        for (0..READERS + WRITERS) |i| {
+            (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        }
+        testing.expect_equal(torn.load(.relaxed), 0)?;
+        let mut guard = pair.read();
+        defer guard.unlock();
+        testing.expect_equal(guard.get().low, WRITERS * EACH)?;
+    }
+
+    @[testing] const explorer = std.sync.testing;
+    @[testing] const Explored = RawRwLockOver(explorer.ExplorerBackend);
+
+    /// What the threads of an exploration saw of who else held the lock
+    @[testing] const Seen = struct {
+        readers: u32,
+        writers: u32,
+        /// Whether two readers were ever in at once.
+        shared: bool,
+        done: u32,
+
+        const reset = fn(&mut self): void {
+            self = .{ .readers = 0, .writers = 0, .shared = false, .done = 0 };
+        };
+    };
+
+    @[testing] const reader = fn(run: &mut explorer.Run, lock: &Explored, seen: &mut Seen): void {
+        _ = run.spawn(fn(): void |lock, mut seen| {
+            lock.lock_shared();
+            seen.readers += 1;
+            explorer.pause();
+            explorer.check(seen.writers == 0, "a reader is in with a writer");
+            if (seen.readers == 2) seen.shared = true;
+            seen.readers -= 1;
+            seen.done += 1;
+            lock.unlock_shared();
+        });
+    };
+
+    @[testing] const writer = fn(run: &mut explorer.Run, lock: &Explored, seen: &mut Seen): void {
+        _ = run.spawn(fn(): void |lock, mut seen| {
+            lock.lock();
+            seen.writers += 1;
+            explorer.pause();
+            explorer.check(seen.writers == 1, "two writers are in at once");
+            explorer.check(seen.readers == 0, "a writer is in with a reader");
+            seen.writers -= 1;
+            seen.done += 1;
+            lock.unlock();
+        });
+    };
+
+    test RawRwLockOver "keeps a writer alone and loses no wake, in every order of its steps" {
+        let lock: Explored = .new();
+        let mut seen: Seen = undefined;
+        let mut shared = false;
+        // Two readers and a writer: the readers may share, and the writer never does
+        _ = explorer.explore(
+            testing.allocator,
+            .{},
+            fn(run: &mut explorer.Run): void |&lock, &mut seen, &mut shared| {
+                seen.reset();
+                reader(run, &lock, &mut seen);
+                reader(run, &lock, &mut seen);
+                writer(run, &lock, &mut seen);
+                shared = shared or seen.shared;
+            },
+        )?;
+        testing.expect_equal(seen.done, 3)?;
+        // Two writers and a reader
+        _ = explorer.explore(
+            testing.allocator,
+            .{},
+            fn(run: &mut explorer.Run): void |&lock, &mut seen| {
+                seen.reset();
+                writer(run, &lock, &mut seen);
+                writer(run, &lock, &mut seen);
+                reader(run, &lock, &mut seen);
+            },
+        )?;
+        testing.expect_equal(seen.done, 3)?;
+        testing.expect(!lock.is_locked())?;
+        testing.expect_equal(lock.readers(), 0)?;
+    }
+
+    test RawRwLockOver "lets two readers in at once" {
+        let lock: Explored = .new();
+        let mut seen: Seen = undefined;
+        let mut shared: u32 = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{},
+            fn(run: &mut explorer.Run): void |&lock, &mut seen, &mut shared| {
+                seen.reset();
+                let a = run.spawn(fn(): void |&lock, &mut seen| {
+                    lock.lock_shared();
+                    seen.readers += 1;
+                    explorer.pause();
+                    if (seen.readers == 2) seen.shared = true;
+                    seen.readers -= 1;
+                    lock.unlock_shared();
+                });
+                lock.lock_shared();
+                seen.readers += 1;
+                explorer.pause();
+                if (seen.readers == 2) seen.shared = true;
+                seen.readers -= 1;
+                lock.unlock_shared();
+                a.join();
+                if (seen.shared) shared += 1;
+            },
+        )?;
+        testing.expect(shared > 0)?;
+    }
+
+    test RawRwLockOver "holds with more threads, in orders a seed picks" {
+        let lock: Explored = .new();
+        let mut seen: Seen = undefined;
+        let explored = explorer.explore(
+            testing.allocator,
+            .{ .mode = .random(.{ .seed = 0xbb67ae8584caa73b, .runs = 600 }), .preemptions = 12 },
+            fn(run: &mut explorer.Run): void |&lock, &mut seen| {
+                seen.reset();
+                writer(run, &lock, &mut seen);
+                reader(run, &lock, &mut seen);
+                writer(run, &lock, &mut seen);
+                reader(run, &lock, &mut seen);
+                reader(run, &lock, &mut seen);
+            },
+        )?;
+        testing.expect_equal(explored.schedules, 600)?;
+        testing.expect_equal(seen.done, 5)?;
+    }
+
+    test RawRwLockOver "keeps new readers out once a writer waits" {
+        let lock: Explored = .new();
+        let mut late: u32 = 0;
+        let mut refused: u32 = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{},
+            fn(run: &mut explorer.Run): void |&lock, &mut late, &mut refused| {
+                lock.lock_shared();
+                let waiting = run.spawn(fn(): void |&lock| {
+                    lock.lock();
+                    lock.unlock();
+                });
+                // With the writer marked as waiting, a reader that comes now doesn't get in
+                if (lock.state.load(.relaxed) & WRITERS_WAITING != 0) {
+                    late += 1;
+                    if (!lock.try_lock_shared()) refused += 1;
+                }
+                lock.unlock_shared();
+                waiting.join();
+            },
+        )?;
+        testing.expect(late > 0)?;
+        testing.expect_equal(refused, late)?;
+    }
+}

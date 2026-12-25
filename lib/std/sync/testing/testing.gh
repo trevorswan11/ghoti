@@ -697,6 +697,10 @@ pub const ExplorerBackend = struct {};
 impl std.sync.Backend for ExplorerBackend {
     const Word = ExplorerWord;
 
+    /// A lock doesn't look again here before it waits: nothing changes until another thread
+    /// runs, and the steps of a spin would use up the schedule's bounds.
+    const SPINS: u32 = 0;
+
     /// Blocks the calling thread of the exploration until a wake on `word`. The schedule may
     /// have it return with none.
     pub const wait = fn(word: &Word, expected: u32): void {
