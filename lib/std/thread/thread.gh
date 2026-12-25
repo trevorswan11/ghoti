@@ -5,9 +5,8 @@ import std;
 const Allocator = std.mem.Allocator;
 const Atomic = std.Atomic;
 
-/// Whether the target has threads.
-pub const SUPPORTED =
-    @cfgValue(os == .linux and !link_libc and (arch == .x86_64 or arch == .aarch64));
+/// Whether the target has threads, which is wherever `std.os` has a backend.
+pub const SUPPORTED = @cfgValue(std.os.HAS_BACKEND);
 
 /// Why a thread couldn't be started.
 pub const SpawnError = enum : u8 {
@@ -20,10 +19,17 @@ pub const SpawnError = enum : u8 {
 };
 
 @cfg (SUPPORTED) {
-    import "clone.gh" as native;
+    // A linked C library keeps state for each thread, which only a thread it made has
+    @cfg (os == .windows) {
+        import "windows.gh" as native;
+    } else @cfg (os == .macos or link_libc) {
+        import "pthread.gh" as native;
+    } else {
+        import "clone.gh" as native;
 
-    test {
-        import "clone.gh";
+        test {
+            import "clone.gh";
+        }
     }
 
     /// The stack a thread gets unless `SpawnConfig` says otherwise, which is the main thread's.

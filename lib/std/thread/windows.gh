@@ -1,0 +1,60 @@
+//! Threads on Windows: `CreateThread`, with the stack and the thread-locals left to the OS.
+@cfg (os == .windows);
+
+import std;
+
+const win32 = std.os.backend;
+const SpawnError = std.thread.SpawnError;
+
+/// The smallest stack a thread is given, which a larger request replaces.
+pub const MIN_STACK_SIZE: usize = 64 * 1024;
+
+/// The longest name a thread keeps, in bytes.
+pub const NAME_MAX: usize = win32.THREAD_NAME_MAX;
+
+/// A running thread, until it is joined or detached.
+pub const Native = win32.Handle;
+
+/// `Body.run` as Windows calls it
+const start_of = fn(comptime Body: type): win32.ThreadStart {
+    return fn(arg: ^mut opaque) callconv(.winapi): u32 {
+        Body.run(arg);
+        return 0;
+    };
+};
+
+/// Starts a thread that runs `Body.run(arg)` with `stack_size` bytes of stack reserved, which
+/// Windows rounds up to its own granularity and guards with a page of its own.
+pub const spawn = fn(comptime Body: type, arg: ^mut opaque, stack_size: usize): std.Result(
+    Native,
+    SpawnError,
+) {
+    let wanted = @max(stack_size, MIN_STACK_SIZE);
+    if (wanted > std.math.max_int(usize) / 2) return .err(.out_of_memory);
+    return match (win32.create_thread(start_of(Body), arg, wanted)) {
+        .ok(|thread|) => .ok(thread),
+        .err(.ERROR_NOT_ENOUGH_MEMORY), .err(.ERROR_OUTOFMEMORY) => .err(.out_of_memory),
+        .err => .err(.unexpected),
+    };
+};
+
+/// Waits until `thread` has exited, then lets go of it.
+pub const join = fn(thread: Native): void {
+    win32.wait_for(thread);
+    _ = win32.close(thread);
+};
+
+/// Lets `thread` run on with no one to join it.
+pub const detach = fn(thread: Native): void {
+    _ = win32.close(thread);
+};
+
+/// Names the calling thread with the zero-terminated `name`, keeping its first `NAME_MAX` bytes.
+pub const set_current_name = fn(name: ^u8): void {
+    win32.set_thread_name(name);
+};
+
+/// Reads the calling thread's name into `buf`, of `NAME_MAX + 1` bytes or more, and returns it.
+pub const current_name = fn(buf: []mut u8): []u8 {
+    return win32.thread_name(buf);
+};

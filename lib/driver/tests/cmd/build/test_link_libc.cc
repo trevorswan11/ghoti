@@ -229,6 +229,49 @@ pub const main = fn(args: [][:0]u8): u8 {
     CHECK(UNWRAP(spawn_child(mock_argv{"env", "GHOTI_LINK_LIBC_PROBE=1", exe.string(), "one"})) ==
           0);
 }
+
+TEST_CASE("A thread of a Linux program that links the C library has the library's own state") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"link_libc_thread"};
+    dir.write("hooks.c", R"(
+int close(int fd);
+int* __errno_location(void);
+
+int failed_close(void) {
+    close(-1);
+    return *__errno_location();
+}
+void* errno_address(void) { return __errno_location(); }
+)");
+    // A thread the C library didn't make would share the main thread's `errno`, or have none
+    dir.write("main.gh", R"(
+import std;
+
+extern const failed_close: extern fn(): c_int;
+extern const errno_address: extern fn(): ^mut opaque;
+
+const Seen = struct { failed: c_int, at: usize };
+
+pub const main = fn(): u8 {
+    if (!@cfgValue(link_libc)) return 1;
+    let mine = @intFromPtr(errno_address());
+    let .ok(|thread|) = std.thread.spawn(fn(): Seen {
+        return .{ .failed = failed_close(), .at = @intFromPtr(errno_address()) };
+    }) else return 2;
+    let seen = (move thread).join();
+    if (seen.failed != 9) return 3;
+    if (seen.at == mine) return 4;
+    return 0;
+};
+)");
+    const auto     exe{dir.path / "main"};
+    cmd::build_exe build{{.input_path    = dir.path / "main.gh",
+                          .output_path   = exe,
+                          .extra_objects = {dir.path / "hooks.c"},
+                          .c_headers     = {.no_system_includes = true}}};
+    REQUIRE(build.execute());
+    CHECK(UNWRAP(spawn_child(mock_argv{exe.string()})) == 0);
+}
 #endif
 
 } // namespace ghoti::tests

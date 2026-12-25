@@ -851,7 +851,11 @@ auto parser::parse_expression(syntax::bind_precedence precedence)
 
     // The clause can only be a jump, block, or expression statement
     if (!clause.any<expr_stmt, break_stmt, continue_stmt, return_stmt, yield_stmt, block_stmt>()) {
-        return syntax::make_syntax_err(error, get_span_of(*clause));
+        return syntax::make_syntax_err(
+            "Only an expression, a block or a `break`, `continue`, `return` or `yield` can stand "
+            "here; put this statement in a block: `{ ... }`",
+            error,
+            get_span_of(*clause));
     }
     return clause;
 }
