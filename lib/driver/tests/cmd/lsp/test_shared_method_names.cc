@@ -55,6 +55,7 @@ constexpr std::string_view INHERENT{
                              const std::vector<std::string_view>& markers)
     -> std::vector<std::string> {
     std::vector<std::string> out;
+    out.reserve(markers.size());
     for (const auto marker : markers) { out.emplace_back(session.position(marker).dump()); }
     std::ranges::sort(out);
     return out;
