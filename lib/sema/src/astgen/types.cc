@@ -196,7 +196,10 @@ auto generator::begin_aggregate(source src) -> inst_id {
     added.is_boundary  = true;
     added.is_aggregate = true;
     added.type_name    = std::exchange(pending_type_name_, {});
-    return reserve(std::move(src));
+    added.own_type     = std::exchange(pending_own_type_, stdx::none);
+    const auto inst{reserve(std::move(src))};
+    if (added.own_type) { added.own_type->value = inst_ref(inst); }
+    return inst;
 }
 
 auto generator::write_captures(record_writer&                   record,

@@ -31,6 +31,7 @@ templ SyntaxInterfacesPage() {
 		</li>
 		<li>An <code>interface {  }</code> with zero members is legal and useful as an <code>{ "@implements" }</code> tag</li>
 		<li>An interface never contributes storage; it has no fields</li>
+		<li>An interface in a function, or one a type constructor returns, may read the constants, types and parameters around it that are known at compile time, as a struct there does. Each set of values makes an interface of its own: <code>{ "Size(1)" }</code> and <code>{ "Size(2)" }</code> are two interfaces</li>
 		<li>
 			An interface is <strong>not</strong> a value type
 			<ul>

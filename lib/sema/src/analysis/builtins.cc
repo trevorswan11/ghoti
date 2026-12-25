@@ -1178,7 +1178,9 @@ auto analyzer::narrowing_as(const types::type& from, const types::type& target) 
 auto analyzer::builtin_this(const source& src) -> result<operand> {
     // The type whose namespace holds the declaration being analyzed
     if (self_type_) { return interned_type(*self_type_); }
-    if (scope_) { return interned_type(*scope_->type); }
+    if (scope_ && scope_->type->get_kind() != types::type_kind::INTERFACE) {
+        return interned_type(*scope_->type);
+    }
     const auto decl{fn_ ? stdx::option<decl_id>{fn_->decl} : declaring_};
     const auto owner{decl ? mod().decl_at(*decl).owner : stdx::none};
     if (!owner) {

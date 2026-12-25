@@ -1,6 +1,7 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "helpers/codegen.hh"
@@ -1464,6 +1465,123 @@ TEST_CASE("a `dyn` of an interface reaches the methods of the interfaces it requ
         const f = fn(t: &dyn Top): i32 { return t.top(); };
     )",
                           sema::error::DYN_BY_VALUE_SELF));
+}
+
+TEST_CASE("an interface in a function reads the function's constants and types") {
+    const auto body{GENERATE(
+        as<std::string_view>{},
+        "const N: i32 = 7; const I = interface { pub const get = fn(&self): i32 { return N; }; };",
+        "let n: i32 = 7; const I = interface { pub const get = fn(&self): i32 { return n; }; };",
+        "const T = i32; const I = interface { pub const get = fn(&self): T { return 7; }; };",
+        "const N: i32 = 7; const I = interface { const V: i32 = N; pub const get = fn(&self): i32 "
+        "{ "
+        "return V; }; };",
+        "const N: i32 = 3; const J = interface { pub const j = fn(&self): i32 { return N; }; }; "
+        "const I = interface : J { pub const get = fn(&self): i32 { return self.j() + N + 1; }; "
+        "};")};
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        pub const main = fn(): i32 {{
+            {}
+            @[derive(I)] const S = struct {{}};
+            const bounded = fn(v: impl I): i32 {{ return v.get(); }};
+            let s = S{{}};
+            let d: &dyn I = &s;
+            return s.get() + bounded(s) * 2 + d.get() * 3;
+        }};
+    )",
+                                               body)) == 42);
+}
+
+TEST_CASE("an interface in a generic is one interface per instance") {
+    CHECK(helpers::compile_and_run(R"(
+        const size = fn(comptime T: type): i32 {
+            const I = interface {
+                pub const get = fn(&self): i32 { return @intCast(i32, @sizeOf(T)); };
+            };
+            @[derive(I)] const S = struct {};
+            return (S{}).get();
+        };
+        pub const main = fn(): i32 { return size(u16) * 10 + size(i32); };
+    )") == 24);
+}
+
+TEST_CASE("an interface constructor's default methods read its parameters") {
+    CHECK(helpers::compile_and_run(R"(
+        const Size = fn(comptime n: i32): type {
+            return interface { pub const size = fn(&self): i32 { return n; }; };
+        };
+        const Of = fn(comptime T: type, comptime n: T): type {
+            return interface {
+                const Out: type = T;
+                pub const of = fn(&self): Out { return n; };
+            };
+        };
+        const Second = fn(comptime xs...): type {
+            return interface { pub const second = fn(&self): i32 { return xs[1]; }; };
+        };
+        @[derive(Size(1), Size(2), Second(1, 5, 3))] const A = struct {};
+        const Of9 = Of(i32, 9);
+        impl Of9 for A {}
+        pub const main = fn(): i32 {
+            let a = A{};
+            let d: &dyn Of9 = &a;
+            return Size(1).size(&a) * 100 + Size(2).size(&a) * 10 + a.second() + a.of() + d.of();
+        };
+    )") == 143);
+}
+
+TEST_CASE("an interface in a type constructor reads that instance's members") {
+    CHECK(helpers::compile_and_run(R"(
+        const Box = fn(comptime n: i32): type {
+            return struct {
+                pub const K: i32 = n + 1;
+                pub const I = interface {
+                    const V: i32 = K;
+                    pub const get = fn(&self): i32 { return K + V; };
+                };
+            };
+        };
+        @[derive(Box(2).I)] const A = struct {};
+        @[derive(Box(4).I)] const B = struct {};
+        pub const main = fn(): i32 { return (A{}).get() * 10 + (B{}).get(); };
+    )") == 70);
+}
+
+TEST_CASE("an interface can't read a value known only at runtime") {
+    CHECK(helpers::raised(R"(
+        const f = fn(n: i32): i32 {
+            const I = interface { pub const get = fn(&self): i32 { return n; }; };
+            @[derive(I)] const S = struct {};
+            return (S{}).get();
+        };
+        pub const main = fn(): i32 { return f(3); };
+    )",
+                          sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
+}
+
+TEST_CASE("an impl's method matches a signature that names an associated type or a parameter") {
+    const auto [iface, name]{GENERATE(table<std::string_view, std::string_view>({
+        {"const I = interface { const Out: type; pub const to = fn(&self): Out; };", "I"},
+        {"const C = fn(comptime T: type): type { return interface { const Out: type; pub const to "
+         "= fn(&self): T; }; };",
+         "C(i32)"},
+    }))};
+    const auto program{[&](std::string_view returned) {
+        return fmt::format(R"(
+            {}
+            const S = struct {{}};
+            impl {} for S {{
+                const Out: type = i32;
+                pub const to = fn(&self): {} {{ return 5; }};
+            }}
+            pub const main = fn(): i32 {{ _ = (S{{}}).to(); return 0; }};
+        )",
+                           iface,
+                           name,
+                           returned);
+    }};
+    helpers::expect_accepted(program("i32"));
+    CHECK(helpers::raised(program("i64"), sema::error::IMPL_SIGNATURE_MISMATCH));
 }
 
 } // namespace ghoti::tests

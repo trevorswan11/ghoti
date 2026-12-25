@@ -401,7 +401,7 @@ auto call_expr::parse(ast::parser& parser, expr_handle function)
     if (builtin == syntax::builtin_t::COMPILES || builtin == syntax::builtin_t::COMPILE_ERRORS) {
         return parse_probe(parser, function, *builtin);
     }
-    const auto            type_only_scope{[&] -> stdx::option<counter<u32>::guard> {
+    const auto type_only_scope{[&] -> stdx::option<counter<u32>::guard> {
         if (!builtin) { return stdx::none; }
         switch (*builtin) {
         case syntax::builtin_t::TYPE_OF:

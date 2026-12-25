@@ -102,6 +102,21 @@ TEST_CASE("a method called with a field lent by reference is still the method") 
     CHECK(field.name.span.start == source_location{4, 4});
 }
 
+TEST_CASE("definition of a local type's name inside itself is its declaration") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"own_name.gh"};
+    CHECK(loader.add(path,
+                     "pub const main = fn(): i32 {\n"
+                     "    const Node = struct { v: i32, next: ^Node };\n"
+                     "    return @intCast(i32, @sizeOf(Node));\n"
+                     "};\n"));
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    REQUIRE(module->is_ok());
+    const auto found{UNWRAP(lsp::definition_target_at(session->get_manager(), *module, {1, 41}))};
+    CHECK(found.name.span.start == source_location{1, 10});
+}
+
 TEST_CASE("type definition goes from a value to its type's declaration, through a pointer") {
     navigation_fixture fixture;
     const auto&        manager{fixture.session->get_manager()};

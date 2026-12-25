@@ -2238,16 +2238,14 @@ auto comp::impls::impl_symbol_prefix(const impl_entry& entry, types::type& targe
 
     // A derived impl's methods never take a bare name, which a type's own function may want
     if (is_derived(entry)) {
-        const auto iface{entry.derived_as ? c_.nominal_of(*entry.derived_as) : stdx::none};
-        const auto iface_name{
-            iface && iface->declaring_decl
-                ? iface->owner->uir->string(iface->owner->uir->decl_at(*iface->declaring_decl).name)
-                : std::string_view{}};
-        return fmt::format("derived{}.{}{}{}#{}",
+        // Those a derive brings along share its instruction, and may share a name too
+        const auto required{
+            entry.derived_as ? fmt::format(".req{}", compilation::nominal_number(*entry.derived_as))
+                             : std::string{}};
+        return fmt::format("derived{}.{}{}#{}",
                            entry.owner->index,
                            std::to_underlying(entry.inst),
-                           iface_name.empty() ? "" : ".",
-                           iface_name,
+                           required,
                            n ? n->symbol_prefix : std::string{});
     }
 
@@ -2412,10 +2410,10 @@ auto comp::impls::default_method(impl_instance& applied, std::string_view name)
         // A method reading the interface's associated items closes over them
         auto func{yielded_inst(m, signature)};
         if (!func) { return stdx::option<operand>{}; }
-        std::vector<ip::index> captures;
+        member_context read;
         if (m.tag_of(*func) == tag::closure) {
-            captures =
-                TRY(comp::dyn{c_}.associated_captures(*iface, *func, applied, m.src_of(*func)));
+            read = TRY(
+                comp::dyn{c_}.method_captures(*iface, *func, applied, stdx::none, m.src_of(*func)));
             record_reader closure{m, m.data_of(*func).pl.extra};
             func = as_inst(*closure.ref_field());
         }
@@ -2428,7 +2426,8 @@ auto comp::impls::default_method(impl_instance& applied, std::string_view name)
 
         // A plain impl's default is named in the impl's scope, like the methods it writes out
         auto member{impl_context(applied)};
-        member.captures = std::move(captures);
+        member.captures      = std::move(read.captures);
+        member.pack_captures = std::move(read.pack_captures);
         const auto&       impl_unit{*applied.entry->owner};
         const std::string symbol{
             applied.prefix.empty()
@@ -2450,6 +2449,8 @@ auto comp::impls::default_method(impl_instance& applied, std::string_view name)
 }
 
 auto impls::analyze_interface_decl(inst_id inst) -> result<operand> {
+    // First, since a capture known only at runtime is what stops a `const` one being compile time
+    const auto declared{TRY(a_.analyze_nominal_decl(inst, types::type_kind::INTERFACE))};
     if (!a_.is_comptime()) {
         return a_.comp_.report(a_.u_,
                                a_.src_of(inst),
@@ -2457,7 +2458,7 @@ auto impls::analyze_interface_decl(inst_id inst) -> result<operand> {
                                "An interface is a type, so it is declared with `const`");
     }
 
-    auto& n{a_.comp_.declare_nominal(a_.u_, inst, types::type_kind::INTERFACE)};
+    auto& n{*a_.comp_.nominal_of(a_.comp_.constants().type_at(declared.as<ip::index>()))};
 
     // Only a `dyn`'s name reads the payload, so it lists only the associated items' names
     if (n.state == nominal_state::DECLARED) {

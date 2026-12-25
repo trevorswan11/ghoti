@@ -153,6 +153,18 @@ auto analyzer::analyze_capture(inst_id inst) -> result<operand> {
     return operand{captures_[index]};
 }
 
+auto analyzer::analyze_own_type(inst_id inst) -> result<operand> {
+    const inst_id aggregate{mod().data_of(inst).un.aux};
+    for (auto s{scope_}; s; s = s->enclosing) {
+        if (s->inst == aggregate && s->owner.get() == &u_) { return interned_type(*s->type); }
+    }
+
+    // One that captures nothing outside a call has no instance to be scoped to
+    const auto declared{comp_.existing_nominal(u_, aggregate)};
+    ASSERT(declared, "a type is declared before its body is analyzed");
+    return interned_type(*declared->type);
+}
+
 auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     const bool  further{!declaring_ && declared_ && is_comptime()};
@@ -179,7 +191,7 @@ auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
             member.pack_captures.emplace_back(i);
             continue;
         }
-        const auto index{comptime_value(value)};
+        const auto index{TRY(callables{*this}.known_capture(value))};
         if (by_ref != 0 || !index) {
             return comp_.report(u_,
                                 src,

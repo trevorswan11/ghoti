@@ -101,6 +101,7 @@ templ SyntaxStructsPage() {
 		</li>
 		<li>Struct 'declarations' can also be type aliases or <code>import</code> statements</li>
 		<li>All internal accesses are resolved using the <code>.</code> operator</li>
+		<li>A struct, union, enum or interface may name itself in its own body, in a function as at the top level: <code>{ "const Node = struct { next: Option(^Node) };" }</code>. A type declared in a function also uses the constants, types and functions around it that are known at compile time</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">

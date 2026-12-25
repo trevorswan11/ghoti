@@ -1155,10 +1155,18 @@ auto analyzer::member_scope(decl_id decl) const -> stdx::option<nominal&> {
     const auto owner{home->uir->decl_at(at).owner};
     // A revised module's unit and its old one number their instructions apart
     const bool revised{home.get() != &u_ || comp_.is_revised(u_)};
-    for (auto s{scope_}; s; s = s->enclosing) {
-        if (owner == s->inst && (!revised || s->owner == home)) { return *s; }
-    }
-    return stdx::none;
+    const auto declaring{[&](stdx::option<nominal&> from) -> stdx::option<nominal&> {
+        for (auto s{from}; s; s = s->enclosing) {
+            if (owner == s->inst && (!revised || s->owner == home)) { return *s; }
+        }
+        return stdx::none;
+    }};
+    if (const auto found{declaring(scope_)}) { return found; }
+
+    // An interface's default method is scoped to its target, yet reads what surrounds the interface
+    const auto iface{impl_ && impl_->interface ? comp_.nominal_of(*impl_->interface)
+                                               : stdx::option<nominal&>{}};
+    return iface ? declaring(iface->enclosing) : stdx::none;
 }
 
 auto analyzer::impl_scope(decl_id decl) const -> stdx::option<impl_instance&> {
@@ -1964,7 +1972,7 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
         // A slice's pointer has the slice's mutability, whatever value it holds
         const auto mut{type.get_kind() == types::type_kind::SLICE ? type.get_key().get_mut()
                                                                   : types::mut::CONSTANT};
-        auto&                  ptr_type{comp_.ctx().get_slot_pointer(mut, *elem)};
+        auto&      ptr_type{comp_.ctx().get_slot_pointer(mut, *elem)};
         std::vector<ip::index> pointee;
         if (const auto text{value.data.as_opt<std::string>()}) {
             const std::string bytes{*text};

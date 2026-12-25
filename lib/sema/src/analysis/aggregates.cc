@@ -20,6 +20,7 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "attributes.hh"
+#include "callables.hh"
 #include "decls.hh"
 #include "dyn.hh"
 #include "gir/const_value.hh"
@@ -401,7 +402,7 @@ auto analyzer::analyze_nominal_decl(inst_id inst, types::type_kind kind) -> resu
 
 auto analyzer::captured_values(inst_id inst, types::type_kind kind) -> result<captured> {
     auto rec{record(inst)};
-    rec.skip_u32();
+    if (kind != types::type_kind::INTERFACE) { rec.skip_u32(); }
     if (kind == types::type_kind::STRUCT || kind == types::type_kind::OPAQUE) { rec.skip_body(); }
     if (kind == types::type_kind::UNION) { rec.skip_u32().skip_body().skip_body(); }
     if (kind == types::type_kind::ENUM) { rec.skip_body(); }
@@ -422,7 +423,7 @@ auto analyzer::captured_values(inst_id inst, types::type_kind kind) -> result<ca
             out.packs.emplace_back(i);
             continue;
         }
-        const auto index{comptime_value(value)};
+        const auto index{TRY(callables{*this}.known_capture(value))};
 
         // A value the type only names in `@TypeOf` is captured as its type, which AstGen passes
         if (index && unread && comp_.constants().is_type(*index)) {
@@ -583,7 +584,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
     const auto valid{ctx.arena.make_span<stdx::option<types::valid_range>>(count)};
     const auto flattened{ctx.arena.make_span<bool>(count)};
     for (u32 i{0}; i < count; ++i) {
-        const auto name{rec.str_field()};
+        const auto  name{rec.str_field()};
         const auto  field_bits{rec.u32_field()};
         const auto  type_body{rec.body_field()};
         const auto  default_body{rec.body_field()};
@@ -598,7 +599,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
                                             "'{}' would rewrite the fields packed beside it",
                                             name));
         }
-        const auto  resolved{TRY(
+        const auto resolved{TRY(
             attributes{*this}.fold_attributes(attrs, {.target = ast::attribute_target::FIELD}))};
         alignments[i]  = resolved.alignment;
         markers[i]     = comp_.lasting_markers(resolved.markers);

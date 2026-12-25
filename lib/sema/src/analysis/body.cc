@@ -590,6 +590,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::int_type:         return type_checks{*this}.analyze_int_type(inst);
     case tag::func:             return type_checks{*this}.analyze_func(inst);
     case tag::capture:          return analyze_capture(inst);
+    case tag::own_type:         return analyze_own_type(inst);
     case tag::closure:          return analyze_closure(inst);
 
     case tag::add:

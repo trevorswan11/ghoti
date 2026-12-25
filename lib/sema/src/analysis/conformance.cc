@@ -923,7 +923,6 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
         }
 
         // The types are compared where both spell them plainly, the method's own not generic
-        if (method.closure) { continue; }
         const auto member{comp::impls{c_}.impl_member(applied, method.name, method_src)};
         const auto fn{member && *member ? (*member)->as_opt<function_ref>() : stdx::none};
         if (!fn) { continue; }
@@ -935,7 +934,16 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
         const auto    ret{rec.body_field()};
         analyzer      sig{c_, *iface->owner};
         const auto    before{c_.speculate()};
-        const auto    eval{[&](gsl::span<const inst_id> body) -> stdx::option<types::type&> {
+        if (method.closure) {
+            auto read{comp::dyn{c_}.method_captures(
+                *iface, *method.closure, applied, stdx::none, im.src_of(method.func))};
+            if (!read) {
+                c_.abandon(before);
+                continue;
+            }
+            sig.enter(*read);
+        }
+        const auto eval{[&](gsl::span<const inst_id> body) -> stdx::option<types::type&> {
             const auto type{sig.eval_type(body, im.src_of(method.func))};
             if (!type) { return stdx::none; }
             return **type;

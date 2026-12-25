@@ -125,4 +125,167 @@ TEST_CASE("A type that reads a runtime local's value is still rejected") {
                           sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
 }
 
+TEST_CASE("A type in a function names itself in its fields and members") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const Node = struct {
+                value: i32,
+                next: builtin.Option(^Node),
+                pub const ZERO: Node = .{ .value = 5, .next = .none };
+                pub const of = fn(value: i32): Node { return Node{ .value = value, .next = .none }; };
+                pub const map = fn(&self, comptime U: type, f: auto): Node {
+                    let u: U = f(self.value);
+                    let made = fn(v: i32): Node { return Node.of(v); };
+                    return made(@intCast(i32, u));
+                };
+            };
+            let a = Node.of(1);
+            let b: Node = .{ .value = 2, .next = .{ .some = ^a } };
+            let twice = b.map(u8, fn(v: i32): u8 { return @intCast(u8, v * 2); });
+            let next = if (b.next) |n| n.value else 0;
+            return next * 100 + twice.value * 10 + Node.ZERO.value;
+        };
+    )") == 145);
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const Tree = union(enum) {
+                leaf: i32,
+                pair: [2]^Tree,
+                pub const sum = fn(&self): i32 {
+                    return match (self) { .leaf(|v|) => v, .pair(|p|) => p[0].sum() + p[1].sum(), };
+                };
+            };
+            const Side = enum {
+                left,
+                right,
+                pub const flip = fn(self): Side { return if (self == Side.left) .right else .left; };
+            };
+            let a: Tree = .{ .leaf = 4 };
+            let b: Tree = .{ .leaf = 5 };
+            let t: Tree = .{ .pair = .{ ^a, ^b } };
+            return t.sum() * 10 + @intCast(i32, @backingInt(Side.left.flip()));
+        };
+    )") == 91);
+}
+
+TEST_CASE("A local type that names itself is one type per instance of its function") {
+    CHECK(helpers::compile_and_run(R"(
+        const List = fn(comptime T: type): type {
+            const Link = struct {
+                v: T,
+                next: builtin.Option(^Link),
+                pub const one = fn(v: T): Link { return Link{ .v = v, .next = .none }; };
+            };
+            return Link;
+        };
+        const f = fn(comptime T: type, v: T): i32 {
+            const N: i32 = 3;
+            const P = struct {
+                x: T,
+                pub const plus = fn(&self, o: &P): i32 { return @intCast(i32, self.x + o.x) + N; };
+            };
+            let p: P = .{ .x = v };
+            return p.plus(&p);
+        };
+        pub const main = fn(): i32 {
+            return List(i32).one(4).v * 10 + List(u8).one(3).v + f(i32, 1) * 10 + f(u8, 2);
+        };
+    )") == 43 + 57);
+}
+
+TEST_CASE("A type nested in a local type names both") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const Outer = struct {
+                v: i32,
+                const Inner = struct {
+                    up: ^Outer,
+                    down: builtin.Option(^Inner),
+                    pub const get = fn(&self): i32 { return self.up.v; };
+                };
+                pub const go = fn(&self): i32 {
+                    const Deep = struct { o: ^Outer };
+                    let d: Deep = .{ .o = ^*self };
+                    return (Inner{ .up = d.o, .down = .none }).get();
+                };
+            };
+            return (Outer{ .v = 6 }).go();
+        };
+    )") == 6);
+}
+
+TEST_CASE("An interface in a function names itself") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const N: i32 = 2;
+            const I = interface {
+                pub const v = fn(&self): i32 { return N; };
+                pub const add = fn(&self, o: &dyn I): i32 { return self.v() * 10 + o.v(); };
+            };
+            @[derive(I)] const S = struct { pub const v = fn(&self): i32 { return 3; }; };
+            @[derive(I)] const R = struct {};
+            let s = S{};
+            let r = R{};
+            let d: &dyn I = &r;
+            return s.add(&r) + d.add(&s);
+        };
+    )") == 32 + 23);
+}
+
+TEST_CASE("A local type's member may share the type's name, which it then hides") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const x = struct { x: i32, pub const get = fn(&self): i32 { return self.x; }; };
+            const S = struct { pub const S = 5; pub const get = fn(): i32 { return S; }; };
+            return (x{ .x = 4 }).get() * 10 + S.get();
+        };
+    )") == 45);
+}
+
+TEST_CASE("A local type that holds itself by value has no size") {
+    CHECK(helpers::raised(R"(
+        pub const main = fn(): i32 {
+            const P = struct { p: P };
+            let p: P = undefined;
+            _ = p;
+            return 0;
+        };
+    )",
+                          sema::error::CYCLIC_DEPENDENCY));
+}
+
+TEST_CASE("A type uses the functions and type constructors declared around it") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const Id = fn(comptime T: type): type { return T; };
+            const add = fn(a: i32): i32 { return a + 1; };
+            const twice = fn(a: auto): i32 { return a * 2; };
+            const P = struct {
+                x: Id(i32),
+                pub const go = fn(&self): i32 { return twice(add(self.x)); };
+            };
+            return (P{ .x = 4 }).go();
+        };
+    )") == 10);
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const twice = fn(a: auto): i32 { return a * 2; };
+            const I = interface { pub const get = fn(&self): i32 { return twice(4); }; };
+            @[derive(I)] const S = struct {};
+            let s = S{};
+            let d: &dyn I = &s;
+            return d.get();
+        };
+    )") == 8);
+    CHECK(helpers::raised(R"(
+        const f = fn(n: i32): i32 {
+            let add = fn(a: i32): i32 { return a + n; };
+            const P = struct { pub const go = fn(): i32 { return add(1); }; };
+            return P.go();
+        };
+        pub const main = fn(): i32 { return f(3); };
+    )",
+                          sema::error::TYPE_CAPTURES_RUNTIME_VALUE));
+}
+
 } // namespace ghoti::tests
