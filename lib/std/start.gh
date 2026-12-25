@@ -77,7 +77,7 @@ const run = fn(args: []Arg): i32 {
     const exit_code_of = fn(result: auto): i32 {
         const Result = @TypeOf(result);
         if comptime (@implements(Result, builtin.ExitCode)) {
-            return result.to_exit_code();
+            return builtin.ExitCode.to_exit_code(&result);
         } else if comptime (@implements(Result, builtin.Future)) {
             @compileError(
                 "'main' can't be async; make it a plain function that runs the future, as with 'std.async.block_on(serve())'",
@@ -92,9 +92,9 @@ const run = fn(args: []Arg): i32 {
                 if comptime (Value == void) {
                     return 0;
                 } else if comptime (@implements(Value, builtin.ExitCode)) {
-                    return value.to_exit_code();
+                    return builtin.ExitCode.to_exit_code(&value);
                 } else if comptime (@typeInfo(Value) == .enum) {
-                    return @backingInt(value).to_exit_code();
+                    return builtin.ExitCode.to_exit_code(@backingInt(value));
                 } else {
                     @compileError(
                         "the value 'main' returns in a 'Result' must be 'void' or implement 'builtin.ExitCode'",
@@ -103,9 +103,9 @@ const run = fn(args: []Arg): i32 {
             } else |err| {
                 const Err = @TypeOf(err);
                 if comptime (@implements(Err, builtin.ExitCode)) {
-                    return err.to_exit_code();
+                    return builtin.ExitCode.to_exit_code(&err);
                 } else if comptime (@typeInfo(Err) == .enum) {
-                    return @backingInt(err).to_exit_code();
+                    return builtin.ExitCode.to_exit_code(@backingInt(err));
                 } else {
                     @compileError("the error 'main' returns must implement 'builtin.ExitCode'");
                 }

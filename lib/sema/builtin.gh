@@ -1376,7 +1376,7 @@ pub const PartialComparable = interface : PartialEquatable {
     /// - Unions must be tagged and are compared by tag, then payload.
     pub const partial_cmp = fn(&self, other: &@This()): Option(Order) {
         const T = @This();
-        if comptime (@implements(T, Comparable)) return .some(self.cmp(other));
+        if comptime (@implements(T, Comparable)) return .some(Comparable.cmp(self, other));
         const info = @typeInfo(T);
         if comptime (info == .struct) {
             unroll for (info.struct.fields) |field| {
@@ -1581,9 +1581,9 @@ const __ghoti_compare = fn(comptime op: u8, a: &auto, b: &auto): bool {
         return order_holds(op, elements_order(xs, ys));
     }
 
-    if comptime (op == CMP_EQ) return a.eq(b);
-    if comptime (op == CMP_NE) return !a.eq(b);
-    return order_holds(op, a.partial_cmp(b));
+    if comptime (op == CMP_EQ) return PartialEquatable.eq(a, b);
+    if comptime (op == CMP_NE) return !PartialEquatable.eq(a, b);
+    return order_holds(op, PartialComparable.partial_cmp(a, b));
 };
 
 /// Returns `true` if `xs` and `ys` have the same length and equal elements.

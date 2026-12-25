@@ -2404,3 +2404,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A method of a blanket impl over an interface's parameter, such as `impl(T: type, Cx: type) CloneIn(Cx) for T`, is found through a bound that says what the parameter is
     - Two bounds that give different functions of one name are `AMBIGUOUS_METHOD`, even if the type has its own, and `I.f(x)` names the one meant
     - Without a bound nothing changes
+- Fixed: `==`, `<` and the other comparison operators, and the exit code of a value `main` returns, were `AMBIGUOUS_METHOD` when another interface gave the type a method named `eq`, `partial_cmp`, `cmp` or `to_exit_code` (#1557)

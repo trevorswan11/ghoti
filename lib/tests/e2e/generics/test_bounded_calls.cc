@@ -204,6 +204,77 @@ pub const main = fn(): i32 { let a = A{ .a = 7 }; return g(&a); };
                           sema::error::AMBIGUOUS_METHOD));
 }
 
+TEST_CASE("What the language calls for itself is its interface's, whatever shares the name") {
+    SECTION("comparison operators") {
+        CHECK(helpers::compile_and_run(R"(
+const Other = interface {
+    pub const eq = fn(&self, other: &@This()): bool;
+    pub const partial_cmp = fn(&self, other: &@This()): builtin.Option(builtin.Order);
+    pub const cmp = fn(&self, other: &@This()): builtin.Order;
+};
+const C = struct { n: i32 };
+impl builtin.PartialEquatable for C {}
+impl builtin.Equatable for C {}
+impl builtin.PartialComparable for C {}
+impl builtin.Comparable for C {}
+impl Other for C {
+    pub const eq = fn(&self, _: &C): bool { return false; };
+    pub const partial_cmp = fn(&self, _: &C): builtin.Option(builtin.Order) { return .none; };
+    pub const cmp = fn(&self, _: &C): builtin.Order { return .eq; };
+}
+pub const main = fn(): i32 {
+    let a = C{ .n = 1 };
+    let b = C{ .n = 2 };
+    if (a == a and a != b and a < b and b >= a) { return 7; }
+    return 1;
+};
+)") == 7);
+    }
+
+    SECTION("an awaited future") {
+        CHECK(helpers::compile_and_run(R"(
+const Other = interface { pub const poll = fn(&mut self): i32; };
+const wake = fn(_: ^mut opaque) callconv(.c): void {};
+const F = struct { n: i32 };
+impl builtin.Future for F {
+    const Output = i32;
+    pub const poll = fn(&mut self, _: &mut builtin.Context): builtin.Poll(i32) {
+        return .{ .ready = self.n };
+    };
+    pub const poll_cancel =
+        fn(&mut self, _: &mut builtin.Context): builtin.Poll(builtin.Option(i32)) {
+            return .{ .ready = .none };
+        };
+}
+impl Other for F { pub const poll = fn(&mut self): i32 { return 100; }; }
+const g = async fn(comptime T: type, x: T): i32 where T: builtin.Future(Output = i32) {
+    return (move x).await;
+};
+pub const main = fn(): i32 {
+    let mut woken = false;
+    let mut cx: builtin.Context = .{
+        .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut woken), .wake_fn = wake },
+    };
+    let mut running = g(F, F{ .n = 7 });
+    match (running.poll(&mut cx)) {
+        .ready(|v|) => return v,
+        .pending => return 1,
+    }
+};
+)") == 7);
+    }
+
+    SECTION("the exit code of `main`") {
+        CHECK(helpers::compile_and_run(R"(
+const Other = interface { pub const to_exit_code = fn(&self): i32; };
+const C = struct { n: i32 };
+impl builtin.ExitCode for C { pub const to_exit_code = fn(&self): i32 { return self.n; }; }
+impl Other for C { pub const to_exit_code = fn(&self): i32 { return 100; }; }
+pub const main = fn(): C { return .{ .n = 7 }; };
+)") == 7);
+    }
+}
+
 TEST_CASE("A bound's associated items are the bound's") {
     CHECK(helpers::compile_and_run(R"(
 const I1 = interface { Item: type; const N: i32; };
