@@ -195,6 +195,10 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
                                     ast::enum_expr,
                                     ast::interface_expr>()) {
                     pending_type_name_ = name;
+                    pending_own_type_.emplace(binding{.name        = name,
+                                                      .at          = location_of(decl.name),
+                                                      .name_node   = ast::node_id{decl.name},
+                                                      .is_own_type = true});
                 }
                 // A type declared in a body takes its attributes as a module's does
                 pending_pinned_    = pins_struct(decl);
@@ -204,6 +208,7 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
                 result             = expr(initializer);
                 pending_derives_.clear();
                 pending_type_name_ = {};
+                pending_own_type_.reset();
                 pending_pinned_    = false;
                 pending_move_only_ = false;
                 pending_declared_  = false;

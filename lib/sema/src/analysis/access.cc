@@ -1155,10 +1155,18 @@ auto analyzer::member_scope(decl_id decl) const -> stdx::option<nominal&> {
     const auto owner{home->uir->decl_at(at).owner};
     // A revised module's unit and its old one number their instructions apart
     const bool revised{home.get() != &u_ || comp_.is_revised(u_)};
-    for (auto s{scope_}; s; s = s->enclosing) {
-        if (owner == s->inst && (!revised || s->owner == home)) { return *s; }
-    }
-    return stdx::none;
+    const auto declaring{[&](stdx::option<nominal&> from) -> stdx::option<nominal&> {
+        for (auto s{from}; s; s = s->enclosing) {
+            if (owner == s->inst && (!revised || s->owner == home)) { return *s; }
+        }
+        return stdx::none;
+    }};
+    if (const auto found{declaring(scope_)}) { return found; }
+
+    // An interface's default method is scoped to its target, yet reads what surrounds the interface
+    const auto iface{impl_ && impl_->interface ? comp_.nominal_of(*impl_->interface)
+                                               : stdx::option<nominal&>{}};
+    return iface ? declaring(iface->enclosing) : stdx::none;
 }
 
 auto analyzer::impl_scope(decl_id decl) const -> stdx::option<impl_instance&> {

@@ -331,7 +331,7 @@ auto generator::identifier(const source& src, source_location at, std::string_vi
             if (is_place && u == use::VALUE) { return {add_un(tag::load, b.value, 0, src), false}; }
             const auto inst{as_inst(b.value)};
             if (inst && out_.tag_of(*inst) == tag::param) { ++param_reads_; }
-            return {b.value, is_place};
+            return {bound_value(b, src), is_place};
         }
         }
     }

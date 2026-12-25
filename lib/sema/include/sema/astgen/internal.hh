@@ -58,6 +58,8 @@ struct binding {
     stdx::option<ast::node_id> name_node{}; // Where the LSP finds a local's decl name
     // A capture clause's `n = e`, which the body can't write
     bool is_capture_copy{false};
+    // The name of the aggregate `value` declares, read inside it
+    bool is_own_type{false};
 };
 
 enum class scope_kind : u8 {
@@ -108,6 +110,7 @@ struct scope {
     bool             is_aggregate{false}; // members reached through a type, exempt from shadowing
     bool             is_impl{false}; // an impl's namespace, a module-level item with no captures
     std::string_view type_name{};    // the aggregate's declared name, which members can't take
+    stdx::option<binding> own_type{}; // a local type's name inside itself, which a member may hide
 
     std::vector<binding>                                            bindings;
     ankerl::unordered_dense::map<std::string_view, u32>             index;
@@ -392,6 +395,8 @@ class generator {
     [[nodiscard]] auto in_function() const noexcept -> bool;
     [[nodiscard]] auto in_test() const noexcept -> bool;
     // The captures `boundary` collected, each resolved in its enclosing scope
+    // What reads a binding where no boundary is between them
+    [[nodiscard]] auto bound_value(const binding& b, source src) -> ref;
     [[nodiscard]] auto outer_captures(const scope& boundary, source src) -> std::vector<ref>;
 
     // astgen_expr.cc
@@ -665,6 +670,7 @@ class generator {
     // Capture clause entries already reported
     ankerl::unordered_dense::set<std::pair<usize, usize>> reported_listings_;
     std::string_view pending_type_name_;     // the declaration an aggregate value initializes
+    stdx::option<binding> pending_own_type_;      // that declaration's name, when it is a body's
     bool             pending_pinned_{false}; // the struct it initializes is `@[pinned]`
     bool pending_move_only_{false};          // the aggregate being lowered next is `@[move_only]`
     bool pending_declared_{false};           // the struct it initializes is `@[layout(.declared)]`

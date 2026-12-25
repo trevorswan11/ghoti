@@ -42,6 +42,8 @@ class callables {
                    stdx::option<u32>                                   self_slot   = stdx::none,
                    std::vector<std::pair<u32, std::vector<ip::index>>> known_packs = {})
         -> result<operand>;
+    // What a capture known at compile time holds, a function that captures nothing included
+    [[nodiscard]] auto known_capture(const operand& value) -> result<stdx::option<ip::index>>;
     // A closure of a runtime body, its environment built here
     [[nodiscard]] auto local_closure(inst_id inst) -> result<operand>;
     // Reads a closure body's captures from its environment parameter

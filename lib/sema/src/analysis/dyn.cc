@@ -275,7 +275,7 @@ auto comp::dyn::defaults_every_associated_item(const nominal& iface) -> bool {
     return true;
 }
 
-auto comp::dyn::associated_value(const nominal&               iface,
+auto comp::dyn::associated_value(nominal&                     iface,
                                  stdx::option<impl_instance&> applied,
                                  std::string_view             name,
                                  const source&                use) -> result<ip::index> {
@@ -301,7 +301,9 @@ auto comp::dyn::associated_value(const nominal&               iface,
             rec.skip_body();
             const auto fallback{rec.body_field()};
             if (item != name || fallback.empty()) { continue; }
-            analyzer    a{c_, owner};
+            analyzer a{c_, owner};
+            a.enter(member_context{
+                .captures = iface.captures, .pack_captures = iface.pack_captures, .scope = iface});
             const auto& at{m.src_of(fallback.back())};
             if (list == 0) { return TRY(a.eval_type(fallback, at))->get_ip_index(); }
             const auto value{TRY(a.eval_comptime(fallback))};
@@ -323,20 +325,48 @@ auto comp::dyn::associated_value(const nominal&               iface,
                                  name));
 }
 
-auto comp::dyn::associated_captures(const nominal&               iface,
-                                    inst_id                      closure,
-                                    stdx::option<impl_instance&> applied,
-                                    const source& use) -> result<std::vector<ip::index>> {
+auto comp::dyn::method_captures(nominal&                          iface,
+                                inst_id                           closure,
+                                stdx::option<impl_instance&>      applied,
+                                stdx::option<const types::dyn_t&> bound,
+                                const source&                     use) -> result<member_context> {
     const auto&   m{*iface.owner->uir};
     record_reader rec{m, m.data_of(closure).pl.extra};
     rec.skip_ref();
-    std::vector<ip::index> values;
+    member_context member;
     for (u32 i{0}, count{rec.count()}; i < count; ++i) {
-        rec.skip_ref().skip_u32();
-        values.emplace_back(TRY(associated_value(iface, applied, rec.str_field(), use)));
+        const auto outer{as_inst(*rec.ref_field())};
+        rec.skip_u32();
+        const auto name{rec.str_field()};
+
+        // A name from around the interface is one of the interface's own captures
+        if (outer && m.tag_of(*outer) == tag::capture) {
+            const auto slot{m.data_of(*outer).un.aux};
+            if (std::ranges::contains(iface.pack_captures, slot)) {
+                member.pack_captures.emplace_back(i);
+            }
+            member.captures.emplace_back(iface.captures[slot]);
+            continue;
+        }
+        if (outer && m.tag_of(*outer) == tag::own_type) {
+            member.captures.emplace_back(iface.type->get_ip_index());
+            continue;
+        }
+
+        // An associated type the `dyn` binds is that binding, any other its default
+        if (bound) {
+            const auto& names{
+                bound->interface.get_data().as<types::interface_t>().assoc_type_names};
+            const auto at{static_cast<usize>(std::ranges::find(names, name) - names.begin())};
+            if (at < names.size() && at < bound->assoc_bindings.size()) {
+                member.captures.emplace_back(bound->assoc_bindings[at]->get_ip_index());
+                continue;
+            }
+        }
+        member.captures.emplace_back(TRY(associated_value(iface, applied, name, use)));
     }
 
-    return values;
+    return member;
 }
 
 auto comp::dyn::root_source() -> mod::module_t& {
@@ -895,28 +925,9 @@ auto dyn_objects::call_dyn(inst_id              call,
     }
 
     analyzer sig{a_.comp_, owner};
-    // An associated type the `dyn` binds is that binding, any other its default
     if (slot != methods.end() && slot->closure) {
-        const auto&   bound{dyn->get_data().as<types::dyn_t>().assoc_bindings};
-        const auto&   names{iface_type.get_data().as<types::interface_t>().assoc_type_names};
-        record_reader closure_rec{m, m.data_of(*slot->closure).pl.extra};
-        std::vector<ip::index> captures;
-        closure_rec.skip_ref();
-        for (u32 i{0}, count{closure_rec.count()}; i < count; ++i) {
-            closure_rec.skip_ref().skip_u32();
-            const auto item{closure_rec.str_field()};
-            const auto at{std::ranges::find(names, item)};
-            if (at != names.end() && static_cast<usize>(at - names.begin()) < bound.size()) {
-                captures.emplace_back(
-                    bound[static_cast<usize>(at - names.begin())]->get_ip_index());
-                continue;
-            }
-
-            captures.emplace_back(
-                TRY(comp::dyn{a_.comp_}.associated_value(*iface, stdx::none, item, src)));
-        }
-
-        sig.enter(member_context{.captures = std::move(captures)});
+        sig.enter(TRY(comp::dyn{a_.comp_}.method_captures(
+            *iface, *slot->closure, stdx::none, dyn->get_data().as<types::dyn_t>(), src)));
     }
 
     if (params.size() != args.size() + 1) {

@@ -150,6 +150,9 @@ auto generator::lookup(std::string_view name) -> lookup_result {
             if (visible(b)) { return lookup_hit{b, std::move(crossed)}; }
             return used_before_declaration{b.at};
         }
+        if (s->own_type && s->own_type->name == name) {
+            return lookup_hit{*s->own_type, std::move(crossed)};
+        }
         if (orders_bindings(s->kind)) {
             if (const auto later{s->later.find(name)}; later != s->later.end()) {
                 return used_before_declaration{later->second};
@@ -288,6 +291,11 @@ auto generator::capture_ref(const lookup_hit& hit, use u, const source& src) -> 
     return captured;
 }
 
+auto generator::bound_value(const binding& b, source src) -> ref {
+    if (!b.is_own_type) { return b.value; }
+    return add_un(tag::own_type, {}, std::to_underlying(*as_inst(b.value)), std::move(src));
+}
+
 auto generator::only_typed(const scope& boundary) const -> bool {
     if (!typing_depth_) { return false; }
     const auto at{
@@ -318,7 +326,7 @@ auto generator::outer_captures(const scope& boundary, source src) -> std::vector
             // A `move x` capture takes the binding's value, which leaves it undefined out here
             if (slot.moved && !borrows) { return add_un(tag::move, b.value, 0, src); }
             const bool load{b.kind == binding_kind::PLACE && !borrows};
-            return load ? add_un(tag::load, b.value, 0, src) : b.value;
+            return load ? add_un(tag::load, b.value, 0, src) : bound_value(b, src);
         }};
 
         if (slot.reads_value || slot.moved) {

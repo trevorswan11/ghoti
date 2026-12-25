@@ -73,6 +73,7 @@ UIR_TAG(decl_val, UN)             // aux: the declaration's index
 UIR_TAG(decl_ref, UN)             // a module or member `let mut`
 UIR_TAG(import, UN)               // aux: the import's index
 UIR_TAG(capture, UN)              // aux: a capture of the innermost function or aggregate
+UIR_TAG(own_type, UN)             // aux: the local aggregate whose body names it
 UIR_TAG(undeclared, STR)          // a name no scope declares, in an arm only `comptime` may prune
 UIR_TAG(builtin_ref, UN)          // aux: a `builtin_t` named outside a call
 UIR_TAG(field_val, PL)

@@ -499,6 +499,7 @@ class analyzer {
     [[nodiscard]] auto well_known_operand(well_known w) -> operand;
 
     [[nodiscard]] auto analyze_capture(inst_id inst) -> result<operand>;
+    [[nodiscard]] auto analyze_own_type(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_closure(inst_id inst) -> result<operand>;
     // What a function this analyzer declares sees of the type around it
     [[nodiscard]] auto member_context_here() -> member_context;

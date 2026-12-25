@@ -20,6 +20,7 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "attributes.hh"
+#include "callables.hh"
 #include "decls.hh"
 #include "dyn.hh"
 #include "gir/const_value.hh"
@@ -401,7 +402,7 @@ auto analyzer::analyze_nominal_decl(inst_id inst, types::type_kind kind) -> resu
 
 auto analyzer::captured_values(inst_id inst, types::type_kind kind) -> result<captured> {
     auto rec{record(inst)};
-    rec.skip_u32();
+    if (kind != types::type_kind::INTERFACE) { rec.skip_u32(); }
     if (kind == types::type_kind::STRUCT || kind == types::type_kind::OPAQUE) { rec.skip_body(); }
     if (kind == types::type_kind::UNION) { rec.skip_u32().skip_body().skip_body(); }
     if (kind == types::type_kind::ENUM) { rec.skip_body(); }
@@ -422,7 +423,7 @@ auto analyzer::captured_values(inst_id inst, types::type_kind kind) -> result<ca
             out.packs.emplace_back(i);
             continue;
         }
-        const auto index{comptime_value(value)};
+        const auto index{TRY(callables{*this}.known_capture(value))};
 
         // A value the type only names in `@TypeOf` is captured as its type, which AstGen passes
         if (index && unread && comp_.constants().is_type(*index)) {

@@ -792,4 +792,67 @@ TEST_CASE("A change outside the bodies the interface leaves out is no body revis
     }
 }
 
+TEST_CASE("Types that name themselves and capturing interfaces match over a frozen layer") {
+    mod::overlay_loader loader;
+    const auto          links{program_dir() / "links.gh"};
+    const auto          main{program_dir() / "links_main.gh"};
+    const std::string   source{R"(
+pub const Sized = fn(comptime n: i32): type {
+    return interface { pub const size = fn(&self): i32 { return n; }; };
+};
+pub const List = fn(comptime T: type): type {
+    const Link = struct {
+        value: T,
+        next: ^Link,
+        pub const same = fn(&self, o: &Link): bool { return self.value == o.value; };
+    };
+    return Link;
+};
+pub const local = fn(): i32 {
+    const N: i32 = 3;
+    const I = interface { pub const more = fn(&self): i32 { return N; }; };
+    @[derive(I)] const P = struct { pub const own = fn(p: &P): i32 { return p.more(); }; };
+    return P.own(&P{});
+};
+pub const SizedOne = Sized(1);
+@[derive(SizedOne)] pub const One = struct {};
+pub const used = fn(l: &List(i32)): bool { return l.same(l); };
+)"};
+    REQUIRE(loader.add(links, source));
+    REQUIRE(loader.add(main, R"(
+import "links.gh" as links;
+@[derive(links.Sized(2))] const Two = struct {};
+pub const run = fn(a: &links.List(i32), b: &links.List(u8)): i32 {
+    let through: &dyn links.SizedOne = &links.One{};
+    let same: i32 = @intFromBool(a.same(a)) + @intFromBool(b.same(b));
+    return same + through.size() + links.local() + (Two{}).missing();
+};
+)"));
+
+    SECTION("used from the layer above") {
+        analysis base{loader, stdx::none};
+        base.run(links, stdx::none);
+        base.layer->freeze();
+        analysis app{loader, base};
+        app.run(main, base);
+        analysis flat{loader, stdx::none};
+        flat.run(main, stdx::none);
+        REQUIRE(flat.reported().size() == 1);
+        CHECK(reported_by({&base, &app}) == flat.reported());
+    }
+    SECTION("revised in place") {
+        analysis whole{loader, stdx::none};
+        whole.run(std::vector{links}, stdx::none);
+        REQUIRE(whole.reported().empty());
+        whole.layer->freeze();
+        for (const auto& [from, to] :
+             std::initializer_list<std::pair<std::string_view, std::string_view>>{
+                 {"return P.own(&P{});", "return P.own(&P{}) + 1;"},
+                 {"return p.more();", "let q: &P = p;\n return q.more() + true;"},
+                 {"return l.same(l);", "return l.next.same(l) and l.same(true);"}}) {
+            DISCARD(check_revised(loader, whole, links, links, with(source, from, to)));
+        }
+    }
+}
+
 } // namespace ghoti::tests

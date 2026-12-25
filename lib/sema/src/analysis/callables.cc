@@ -599,6 +599,19 @@ auto callables::comptime_closure(inst_id inst) -> result<operand> {
         a_.u_, *a_.fn_, func, std::move(member), std::move(env), a_.frame_);
 }
 
+auto callables::known_capture(const operand& value) -> result<stdx::option<ip::index>> {
+    if (const auto index{a_.comptime_value(value)}) { return index; }
+
+    // A local function is captured as its value, which a call goes through
+    if (const auto fn{value.as_opt<function_ref>()}) {
+        return stdx::option<ip::index>{a_.comp_.function_value(*fn->fn)};
+    }
+    if (const auto g{value.as_opt<generic_ref>()}; g && !g->fn->env) {
+        return stdx::option<ip::index>{TRY(a_.comp_.generic_value(*g->fn))};
+    }
+    return stdx::option<ip::index>{};
+}
+
 auto callables::local_closure(inst_id inst) -> result<operand> {
     // A closure borrowing compile-time memory runs only there, as does one with no body around it
     if (!a_.fn_ || (a_.is_comptime() && captures_place(a_.mod(), inst))) {
@@ -816,14 +829,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
             continue;
         }
 
-        auto index{a_.comptime_value(value)};
-        // A local function is captured as its value, which a call goes through
-        if (const auto fn{value.as_opt<function_ref>()}; fn && !index) {
-            index = a_.comp_.function_value(*fn->fn);
-        }
-        if (const auto g{value.as_opt<generic_ref>()}; g && !index && !g->fn->env) {
-            index = TRY(a_.comp_.generic_value(*g->fn));
-        }
+        const auto index{TRY(known_capture(value))};
 
         // A runtime parameter is stored, though a compile-time call knows its value
         const bool param{from && a_.mod().tag_of(*from) == tag::param};

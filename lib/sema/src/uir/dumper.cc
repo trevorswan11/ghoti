@@ -182,6 +182,7 @@ class dumper {
         case tag::capture:
             fmt::format_to(std::back_inserter(out_), " capture#{}", d.un.aux);
             return;
+        case tag::own_type: fmt::format_to(std::back_inserter(out_), " %{}", d.un.aux); return;
         case tag::builtin_ref:
             fmt::format_to(std::back_inserter(out_),
                            " {}",

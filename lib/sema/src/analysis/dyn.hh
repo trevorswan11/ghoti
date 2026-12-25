@@ -123,15 +123,16 @@ class dyn {
     // Whether every associated item of an interface has a default
     [[nodiscard]] static auto defaults_every_associated_item(const nominal& iface) -> bool;
     // An associated item's value: the impl's own, else the interface's default
-    [[nodiscard]] auto associated_value(const nominal&               iface,
+    [[nodiscard]] auto associated_value(nominal&                     iface,
                                         stdx::option<impl_instance&> applied,
                                         std::string_view             name,
                                         const source&                use) -> result<ip::index>;
-    // The values a method's closure over the interface's associated items captures
-    [[nodiscard]] auto associated_captures(const nominal&               iface,
-                                           inst_id                      closure,
-                                           stdx::option<impl_instance&> applied,
-                                           const source& use) -> result<std::vector<ip::index>>;
+    // What a method's closure reads: the interface's own captures and its associated items
+    [[nodiscard]] auto method_captures(nominal&                          iface,
+                                       inst_id                           closure,
+                                       stdx::option<impl_instance&>      applied,
+                                       stdx::option<const types::dyn_t&> bound,
+                                       const source& use) -> result<member_context>;
     // The program's root module, whose list of vtables codegen lowers
     [[nodiscard]] auto root_source() -> mod::module_t&;
 

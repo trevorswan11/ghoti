@@ -2324,3 +2324,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - On a nested or local type constructor the derive applies to the struct, union or enum written in its `return`. One that returns anything else is `ILLEGAL_ATTRIBUTE`, as is a derive on a local value or a nested tuple type
 - Fixed: two modules that each derived an interface at the same place in their source stopped the build on a duplicate symbol
 - Fixed: a tagged union whose payloads are all empty structs, as `union(enum) { a: Unit, b: Unit }`, failed to build with a `module verification failed` error
+- Fixed: an interface's methods couldn't read the values around it. In a function, or in the `interface` a type constructor returns, naming a local or a parameter was `Associated item 'N' has no default`. An interface now captures what is known at compile time, as a struct does, and each set of values makes an interface of its own
+    - Reading a value known only at runtime is `TYPE_CAPTURES_RUNTIME_VALUE`
+- **Breaking:** an impl's method is checked against a signature that names an associated type or a type constructor's parameter. Before, `fn(&self): i64` met `fn(&self): Out` with `Out` bound to `i32`; it is now `IMPL_SIGNATURE_MISMATCH`
+- A type declared in a function names itself, as a module-level one does: `const Node = struct { next: Option(^Node) };`. It had to write `@This()`, which a nested type or an interface couldn't use to mean the outer type
+    - A member or field that shares the type's name still hides it
+- Fixed: a type declared in a function couldn't use a function or type constructor declared beside it, which was reported as known only at runtime. A closure that captures a runtime value is still refused
+- Fixed: a derive that brings along required interfaces with the same name, or ones declared in a function, gave them one vtable, so a `dyn` call ran the wrong method
