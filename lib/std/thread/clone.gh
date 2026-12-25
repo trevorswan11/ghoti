@@ -145,6 +145,9 @@ pub const detach = fn(thread: Native): void {
     }
 };
 
+/// Whether the calling thread is the one the process started with. Asked once for a thread.
+pub const is_main_thread = linux.is_main_thread;
+
 /// Names the calling thread with the zero-terminated `name`, keeping its first `NAME_MAX` bytes.
 pub const set_current_name = fn(name: ^u8): void {
     linux.set_thread_name(name);

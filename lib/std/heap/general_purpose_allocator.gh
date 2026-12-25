@@ -980,7 +980,7 @@ test GeneralPurposeAllocator "many threads allocate and free at once" {
     shared_gpa = .{};
     let mut running: [THREADS]std.Option(std.Thread(bool)) = @splat(.none);
     for (0..THREADS) |i| {
-        running[i] = .some(std.thread.spawn(churn)?);
+        running[i] = .some(std.thread.spawn(testing.allocator, churn)?);
     }
     for (0..THREADS) |i| {
         testing.expect((std.mem.replace(&mut running[i], .none).unwrap()).join())?;
@@ -993,10 +993,13 @@ test GeneralPurposeAllocator "memory one thread allocated is freed by another" {
     const LEN = 128;
     let ours = testing.allocator.alloc(u8, LEN)?;
     let ours_at = @intFromPtr(ours.ptr);
-    let theirs_at = (std.thread.spawn(fn(): usize |ours_at| {
-        testing.allocator.free(@sliceFromPtr(@ptrFromInt(^mut u8, ours_at), LEN));
-        return @intFromPtr(testing.allocator.alloc(u8, LEN).unwrap().ptr);
-    })?).join();
+    let theirs_at = (std.thread.spawn(
+        testing.allocator,
+        fn(): usize |ours_at| {
+            testing.allocator.free(@sliceFromPtr(@ptrFromInt(^mut u8, ours_at), LEN));
+            return @intFromPtr(testing.allocator.alloc(u8, LEN).unwrap().ptr);
+        },
+    )?).join();
     testing.allocator.free(@sliceFromPtr(@ptrFromInt(^mut u8, theirs_at), LEN));
 }
 

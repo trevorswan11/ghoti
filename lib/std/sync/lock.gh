@@ -181,6 +181,7 @@ impl(B: type) Lock for RawMutexOver(B) where B: Backend {}
         let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
         for (0..THREADS) |i| {
             running[i] = .some(std.thread.spawn(
+                testing.allocator,
                 fn(): void {
                     for (0..EACH) |_| {
                         guarded.lock();
@@ -205,15 +206,18 @@ impl(B: type) Lock for RawMutexOver(B) where B: Backend {}
     test RawMutex "makes a second thread wait until the first lets go" {
         held.store(0, .relaxed);
         guarded.lock();
-        let waiter = std.thread.spawn(fn(): bool {
-            let free = guarded.try_lock();
-            held.store(1, .release);
-            guarded.lock();
-            // The holder set this before it let go, so seeing it means the lock made us wait
-            let after = held.load(.acquire) == 2;
-            guarded.unlock();
-            return !free and after;
-        })?;
+        let waiter = std.thread.spawn(
+            testing.allocator,
+            fn(): bool {
+                let free = guarded.try_lock();
+                held.store(1, .release);
+                guarded.lock();
+                // The holder set this before it let go, so seeing it means the lock made us wait
+                let after = held.load(.acquire) == 2;
+                guarded.unlock();
+                return !free and after;
+            },
+        )?;
         while (held.load(.acquire) == 0) {
             std.thread.yield_now();
         }

@@ -50,9 +50,6 @@ pub const SpawnError = enum : u8 {
         pub stack_size: usize = DEFAULT_STACK_SIZE,
         /// A name for the OS to show, in a debugger or a process listing.
         pub name: std.Option([]u8) = .none,
-        /// Holds the thread's closure and result until it is joined, or until a detached thread
-        /// ends. It must outlive the thread and be safe to use from the thread itself.
-        pub allocator: Allocator = std.heap.page_allocator,
     };
 
     const EMPTY: u32 = 0; /// The thread isn't parked, and no wake is saved up for it.
@@ -65,8 +62,9 @@ pub const SpawnError = enum : u8 {
         holders: Atomic(u32),
         /// `EMPTY`, `NOTIFIED` or `PARKED`.
         parking: Atomic(u32),
-        allocator: Allocator,
-        /// The allocation this sits in, which holds the thread's closure and result if it has any.
+        /// What the allocation this sits in came from, and how it is given back. The allocation
+        /// holds the thread's closure and its result. The main thread's header has neither.
+        allocator: std.Option(Allocator),
         whole: ^mut opaque,
         free_whole: fn(allocator: Allocator, whole: ^mut opaque): void,
         /// For a thread of a `Scope`: the one spawned before it, what joins it, and whether that was done.
@@ -86,7 +84,7 @@ pub const SpawnError = enum : u8 {
             if (self.holders.fetch_sub(1, .release) != 1) return;
             // Whatever another holder wrote is seen before the memory goes
             @fence(.acquire);
-            self.free_whole(self.allocator, self.whole);
+            if (self.allocator) |allocator| self.free_whole(allocator, self.whole);
         };
 
         /// Wakes the thread if it is parked, and saves the wake for its next `park` if not.
@@ -94,35 +92,35 @@ pub const SpawnError = enum : u8 {
             if (self.parking.swap(NOTIFIED, .release) == PARKED) futex.wake_one(&self.parking);
         };
 
-        const free = fn(allocator: Allocator, whole: ^mut opaque): void {
-            allocator.destroy(@ptrCast(^mut Header, whole));
-        };
+        /// What the main thread's header is freed with, which is never called.
+        const keep = fn(_: Allocator, _: ^mut opaque): void {};
+    };
+
+    /// The main thread's header, which is part of the program: the one thread `spawn` didn't
+    /// start parks with no memory to ask for. Its one hold is never let go.
+    let mut main_header: Header = .{
+        .holders = .new(1),
+        .parking = .new(EMPTY),
+        .allocator = .none,
+        .whole = nullptr,
+        .free_whole = Header.keep,
+        .next = nullptr,
+        .os_thread = undefined,
+        .joined = false,
     };
 
     /// The calling thread's header, set as a thread `spawn` made starts.
     threadlocal let mut current: ^mut Header = nullptr;
 
-    /// The calling thread's header, made on first use for a thread `spawn` didn't start, as the
-    /// main thread is. That one is kept for as long as its thread runs.
+    /// The calling thread's header: its own for a thread `spawn` started, and the program's
+    /// for the main thread. Any other thread has none, and panics.
     const current_header = fn(): ^mut Header {
         if (current) return current;
-        let allocator = std.heap.page_allocator;
-        let made = match (allocator.create(Header)) {
-            .ok(|header|) => header,
-            .err => @panic("no memory for the calling thread's parking state"),
-        };
-        *made = .{
-            .holders = .new(1),
-            .parking = .new(EMPTY),
-            .allocator = allocator,
-            .whole = @ptrCast(^mut opaque, made),
-            .free_whole = Header.free,
-            .next = nullptr,
-            .os_thread = undefined,
-            .joined = false,
-        };
-        current = made;
-        return made;
+        if (!native.is_main_thread()) {
+            @panic("this thread wasn't started by `spawn`, so it has nothing to park on");
+        }
+        current = ^mut main_header;
+        return current;
     };
 
     /// What a thread's result is stored as. A closure that never returns leaves nothing.
@@ -226,28 +224,32 @@ pub const SpawnError = enum : u8 {
 
     /// Runs `f` on a new thread, and returns the handle that joins it.
     ///
+    /// - `allocator` holds `f` and its result until the thread is joined, or until a detached
+    ///   thread ends, which frees them itself. So it must outlive the thread and be safe to use
+    ///   from it
     /// - `f` is moved to the thread. It and what it returns must be `Send`, to cross to another
     ///   thread, and `Owned`, since the thread may outlive everything its maker can see
     /// - Shared state reaches the thread as a global it names or behind a pointer
     /// - A panic on any thread ends the process
     /// - The process ends when the main thread returns, whatever other threads are doing
-    pub const spawn = fn(f: impl Fn(): auto, config: SpawnConfig = .{}): std.Result(
-        Thread(std.meta.return_type(@TypeOf(f))),
-        SpawnError,
-    ) where
+    pub const spawn = fn(
+        allocator: Allocator,
+        f: impl Fn(): auto,
+        config: SpawnConfig = .{},
+    ): std.Result(Thread(std.meta.return_type(@TypeOf(f))), SpawnError) where
         @TypeOf(f): std.Send + std.Owned,
         std.meta.return_type(@TypeOf(f)): std.Send + std.Owned {
-        return start(move f, config);
+        return start(allocator, move f, config);
     };
 
     /// Starts a thread for `f`, whatever it holds.
-    const start = fn(f: impl Fn(): auto, config: SpawnConfig): std.Result(
-        Thread(std.meta.return_type(@TypeOf(f))),
-        SpawnError,
-    ) {
+    const start = fn(
+        allocator: Allocator,
+        f: impl Fn(): auto,
+        config: SpawnConfig,
+    ): std.Result(Thread(std.meta.return_type(@TypeOf(f))), SpawnError) {
         const F = @TypeOf(f);
         const R = std.meta.return_type(F);
-        let allocator = config.allocator;
         let packet = match (allocator.create(Packet(F, R))) {
             .ok(|made|) => made,
             .err => return .err(.out_of_memory),
@@ -259,7 +261,7 @@ pub const SpawnError = enum : u8 {
                 .header = .{
                     .holders = .new(2),
                     .parking = .new(EMPTY),
-                    .allocator = allocator,
+                    .allocator = .some(allocator),
                     .whole = @ptrCast(^mut opaque, packet),
                     .free_whole = Packet(F, R).free,
                     .next = nullptr,
@@ -285,34 +287,49 @@ pub const SpawnError = enum : u8 {
 
     test spawn "runs a closure on another thread and joins its result" {
         let n: u64 = 20;
-        let doubled = spawn(fn(): u64 |n| {
-            return n * 2 + 2;
-        })?;
+        let doubled = spawn(
+            testing.allocator,
+            fn(): u64 |n| {
+                return n * 2 + 2;
+            },
+        )?;
         testing.expect_equal((move doubled).join(), 42)?;
     }
 
     @[testing] const Pair = struct { low: u32, high: u64 };
 
     test spawn "joins whatever type the closure returns" {
-        (spawn(fn(): void {})?).join();
-        testing.expect((spawn(fn(): bool {
-            return true;
-        })?).join())?;
+        (spawn(testing.allocator, fn(): void {})?).join();
+        testing.expect((spawn(
+            testing.allocator,
+            fn(): bool {
+                return true;
+            },
+        )?).join())?;
 
-        let pair = (spawn(fn(): Pair {
-            return .{ .low = 3, .high = 1 << 40 };
-        })?).join();
+        let pair = (spawn(
+            testing.allocator,
+            fn(): Pair {
+                return .{ .low = 3, .high = 1 << 40 };
+            },
+        )?).join();
         testing.expect_equal(pair.low, 3)?;
         testing.expect_equal(pair.high, 1 << 40)?;
 
-        let bytes = (spawn(fn(): [4]u8 {
-            return .{ 1, 2, 3, 4 };
-        })?).join();
+        let bytes = (spawn(
+            testing.allocator,
+            fn(): [4]u8 {
+                return .{ 1, 2, 3, 4 };
+            },
+        )?).join();
         testing.expect_equal(bytes[3], 4)?;
 
-        let failed = (spawn(fn(): std.Result(u32, SpawnError) {
-            return .err(.limit_reached);
-        })?).join();
+        let failed = (spawn(
+            testing.allocator,
+            fn(): std.Result(u32, SpawnError) {
+                return .err(.limit_reached);
+            },
+        )?).join();
         testing.expect_equal(failed.err_value(), .some(.limit_reached))?;
     }
 
@@ -323,18 +340,21 @@ pub const SpawnError = enum : u8 {
         sent.push(alloc, 5)?;
 
         // The closure owns the list it was handed, so it is the one to free it
-        let squares = spawn(fn(): std.Result(std.ArrayList(u32), std.mem.AllocError) |
-            alloc,
-            mut mine = move sent,
-        | {
-            defer mine.deinit(alloc);
-            let mut made: std.ArrayList(u32) = .new();
-            errdefer made.deinit(alloc);
-            for (mine.items) |n| {
-                made.push(alloc, n * n)?;
-            }
-            return .ok(made);
-        })?;
+        let squares = spawn(
+            testing.allocator,
+            fn(): std.Result(std.ArrayList(u32), std.mem.AllocError) |
+                alloc,
+                mut mine = move sent,
+            | {
+                defer mine.deinit(alloc);
+                let mut made: std.ArrayList(u32) = .new();
+                errdefer made.deinit(alloc);
+                for (mine.items) |n| {
+                    made.push(alloc, n * n)?;
+                }
+                return .ok(made);
+            },
+        )?;
         let mut back = (move squares).join()?;
         defer back.deinit(alloc);
         testing.expect_equal(back.items, &.{ 16, 25 })?;
@@ -344,10 +364,13 @@ pub const SpawnError = enum : u8 {
 
     test spawn "gives each thread its own thread-locals, at their first values" {
         local_count = 100;
-        let seen = spawn(fn(): u32 {
-            local_count += 1;
-            return local_count;
-        })?;
+        let seen = spawn(
+            testing.allocator,
+            fn(): u32 {
+                local_count += 1;
+                return local_count;
+            },
+        )?;
         testing.expect_equal((move seen).join(), 8)?;
         testing.expect_equal(local_count, 100)?;
         local_count = 7;
@@ -369,6 +392,7 @@ pub const SpawnError = enum : u8 {
     test spawn "gives the stack its config asks for" {
         const MIB: usize = 1024 * 1024;
         let deep = spawn(
+            testing.allocator,
             fn(): usize {
                 return touch_stack(24 * MIB);
             },
@@ -378,6 +402,7 @@ pub const SpawnError = enum : u8 {
 
         // A request too small to run on is raised to the least a thread needs
         let shallow = spawn(
+            testing.allocator,
             fn(): u32 {
                 return 9;
             },
@@ -397,15 +422,15 @@ pub const SpawnError = enum : u8 {
         let mut running: std.ArrayList(Thread(void)) = .new();
         defer running.deinit(alloc);
         running.reserve(alloc, THREADS)?;
-        // The handles are made and joined here, so only this thread uses the allocator
         for (0..THREADS) |_| {
             running.push_assume_capacity(spawn(
+                alloc,
                 fn(): void {
                     for (0..EACH) |_| {
                         _ = tally.fetch_add(1, .relaxed);
                     }
                 },
-                .{ .allocator = alloc, .stack_size = 64 * 1024 },
+                .{ .stack_size = 64 * 1024 },
             )?);
         }
         while (running.pop()) |thread| {
@@ -418,10 +443,11 @@ pub const SpawnError = enum : u8 {
         for (0..500) |i| {
             let n = @intCast(u32, i);
             let echo = spawn(
+                testing.allocator,
                 fn(): u32 |n| {
                     return n;
                 },
-                .{ .allocator = testing.allocator, .stack_size = 64 * 1024 },
+                .{ .stack_size = 64 * 1024 },
             )?;
             testing.expect_equal((move echo).join(), n)?;
         }
@@ -429,13 +455,17 @@ pub const SpawnError = enum : u8 {
 
     test spawn "reports the memory it couldn't get" {
         // Which error a stack too large to map is depends on who maps it
-        let no_stack = spawn(fn(): void {}, .{ .stack_size = std.math.max_int(usize) / 4 });
+        let no_stack = spawn(
+            testing.allocator,
+            fn(): void {},
+            .{ .stack_size = std.math.max_int(usize) / 4 },
+        );
         testing.expect(no_stack.is_err())?;
 
         let mut failing: testing.FailingAllocator(.{ .fail_index = .some(0) }) = .{
             .internal_allocator = testing.allocator,
         };
-        let no_packet = spawn(fn(): void {}, .{ .allocator = failing.allocator() });
+        let no_packet = spawn(failing.allocator(), fn(): void {});
         testing.expect_equal(no_packet.err_value(), .some(.out_of_memory))?;
     }
 
@@ -444,38 +474,51 @@ pub const SpawnError = enum : u8 {
         let at: ^u32 = ^n;
         testing.expect_equal(
             @compileErrors({
-                _ = spawn(fn(): u32 |&n| {
-                    return n;
-                });
+                _ = spawn(
+                    testing.allocator,
+                    fn(): u32 |&n| {
+                        return n;
+                    },
+                );
             }),
             &.{ .unmet_bound },
         )?;
         testing.expect_equal(
             @compileErrors({
-                _ = spawn(fn(): u32 |at| {
-                    return *at;
-                });
+                _ = spawn(
+                    testing.allocator,
+                    fn(): u32 |at| {
+                        return *at;
+                    },
+                );
             }),
             &.{ .unmet_bound },
         )?;
         // What the closure returns crosses back, so it is held to the same
         testing.expect_equal(
             @compileErrors({
-                _ = spawn(fn(): ^u32 {
-                    return nullptr;
-                });
+                _ = spawn(
+                    testing.allocator,
+                    fn(): ^u32 {
+                        return nullptr;
+                    },
+                );
             }),
             &.{ .unmet_bound },
         )?;
         testing.expect(@compiles({
-            _ = spawn(fn(): u32 |n| {
-                return n;
-            });
+            _ = spawn(
+                testing.allocator,
+                fn(): u32 |n| {
+                    return n;
+                },
+            );
         }))?;
     }
 
     test spawn "gives the thread the name in its config, cut to what the OS keeps" {
         let name = spawn(
+            testing.allocator,
             fn(): [NAME_MAX + 1]u8 {
                 let mut buf: [NAME_MAX + 1]u8 = @splat(0);
                 _ = native.current_name(buf[..]);
@@ -493,12 +536,15 @@ pub const SpawnError = enum : u8 {
 
     test Thread "is finished once its closure has returned" {
         signal.store(0, .relaxed);
-        let waiter = spawn(fn(): u32 {
-            while (signal.load(.acquire) == 0) {
-                _ = std.sync.futex.wait(&signal, 0);
-            }
-            return 3;
-        })?;
+        let waiter = spawn(
+            testing.allocator,
+            fn(): u32 {
+                while (signal.load(.acquire) == 0) {
+                    _ = std.sync.futex.wait(&signal, 0);
+                }
+                return 3;
+            },
+        )?;
         testing.expect(!waiter.is_finished())?;
         signal.store(1, .release);
         std.sync.futex.wake_all(&signal);
@@ -508,30 +554,106 @@ pub const SpawnError = enum : u8 {
         testing.expect_equal((move waiter).join(), 3)?;
     }
 
+    /// An allocator that counts what it has handed out and not had back, so a test can wait
+    /// for a detached thread to free its own memory before the test's leak check runs.
+    @[testing] const Counting = struct {
+        backing: Allocator,
+        live: Atomic(usize) = .new(0),
+
+        const new = fn(backing: Allocator): Counting {
+            return .{ .backing = backing };
+        };
+
+        const allocator = fn(&mut self): Allocator {
+            return .{ .vtable = self };
+        };
+
+        /// Waits until everything it handed out has come back.
+        const settle = fn(&self): void {
+            while (self.live.load(.acquire) != 0) {
+                yield_now();
+            }
+        };
+    };
+
+    @[testing] impl std.mem.AllocatorVTable for Counting {
+        pub const alloc = fn(
+            &mut self,
+            len: usize,
+            alignment: std.mem.Alignment,
+            ret_addr: usize,
+        ): std.Option(^mut u8) {
+            let made = self.backing.raw_alloc(len, alignment, ret_addr);
+            if (made.is_some()) {
+                _ = self.live.fetch_add(1, .relaxed);
+            }
+            return made;
+        };
+
+        pub const resize = fn(
+            &mut self,
+            memory: []mut u8,
+            alignment: std.mem.Alignment,
+            new_len: usize,
+            ret_addr: usize,
+        ): bool {
+            return self.backing.raw_resize(memory, alignment, new_len, ret_addr);
+        };
+
+        pub const remap = fn(
+            &mut self,
+            memory: []mut u8,
+            alignment: std.mem.Alignment,
+            new_len: usize,
+            ret_addr: usize,
+        ): std.Option(^mut u8) {
+            return self.backing.raw_remap(memory, alignment, new_len, ret_addr);
+        };
+
+        pub const free = fn(
+            &mut self,
+            memory: []mut u8,
+            alignment: std.mem.Alignment,
+            ret_addr: usize,
+        ): void {
+            self.backing.raw_free(memory, alignment, ret_addr);
+            // The last thing the freeing thread does here, so a waiter may go once it sees it
+            _ = self.live.fetch_sub(1, .release);
+        };
+    }
+
     test Thread "detached, runs to its end with no one waiting" {
         signal.store(0, .relaxed);
-        let alone = spawn(fn(): u64 {
-            signal.store(1, .release);
-            std.sync.futex.wake_all(&signal);
-            return 1;
-        })?;
+        let mut counting: Counting = .new(testing.allocator);
+        let alone = spawn(
+            counting.allocator(),
+            fn(): u64 {
+                signal.store(1, .release);
+                std.sync.futex.wake_all(&signal);
+                return 1;
+            },
+        )?;
         (move alone).detach();
         while (signal.load(.acquire) == 0) {
             _ = std.sync.futex.wait(&signal, 0);
         }
+        // The thread frees what it was given, on its own, after its closure returns
+        counting.settle();
     }
 
     test Thread "detached after it finished, frees what the thread left" {
+        let mut counting: Counting = .new(testing.allocator);
         let done = spawn(
+            counting.allocator(),
             fn(): u64 {
                 return 1;
             },
-            .{ .allocator = testing.allocator },
         )?;
         while (!done.is_finished()) {
             std.atomic.spin_loop_hint();
         }
         (move done).detach();
+        counting.settle();
     }
 
     test Thread "crosses threads when its result does" {
@@ -546,6 +668,8 @@ pub const SpawnError = enum : u8 {
     /// `scope` hands its body one of these and joins every thread spawned on it before it
     /// returns, so nothing those threads borrow is gone while they run.
     @[move_only] pub const Scope = struct {
+        /// Holds each thread's closure and result until the scope ends.
+        allocator: Allocator,
         /// The threads spawned here, newest first.
         newest: ^mut Header,
 
@@ -564,7 +688,7 @@ pub const SpawnError = enum : u8 {
         ): std.Result(ScopedThread(std.meta.return_type(@TypeOf(f))), SpawnError) where
             @TypeOf(f): std.Send,
             std.meta.return_type(@TypeOf(f)): std.Send {
-            let thread = start(move f, config)?;
+            let thread = start(self.allocator, move f, config)?;
             let header = ^mut thread.shared.header;
             header.os_thread = thread.handle;
             header.next = self.newest;
@@ -620,10 +744,17 @@ pub const SpawnError = enum : u8 {
     /// Runs `body` with a `Scope` to spawn threads on, joins every one of them, then returns
     /// what `body` returned.
     ///
+    /// `allocator` holds each thread's closure and result until the scope ends, which frees
+    /// them. An `Unparker` kept past that keeps its thread's memory, and frees it where it is
+    /// let go, so the allocator must be safe to use from there.
+    ///
     /// The threads are joined on every way out of `body`, an early `return` and a `?` included,
     /// so they may borrow what the function calling `scope` holds.
-    pub const scope = fn(body: impl Fn(s: &mut Scope): auto): std.meta.return_type(@TypeOf(body)) {
-        let mut threads: Scope = .{ .newest = nullptr };
+    pub const scope = fn(
+        allocator: Allocator,
+        body: impl Fn(s: &mut Scope): auto,
+    ): std.meta.return_type(@TypeOf(body)) {
+        let mut threads: Scope = .{ .allocator = allocator, .newest = nullptr };
         defer threads.finish();
         return body(&mut threads);
     };
@@ -632,37 +763,43 @@ pub const SpawnError = enum : u8 {
         let total: Atomic(u64) = .new(0);
         let mut left: u32 = 0;
         let mut right: u32 = 0;
-        scope(fn(s: &mut Scope): std.Result(void, SpawnError) |&total, &mut left, &mut right| {
-            for (0..4) |_| {
-                _ = s.spawn(fn(): void |&total| {
-                    for (0..1000) |_| {
-                        _ = total.fetch_add(1, .relaxed);
-                    }
+        scope(
+            testing.allocator,
+            fn(s: &mut Scope): std.Result(void, SpawnError) |&total, &mut left, &mut right| {
+                for (0..4) |_| {
+                    _ = s.spawn(fn(): void |&total| {
+                        for (0..1000) |_| {
+                            _ = total.fetch_add(1, .relaxed);
+                        }
+                    })?;
+                }
+                // Each of these writes a local of the test that no other thread touches
+                _ = s.spawn(fn(): void |&mut left| {
+                    left = 7;
                 })?;
-            }
-            // Each of these writes a local of the test that no other thread touches
-            _ = s.spawn(fn(): void |&mut left| {
-                left = 7;
-            })?;
-            _ = s.spawn(fn(): void |&mut right| {
-                right = 9;
-            })?;
-            return .ok;
-        })?;
+                _ = s.spawn(fn(): void |&mut right| {
+                    right = 9;
+                })?;
+                return .ok;
+            },
+        )?;
         testing.expect_equal(total.load(.relaxed), 4000)?;
         testing.expect_equal(left + right, 16)?;
     }
 
     test scope "returns what its body returned, after an early return too" {
         let started: Atomic(u32) = .new(0);
-        let early = scope(fn(s: &mut Scope): std.Result(u32, SpawnError) |&started| {
-            _ = s.spawn(fn(): void |&started| {
-                std.time.sleep(.from_millis(10));
-                started.store(1, .release);
-            })?;
-            if (started.load(.relaxed) == 0) return .ok(11);
-            return .ok(22);
-        })?;
+        let early = scope(
+            testing.allocator,
+            fn(s: &mut Scope): std.Result(u32, SpawnError) |&started| {
+                _ = s.spawn(fn(): void |&started| {
+                    std.time.sleep(.from_millis(10));
+                    started.store(1, .release);
+                })?;
+                if (started.load(.relaxed) == 0) return .ok(11);
+                return .ok(22);
+            },
+        )?;
         testing.expect_equal(early, 11)?;
         // The thread was still asleep when the body returned, and done when `scope` did
         testing.expect_equal(started.load(.acquire), 1)?;
@@ -670,44 +807,56 @@ pub const SpawnError = enum : u8 {
 
     test scope "gives a thread's result to a handle that joins it early" {
         let base: u64 = 40;
-        let sum = scope(fn(s: &mut Scope): std.Result(u64, SpawnError) |&base| {
-            let two = s.spawn(fn(): u64 |&base| {
-                return base + 2;
-            })?;
-            let three = s.spawn(fn(): u64 |&base| {
-                return base + 3;
-            })?;
-            // A handle that is dropped leaves its thread for the scope to join
-            _ = s.spawn(fn(): u64 |&base| {
-                return base;
-            })?;
-            return .ok((move two).join() + (move three).join());
-        })?;
+        let sum = scope(
+            testing.allocator,
+            fn(s: &mut Scope): std.Result(u64, SpawnError) |&base| {
+                let two = s.spawn(fn(): u64 |&base| {
+                    return base + 2;
+                })?;
+                let three = s.spawn(fn(): u64 |&base| {
+                    return base + 3;
+                })?;
+                // A handle that is dropped leaves its thread for the scope to join
+                _ = s.spawn(fn(): u64 |&base| {
+                    return base;
+                })?;
+                return .ok((move two).join() + (move three).join());
+            },
+        )?;
         testing.expect_equal(sum, 85)?;
     }
 
     test scope "nests, and runs with no thread at all" {
         let n: Atomic(u32) = .new(0);
         testing.expect_equal(
-            scope(fn(_: &mut Scope): u32 {
-                return 3;
-            }),
+            scope(
+                testing.allocator,
+                fn(_: &mut Scope): u32 {
+                    return 3;
+                },
+            ),
             3,
         )?;
-        scope(fn(outer: &mut Scope): std.Result(void, SpawnError) |&n| {
-            _ = outer.spawn(fn(): void |&n| {
-                // A thread of one scope opens its own for the threads it starts
-                scope(fn(inner: &mut Scope): void |&n| {
-                    for (0..3) |_| {
-                        _ = inner.spawn(fn(): void |&n| {
-                            _ = n.fetch_add(1, .relaxed);
-                        });
-                    }
-                });
-                _ = n.fetch_add(10, .relaxed);
-            })?;
-            return .ok;
-        })?;
+        scope(
+            testing.allocator,
+            fn(outer: &mut Scope): std.Result(void, SpawnError) |&n| {
+                _ = outer.spawn(fn(): void |&n| {
+                    // A thread of one scope opens its own for the threads it starts
+                    scope(
+                        testing.allocator,
+                        fn(inner: &mut Scope): void |&n| {
+                            for (0..3) |_| {
+                                _ = inner.spawn(fn(): void |&n| {
+                                    _ = n.fetch_add(1, .relaxed);
+                                });
+                            }
+                        },
+                    );
+                    _ = n.fetch_add(10, .relaxed);
+                })?;
+                return .ok;
+            },
+        )?;
         testing.expect_equal(n.load(.relaxed), 13)?;
     }
 
@@ -715,31 +864,40 @@ pub const SpawnError = enum : u8 {
         let outside: u32 = 1;
         testing.expect_equal(
             @compileErrors({
-                scope(fn(s: &mut Scope): void {
-                    let mut inside: u32 = 0;
-                    _ = s.spawn(fn(): void |&mut inside| {
-                        inside += 1;
-                    });
-                });
+                scope(
+                    testing.allocator,
+                    fn(s: &mut Scope): void {
+                        let mut inside: u32 = 0;
+                        _ = s.spawn(fn(): void |&mut inside| {
+                            inside += 1;
+                        });
+                    },
+                );
             }),
             &.{ .illegal_closure_escape },
         )?;
         testing.expect(@compiles({
-            scope(fn(s: &mut Scope): void |&outside| {
-                _ = s.spawn(fn(): u32 |&outside| {
-                    return outside;
-                });
-            });
+            scope(
+                testing.allocator,
+                fn(s: &mut Scope): void |&outside| {
+                    _ = s.spawn(fn(): u32 |&outside| {
+                        return outside;
+                    });
+                },
+            );
         }))?;
         // Borrowing is all a scope relaxes: what crosses to the thread is still `Send`
         let at: ^u32 = ^outside;
         testing.expect_equal(
             @compileErrors({
-                scope(fn(s: &mut Scope): void |at| {
-                    _ = s.spawn(fn(): u32 |at| {
-                        return *at;
-                    });
-                });
+                scope(
+                    testing.allocator,
+                    fn(s: &mut Scope): void |at| {
+                        _ = s.spawn(fn(): u32 |at| {
+                            return *at;
+                        });
+                    },
+                );
             }),
             &.{ .unmet_bound },
         )?;
@@ -831,33 +989,39 @@ pub const SpawnError = enum : u8 {
         let woken: Atomic(u32) = .new(0);
         let mut me = current_unparker();
         defer me.deinit();
-        let waker = spawn(fn(): void |mut main = me.clone()| {
-            defer main.deinit();
-            std.time.sleep(.from_millis(5));
-            main.unpark();
-        })?;
-        scope(fn(s: &mut Scope): std.Result(void, SpawnError) |&woken| {
-            let sleeper = s.spawn(fn(): void |&woken| {
-                while (woken.load(.acquire) == 0) {
-                    park();
-                }
-            })?;
-            let mut theirs = sleeper.unparker();
-            defer theirs.deinit();
-            woken.store(1, .release);
-            theirs.unpark();
-            return .ok;
-        })?;
+        let waker = spawn(
+            testing.allocator,
+            fn(): void |mut main = me.clone()| {
+                defer main.deinit();
+                std.time.sleep(.from_millis(5));
+                main.unpark();
+            },
+        )?;
+        scope(
+            testing.allocator,
+            fn(s: &mut Scope): std.Result(void, SpawnError) |&woken| {
+                let sleeper = s.spawn(fn(): void |&woken| {
+                    while (woken.load(.acquire) == 0) {
+                        park();
+                    }
+                })?;
+                let mut theirs = sleeper.unparker();
+                defer theirs.deinit();
+                woken.store(1, .release);
+                theirs.unpark();
+                return .ok;
+            },
+        )?;
         park();
         (move waker).join();
     }
 
     test Unparker "outlives its thread, and wakes no one then" {
         let done = spawn(
+            testing.allocator,
             fn(): u32 {
                 return 4;
             },
-            .{ .allocator = testing.allocator },
         )?;
         let mut theirs = done.unparker();
         let mut copy = theirs.clone();
@@ -875,11 +1039,14 @@ pub const SpawnError = enum : u8 {
     test park_timeout "ends early when the thread is unparked" {
         let mut me = current_unparker();
         defer me.deinit();
-        let waker = spawn(fn(): void |mut main = me.clone()| {
-            defer main.deinit();
-            std.time.sleep(.from_millis(5));
-            main.unpark();
-        })?;
+        let waker = spawn(
+            testing.allocator,
+            fn(): void |mut main = me.clone()| {
+                defer main.deinit();
+                std.time.sleep(.from_millis(5));
+                main.unpark();
+            },
+        )?;
         let began = std.time.Instant.now();
         park_timeout(.from_secs(600));
         testing.expect(began.elapsed() < Duration.from_secs(300))?;
@@ -902,9 +1069,12 @@ pub const SpawnError = enum : u8 {
     test current_id "differs between threads that run at once" {
         let mine = current_id();
         testing.expect_equal(current_id(), mine)?;
-        let theirs = (spawn(fn(): Id {
-            return current_id();
-        })?).join();
+        let theirs = (spawn(
+            testing.allocator,
+            fn(): Id {
+                return current_id();
+            },
+        )?).join();
         testing.expect(theirs != mine)?;
         testing.expect(theirs != 0)?;
     }
