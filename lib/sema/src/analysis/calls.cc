@@ -20,6 +20,7 @@
 #include "ast/expression.hh"
 #include "attributes.hh"
 #include "bounded_bodies.hh"
+#include "bounds.hh"
 #include "callables.hh"
 #include "decls.hh"
 #include "dyn.hh"
@@ -372,6 +373,13 @@ auto calls::field_call_unmodified(inst_id              inst,
             return *through_bounds;
         }
 
+        // A bounded type's method is its bound's, whatever else the type has by that name
+        if (const auto bounded{TRY(bounds{a_}.receiver_of(object, name, src))};
+            bounded && !named_by_impl(*bounded, name)) {
+            return a_.call_method(
+                *bounded->owner, object_ref, name, args, pack_mask, src, *bounded->iface);
+        }
+
         const auto owner{a_.receiver_type(object)};
         if (!owner) {
             if (object.is<pack_ref>()) {
@@ -406,14 +414,7 @@ auto calls::field_call_unmodified(inst_id              inst,
         stdx::option<types::type&> through;
         if (a_.impl_ && a_.impl_->interface && a_.impl_->target.get() == &*owner) {
             const auto iface{a_.comp_.nominal_of(*a_.impl_->interface)};
-            const auto own{a_.comp_.nominal_of(*owner)};
-            const auto ns{own ? own->owner->uir->namespace_of(own->inst)
-                              : stdx::option<const namespace_info&>{}};
-            const bool declared{ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
-                                    return own->owner->uir->string(
-                                               own->owner->uir->decl_at(d).name) == name;
-                                })};
-            if (iface && !declared &&
+            if (iface && !comp::impls{a_.comp_}.declares(*owner, name) &&
                 std::ranges::contains(
                     comp::dyn{a_.comp_}.interface_methods(*iface), name, &interface_method::name)) {
                 through.emplace(*a_.impl_->interface);
@@ -425,7 +426,7 @@ auto calls::field_call_unmodified(inst_id              inst,
     // A type's own function is called like any other, packs spread into its arguments
     if (expands) {
         auto&      owner{a_.comp_.constants().type_at(*index)};
-        const auto member{TRY(a_.member_of(owner, name, src))};
+        const auto member{TRY(bounds{a_}.member_of(owner, name, src))};
         return call_expanding(member, args, pack_mask, src, src);
     }
 
@@ -442,7 +443,7 @@ auto calls::field_call_unmodified(inst_id              inst,
         return a_.call_through_interface(owner, inst, name, args, pack_mask, src);
     }
 
-    const auto member{TRY(a_.member_of(owner, name, src))};
+    const auto member{TRY(bounds{a_}.member_of(owner, name, src))};
     if (const auto generic{member.as_opt<generic_ref>()}) {
         std::vector<call_arg> values;
         for (const auto arg : args) {
@@ -464,6 +465,16 @@ auto calls::field_call_unmodified(inst_id              inst,
     const auto n{a_.comp_.nominal_of(owner)};
     const bool by_name{!fn->fn->self_modifier && !(n && n->in_call)};
     return call_function(*fn->fn, args, src, src, by_name);
+}
+
+auto calls::named_by_impl(const bounds::bounded_receiver& bounded, std::string_view name) const
+    -> bool {
+    if (!a_.impl_ || !a_.impl_->interface || a_.impl_->interface.raw() == bounded.iface.get()) {
+        return false;
+    }
+    const auto iface{a_.comp_.nominal_of(*a_.impl_->interface)};
+    return iface && a_.impl_->target == bounded.owner &&
+           comp::impls{a_.comp_}.interface_names(*iface, name);
 }
 
 auto calls::call_through_field(ref                  object_ref,

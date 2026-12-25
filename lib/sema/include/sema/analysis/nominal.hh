@@ -56,6 +56,8 @@ struct nominal {
     stdx::option<nominal&> enclosing{};
     // The parameterized impl instance whose member declares it, read the same way
     stdx::option<impl_instance&> enclosing_impl{};
+    // The bounds in force where it's declared, which its members count on
+    stdx::option<const bound_scope&> bounds{};
     // The declaration whose value it is, which an interface's default methods are declared under
     stdx::option<decl_id> declaring_decl{};
     // Built by `@Struct`, `@Union`, `@Enum` or `||`, so `inst` is no aggregate declaration

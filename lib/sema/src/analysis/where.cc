@@ -18,6 +18,7 @@
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
+#include "sema/analysis/instance.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
@@ -87,6 +88,19 @@ auto where::failed_where_item(gsl::span<const where_check> items)
         }
     }
     return stdx::option<where_failure>{};
+}
+
+auto where::held_bounds(gsl::span<const where_check> items) -> result<std::vector<held_bound>> {
+    std::vector<held_bound> held;
+    for (const auto& item : items) {
+        if (item.subject.empty()) { continue; }
+        const auto& at{a_.mod().src_of(item.bound.back())};
+        auto&       iface{*TRY(a_.eval_type(item.bound, at))};
+        for (const auto each : TRY(where_subjects(item.subject, at))) {
+            held.emplace_back<held_bound>({.subject = each, .iface = &iface});
+        }
+    }
+    return held;
 }
 
 auto where::where_subjects(gsl::span<const inst_id> subject, const source& at)

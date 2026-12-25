@@ -17,6 +17,7 @@
 #include "ast/id.hh"
 #include "attributes.hh"
 #include "bounded_bodies.hh"
+#include "bounds.hh"
 #include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
@@ -566,7 +567,9 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
     if (const auto index{comptime_value(object)}) {
         if (comp_.constants().is_type(*index)) {
             return declaration_use(
-                TRY(member_of(comp_.constants().type_at(*index), name, src)), false, src);
+                TRY(bounds{*this}.member_of(comp_.constants().type_at(*index), name, src)),
+                false,
+                src);
         }
 
         // A runtime body reads a known string slice through a copy of it
@@ -689,7 +692,7 @@ auto analyzer::field_ptr(inst_id          inst,
     const auto m{object.as_opt<module_ref>()};
     if (m || (index && comp_.constants().is_type(*index))) {
         auto member{TRY(m ? modules{*this}.module_member(*m, name, src)
-                          : member_of(comp_.constants().type_at(*index), name, src))};
+                          : bounds{*this}.member_of(comp_.constants().type_at(*index), name, src))};
         if (is_comptime()) {
             if (const auto g{member.as_opt<global_const>()}) {
                 addressed_globals_.insert_or_assign(inst, g->symbol);

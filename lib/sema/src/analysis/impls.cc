@@ -1010,6 +1010,28 @@ namespace {
 
 } // namespace
 
+auto comp::impls::subject_of(types::type& target) -> types::type& {
+    return impl_subject(c_, target);
+}
+
+auto comp::impls::declares(types::type& target, std::string_view name) -> bool {
+    const auto n{c_.nominal_of(target)};
+    if (!n) { return false; }
+    const auto& m{*n->owner->uir};
+    const auto  ns{m.namespace_of(n->inst)};
+    return ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
+               return m.string(m.decl_at(d).name) == name;
+           });
+}
+
+auto comp::impls::bounds_of(impl_instance& applied) -> result<stdx::option<const bound_scope&>> {
+    const auto wheres{impl_where(*applied.entry->owner->uir, applied.entry->inst)};
+    if (wheres.empty()) { return stdx::option<const bound_scope&>{}; }
+    analyzer a{c_, *applied.entry->owner};
+    enter_impl(applied, a);
+    return c_.bounds_within(stdx::none, TRY(where{a}.held_bounds(wheres)));
+}
+
 auto comp::impls::impls_seen_from(const unit& user, types::type& target, std::string_view name)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
     auto found{TRY(impls_naming(target, name))};
@@ -2446,6 +2468,9 @@ auto comp::impls::default_method(impl_instance& applied, std::string_view name)
                 ? TRY(comp::decls{c_}.scoped_symbol(impl_unit, applied.entry->inst, method))
                 : fmt::format("{}.{}", applied.prefix, method)};
         member.symbol = symbol;
+        // A default counts on its interface, whatever bounds the impl has
+        member.bounds = c_.bounds_within(
+            iface->bounds, {held_bound{.subject = applied.target, .iface = iface->type}});
         // An interface local to a function has no declaration to report it under
         const auto owner_decl{iface->declaring_decl.value_or(m.root_namespace().decls.front())};
         const auto value{TRY(c_.declare_function(u, owner_decl, *func, member))};

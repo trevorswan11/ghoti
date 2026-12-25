@@ -124,7 +124,7 @@ analyzer::analyzer(compilation& comp, const unit& u, stdx::option<decl_id> decla
 analyzer::analyzer(compilation& comp, const unit& u, instance& fn, gir::function& gir_fn) noexcept
     : comp_{comp}, u_{u}, fn_{fn}, gir_fn_{gir_fn}, captures_{fn.captures},
       pack_captures_{fn.pack_captures}, scope_{fn.scope}, self_type_{fn.self_type}, impl_{fn.impl},
-      frame_{comp.next_frame()}, alloc_base_{comp.alloc_count()} {}
+      bounds_{fn.bounds}, frame_{comp.next_frame()}, alloc_base_{comp.alloc_count()} {}
 
 analyzer::~analyzer() { comp_.release_allocs(alloc_base_); }
 

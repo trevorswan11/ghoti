@@ -2398,3 +2398,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A literal, a call that can run at compile time and a global's address (`.new(&TABLE)`) go in as they are
     - `builtin.SourceLocation` is `Owned`, since the compiler only points one at the program's own text
 - Fixed: a Linux program with no C library that linked a shared object with `threadlocal` variables of its own failed at the link with an undefined `__tls_get_addr` (#1552). Only the C library's loader gives those variables their storage, so such a library now brings the C library as one that loads it does, and `--c-runtime none` is refused with an error that says to pass `--c-runtime libc`
+- A call on a value whose type a bound names takes its method from the bound (#1557). With `where T: I`, or an `x: &impl I`, both `x.f()` and `T.f(&x)` are `I`'s `f` in every instance, whatever else the caller's type has under that name
+    - A type with an `f` from two interfaces used to fail with `AMBIGUOUS_METHOD` inside a generic whose bound named only one of them
+    - The bounds are those of `where` and `impl I`, with everything their interfaces require, on the function itself or on an impl, type constructor or generic around it. Closures, nested functions and local types have them too
+    - A method of a blanket impl over an interface's parameter, such as `impl(T: type, Cx: type) CloneIn(Cx) for T`, is found through a bound that says what the parameter is
+    - Two bounds that give different functions of one name are `AMBIGUOUS_METHOD`, even if the type has its own, and `I.f(x)` names the one meant
+    - Without a bound nothing changes
+- Fixed: `==`, `<` and the other comparison operators, and the exit code of a value `main` returns, were `AMBIGUOUS_METHOD` when another interface gave the type a method named `eq`, `partial_cmp`, `cmp` or `to_exit_code` (#1557)

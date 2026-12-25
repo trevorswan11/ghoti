@@ -586,6 +586,10 @@ class compilation {
                                        types::type_kind       kind,
                                        std::vector<ip::index> identity = {}) -> nominal&;
     [[nodiscard]] auto nominal_of(const types::type& t) -> stdx::option<nominal&>;
+    // `bounds` in force within `outer`, which is itself the scope when there are none to add
+    [[nodiscard]] auto bounds_within(stdx::option<const bound_scope&> outer,
+                                     std::vector<held_bound>          bounds)
+        -> stdx::option<const bound_scope&>;
     // The variant an interned enum value names, none for any other value
     [[nodiscard]] auto variant_name(ip::index value) -> stdx::option<std::string_view>;
     // A nominal's number, unique across modules, for its mangled name

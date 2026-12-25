@@ -169,7 +169,11 @@ auto comp::decls::analyze_impl_decl(impl_instance& applied, decl_id decl, const 
         decl,
         use,
         [&c = c_, &applied, decl] -> decl_state& { return c.member_state(applied, decl); },
-        [&](analyzer& a) { comp::impls{c_}.enter_impl(applied, a); });
+        [&](analyzer& a) {
+            comp::impls{c_}.enter_impl(applied, a);
+            // The clause held for this target, so reading it again reports nothing new
+            if (const auto held{comp::impls{c_}.bounds_of(applied)}) { a.enter_bounds(*held); }
+        });
 }
 
 template <typename State, typename Setup>
@@ -747,6 +751,8 @@ auto compilation::declare_function(const unit&           u,
         TRY(type_checks{sig}.check_storable(return_type, src));
     }
 
+    auto bounds{member.bounds};
+
     // With no parameter to bind, a `where` clause is checked once, where the function is
     if (const auto wheres{func_where(m, func)}; !wheres.empty()) {
         if (const auto failed{TRY(where{sig}.failed_where_item(wheres))}) {
@@ -757,6 +763,7 @@ auto compilation::declare_function(const unit&           u,
                                       m.string(d.name),
                                       failed->item));
         }
+        bounds = bounds_within(bounds, TRY(where{sig}.held_bounds(wheres)));
     }
 
     // An `errdefer` runs on a failure, which only a `Rewrappable` result can carry and only an
@@ -861,6 +868,7 @@ auto compilation::declare_function(const unit&           u,
         .self_modifier = self_modifier,
         .scope         = member.scope,
         .impl          = member.impl,
+        .bounds        = bounds,
         .attributes    = folded,
         .generator     = gen,
     }))};

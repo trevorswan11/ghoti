@@ -95,6 +95,7 @@ class arith;
 class atomics;
 class attributes;
 class bounded_bodies;
+class bounds;
 class callables;
 class calls;
 class comparisons;
@@ -210,6 +211,8 @@ class analyzer {
     auto enter(nominal& n) -> void;
     // Analyzes what follows reading `member`'s captures, in its type's namespace
     auto enter(const member_context& member) -> void;
+    // Takes methods from `bounds` too, as an impl's `where` clause gives its members
+    auto enter_bounds(stdx::option<const bound_scope&> bounds) -> void { bounds_ = bounds; }
 
     // Analyzes a `gen fn`'s body to suspend at each `yield`, taking its frame and the flag first
     auto generate(generator_info& gen) noexcept -> void { generating_ = gen; }
@@ -1200,14 +1203,14 @@ class analyzer {
     // A parameter type with `auto` behind pointers or references filled from the argument's
     [[nodiscard]] auto matched_type(types::type& declared, const operand& arg, const source& src)
         -> result<gsl::not_null<types::type*>>;
-    // Reports an argument whose type doesn't implement every interface its parameter's bound names
+    // What an `impl` bound says of its argument, reporting one that doesn't meet every interface
     [[nodiscard]] auto check_bound(analyzer&         sig,
                                    const impl_bound& bound,
                                    types::type&      type,
                                    const generic_fn& g,
                                    inst_id           param,
                                    const call_arg&   arg,
-                                   const source&     src) -> result<void>;
+                                   const source&     src) -> result<std::vector<held_bound>>;
 
     // The smallest int of 8 to 128 bits every one of an enum's `values` fits, signed if needed
     [[nodiscard]] auto smallest_backing(gsl::span<const big_int> values)
@@ -1686,6 +1689,8 @@ class analyzer {
     stdx::option<instance_use>   asked_at_{};
     stdx::option<types::type&>   self_type_;
     stdx::option<impl_instance&> impl_;
+    // The bounds the body takes methods from, none where nothing around it is bounded
+    stdx::option<const bound_scope&> bounds_;
     std::string                  symbol_prefix_;
     // The declared function's body waits for a use, as a parameterized impl's methods do
     bool on_use_{false};
@@ -1705,6 +1710,7 @@ class analyzer {
     friend class atomics;
     friend class attributes;
     friend class bounded_bodies;
+    friend class bounds;
     friend class callables;
     friend class calls;
     friend class comparisons;

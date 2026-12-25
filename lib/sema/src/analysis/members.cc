@@ -65,6 +65,7 @@ auto comp::members::member_context_of(nominal& n) -> member_context {
         .self_type     = *n.type,
         .symbol_prefix = n.symbol_prefix,
         .scope         = n,
+        .bounds        = n.bounds,
     };
 }
 
@@ -105,6 +106,7 @@ auto analyzer::enter(const member_context& member) -> void {
     scope_         = member.scope;
     self_type_     = member.self_type;
     impl_          = member.impl;
+    bounds_        = member.bounds;
     symbol_prefix_ = std::string{member.symbol_prefix};
     on_use_        = member.on_use;
 }
@@ -117,6 +119,7 @@ auto analyzer::member_context_here() -> member_context {
         .symbol_prefix = symbol_prefix_,
         .scope         = scope_,
         .impl          = impl_,
+        .bounds        = bounds_,
     };
 }
 
@@ -593,15 +596,7 @@ auto analyzer::call_through_interface(types::type&         iface,
 }
 
 auto analyzer::has_direct_member(types::type& owner, std::string_view name) -> result<bool> {
-    if (const auto n{comp_.nominal_of(owner)}) {
-        const auto& m{*n->owner->uir};
-        const auto  ns{m.namespace_of(n->inst)};
-        if (ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
-                return m.string(m.decl_at(d).name) == name;
-            })) {
-            return true;
-        }
-    }
+    if (comp::impls{comp_}.declares(owner, name)) { return true; }
     for (const auto applied : TRY(comp::impls{comp_}.impls_seen_from(u_, owner, name))) {
         if (applied->interface) {
             if (const auto iface{comp_.nominal_of(*applied->interface)};
