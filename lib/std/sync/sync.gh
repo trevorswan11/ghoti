@@ -1,5 +1,14 @@
-//! What threads use to wait for each other.
+//! What threads use to share state and to wait for each other.
 import std;
+
+import "arc.gh" as arc;
+
+pub const Arc = arc.Arc;
+pub const Weak = arc.Weak;
+
+test {
+    import "arc.gh";
+}
 
 @cfg (std.os.HAS_BACKEND) {
     pub import "futex.gh" as futex;
