@@ -137,10 +137,10 @@ class impls {
     // `target`'s impls that could give it a member `name`, the rest left unsettled
     [[nodiscard]] auto impls_naming(types::type& target, std::string_view name)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
-    // `entry` applied to `target`, if it holds there
     // Puts an impl that writes nothing in place of a blanket one `target`'s own methods meet
     auto yield_to_own(types::type& target, std::vector<gsl::not_null<impl_instance*>>& found)
         -> void;
+    // `entry` applied to `target`, if it holds there
     [[nodiscard]] auto applied_impl(const impl_entry& entry, types::type& target)
         -> result<stdx::option<impl_instance&>>;
     // Applies `entry` to `target` if it holds there, adding the instance to `found`
