@@ -1973,6 +1973,11 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
         const auto mut{type.get_kind() == types::type_kind::SLICE ? type.get_key().get_mut()
                                                                   : types::mut::CONSTANT};
         auto&      ptr_type{comp_.ctx().get_slot_pointer(mut, *elem)};
+        // A sequence the check of a generic's body doesn't know points where it can't say either
+        if (value.data.is<ip::undefined_value>()) {
+            return pool.intern(ip::undefined_value{}, ptr_type);
+        }
+
         std::vector<ip::index> pointee;
         if (const auto text{value.data.as_opt<std::string>()}) {
             const std::string bytes{*text};

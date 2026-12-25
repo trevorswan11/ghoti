@@ -189,4 +189,15 @@ TEST_CASE("A `for` capture of a slice or pointer element writes through it as th
     )") == (3 + 5) + (12 + 14));
 }
 
+TEST_CASE("The `.ptr` of a `comptime` slice parameter is read where the program runs") {
+    // The check of the generic's body, which knows no slice, once crashed making that address
+    CHECK(helpers::compile_and_run(R"(
+        const PRIMES: [4]u32 = .{ 2, 3, 5, 7 };
+        const second = fn(comptime s: []u32): u32 {
+            return *@ptrFromInt(^u32, @intFromPtr(s.ptr) + @sizeOf(u32));
+        };
+        pub const main = fn(): i32 { return @intCast(i32, second(comptime &PRIMES)); };
+    )") == 3);
+}
+
 } // namespace ghoti::tests
