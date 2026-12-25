@@ -362,6 +362,8 @@ class finder {
             const auto& fn{tree_.get_as<ast::function_expr>(id)};
             if (!fn.body) { continue; }
             bodies.emplace_back(span_of(ast::node_id{*fn.body}));
+            // A naked function's assembly reads its parameters from where the caller put them
+            if (is_naked(fn)) { continue; }
             // A parameter is in scope over later parameters, the return type and the body
             const auto inside{span_of(id)};
             for (const auto& param : fn.parameters) {
@@ -405,6 +407,17 @@ class finder {
             if (decl.has_modifier(ast::decl_modifiers::MUT)) { unwritten(name->name, at, *around); }
         }
         captures(std::move(bodies));
+    }
+
+    // Whether a function literal is `@[naked]`, itself or through the declaration it initializes
+    [[nodiscard]] auto is_naked(const ast::function_expr& fn) const -> bool {
+        const auto naked{[](const stdx::option<ast::attribute_list>& attributes) {
+            return attributes && attributes->find(ast::attribute_kind::NAKED);
+        }};
+        if (naked(fn.attributes)) { return true; }
+        const auto decl{fn.declaring_decl ? tree_.get_as_opt<ast::decl_stmt>(*fn.declaring_decl)
+                                          : stdx::none};
+        return decl && naked(decl->attributes);
     }
 
     // A `mut` name nothing in its scope may write to

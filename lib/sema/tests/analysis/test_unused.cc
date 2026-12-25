@@ -143,6 +143,18 @@ pub const width = fn(comptime T: type): type { return T; };
               .empty());
 }
 
+TEST_CASE("A naked function's parameters are read by its assembly, so none is unused") {
+    CHECK(unused_of(R"(
+@[naked] pub const first = fn(a: usize, b: usize) callconv(.c): usize {
+    asm { template: "ret", options: (volatile, noreturn) };
+};
+pub const second = @[naked] fn(a: usize) callconv(.c): usize {
+    asm { template: "ret", options: (volatile, noreturn) };
+};
+pub const plain = fn(c: usize) callconv(.c): usize { return 0; };
+)") == std::vector<std::string>{"c"});
+}
+
 TEST_CASE("A member access doesn't count as a use of a same-named local") {
     CHECK(unused_of(R"(
 const S = struct { len: usize };
