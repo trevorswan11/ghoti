@@ -741,6 +741,25 @@ pub const SpawnError = enum : u8 {
     // It points into its scope, which is gone when the `scope` call returns
     impl(R: type) !std.Owned for ScopedThread(R) {}
 
+    /// Whether a `T` has a `ScopedThread` in it: as itself, or as a field, a payload or an
+    /// element at any depth. What a pointer or a slice reaches isn't in it.
+    const holds_scoped_thread = fn(comptime T: type): bool {
+        if comptime (@instanceOf(T, ScopedThread)) return true;
+        const info = @typeInfo(T);
+        if comptime (info == .struct) {
+            unroll for (info.struct.fields) |field| {
+                if comptime (holds_scoped_thread(field.type)) return true;
+            }
+        } else if comptime (info == .union) {
+            unroll for (info.union.fields) |field| {
+                if comptime (holds_scoped_thread(field.type)) return true;
+            }
+        } else if comptime (info == .array) {
+            return holds_scoped_thread(info.array.child);
+        }
+        return false;
+    };
+
     /// Runs `body` with a `Scope` to spawn threads on, joins every one of them, then returns
     /// what `body` returned.
     ///
@@ -750,10 +769,15 @@ pub const SpawnError = enum : u8 {
     ///
     /// The threads are joined on every way out of `body`, an early `return` and a `?` included,
     /// so they may borrow what the function calling `scope` holds.
+    ///
+    /// `body` may not return a `ScopedThread`, alone or inside its result, since the scope has
+    /// freed every thread by then. It joins the handle itself and returns what the thread made.
     pub const scope = fn(
         allocator: Allocator,
         body: impl Fn(s: &mut Scope): auto,
-    ): std.meta.return_type(@TypeOf(body)) {
+    ): std.meta.return_type(@TypeOf(
+        body,
+    )) where (!holds_scoped_thread(std.meta.return_type(@TypeOf(body)))) {
         let mut threads: Scope = .{ .allocator = allocator, .newest = nullptr };
         defer threads.finish();
         return body(&mut threads);
@@ -785,6 +809,25 @@ pub const SpawnError = enum : u8 {
         )?;
         testing.expect_equal(total.load(.relaxed), 4000)?;
         testing.expect_equal(left + right, 16)?;
+    }
+
+    test scope "refuses a body whose result holds a thread it started" {
+        const Kept = std.Result(ScopedThread(u32), SpawnError);
+        testing.expect(!@compiles({
+            _ = scope(
+                testing.allocator,
+                fn(s: &mut Scope): Kept {
+                    return s.spawn(fn(): u32 {
+                        return 7;
+                    });
+                },
+            );
+        }))?;
+        comptime testing.expect(holds_scoped_thread(Kept))?;
+        comptime testing.expect(holds_scoped_thread([2]std.Option(ScopedThread(void))))?;
+        comptime testing.expect(!holds_scoped_thread(std.Result(u32, SpawnError)))?;
+        // A pointer to a handle isn't the handle, which stays where the body left it
+        comptime testing.expect(!holds_scoped_thread(^ScopedThread(u32)))?;
     }
 
     test scope "returns what its body returned, after an early return too" {
