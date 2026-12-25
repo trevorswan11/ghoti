@@ -677,6 +677,13 @@ namespace {
     case tag::elem_val: return std::vector{d.bin.lhs, d.bin.rhs};
     case tag::load:     return std::vector{d.un.operand};
 
+    // An address is taken again of what its operand is at compile time
+    case tag::ref_of:
+    case tag::address_of: {
+        record_reader rec{m, d.pl.extra};
+        return std::vector{*rec.ref_field()};
+    }
+
     // A closure is built again from what it captures
     case tag::closure:  {
         record_reader rec{m, d.pl.extra};
@@ -828,6 +835,8 @@ auto analyzer::reaches_call(ref r) const -> bool {
     if (!inst || !values_.contains(*inst)) { return false; }
     const auto t{mod().tag_of(*inst)};
     if (t == tag::call || t == tag::field_call) { return true; }
+    // An address is only compared where the program runs
+    if (t == tag::ref_of || t == tag::address_of) { return true; }
 
     // An address's number is only known at runtime
     if (t == tag::builtin) {
@@ -838,6 +847,15 @@ auto analyzer::reaches_call(ref r) const -> bool {
     }
     const auto operands{reevaluable_operands(mod(), *inst)};
     return operands && std::ranges::any_of(*operands, [&](ref o) { return reaches_call(o); });
+}
+
+auto analyzer::reevaluating_address() const -> bool {
+    for (const auto outer : reevaluating_ | std::views::reverse) {
+        const auto t{mod().tag_of(outer)};
+        if (t == tag::ref_of || t == tag::address_of) { return true; }
+        if (t != tag::field_ptr && t != tag::elem_ptr) { return false; }
+    }
+    return false;
 }
 
 auto analyzer::reevaluate(ref r, const source& src) -> result<operand> {
@@ -854,8 +872,14 @@ auto analyzer::reevaluate(ref r, const source& src) -> result<operand> {
         if (const auto built{built_value(found->second)}) { return operand{*built}; }
     }
 
-    // A field or element address is computed again on its object's compile-time value
+    // A `let mut` global whose address is taken is named again, as the address is known
     const auto t{mod().tag_of(*inst)};
+    if (t == tag::decl_ref && found->second.is<place>() && reevaluating_address()) {
+        const auto scope{comptime_scope()};
+        return analyze_inst(*inst);
+    }
+
+    // A field or element address is computed again on its object's compile-time value
     const bool address{found->second.is<place>() && (t == tag::field_ptr || t == tag::elem_ptr)};
     if (!found->second.is<gir::value>() && !found->second.is<merge_ref>() &&
         !found->second.is<slot_value>() && !address) {

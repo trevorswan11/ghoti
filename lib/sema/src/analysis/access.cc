@@ -754,8 +754,8 @@ auto analyzer::field_ptr(inst_id          inst,
         return comptime_field_place(*memory, name, src);
     }
 
-    // A module initializer may name a field of a global to take its address
-    if (const auto global{object.as_opt<global_ref>()}; global && is_comptime() && !gir_fn_) {
+    // A field of a global is named at compile time to take its address
+    if (const auto global{object.as_opt<global_ref>()}; global && is_comptime()) {
         auto& type{*global->type};
         TRY(comp_.require_fields(u_, src, type));
         if (type.get_kind() == types::type_kind::STRUCT && !is_bit_packed(type) &&
@@ -1100,8 +1100,8 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
         return comptime_elem_place(*memory, index_ref, src);
     }
 
-    // A module initializer may take the address of a global array at a known index
-    if (const auto global{object.as_opt<global_ref>()}; global && is_comptime() && !gir_fn_) {
+    // An element of a global array at a known index is named at compile time to take its address
+    if (const auto global{object.as_opt<global_ref>()}; global && is_comptime()) {
         if (const auto arr{global->type->get_data().as_opt<types::array>()}) {
             const auto at{TRY(resolve_value(index_ref, src))};
             const auto index{TRY(coerce_to(
@@ -1361,8 +1361,8 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
                             "directly to alias the same referent");
     }
 
-    // A global's address is a constant, which a global's initializer may hold
-    if (const auto global{target.as_opt<global_ref>()}; global && is_comptime() && !gir_fn_) {
+    // A global's address is a constant
+    if (const auto global{target.as_opt<global_ref>()}; global && is_comptime()) {
         auto& pointee{*global->type};
         auto& address_type{is_pointer ? ctx.get_pointer(mut, pointee)
                                       : ctx.get_reference(mut, pointee)};

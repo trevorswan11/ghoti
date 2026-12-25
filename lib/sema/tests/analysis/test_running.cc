@@ -200,4 +200,60 @@ TEST_CASE("The `.ptr` of a `comptime` slice parameter is read where the program 
     )") == 3);
 }
 
+TEST_CASE("A global's address is an argument to a `comptime` parameter as it is written") {
+    CHECK(helpers::compile_and_run(R"(
+        const Pair = struct { x: u32, y: u32 };
+        const PRIMES: [4]u32 = .{ 2, 3, 5, 7 };
+        let LIMIT: u32 = 64;
+        let mut COUNT: u32 = 5;
+        let mut PAIR: Pair = .{ .x = 1, .y = 2 };
+        let mut GRID: [3]u32 = .{ 1, 2, 3 };
+
+        const last = fn(comptime s: []u32): u32 { return s[s.len - 1]; };
+        const read = fn(comptime r: &u32): u32 { return *r; };
+        const bump = fn(comptime r: &mut u32): void { *r += 1; };
+        const at = fn(comptime p: ^mut u32): u32 { return *p; };
+
+        pub const main = fn(): i32 {
+            let a = last(&PRIMES) + read(&LIMIT);
+            bump(&mut COUNT);
+            bump(comptime &mut COUNT);
+            let b = at(^mut COUNT) + read(&COUNT);
+            bump(&mut PAIR.y);
+            bump(&mut GRID[1]);
+            let p = comptime ^mut GRID[2];
+            *p += 10;
+            return @intCast(i32, a + b + read(&PAIR.y) + read(&GRID[1]) + GRID[2]);
+        };
+    )") == (7 + 64) + (7 + 7) + 3 + 3 + 13);
+}
+
+TEST_CASE("A global's address at compile time doesn't reach what the global holds") {
+    helpers::expect_diagnostics(
+        R"(
+        let mut COUNT: u32 = 5;
+        pub const main = fn(): i32 {
+            comptime { COUNT = 3; }
+            return 0;
+        };
+    )",
+        sema::diagnostic{sema::error::COMPTIME_EVALUATION_FAILED, std::pair{3UZ, 23UZ}});
+    CHECK(helpers::raised(R"(
+        let mut COUNT: u32 = 5;
+        const peek = fn(comptime r: &u32): u32 { return comptime *r; };
+        pub const main = fn(): i32 { return @intCast(i32, peek(&COUNT)); };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    // A local has no address until the code runs
+    CHECK(helpers::raised(R"(
+        const read = fn(comptime r: &u32): u32 { return *r; };
+        pub const main = fn(): i32 {
+            let mut local: u32 = 3;
+            local += 1;
+            return @intCast(i32, read(&local));
+        };
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
 } // namespace ghoti::tests
