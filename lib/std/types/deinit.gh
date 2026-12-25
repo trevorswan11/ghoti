@@ -1,0 +1,189 @@
+//! Releasing what a value owns.
+import std;
+@[testing] const testing = std.testing;
+
+const Allocator = std.mem.Allocator;
+
+/// Interface for types that own something to give back, such as memory or an open file.
+///
+/// Nothing calls it by itself: `defer x.deinit(allocator)` is still how a value is released. What
+/// it adds is one way to do so, which code bounded by `Deinit` and every std container use. A
+/// type that needs no allocator can keep a simpler `deinit(&mut self)` of its own, as `std.Arc`
+/// does.
+///
+/// A type that is `Copy` and `Owned` has it already, by an impl that does nothing. One whose own
+/// body has a `deinit` with this signature has it through that method, once it says
+/// `impl std.Deinit for T {}` where it is move-only.
+pub const Deinit = interface {
+    /// Whether `deinit` does nothing, so that a container needn't call it for each item.
+    const TRIVIAL: bool = false;
+
+    /// Releases what `self` owns, which came from `allocator`. It is called once, and `self` isn't
+    /// used afterwards. A type may promise more, as the std containers do: they are left empty.
+    pub const deinit = fn(&mut self, allocator: Allocator): void;
+};
+
+// A copy that borrows nothing owns nothing either. An impl written for one type wins over this one
+impl(T: type) Deinit for T where T: std.Copy + std.Owned {
+    const TRIVIAL: bool = true;
+
+    pub const deinit = fn(&mut self, _: Allocator): void {
+        _ = self;
+    };
+}
+
+// What it may hold decides, and a plain payload leaves nothing to do
+impl(T: type) Deinit for std.Option(T) where T: Deinit {
+    const TRIVIAL: bool = T.TRIVIAL;
+
+    pub const deinit = fn(&mut self, allocator: Allocator): void {
+        if (self) |&mut value| Deinit.deinit(value, allocator);
+    };
+}
+
+/// Whether a `T` has anything to release, which is what `release` would do.
+///
+/// - A tuple or an array has where an element does
+/// - A type that is `Copy` and no `Deinit`, such as `[]u8`, borrows and has nothing
+/// - A move-only type that is no `Deinit` is an error, since it most likely owns something its
+///   author forgot to say how to release
+pub const needs_deinit = fn(comptime T: type): bool {
+    const info = @typeInfo(T);
+    if comptime (@implements(T, Deinit)) {
+        return !T.TRIVIAL;
+    } else if comptime (info == .array) {
+        return needs_deinit(info.array.child);
+    } else if comptime (info == .struct and info.struct.is_tuple) {
+        unroll for (info.struct.fields) |field| {
+            if comptime (needs_deinit(field.type)) return true;
+        }
+        return false;
+    } else if comptime (@implements(T, std.Copy)) {
+        return false;
+    } else {
+        @compileError(
+            "`" ++ @typeName(T) ++
+                "` is move-only and isn't `std.Deinit`, so what it owns would leak; implement it, with an empty impl where the type's own `deinit` fits",
+        );
+    }
+};
+
+/// Releases `value` if it has anything to release, as a container does with each of its items.
+pub const release = fn(value: &mut auto, allocator: Allocator): void {
+    const T = @typeInfo(@TypeOf(value)).reference.child;
+    const info = @typeInfo(T);
+    if comptime (!needs_deinit(T)) {
+        _ = allocator;
+    } else if comptime (@implements(T, Deinit)) {
+        Deinit.deinit(value, allocator);
+    } else if comptime (info == .array) {
+        for (0..info.array.len) |i| {
+            release(&mut value[i], allocator);
+        }
+    } else {
+        unroll for (info.struct.fields) |field| {
+            release(&mut @field(value, field.name), allocator);
+        }
+    }
+};
+
+/// Counts what is released, by an owner that has no memory of its own.
+@[testing] let mut released: u32 = 0;
+
+@[testing, move_only] const Owner = struct {
+    id: u32,
+
+    pub const deinit = fn(&mut self, _: Allocator): void {
+        released += self.id;
+    };
+};
+
+@[testing] impl Deinit for Owner {}
+
+@[testing, move_only] const Forgotten = struct { id: u32 };
+
+@[testing] const release_through = fn(
+    comptime T: type,
+    value: &mut T,
+    allocator: Allocator,
+): void where T: Deinit {
+    value.deinit(allocator);
+};
+
+test Deinit "takes plain values, containers and handles alike" {
+    let alloc = testing.allocator;
+    let mut number: u32 = 7;
+    release_through(u32, &mut number, alloc);
+    let mut list: std.ArrayList(u8) = .new();
+    list.extend_from_slice(alloc, "abc")?;
+    release_through(std.ArrayList(u8), &mut list, alloc);
+    testing.expect_equal(list.items.len, 0)?;
+    let mut shared: std.Arc(u32) = .new(alloc, 4)?;
+    release_through(std.Arc(u32), &mut shared, alloc);
+}
+
+test needs_deinit "is what a type owns, not what it borrows" {
+    comptime testing.expect(!needs_deinit(u32))?;
+    comptime testing.expect(!needs_deinit([]u8))?;
+    comptime testing.expect(!needs_deinit(struct { u32, []u8 }))?;
+    comptime testing.expect(!needs_deinit(std.Option(u32)))?;
+    comptime testing.expect(needs_deinit(Owner))?;
+    comptime testing.expect(needs_deinit(struct { []u8, Owner }))?;
+    comptime testing.expect(needs_deinit([2]Owner))?;
+    comptime testing.expect(needs_deinit(std.Option(Owner)))?;
+    comptime testing.expect(needs_deinit(std.ArrayList([]u8)))?;
+    testing.expect_equal(
+        @compileErrors({
+            _ = comptime needs_deinit(Forgotten);
+        }),
+        &.{ .compile_error_reached },
+    )?;
+}
+
+test release "reaches each part that owns something" {
+    let alloc = testing.allocator;
+    released = 0;
+    let mut pair: struct { []u8, Owner } = .{ "key", .{ .id = 1 } };
+
+    release(&mut pair, alloc);
+    testing.expect_equal(released, 1)?;
+    let mut both: [2]Owner = .{ .{ .id = 10 }, .{ .id = 20 } };
+    release(&mut both, alloc);
+    testing.expect_equal(released, 31)?;
+    let mut maybe: std.Option(Owner) = .some(.{ .id = 100 });
+    release(&mut maybe, alloc);
+    testing.expect_equal(released, 131)?;
+    let mut none: std.Option(Owner) = .none;
+    release(&mut none, alloc);
+    testing.expect_equal(released, 131)?;
+}
+
+test Deinit "is each container's, and releases what it holds" {
+    let alloc = testing.allocator;
+    let mut lists: std.ArrayList(std.ArrayList(u8)) = .new();
+    for (0..3) |_| {
+        let mut inner: std.ArrayList(u8) = .new();
+        inner.extend_from_slice(alloc, "abc")?;
+        lists.push(alloc, move inner)?;
+    }
+    lists.deinit(alloc);
+    // It is left empty, so once more is harmless
+    lists.deinit(alloc);
+
+    let mut map: std.HashMap([]u8, std.ArrayList(u8)) = .new();
+    for (0..40) |i| {
+        let mut inner: std.ArrayList(u8) = .new();
+        inner.push(alloc, @intCast(u8, i))?;
+        const KEYS = "0123456789abcdefghijklmnopqrstuvwxyzABCD";
+        _ = map.insert(alloc, KEYS[i..i + 1], move inner)?;
+    }
+    map.deinit(alloc);
+
+    let mut inner: std.ArrayList(u8) = .new();
+    inner.push(alloc, 1)?;
+    let mut shared: std.Arc(std.ArrayList(u8)) = .new(alloc, move inner)?;
+    let mut again = shared.clone();
+    shared.deinit();
+    testing.expect_equal(again.get().items.len, 1)?;
+    again.deinit();
+}

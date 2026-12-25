@@ -217,6 +217,13 @@ pub const SpawnError = enum : u8 {
         };
     };
 
+    // As with a handle nobody joins, the thread runs on by itself
+    impl(R: type) std.Deinit for Thread(R) {
+        pub const deinit = fn(&mut self, _: Allocator): void {
+            std.mem.read(self).detach();
+        };
+    }
+
     // The handle only reaches the result, which is the thread's to give
     impl(R: type) std.Send for Thread(R) where R: std.Send {}
 
@@ -770,6 +777,15 @@ pub const SpawnError = enum : u8 {
     /// How many scopes the calling thread has made, which numbers the next one.
     threadlocal let mut scopes_made: u64 = 0;
 
+    // The scope joins the thread and frees it, whatever becomes of the handle
+    impl(R: type) std.Deinit for ScopedThread(R) {
+        const TRIVIAL: bool = true;
+
+        pub const deinit = fn(&mut self, _: Allocator): void {
+            _ = self;
+        };
+    }
+
     // It points into its scope, which is gone when the `scope` call returns
     impl(R: type) !std.Owned for ScopedThread(R) {}
 
@@ -1073,6 +1089,12 @@ pub const SpawnError = enum : u8 {
     impl std.Clone for Unparker {
         pub const clone = fn(&self, _: Allocator): std.Result(Unparker, std.mem.AllocError) {
             return .ok(self.clone());
+        };
+    }
+
+    impl std.Deinit for Unparker {
+        pub const deinit = fn(&mut self, _: Allocator): void {
+            self.deinit();
         };
     }
 

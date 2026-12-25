@@ -275,6 +275,15 @@ pub const Atomic = fn(comptime T: type): type {
 // Every access is one indivisible step, so any number of threads may hold `&Atomic(T)`
 impl(T: type) std.Sync for Atomic(T) {}
 
+// It is move-only so that no copy of it is made, and holds only a plain value
+impl(T: type) std.Deinit for Atomic(T) {
+    const TRIVIAL: bool = true;
+
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        _ = self;
+    };
+}
+
 // An atomic pointer is an address handed from thread to thread
 impl(T: type) std.Send for Atomic(T) {}
 

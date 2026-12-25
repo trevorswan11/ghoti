@@ -47,8 +47,8 @@ const Inner = fn(comptime T: type): type {
 ///   handle is let go, on whichever thread that happens
 /// - A handle gives `&T` only. A value that changes holds an `Atomic` or a lock
 /// - It is move-only: `clone` makes another handle, and each is let go with `deinit`
-/// - The last `deinit` frees the value's memory and runs nothing on it. A value that owns
-///   something of its own is taken out with `into_inner`, by whichever handle turns out last
+/// - The last `deinit` releases the value, which must have what it owns from that allocator too,
+///   and frees its memory. `into_inner` takes the value out instead
 /// - Two values that hold handles to each other are never freed. One side holds a `Weak`
 @[move_only] pub const Arc = fn(comptime T: type): type {
     return struct {
@@ -83,12 +83,13 @@ const Inner = fn(comptime T: type): type {
         };
 
         /// Lets go of this handle, which holds nothing afterwards, so a second call is harmless.
-        /// The last handle to go frees the value's memory.
+        /// The last handle to go releases the value and frees its memory.
         pub const deinit = fn(&mut self): void {
             let inner = std.mem.replace(&mut self.inner, nullptr);
             if (!inner) return;
             if (inner.strong.fetch_sub(1, .release) != 1) return;
             @fence(.acquire);
+            std.release(&mut inner.value, inner.allocator);
             Inner(T).drop_weak(inner);
         };
 
@@ -144,6 +145,12 @@ const Inner = fn(comptime T: type): type {
 impl(T: type) std.Clone for Arc(T) {
     pub const clone = fn(&self, _: Allocator): std.Result(Arc(T), AllocError) {
         return .ok(self.clone());
+    };
+}
+
+impl(T: type) std.Deinit for Arc(T) {
+    pub const deinit = fn(&mut self, _: Allocator): void {
+        self.deinit();
     };
 }
 
@@ -209,6 +216,12 @@ impl(T: type) std.Owned for Arc(T) where T: std.Owned {}
 impl(T: type) std.Clone for Weak(T) {
     pub const clone = fn(&self, _: Allocator): std.Result(Weak(T), AllocError) {
         return .ok(self.clone());
+    };
+}
+
+impl(T: type) std.Deinit for Weak(T) {
+    pub const deinit = fn(&mut self, _: Allocator): void {
+        self.deinit();
     };
 }
 

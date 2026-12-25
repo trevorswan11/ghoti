@@ -563,6 +563,13 @@ impl builtin.Future for ReadyFor {
     };
 };
 
+// As with a task nobody awaits, it runs on by itself
+impl(T: type) std.Deinit for Task(T) {
+    pub const deinit = fn(&mut self, _: Allocator): void {
+        std.mem.read(self).detach();
+    };
+}
+
 impl(T: type) builtin.Future for Task(T) {
     const Output = T;
 }

@@ -101,6 +101,13 @@ impl io.Seeker for File {
 }
 
 // The OS takes a file's reads and writes from any thread, though two writers interleave
+// An error from closing is lost here, so a file whose writes matter is closed with `close`
+impl std.Deinit for File {
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        self.close();
+    };
+}
+
 impl std.Send for File {}
 
 impl std.Sync for File {}
