@@ -23,6 +23,23 @@ pub const Failure = enum { failed };
 /// The outcome of a check
 pub const Check = std.Result(void, Failure);
 
+/// Whether the stress tier is on, which `ghoti test --feature stress` turns on: the same tests,
+/// run with more threads, for longer and over more schedules than a default run has time for.
+pub const STRESS: bool = @cfgValue(feature.stress);
+
+/// `small` in a default run, and `large` in the stress tier.
+///
+///     const EACH = std.testing.scaled(20000, 2000000);
+pub const scaled = fn(comptime small: auto, comptime large: @TypeOf(small)): @TypeOf(small) {
+    return if (STRESS) large else small;
+};
+
+test scaled "is the small size unless the stress tier is on" {
+    const picked = scaled(3, 300);
+    expect_equal(picked, if (STRESS) 300 else 3)?;
+    expect_equal(scaled(2u8, 9), if (STRESS) 9 else 2)?;
+}
+
 /// Checks that `ok` holds.
 ///
 ///     std.testing.expect(list.is_empty(), "the list starts empty")?;

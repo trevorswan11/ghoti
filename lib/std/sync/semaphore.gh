@@ -150,7 +150,7 @@ test SemaphoreOver "counts at compile time, and is shared between threads" {
     @[testing] let most: std.Atomic(u32) = .new(0);
 
     test Semaphore "lets in as many threads at once as it has permits" {
-        const THREADS = 8;
+        const THREADS = testing.scaled(8, 32);
         const PERMITS = 3;
         inside.store(0, .relaxed);
         most.store(0, .relaxed);
@@ -159,7 +159,7 @@ test SemaphoreOver "counts at compile time, and is shared between threads" {
             running[i] = .some(std.thread.spawn(
                 testing.allocator,
                 fn(): void {
-                    for (0..200) |_| {
+                    for (0..testing.scaled(200, 20000)) |_| {
                         doors.acquire();
                         let now = inside.fetch_add(1, .seq_cst) + 1;
                         _ = most.fetch_max(now, .seq_cst);

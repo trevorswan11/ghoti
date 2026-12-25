@@ -202,6 +202,7 @@ test "one thread at a time" {
 		<li>The default mode runs every schedule that takes a thread off while it could go on at most <code>{ "preemptions" }</code> times, which is 2. Three threads on a mutex are about 2,500 schedules at that bound, and four are over 100,000, so a larger test uses <code>{ ".mode = .random(.{ .seed, .runs })" }</code></li>
 		<li>A <code>wait</code> that returns with no wake and a weak compare-exchange that fails for no reason are choices too, at most <code>{ "spurious" }</code> of them in a schedule</li>
 		<li><code>{ "pause()" }</code> is a step in code that has none of its own, such as what the lock guards, without which no other thread would run there</li>
+		<li><code>{ "ghoti test --feature stress" }</code> turns on std's stress tier, where the lock tests run more threads for longer and the explorer wider bounds and more seeded schedules. A test sizes itself for both with <code>{ "std.testing.scaled(small, large)" }</code>, and <code>{ "std.testing.STRESS" }</code> says which run it is</li>
 		<li>One thread runs at a time, so each step sees every step before it. A bug that needs a weaker memory ordering than <code>{ "seq_cst" }</code> isn't found here</li>
 		<li>After a failure every <code>wait</code> returns, so the threads reach their ends. Ones that still can't, such as two that each hold what the other wants, are left blocked for as long as the process runs, with the memory they hold</li>
 	</ul>
