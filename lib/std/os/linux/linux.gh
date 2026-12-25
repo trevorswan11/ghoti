@@ -104,6 +104,7 @@ const NS_PER_S: u64 = 1000000000;
     let NR_RT_SIGPROCMASK: usize = 14uz;
     let NR_PRCTL: usize = 157uz;
     let NR_SET_TID_ADDRESS: usize = 218uz;
+    let NR_SCHED_GETAFFINITY: usize = 204uz;
 
     // System V AMD64 syscall ABI: nr in rax; args in rdi, rsi, rdx, r10, r8, r9;
     // result in rax; the `syscall` instruction clobbers rcx and r11.
@@ -252,6 +253,7 @@ const NS_PER_S: u64 = 1000000000;
     let NR_RT_SIGPROCMASK: usize = 135uz;
     let NR_PRCTL: usize = 167uz;
     let NR_SET_TID_ADDRESS: usize = 96uz;
+    let NR_SCHED_GETAFFINITY: usize = 123uz;
 
     // AArch64 Linux syscall ABI: nr in x8; args in x0..x5; result in x0.
     /// `svc #0` clobbers no general registers beyond x0's result.
@@ -781,9 +783,30 @@ test gettid "names the same thread each time" {
     testing.expect_equal(gettid(), gettid())?;
 }
 
+/// The kernel's id for the calling thread, as every backend gives one.
+pub const thread_id = fn(): u64 {
+    return @intCast(u64, gettid());
+};
+
 /// Lets another thread that is ready to run have the processor.
 pub const sched_yield = fn(): void {
     _ = syscall0(NR_SCHED_YIELD);
+};
+
+/// Lets another thread that is ready to run have the processor.
+pub const yield_now = sched_yield;
+
+/// How many processors the calling thread may run on, which is at least one.
+pub const cpu_count = fn(): usize {
+    // The kernel fills as many bytes as its own mask has, and refuses a buffer that is shorter
+    let mut mask: [1024]u8 = @splat(0);
+    let ret = syscall3(NR_SCHED_GETAFFINITY, 0, mask.len, @intFromPtr(^mut mask));
+    if (failed(ret)) return 1;
+    let mut count: usize = 0;
+    for (mask[..@min(ret, mask.len)]) |byte| {
+        count += @popCount(byte);
+    }
+    return @max(count, 1);
 };
 
 test sched_yield "returns with nothing else to run" {

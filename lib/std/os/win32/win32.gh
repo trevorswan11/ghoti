@@ -811,6 +811,26 @@ extern("kernel32") const WideCharToMultiByte: extern fn(
     used_default: ^mut i32,
 ) callconv(.winapi): i32;
 
+extern("kernel32") const GetCurrentThreadId: extern fn() callconv(.winapi): u32;
+extern("kernel32") const SwitchToThread: extern fn() callconv(.winapi): BOOL;
+extern("kernel32") const GetActiveProcessorCount: extern fn(group: u16) callconv(.winapi): u32;
+
+/// The system's id for the calling thread, which no two running threads share.
+pub const thread_id = fn(): u64 {
+    return GetCurrentThreadId();
+};
+
+/// Lets another thread that is ready to run have the processor.
+pub const yield_now = fn(): void {
+    _ = SwitchToThread();
+};
+
+/// How many processors the system has running, in every processor group, which is at least one.
+pub const cpu_count = fn(): usize {
+    const ALL_PROCESSOR_GROUPS: u16 = 0xffff;
+    return @max(@as(usize, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)), 1);
+};
+
 /// Starts a thread at `start(arg)` with `stack_size` bytes of stack reserved for it.
 pub const create_thread = fn(start: ThreadStart, arg: ^mut opaque, stack_size: usize): R(Handle) {
     // Without this the size is how much to commit at once, and the reservation stays 1 MiB
