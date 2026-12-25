@@ -515,6 +515,9 @@ impl(T: type) std.Sync for RawTable(T) where T: std.Sync {}
 
 impl(T: type) std.Owned for RawTable(T) where T: std.Owned {}
 
+/// An element that borrows
+@[testing] const Borrower = struct { at: &u8 };
+
 test RawTable "crosses threads and outlives its maker as its elements do" {
     comptime testing.expect(@implements(RawTable(u64), std.Send))?;
     comptime testing.expect(@implements(RawTable(u64), std.Sync))?;
@@ -522,8 +525,8 @@ test RawTable "crosses threads and outlives its maker as its elements do" {
     comptime testing.expect(!@implements(RawTable(^u8), std.Send))?;
     comptime testing.expect(!@implements(RawTable(^u8), std.Sync))?;
     comptime testing.expect(@implements(RawTable(^u8), std.Owned))?;
-    comptime testing.expect(@implements(RawTable(&u8), std.Send))?;
-    comptime testing.expect(!@implements(RawTable(&u8), std.Owned))?;
+    comptime testing.expect(@implements(RawTable(Borrower), std.Send))?;
+    comptime testing.expect(!@implements(RawTable(Borrower), std.Owned))?;
 }
 
 /// The element type for `RawTable` tests.

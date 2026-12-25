@@ -331,12 +331,16 @@ test ArrayList "is never copied, nor is what holds one" {
     comptime testing.expect(!@implements(std.Option(ArrayList(u8)), std.Copy))?;
 }
 
+/// An item that borrows, as a slice's element can't itself be a reference
+@[testing] const Borrower = struct { at: &u8 };
+
 test ArrayList "crosses threads and outlives its maker as its items do" {
     comptime testing.expect(@implements(ArrayList(u8), std.Send))?;
     comptime testing.expect(@implements(ArrayList(u8), std.Sync))?;
     comptime testing.expect(@implements(ArrayList(u8), std.Owned))?;
     comptime testing.expect(@implements(ArrayList(ArrayList(u8)), std.Owned))?;
-    comptime testing.expect(!@implements(ArrayList(&u8), std.Owned))?;
+    comptime testing.expect(@implements(ArrayList(Borrower), std.Send))?;
+    comptime testing.expect(!@implements(ArrayList(Borrower), std.Owned))?;
     comptime testing.expect(!@implements(ArrayList(^u8), std.Send))?;
     comptime testing.expect(!@implements(ArrayList(^u8), std.Sync))?;
 }
