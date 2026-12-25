@@ -65,9 +65,9 @@ pub const ExtractIf = raw.RawExtractIf;
             return .ok(.{ .raw = .with_capacity(allocator, cap)? });
         };
 
-        /// Frees the table, leaving it empty.
+        /// Releases every element and the table's memory, leaving it empty.
         ///
-        /// The caller must free anything the elements own first.
+        /// What the elements own must have come from `allocator` too.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
             self.raw.deinit(allocator);
         };
@@ -322,6 +322,8 @@ pub const ExtractIf = raw.RawExtractIf;
         };
     };
 };
+
+impl(T: type) std.Deinit for HashTable(T) {}
 
 impl(T: type) std.Clone for HashTable(T) where T: std.Copy + std.Owned {}
 

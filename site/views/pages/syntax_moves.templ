@@ -143,6 +143,15 @@ std.mem.swap(&mut a, &mut b);` }
 				<li><code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code> and <code>HashTable</code> are <code>Clone</code> when what they hold is <code>Copy</code> and <code>Owned</code>. Their own <code>{ "clone(allocator)" }</code> asks only for <code>Copy</code></li>
 			</ul>
 		</li>
+		<li>
+			<code>std.Deinit</code> is how a value is released: <code>deinit(&amp;mut self, allocator)</code>. Nothing calls it by itself, so a value is still released with <code>defer</code>
+			<ul>
+				<li>A container releases its items before its own memory, and the last <code>{ "std.Arc" }</code> releases its value. What they own comes from the same allocator</li>
+				<li>Every type that is <code>Copy</code> and <code>Owned</code> has one that does nothing. A move-only type writes its own, or <code>{ "impl std.Deinit for T {}" }</code> where its body already has a <code>deinit</code> of this shape</li>
+				<li>A container of a move-only type that has none is an error, as what its items own would leak</li>
+				<li>A slice is left alone, since its type doesn't say who owns it</li>
+			</ul>
+		</li>
 		<li>In std, the owning types are move-only: <code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code>, <code>HashTable</code>, <code>std.io.File</code>, the sockets, and the event loop's <code>Loop</code>, <code>Task</code> and <code>Group</code></li>
 	</ul>
 	<pre>

@@ -9,6 +9,7 @@ import "types/non_zero.gh" as non_zero;
 import "types/iter.gh" as iter;
 import "types/static.gh" as static;
 import "types/clone.gh" as clone;
+import "types/deinit.gh" as deinit;
 
 pub const Result = result.Result;
 pub const Option = option.Option;
@@ -25,6 +26,9 @@ pub const Iterator = iter.Iterator;
 pub const Generator = iter.Generator;
 pub const Static = static.Static;
 pub const Clone = clone.Clone;
+pub const Deinit = deinit.Deinit;
+pub const needs_deinit = deinit.needs_deinit;
+pub const release = deinit.release;
 
 pub const SourceLocation = builtin.SourceLocation;
 pub const Send = builtin.Send;
@@ -42,6 +46,7 @@ test {
     import "types/iter.gh";
     import "types/static.gh";
     import "types/clone.gh";
+    import "types/deinit.gh";
 }
 
 pub import "os/os.gh" as os;

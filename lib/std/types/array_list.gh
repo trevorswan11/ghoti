@@ -30,8 +30,15 @@ const AllocError = mem.AllocError;
             return .{};
         };
 
-        /// Releases all allocated memory and resets the list to empty.
+        /// Releases every item and all allocated memory, and resets the list to empty.
+        ///
+        /// What the items own must have come from `allocator` too.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
+            if comptime (std.needs_deinit(T)) {
+                for (self.items) |&mut item| {
+                    std.release(item, allocator);
+                }
+            }
             allocator.free(self.allocated());
             self = .{};
         };
@@ -318,6 +325,8 @@ const AllocError = mem.AllocError;
         };
     };
 };
+
+impl(T: type) std.Deinit for ArrayList(T) where (@sizeOf(T) > 0) {}
 
 // Items that borrow still do once copied, so a list of them has only its own `clone`
 impl(T: type) std.Clone for ArrayList(T) where T: std.Copy + std.Owned, (@sizeOf(T) > 0) {}
@@ -647,9 +656,15 @@ test ArrayList "is cloned only when its items are Copy" {
     )?;
 }
 
-test ArrayList "holds move-only items, handing each on once" {
-    @[move_only] const Handle = struct { id: u32 };
+@[testing, move_only] const Handle = struct { id: u32 };
 
+@[testing] impl std.Deinit for Handle {
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        self.id = 0;
+    };
+}
+
+test ArrayList "holds move-only items, handing each on once" {
     let allocator = std.testing.allocator;
     let mut handles: ArrayList(Handle) = .new();
     defer handles.deinit(allocator);

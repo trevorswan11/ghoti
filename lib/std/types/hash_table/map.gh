@@ -80,9 +80,9 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             return .ok(map);
         };
 
-        /// Frees the table, leaving the map empty.
+        /// Releases every key and value and the map's memory, leaving it empty.
         ///
-        /// The caller must free anything the keys and values own first.
+        /// What the keys and values own must have come from `allocator` too.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
             self.table.deinit(allocator);
         };
@@ -485,6 +485,15 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
 /// A key that owns something, as one holding an allocation does
 @[testing, move_only, derive(Equatable, Hashable)] const OwnedKey = struct { id: u32 };
+
+
+@[testing] impl std.Deinit for OwnedKey {
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        self.id = 0;
+    };
+}
+
+impl(K: type, V: type, H: type) std.Deinit for HashMap(K, V, H) where K: Hashable, H: Hasher {}
 
 impl(K: type, V: type, H: type) std.Clone for HashMap(
     K,
@@ -1504,8 +1513,15 @@ pub const ExtractIf = fn(comptime K: type, comptime V: type): type {
     };
 };
 
+@[testing, move_only] const Handle = struct { id: u32 };
+
+@[testing] impl std.Deinit for Handle {
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        self.id = 0;
+    };
+}
+
 test HashMap "holds move-only values, handing each on once" {
-    @[move_only] const Handle = struct { id: u32 };
     let allocator = testing.allocator;
     let mut map: HashMap(u32, Handle) = .new();
     defer map.deinit(allocator);
@@ -1537,6 +1553,13 @@ test HashMap "holds move-only values, handing each on once" {
 }
 
 @[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)] const Token = struct { id: u32 };
+
+
+@[testing] impl std.Deinit for Token {
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        self.id = 0;
+    };
+}
 
 test HashMap "holds move-only keys" {
     let allocator = testing.allocator;

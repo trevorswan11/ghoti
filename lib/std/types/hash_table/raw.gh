@@ -55,11 +55,16 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
             return .ok(.{ .table = .with_capacity(allocator, LAYOUT, cap)? });
         };
 
-        /// Deallocates the table.
+        /// Releases every element, deallocates the table and leaves it empty.
         ///
-        /// The caller is responsible for freeing data in the table in order to prevent
-        /// a memory leak.
+        /// What the elements own must have come from `allocator` too.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
+            if comptime (std.needs_deinit(T)) {
+                let mut full = self.iter();
+                while (full.next()) |slot| {
+                    std.release(slot.as_ref(), allocator);
+                }
+            }
             if (!self.table.is_empty_singleton()) self.table.free_buckets(allocator, LAYOUT);
             self = .new();
         };
@@ -509,6 +514,8 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
         };
     };
 };
+
+impl(T: type) std.Deinit for RawTable(T) {}
 
 impl(T: type) std.Clone for RawTable(T) where T: std.Copy + std.Owned {}
 

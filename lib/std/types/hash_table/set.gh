@@ -66,9 +66,9 @@ const HashTable = table_.HashTable;
             return .ok(set);
         };
 
-        /// Frees the table, leaving the set empty.
+        /// Releases every value and the set's memory, leaving it empty.
         ///
-        /// The caller must free anything the values own first.
+        /// What the values own must have come from `allocator` too.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
             self.table.deinit(allocator);
         };
@@ -550,6 +550,8 @@ const HashTable = table_.HashTable;
     return .ok;
 };
 
+impl(K: type, H: type) std.Deinit for HashSet(K, H) where K: Hashable, H: Hasher {}
+
 impl(
     K: type,
     H: type
@@ -811,6 +813,13 @@ test HashSet "clone is independent" {
 
 /// A value that owns something, as one holding an allocation does
 @[testing, move_only, derive(std.cmp.Equatable, Hashable)] const OwnedKey = struct { id: u32 };
+
+
+@[testing] impl std.Deinit for OwnedKey {
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        self.id = 0;
+    };
+}
 
 test HashSet "is cloned only when its values are Copy" {
     comptime testing.expect(!@implements(HashSet([]u8), std.Clone))?;
@@ -1162,6 +1171,13 @@ pub const Union = fn(comptime K: type, comptime H: type): type {
 };
 
 @[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)] const Ticket = struct { id: u32 };
+
+
+@[testing] impl std.Deinit for Ticket {
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        self.id = 0;
+    };
+}
 
 test HashSet "holds move-only items, handing each on once" {
     let allocator = testing.allocator;

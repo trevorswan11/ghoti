@@ -276,6 +276,24 @@ pub const Address = union(enum) {
         };
     };
 
+    impl std.Deinit for TcpListener {
+        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+            self.close();
+        };
+    }
+
+    impl std.Deinit for TcpStream {
+        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+            self.close();
+        };
+    }
+
+    impl std.Deinit for UdpSocket {
+        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+            self.close();
+        };
+    }
+
     impl std.async.io.Reader for TcpStream {
         /// Waits for incoming data and reads it into `buf`.
         /// Returns `.none` once the peer shuts down sending.
@@ -466,6 +484,24 @@ pub const Address = union(enum) {
             sys.close_socket(self.s);
         };
     };
+
+    impl std.Deinit for TcpListener {
+        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+            self.close();
+        };
+    }
+
+    impl std.Deinit for TcpStream {
+        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+            self.close();
+        };
+    }
+
+    impl std.Deinit for UdpSocket {
+        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+            self.close();
+        };
+    }
 
     impl std.async.io.Reader for TcpStream {
         /// Waits for incoming data and reads it into `buf`.

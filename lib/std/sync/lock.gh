@@ -136,6 +136,14 @@ pub const RawMutexOver = fn(comptime B: type): type where B: Backend {
 
 impl(B: type) Lock for RawMutexOver(B) where B: Backend {}
 
+impl(B: type) std.Deinit for RawMutexOver(B) where B: Backend {
+    const TRIVIAL: bool = true;
+
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        _ = self;
+    };
+}
+
 @cfg (std.os.HAS_BACKEND) {
     /// A mutex with nothing inside it, for code that keeps what it guards somewhere else.
     pub const RawMutex = RawMutexOver(OsBackend);

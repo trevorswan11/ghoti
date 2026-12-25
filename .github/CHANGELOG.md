@@ -2425,3 +2425,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - It applies only to types the blanket impl covers. Any other type still says `impl I for T {}` to use its own methods
     - The interface's associated constants take their defaults, not the blanket impl's values
 - Fixed: in the language server, a method called on a `@field(x, name)` went to the field instead of the method (#1579)
+- `std.Deinit` (#1580): one way to release a value, `deinit(&mut self, allocator)`, for containers and code bounded by it. Nothing calls it by itself, so `defer list.deinit(allocator)` stays as it is
+    - **Breaking:** `deinit` on `ArrayList`, `HashMap`, `HashSet` and `HashTable` releases the items too, and the last `std.Arc` releases its value. What the items own must come from the same allocator. A loop that released them first is no longer needed, and releases twice where an item's `deinit` doesn't leave it empty
+    - **Breaking:** a container of a move-only type that isn't `Deinit` no longer compiles its `deinit`, since what the items own would leak. `impl std.Deinit for T {}` is enough where `T` has a `deinit` of this shape
+    - Every type that is `Copy` and `Owned` has it by an impl that does nothing. A type whose own body has a `deinit` of this shape has it through that one
+    - `std.io.File`, the sockets and pipe ends close themselves, without the error `File.close` gives. A `std.thread.Thread` or `std.async.Task` is detached
+    - `std.release(&mut x, allocator)` releases what a container would, a tuple's elements each, and `std.needs_deinit(T)` says whether there is anything to

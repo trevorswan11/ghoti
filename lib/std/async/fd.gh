@@ -94,6 +94,12 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         };
     };
 
+    impl std.Deinit for PipeEnd {
+        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+            self.close();
+        };
+    }
+
     impl std.async.io.Reader for PipeEnd {
         /// Reads available bytes into `buf`, waiting until ready.
         /// Returns `.none` once the write end is closed.
@@ -189,6 +195,12 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
             close_fd(self.ev, self.h);
         };
     };
+
+    impl std.Deinit for PipeEnd {
+        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+            self.close();
+        };
+    }
 
     impl std.async.io.Reader for PipeEnd {
         /// Reads available bytes into `buf`, waiting for completion.
