@@ -759,6 +759,53 @@ extern("kernel32") const CreateNamedPipeW: extern fn(
 extern("kernel32") const GetCurrentProcessId: extern fn() callconv(.winapi): u32;
 extern("ntdll") const RtlNtStatusToDosError: extern fn(status: u32) callconv(.winapi): u32;
 
+// <synchapi.h>, which the API set exports and kernel32 doesn't
+extern("api-ms-win-core-synch-l1-2-0") const WaitOnAddress: extern fn(
+    address: ^opaque,
+    compare: ^opaque,
+    size: usize,
+    timeout_ms: u32,
+) callconv(.winapi): BOOL;
+extern("api-ms-win-core-synch-l1-2-0") const WakeByAddressSingle: extern fn(
+    address: ^opaque
+) callconv(.winapi): void;
+extern("api-ms-win-core-synch-l1-2-0") const WakeByAddressAll: extern fn(
+    address: ^opaque
+) callconv(.winapi): void;
+
+const ERROR_TIMEOUT: u32 = 1460; /// the wait ran out of time
+
+/// Blocks the calling thread while `*word == expected`, until a `futex_wake` on `word` or until
+/// `timeout_ns` has passed, rounded up to a millisecond. The check and the start of the wait are
+/// one step to a waker.
+///
+/// Returns `false` only when the time ran out. It may return `true` with nothing having woken it.
+pub const futex_wait = fn(word: ^u32, expected: u32, timeout_ns: std.Option(u64)): bool {
+    const NS_PER_MS: u64 = 1000000;
+    let mut ms: u32 = INFINITE;
+    let mut deadline: u64 = 0;
+    if (timeout_ns) |ns| {
+        deadline = monotonic_ns() +| ns;
+        let wanted = ns / NS_PER_MS + (if (ns % NS_PER_MS == 0) 0 else 1);
+        ms = @intCast(u32, @min(wanted, INFINITE - 1));
+    }
+    let woken = WaitOnAddress(@ptrCast(^opaque, word), @ptrCast(^opaque, ^expected), 4, ms);
+    if (woken != 0 or GetLastError() != ERROR_TIMEOUT) return true;
+    // The wait is cut to what one call takes and counted in timer ticks, so it can end before
+    // the time is up, which is then a wake that nothing sent
+    return monotonic_ns() < deadline;
+};
+
+/// Wakes threads blocked in `futex_wait` on `word`: one for a `count` of 1, and all of them for
+/// more, since Windows wakes one or every waiter. A `count` of 0 wakes none.
+pub const futex_wake = fn(word: ^u32, count: u32): void {
+    if (count == 1) {
+        WakeByAddressSingle(@ptrCast(^opaque, word));
+    } else if (count > 1) {
+        WakeByAddressAll(@ptrCast(^opaque, word));
+    }
+};
+
 /// Returns the errno value from the last Winsock call (shares `Errno`'s numbering)
 const wsa_errno = fn(): Errno {
     return @fromBackingInt(@bitCast(u32, WSAGetLastError()));

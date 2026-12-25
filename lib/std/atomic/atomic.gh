@@ -79,19 +79,25 @@ pub const Atomic = fn(comptime T: type): type {
             return .{ .value = to_repr(value) };
         };
 
+        /// The address of the value, for an OS call that waits on it or a C function that takes
+        /// one. A read or write through it must be atomic too.
+        pub const as_ptr = fn(&self): ^mut R {
+            return ^mut self.value;
+        };
+
         /// Reads the value. `order` is `relaxed`, `acquire` or `seq_cst`.
         pub const load = fn(&self, comptime order: MemoryOrder): T {
-            return from_repr(@atomicLoad(R, self.ptr(), order));
+            return from_repr(@atomicLoad(R, self.as_ptr(), order));
         };
 
         /// Writes `value`. `order` is `relaxed`, `release` or `seq_cst`.
         pub const store = fn(&self, value: T, comptime order: MemoryOrder): void {
-            @atomicStore(self.ptr(), to_repr(value), order);
+            @atomicStore(self.as_ptr(), to_repr(value), order);
         };
 
         /// Writes `value` and returns what was there.
         pub const swap = fn(&self, value: T, comptime order: MemoryOrder): T {
-            return from_repr(@atomicRmw(R, self.ptr(), .xchg, to_repr(value), order));
+            return from_repr(@atomicRmw(R, self.as_ptr(), .xchg, to_repr(value), order));
         };
 
         /// Writes `desired` if the value is `expected`.
@@ -112,7 +118,7 @@ pub const Atomic = fn(comptime T: type): type {
             let mut found: R = to_repr(expected);
             let swapped = @cmpxchgStrong(
                 R,
-                self.ptr(),
+                self.as_ptr(),
                 to_repr(expected),
                 to_repr(desired),
                 success,
@@ -136,7 +142,7 @@ pub const Atomic = fn(comptime T: type): type {
             let mut found: R = to_repr(expected);
             let swapped = @cmpxchgWeak(
                 R,
-                self.ptr(),
+                self.as_ptr(),
                 to_repr(expected),
                 to_repr(desired),
                 success,
@@ -167,7 +173,7 @@ pub const Atomic = fn(comptime T: type): type {
                 return self.step_by(step, true, order);
             } else {
                 comptime needs("fetch_add", IS_INT or IS_FLOAT, "an integer, a float or a pointer");
-                return @atomicRmw(R, self.ptr(), .add, step, order);
+                return @atomicRmw(R, self.as_ptr(), .add, step, order);
             }
         };
 
@@ -178,46 +184,46 @@ pub const Atomic = fn(comptime T: type): type {
                 return self.step_by(step, false, order);
             } else {
                 comptime needs("fetch_sub", IS_INT or IS_FLOAT, "an integer, a float or a pointer");
-                return @atomicRmw(R, self.ptr(), .sub, step, order);
+                return @atomicRmw(R, self.as_ptr(), .sub, step, order);
             }
         };
 
         /// Ands the value with `value` and returns the old one, for an integer or a `bool`.
         pub const fetch_and = fn(&self, value: T, comptime order: MemoryOrder): T {
             comptime needs("fetch_and", IS_INT or IS_BOOL, "an integer or a `bool`");
-            return @atomicRmw(R, self.ptr(), .band, value, order);
+            return @atomicRmw(R, self.as_ptr(), .band, value, order);
         };
 
         /// Stores `~(old & value)` and returns the old value, for an integer.
         pub const fetch_nand = fn(&self, value: T, comptime order: MemoryOrder): T {
             comptime needs("fetch_nand", IS_INT, "an integer");
-            return @atomicRmw(R, self.ptr(), .nand, value, order);
+            return @atomicRmw(R, self.as_ptr(), .nand, value, order);
         };
 
         /// Ors the value with `value` and returns the old one, for an integer or a `bool`.
         pub const fetch_or = fn(&self, value: T, comptime order: MemoryOrder): T {
             comptime needs("fetch_or", IS_INT or IS_BOOL, "an integer or a `bool`");
-            return @atomicRmw(R, self.ptr(), .bor, value, order);
+            return @atomicRmw(R, self.as_ptr(), .bor, value, order);
         };
 
         /// Xors the value with `value` and returns the old one, for an integer or a `bool`.
         pub const fetch_xor = fn(&self, value: T, comptime order: MemoryOrder): T {
             comptime needs("fetch_xor", IS_INT or IS_BOOL, "an integer or a `bool`");
-            return @atomicRmw(R, self.ptr(), .bxor, value, order);
+            return @atomicRmw(R, self.as_ptr(), .bxor, value, order);
         };
 
         /// Stores the larger of the value and `value` and returns the old one.
         /// For an integer, ordered as its type is, or a float.
         pub const fetch_max = fn(&self, value: T, comptime order: MemoryOrder): T {
             comptime needs("fetch_max", IS_INT or IS_FLOAT, "an integer or a float");
-            return @atomicRmw(R, self.ptr(), .max, value, order);
+            return @atomicRmw(R, self.as_ptr(), .max, value, order);
         };
 
         /// Stores the smaller of the value and `value` and returns the old one.
         /// For an integer, ordered as its type is, or a float.
         pub const fetch_min = fn(&self, value: T, comptime order: MemoryOrder): T {
             comptime needs("fetch_min", IS_INT or IS_FLOAT, "an integer or a float");
-            return @atomicRmw(R, self.ptr(), .min, value, order);
+            return @atomicRmw(R, self.as_ptr(), .min, value, order);
         };
 
         /// Refuses a call to `name` on a `T` it has no meaning for.
@@ -227,10 +233,6 @@ pub const Atomic = fn(comptime T: type): type {
                     "`" ++ name ++ "` needs " ++ wanted ++ ", not `" ++ @typeName(T) ++ "`",
                 );
             }
-        };
-
-        const ptr = fn(&self): ^mut R {
-            return ^mut self.value;
         };
 
         const to_repr = fn(value: T): R {
@@ -257,12 +259,12 @@ pub const Atomic = fn(comptime T: type): type {
             comptime order: MemoryOrder,
         ): T {
             if comptime {
-                let old = @atomicLoad(R, self.ptr(), .seq_cst);
-                @atomicStore(self.ptr(), if (forward) old + count else old - count, .seq_cst);
+                let old = @atomicLoad(R, self.as_ptr(), .seq_cst);
+                @atomicStore(self.as_ptr(), if (forward) old + count else old - count, .seq_cst);
                 return old;
             } else {
                 let bytes = count *% @sizeOf(std.meta.Child(T));
-                let address = @ptrCast(^mut usize, self.ptr());
+                let address = @ptrCast(^mut usize, self.as_ptr());
                 const op: AtomicRmwOp = if (forward) .add else .sub;
                 return @ptrFromInt(T, @atomicRmw(usize, address, op, bytes, order));
             }

@@ -2340,3 +2340,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `ArrayList(T)` is `Owned` when `T` is. `HashMap`, `HashSet` and `HashTable` are `Send`, `Sync` and `Owned` when their keys and values are
     - `File` and `AnyError` are `Send` and `Sync` on every OS
     - A socket and an event loop stay bound to their thread
+- `std.sync.futex` (#1494): `wait(word, expected, timeout)` blocks a thread while an `Atomic(u32)` holds a value, and `wake`, `wake_one` and `wake_all` wake threads blocked on it. It is the one call into the OS that std's locks are built on
+    - Linux uses `futex`, Windows `WaitOnAddress`, and macOS `os_sync_wait_on_address` from 14.4 with `__ulock_wait2` and `__ulock_wait` before it, chosen when the program runs
+    - A wait may end with nothing having woken it, so a caller checks again in a loop. `.timed_out` comes back only once the time has passed
+    - Windows and macOS wake one waiter or all of them, so a `wake` count above 1 wakes them all there
+    - At compile time a `wake` does nothing, and a `wait` that would block panics, since no other thread exists
+    - `std.os` has `futex_wait` and `futex_wake` on each OS, and `gettid` and `sched_yield` on Linux
+    - `Atomic(T).as_ptr()` gives the address of the value, for a call that waits on it

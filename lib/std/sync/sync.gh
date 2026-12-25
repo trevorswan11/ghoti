@@ -1,0 +1,10 @@
+//! What threads use to wait for each other.
+import std;
+
+@cfg (std.os.HAS_BACKEND) {
+    pub import "futex.gh" as futex;
+
+    test {
+        import "futex.gh";
+    }
+}

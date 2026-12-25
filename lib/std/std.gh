@@ -59,6 +59,7 @@ pub import "target/target.gh" as target;
 pub import "atomic/atomic.gh" as atomic;
 pub import "time/time.gh" as time;
 pub import "net/net.gh" as net;
+pub import "sync/sync.gh" as sync;
 
 test {
     import "os/os.gh";
@@ -82,6 +83,7 @@ test {
     import "random/random.gh";
     import "time/time.gh";
     import "net/net.gh";
+    import "sync/sync.gh";
 }
 
 @cfg (os.HAS_BACKEND) {
