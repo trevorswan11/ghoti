@@ -773,12 +773,13 @@ class compilation {
         std::vector<stdx::option<decl_id>>  current;
     };
 
-    // The type declarations `finish_indexes` sizes
     // A method an impl writes, and its target's own of that name, still to compare
     struct method_twin {
         gsl::not_null<impl_instance*> applied;
         body_method                   own;
     };
+
+    // The type declarations `finish_indexes` sizes
     struct pending_layout {
         gsl::not_null<mod::module_t*>     owner;
         ast::node_id                      name;
@@ -1048,8 +1049,9 @@ class compilation {
     std::vector<gsl::not_null<generic_fn*>>                        bounded_pending_;
     ankerl::unordered_dense::set<gsl::not_null<const generic_fn*>> bounded_seen_;
     std::vector<gsl::not_null<const impl_entry*>>                  bounded_impls_;
-    std::vector<method_twin>                                       twins_;
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
+    // The methods whose comparison waits for the end of the analysis
+    std::vector<method_twin> twins_;
     // The targets each written derive matched, whether or not their fields could take it
     ankerl::unordered_dense::set<impl_key, impl_key_hash> derived_matches_;
     // Impls whose target failed or lacks shape (match no type) in discovery order, for rollback

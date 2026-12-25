@@ -1016,12 +1016,7 @@ auto comp::impls::subject_of(types::type& target) -> types::type& {
 
 auto comp::impls::declares(types::type& target, std::string_view name) -> bool {
     const auto n{c_.nominal_of(target)};
-    if (!n) { return false; }
-    const auto& m{*n->owner->uir};
-    const auto  ns{m.namespace_of(n->inst)};
-    return ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
-               return m.string(m.decl_at(d).name) == name;
-           });
+    return n && comp::conformance::declared_in(*n, name);
 }
 
 auto comp::impls::written_in(const impl_entry& entry, std::string_view name)
