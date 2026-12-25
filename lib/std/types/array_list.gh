@@ -1,6 +1,7 @@
 //! A dynamic array backed by an unmanaged allocator.
 import std;
 
+import "clone.gh" as clone_;
 import "deinit.gh" as deinit_;
 @[testing] const testing = std.testing;
 
@@ -75,12 +76,19 @@ const AllocError = mem.AllocError;
 
         /// Returns a copy of the list in a new allocation with the same capacity.
         ///
-        /// Items have to be `Copy`, as a list that owned the same things as another would free them
-        /// twice.
-        pub const clone = fn(&self, allocator: Allocator): Result(Self) where T: std.Copy {
+        /// Each item is cloned, or copied where it has nothing to release. When one fails, the
+        /// ones already made are released.
+        pub const clone = fn(&self, allocator: Allocator): Result(Self) where (clone_.is_item(T)) {
             let mut copy = Self.with_capacity(allocator, self.capacity)?;
-            copy.extend_from_slice_assume_capacity(self.items);
-            return .ok(copy);
+            errdefer copy.deinit(allocator);
+            if comptime (clone_.copies_item(T)) {
+                copy.extend_from_slice_assume_capacity(self.items);
+            } else {
+                for (self.items) |&item| {
+                    copy.push_assume_capacity(clone_.clone_item(T, item, allocator)?);
+                }
+            }
+            return .ok(move copy);
         };
 
         /// Creates a list that takes ownership of `slice`.
@@ -356,7 +364,9 @@ const AllocError = mem.AllocError;
 impl(T: type) std.Deinit for ArrayList(T) where (@sizeOf(T) > 0) {}
 
 // Items that borrow still do once copied, so a list of them has only its own `clone`
-impl(T: type) std.Clone for ArrayList(T) where T: std.Copy + std.Owned, (@sizeOf(T) > 0) {}
+impl(T: type) std.Clone for ArrayList(
+    T
+) where T: std.Clone + std.Deinit, (@sizeOf(T) > 0 and clone_.is_item(T)) {}
 
 // The list owns its items, so it borrows only what they borrow
 impl(T: type) std.Owned for ArrayList(T) where T: std.Owned, (@sizeOf(T) > 0) {}
@@ -670,14 +680,37 @@ test ArrayList "clones items that borrow by its own method, but not as a `Clone`
     comptime testing.expect(!@implements(ArrayList([]u8), std.Clone))?;
 }
 
-test ArrayList "is cloned only when its items are Copy" {
-    comptime testing.expect(!@implements(ArrayList(ArrayList(u8)), std.Clone))?;
-    comptime testing.expect(!@implements(ArrayList(std.Arc(u32)), std.Clone))?;
+test ArrayList "clones each item that owns something" {
+    comptime testing.expect(@implements(ArrayList(ArrayList(u8)), std.Clone))?;
+    let allocator = std.testing.allocator;
+    let mut names: ArrayList(ArrayList(u8)) = .new();
+    defer names.deinit(allocator);
+    for (0..3) |_| {
+        let mut name: ArrayList(u8) = .new();
+        name.extend_from_slice(allocator, "abc")?;
+        names.push(allocator, move name)?;
+    }
+    let mut copy = names.clone(allocator)?;
+    defer copy.deinit(allocator);
+    copy.items[1].items[0] = 'z';
+    testing.expect(mem.eql(u8, names.items[1].items, "abc"))?;
+    testing.expect(mem.eql(u8, copy.items[1].items, "zbc"))?;
 
-    let nested: ArrayList(ArrayList(u8)) = .new();
+    let mut shared: ArrayList(std.Arc(u32)) = .new();
+    defer shared.deinit(allocator);
+    shared.push(allocator, .new(allocator, 5)?)?;
+    let mut again = shared.clone(allocator)?;
+    testing.expect_equal(shared.items[0].strong_count(), 2)?;
+    again.deinit(allocator);
+    testing.expect_equal(shared.items[0].strong_count(), 1)?;
+}
+
+test ArrayList "isn't cloned when an item owns something and can't be" {
+    comptime testing.expect(!@implements(ArrayList(Handle), std.Clone))?;
+    let handles: ArrayList(Handle) = .new();
     testing.expect_equal(
         @compileErrors({
-            _ = nested.clone(testing.allocator);
+            _ = handles.clone(testing.allocator);
         }),
         &.{ .unmet_bound },
     )?;

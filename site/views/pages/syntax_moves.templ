@@ -140,7 +140,7 @@ std.mem.swap(&mut a, &mut b);` }
 				<li>Every type that is <code>Copy</code> and <code>Owned</code> is <code>Clone</code>, so code bounded by <code>{ "where T: std.Clone" }</code> duplicates an integer and a list the same way</li>
 				<li>A slice, a reference or a type that holds one isn't, since a copy still borrows the same data. Such a type implements <code>Clone</code> itself, and duplicates the data or shares it</li>
 				<li>Its own method may be simpler: <code>{ "shared.clone()" }</code> on a <code>{ "std.Arc" }</code> takes no allocator, while <code>{ "x.clone(allocator)" }</code> through the bound does</li>
-				<li><code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code> and <code>HashTable</code> are <code>Clone</code> when what they hold is <code>Copy</code> and <code>Owned</code>. Their own <code>{ "clone(allocator)" }</code> asks only for <code>Copy</code></li>
+				<li><code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code> and <code>HashTable</code> are <code>Clone</code> when what they hold is <code>Clone</code> and <code>Deinit</code>, and clone it item by item. Their own <code>{ "clone(allocator)" }</code> also copies items that only borrow</li>
 			</ul>
 		</li>
 		<li>

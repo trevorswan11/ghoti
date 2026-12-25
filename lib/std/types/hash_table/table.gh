@@ -4,6 +4,7 @@
 //! - https://github.com/rust-lang/hashbrown/blob/main/src/table.rs
 import std;
 
+import "../clone.gh" as clone_;
 import "control.gh" as control;
 import "bucket.gh" as bucket_;
 import "raw.gh" as raw;
@@ -334,10 +335,10 @@ pub const ExtractIf = raw.RawExtractIf;
 
         /// Returns a copy of the table in a new allocation.
         ///
-        /// Elements have to be `Copy`, as a table that owned the same things as another would free
-        /// them twice.
+        /// Each element is cloned, or copied where it has nothing to release. When one fails, the
+        /// ones already made are released.
         pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) where
-            T: std.Copy {
+            (clone_.is_item(T)) {
             return .ok(.{ .raw = self.raw.clone(allocator)? });
         };
     };
@@ -345,7 +346,7 @@ pub const ExtractIf = raw.RawExtractIf;
 
 impl(T: type) std.Deinit for HashTable(T) {}
 
-impl(T: type) std.Clone for HashTable(T) where T: std.Copy + std.Owned {}
+impl(T: type) std.Clone for HashTable(T) where T: std.Clone + std.Deinit, (clone_.is_item(T)) {}
 
 @[testing] const hash_of = fn(key: u64): u64 {
     return key *% 0x9e37_79b9_7f4a_7c15;
@@ -737,8 +738,17 @@ test HashTable "reserve, shrink_to, shrink_to_fit and clear" {
     testing.expect_equal(table.allocation_size(), 0)?;
 }
 
-test HashTable "is cloned only when its elements are Copy" {
-    let owned: HashTable(std.ArrayList(u8)) = .new();
+/// Owns something, and has no way to be cloned
+@[testing, move_only] const Ticket = struct { id: u32 };
+
+@[testing] impl std.Deinit for Ticket {
+    pub const deinit = fn(&mut self, _: Allocator): void {
+        self.id = 0;
+    };
+}
+
+test HashTable "is cloned only when its elements can be" {
+    let owned: HashTable(Ticket) = .new();
     testing.expect_equal(
         @compileErrors({
             _ = owned.clone(testing.allocator);
@@ -747,7 +757,7 @@ test HashTable "is cloned only when its elements are Copy" {
     )?;
     comptime testing.expect(@implements(HashTable(u32), std.Clone))?;
     comptime testing.expect(!@implements(HashTable([]u8), std.Clone))?;
-    comptime testing.expect(!@implements(HashTable(std.ArrayList(u8)), std.Clone))?;
+    comptime testing.expect(@implements(HashTable(std.ArrayList(u8)), std.Clone))?;
 }
 
 test HashTable "is never copied" {

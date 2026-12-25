@@ -2412,8 +2412,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A type's own method that doesn't match, with none written in the impl, is still an `IMPL_SIGNATURE_MISMATCH`, which now has a note at the impl that could write its own
     - A call whose arguments don't fit the method it reaches has a note at the other method of that name
 - Fixed: whether a plain call reached a method of an inherent impl or an interface's method of the same name depended on which impl came first in the file. It is the inherent impl's now (#1558)
-- **Breaking:** `clone` on `ArrayList`, `HashMap`, `HashSet`, `HashTable` and `RawTable` asks that the items be `std.Copy`, a map's keys and values both (#1560). The `std.Clone` impls ask that they be `std.Owned` as well
-    - Items are copied bytewise, so the clone of an `ArrayList(ArrayList(u8))` shared the inner lists with the original, and freeing both freed them twice. It is `UNMET_BOUND` now. Clone each item into a new container instead
+- **Breaking:** `clone` on `ArrayList`, `HashMap`, `HashSet`, `HashTable` and `RawTable` no longer copies items that own something bytewise (#1560)
+    - The clone of an `ArrayList(ArrayList(u8))` shared the inner lists with the original, and freeing both freed them twice. Each is cloned now (#1582), and a container whose items own something and can't be cloned is `UNMET_BOUND`
 - Fixed: checking a file could make the language server use memory without end where an `impl(T: type)` had a method that captured `T` and returned a type the impl also applied to (#1559). Such a method's body is now analyzed only once something calls it, as other methods of a parameterized impl are
 - **Breaking:** `HashTable` is move-only, as `HashMap` and `HashSet` are (#1559). It owns its memory, so freeing a copy and the original freed it twice. `move` hands one over and `clone` duplicates it
 - Completion after a value's `.` lists what an impl gives it without naming its type, such as `hash`, after the type's own members (#1559)
@@ -2435,3 +2435,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `clear_with(allocator)`, `truncate_with(allocator, n)` and `retain_with(allocator, f)` release what they remove. `remove_entry` and `take` give the key back
     - Methods that already took an allocator release what they don't keep: `clear_and_free`, the key of an insert that is already there, and an item that couldn't be stored for lack of memory
     - `ArrayList.extend_from_slice` takes only `Copy` items, as the slice would own them too
+- Containers clone their items one by one (#1582). `clone` on `ArrayList`, `HashMap`, `HashSet` and `HashTable` takes items that own something and are both `std.Clone` and `std.Deinit`, such as an `ArrayList(ArrayList(u8))`. When one fails, the ones already made are released
+    - Items with nothing to release are copied as before, and those that borrow, such as `[]u8`, still share their data
+    - An item with something to release and no `Clone` of its own is refused, also where a by-value use would copy it
