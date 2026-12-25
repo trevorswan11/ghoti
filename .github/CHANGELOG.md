@@ -2331,3 +2331,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A member or field that shares the type's name still hides it
 - Fixed: a type declared in a function couldn't use a function or type constructor declared beside it, which was reported as known only at runtime. A closure that captures a runtime value is still refused
 - Fixed: a derive that brings along required interfaces with the same name, or ones declared in a function, gave them one vtable, so a `dyn` call ran the wrong method
+- `dyn` names an interface a constructor makes in place: `&dyn Conv(i32)`. It was a syntax error, so it needed a `const` alias
+    - Associated types are bound in a list of their own after the arguments, `&dyn Conv(i32)(Out = u8)`, and `impl` and `where` bounds take the same form
+- A local type that names a type declared later in its function says how to let the two name each other: declare them inside one struct
