@@ -1,0 +1,225 @@
+//! Locks with nothing inside them: a thread takes one, does what it guards, and lets go.
+import std;
+@[testing] const testing = std.testing;
+
+/// What a lock does, whatever it guards.
+///
+/// Every call takes `&self`, since threads share the lock in order to take turns at it.
+pub const Lock = interface {
+    /// Waits until the lock is free, and takes it.
+    pub const lock = fn(&self): void;
+    /// Takes the lock if it is free, and says whether it did.
+    pub const try_lock = fn(&self): bool;
+    /// Lets go of the lock, which the calling thread holds.
+    pub const unlock = fn(&self): void;
+};
+
+/// What a lock is written against: a 32-bit atomic word, a way to wait on it and to wake its
+/// waiters, and a hint for the processor while spinning.
+///
+/// The OS's own is `OsBackend`. A test backend can run the same lock one step at a time.
+pub const Backend = interface {
+    /// The word a lock keeps its state in, with `Atomic(u32)`'s operations.
+    Word: type;
+
+    /// Blocks while `word` holds `expected`, until a wake. It may return with none.
+    pub const wait = fn(word: &Word, expected: u32): void;
+    /// Wakes one thread that waits on `word`.
+    pub const wake_one = fn(word: &Word): void;
+    /// Wakes every thread that waits on `word`.
+    pub const wake_all = fn(word: &Word): void;
+    /// Tells the processor the thread is spinning.
+    pub const spin_hint = fn(): void;
+};
+
+@cfg (std.os.HAS_BACKEND) {
+    /// The backend real programs use: `std.Atomic(u32)` and `std.sync.futex`.
+    pub const OsBackend = struct {};
+
+    impl Backend for OsBackend {
+        const Word = std.Atomic(u32);
+
+        pub const wait = fn(word: &Word, expected: u32): void {
+            _ = std.sync.futex.wait(word, expected);
+        };
+
+        pub const wake_one = fn(word: &Word): void {
+            std.sync.futex.wake_one(word);
+        };
+
+        pub const wake_all = fn(word: &Word): void {
+            std.sync.futex.wake_all(word);
+        };
+
+        pub const spin_hint = fn(): void {
+            std.atomic.spin_loop_hint();
+        };
+    }
+}
+
+const UNLOCKED: u32 = 0; /// No thread holds the lock.
+const LOCKED: u32 = 1; /// A thread holds it, and none waits.
+const CONTENDED: u32 = 2; /// A thread holds it, and others may be waiting.
+
+/// How many times a thread looks again before it waits, for a holder that is about to let go.
+const SPINS: u32 = 100;
+
+/// A mutex over the backend `B`: one word, where taking and letting go of a lock no one else
+/// wants is one atomic step each.
+///
+/// - It isn't fair: a thread that just let go may take the lock again ahead of one that waits
+/// - It isn't reentrant: a thread that locks it twice waits for itself
+/// - `unlock` is for the thread that holds the lock, which nothing checks
+pub const RawMutexOver = fn(comptime B: type): type where B: Backend {
+    return struct {
+        word: B.Word,
+
+        const Self = @This();
+
+        /// A mutex that no thread holds.
+        pub const new = fn(): Self {
+            return .{ .word = .new(UNLOCKED) };
+        };
+
+        /// Waits until the lock is free, and takes it.
+        pub const lock = fn(&self): void {
+            if (self.word.compare_exchange(UNLOCKED, LOCKED, .acquire, .relaxed) == .ok) return;
+            self.lock_contended();
+        };
+
+        /// Takes the lock if it is free, and says whether it did.
+        pub const try_lock = fn(&self): bool {
+            return self.word.compare_exchange(UNLOCKED, LOCKED, .acquire, .relaxed) == .ok;
+        };
+
+        /// Lets go of the lock, and wakes a thread that waits for it.
+        pub const unlock = fn(&self): void {
+            if (self.word.swap(UNLOCKED, .release) == CONTENDED) B.wake_one(&self.word);
+        };
+
+        /// Whether some thread holds the lock right now, which may change before the caller looks.
+        pub const is_locked = fn(&self): bool {
+            return self.word.load(.relaxed) != UNLOCKED;
+        };
+
+        /// Looks again a few times while the lock is held with no one waiting, and returns what
+        /// it last saw.
+        const spin = fn(&self): u32 {
+            let mut left = SPINS;
+            loop {
+                let state = self.word.load(.relaxed);
+                if (state != LOCKED or left == 0) return state;
+                B.spin_hint();
+                left -= 1;
+            }
+        };
+
+        /// The slow way in, once the lock was found held.
+        const lock_contended = fn(&self): void {
+            let mut state = self.spin();
+            if (state == UNLOCKED) {
+                match (self.word.compare_exchange(UNLOCKED, LOCKED, .acquire, .relaxed)) {
+                    .ok => return,
+                    .err(|seen|) => state = seen,
+                }
+            }
+            loop {
+                // Taking it marked as contended is right even with no one else waiting: the
+                // unlock then wakes a thread, which costs a call and loses nothing
+                if (state != CONTENDED and self.word.swap(CONTENDED, .acquire) == UNLOCKED) return;
+                B.wait(&self.word, CONTENDED);
+                state = self.spin();
+            }
+        };
+    };
+};
+
+impl(B: type) Lock for RawMutexOver(B) where B: Backend {}
+
+@cfg (std.os.HAS_BACKEND) {
+    /// A mutex with nothing inside it, for code that keeps what it guards somewhere else.
+    pub const RawMutex = RawMutexOver(OsBackend);
+
+    test RawMutex "is taken by one holder at a time" {
+        let mutex: RawMutex = .new();
+        testing.expect(!mutex.is_locked())?;
+        mutex.lock();
+        testing.expect(mutex.is_locked())?;
+        testing.expect(!mutex.try_lock())?;
+        mutex.unlock();
+        testing.expect(mutex.try_lock())?;
+        mutex.unlock();
+        testing.expect(!mutex.is_locked())?;
+    }
+
+    test RawMutex "locks at compile time, where no one else wants it" {
+        const taken = fn(): bool {
+            let mutex: RawMutex = .new();
+            mutex.lock();
+            let second = mutex.try_lock();
+            mutex.unlock();
+            return !second and mutex.try_lock();
+        }();
+        testing.expect(taken)?;
+    }
+
+    test RawMutex "is a `Lock`, shared between threads and never copied" {
+        comptime testing.expect(@implements(RawMutex, Lock))?;
+        comptime testing.expect(@implements(RawMutex, std.Sync))?;
+        comptime testing.expect(@implements(RawMutex, std.Send))?;
+        comptime testing.expect(!@implements(RawMutex, std.Copy))?;
+    }
+
+    /// A counter with no protection of its own, and the lock its users take turns with
+    @[testing] let guarded: RawMutex = .new();
+    @[testing] let mut tally: u64 = 0;
+
+    test RawMutex "lets one thread at a time into what it guards" {
+        const THREADS = 8;
+        const EACH = 20000;
+        tally = 0;
+        let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
+        for (0..THREADS) |i| {
+            running[i] = .some(std.thread.spawn(
+                fn(): void {
+                    for (0..EACH) |_| {
+                        guarded.lock();
+                        // A read and a write that two threads at once would lose counts in
+                        let seen = tally;
+                        tally = seen + 1;
+                        guarded.unlock();
+                    }
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        for (0..THREADS) |i| {
+            (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        }
+        testing.expect_equal(tally, THREADS * EACH)?;
+        testing.expect(!guarded.is_locked())?;
+    }
+
+    @[testing] let held: std.Atomic(u32) = .new(0);
+
+    test RawMutex "makes a second thread wait until the first lets go" {
+        held.store(0, .relaxed);
+        guarded.lock();
+        let waiter = std.thread.spawn(fn(): bool {
+            let free = guarded.try_lock();
+            held.store(1, .release);
+            guarded.lock();
+            // The holder set this before it let go, so seeing it means the lock made us wait
+            let after = held.load(.acquire) == 2;
+            guarded.unlock();
+            return !free and after;
+        })?;
+        while (held.load(.acquire) == 0) {
+            std.thread.yield_now();
+        }
+        std.time.sleep(.from_millis(10));
+        held.store(2, .release);
+        guarded.unlock();
+        testing.expect((move waiter).join())?;
+    }
+}
