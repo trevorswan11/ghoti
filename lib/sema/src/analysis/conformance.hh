@@ -26,6 +26,8 @@ class conformance {
         -> stdx::option<decl_id>;
     // Whether an impl takes `name` from its target's body, writing none itself
     [[nodiscard]] auto met_by_body(const impl_instance& applied, std::string_view name) -> bool;
+    // Whether the target's own body has all an interface asks for, with the signatures it asks for
+    [[nodiscard]] auto met_by_own_methods(impl_instance& applied) -> bool;
     // Reports what the impls applied to `target` get wrong, the first time any is applied
     auto check_impls(types::type&                                   target,
                      stdx::option<types::type&>                     iface,

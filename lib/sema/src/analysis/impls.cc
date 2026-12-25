@@ -1019,10 +1019,15 @@ auto comp::impls::declares(types::type& target, std::string_view name) -> bool {
     return n && comp::conformance::declared_in(*n, name);
 }
 
+auto comp::impls::block_of(const impl_entry& entry) -> stdx::option<const namespace_info&> {
+    if (entry.met_by_type) { return stdx::none; }
+    return entry.owner->uir->namespace_of(entry.inst);
+}
+
 auto comp::impls::written_in(const impl_entry& entry, std::string_view name)
     -> stdx::option<decl_id> {
     const auto& m{*entry.owner->uir};
-    const auto  ns{m.namespace_of(entry.inst)};
+    const auto  ns{block_of(entry)};
     if (!ns) { return stdx::none; }
     const auto at{std::ranges::find_if(
         ns->decls, [&](decl_id d) { return m.string(m.decl_at(d).name) == name; })};
@@ -1177,10 +1182,13 @@ auto comp::impls::chosen_impls(types::type& target, const impl_choice& chosen)
             }
         }
     }
-    // What a derive brings along comes after the impls that were written
+    // What a derive or the type's own methods bring comes after the impls that were written
     for (usize i{0}; i < held.size(); ++i) {
         for (const auto applied : held[i]) {
-            if (taken[i] && applied->entry->derived_as) { found.emplace_back(applied); }
+            const auto& entry{*applied->entry};
+            if (taken[i] && (entry.derived_as || entry.met_by_type)) {
+                found.emplace_back(applied);
+            }
         }
     }
     return found;
@@ -1323,6 +1331,8 @@ auto comp::impls::settle_impls(types::type& target, impl_group& group)
             return true;
         });
     }
+    // While a method's own signature asks for the interface, the blanket impl still answers
+    if (group.interface && !nested) { yield_to_own(target, found); }
     // A negative impl left standing says the type never implements the interface
     const auto negative{[](const auto applied) { return applied->entry->negative; }};
     const auto denial{std::ranges::find_if(found, negative)};
@@ -1337,6 +1347,28 @@ auto comp::impls::settle_impls(types::type& target, impl_group& group)
     group.denied  = denied;
     group.settled = true;
     return held;
+}
+
+auto comp::impls::yield_to_own(types::type&                                target,
+                               std::vector<gsl::not_null<impl_instance*>>& found) -> void {
+    for (auto& applied : found) {
+        const auto& entry{*applied->entry};
+        if (entry.negative || !blanket_param(*entry.owner->uir, entry.inst) ||
+            !comp::conformance{c_}.met_by_own_methods(*applied)) {
+            continue;
+        }
+        const impl_key key{.entry = &entry, .target = &target};
+        auto&          given{*c_.arena_.make<impl_entry>(entry)};
+        given.met_by_type = true;
+        applied           = c_.arena_.make<impl_instance>(impl_instance{
+            .entry     = &given,
+            .target    = &target,
+            .params    = applied->params,
+            .interface = applied->interface,
+            .prefix    = applied->prefix,
+        });
+        c_.impl_instances_.insert_or_assign(key, stdx::none);
+    }
 }
 
 auto comp::impls::impl_for(types::type& target, types::type& iface)
@@ -2370,7 +2402,7 @@ auto comp::impls::impl_member(impl_instance& applied, std::string_view name, con
     -> result<stdx::option<operand>> {
     const auto& u{*applied.entry->owner};
     const auto& m{*u.uir};
-    const auto  ns{m.namespace_of(applied.entry->inst)};
+    const auto  ns{block_of(*applied.entry)};
     if (ns) {
         for (const auto decl : ns->decls) {
             if (m.string(m.decl_at(decl).name) != name) { continue; }

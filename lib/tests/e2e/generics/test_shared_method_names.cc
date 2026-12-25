@@ -137,13 +137,6 @@ const I = interface { pub const f = fn(&mut self): i32; };
 const A = struct { a: i32, pub const f = fn(&self): i32 { return 1; }; };
 impl I for A { pub const f = fn(&mut self): i32 { return 1; }; }
 )"},
-                 // A blanket impl is compared with each type it covers
-                 std::string_view{R"(
-const I = interface { pub const f = fn(&self): i32; };
-const A = struct { a: i32, pub const f = fn(&self): i32 { return 1; }; };
-impl(T: type) I for T { pub const f = fn(&self): i32 { return 2; }; }
-pub const main = fn(): i32 { let a = A{ .a = 1 }; return I.f(&a); };
-)"},
                  // A signature that asks about the interface while the impl is being checked
                  std::string_view{R"(
 const I = interface { pub const f = fn(&self): i32; };
@@ -159,6 +152,53 @@ const A = struct { a: i32, pub const f: i32 = 4; };
 impl I for A { pub const f = fn(&self): i32 { return 1; }; }
 )"})};
     CHECK(helpers::raised(source, sema::error::DUPLICATE_MEMBER));
+}
+
+TEST_CASE("A type's own methods meet an interface ahead of a blanket impl's") {
+    constexpr std::string_view given{R"(
+const I = interface { const K: i32 = 10; pub const f = fn(&self): i32; };
+impl(T: type) I for T { const K: i32 = 20; pub const f = fn(&self): i32 { return 2; }; }
+const A = struct { a: i32, pub const f = fn(&self): i32 { return 1; }; };
+const E = enum { x, y, pub const f = fn(&self): i32 { return 3; }; };
+const G = fn(comptime T: type): type {
+    return struct { v: T, pub const f = fn(&self): i32 { return 4; }; };
+};
+const g = fn(x: &impl I): i32 { return x.f(); };
+)"};
+    const auto                 of{[&](std::string_view value) {
+        return run(given, fmt::format("pub const main = fn(): i32 {{ {} }};", value));
+    }};
+    // Called plainly, by the interface's name, through a bound and through a `dyn`
+    CHECK(of("let a = A{ .a = 1 }; return a.f() * 100 + I.f(&a) * 10 + g(&a);") == 111);
+    CHECK(of("let a = A{ .a = 1 }; let d: &dyn I = &a; return d.f();") == 1);
+    CHECK(of("let e: E = .y; return e.f() * 10 + g(&e);") == 33);
+    CHECK(of("let v = G(u8){ .v = 1 }; return v.f() * 10 + g(&v);") == 44);
+    // The impl gives way whole, so the interface's own defaults stand
+    CHECK(of("return A.K + i32.K;") == 30);
+    CHECK(of("let n: i32 = 0; return I.f(&n);") == 2);
+}
+
+TEST_CASE("A type's own methods meet an interface only when all of them fit") {
+    // One of the two methods isn't enough, so the blanket impl writes `f` twice
+    CHECK(helpers::raised(R"(
+const I = interface { pub const f = fn(&self): i32; pub const g = fn(&self): i32; };
+const A = struct { a: i32, pub const f = fn(&self): i32 { return 1; }; };
+impl(T: type) I for T {
+    pub const f = fn(&self): i32 { return 2; };
+    pub const g = fn(&self): i32 { return 3; };
+}
+pub const main = fn(): i32 { let a = A{ .a = 1 }; return I.f(&a); };
+)",
+                          sema::error::DUPLICATE_MEMBER));
+    // Nor is a method alone, on a type the blanket impl doesn't cover
+    CHECK(helpers::raised(R"(
+const I = interface { pub const f = fn(&self): i32; };
+@[move_only] const A = struct { a: i32, pub const f = fn(&self): i32 { return 1; }; };
+impl(T: type) I for T where T: builtin.Copy { pub const f = fn(&self): i32 { return 2; }; }
+const g = fn(x: &impl I): i32 { return x.f(); };
+pub const main = fn(): i32 { let a = A{ .a = 1 }; return g(&a); };
+)",
+                          sema::error::UNSATISFIED_BOUND));
 }
 
 TEST_CASE("A blanket impl leaves a type its own method of another signature") {
