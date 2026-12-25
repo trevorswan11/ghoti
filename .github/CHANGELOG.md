@@ -2347,12 +2347,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - At compile time a `wake` does nothing, and a `wait` that would block panics, since no other thread exists
     - `std.os` has `futex_wait` and `futex_wake` on each OS, and `gettid` and `sched_yield` on Linux
     - `Atomic(T).as_ptr()` gives the address of the value, for a call that waits on it
-- `std.thread` (#1495): `std.thread.spawn(f, config)` runs a closure on a new thread and returns a `std.Thread(R)`, where `R` is what the closure returns. This first part is Linux on x86_64 and aarch64 with no C library linked, which is the default build
+- `std.thread` (#1495, #1496): `std.thread.spawn(f, config)` runs a closure on a new thread and returns a `std.Thread(R)`, where `R` is what the closure returns. Threads exist wherever `std.os` has a backend: Linux on x86_64 and aarch64, Windows and macOS
     - `join()` waits for the thread and returns its result, `detach()` lets it run on with no one waiting, and `is_finished()` asks whether its closure has returned. The handle is move-only, so a named one is joined as `(move t).join()`
     - `spawn` asks `Send + Owned` of the closure and of what it returns, so a closure that captures a reference or a raw pointer is `UNMET_BOUND`, with a note naming the capture. Shared state reaches a thread as a global it names or behind a pointer
     - `SpawnConfig` holds the stack size, 16 MiB unless set, a name for the OS, and the allocator that keeps the closure and its result, the page allocator unless set. `SpawnError` is `out_of_memory` or `limit_reached`
-    - A thread is a raw `clone` onto one mapping: an unmapped guard page, the stack, the thread's own copy of every `threadlocal` variable, and a record of its state. Whoever joins it unmaps it, and a detached thread unmaps itself as it exits
+    - On Linux with no C library linked, which is the default build, a thread is a raw `clone` onto one mapping: an unmapped guard page, the stack, the thread's own copy of every `threadlocal` variable, and a record of its state. Whoever joins it unmaps it, and a detached thread unmaps itself as it exits
+    - On macOS, and on Linux when the C library is linked, a thread is a `pthread`, so the library's own per-thread state such as `errno` is right on it. On Windows it is `CreateThread`. std never links the C library for the sake of threads
     - A panic on any thread ends the process, and so does the main thread returning
     - `std.thread.SUPPORTED` says whether the target has threads
+    - `std.sync.futex` is tested with waiters on other threads: one pass lets one through, and a wake of all lets the rest
 - Fixed: on x86_64 Linux a `threadlocal` variable started as zero instead of its initial value when the program's thread-locals were aligned to less than eight bytes, as a lone `u32` is
 - Fixed: the parameters of a `@[naked]` function, which only its assembly reads, were reported as never used
+- Fixed: a statement that can't be a branch on its own, as the `_ = f();` in `if (x) _ = f();`, was reported with only its error code for a message. It now says to put the statement in a block
