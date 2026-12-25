@@ -99,3 +99,14 @@ impl io.Seeker for File {
         return os.lseek(self.handle, offset, @backingInt(whence)).map_err(Error.from_os);
     };
 }
+
+// The OS takes a file's reads and writes from any thread, though two writers interleave
+impl std.Send for File {}
+
+impl std.Sync for File {}
+
+test File "crosses threads on every OS" {
+    comptime testing.expect(@implements(File, std.Send))?;
+    comptime testing.expect(@implements(File, std.Sync))?;
+    comptime testing.expect(@implements(File, std.Owned))?;
+}

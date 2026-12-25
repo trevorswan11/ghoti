@@ -323,9 +323,22 @@ impl(T: type) std.Clone for ArrayList(T) where (@sizeOf(T) > 0) {
     const Error = AllocError;
 }
 
+// The list owns its items, so it borrows only what they borrow
+impl(T: type) std.Owned for ArrayList(T) where T: std.Owned, (@sizeOf(T) > 0) {}
+
 test ArrayList "is never copied, nor is what holds one" {
     comptime testing.expect(!@implements(ArrayList(u8), std.Copy))?;
     comptime testing.expect(!@implements(std.Option(ArrayList(u8)), std.Copy))?;
+}
+
+test ArrayList "crosses threads and outlives its maker as its items do" {
+    comptime testing.expect(@implements(ArrayList(u8), std.Send))?;
+    comptime testing.expect(@implements(ArrayList(u8), std.Sync))?;
+    comptime testing.expect(@implements(ArrayList(u8), std.Owned))?;
+    comptime testing.expect(@implements(ArrayList(ArrayList(u8)), std.Owned))?;
+    comptime testing.expect(!@implements(ArrayList(&u8), std.Owned))?;
+    comptime testing.expect(!@implements(ArrayList(^u8), std.Send))?;
+    comptime testing.expect(!@implements(ArrayList(^u8), std.Sync))?;
 }
 
 test ArrayList "empty initialization" {
@@ -609,6 +622,7 @@ test ArrayList "is cloned on purpose, and never copied" {
 
 test ArrayList "holds move-only items, handing each on once" {
     @[move_only] const Handle = struct { id: u32 };
+
     let allocator = std.testing.allocator;
     let mut handles: ArrayList(Handle) = .new();
     defer handles.deinit(allocator);
