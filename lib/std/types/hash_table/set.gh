@@ -231,9 +231,12 @@ const HashTable = table_.HashTable;
             allocator: Allocator,
             f: impl Fn(value: &K): bool,
         ): void {
-            self.table.retain_with(allocator, fn(value: &mut K): bool {
-                return f(value);
-            });
+            self.table.retain_with(
+                allocator,
+                fn(value: &mut K): bool {
+                    return f(value);
+                },
+            );
         };
 
         /// Returns an iterator that removes and returns the values its predicate selects.
@@ -406,7 +409,7 @@ const HashTable = table_.HashTable;
             let .ok(|slot|) = found else {
                 deinit_.discard(move value, allocator);
                 return .err(.out_of_memory);
-            };
+            }
             return .ok(match (slot) {
                 .occupied(|inner|) => {
                     deinit_.discard(move value, allocator);
@@ -465,6 +468,7 @@ const HashTable = table_.HashTable;
             let eq = fn(stored: &K): bool |&value| {
                 return stored == value;
             };
+
             if (self.table.find_entry(self.hash(value), eq)) |found| {
                 return .ok(.some(std.mem.replace(move found.into_mut(), move value)));
             }
@@ -840,7 +844,6 @@ test HashSet "clone is independent" {
 /// A value that owns something, as one holding an allocation does
 @[testing, move_only, derive(std.cmp.Equatable, Hashable)] const OwnedKey = struct { id: u32 };
 
-
 @[testing] impl std.Deinit for OwnedKey {
     pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
         self.id = 0;
@@ -861,9 +864,12 @@ test HashSet "releases a value it was given and doesn't keep" {
     let mut other: Text = .{ .bytes = .new() };
     other.bytes.extend_from_slice(alloc, "other")?;
     _ = set.insert(alloc, move other)?;
-    set.retain_with(alloc, fn(value: &Text): bool {
-        return value.bytes.items.len == 5;
-    });
+    set.retain_with(
+        alloc,
+        fn(value: &Text): bool {
+            return value.bytes.items.len == 5;
+        },
+    );
     testing.expect_equal(set.len(), 1)?;
 }
 
@@ -1241,8 +1247,8 @@ pub const Union = fn(comptime K: type, comptime H: type): type {
     };
 };
 
-@[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)] const Ticket = struct { id: u32 };
-
+@[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)]
+const Ticket = struct { id: u32 };
 
 @[testing] impl std.Deinit for Ticket {
     pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
@@ -1269,6 +1275,8 @@ test HashSet "holds move-only items, handing each on once" {
 
     let mut total: u32 = 0;
     let mut drain = set.drain();
-    while (drain.next()) |token| { total += token.id; }
+    while (drain.next()) |token| {
+        total += token.id;
+    }
     testing.expect_equal(total, 3)?;
 }

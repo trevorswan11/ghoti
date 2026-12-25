@@ -271,9 +271,12 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             allocator: Allocator,
             f: impl Fn(key: &K, value: &mut V): bool,
         ): void {
-            self.table.retain_with(allocator, fn(kv: &mut Pair): bool {
-                return f(kv.0, &mut kv.1);
-            });
+            self.table.retain_with(
+                allocator,
+                fn(kv: &mut Pair): bool {
+                    return f(kv.0, &mut kv.1);
+                },
+            );
         };
 
         /// Returns an iterator that removes and returns the entries its predicate selects.
@@ -358,7 +361,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             let .ok(|slot|) = found else {
                 deinit_.discard(move key, allocator);
                 return .err(.out_of_memory);
-            };
+            }
             return .ok(match (slot) {
                 .occupied(|inner|) => {
                     deinit_.discard(move key, allocator);
@@ -413,7 +416,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             let .ok(|slot|) = self.entry(allocator, move key) else {
                 deinit_.discard(move value, allocator);
                 return .err(.out_of_memory);
-            };
+            }
             return .ok(match (slot) {
                 .occupied(|occupied|) => .some(occupied.insert(move value)),
                 .vacant(|vacant|) => {
@@ -434,7 +437,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             let .ok(|slot|) = self.entry(allocator, move key) else {
                 deinit_.discard(move value, allocator);
                 return .err(.out_of_memory);
-            };
+            }
             return .ok(match (slot) {
                 .occupied(|occupied|) => .err(.{ .entry = occupied, .value = move value }),
                 .vacant(|vacant|) => .ok(move vacant.insert(move value)),
@@ -520,7 +523,6 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
 /// A key that owns something, as one holding an allocation does
 @[testing, move_only, derive(Equatable, Hashable)] const OwnedKey = struct { id: u32 };
-
 
 @[testing] impl std.Deinit for OwnedKey {
     pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
@@ -1578,18 +1580,22 @@ test HashMap "holds move-only values, handing each on once" {
     _ = map.entry(allocator, 4)?.or_insert(.{ .id = 40 });
     let mut total: u32 = 0;
     let mut entries = map.iter();
-    while (entries.next()) |entry| { total += entry.1.id; }
+    while (entries.next()) |entry| {
+        total += entry.1.id;
+    }
     testing.expect_equal(total, 11 + 40)?;
 
     let mut drained: u32 = 0;
     let mut drain = map.drain();
-    while (drain.next()) |entry| { drained += entry.1.id; }
+    while (drain.next()) |entry| {
+        drained += entry.1.id;
+    }
     testing.expect_equal(drained, 11 + 40)?;
     testing.expect(map.is_empty())?;
 }
 
-@[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)] const Token = struct { id: u32 };
-
+@[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)]
+const Token = struct { id: u32 };
 
 @[testing] impl std.Deinit for Token {
     pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
@@ -1612,6 +1618,8 @@ test HashMap "holds move-only keys" {
     testing.expect(pair.0.id == 1 and pair.1 == 11)?;
     let mut ids: u32 = 0;
     let mut drain = map.drain();
-    while (drain.next()) |entry| { ids += entry.0.id; }
+    while (drain.next()) |entry| {
+        ids += entry.0.id;
+    }
     testing.expect_equal(ids, 2)?;
 }
