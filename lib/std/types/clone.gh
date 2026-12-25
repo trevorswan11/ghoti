@@ -13,13 +13,17 @@ const Result = std.Result;
 /// every type the same way. A type that needs none can keep a simpler `clone(&self)` of its own,
 /// as `std.Arc` does: a call on a value whose type is known reaches that one, and a call through
 /// the bound, or `Clone.clone(&x, allocator)`, reaches this one.
+///
+/// A type that is `Copy` and `Owned` has it already. One that holds a slice or a reference
+/// doesn't, since a copy still borrows the original's data. Its impl says which it wants: the
+/// data duplicated, as `allocator.dupe` does, or borrowed by both.
 pub const Clone = interface {
-    /// Returns a value equal to `self` that owns its own resources.
+    /// Returns a value equal to `self` that borrows nothing from it.
     pub const clone = fn(&self, allocator: Allocator): Result(@This(), AllocError);
 };
 
-// A copy is a clone already. An impl written for one type wins over this one
-impl(T: type) Clone for T where T: std.Copy {
+// A copy that borrows nothing is a clone already. An impl written for one type wins over this one
+impl(T: type) Clone for T where T: std.Copy + std.Owned {
     pub const clone = fn(&self, _: Allocator): Result(T, AllocError) {
         return .ok(*self);
     };
@@ -50,19 +54,47 @@ impl(T: type) Clone for T where T: std.Copy {
     };
 };
 
+/// `Copy`, but borrowing its name, so it says itself what a clone of it is.
+@[testing] const Label = struct { name: []mut u8 };
+
+@[testing] impl Clone for Label {
+    pub const clone = fn(&self, allocator: Allocator): Result(Label, AllocError) {
+        return .ok(.{ .name = allocator.dupe(u8, self.name)? });
+    };
+}
+
 @[testing, move_only] const Token = struct { id: u32 };
 
-test Clone "takes every type a by-value use copies" {
+test Clone "takes every type a by-value use copies that borrows nothing" {
     let number: u32 = 7;
     testing.expect_equal(duplicate(u32, &number)?, 7)?;
-    let text: []u8 = "text";
-    testing.expect_equal(duplicate([]u8, &text)?, "text")?;
     let maybe: std.Option(u32) = .some(3);
     testing.expect_equal(duplicate(std.Option(u32), &maybe)?, .some(3))?;
     let plain: Plain = .{ .a = 1, .b = true };
     let copy = duplicate(Plain, &plain)?;
     testing.expect(copy.a == 1 and copy.b)?;
     comptime testing.expect(@implements([4]u8, Clone))?;
+    comptime testing.expect(@implements(std.Static([]u8), Clone))?;
+}
+
+test Clone "is not met by a type that borrows until an impl says how" {
+    comptime testing.expect(!@implements([]u8, Clone))?;
+    comptime testing.expect(!@implements(std.Option([]u8), Clone))?;
+    comptime testing.expect(!@implements(struct { text: []u8 }, Clone))?;
+    let text: []u8 = "text";
+    testing.expect_equal(
+        @compileErrors({
+            _ = duplicate([]u8, &text);
+        }),
+        &.{ .unmet_bound },
+    )?;
+
+    let mut name: [4]u8 = "main";
+    let label: Label = .{ .name = &mut name };
+    let copy = duplicate(Label, &label)?;
+    defer testing.allocator.free(copy.name);
+    testing.expect_equal(copy.name, "main")?;
+    testing.expect(copy.name.ptr != label.name.ptr)?;
 }
 
 test Clone "prefers the impl written for a type" {
