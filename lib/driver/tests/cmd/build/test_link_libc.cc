@@ -298,7 +298,7 @@ const Seen = struct { failed: c_int, at: usize };
 pub const main = fn(): u8 {
     if (!@cfgValue(link_libc)) return 1;
     let mine = @intFromPtr(errno_address());
-    let .ok(|thread|) = std.thread.spawn(fn(): Seen {
+    let .ok(|thread|) = std.thread.spawn(std.heap.page_allocator, fn(): Seen {
         return .{ .failed = failed_close(), .at = @intFromPtr(errno_address()) };
     }) else return 2;
     let seen = (move thread).join();
