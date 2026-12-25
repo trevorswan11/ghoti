@@ -439,8 +439,11 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
         /// Returns a copy of the map in a new allocation with the same seed.
         ///
-        /// Entries are copied bytewise, so anything they own is shared with the original.
-        pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) {
+        /// Keys and values have to be `Copy`, as a map that owned the same things as another would
+        /// free them twice.
+        pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) where
+            K: std.Copy,
+            V: std.Copy {
             return .ok(.{
                 .table = self.table.clone(allocator)?,
                 .seed = self.seed,
@@ -480,7 +483,14 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
 @[testing, derive(Equatable, Hashable)] const Point = struct { x: i32, y: i32 };
 
-impl(K: type, V: type, H: type) std.Clone for HashMap(K, V, H) where K: Hashable, H: Hasher {
+/// A key that owns something, as one holding an allocation does
+@[testing, move_only, derive(Equatable, Hashable)] const OwnedKey = struct { id: u32 };
+
+impl(
+    K: type,
+    V: type,
+    H: type
+) std.Clone for HashMap(K, V, H) where K: Hashable + std.Copy, V: std.Copy, H: Hasher {
     const Context = Allocator;
     const Error = AllocError;
 }
@@ -1004,6 +1014,28 @@ test HashMap "clone is independent" {
     testing.expect(map.get(4u32).unwrap() == 4)?;
     testing.expect(!copy.eql(map))?;
     copy.verify()?;
+}
+
+test HashMap "is cloned only when its keys and values are Copy" {
+    const Bytes = std.ArrayList(u8);
+    comptime testing.expect(@implements(HashMap([]u8, u32), std.Clone))?;
+    comptime testing.expect(!@implements(HashMap(u32, Bytes), std.Clone))?;
+    comptime testing.expect(!@implements(HashMap(OwnedKey, u32), std.Clone))?;
+
+    let values: HashMap(u32, Bytes) = .new();
+    testing.expect_equal(
+        @compileErrors({
+            _ = values.clone(testing.allocator);
+        }),
+        &.{ .unmet_bound },
+    )?;
+    let keys: HashMap(OwnedKey, u32) = .new();
+    testing.expect_equal(
+        @compileErrors({
+            _ = keys.clone(testing.allocator);
+        }),
+        &.{ .unmet_bound },
+    )?;
 }
 
 test HashMap "eql compares keys and values, not order" {

@@ -2412,3 +2412,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A type's own method that doesn't match, with none written in the impl, is still an `IMPL_SIGNATURE_MISMATCH`, which now has a note at the impl that could write its own
     - A call whose arguments don't fit the method it reaches has a note at the other method of that name
 - Fixed: whether a plain call reached a method of an inherent impl or an interface's method of the same name depended on which impl came first in the file. It is the inherent impl's now (#1558)
+- **Breaking:** `clone` on `ArrayList`, `HashMap`, `HashSet`, `HashTable` and `RawTable` asks that the items be `std.Copy`, a map's keys and values both, and so do the `std.Clone` impls (#1560)
+    - Items are copied bytewise, so the clone of an `ArrayList(ArrayList(u8))` shared the inner lists with the original, and freeing both freed them twice. It is `UNMET_BOUND` now. Clone each item into a new container instead

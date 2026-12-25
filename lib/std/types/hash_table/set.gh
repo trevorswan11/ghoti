@@ -483,8 +483,10 @@ const HashTable = table_.HashTable;
 
         /// Returns a copy of the set in a new allocation with the same seed.
         ///
-        /// Values are copied bytewise, so anything they own is shared with the original.
-        pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) {
+        /// Values have to be `Copy`, as a set that owned the same things as another would free them
+        /// twice.
+        pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) where
+            K: std.Copy {
             return .ok(.{
                 .table = self.table.clone(allocator)?,
                 .seed = self.seed,
@@ -548,7 +550,7 @@ const HashTable = table_.HashTable;
     return .ok;
 };
 
-impl(K: type, H: type) std.Clone for HashSet(K, H) where K: Hashable, H: Hasher {
+impl(K: type, H: type) std.Clone for HashSet(K, H) where K: Hashable + std.Copy, H: Hasher {
     const Context = Allocator;
     const Error = AllocError;
 }
@@ -805,6 +807,22 @@ test HashSet "clone is independent" {
     _ = set.remove(2i32);
     testing.expect(!set.contains(2i32) and copy.contains(2i32))?;
     copy.verify()?;
+}
+
+/// A value that owns something, as one holding an allocation does
+@[testing, move_only, derive(std.cmp.Equatable, Hashable)] const OwnedKey = struct { id: u32 };
+
+test HashSet "is cloned only when its values are Copy" {
+    comptime testing.expect(@implements(HashSet([]u8), std.Clone))?;
+    comptime testing.expect(!@implements(HashSet(OwnedKey), std.Clone))?;
+
+    let owned: HashSet(OwnedKey) = .new();
+    testing.expect_equal(
+        @compileErrors({
+            _ = owned.clone(testing.allocator);
+        }),
+        &.{ .unmet_bound },
+    )?;
 }
 
 test HashSet "a pinned seed hashes the same every run" {

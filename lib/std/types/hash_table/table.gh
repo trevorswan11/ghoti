@@ -314,8 +314,10 @@ pub const HashTable = fn(comptime T: type): type {
 
         /// Returns a copy of the table in a new allocation.
         ///
-        /// Elements are copied bytewise, so anything they own is shared with the original.
-        pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) {
+        /// Elements have to be `Copy`, as a table that owned the same things as another would free
+        /// them twice.
+        pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) where
+            T: std.Copy {
             return .ok(.{ .raw = self.raw.clone(allocator)? });
         };
     };
@@ -709,6 +711,16 @@ test HashTable "reserve, shrink_to, shrink_to_fit and clear" {
     testing.expect(table.is_empty() and table.allocation_size() == small)?;
     table.shrink_to_fit(testing.allocator, hash_u64)?;
     testing.expect_equal(table.allocation_size(), 0)?;
+}
+
+test HashTable "is cloned only when its elements are Copy" {
+    let owned: HashTable(std.ArrayList(u8)) = .new();
+    testing.expect_equal(
+        @compileErrors({
+            _ = owned.clone(testing.allocator);
+        }),
+        &.{ .unmet_bound },
+    )?;
 }
 
 test HashTable "clone is independent" {
