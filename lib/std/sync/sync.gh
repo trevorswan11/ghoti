@@ -6,6 +6,7 @@ import "lock.gh" as lock;
 import "mutex.gh" as mutex;
 import "condvar.gh" as condvar;
 import "rwlock.gh" as rwlock;
+import "once.gh" as once;
 
 pub const Arc = arc.Arc;
 pub const Weak = arc.Weak;
@@ -24,6 +25,8 @@ pub const RawRwLockOver = rwlock.RawRwLockOver;
 pub const RwLockOver = rwlock.RwLockOver;
 pub const RwLockReadGuard = rwlock.RwLockReadGuard;
 pub const RwLockWriteGuard = rwlock.RwLockWriteGuard;
+pub const OnceOver = once.OnceOver;
+pub const OnceCellOver = once.OnceCellOver;
 
 test {
     import "arc.gh";
@@ -31,6 +34,7 @@ test {
     import "mutex.gh";
     import "condvar.gh";
     import "rwlock.gh";
+    import "once.gh";
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -43,6 +47,8 @@ test {
     pub const CondVar = condvar.CondVar;
     pub const RawRwLock = rwlock.RawRwLock;
     pub const RwLock = rwlock.RwLock;
+    pub const Once = once.Once;
+    pub const OnceCell = once.OnceCell;
 
     test {
         import "futex.gh";

@@ -2464,3 +2464,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `RwLock(T)` is `Send` when `T` is, and `Sync` when `T: Send + Sync`, since readers share the value
     - `std.sync.RawRwLock` is the lock with nothing inside it, two words over `std.sync.futex`. `std.sync.SharedLock` is the interface it adds to `Lock`: `lock_shared`, `try_lock_shared` and `unlock_shared`. `RawRwLockOver(B)` and `RwLockOver(T, L)` are the same over any backend and any `SharedLock`
     - `Backend` gains `SPINS`, how many times a lock looks again before it waits. It is 100, and 0 under the explorer, where a spin only uses up a schedule's bounds
+- A closure writes through a reference it captured by copy, as the reference allows: `fn(): void |p| { p.hits += 1; }` for a `p: &P` whose `hits` is a `mut` field, or any field of a `p: &mut P`. It was refused as a write to a copied capture, whatever the copy was
+- `std.Once` and `std.OnceCell(T)` (#1501). `once.call(f)` runs `f` exactly once however many threads ask: a caller that arrives while it runs waits for it to return, and `is_done()` says whether it has
+    - `OnceCell(T)` is a value set once. `get()` is an `Option(&T)`, `get_or_init(init)` sets it from `init` if none was, and `set(value)` gives `value` back as its error if the cell already had one. `get_mut()`, `take()` and `into_inner()` are for whoever owns the cell
+    - Both are made at compile time, so they can be globals with no start-up code
+    - A `call` from inside its own call panics where runtime safety is on, and is a deadlock elsewhere. A `Once` is one word, and one more in a build with runtime safety, for the thread that runs the call
+    - `OnceCell(T)` is `Sync` when `T: Send + Sync`. `std.sync.OnceOver(B)` and `OnceCellOver(T, B)` are the same over any backend
