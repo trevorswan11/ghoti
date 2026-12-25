@@ -312,4 +312,32 @@ TEST_CASE("derives at the same place in two modules are named apart") {
     CHECK(helpers::compile_and_run(main, {{"other.gh", source}}) == 42);
 }
 
+// Each interface a derive brings along was named by its declaration, so two could share a vtable
+TEST_CASE("the interfaces a derive brings along keep their own methods through a `dyn`") {
+    CHECK(helpers::compile_and_run(R"(
+        import "other.gh" as other;
+        const Named = interface { pub const a = fn(&self): i32 { return 1; }; };
+        const I = interface : Named + other.Named { pub const c = fn(&self): i32 { return 4; }; };
+        @[derive(I)] const S = struct {};
+        pub const main = fn(): i32 {
+            let s = S{};
+            let d: &dyn I = &s;
+            return d.a() * 100 + d.b() * 10 + d.c();
+        };
+    )",
+                                   {{"other.gh", R"(
+        pub const Named = interface { pub const b = fn(&self): i32 { return 2; }; };
+    )"}}) == 124);
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const J = interface { pub const j = fn(&self): i32 { return 3; }; };
+            const I = interface : J { pub const i = fn(&self): i32 { return self.j() + 4; }; };
+            @[derive(I)] const S = struct {};
+            let s = S{};
+            let d: &dyn I = &s;
+            return d.i() * 10 + d.j();
+        };
+    )") == 73);
+}
+
 } // namespace ghoti::tests

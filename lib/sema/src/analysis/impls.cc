@@ -2238,16 +2238,14 @@ auto comp::impls::impl_symbol_prefix(const impl_entry& entry, types::type& targe
 
     // A derived impl's methods never take a bare name, which a type's own function may want
     if (is_derived(entry)) {
-        const auto iface{entry.derived_as ? c_.nominal_of(*entry.derived_as) : stdx::none};
-        const auto iface_name{
-            iface && iface->declaring_decl
-                ? iface->owner->uir->string(iface->owner->uir->decl_at(*iface->declaring_decl).name)
-                : std::string_view{}};
-        return fmt::format("derived{}.{}{}{}#{}",
+        // Those a derive brings along share its instruction, and may share a name too
+        const auto required{
+            entry.derived_as ? fmt::format(".req{}", compilation::nominal_number(*entry.derived_as))
+                             : std::string{}};
+        return fmt::format("derived{}.{}{}#{}",
                            entry.owner->index,
                            std::to_underlying(entry.inst),
-                           iface_name.empty() ? "" : ".",
-                           iface_name,
+                           required,
                            n ? n->symbol_prefix : std::string{});
     }
 
