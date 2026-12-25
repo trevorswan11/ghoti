@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -17,9 +18,12 @@
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
+#include "sema/analysis/instance.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
+#include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
 
@@ -77,6 +81,96 @@ auto bounds::member_of(types::type& owner, std::string_view name, const source& 
         lsp_index{a_}.note_resolved_member(src, member);
     }
     return member;
+}
+
+auto bounds::explain_shared_name(types::type&               owner,
+                                 std::string_view           name,
+                                 usize                      before,
+                                 const source&              src,
+                                 stdx::option<types::type&> through) const -> void {
+    // Only an argument that doesn't fit suggests the other method was meant
+    const auto call{compilation::span_of(a_.u_, src)};
+    const auto about_call{[&](const sema::diagnostic& d) {
+        const auto code{d.get_error()};
+        const auto at{d.get_span()};
+        return (code == sema::error::ARITY_MISMATCH || code == sema::error::TYPE_MISMATCH) &&
+               d.origin().get() == a_.u_.source.get() && at && call.start <= at->start &&
+               at->start < call.end;
+    }};
+    auto&      reported{a_.comp_.reported()};
+    if (before >= reported.size() ||
+        std::none_of(reported.begin() + static_cast<isize>(before), reported.end(), about_call)) {
+        return;
+    }
+
+    const auto tried{a_.comp_.speculate()};
+    const auto other{other_method(owner, name, through, src)};
+    a_.comp_.abandon(tried);
+    if (!other || !*other) { return; }
+    for (auto& d : reported.split_off(before)) {
+        if (about_call(d)) { d.with_note((*other)->text, (*other)->at); }
+        reported.emplace_back(std::move(d));
+    }
+}
+
+auto bounds::other_method(types::type&               owner,
+                          std::string_view           name,
+                          stdx::option<types::type&> through,
+                          const source& src) const -> result<stdx::option<diagnostic_note>> {
+    using note = stdx::option<diagnostic_note>;
+    auto&       comp{a_.comp_};
+    const auto& ctx{comp.ctx()};
+    comp::impls impls{comp};
+    if (!through) { through = TRY(interface_naming(owner, name, src)); }
+
+    // The type's own, from its body or an inherent impl
+    const auto applied{TRY(impls.impls_seen_from(a_.u_, owner, name))};
+    stdx::option<std::pair<const unit&, decl_id>> own;
+    if (const auto n{comp.nominal_of(owner)}) {
+        if (const auto decl{comp::conformance::declared_in(*n, name)}) {
+            own.emplace(*n->owner, *decl);
+        }
+    }
+    for (const auto impl : applied) {
+        if (own || impl->interface) { continue; }
+        if (const auto decl{comp::impls::written_in(*impl->entry, name)}) {
+            own.emplace(*impl->entry->owner, *decl);
+        }
+    }
+    if (!own) { return note{}; }
+
+    if (through) {
+        const auto impl{TRY(impls.impl_for(owner, *through))};
+        // One function that meets the interface is no other
+        if (!impl || comp::conformance{comp}.met_by_body(*impl, name)) { return note{}; }
+        const auto& [u, decl]{*own};
+        return note{compilation::located_note(
+            u,
+            source{*u.uir->decl_at(decl).node},
+            fmt::format("this calls the `{}` of `{}`, and `{}` has its own here",
+                        name,
+                        ctx.type_display_name(*through),
+                        ctx.type_display_name(owner)))};
+    }
+
+    for (const auto impl : applied) {
+        if (!impl->interface || !has_method(comp, *impl->interface, name) ||
+            comp::conformance{comp}.met_by_body(*impl, name)) {
+            continue;
+        }
+        const auto& u{*impl->entry->owner};
+        const auto  decl{comp::impls::written_in(*impl->entry, name)};
+        return note{compilation::located_note(
+            u,
+            decl ? source{*u.uir->decl_at(*decl).node} : u.uir->src_of(impl->entry->inst),
+            fmt::format("`{}` gives `{}` another `{}`, which `{}.{}(...)` calls",
+                        ctx.type_display_name(*impl->interface),
+                        ctx.type_display_name(owner),
+                        name,
+                        ctx.type_display_name(*impl->interface),
+                        name))};
+    }
+    return note{};
 }
 
 auto bounds::interface_naming(types::type& owner, std::string_view name, const source& src) const

@@ -74,6 +74,8 @@ class decls {
     // A member declaration of `n`, analyzed per instance when a comptime call created `n`
     [[nodiscard]] auto analyze_member(nominal& n, decl_id decl, const source& use)
         -> result<operand>;
+    // Whether that member is being analyzed, so what reads it now would be a cycle
+    [[nodiscard]] auto member_in_progress(nominal& n, decl_id decl) -> bool;
     // An impl member declaration, analyzed once per target
     [[nodiscard]] auto analyze_impl_decl(impl_instance& applied, decl_id decl, const source& use)
         -> result<operand>;

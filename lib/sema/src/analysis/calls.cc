@@ -410,13 +410,15 @@ auto calls::field_call_unmodified(inst_id              inst,
             return implicit_call{inst};
         }
 
-        // In interface defaults/wrappers, `self.f()` calls the interface's `f` unless overridden
+        // In an impl, `self.f()` is the type's own `f`, or the interface's where it has none
         stdx::option<types::type&> through;
         if (a_.impl_ && a_.impl_->interface && a_.impl_->target.get() == &*owner) {
             const auto iface{a_.comp_.nominal_of(*a_.impl_->interface)};
-            if (iface && !comp::impls{a_.comp_}.declares(*owner, name) &&
-                std::ranges::contains(
-                    comp::dyn{a_.comp_}.interface_methods(*iface), name, &interface_method::name)) {
+            const bool declared{iface &&
+                                std::ranges::contains(comp::dyn{a_.comp_}.interface_methods(*iface),
+                                                      name,
+                                                      &interface_method::name)};
+            if (declared && !TRY(comp::impls{a_.comp_}.has_own(a_.u_, *owner, name))) {
                 through.emplace(*a_.impl_->interface);
             }
         }
@@ -443,6 +445,16 @@ auto calls::field_call_unmodified(inst_id              inst,
         return a_.call_through_interface(owner, inst, name, args, pack_mask, src);
     }
 
+    const auto before{a_.comp_.reported().size()};
+    auto       result{call_type_member(owner, name, args, src)};
+    if (!result) { bounds{a_}.explain_shared_name(owner, name, before, src); }
+    return result;
+}
+
+auto calls::call_type_member(types::type&         owner,
+                             std::string_view     name,
+                             gsl::span<const ref> args,
+                             const source&        src) -> result<operand> {
     const auto member{TRY(bounds{a_}.member_of(owner, name, src))};
     if (const auto generic{member.as_opt<generic_ref>()}) {
         std::vector<call_arg> values;

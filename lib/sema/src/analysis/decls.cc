@@ -162,6 +162,13 @@ auto comp::decls::analyze_member(nominal& n, decl_id decl, const source& use) ->
         [&](analyzer& a) { a.enter(n); });
 }
 
+auto comp::decls::member_in_progress(nominal& n, decl_id decl) -> bool {
+    const bool  shared{!n.in_call && n.symbol_prefix.empty()};
+    const auto& state{shared ? c_.decls_[n.owner->index][std::to_underlying(decl)]
+                             : c_.member_state(n, decl)};
+    return state.status == decl_status::IN_PROGRESS;
+}
+
 auto comp::decls::analyze_impl_decl(impl_instance& applied, decl_id decl, const source& use)
     -> result<operand> {
     return resolve_decl(

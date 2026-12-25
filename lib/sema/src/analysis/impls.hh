@@ -55,6 +55,12 @@ class impls {
     [[nodiscard]] auto subject_of(types::type& target) -> types::type&;
     // Whether `target`'s own body declares `name`
     [[nodiscard]] auto declares(types::type& target, std::string_view name) -> bool;
+    // The declaration of `name` an impl's block writes, if it does
+    [[nodiscard]] static auto written_in(const impl_entry& entry, std::string_view name)
+        -> stdx::option<decl_id>;
+    // Whether `target` has a `name` of its own, from its body or an inherent impl
+    [[nodiscard]] auto has_own(const unit& user, types::type& target, std::string_view name)
+        -> result<bool>;
     // The bounds an impl's `where` clause puts in force for its members
     [[nodiscard]] auto bounds_of(impl_instance& applied)
         -> result<stdx::option<const bound_scope&>>;

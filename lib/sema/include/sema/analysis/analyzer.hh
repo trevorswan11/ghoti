@@ -568,6 +568,14 @@ class analyzer {
                                    gsl::span<const u32>       pack_mask,
                                    const source&              src,
                                    stdx::option<types::type&> through = {}) -> result<operand>;
+    // `call_method` without the note a failed call gets about another method of that name
+    [[nodiscard]] auto call_found_method(types::type&               owner,
+                                         ref                        object_ref,
+                                         std::string_view           name,
+                                         gsl::span<const ref>       args,
+                                         gsl::span<const u32>       pack_mask,
+                                         const source&              src,
+                                         stdx::option<types::type&> through) -> result<operand>;
     // `I.name(object, args)`, the `name` of `object`'s impl of the interface `I`
     [[nodiscard]] auto call_through_interface(types::type&         iface,
                                               inst_id              inst,
@@ -594,10 +602,11 @@ class analyzer {
                                            types::type&     iface,
                                            std::string_view name,
                                            const source&    src) -> result<operand>;
-    // The interface wrapper an impl inherits for a call of `name` leaving defaults off
+    // The interface wrapper an impl inherits for a call of `name`, `called`, leaving defaults off
     [[nodiscard]] auto interface_wrapper(types::type&               owner,
                                          std::string_view           name,
                                          usize                      written,
+                                         const instance&            called,
                                          const source&              src,
                                          stdx::option<types::type&> through = {})
         -> result<stdx::option<instance&>>;

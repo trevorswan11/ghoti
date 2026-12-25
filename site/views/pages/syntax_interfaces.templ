@@ -91,7 +91,8 @@ impl Greeter for Dog {}` }
 			<ul>
 				<li>Binds each associated type with <code>const Name = ...</code> and overrides associated const defaults with <code>const N = ...</code></li>
 				<li>Supplies every required method; omitting a defaulted method inherits the interface's body</li>
-				<li>A function <code>T</code> declares in its own body meets the method of its name, so the impl can leave it out: <code>{ "impl I for T {}" }</code> is enough when <code>T</code>'s body already has every method. Its signature is checked like an impl method's, and it takes the place of the interface's default too, so a bound or <code>dyn</code> call reaches the same function a direct call does. Writing the method in both places is a <code>DUPLICATE_MEMBER</code></li>
+				<li>A function <code>T</code> declares in its own body meets the method of its name, so the impl can leave it out: <code>{ "impl I for T {}" }</code> is enough when <code>T</code>'s body already has every method. Its signature is checked like an impl method's, and it takes the place of the interface's default too, so a bound or <code>dyn</code> call reaches the same function a direct call does. Writing one signature in both places is a <code>DUPLICATE_MEMBER</code></li>
+				<li><code>T</code> may keep a method of its own under the name of the interface's when their signatures differ, by writing the interface's in the impl. <code>t.f()</code> is then <code>T</code>'s own, and a bound, a <code>dyn</code> or <code>{ "I.f(t, ...)" }</code> reaches the interface's. An inherent <code>impl</code>'s methods count as <code>T</code>'s own. Inside the block <code>self.f()</code> is <code>T</code>'s own too, so the impl can call it</li>
 				<li>Inside the block <code>self</code> has type <code>T</code>. A bare name resolves to the other members of the block, then the interface's associated items, then a member <code>T</code> declares in its own body, so a method calls <code>T</code>'s <code>helper(x)</code> or names its <code>Item</code> type without <code>{ "@This()." }</code>. A member without <code>pub</code> is still only reached from the module declaring <code>T</code></li>
 				<li>After the impl, both <code>t.method(x)</code> and <code>T.method(&amp;t, x)</code> resolve</li>
 				<li>A trait impl satisfies a contract and nothing more: a <code>const</code> whose name is not an associated item of <code>I</code> is rejected. A static <code>let mut</code> is the one exception (it lowers to an <code>(I, T)</code>-keyed global)</li>
@@ -267,7 +268,7 @@ impl(T: type) std.cmp.PartialEquatable for Box(T) where T: std.cmp.PartialEquata
 			</ul>
 		</li>
 		<li>
-			<strong>Method-name clash</strong>: when a type ends up with two same-named methods from two impls, a bare <code>x.f()</code> is an <code>AMBIGUOUS_METHOD</code>. <code>{ "I.f(x, args...)" }</code> names the interface and calls its <code>f</code>, through a bound, a <code>dyn</code>, or the type's impl, with that interface's default arguments. Inside an interface's own methods, <code>self.f()</code> is the interface's <code>f</code> unless the type declares one itself
+			<strong>Method-name clash</strong>: when a type ends up with two same-named methods from two impls, a bare <code>x.f()</code> is an <code>AMBIGUOUS_METHOD</code>. <code>{ "I.f(x, args...)" }</code> names the interface and calls its <code>f</code>, through a bound, a <code>dyn</code>, or the type's impl, with that interface's default arguments. Inside an interface's default methods, <code>self.f()</code> is always the interface's <code>f</code>
 		</li>
 		<li>
 			<code>I.f</code> without a call is a generic function whose first parameter is the receiver, so it passes where a function is taken: <code>{ "apply(I.f, &x)" }</code>
