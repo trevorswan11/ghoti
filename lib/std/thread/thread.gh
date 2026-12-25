@@ -557,9 +557,9 @@ pub const SpawnError = enum : u8 {
         ///   function returns, which is before the scope joins. A closure written there that
         ///   captures one by reference is `ILLEGAL_CLOSURE_ESCAPE`
         /// - The handle joins the thread early and gives its result. Dropping it is fine
-        @[escaping(f)] pub const spawn = fn(
+        pub const spawn = fn(
             &mut self,
-            f: impl Fn(): auto,
+            @[escaping] f: impl Fn(): auto,
             config: SpawnConfig = .{},
         ): std.Result(ScopedThread(std.meta.return_type(@TypeOf(f))), SpawnError) where
             @TypeOf(f): std.Send,

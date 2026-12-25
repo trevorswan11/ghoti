@@ -17,7 +17,7 @@ type Attribute struct {
 	Signature string `json:"signature"`
 	MinArgs   int    `json:"min_args"`
 	MaxArgs   int    `json:"max_args"`
-	// Targets are what it may be written on: decl, fn_decl, fn, field, import or impl
+	// Targets are what it may be written on: decl, fn_decl, fn, field, import, impl or param
 	Targets []string `json:"targets"`
 	// Repeatable is true when one list may name it more than once
 	Repeatable bool     `json:"repeatable"`

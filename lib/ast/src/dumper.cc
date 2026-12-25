@@ -318,32 +318,38 @@ auto dumper::visit(node_id, const function_expr& function) -> void {
     if (!function.parameters.empty()) {
         const indent::guard g{indent_, false};
         fmt::println(out_, "{}Parameters:", indent_.current_branch());
-        dump_container(function.parameters,
-                       [this](const function_expr::parameter& parameter) -> void {
-                           fmt::println(out_,
-                                        "{}Param{}{}:",
-                                        indent_.current_branch(),
-                                        parameter.is_comptime_written ? " (comptime)" : "",
-                                        parameter.is_pack ? " (pack)" : "");
-                           {
-                               const bool          no_type{!parameter.explicit_type};
-                               const indent::guard g_name{indent_, no_type};
-                               fmt::print(out_, "{}Name: ", indent_.current_branch());
-                               dump(*parameter.name);
-                           }
+        dump_container(
+            function.parameters, [this](const function_expr::parameter& parameter) -> void {
+                std::string marks;
+                for (const auto& item : parameter.attributes ? parameter.attributes->items
+                                                             : std::vector<ast::attribute>{}) {
+                    marks += fmt::format(" ({})", attribute_spec_of(item.kind).name);
+                }
+                fmt::println(out_,
+                             "{}Param{}{}{}:",
+                             indent_.current_branch(),
+                             parameter.is_comptime_written ? " (comptime)" : "",
+                             parameter.is_pack ? " (pack)" : "",
+                             marks);
+                {
+                    const bool          no_type{!parameter.explicit_type};
+                    const indent::guard g_name{indent_, no_type};
+                    fmt::print(out_, "{}Name: ", indent_.current_branch());
+                    dump(*parameter.name);
+                }
 
-                           // An untyped pack (`rest...`) has no type to dump.
-                           if (parameter.explicit_type) {
-                               const indent::guard g_type{indent_, !parameter.default_value};
-                               fmt::print(out_, "{}Type: ", indent_.current_branch());
-                               dump(*parameter.explicit_type);
-                           }
-                           if (parameter.default_value) {
-                               const indent::guard g_default{indent_, true};
-                               fmt::print(out_, "{}Default: ", indent_.current_branch());
-                               dump(**parameter.default_value);
-                           }
-                       });
+                // An untyped pack (`rest...`) has no type to dump.
+                if (parameter.explicit_type) {
+                    const indent::guard g_type{indent_, !parameter.default_value};
+                    fmt::print(out_, "{}Type: ", indent_.current_branch());
+                    dump(*parameter.explicit_type);
+                }
+                if (parameter.default_value) {
+                    const indent::guard g_default{indent_, true};
+                    fmt::print(out_, "{}Default: ", indent_.current_branch());
+                    dump(**parameter.default_value);
+                }
+            });
     }
 
     {

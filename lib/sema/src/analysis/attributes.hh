@@ -72,8 +72,6 @@ class attributes {
     [[nodiscard]] auto attribute_excludes(const attribute_item& item)
         -> stdx::option<sema::excluded_values>;
     auto check_deprecation_message(const attribute_item& item) -> void;
-    // Reports an `@[escaping(...)]` argument that isn't one of the function's parameters
-    auto check_escaping_params(const attribute_item& item) -> void;
     // Warns that `name`, declared with `attributes` in `owner`, is deprecated, unless nested
     auto               warn_deprecated(const mod::module_t&                     owner,
                                        const stdx::option<ast::attribute_list>& attributes,

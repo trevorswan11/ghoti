@@ -7,7 +7,7 @@ import (
 	"webserver/internal/builtins"
 )
 
-var targets = map[string]bool{"decl": true, "fn_decl": true, "fn": true, "field": true, "import": true, "impl": true}
+var targets = map[string]bool{"decl": true, "fn_decl": true, "fn": true, "field": true, "import": true, "impl": true, "param": true}
 
 func TestTableIsWellFormed(t *testing.T) {
 	seen := map[string]bool{}

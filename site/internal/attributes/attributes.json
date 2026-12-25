@@ -31,15 +31,14 @@
         },
         {
             "name": "escaping",
-            "signature": "escaping(parameter...)",
-            "min_args": 1,
-            "max_args": 255,
+            "signature": "escaping",
+            "min_args": 0,
+            "max_args": 0,
             "targets": [
-                "fn_decl",
-                "fn"
+                "param"
             ],
             "doc": [
-                "The function keeps what it is given for each named parameter after the function that calls it has returned, as a scope keeps a thread's closure. A closure written in the calling function and passed for one may not capture that function's own locals or parameters by reference. One it captured itself, from further out, is fine."
+                "Written on a parameter: the function keeps what it is given for it after the function that calls it has returned, as a scope keeps a thread's closure. A closure written in the calling function and passed for it may not capture that function's own locals or parameters by reference, though what that function captured itself, from further out, is fine. A function that passes a parameter of its own on to an escaping one marks that parameter too."
             ]
         },
         {

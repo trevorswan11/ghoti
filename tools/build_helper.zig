@@ -268,7 +268,7 @@ const AttributeTable = struct {
         doc: []const []const u8,
     };
 
-    const targets = [_][]const u8{ "decl", "fn_decl", "fn", "field", "import", "impl" };
+    const targets = [_][]const u8{ "decl", "fn_decl", "fn", "field", "import", "impl", "param" };
 };
 
 /// One `GHOTI_ATTRIBUTE(ALIGN, "align", 1, 1, DECL | FN, false)` line per attribute in the table `json`

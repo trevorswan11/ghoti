@@ -267,6 +267,8 @@ struct function_expr {
         // The body assigns to the parameter or takes its address
         bool                      is_written{false};
         stdx::option<expr_handle> default_value{};
+        // `@[...]` ahead of the parameter
+        stdx::option<attribute_list> attributes{};
 
         // Whether the parameter is annotated `type`
         [[nodiscard]] constexpr auto spells_type() const noexcept -> bool {

@@ -588,6 +588,9 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
     if (param.is_pack) { bits |= flags::PARAM_PACK; }
     if (param.is_written) { bits |= flags::PARAM_WRITTEN; }
     if (!name) { bits |= flags::PARAM_DISCARDED; }
+    if (param.attributes && param.attributes->find(ast::attribute_kind::ESCAPING)) {
+        bits |= flags::PARAM_ESCAPING;
+    }
 
     const auto added{add_pl(tag::param,
                             writer()

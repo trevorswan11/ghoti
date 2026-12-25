@@ -88,6 +88,7 @@ enum class attribute_target : u8 {
     FIELD   = 1 << 3,
     IMPORT  = 1 << 4,
     IMPL    = 1 << 5,
+    PARAM   = 1 << 6,
 };
 
 MAKE_ENUM_OPERATORS(attribute_target)
