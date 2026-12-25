@@ -2273,6 +2273,14 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
         return void_value();
     }
 
+    // A global's address is known at compile time, and what it holds isn't
+    if (is_comptime() && gir_fn_ && target.is<global_ref>()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_EVALUATION_FAILED,
+                            "A global is written where the program runs, so compile-time code "
+                            "can't write it");
+    }
     TRY(require_runtime(src));
 
     // The reference a compound assignment's operator already read its left side through
@@ -2606,8 +2614,8 @@ auto analyzer::declaration_use(const operand& value, bool as_place, const source
         const bool is_volatile{global->type->is_volatile()};
         if ((gir_fn_ || is_volatile) && !as_place) { return comp_.needs_runtime(u_, src); }
 
-        // A global's initializer may take another global's address
-        if (!gir_fn_ && as_place) { return value; }
+        // A global's address is known, whatever it holds
+        if (as_place) { return value; }
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_EVALUATION_FAILED,

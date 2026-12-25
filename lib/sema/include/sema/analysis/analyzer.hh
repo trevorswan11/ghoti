@@ -1512,6 +1512,8 @@ class analyzer {
         -> result<big_int>;
     // `r` evaluated at compile time, running its instructions again when they were runtime
     [[nodiscard]] auto reevaluate(ref r, const source& src) -> result<operand>;
+    // Whether what `reevaluate` is running again is the object of a `&` or a `^`
+    [[nodiscard]] auto reevaluating_address() const -> bool;
 
     // A module-level or member declaration's GIR symbol
     [[nodiscard]] auto global_symbol(decl_id decl, const source& src) -> result<std::string>;

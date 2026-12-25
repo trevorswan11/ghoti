@@ -939,6 +939,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an enum's backing type wasn't checked, so `enum : f32` compiled and `enum : @Vector(2, u8)` crashed LLVM; it must be an integer
 - Fixed: `&.a` / `^.a` with no enum to name crashed codegen; an enum literal has no address
 - Fixed: a `comptime` parameter took an argument of any type (`f(0..0)` for a `comptime x: f64`), crashing a type constructor that used it
+- A global's address is an argument to a `comptime` parameter as it is written: `f(&TABLE)`, `f(&mut COUNT)`, `f(^PAIR.x)`, `f(&GRID[1])`, where each once needed `comptime` in front (#1561)
+    - A `let mut` global's address is a compile-time value too (`comptime &mut COUNT`), as it already was in another global's initializer. Only the address is known: reading or writing the global through it at compile time is still an error
 - Fixed: `comptime` before a function literal crashed codegen; it is reported as redundant
 - Fixed: a shift of an integer wider than 128 bits by a constant of 128 or more crashed the compiler
 - Fixed: a global (or local `const`) initialized from a string or array folded into its constant unchecked, so `const P: [:0]type = "ABC";` and a wrong-length row in `[_][3]u32{ ... }` crashed codegen and `const P: [:0]u16 = "ABC";` read the string's bytes as `u16`s; an array's elements must be its slot's element type
@@ -2392,6 +2394,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The config's `on_safety_error` and `on_leak` run with the lock held, and may not allocate through the same allocator
 - `std.heap.ThreadSafeAllocator` wraps any allocator in a lock, for the threads that share an arena or a fixed buffer (#1550)
 - `std.Static(T)` (#1547): a `T` that refers only to the program's own data, and so is `Owned` whatever `T` is. `Static([]u8).of("worker")` takes a value known at compile time and nothing else, and `get()` gives it back. It is how a spawned thread is handed, or returns, a slice or a reference into static data, which `Owned` otherwise refuses
-    - A literal and a call that can run at compile time go in as they are. The address of a module-level `const` or `let` goes in as `.of(comptime &TABLE)`
+    - A literal, a call that can run at compile time and a global's address (`.of(&TABLE)`) go in as they are
     - `builtin.SourceLocation` is `Owned`, since the compiler only points one at the program's own text
 - Fixed: a Linux program with no C library that linked a shared object with `threadlocal` variables of its own failed at the link with an undefined `__tls_get_addr` (#1552). Only the C library's loader gives those variables their storage, so such a library now brings the C library as one that loads it does, and `--c-runtime none` is refused with an error that says to pass `--c-runtime libc`
