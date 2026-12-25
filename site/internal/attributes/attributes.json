@@ -30,6 +30,19 @@
             ]
         },
         {
+            "name": "escaping",
+            "signature": "escaping(parameter...)",
+            "min_args": 1,
+            "max_args": 255,
+            "targets": [
+                "fn_decl",
+                "fn"
+            ],
+            "doc": [
+                "The function keeps what it is given for each named parameter after the function that calls it has returned, as a scope keeps a thread's closure. A closure written in the calling function and passed for one may not capture that function's own locals or parameters by reference. One it captured itself, from further out, is fine."
+            ]
+        },
+        {
             "name": "inline",
             "signature": "inline(builtin.Inline)",
             "min_args": 1,
