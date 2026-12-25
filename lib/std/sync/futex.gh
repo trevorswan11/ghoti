@@ -1,0 +1,109 @@
+//! Blocks a thread on a 32-bit word until another thread wakes it.
+//!
+//! This is the one call into the OS that every lock in `std.sync` is built on:
+//! - Linux: `futex`
+//! - Windows: `WaitOnAddress`
+//! - macOS: `os_sync_wait_on_address` from 14.4, and `__ulock_wait` before it
+import std;
+@[testing] const testing = std.testing;
+
+const Atomic = std.Atomic;
+const Duration = std.time.Duration;
+
+/// How a `wait` ended.
+pub const WaitResult = enum {
+    /// A `wake` ended it, the word wasn't `expected`, or the OS ended it for no reason.
+    woken,
+    /// The timeout passed first.
+    timed_out,
+};
+
+/// Blocks the calling thread while `word` holds `expected`, until a `wake` on `word`.
+///
+/// - A `wake` sees the check of `word` and the start of the wait as one step, so a wake that
+///   comes between them isn't lost
+/// - It may return `.woken` when nothing woke it, so a caller checks what it waits for in a loop
+/// - Given a `timeout` it returns `.timed_out` once that long has passed
+/// - At compile time no other thread exists, so a wait that would block panics
+pub const wait = fn(
+    word: &Atomic(u32),
+    expected: u32,
+    timeout: std.Option(Duration) = .none,
+): WaitResult {
+    if comptime {
+        if (word.load(.seq_cst) != expected) return .woken;
+        @panic("futex.wait would block at compile time, where no thread can wake it");
+    } else {
+        let .some(|limit|) = timeout else {
+            _ = std.os.futex_wait(word.as_ptr(), expected, .none);
+            return .woken;
+        }
+        // The OS calls disagree on a wait of no time, which is only the check
+        if (limit.nanos == 0) {
+            return if (word.load(.seq_cst) != expected) .woken else .timed_out;
+        }
+        let woken = std.os.futex_wait(word.as_ptr(), expected, .some(limit.nanos));
+        return if (woken) .woken else .timed_out;
+    }
+};
+
+test wait "returns at once when the word isn't the expected value" {
+    let word: Atomic(u32) = .new(1);
+    testing.expect_equal(wait(&word, 0), WaitResult.woken)?;
+    testing.expect_equal(wait(&word, 0, .some(.from_secs(60))), WaitResult.woken)?;
+    testing.expect_equal(wait(&word, 0, .some(.ZERO)), WaitResult.woken)?;
+}
+
+test wait "times out while the word stays the expected value" {
+    let word: Atomic(u32) = .new(7);
+    let start = std.time.Instant.now();
+    // A wait may end early for no reason, so only a timeout says the time has passed
+    while (wait(&word, 7, .some(.from_millis(20))) != .timed_out) {}
+    testing.expect(start.elapsed() >= Duration.from_millis(20))?;
+    testing.expect_equal(wait(&word, 7, .some(.ZERO)), WaitResult.timed_out)?;
+}
+
+test wait "checks the word at compile time, where nothing blocks" {
+    const ended = fn(): WaitResult {
+        let word: Atomic(u32) = .new(1);
+        wake_all(&word);
+        return wait(&word, 0);
+    }();
+    testing.expect_equal(ended, WaitResult.woken)?;
+    testing.expect(!@compiles({
+        const stuck = fn(): WaitResult {
+            let word: Atomic(u32) = .new(1);
+            return wait(&word, 1);
+        }();
+    }))?;
+}
+
+/// Wakes threads blocked in `wait` on `word`: one for a `count` of 1, and none for 0.
+///
+/// For a larger `count` Linux wakes up to that many, and Windows and macOS wake every waiter,
+/// since they wake one or all. A woken thread checks what it waits for again either way.
+pub const wake = fn(word: &Atomic(u32), count: u32): void {
+    if comptime {
+        // Nothing waits at compile time
+    } else {
+        std.os.futex_wake(word.as_ptr(), count);
+    }
+};
+
+/// Wakes one thread blocked in `wait` on `word`, if any is.
+pub const wake_one = fn(word: &Atomic(u32)): void {
+    wake(word, 1);
+};
+
+/// Wakes every thread blocked in `wait` on `word`.
+pub const wake_all = fn(word: &Atomic(u32)): void {
+    wake(word, std.math.max_int(u32));
+};
+
+test wake "is harmless with no thread waiting" {
+    let word: Atomic(u32) = .new(0);
+    wake(&word, 0);
+    wake_one(&word);
+    wake_all(&word);
+    testing.expect_equal(word.load(.relaxed), 0)?;
+}
