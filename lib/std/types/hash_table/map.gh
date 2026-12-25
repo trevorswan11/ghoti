@@ -4,6 +4,7 @@
 //! - https://github.com/rust-lang/hashbrown/blob/main/src/map.rs
 import std;
 
+import "../clone.gh" as clone_;
 import "../deinit.gh" as deinit_;
 import "table.gh" as table_;
 
@@ -477,11 +478,10 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
         /// Returns a copy of the map in a new allocation with the same seed.
         ///
-        /// Keys and values have to be `Copy`, as a map that owned the same things as another would
-        /// free them twice.
+        /// Each key and value is cloned, or copied where it has nothing to release. When one
+        /// fails, the ones already made are released.
         pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) where
-            K: std.Copy,
-            V: std.Copy {
+            (clone_.is_item(Pair)) {
             return .ok(.{
                 .table = self.table.clone(allocator)?,
                 .seed = self.seed,
@@ -532,11 +532,11 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
 impl(K: type, V: type, H: type) std.Deinit for HashMap(K, V, H) where K: Hashable, H: Hasher {}
 
-impl(K: type, V: type, H: type) std.Clone for HashMap(
-    K,
-    V,
-    H
-) where K: Hashable + std.Copy + std.Owned, V: std.Copy + std.Owned, H: Hasher {}
+impl(K: type, V: type, H: type) std.Clone for HashMap(K, V, H) where
+    K: Hashable + std.Clone + std.Deinit,
+    V: std.Clone + std.Deinit,
+    H: Hasher,
+    (clone_.is_item(KeyValue(K, V))) {}
 
 test HashMap "is never copied" {
     comptime testing.expect(!@implements(HashMap(u32, u32), std.Copy))?;
@@ -1059,19 +1059,12 @@ test HashMap "clone is independent" {
     copy.verify()?;
 }
 
-test HashMap "is cloned only when its keys and values are Copy" {
+test HashMap "is cloned only when its keys and values can be" {
     const Bytes = std.ArrayList(u8);
     comptime testing.expect(!@implements(HashMap([]u8, u32), std.Clone))?;
-    comptime testing.expect(!@implements(HashMap(u32, Bytes), std.Clone))?;
+    comptime testing.expect(@implements(HashMap(u32, Bytes), std.Clone))?;
     comptime testing.expect(!@implements(HashMap(OwnedKey, u32), std.Clone))?;
 
-    let values: HashMap(u32, Bytes) = .new();
-    testing.expect_equal(
-        @compileErrors({
-            _ = values.clone(testing.allocator);
-        }),
-        &.{ .unmet_bound },
-    )?;
     let keys: HashMap(OwnedKey, u32) = .new();
     testing.expect_equal(
         @compileErrors({

@@ -4,6 +4,7 @@
 //! - https://github.com/rust-lang/hashbrown/blob/main/src/raw.rs
 import std;
 
+import "../clone.gh" as clone_;
 import "control.gh" as control;
 import "bucket.gh" as bucket_;
 
@@ -506,34 +507,50 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
 
         /// Returns a copy of the table in a new allocation.
         ///
-        /// Elements have to be `Copy`, as a table that owned the same things as another would free
-        /// them twice.
+        /// Each element is cloned, or copied where it has nothing to release. When one fails, the
+        /// ones already made are released.
         pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) where
-            T: std.Copy {
+            (clone_.is_item(T)) {
             if (self.table.is_empty_singleton()) return .ok(.new());
 
             let mut result: Self = .{
                 .table = .new(allocator, LAYOUT, self.num_buckets())?,
             };
+            // The control bytes come last, so until then no bucket counts as full
+            let mut made = 0uz;
+            errdefer {
+                let mut full = self.full_buckets_indices();
+                for (0..made) |_| {
+                    std.release(result.bucket(full.next().unwrap()).as_ref(), allocator);
+                }
+                result.table.free_buckets(allocator, LAYOUT);
+            }
+            if comptime (!clone_.copies_item(T)) {
+                let mut full = self.full_buckets_indices();
+                while (full.next()) |at| {
+                    let item = clone_.clone_item(T, self.bucket(at).as_ref(), allocator)?;
+                    result.bucket(at).write(move item);
+                    made += 1;
+                }
+            } else if comptime (@sizeOf(T) != 0) {
+                let n = self.num_buckets();
+                @memcpy(@sliceFromPtr(result.data_start(), n), @sliceFromPtr(self.data_start(), n));
+            }
             let ctrl_bytes = self.table.num_ctrl_bytes();
             @memcpy(
                 @sliceFromPtr(result.table.ctrl, ctrl_bytes),
                 @sliceFromPtr(self.table.ctrl, ctrl_bytes),
             );
-            if comptime (@sizeOf(T) != 0) {
-                let n = self.num_buckets();
-                @memcpy(@sliceFromPtr(result.data_start(), n), @sliceFromPtr(self.data_start(), n));
-            }
             result.table.items = self.table.items;
             result.table.growth_left = self.table.growth_left;
-            return .ok(result);
+            return .ok(move result);
         };
     };
 };
 
 impl(T: type) std.Deinit for RawTable(T) {}
 
-impl(T: type) std.Clone for RawTable(T) where T: std.Copy + std.Owned {}
+impl(T: type) std.Clone for RawTable(T) where T: std.Clone + std.Deinit, (clone_.is_item(T)) {}
 
 // The table owns its elements behind `ctrl`, so it is whatever they are
 impl(T: type) std.Send for RawTable(T) where T: std.Send {}
@@ -896,8 +913,17 @@ test RawTable "clone is independent" {
     copy.verify(Entry.hash)?;
 }
 
-test RawTable "is cloned only when its elements are Copy" {
-    let owned: RawTable(std.ArrayList(u8)) = .new();
+/// Owns something, and has no way to be cloned
+@[testing, move_only] const Owned = struct { id: u32 };
+
+@[testing] impl std.Deinit for Owned {
+    pub const deinit = fn(&mut self, _: Allocator): void {
+        self.id = 0;
+    };
+}
+
+test RawTable "is cloned only when its elements can be" {
+    let owned: RawTable(Owned) = .new();
     testing.expect_equal(
         @compileErrors({
             _ = owned.clone(testing.allocator);

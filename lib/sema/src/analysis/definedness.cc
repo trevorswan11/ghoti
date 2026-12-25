@@ -793,6 +793,16 @@ class definedness {
         check_copies(inst, state);
     }
 
+    // Whether `store` gives a `|mut x|` its value, which has no other name to be used by
+    [[nodiscard]] auto fills_mut_capture(inst_id store) const -> bool {
+        const auto& d{mod_.data_of(store)};
+        const auto  slot{as_inst(d.bin.lhs)};
+        const auto  bound{as_inst(d.bin.rhs)};
+        return slot && bound && mod_.tag_of(*slot) == tag::alloc_mut &&
+               mod_.tag_of(*bound) == tag::bind &&
+               a_.record(*slot).str_field() == a_.record(*bound).str_field();
+    }
+
     // A by-value use of a move-only binding that isn't a `move` hands it on or copies it
     auto check_copies(inst_id inst, bindings& state) -> void {
         const auto t{mod_.tag_of(inst)};
@@ -818,6 +828,7 @@ class definedness {
         if (t == tag::move || (uses_place_only(t) && t != tag::for_iter)) { return; }
         if (t == tag::closure) { return check_capture_copies(inst); }
         if (t == tag::for_iter) { return check_iterated_copies(inst); }
+        if (t == tag::store && fills_mut_capture(inst)) { return; }
         const auto assigned{t == tag::store ? mod_.data_of(inst).bin.lhs : ref{}};
         const auto receiver{t == tag::field_call ? *a_.record(inst).ref_field() : ref{}};
         const auto callee{t == tag::call ? *a_.record(inst).ref_field() : ref{}};
@@ -1645,6 +1656,17 @@ class definedness {
         if (!state[place.binding].moved) { fill(place.binding, state); }
     }
 
+    // Marks each binding `pattern` makes, at any depth, as holding a value
+    auto bind_anew(gsl::span<const inst_id> pattern, bindings& state) const -> void {
+        for (const auto inst : pattern) {
+            if (const auto binding{tracked(inst_ref(inst))}) { state[*binding] = {}; }
+            each_operand(
+                inst,
+                [](ref) {},
+                [&](gsl::span<const inst_id> nested) { bind_anew(nested, state); });
+        }
+    }
+
     [[nodiscard]] auto match(inst_id inst, bindings state) -> flow_state {
         auto rec{a_.record(inst)};
         rec.skip_ref().skip_u32();
@@ -1655,8 +1677,11 @@ class definedness {
         if (arms == 0) { return state; }
         flow_state out;
         for (u32 i{0}; i < arms; ++i) {
-            rec.skip_refs().skip_body();
-            auto guarded{walk(rec.body_field(), state)};
+            rec.skip_refs();
+            // What an arm captures is new each time the arm is taken, as in a loop's next turn
+            auto taken{state};
+            bind_anew(rec.body_field(), taken);
+            auto guarded{walk(rec.body_field(), std::move(taken))};
             out = join(std::move(out), walk(rec.body_field(), std::move(guarded)));
         }
         return out;

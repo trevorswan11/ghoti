@@ -2,6 +2,7 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 #include <stdx/types.hh>
 
 #include "helpers/sema.hh"
@@ -315,6 +316,33 @@ const pick = fn(comptime T: type, c: bool): T {
 const VALUE = pick(i32, true);
 pub const main = fn(): i32 { return VALUE; };
 )");
+}
+
+TEST_CASE("What a capture binds is new each time, whatever became of the last one") {
+    constexpr std::string_view source{R"(@[move_only] const H = struct {{ id: i32 }};
+const take = fn(h: H): i32 {{ return h.id; }};
+const make = fn(n: i32): builtin.Result(H, i32) {{ return .ok(.{{ .id = n }}); }};
+pub const f = fn(): i32 {{
+    let mut sum: i32 = 0;
+    for (0i32..3) |i| {{ {} }}
+    return sum;
+}};
+)"};
+    helpers::expect_accepted(
+        fmt::format(source, "match (make(i)) { .ok(|h|) => sum += take(move h), .err => {}, }"));
+    helpers::expect_accepted(fmt::format(source, "if (make(i)) |h| { sum += take(move h); }"));
+    helpers::expect_accepted(
+        fmt::format(source, "if (make(i)) |mut h| { h.id += 1; sum += take(move h); }"));
+    helpers::expect_accepted(fmt::format(
+        source,
+        "match (make(i)) { .ok(|mut h|) => { h.id += 1; sum += take(move h); }, .err => {}, }"));
+
+    // Within one turn it is still handed on only once
+    CHECK(helpers::raised(
+        fmt::format(source,
+                    "match (make(i)) { .ok(|h|) => sum += take(move h) + take(move h), "
+                    ".err => {}, }"),
+        sema::error::READ_OF_UNDEFINED));
 }
 
 } // namespace ghoti::tests

@@ -4,6 +4,7 @@
 //! - https://github.com/rust-lang/hashbrown/blob/main/src/set.rs
 import std;
 
+import "../clone.gh" as clone_;
 import "../deinit.gh" as deinit_;
 import "table.gh" as table_;
 
@@ -513,10 +514,10 @@ const HashTable = table_.HashTable;
 
         /// Returns a copy of the set in a new allocation with the same seed.
         ///
-        /// Values have to be `Copy`, as a set that owned the same things as another would free them
-        /// twice.
+        /// Each value is cloned, or copied where it has nothing to release. When one fails, the
+        /// ones already made are released.
         pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) where
-            K: std.Copy {
+            (clone_.is_item(K)) {
             return .ok(.{
                 .table = self.table.clone(allocator)?,
                 .seed = self.seed,
@@ -582,10 +583,10 @@ const HashTable = table_.HashTable;
 
 impl(K: type, H: type) std.Deinit for HashSet(K, H) where K: Hashable, H: Hasher {}
 
-impl(
-    K: type,
-    H: type
-) std.Clone for HashSet(K, H) where K: Hashable + std.Copy + std.Owned, H: Hasher {}
+impl(K: type, H: type) std.Clone for HashSet(
+    K,
+    H
+) where K: Hashable + std.Clone + std.Deinit, H: Hasher, (clone_.is_item(K)) {}
 
 test HashSet "is never copied" {
     comptime testing.expect(!@implements(HashSet(u32), std.Copy))?;
@@ -898,7 +899,7 @@ test HashSet "releases a value it was given and doesn't keep" {
     };
 }
 
-test HashSet "is cloned only when its values are Copy" {
+test HashSet "is cloned only when its values can be" {
     comptime testing.expect(!@implements(HashSet([]u8), std.Clone))?;
     comptime testing.expect(!@implements(HashSet(OwnedKey), std.Clone))?;
 
