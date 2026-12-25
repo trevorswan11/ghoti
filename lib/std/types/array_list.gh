@@ -1,5 +1,7 @@
 //! A dynamic array backed by an unmanaged allocator.
 import std;
+
+import "deinit.gh" as deinit_;
 @[testing] const testing = std.testing;
 
 const mem = std.mem;
@@ -107,9 +109,12 @@ const AllocError = mem.AllocError;
         };
 
         /// Appends `item` to the end of the list in amortized O(1) time.
-        /// Invalidates element pointers if reallocation is needed.
+        /// Invalidates element pointers if reallocation is needed. A failure releases `item`.
         pub const push = fn(&mut self, allocator: Allocator, item: T): Result(void) {
-            self.reserve(allocator, 1)?;
+            if (self.reserve(allocator, 1).is_err()) {
+                deinit_.discard(move item, allocator);
+                return .err(.out_of_memory);
+            }
             self.push_assume_capacity(move item);
             return .ok;
         };
@@ -132,7 +137,10 @@ const AllocError = mem.AllocError;
             item: T,
         ): Result(void) {
             @assert(index <= self.items.len);
-            self.reserve(allocator, 1)?;
+            if (self.reserve(allocator, 1).is_err()) {
+                deinit_.discard(move item, allocator);
+                return .err(.out_of_memory);
+            }
             self.insert_assume_capacity(index, move item);
             return .ok;
         };
@@ -156,7 +164,7 @@ const AllocError = mem.AllocError;
             &mut self,
             allocator: Allocator,
             items: []T,
-        ): Result(void) {
+        ): Result(void) where T: std.Copy {
             self.reserve(allocator, items.len)?;
             self.extend_from_slice_assume_capacity(items);
             return .ok;
@@ -164,7 +172,8 @@ const AllocError = mem.AllocError;
 
         /// Appends all elements from `items` to the end of the list without allocating.
         /// Asserts that the list has enough unused capacity for `items`.
-        pub const extend_from_slice_assume_capacity = fn(&mut self, items: []T): void {
+        pub const extend_from_slice_assume_capacity = fn(&mut self, items: []T): void where
+            T: std.Copy {
             @assert(self.capacity - self.items.len >= items.len);
             let old_len = self.items.len;
             self.items.len += items.len;
@@ -208,21 +217,39 @@ const AllocError = mem.AllocError;
         /// - Does nothing if `new_len > items.len`.
         /// - Equivalent to `clear` when `new_len == 0`.
         /// - Invalidates element pointers at and past `new_len`.
-        pub const truncate = fn(&mut self, new_len: usize): void {
+        /// - Takes only elements with nothing to release. `truncate_with` takes any.
+        pub const truncate = fn(&mut self, new_len: usize): void where (!std.needs_deinit(T)) {
             if (new_len > self.items.len) return;
             self.items.len = new_len;
         };
 
+        /// `truncate`, releasing each element it removes.
+        pub const truncate_with = fn(&mut self, allocator: Allocator, new_len: usize): void {
+            if (new_len > self.items.len) return;
+            if comptime (std.needs_deinit(T)) {
+                for (self.items[new_len..]) |&mut item| {
+                    std.release(item, allocator);
+                }
+            }
+            self.items.len = new_len;
+        };
+
         /// Removes all elements while retaining capacity, invalidating all element pointers.
-        pub const clear = fn(&mut self): void {
+        ///
+        /// Takes only elements with nothing to release. `clear_with` takes any.
+        pub const clear = fn(&mut self): void where (!std.needs_deinit(T)) {
             self.items.len = 0;
         };
 
-        /// Frees the backing allocation and resets the list to empty,
+        /// `clear`, releasing each element.
+        pub const clear_with = fn(&mut self, allocator: Allocator): void {
+            self.truncate_with(allocator, 0);
+        };
+
+        /// Releases each element, frees the backing allocation and resets the list to empty,
         /// invalidating all element pointers.
         pub const clear_and_free = fn(&mut self, allocator: Allocator): void {
-            allocator.free(self.allocated());
-            self = .new();
+            self.deinit(allocator);
         };
 
         /// Ensures capacity for at least `additional` more elements.
@@ -275,7 +302,7 @@ const AllocError = mem.AllocError;
             value: T,
         ): Result(void) {
             if (new_len <= self.items.len) {
-                self.truncate(new_len);
+                self.truncate_with(allocator, new_len);
                 return .ok;
             }
 

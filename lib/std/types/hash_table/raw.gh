@@ -59,12 +59,7 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
         ///
         /// What the elements own must have come from `allocator` too.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
-            if comptime (std.needs_deinit(T)) {
-                let mut full = self.iter();
-                while (full.next()) |slot| {
-                    std.release(slot.as_ref(), allocator);
-                }
-            }
+            self.release_all(allocator);
             if (!self.table.is_empty_singleton()) self.table.free_buckets(allocator, LAYOUT);
             self = .new();
         };
@@ -149,9 +144,30 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
 
         /// Marks all table buckets as empty.
         ///
-        /// The caller must free anything the elements own first.
-        pub const clear = fn(&mut self): void {
+        /// Takes only elements with nothing to release. `clear_with` takes any.
+        pub const clear = fn(&mut self): void where (!std.needs_deinit(T)) {
             self.table.clear();
+        };
+
+        /// `clear`, releasing each of the elements.
+        pub const clear_with = fn(&mut self, allocator: Allocator): void {
+            self.release_all(allocator);
+            self.table.clear();
+        };
+
+        /// Marks every bucket as empty, for elements that have been moved out or released.
+        pub const forget_all = fn(&mut self): void {
+            self.table.clear();
+        };
+
+        /// Releases each element, which leaves the table to be cleared or freed.
+        const release_all = fn(&self, allocator: Allocator): void {
+            if comptime (std.needs_deinit(T)) {
+                let mut full = self.iter();
+                while (full.next()) |slot| {
+                    std.release(slot.as_ref(), allocator);
+                }
+            }
         };
 
         /// Shrinks the table to fit `max(self.len(), min_size)` elements.

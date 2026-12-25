@@ -87,6 +87,12 @@ pub const release = fn(value: &mut auto, allocator: Allocator): void {
     }
 };
 
+/// Releases a value nobody else has, as a container does with one it was given and can't keep.
+pub const discard = fn(value: auto, allocator: Allocator): void {
+    let mut last = move value;
+    release(&mut last, allocator);
+};
+
 /// Counts what is released, by an owner that has no memory of its own.
 @[testing] let mut released: u32 = 0;
 
@@ -186,4 +192,76 @@ test Deinit "is each container's, and releases what it holds" {
     shared.deinit();
     testing.expect_equal(again.get().items.len, 1)?;
     again.deinit();
+}
+
+/// Released once for each `id` it is given, so a test can count.
+@[testing] const owners = fn(
+    allocator: Allocator,
+    count: u32,
+): std.Result(std.ArrayList(Owner), std.mem.AllocError) {
+    let mut list: std.ArrayList(Owner) = .new();
+    for (0..count) |_| {
+        list.push(allocator, .{ .id = 1 })?;
+    }
+    return .ok(list);
+};
+
+test Deinit "is asked for by the methods that drop items" {
+    let alloc = testing.allocator;
+    let mut list = owners(alloc, 6)?;
+    let mut map: std.HashMap(u32, Owner) = .new();
+    testing.expect_equal(
+        @compileErrors({
+            list.clear();
+        }),
+        &.{ .unmet_bound },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            map.clear();
+        }),
+        &.{ .unmet_bound },
+    )?;
+
+    released = 0;
+    list.truncate_with(alloc, 4);
+    testing.expect_equal(released, 2)?;
+    testing.expect_equal(list.items.len, 4)?;
+    list.clear_with(alloc);
+    testing.expect_equal(released, 6)?;
+    list.push(alloc, .{ .id = 1 })?;
+    list.clear_and_free(alloc);
+    testing.expect_equal(released, 7)?;
+
+    for (0..10) |i| {
+        _ = map.insert(alloc, @intCast(u32, i), .{ .id = 1 })?;
+    }
+    released = 0;
+    map.retain_with(
+        alloc,
+        fn(key: &u32, _: &mut Owner): bool {
+            return key % 2 == 0;
+        },
+    );
+    testing.expect_equal(released, 5)?;
+    testing.expect_equal(map.len(), 5)?;
+    map.clear_with(alloc);
+    testing.expect_equal(released, 10)?;
+    testing.expect(map.is_empty())?;
+    map.deinit(alloc);
+    testing.expect_equal(released, 10)?;
+}
+
+test Deinit "reaches an item that couldn't be stored" {
+    let mut failing: testing.FailingAllocator(.{ .fail_index = .some(0uz) }) = .new(
+        testing.allocator,
+    );
+    let alloc = failing.allocator();
+    released = 0;
+    let mut list: std.ArrayList(Owner) = .new();
+    testing.expect(list.push(alloc, .{ .id = 1 }).is_err())?;
+    testing.expect(list.insert(alloc, 0, .{ .id = 10 }).is_err())?;
+    let mut map: std.HashMap(u32, Owner) = .new();
+    testing.expect(map.insert(alloc, 1, .{ .id = 100 }).is_err())?;
+    testing.expect_equal(released, 111)?;
 }

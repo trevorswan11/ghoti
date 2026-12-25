@@ -2431,3 +2431,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Every type that is `Copy` and `Owned` has it by an impl that does nothing. A type whose own body has a `deinit` of this shape has it through that one
     - `std.io.File`, the sockets and pipe ends close themselves, without the error `File.close` gives. A `std.thread.Thread` or `std.async.Task` is detached
     - `std.release(&mut x, allocator)` releases what a container would, a tuple's elements each, and `std.needs_deinit(T)` says whether there is anything to
+- **Breaking:** container methods that drop items take only items with nothing to release: `clear`, `truncate` and `retain`, and a map's or set's `remove`, which drops the key (#1581). They leaked what other items owned
+    - `clear_with(allocator)`, `truncate_with(allocator, n)` and `retain_with(allocator, f)` release what they remove. `remove_entry` and `take` give the key back
+    - Methods that already took an allocator release what they don't keep: `clear_and_free`, the key of an insert that is already there, and an item that couldn't be stored for lack of memory
+    - `ArrayList.extend_from_slice` takes only `Copy` items, as the slice would own them too
