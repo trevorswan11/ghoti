@@ -198,6 +198,7 @@ test "one thread at a time" {
 		<li>A schedule fails when a <code>{ "check" }</code> is given <code>false</code>, when every thread left is blocked, which is how a lost wake shows, or when it takes more than <code>{ "max_steps" }</code></li>
 		<li>A failure is printed with the schedule that led to it, and <code>{ ".mode = .replay(\"2.1,5.1\")" }</code> runs that one again. <code>explore</code> returns it as a <code>Failure</code>, or how many schedules ran</li>
 		<li>A wait with a time limit may have its time pass before any wake, as one more of the <code>{ "spurious" }</code> choices, and always does where no other thread can run</li>
+		<li>The explorer keeps its own clock, which <code>{ "Backend.now()" }</code> reads and only a wait that ends by its limit moves. A lock that counts time reads that clock, so a schedule never depends on how fast the machine is</li>
 		<li>The default mode runs every schedule that takes a thread off while it could go on at most <code>{ "preemptions" }</code> times, which is 2. Three threads on a mutex are about 2,500 schedules at that bound, and four are over 100,000, so a larger test uses <code>{ ".mode = .random(.{ .seed, .runs })" }</code></li>
 		<li>A <code>wait</code> that returns with no wake and a weak compare-exchange that fails for no reason are choices too, at most <code>{ "spurious" }</code> of them in a schedule</li>
 		<li><code>{ "pause()" }</code> is a step in code that has none of its own, such as what the lock guards, without which no other thread would run there</li>

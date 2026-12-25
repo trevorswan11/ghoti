@@ -134,6 +134,8 @@ const Virtual = struct {
     timed: bool,
     /// Its last timed `wait` ended that way.
     timed_out: bool,
+    /// When on the exploration's clock a timed `wait` gives up.
+    deadline: u64,
     real: std.Option(std.Thread(void)),
 };
 
@@ -193,6 +195,8 @@ const Shared = struct {
     preemptions: u32,
     spurious: u32,
     random: std.random.Xorshift64,
+    /// The schedule's own time, in nanoseconds. Only a wait that ends by its limit moves it.
+    clock: u64,
 
     failed: std.Option(FailureKind),
     message: []u8,
@@ -208,6 +212,7 @@ const Shared = struct {
         self.steps = 0;
         self.preemptions = 0;
         self.spurious = 0;
+        self.clock = 0;
         self.failed = .none;
         self.message = "";
         self.draining = false;
@@ -326,6 +331,7 @@ const Shared = struct {
             if (!must) self.spurious += 1;
             self.threads[next].status = .runnable;
             self.threads[next].timed_out = true;
+            self.clock = @max(self.clock, self.threads[next].deadline);
         }
         self.threads[next].yielded = false;
         return .some(next);
@@ -396,8 +402,17 @@ const Shared = struct {
     ///
     /// A `timed` wait may also end because its time passed, which the schedule chooses as well,
     /// and returns false then.
-    const wait_on = fn(&mut self, id: usize, address: usize, timed: bool): bool {
+    const wait_on = fn(
+        &mut self,
+        id: usize,
+        address: usize,
+        limit: std.Option(std.time.Duration),
+    ): bool {
         if (self.draining) return true;
+        // A wait of no time only looks
+        if (limit) |length| {
+            if (length.nanos == 0) return false;
+        }
         if (self.spurious < self.options.spurious and self.choose(2) == 1) {
             self.spurious += 1;
             return true;
@@ -406,8 +421,9 @@ const Shared = struct {
         let thread = &mut self.threads[id];
         thread.status = .waiting;
         thread.word = address;
-        thread.timed = timed;
+        thread.timed = limit.is_some();
         thread.timed_out = false;
+        if (limit) |length| thread.deadline = self.clock +| length.nanos;
         self.turn(id);
         return !self.threads[id].timed_out;
     };
@@ -497,6 +513,7 @@ const Shared = struct {
             .yielded = false,
             .timed = false,
             .timed_out = false,
+            .deadline = 0,
             .real = .some(move real),
         };
         self.count += 1;
@@ -710,16 +727,23 @@ impl std.sync.Backend for ExplorerBackend {
         }
         active.point(me, .wait);
         if (word.value.load(.seq_cst) != expected) return;
-        _ = active.wait_on(me, word.address(), false);
+        _ = active.wait_on(me, word.address(), .none);
     };
 
     /// Like `wait`, where the schedule may also have the time pass: before any wake where the
-    /// bounds allow, and always where no other thread can run. The length of `limit` isn't used.
-    pub const wait_for = fn(word: &Word, expected: u32, _: std.time.Duration): bool {
+    /// bounds allow, and always where no other thread can run. The exploration's clock is then
+    /// at least `limit` past where the wait began. A `limit` of no time never blocks.
+    pub const wait_for = fn(word: &Word, expected: u32, limit: std.time.Duration): bool {
         if (active == nullptr) return word.value.load(.seq_cst) != expected;
         active.point(me, .wait);
         if (word.value.load(.seq_cst) != expected) return true;
-        return active.wait_on(me, word.address(), true);
+        return active.wait_on(me, word.address(), .some(limit));
+    };
+
+    /// The exploration's own time, which starts each schedule at nothing and moves only when a
+    /// timed wait ends by its limit. So what a thread does never depends on how fast it ran.
+    pub const now = fn(): std.time.Instant {
+        return .{ .nanos = if (active == nullptr) 0 else active.clock };
     };
 
     /// Wakes one thread that waits on `word`, which the schedule chooses.
@@ -838,6 +862,7 @@ pub const explore = fn(
         .preemptions = 0,
         .spurious = 0,
         .random = .new(1),
+        .clock = 0,
         .failed = .none,
         .message = "",
         .draining = false,
@@ -1163,6 +1188,38 @@ test explore "ends a wait that has a time limit, before a wake or with none comi
     )?;
     testing.expect_equal(timed_out, 1)?;
     testing.expect(Backend.wait_for(&word, 1, .ZERO), "a word that differs is no wait")?;
+}
+
+test explore "keeps a clock that only a wait ending by its limit moves" {
+    let word: ExplorerWord = .new(0);
+    let mut moved: u32 = 0;
+    let mut still: u32 = 0;
+    _ = explore(
+        testing.allocator,
+        .{},
+        fn(run: &mut Run): void |&word, &mut moved, &mut still| {
+            word.store(0, .relaxed);
+            check(Backend.now().nanos == 0, "a schedule starts at no time");
+            check(!Backend.wait_for(&word, 0, .ZERO), "a wait of no time blocked or was woken");
+            let waiter = run.spawn(fn(): void |&word, &mut moved, &mut still| {
+                let start = Backend.now();
+                if (Backend.wait_for(&word, 0, .from_secs(5))) {
+                    check(Backend.now() == start, "time passed in a wait that was woken");
+                    still += 1;
+                } else {
+                    let spent = Backend.now().since(start);
+                    check(spent >= std.time.Duration.from_secs(5), "a wait gave up early");
+                    moved += 1;
+                }
+            });
+            pause();
+            word.store(1, .release);
+            Backend.wake_all(&word);
+            waiter.join();
+        },
+    )?;
+    testing.expect(moved > 0 and still > 0)?;
+    testing.expect_equal(Backend.now().nanos, 0)?;
 }
 
 test explore "wakes each waiter in turn where a wake reaches only one" {
