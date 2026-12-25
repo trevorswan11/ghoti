@@ -1,9 +1,15 @@
-//! Threads: `spawn` runs a closure on a new thread and gives back a handle that joins it.
+//! Threads.
+//!
+//! - `spawn` runs a closure on a new thread and gives back a handle that joins it
+//! - `scope` runs threads that borrow from the function calling it, and joins them all
+//! - `park` blocks the calling thread until an `Unparker` for it is used
 import std;
 @[testing] const testing = std.testing;
 
 const Allocator = std.mem.Allocator;
 const Atomic = std.Atomic;
+const Duration = std.time.Duration;
+const futex = std.sync.futex;
 
 /// Whether the target has threads, which is wherever `std.os` has a backend.
 pub const SUPPORTED = @cfgValue(std.os.HAS_BACKEND);
@@ -49,32 +55,99 @@ pub const SpawnError = enum : u8 {
         pub allocator: Allocator = std.heap.page_allocator,
     };
 
+    const EMPTY: u32 = 0; /// The thread isn't parked, and no wake is saved up for it.
+    const NOTIFIED: u32 = 1; /// An `unpark` came first, which the next `park` takes.
+    const PARKED: u32 = std.math.max_int(u32); /// The thread waits to be unparked.
+
+    /// What every thread has for as long as anything refers to it.
+    const Header = struct {
+        /// How many hold this: the thread until it ends, its handle, and each `Unparker`.
+        holders: Atomic(u32),
+        /// `EMPTY`, `NOTIFIED` or `PARKED`.
+        parking: Atomic(u32),
+        allocator: Allocator,
+        /// The allocation this sits in, which holds the thread's closure and result if it has any.
+        whole: ^mut opaque,
+        free_whole: fn(allocator: Allocator, whole: ^mut opaque): void,
+        /// For a thread of a `Scope`: the one spawned before it, what joins it, and whether
+        /// that was done.
+        next: ^mut Header,
+        os_thread: native.Native,
+        joined: bool,
+
+        /// Takes one more hold, which an existing one vouches for.
+        const hold = fn(&self): void {
+            if (self.holders.fetch_add(1, .relaxed) > std.math.max_int(u32) / 2) {
+                @panic("thread: more handles to one thread than can be counted");
+            }
+        };
+
+        /// Lets go of one hold, and frees the allocation with the last.
+        const release = fn(&self): void {
+            if (self.holders.fetch_sub(1, .release) != 1) return;
+            // Whatever another holder wrote is seen before the memory goes
+            @fence(.acquire);
+            self.free_whole(self.allocator, self.whole);
+        };
+
+        /// Wakes the thread if it is parked, and saves the wake for its next `park` if not.
+        const unpark = fn(&self): void {
+            if (self.parking.swap(NOTIFIED, .release) == PARKED) futex.wake_one(&self.parking);
+        };
+
+        const free = fn(allocator: Allocator, whole: ^mut opaque): void {
+            allocator.destroy(@ptrCast(^mut Header, whole));
+        };
+    };
+
+    /// The calling thread's header, set as a thread `spawn` made starts.
+    threadlocal let mut current: ^mut Header = nullptr;
+
+    /// The calling thread's header, made on first use for a thread `spawn` didn't start, as the
+    /// main thread is. That one is kept for as long as its thread runs.
+    const current_header = fn(): ^mut Header {
+        if (current) return current;
+        let allocator = std.heap.page_allocator;
+        let made = match (allocator.create(Header)) {
+            .ok(|header|) => header,
+            .err => @panic("thread: no memory for the calling thread's parking state"),
+        };
+        *made = .{
+            .holders = .new(1),
+            .parking = .new(EMPTY),
+            .allocator = allocator,
+            .whole = @ptrCast(^mut opaque, made),
+            .free_whole = Header.free,
+            .next = nullptr,
+            .os_thread = undefined,
+            .joined = false,
+        };
+        current = made;
+        return made;
+    };
+
     /// What a thread's result is stored as. A closure that never returns leaves nothing.
     const Slot = fn(comptime R: type): type {
         return if (R == noreturn) void else R;
     };
 
-    /// What a thread and its handle share: where the result goes, and how to free it all.
+    /// What a thread and its handle share: its header, and where the result goes.
     const Shared = fn(comptime R: type): type {
         return struct {
-            /// How many hold this: the thread until it ends, and its handle until it is used.
-            holders: Atomic(u32),
+            header: Header,
             /// Whether the closure has returned, with its result in place.
             finished: Atomic(bool),
             result: Slot(R),
-            allocator: Allocator,
-            /// The allocation this sits in, which also holds the closure.
-            whole: ^mut opaque,
-            free_whole: fn(allocator: Allocator, whole: ^mut opaque): void,
             name: [NAME_MAX + 1]u8,
             has_name: bool,
 
-            /// Lets go of one hold, and frees the allocation with the last.
-            const release = fn(&self): void {
-                if (self.holders.fetch_sub(1, .release) != 1) return;
-                // Whatever the other holder wrote is seen before the memory goes
-                @fence(.acquire);
-                self.free_whole(self.allocator, self.whole);
+            /// Takes the result out, once the thread has been joined.
+            const take = fn(&self): R {
+                if comptime (R == noreturn) {
+                    @panic("thread: a thread whose closure never returns was joined");
+                } else if comptime (R != void) {
+                    return std.mem.read(&self.result);
+                }
             };
         };
     };
@@ -91,6 +164,7 @@ pub const SpawnError = enum : u8 {
             pub const run = fn(arg: ^mut opaque): void {
                 let packet = @ptrCast(^mut Self, arg);
                 let shared = ^mut packet.shared;
+                current = ^mut shared.header;
                 if (shared.has_name) {
                     native.set_current_name(@ptrCast(^u8, ^shared.name));
                 }
@@ -100,7 +174,8 @@ pub const SpawnError = enum : u8 {
                     shared.result = packet.f();
                 }
                 shared.finished.store(true, .release);
-                shared.release();
+                current = nullptr;
+                shared.header.release();
             };
 
             const free = fn(allocator: Allocator, whole: ^mut opaque): void {
@@ -121,27 +196,26 @@ pub const SpawnError = enum : u8 {
             /// Waits for the thread to finish and returns what its closure returned.
             pub const join = fn(self): R {
                 native.join(self.handle);
-                if comptime (R == noreturn) {
-                    @panic("a thread whose closure never returns was joined");
-                } else if comptime (R == void) {
-                    self.shared.release();
-                } else {
-                    let result = std.mem.read(&self.shared.result);
-                    self.shared.release();
-                    return result;
-                }
+                defer self.shared.header.release();
+                return self.shared.take();
             };
 
             /// Lets the thread run on with no one waiting for it. What its closure returns is
             /// dropped, and the thread ends with the process if it is still running then.
             pub const detach = fn(self): void {
                 native.detach(self.handle);
-                self.shared.release();
+                self.shared.header.release();
             };
 
             /// Whether the thread's closure has returned, so that `join` wouldn't wait long.
             pub const is_finished = fn(&self): bool {
                 return self.shared.finished.load(.acquire);
+            };
+
+            /// A handle that wakes the thread from `park`, good for as long as it is kept.
+            pub const unparker = fn(&self): Unparker {
+                self.shared.header.hold();
+                return .{ .header = ^mut self.shared.header };
             };
         };
     };
@@ -183,12 +257,18 @@ pub const SpawnError = enum : u8 {
 
         *packet = .{
             .shared = .{
-                .holders = .new(2),
+                .header = .{
+                    .holders = .new(2),
+                    .parking = .new(EMPTY),
+                    .allocator = allocator,
+                    .whole = @ptrCast(^mut opaque, packet),
+                    .free_whole = Packet(F, R).free,
+                    .next = nullptr,
+                    .os_thread = undefined,
+                    .joined = false,
+                },
                 .finished = .new(false),
                 .result = undefined,
-                .allocator = allocator,
-                .whole = @ptrCast(^mut opaque, packet),
-                .free_whole = Packet(F, R).free,
                 .name = @splat(0),
                 .has_name = false,
             },
@@ -461,4 +541,395 @@ pub const SpawnError = enum : u8 {
         comptime testing.expect(@implements(Thread(void), std.Owned))?;
         comptime testing.expect(!@implements(Thread(u32), std.Copy))?;
     }
+
+    /// The threads of one `scope` call, which may borrow from the function that calls `scope`.
+    ///
+    /// `scope` hands its body one of these and joins every thread spawned on it before it
+    /// returns, so nothing those threads borrow is gone while they run.
+    @[move_only] pub const Scope = struct {
+        /// The threads spawned here, newest first.
+        newest: ^mut Header,
+
+        /// Runs `f` on a new thread that the scope joins when it ends.
+        ///
+        /// - `f` and what it returns must be `Send`. They need not be `Owned`: `f` may capture
+        ///   by reference anything declared outside the `scope` call
+        /// - A local or a parameter of the function that calls `spawn` is gone when that
+        ///   function returns, which is before the scope joins. A closure written there that
+        ///   captures one by reference is `ILLEGAL_CLOSURE_ESCAPE`
+        /// - The handle joins the thread early and gives its result. Dropping it is fine
+        @[escaping(f)] pub const spawn = fn(
+            &mut self,
+            f: impl Fn(): auto,
+            config: SpawnConfig = .{},
+        ): std.Result(ScopedThread(std.meta.return_type(@TypeOf(f))), SpawnError) where
+            @TypeOf(f): std.Send,
+            std.meta.return_type(@TypeOf(f)): std.Send {
+            let thread = start(move f, config)?;
+            let header = ^mut thread.shared.header;
+            header.os_thread = thread.handle;
+            header.next = self.newest;
+            self.newest = header;
+            return .ok(.{ .shared = thread.shared });
+        };
+
+        /// Joins every thread that wasn't joined by its handle, and frees what each left.
+        const finish = fn(&mut self): void {
+            let mut at = std.mem.replace(&mut self.newest, nullptr);
+            while (at != nullptr) {
+                let next = at.next;
+                if (!at.joined) native.join(at.os_thread);
+                at.release();
+                at = next;
+            }
+        };
+    };
+
+    /// A thread of a `Scope`, whose closure returns an `R`.
+    ///
+    /// `join` waits for it before the scope would. The handle belongs to its scope: it stays on
+    /// the thread that made it, and must not be kept past the `scope` call.
+    @[move_only] pub const ScopedThread = fn(comptime R: type): type {
+        return struct {
+            shared: ^mut Shared(R),
+
+            /// Waits for the thread to finish and returns what its closure returned.
+            pub const join = fn(self): R {
+                let header = ^mut self.shared.header;
+                native.join(header.os_thread);
+                // The scope frees the thread when it ends, and must not join it again
+                header.joined = true;
+                return self.shared.take();
+            };
+
+            /// Whether the thread's closure has returned, so that `join` wouldn't wait long.
+            pub const is_finished = fn(&self): bool {
+                return self.shared.finished.load(.acquire);
+            };
+
+            /// A handle that wakes the thread from `park`, good for as long as it is kept.
+            pub const unparker = fn(&self): Unparker {
+                self.shared.header.hold();
+                return .{ .header = ^mut self.shared.header };
+            };
+        };
+    };
+
+    // It points into its scope, which is gone when the `scope` call returns
+    impl(R: type) !std.Owned for ScopedThread(R) {}
+
+    /// Runs `body` with a `Scope` to spawn threads on, joins every one of them, then returns
+    /// what `body` returned.
+    ///
+    /// The threads are joined on every way out of `body`, an early `return` and a `?` included,
+    /// so they may borrow what the function calling `scope` holds.
+    pub const scope = fn(body: impl Fn(s: &mut Scope): auto): std.meta.return_type(@TypeOf(body)) {
+        let mut threads: Scope = .{ .newest = nullptr };
+        defer threads.finish();
+        return body(&mut threads);
+    };
+
+    test scope "joins threads that borrow what its caller holds" {
+        let total: Atomic(u64) = .new(0);
+        let mut left: u32 = 0;
+        let mut right: u32 = 0;
+        scope(fn(s: &mut Scope): std.Result(void, SpawnError) |&total, &mut left, &mut right| {
+            for (0..4) |_| {
+                _ = s.spawn(fn(): void |&total| {
+                    for (0..1000) |_| {
+                        _ = total.fetch_add(1, .relaxed);
+                    }
+                })?;
+            }
+            // Each of these writes a local of the test that no other thread touches
+            _ = s.spawn(fn(): void |&mut left| {
+                left = 7;
+            })?;
+            _ = s.spawn(fn(): void |&mut right| {
+                right = 9;
+            })?;
+            return .ok;
+        })?;
+        testing.expect_equal(total.load(.relaxed), 4000)?;
+        testing.expect_equal(left + right, 16)?;
+    }
+
+    test scope "returns what its body returned, after an early return too" {
+        let started: Atomic(u32) = .new(0);
+        let early = scope(fn(s: &mut Scope): std.Result(u32, SpawnError) |&started| {
+            _ = s.spawn(fn(): void |&started| {
+                std.time.sleep(.from_millis(10));
+                started.store(1, .release);
+            })?;
+            if (started.load(.relaxed) == 0) return .ok(11);
+            return .ok(22);
+        })?;
+        testing.expect_equal(early, 11)?;
+        // The thread was still asleep when the body returned, and done when `scope` did
+        testing.expect_equal(started.load(.acquire), 1)?;
+    }
+
+    test scope "gives a thread's result to a handle that joins it early" {
+        let base: u64 = 40;
+        let sum = scope(fn(s: &mut Scope): std.Result(u64, SpawnError) |&base| {
+            let two = s.spawn(fn(): u64 |&base| {
+                return base + 2;
+            })?;
+            let three = s.spawn(fn(): u64 |&base| {
+                return base + 3;
+            })?;
+            // A handle that is dropped leaves its thread for the scope to join
+            _ = s.spawn(fn(): u64 |&base| {
+                return base;
+            })?;
+            return .ok((move two).join() + (move three).join());
+        })?;
+        testing.expect_equal(sum, 85)?;
+    }
+
+    test scope "nests, and runs with no thread at all" {
+        let n: Atomic(u32) = .new(0);
+        testing.expect_equal(
+            scope(fn(_: &mut Scope): u32 {
+                return 3;
+            }),
+            3,
+        )?;
+        scope(fn(outer: &mut Scope): std.Result(void, SpawnError) |&n| {
+            _ = outer.spawn(fn(): void |&n| {
+                // A thread of one scope opens its own for the threads it starts
+                scope(fn(inner: &mut Scope): void |&n| {
+                    for (0..3) |_| {
+                        _ = inner.spawn(fn(): void |&n| {
+                            _ = n.fetch_add(1, .relaxed);
+                        });
+                    }
+                });
+                _ = n.fetch_add(10, .relaxed);
+            })?;
+            return .ok;
+        })?;
+        testing.expect_equal(n.load(.relaxed), 13)?;
+    }
+
+    test Scope "refuses a borrow of the spawning function's own locals" {
+        let outside: u32 = 1;
+        testing.expect_equal(
+            @compileErrors({
+                scope(fn(s: &mut Scope): void {
+                    let mut inside: u32 = 0;
+                    _ = s.spawn(fn(): void |&mut inside| {
+                        inside += 1;
+                    });
+                });
+            }),
+            &.{ .illegal_closure_escape },
+        )?;
+        testing.expect(@compiles({
+            scope(fn(s: &mut Scope): void |&outside| {
+                _ = s.spawn(fn(): u32 |&outside| {
+                    return outside;
+                });
+            });
+        }))?;
+        // Borrowing is all a scope relaxes: what crosses to the thread is still `Send`
+        let at: ^u32 = ^outside;
+        testing.expect_equal(
+            @compileErrors({
+                scope(fn(s: &mut Scope): void |at| {
+                    _ = s.spawn(fn(): u32 |at| {
+                        return *at;
+                    });
+                });
+            }),
+            &.{ .unmet_bound },
+        )?;
+        comptime testing.expect(!@implements(ScopedThread(u32), std.Send))?;
+        comptime testing.expect(!@implements(ScopedThread(u32), std.Owned))?;
+        comptime testing.expect(!@implements(Scope, std.Copy))?;
+    }
+
+    /// Wakes one thread from `park`, from any thread and at any time.
+    ///
+    /// It is move-only: `clone` makes another for the same thread, and each is let go with
+    /// `deinit`. It stays good after its thread has ended, when `unpark` does nothing.
+    @[move_only] pub const Unparker = struct {
+        header: ^mut Header,
+
+        /// Ends the thread's `park` if it is in one, and makes its next `park` return at once if
+        /// it isn't. Several calls before a `park` count as one.
+        pub const unpark = fn(&self): void {
+            self.header.unpark();
+        };
+
+        /// Another handle for the same thread.
+        pub const clone = fn(&self): Unparker {
+            self.header.hold();
+            return .{ .header = self.header };
+        };
+
+        /// Lets go of this handle, which holds nothing afterwards, so a second call is harmless.
+        pub const deinit = fn(&mut self): void {
+            let header = std.mem.replace(&mut self.header, nullptr);
+            if (header) header.release();
+        };
+    };
+
+    // Waking is one atomic write and a wake of the word, which any thread may do
+    impl std.Send for Unparker {}
+
+    impl std.Sync for Unparker {}
+
+    /// Blocks the calling thread until an `Unparker` for it is used.
+    ///
+    /// An `unpark` that came before makes this return at once, and is used up by it. It may also
+    /// return with no `unpark` at all, so a caller checks what it waits for in a loop.
+    pub const park = fn(): void {
+        let word = &current_header().parking;
+        // A wake that came first is taken, and anything else leaves the thread marked as parked
+        if (word.fetch_sub(1, .acquire) == NOTIFIED) return;
+        loop {
+            _ = futex.wait(word, PARKED);
+            if (word.compare_exchange(NOTIFIED, EMPTY, .acquire, .acquire) == .ok) return;
+        }
+    };
+
+    /// Blocks the calling thread until an `Unparker` for it is used or `timeout` has passed,
+    /// whichever comes first.
+    pub const park_timeout = fn(timeout: Duration): void {
+        let word = &current_header().parking;
+        if (word.fetch_sub(1, .acquire) == NOTIFIED) return;
+        let deadline = std.time.Instant.now().after(timeout);
+        while (word.load(.acquire) == PARKED) {
+            // A wait that ends for no reason goes back to waiting out what is left
+            let left = deadline.since(std.time.Instant.now());
+            if (left == Duration.ZERO or futex.wait(word, PARKED, .some(left)) == .timed_out) break;
+        }
+        // Woken or out of time, the thread no longer waits, and a wake is used up
+        _ = word.swap(EMPTY, .acquire);
+    };
+
+    /// An `Unparker` for the calling thread, to hand to whoever should wake it.
+    pub const current_unparker = fn(): Unparker {
+        let header = current_header();
+        header.hold();
+        return .{ .header = header };
+    };
+
+    test park "returns at once after an unpark that came first" {
+        let mut me = current_unparker();
+        defer me.deinit();
+        me.unpark();
+        me.unpark();
+        park();
+        // Both wakes were one, so this one finds none and runs its time out
+        let began = std.time.Instant.now();
+        park_timeout(.from_millis(20));
+        testing.expect(began.elapsed() >= Duration.from_millis(20))?;
+    }
+
+    test park "waits for an unpark from another thread" {
+        let woken: Atomic(u32) = .new(0);
+        let mut me = current_unparker();
+        defer me.deinit();
+        let waker = spawn(fn(): void |mut main = me.clone()| {
+            defer main.deinit();
+            std.time.sleep(.from_millis(5));
+            main.unpark();
+        })?;
+        scope(fn(s: &mut Scope): std.Result(void, SpawnError) |&woken| {
+            let sleeper = s.spawn(fn(): void |&woken| {
+                while (woken.load(.acquire) == 0) {
+                    park();
+                }
+            })?;
+            let mut theirs = sleeper.unparker();
+            defer theirs.deinit();
+            woken.store(1, .release);
+            theirs.unpark();
+            return .ok;
+        })?;
+        park();
+        (move waker).join();
+    }
+
+    test Unparker "outlives its thread, and wakes no one then" {
+        let done = spawn(
+            fn(): u32 {
+                return 4;
+            },
+            .{ .allocator = testing.allocator },
+        )?;
+        let mut theirs = done.unparker();
+        let mut copy = theirs.clone();
+        testing.expect_equal((move done).join(), 4)?;
+        theirs.unpark();
+        theirs.deinit();
+        theirs.deinit();
+        copy.unpark();
+        copy.deinit();
+        comptime testing.expect(@implements(Unparker, std.Send))?;
+        comptime testing.expect(@implements(Unparker, std.Sync))?;
+        comptime testing.expect(!@implements(Unparker, std.Copy))?;
+    }
+
+    test park_timeout "ends early when the thread is unparked" {
+        let mut me = current_unparker();
+        defer me.deinit();
+        let waker = spawn(fn(): void |mut main = me.clone()| {
+            defer main.deinit();
+            std.time.sleep(.from_millis(5));
+            main.unpark();
+        })?;
+        let began = std.time.Instant.now();
+        park_timeout(.from_secs(600));
+        testing.expect(began.elapsed() < Duration.from_secs(300))?;
+        (move waker).join();
+    }
+
+    /// The OS's own number for a thread, which no two running threads share. A thread that has
+    /// ended may give its number to a later one.
+    pub const Id = u64;
+
+    /// The calling thread's id, asked of the OS once.
+    threadlocal let mut own_id: Id = 0;
+
+    /// The calling thread's `Id`.
+    pub const current_id = fn(): Id {
+        if (own_id == 0) own_id = std.os.thread_id();
+        return own_id;
+    };
+
+    test current_id "differs between threads that run at once" {
+        let mine = current_id();
+        testing.expect_equal(current_id(), mine)?;
+        let theirs = (spawn(fn(): Id {
+            return current_id();
+        })?).join();
+        testing.expect(theirs != mine)?;
+        testing.expect(theirs != 0)?;
+    }
+
+    /// Lets another thread that is ready to run have the processor. It is a hint: the calling
+    /// thread may run on at once.
+    pub const yield_now = fn(): void {
+        std.os.yield_now();
+    };
+
+    test yield_now "returns" {
+        yield_now();
+    }
+
+    /// How many threads can run at the same moment, which is at least one. A sensible number of
+    /// workers for work that only computes.
+    pub const cpu_count = fn(): usize {
+        return std.os.cpu_count();
+    };
+
+    test cpu_count "is at least one" {
+        testing.expect(cpu_count() >= 1)?;
+    }
+
+    /// Blocks the calling thread for at least `duration`.
+    pub const sleep = std.time.sleep;
 }
