@@ -230,7 +230,8 @@ class member_list {
     auto add(std::string_view                      name,
              completion_kind                       kind,
              std::string                           detail,
-             stdx::option<sema::index::symbol_ref> symbol = stdx::none) -> void {
+             stdx::option<sema::index::symbol_ref> symbol = stdx::none,
+             completion_rank                       rank   = completion_rank::MEMBER) -> void {
         if (std::ranges::contains(seen_, name)) { return; }
         seen_.emplace_back(name);
         json item = {
@@ -239,7 +240,7 @@ class member_list {
             {"detail", std::move(detail)},
         };
         if (symbol) { attach_symbol(item, *symbol); }
-        out_.push_back(ranked(std::move(item), completion_rank::MEMBER));
+        out_.push_back(ranked(std::move(item), rank));
     }
 
     auto add_field(std::string_view name, stdx::option<types::type&> type) -> void {
@@ -247,7 +248,9 @@ class member_list {
     }
 
     // The ones of `members` that `reach_` can name
-    auto add_declared(const mod::module_t& owner, const ast::member_list& members) -> void {
+    auto add_declared(const mod::module_t&    owner,
+                      const ast::member_list& members,
+                      completion_rank         rank = completion_rank::MEMBER) -> void {
         for (const auto member : members) {
             const auto decl{owner.ast.get_as_opt<ast::decl_stmt>(member)};
             if (!decl || !decl->value) { continue; }
@@ -262,7 +265,7 @@ class member_list {
             const sema::index::symbol_ref declared{.owner = &owner,
                                                    .name  = ast::node_id{decl->name}};
             if (!fn) {
-                add(name->name, completion_kind_of(owner, *decl), {}, declared);
+                add(name->name, completion_kind_of(owner, *decl), {}, declared, rank);
                 continue;
             }
             add(name->name,
@@ -270,7 +273,8 @@ class member_list {
                 std::string{
                     owner.source_between(owner.ast.location_of(*decl->value),
                                          owner.ast.end_location_of(fn->explicit_return_type))},
-                declared);
+                declared,
+                rank);
         }
     }
 
@@ -323,9 +327,11 @@ class member_list {
     }
 
     // The methods of `block`, then what it leaves to its interface's defaults
-    auto add_block(const mod::module_t& owner, ast::node_id block) -> void {
+    auto add_block(const mod::module_t& owner,
+                   ast::node_id         block,
+                   completion_rank      rank = completion_rank::MEMBER) -> void {
         const auto& written{owner.ast.get_as<ast::impl_stmt>(block)};
-        add_declared(owner, written.members);
+        add_declared(owner, written.members, rank);
         if (reach_ == member_reach::IMPLICIT || !written.interface_type) { return; }
 
         // The interface is the head of what the block names, `I` of `I(T)`
@@ -540,10 +546,12 @@ auto receiver_member_completions(const mod::module_manager&                  man
     const auto& value_type{read_through(*typed)};
     bool        listed{add_value_members(members, relations, type_names, value_type)};
 
-    // An impl analysis applied to the type gives its methods to any type
+    // What an impl gives without naming the type is listed after the type's own members
     if (applied) {
         if (const auto sites{applied->find(&value_type)}; sites != applied->end()) {
-            for (const auto& site : sites->second) { members.add_block(*site.owner, site.block); }
+            for (const auto& site : sites->second) {
+                members.add_block(*site.owner, site.block, completion_rank::INHERITED);
+            }
             listed = listed || !sites->second.empty();
         }
     }

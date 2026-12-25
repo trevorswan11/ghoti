@@ -2416,3 +2416,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Items are copied bytewise, so the clone of an `ArrayList(ArrayList(u8))` shared the inner lists with the original, and freeing both freed them twice. It is `UNMET_BOUND` now. Clone each item into a new container instead
 - Fixed: checking a file could make the language server use memory without end where an `impl(T: type)` had a method that captured `T` and returned a type the impl also applied to (#1559). Such a method's body is now analyzed only once something calls it, as other methods of a parameterized impl are
 - **Breaking:** `HashTable` is move-only, as `HashMap` and `HashSet` are (#1559). It owns its memory, so freeing a copy and the original freed it twice. `move` hands one over and `clone` duplicates it
+- Completion after a value's `.` lists what an impl gives it without naming its type, such as `hash`, after the type's own members (#1559)
