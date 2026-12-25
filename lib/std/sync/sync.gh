@@ -7,6 +7,8 @@ import "mutex.gh" as mutex;
 import "condvar.gh" as condvar;
 import "rwlock.gh" as rwlock;
 import "once.gh" as once;
+import "semaphore.gh" as semaphore;
+import "barrier.gh" as barrier;
 
 pub const Arc = arc.Arc;
 pub const Weak = arc.Weak;
@@ -27,6 +29,8 @@ pub const RwLockReadGuard = rwlock.RwLockReadGuard;
 pub const RwLockWriteGuard = rwlock.RwLockWriteGuard;
 pub const OnceOver = once.OnceOver;
 pub const OnceCellOver = once.OnceCellOver;
+pub const SemaphoreOver = semaphore.SemaphoreOver;
+pub const BarrierOver = barrier.BarrierOver;
 
 test {
     import "arc.gh";
@@ -35,6 +39,8 @@ test {
     import "condvar.gh";
     import "rwlock.gh";
     import "once.gh";
+    import "semaphore.gh";
+    import "barrier.gh";
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -49,6 +55,8 @@ test {
     pub const RwLock = rwlock.RwLock;
     pub const Once = once.Once;
     pub const OnceCell = once.OnceCell;
+    pub const Semaphore = semaphore.Semaphore;
+    pub const Barrier = barrier.Barrier;
 
     test {
         import "futex.gh";

@@ -2470,3 +2470,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Both are made at compile time, so they can be globals with no start-up code
     - A `call` from inside its own call panics where runtime safety is on, and is a deadlock elsewhere. A `Once` is one word, and one more in a build with runtime safety, for the thread that runs the call
     - `OnceCell(T)` is `Sync` when `T: Send + Sync`. `std.sync.OnceOver(B)` and `OnceCellOver(T, B)` are the same over any backend
+- `std.Semaphore` and `std.Barrier` (#1395)
+    - `Semaphore.new(permits)` counts permits. `acquire()` takes one and waits while there are none, `try_acquire()` takes one only when it can at once, `acquire_timeout(limit)` returns whether it took one in time, and `release(n)` gives back `n`, one by default, from any thread. `available()` is the count right now. It isn't fair
+    - `Barrier.new(n)` holds threads back until `n` of them wait: `wait()` then returns in all of them, with true in one, the leader. The next `n` callers are the next round
+    - Both are `Send` and `Sync`. `std.sync.SemaphoreOver(B)` and `BarrierOver(B)` are the same over any backend

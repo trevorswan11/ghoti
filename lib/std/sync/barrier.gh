@@ -1,0 +1,208 @@
+//! Holds threads back until enough of them have arrived, and lets them go together.
+import std;
+@[testing] const testing = std.testing;
+
+const Backend = std.sync.Backend;
+
+/// How far the round a barrier is on has got
+const Round = struct {
+    /// Threads that wait in this round.
+    arrived: u32,
+    /// Which round it is, which a waiter sees change when it is let go.
+    number: u32,
+};
+
+/// A point that `size` threads pass together, over the backend `B`: each `wait` blocks until
+/// that many have called it, and then all of them go on.
+///
+/// ```ghoti
+/// let start: std.Barrier = .new(4);
+///
+/// // On each of four threads
+/// if (start.wait()) announce();
+/// ```
+///
+/// - One thread of each round is told it was the leader, by `wait` returning true
+/// - It is used again for the next round as it is: the next `size` callers pass together
+/// - A barrier of 0 or 1 holds no one back, and every caller is a leader
+pub const BarrierOver = fn(comptime B: type): type where B: Backend {
+    return struct {
+        round: std.sync.MutexOver(Round, std.sync.RawMutexOver(B)),
+        passed: std.sync.CondVarOver(B),
+        size: u32,
+
+        const Self = @This();
+
+        /// A barrier that `size` threads pass together.
+        pub const new = fn(size: u32): Self {
+            return .{
+                .round = .new(.{ .arrived = 0, .number = 0 }),
+                .passed = .new(),
+                .size = size,
+            };
+        };
+
+        /// Blocks until `size` threads wait here, this one included, then returns in each of
+        /// them. Returns true in the one that made up the number, the round's leader.
+        pub const wait = fn(&self): bool {
+            let mut guard = self.round.lock();
+            defer guard.unlock();
+            let number = guard.get().number;
+            guard.get().arrived += 1;
+            if (guard.get().arrived < self.size) {
+                while (guard.get().number == number) {
+                    self.passed.wait(&mut guard);
+                }
+                return false;
+            }
+            guard.get().arrived = 0;
+            guard.get().number +%= 1;
+            self.passed.notify_all();
+            return true;
+        };
+    };
+};
+
+impl(B: type) std.Deinit for BarrierOver(B) where B: Backend {
+    const TRIVIAL: bool = true;
+
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        _ = self;
+    };
+}
+
+@[testing] const Spun = BarrierOver(std.sync.SpinBackend);
+
+test BarrierOver "holds no one back when it is for one thread or none" {
+    let alone: Spun = .new(1);
+    testing.expect(alone.wait())?;
+    testing.expect(alone.wait(), "each caller is a round of its own")?;
+    let none: Spun = .new(0);
+    testing.expect(none.wait())?;
+
+    const led = fn(): bool {
+        let made: Spun = .new(1);
+        return made.wait();
+    }();
+    testing.expect(led)?;
+    comptime testing.expect(@implements(Spun, std.Sync))?;
+    comptime testing.expect(@implements(Spun, std.Send))?;
+    comptime testing.expect(!@implements(Spun, std.Copy))?;
+}
+
+@cfg (std.os.HAS_BACKEND) {
+    /// A point that a number of threads pass together.
+    pub const Barrier = BarrierOver(std.sync.OsBackend);
+
+    @[testing] let gate: Barrier = .new(4);
+    @[testing] let arrived: std.Atomic(u32) = .new(0);
+    @[testing] let early: std.Atomic(u32) = .new(0);
+
+    test Barrier "lets its threads go together, one of them the leader, round after round" {
+        const THREADS = 4;
+        const ROUNDS = 50;
+        arrived.store(0, .relaxed);
+        early.store(0, .relaxed);
+        let mut running: [THREADS]std.Option(std.Thread(u32)) = @splat(.none);
+        for (0..THREADS) |i| {
+            running[i] = .some(std.thread.spawn(
+                testing.allocator,
+                fn(): u32 {
+                    let mut led: u32 = 0;
+                    for (0..ROUNDS) |round| {
+                        _ = arrived.fetch_add(1, .seq_cst);
+                        if (gate.wait()) led += 1;
+                        // No one is past a round's barrier before all four reached it
+                        if (arrived.load(.seq_cst) < (round + 1) * THREADS) {
+                            _ = early.fetch_add(1, .relaxed);
+                        }
+                    }
+                    return led;
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        let mut leaders: u32 = 0;
+        for (0..THREADS) |i| {
+            leaders += (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        }
+        testing.expect_equal(leaders, ROUNDS)?;
+        testing.expect_equal(early.load(.relaxed), 0)?;
+    }
+
+    @[testing] const explorer = std.sync.testing;
+    @[testing] const Explored = BarrierOver(explorer.ExplorerBackend);
+
+    /// What the threads of an exploration saw at the barrier
+    @[testing] const Seen = struct { arrived: u32, leaders: u32, through: u32 };
+
+    @[testing] const pass = fn(line: &Explored, seen: &mut Seen, size: u32): void {
+        seen.arrived += 1;
+        if (line.wait()) seen.leaders += 1;
+        explorer.check(seen.arrived >= size, "a thread was let go before the rest arrived");
+        seen.through += 1;
+    };
+
+    test BarrierOver "lets two threads go together with one leader, in every order" {
+        let mut line: Explored = .new(2);
+        let mut seen: Seen = undefined;
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = 3 },
+            fn(run: &mut explorer.Run): void |&mut line, &mut seen| {
+                line = .new(2);
+                seen = .{ .arrived = 0, .leaders = 0, .through = 0 };
+                let other = run.spawn(fn(): void |&line, &mut seen| {
+                    pass(&line, &mut seen, 2);
+                });
+                pass(&line, &mut seen, 2);
+                other.join();
+                explorer.check(seen.leaders == 1, "a round has one leader");
+            },
+        )?;
+        testing.expect_equal(seen.through, 2)?;
+    }
+
+    test BarrierOver "passes three threads at a time, and the next round after them" {
+        let mut line: Explored = .new(3);
+        let mut seen: Seen = undefined;
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = 1 },
+            fn(run: &mut explorer.Run): void |&mut line, &mut seen| {
+                line = .new(3);
+                seen = .{ .arrived = 0, .leaders = 0, .through = 0 };
+                for (0..2) |_| {
+                    _ = run.spawn(fn(): void |&line, &mut seen| {
+                        pass(&line, &mut seen, 3);
+                    });
+                }
+                pass(&line, &mut seen, 3);
+            },
+        )?;
+        testing.expect_equal(seen.through, 3)?;
+        testing.expect_equal(seen.leaders, 1)?;
+
+        // Two rounds of two, by four threads in orders a seed picks
+        let mut pairs: Explored = .new(2);
+        let explored = explorer.explore(
+            testing.allocator,
+            .{ .mode = .random(.{ .seed = 0x3c6ef372fe94f82b, .runs = 300 }), .preemptions = 10 },
+            fn(run: &mut explorer.Run): void |&mut pairs, &mut seen| {
+                pairs = .new(2);
+                seen = .{ .arrived = 0, .leaders = 0, .through = 0 };
+                for (0..3) |_| {
+                    _ = run.spawn(fn(): void |&pairs, &mut seen| {
+                        if (pairs.wait()) seen.leaders += 1;
+                        seen.through += 1;
+                    });
+                }
+                if (pairs.wait()) seen.leaders += 1;
+                seen.through += 1;
+            },
+        )?;
+        testing.expect_equal(explored.schedules, 300)?;
+        testing.expect_equal(seen.through, 4)?;
+        testing.expect_equal(seen.leaders, 2)?;
+    }
+}
