@@ -775,6 +775,95 @@ extern("api-ms-win-core-synch-l1-2-0") const WakeByAddressAll: extern fn(
 
 const ERROR_TIMEOUT: u32 = 1460; /// the wait ran out of time
 
+/// What `CreateThread` starts, returning the thread's exit code.
+pub const ThreadStart = extern fn(arg: ^mut opaque) callconv(.winapi): u32;
+
+extern("kernel32") const CreateThread: extern fn(
+    attributes: ^mut opaque,
+    stack_size: usize,
+    start: ThreadStart,
+    arg: ^mut opaque,
+    flags: u32,
+    id: ^mut u32,
+) callconv(.winapi): Handle;
+extern("kernel32") const WaitForSingleObject: extern fn(
+    h: Handle,
+    timeout_ms: u32
+) callconv(.winapi): u32;
+extern("kernel32") const GetCurrentThread: extern fn() callconv(.winapi): Handle;
+extern("kernel32") const SetThreadDescription: extern fn(
+    thread: Handle,
+    description: ^u16,
+) callconv(.winapi): i32;
+extern("kernel32") const GetThreadDescription: extern fn(
+    thread: Handle,
+    description: ^mut ^mut u16,
+) callconv(.winapi): i32;
+extern("kernel32") const LocalFree: extern fn(memory: ^mut opaque) callconv(.winapi): ^mut opaque;
+extern("kernel32") const WideCharToMultiByte: extern fn(
+    code_page: u32,
+    flags: u32,
+    wide: ^u16,
+    wide_len: i32,
+    out: ^mut u8,
+    out_len: i32,
+    default_char: ^u8,
+    used_default: ^mut i32,
+) callconv(.winapi): i32;
+
+/// Starts a thread at `start(arg)` with `stack_size` bytes of stack reserved for it.
+pub const create_thread = fn(start: ThreadStart, arg: ^mut opaque, stack_size: usize): R(Handle) {
+    // Without this the size is how much to commit at once, and the reservation stays 1 MiB
+    const STACK_SIZE_PARAM_IS_A_RESERVATION: u32 = 0x10000;
+    let thread =
+        CreateThread(nullptr, stack_size, start, arg, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    return if (thread == nullptr) .err(@fromBackingInt(GetLastError())) else .ok(thread);
+};
+
+/// Blocks until the thread or process behind `h` has ended.
+pub const wait_for = fn(h: Handle): void {
+    _ = WaitForSingleObject(h, INFINITE);
+};
+
+/// The most bytes of a thread's name std passes on. Windows itself sets no limit.
+pub const THREAD_NAME_MAX: usize = 63;
+
+/// Names the calling thread with the zero-terminated UTF-8 `name`.
+pub const set_thread_name = fn(name: ^u8): void {
+    let mut wide: [THREAD_NAME_MAX + 1]u16 = undefined;
+    let n = MultiByteToWideChar(
+        CP_UTF8,
+        0,
+        name,
+        -1,
+        @ptrCast(^mut u16, ^mut wide),
+        @intCast(i32, wide.len),
+    );
+    if (n != 0) {
+        _ = SetThreadDescription(GetCurrentThread(), @ptrCast(^u16, ^wide));
+    }
+};
+
+/// Reads the calling thread's name into `buf` as UTF-8 and returns it, cut to what fits.
+pub const thread_name = fn(buf: []mut u8): []u8 {
+    let mut wide: ^mut u16 = nullptr;
+    if (GetThreadDescription(GetCurrentThread(), ^mut wide) < 0) return buf[..0];
+    defer _ = LocalFree(@ptrCast(^mut opaque, wide));
+    let mut units: usize = 0;
+    while (wide[units] != 0) : (units += 1) {}
+    let n = WideCharToMultiByte(
+        CP_UTF8,
+        0,
+        wide,
+        @intCast(i32, units),
+        buf.ptr,
+        @intCast(i32, buf.len),
+        nullptr,
+        nullptr,
+    );
+    return buf[..@intCast(usize, @max(n, 0))];
+};
+
 /// Blocks the calling thread while `*word == expected`, until a `futex_wake` on `word` or until
 /// `timeout_ns` has passed, rounded up to a millisecond. The check and the start of the wait are
 /// one step to a waker.
