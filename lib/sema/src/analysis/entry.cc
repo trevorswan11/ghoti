@@ -569,18 +569,10 @@ auto escaping_params(const module_t& m, inst_id func) -> std::vector<usize> {
     if (std::to_underlying(func) == 0 || m.tag_of(func) != tag::func) { return places; }
     record_reader rec{m, m.data_of(func).pl.extra};
     const auto    params{params_of(m, rec.body_field())};
-    rec.skip_body().skip_body().skip_u32().skip_u32();
-    for (const auto inst : rec.body_field()) {
-        if (m.tag_of(inst) != tag::attribute) { continue; }
-        record_reader attr{m, m.data_of(inst).pl.extra};
-        if (static_cast<ast::attribute_kind>(attr.u32_field()) != ast::attribute_kind::ESCAPING) {
-            continue;
-        }
-        for (const auto arg : attr.refs_field()) {
-            const auto named{as_inst(arg)};
-            const auto at{named ? std::ranges::find(params, *named) : params.end()};
-            if (at != params.end()) { places.emplace_back(at - params.begin()); }
-        }
+    for (usize i{0}; i < params.size(); ++i) {
+        record_reader param{m, m.data_of(params[i]).pl.extra};
+        param.skip_str().skip_body().skip_body();
+        if ((param.u32_field() & flags::PARAM_ESCAPING) != 0) { places.emplace_back(i); }
     }
     return places;
 }

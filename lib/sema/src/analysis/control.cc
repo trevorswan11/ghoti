@@ -793,6 +793,52 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
 }
 
 auto analyzer::reject_escaping_borrow(ref written, std::string_view callee) -> result<void> {
+    // A parameter handed on is whatever a caller wrote, which only its own mark gets checked
+    std::vector<ref>                      pending{written};
+    ankerl::unordered_dense::set<inst_id> visited;
+    while (!pending.empty()) {
+        const auto inst{as_inst(pending.back())};
+        pending.pop_back();
+        if (!inst || !visited.insert(*inst).second) { continue; }
+        const auto kind{mod().tag_of(*inst)};
+        if (kind == tag::move || kind == tag::load) {
+            pending.emplace_back(mod().data_of(*inst).un.operand);
+        } else if (kind == tag::let_value) {
+            auto rec{record(*inst)};
+            rec.skip_str();
+            DISCARD(rec.ref_field());
+            pending.emplace_back(*rec.ref_field());
+        }
+        if (kind != tag::param) { continue; }
+
+        auto       rec{record(*inst)};
+        const auto name{rec.str_field()};
+        rec.skip_body().skip_body();
+        const auto bits{rec.u32_field()};
+        if ((bits & (flags::PARAM_ESCAPING | flags::PARAM_SELF)) != 0) { continue; }
+        std::vector<diagnostic_fix> fixes;
+        const auto                  node{src_of(*inst).as_opt<ast::node_id>()};
+        if (node && (bits & flags::PARAM_COMPTIME_WRITTEN) == 0) {
+            const auto at{u_.source->ast.location_of(*node)};
+            fixes.emplace_back<diagnostic_fix>({
+                .title = fmt::format("Mark '{}' `@[escaping]`", name),
+                .edits = {{.span        = {at, at},
+                           .replacement = "@[escaping] ",
+                           .file        = u_.source->path}},
+            });
+        }
+        return comp_.report(
+            u_,
+            src_of(*inst),
+            sema::error::UNMARKED_ESCAPING_PARAMETER,
+            fmt::format("'{}' is handed on to '{}', which keeps it after this function returns; "
+                        "mark it `@[escaping]` so that what callers pass for it is checked too",
+                        name,
+                        callee),
+            stdx::none,
+            std::move(fixes));
+    }
+
     // What this function captured itself lives where it was made, further out than this frame
     const auto own{fn_ && fn_->env ? fn_->env->type->get_data().as_opt<types::closure_t>()
                                    : stdx::none};

@@ -1288,6 +1288,22 @@ auto parse_function_header(ast::parser& parser)
             // If there was no self parameter then we can't advance on the first pass
             if (!first || self) { parser.advance(); }
 
+            // A parameter's own attributes come ahead of everything else it has
+            stdx::option<attribute_list> attributes;
+            if (parser.current_token_is(syntax::token_type_t::AT_LBRACKET)) {
+                const auto open{parser.get_current_token()};
+                attributes.emplace(TRY(parse_attribute_list(parser)));
+                for (const auto& item : attributes->items) {
+                    const auto& spec{attribute_spec_of(item.kind)};
+                    if (static_cast<bool>(spec.targets & attribute_target::PARAM)) { continue; }
+                    return make_syntax_err(
+                        fmt::format("Attribute '{}' can't be written on a parameter", spec.name),
+                        syntax::error::MISPLACED_ATTRIBUTES,
+                        open);
+                }
+                parser.advance();
+            }
+
             bool is_comptime{false};
             if (parser.current_token_is(syntax::token_type_t::COMPTIME)) {
                 is_comptime = true;
@@ -1372,6 +1388,7 @@ auto parse_function_header(ast::parser& parser)
                                                 is_pack,
                                                 is_comptime)};
             param.default_value = default_value;
+            param.attributes    = std::move(attributes);
             attach_param_doc(name);
             if (!parser.peek_token_is(syntax::token_type_t::RPAREN)) {
                 TRY(parser.expect_peek(syntax::token_type_t::COMMA));

@@ -57,7 +57,7 @@ std.thread.scope(fn(s: &mut std.thread.Scope): Result(void, std.thread.SpawnErro
 		<li><code>scope</code> returns what its body returned</li>
 		<li>What a scoped thread borrows has to be declared outside the <code>scope</code> call. A local of the body is gone when the body returns, which is before the scope joins, so a closure written there that captures one by reference is <code>{ "ILLEGAL_CLOSURE_ESCAPE" }</code></li>
 	</ul>
-	<p>That last rule is the <code>{ "@[escaping(f)]" }</code> attribute, which any function can use. It names parameters the function keeps after its caller has returned. A closure written in the calling function and passed for one may not capture that function's own locals or parameters by reference. What the calling function captured itself, from further out, is fine.</p>
+	<p>That last rule is the <code>{ "@[escaping]" }</code> attribute, which any function can put on a parameter it keeps after its caller has returned. A closure written in the calling function and passed there may not capture that function's own locals or parameters by reference. What the calling function captured itself, from further out, is fine. A function that hands its own parameter on to an escaping one marks it too, so the rule holds through wrappers.</p>
 	<h2>Parking</h2>
 	<ul>
 		<li><code>{ "std.thread.park()" }</code> blocks the calling thread until its <code>Unparker</code> is used. <code>{ "park_timeout(d)" }</code> also gives up after <code>d</code></li>

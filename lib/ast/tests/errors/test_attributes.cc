@@ -38,6 +38,15 @@ TEST_CASE("An attribute list may not be empty") {
         syntax::diagnostic{syntax::error::MISPLACED_ATTRIBUTES, std::pair{0UZ, 0UZ}});
 }
 
+TEST_CASE("A parameter takes only the attributes made for one") {
+    helpers::test_parser_fail(
+        "const f = fn(@[discardable] x: i32): void {};",
+        syntax::diagnostic{syntax::error::MISPLACED_ATTRIBUTES, std::pair{0UZ, 13UZ}});
+    helpers::test_parser_fail(
+        "const f = fn(@[escaping(x)] x: i32): void {};",
+        syntax::diagnostic{syntax::error::ATTRIBUTE_ARITY, std::pair{0UZ, 15UZ}});
+}
+
 TEST_CASE("An attribute list must precede a declaration or function literal") {
     helpers::test_parser_fail(
         "@[discardable] 1 + 2;",

@@ -81,7 +81,7 @@ constexpr auto TUPLE_FLAGS{std::to_array<std::string_view>({"extern", "spread"})
 constexpr auto AWAIT_FLAGS{std::to_array<std::string_view>({"", "", "", "", "place", "cleanup"})};
 constexpr auto ENUM_FLAGS{std::to_array<std::string_view>({"non_exhaustive", "move_only"})};
 constexpr auto PARAM_FLAGS{std::to_array<std::string_view>(
-    {"comptime", "comptime_written", "pack", "self", "discarded", "written"})};
+    {"comptime", "comptime_written", "pack", "self", "discarded", "written", "escaping"})};
 constexpr auto RANGE_FLAGS{std::to_array<std::string_view>({"inclusive", "", "", "", "place"})};
 constexpr auto LOOP_FLAGS{
     std::to_array<std::string_view>({"unroll", "do_while", "unwraps", "has_cond"})};

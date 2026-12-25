@@ -1759,15 +1759,21 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
         }
         const auto  idx{i - lead};
         const auto& param{node.parameters[idx]};
+        const auto  attributes{param.attributes
+                                   ? doc_manager_.concat({attribute_list_doc(*param.attributes),
+                                                          doc_manager_.text(" ")})
+                                   : doc_manager_.nil()};
         // An untyped pack (`rest...`) has no type to render at all.
         if (param.is_pack && !param.explicit_type) {
             return doc_manager_.concat(
-                {doc_manager_.text(param.is_comptime_written ? "comptime " : ""),
+                {attributes,
+                 doc_manager_.text(param.is_comptime_written ? "comptime " : ""),
                  format(param.name),
                  doc_manager_.text("...")});
         }
         return doc_manager_.concat(
-            {doc_manager_.text(param.is_comptime_written ? "comptime " : ""),
+            {attributes,
+             doc_manager_.text(param.is_comptime_written ? "comptime " : ""),
              format(param.name),
              doc_manager_.text(": "),
              format_param_type(*param.explicit_type, impl_bound_for(idx)),

@@ -287,6 +287,7 @@ enum : u32 {
     PARAM_SELF             = 1U << 3,
     PARAM_DISCARDED        = 1U << 4,
     PARAM_WRITTEN          = 1U << 5,
+    PARAM_ESCAPING         = 1U << 6,
 
     // slice, range
     INCLUSIVE = 1U << 0,
