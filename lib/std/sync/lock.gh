@@ -234,4 +234,100 @@ impl(B: type) std.Deinit for RawMutexOver(B) where B: Backend {
         guarded.unlock();
         testing.expect((move waiter).join())?;
     }
+
+    @[testing] const explorer = std.sync.testing;
+    @[testing] const Explored = RawMutexOver(explorer.ExplorerBackend);
+
+    /// Has `threads` threads each take `mutex`, count themselves in and out, and let go
+    @[testing] const take_turns = fn(
+        run: &mut explorer.Run,
+        mutex: &Explored,
+        threads: usize,
+        inside: &mut u32,
+        total: &mut u32,
+    ): void {
+        inside = 0;
+        total = 0;
+        for (0..threads) |_| {
+            _ = run.spawn(fn(): void |mutex, mut inside, mut total| {
+                mutex.lock();
+                inside += 1;
+                explorer.pause();
+                explorer.check(inside == 1, "two threads hold the mutex at once");
+                total += 1;
+                inside -= 1;
+                mutex.unlock();
+            });
+        }
+    };
+
+    test RawMutexOver "lets one thread in and loses no wake, in every order of its steps" {
+        let mutex: Explored = .new();
+        let mut inside: u32 = 0;
+        let mut total: u32 = 0;
+        // A thread left waiting for a wake that never comes is a failure of the exploration
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = 3 },
+            fn(run: &mut explorer.Run): void |&mutex, &mut inside, &mut total| {
+                take_turns(run, &mutex, 2, &mut inside, &mut total);
+            },
+        )?;
+        testing.expect_equal(total, 2)?;
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = 2 },
+            fn(run: &mut explorer.Run): void |&mutex, &mut inside, &mut total| {
+                take_turns(run, &mutex, 3, &mut inside, &mut total);
+            },
+        )?;
+        testing.expect_equal(total, 3)?;
+        testing.expect(!mutex.is_locked())?;
+    }
+
+    test RawMutexOver "holds with more threads and more switches, in orders a seed picks" {
+        let mutex: Explored = .new();
+        let mut inside: u32 = 0;
+        let mut total: u32 = 0;
+        let explored = explorer.explore(
+            testing.allocator,
+            .{ .mode = .random(.{ .seed = 0x6a09e667f3bcc908, .runs = 400 }), .preemptions = 12 },
+            fn(run: &mut explorer.Run): void |&mutex, &mut inside, &mut total| {
+                take_turns(run, &mutex, 4, &mut inside, &mut total);
+            },
+        )?;
+        testing.expect_equal(explored.schedules, 400)?;
+        testing.expect_equal(total, 4)?;
+    }
+
+    test RawMutexOver "is taken by `try_lock` only while no thread holds it, in every order" {
+        let mutex: Explored = .new();
+        let mut inside: u32 = 0;
+        let mut took: u32 = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = 3 },
+            fn(run: &mut explorer.Run): void |&mutex, &mut inside, &mut took| {
+                inside = 0;
+                let holder = run.spawn(fn(): void |&mutex, &mut inside| {
+                    mutex.lock();
+                    inside += 1;
+                    explorer.pause();
+                    inside -= 1;
+                    mutex.unlock();
+                });
+                if (mutex.try_lock()) {
+                    explorer.check(inside == 0, "`try_lock` took a mutex that was held");
+                    took += 1;
+                    inside += 1;
+                    explorer.pause();
+                    inside -= 1;
+                    mutex.unlock();
+                }
+                holder.join();
+                explorer.check(!mutex.is_locked(), "the mutex is held with no holder left");
+            },
+        )?;
+        testing.expect(took > 0)?;
+    }
 }
