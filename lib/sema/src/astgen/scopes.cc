@@ -133,10 +133,16 @@ auto generator::announce_later(const std::vector<ast::stmt_handle>& statements) 
     auto& current{*scopes_.back()};
     for (const auto stmt : statements) {
         if (const auto decl{ast_.get_as_opt<ast::decl_stmt>(stmt)}) {
-            current.later.try_emplace(name_of(decl->name), location_of(decl->name));
+            const bool is_type{decl->value && decl->value->any<ast::struct_expr,
+                                                               ast::union_expr,
+                                                               ast::enum_expr,
+                                                               ast::interface_expr>()};
+            current.later.try_emplace(name_of(decl->name),
+                                      later_declaration{location_of(decl->name), is_type});
         } else if (const auto import{ast_.get_as_opt<ast::import_stmt>(stmt)}) {
             if (const auto named{import->get_name(ast_)}) {
-                current.later.try_emplace(named->second, import_location(stmt, *import));
+                current.later.try_emplace(named->second,
+                                          later_declaration{import_location(stmt, *import)});
             }
         }
     }
@@ -155,7 +161,13 @@ auto generator::lookup(std::string_view name) -> lookup_result {
         }
         if (orders_bindings(s->kind)) {
             if (const auto later{s->later.find(name)}; later != s->later.end()) {
-                return used_before_declaration{later->second};
+                used_before_declaration early{later->second.at};
+                for (const auto& boundary : crossed) {
+                    if (later->second.is_type && boundary->is_aggregate) {
+                        early.from_type.emplace(boundary->type_name);
+                    }
+                }
+                return early;
             }
         }
         if (s->is_boundary) { crossed.emplace_back(s.get()); }

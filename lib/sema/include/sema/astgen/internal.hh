@@ -104,6 +104,12 @@ struct listed_capture {
     source_location            at{};
 };
 
+// A local declared further on in its block
+struct later_declaration {
+    source_location at{};
+    bool            is_type{false};
+};
+
 struct scope {
     scope_kind       kind{scope_kind::BLOCK};
     bool             is_boundary{false};  // a function, or an aggregate's namespace
@@ -112,9 +118,9 @@ struct scope {
     std::string_view type_name{};     // the aggregate's declared name, which members can't take
     stdx::option<binding> own_type{}; // a local type's name inside itself, which a member may hide
 
-    std::vector<binding>                                            bindings;
-    ankerl::unordered_dense::map<std::string_view, u32>             index;
-    ankerl::unordered_dense::map<std::string_view, source_location> later; // declared further on
+    std::vector<binding>                                              bindings;
+    ankerl::unordered_dense::map<std::string_view, u32>               index;
+    ankerl::unordered_dense::map<std::string_view, later_declaration> later; // declared further on
 
     std::vector<capture_slot>                           captures;
     ankerl::unordered_dense::map<std::string_view, u32> capture_index;
@@ -133,6 +139,8 @@ struct lookup_hit {
 
 struct used_before_declaration {
     source_location declared_at;
+    // The local type whose body names the later one, when that is a type too
+    stdx::option<std::string_view> from_type{};
 };
 
 using lookup_result = stdx::variant<stdx::monostate, lookup_hit, used_before_declaration>;

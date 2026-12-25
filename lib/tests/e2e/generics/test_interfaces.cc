@@ -1584,4 +1584,58 @@ TEST_CASE("an impl's method matches a signature that names an associated type or
     CHECK(helpers::raised(program("i64"), sema::error::IMPL_SIGNATURE_MISMATCH));
 }
 
+TEST_CASE("a `dyn` or a bound names an interface a constructor makes") {
+    const auto [taken, passed]{GENERATE(table<std::string_view, std::string_view>({
+        {"&dyn Conv(i32)", "&S{}"},
+        {"&dyn Conv(i32)(Out = u8)", "&S{}"},
+        {"&dyn ns.Conv(i32)(Out = u8)", "&S{}"},
+        {"&dyn ns.Conv(ns.id(i32))(Out = u8)", "&S{}"},
+        {"impl Conv(i32)", "S{}"},
+        {"impl Conv(i32)(Out = u8)", "S{}"},
+        {"impl (Conv(i32)(Out = u8) + Other)", "S{}"},
+    }))};
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const Conv = fn(comptime T: type): type {{
+            return interface {{ Out: type = u8; pub const to = fn(&self): T; }};
+        }};
+        const ns = struct {{
+            pub const Conv = Conv_;
+            pub const id = fn(comptime T: type): type {{ return T; }};
+        }};
+        const Conv_ = Conv;
+        const Other = interface {{}};
+        const S = struct {{}};
+        impl Conv(i32) for S {{ const Out: type = u8; pub const to = fn(&self): i32 {{ return 5; }}; }}
+        impl Other for S {{}}
+        const go = fn(v: {}): i32 {{ return v.to(); }};
+        const Alias = &dyn Conv(i32);
+        pub const main = fn(): i32 {{ let a: Alias = &S{{}}; return go({}) * 10 + a.to(); }};
+    )",
+                                               taken,
+                                               passed)) == 55);
+}
+
+TEST_CASE("a binding on a constructed interface is checked like any other") {
+    const auto [taken, passed, code]{
+        GENERATE(table<std::string_view, std::string_view, sema::error>({
+            {"&dyn Conv(i32)(Out = u16)", "&S{}", sema::error::TYPE_MISMATCH},
+            {"&dyn Conv(i32)(None = u8)", "&S{}", sema::error::DYN_UNBOUND_ASSOC},
+            {"&dyn Conv(i32)", "&S{}", sema::error::DYN_UNBOUND_ASSOC},
+            {"&dyn Conv(i64)(Out = u8)", "&S{}", sema::error::TYPE_MISMATCH},
+            {"impl Conv(i32)(Out = u16)", "S{}", sema::error::UNSATISFIED_BOUND},
+        }))};
+    CHECK(helpers::raised(fmt::format(R"(
+        const Conv = fn(comptime T: type): type {{
+            return interface {{ Out: type; pub const to = fn(&self): T; }};
+        }};
+        const S = struct {{}};
+        impl Conv(i32) for S {{ const Out: type = u8; pub const to = fn(&self): i32 {{ return 5; }}; }}
+        const go = fn(v: {}): void {{ _ = v; }};
+        pub const main = fn(): i32 {{ go({}); return 0; }};
+    )",
+                                      taken,
+                                      passed),
+                          code));
+}
+
 } // namespace ghoti::tests

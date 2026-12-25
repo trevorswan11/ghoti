@@ -6,6 +6,7 @@
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
+#include <stdx/types.hh>
 
 #include "ast/expression.hh"
 #include "ast/handle.hh"
@@ -156,22 +157,63 @@ auto explicit_function_type::parse(ast::parser& parser, bool allow_trailing_brac
                                   .has_explicit_conv    = has_explicit_conv};
 }
 
+namespace {
+
+// Whether `(Name =` comes next, which opens bindings where any other `(` calls a constructor
+[[nodiscard]] auto binding_list_ahead(ast::parser& parser) -> bool {
+    using tt = syntax::token_type_t;
+    const ast::parser::transaction tx{parser};
+    for (const auto next : {tt::LPAREN, tt::IDENT, tt::ASSIGN}) {
+        if (!parser.peek_token_is(next)) { return false; }
+        parser.advance();
+    }
+    return true;
+}
+
+// Whether `(` comes next and an argument follows it, as `I()` is `I` with nothing bound
+[[nodiscard]] auto arguments_ahead(ast::parser& parser) -> bool {
+    using tt = syntax::token_type_t;
+    if (!parser.peek_token_is(tt::LPAREN) || binding_list_ahead(parser)) { return false; }
+    const ast::parser::transaction tx{parser};
+    parser.advance();
+    return !parser.peek_token_is(tt::RPAREN);
+}
+
+} // namespace
+
 auto explicit_dyn_type::parse(ast::parser& parser, bool allow_trailing_brace)
     -> stdx::result<explicit_dyn_type, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     parser.advance(); // current == first name token
     const auto  name_start{parser.get_current_token()};
     expr_handle name{TRY(identifier_expr::parse(parser))};
-    while (parser.peek_token_is(syntax::token_type_t::DOT)) {
-        parser.advance(); // current == .
-        name = TRY(dot_expr::parse(parser, name));
+    {
+        const ast::parser::type_expression_scope type_scope{parser};
+        while (true) {
+            if (parser.peek_token_is(syntax::token_type_t::DOT)) {
+                parser.advance(); // current == .
+                name = TRY(dot_expr::parse(parser, name));
+            } else if (arguments_ahead(parser)) {
+                parser.advance(); // current == (
+                name = TRY(call_expr::parse(parser, name));
+            } else {
+                break;
+            }
+        }
     }
     const type_modifier value_mod{};
-    const auto          interface_type{
-        name.is<dot_expr>()
-            ? parser.add_type<dot_expr>(name_start, value_mod, parser.get_node<dot_expr>(*name))
-            : parser.add_type<identifier_expr>(
-                  name_start, value_mod, parser.get_node<identifier_expr>(*name))};
+    const auto          interface_type{[&] {
+        if (name.is<dot_expr>()) {
+            return parser.add_type<dot_expr>(
+                name_start, value_mod, parser.get_node<dot_expr>(*name));
+        }
+        if (name.is<call_expr>()) {
+            return parser.add_type<call_expr>(
+                name_start, value_mod, parser.get_node<call_expr>(*name));
+        }
+        return parser.add_type<identifier_expr>(
+            name_start, value_mod, parser.get_node<identifier_expr>(*name));
+    }()};
 
     std::vector<explicit_dyn_type::assoc_binding> assoc_bindings;
     bool                                          assoc_bindings_force_break{false};
@@ -203,22 +245,31 @@ auto explicit_dyn_type::parse(ast::parser& parser, bool allow_trailing_brace)
 
 namespace {
 
-// Whether `I(Name =` or `a.I(Name =` comes next, which only a bound with bindings starts
+// Whether `I(Name =`, `a.I(Name =` or `I(T)(Name =` comes next, which only bindings start
 [[nodiscard]] auto bindings_ahead(ast::parser& parser) -> bool {
     using tt = syntax::token_type_t;
     const ast::parser::transaction tx{parser};
     if (!parser.peek_token_is(tt::IDENT)) { return false; }
     parser.advance();
-    while (parser.peek_token_is(tt::DOT)) {
-        parser.advance();
-        if (!parser.peek_token_is(tt::IDENT)) { return false; }
-        parser.advance();
+    while (true) {
+        if (parser.peek_token_is(tt::DOT)) {
+            parser.advance();
+            if (!parser.peek_token_is(tt::IDENT)) { return false; }
+            parser.advance();
+            continue;
+        }
+        if (!parser.peek_token_is(tt::LPAREN)) { return false; }
+        if (binding_list_ahead(parser)) { return true; }
+
+        // Past the arguments a constructor is called with
+        usize open{0};
+        do {
+            if (parser.peek_token_is(tt::END)) { return false; }
+            if (parser.peek_token_is(tt::LPAREN)) { ++open; }
+            if (parser.peek_token_is(tt::RPAREN)) { --open; }
+            parser.advance();
+        } while (open != 0);
     }
-    for (const auto next : {tt::LPAREN, tt::IDENT, tt::ASSIGN}) {
-        if (!parser.peek_token_is(next)) { return false; }
-        parser.advance();
-    }
-    return true;
 }
 
 } // namespace
