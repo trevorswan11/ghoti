@@ -135,7 +135,7 @@ std.mem.swap(&mut a, &mut b);` }
 			</ul>
 		</li>
 		<li><code>std.Clone</code> is how a move-only type is duplicated on purpose: <code>clone(&amp;self, cx)</code>, where <code>cx</code> is what the type needs, such as an allocator</li>
-		<li>In std, the owning types are move-only: <code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code>, <code>std.io.File</code>, the sockets, and the event loop's <code>Loop</code>, <code>Task</code> and <code>Group</code></li>
+		<li>In std, the owning types are move-only: <code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code>, <code>HashTable</code>, <code>std.io.File</code>, the sockets, and the event loop's <code>Loop</code>, <code>Task</code> and <code>Group</code></li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">
