@@ -341,7 +341,7 @@ auto generator::identifier(const source& src, source_location at, std::string_vi
                                   at};
         if (early->from_type && !early->from_type->empty()) {
             reported.with_note(fmt::format(
-                "declare '{0}' before '{1}', or both inside one struct if each names the other: a "
+                "declare '{}' before '{}', or both inside one struct if each names the other as a "
                 "struct's members can name each other in any order",
                 name,
                 *early->from_type));
