@@ -66,8 +66,9 @@ const AllocError = mem.AllocError;
 
         /// Returns a copy of the list in a new allocation with the same capacity.
         ///
-        /// Items are copied bytewise, so anything they own is shared with the original.
-        pub const clone = fn(&self, allocator: Allocator): Result(Self) {
+        /// Items have to be `Copy`, as a list that owned the same things as another would free them
+        /// twice.
+        pub const clone = fn(&self, allocator: Allocator): Result(Self) where T: std.Copy {
             let mut copy = Self.with_capacity(allocator, self.capacity)?;
             copy.extend_from_slice_assume_capacity(self.items);
             return .ok(copy);
@@ -318,7 +319,7 @@ const AllocError = mem.AllocError;
     };
 };
 
-impl(T: type) std.Clone for ArrayList(T) where (@sizeOf(T) > 0) {
+impl(T: type) std.Clone for ArrayList(T) where T: std.Copy, (@sizeOf(T) > 0) {
     const Context = Allocator;
     const Error = AllocError;
 }
@@ -622,6 +623,20 @@ test ArrayList "is cloned on purpose, and never copied" {
     defer c.deinit(allocator);
     c.push(allocator, 'e')?;
     testing.expect_equal(c.items.len, 5)?;
+}
+
+test ArrayList "is cloned only when its items are Copy" {
+    comptime testing.expect(@implements(ArrayList([]u8), std.Clone))?;
+    comptime testing.expect(!@implements(ArrayList(ArrayList(u8)), std.Clone))?;
+    comptime testing.expect(!@implements(ArrayList(std.Arc(u32)), std.Clone))?;
+
+    let nested: ArrayList(ArrayList(u8)) = .new();
+    testing.expect_equal(
+        @compileErrors({
+            _ = nested.clone(testing.allocator);
+        }),
+        &.{ .unmet_bound },
+    )?;
 }
 
 test ArrayList "holds move-only items, handing each on once" {
