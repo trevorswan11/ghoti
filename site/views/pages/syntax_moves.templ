@@ -150,6 +150,8 @@ std.mem.swap(&mut a, &mut b);` }
 				<li>Every type that is <code>Copy</code> and <code>Owned</code> has one that does nothing. A move-only type writes its own, or <code>{ "impl std.Deinit for T {}" }</code> where its body already has a <code>deinit</code> of this shape</li>
 				<li>A container of a move-only type that has none is an error, as what its items own would leak</li>
 				<li>A slice is left alone, since its type doesn't say who owns it</li>
+				<li><code>{ "@[derive(std.Deinit, std.Clone)]" }</code> goes field by field. A slice or a reference is marked <code>{ "@[mark(std.Borrowed)]" }</code>, and is then left alone and shared</li>
+				<li>A derived one is an error where the fields don't show what the type owns, as in <code>{ "@[move_only] struct { fd: i32 }" }</code></li>
 			</ul>
 		</li>
 		<li>In std, the owning types are move-only: <code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code>, <code>HashTable</code>, <code>std.io.File</code>, the sockets, and the event loop's <code>Loop</code>, <code>Task</code> and <code>Group</code></li>

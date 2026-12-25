@@ -246,7 +246,8 @@ auto comp::impls::analyze_defaults(impl_instance& impl) -> void {
         const bool written{ns && std::ranges::any_of(ns->decls, [&](decl_id member) {
                                return m.string(m.decl_at(member).name) == method.name;
                            })};
-        if (written) { continue; }
+        // The target's own method takes the default's place too
+        if (written || comp::conformance{c_}.met_by_body(impl, method.name)) { continue; }
         const auto value{default_method(impl, method.name)};
         if (value && *value) { comp::bounded_bodies{c_}.note_if_generic(**value); }
     }

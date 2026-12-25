@@ -155,4 +155,21 @@ TEST_CASE("`@TypeOf(@field(x, name))` leaves a later use of `x` reading `x`") {
     )") == 34);
 }
 
+TEST_CASE("Assigning a union's field through `@field` makes it the active one") {
+    CHECK(helpers::compile_and_run(R"(
+const U = union(enum) { label: u64, size: u32, none: void };
+const set = fn(u: &mut U, comptime name: []u8, v: u32): void { @field(u, name) = v; };
+pub const main = fn(): i32 {
+    let mut u: U = .none;
+    set(&mut u, "size", 7);
+    let mut w: U = .{ .label = 1 };
+    @field(w, "size") = 30;
+    @field(w, "size") += 5;
+    let first = match (u) { .size(|n|) => @intCast(i32, n), _ => 100 };
+    let second = match (w) { .size(|n|) => @intCast(i32, n), _ => 100 };
+    return first + second;
+};
+)") == 42);
+}
+
 } // namespace ghoti::tests

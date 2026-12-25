@@ -1019,4 +1019,21 @@ pub const s = show(.{ 1, true });
     CHECK(tuple.errors[0].get_fixes().empty());
 }
 
+TEST_CASE("A default isn't checked for a type whose own method takes its place") {
+    constexpr std::string_view source{R"(
+const I = interface {
+    pub const f = fn(&self): i32 { @compileError("write your own"); };
+};
+)"};
+    helpers::expect_accepted(std::string{source} + R"(
+const A = struct { a: i32, pub const f = fn(&self): i32 { return self.a; }; };
+impl I for A {}
+)");
+    CHECK(helpers::raised(std::string{source} + R"(
+const A = struct { a: i32 };
+impl I for A {}
+)",
+                          sema::error::COMPILE_ERROR_REACHED));
+}
+
 } // namespace ghoti::tests

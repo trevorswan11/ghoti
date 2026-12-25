@@ -2173,7 +2173,15 @@ auto analyzer::check_range_copy(inst_id view, ref from_ref, const operand& from,
 
 auto analyzer::store_target(ref lhs_ref, const source& src) -> result<operand> {
     // `@field(x, name)` lowers as a read, so the field's place is found here
-    if (auto field{TRY(field_builtin_place(lhs_ref))}) { return std::move(*field); }
+    if (auto field{TRY(field_builtin_place(lhs_ref))}) {
+        const auto slot{field->as_opt<place>()};
+        if (!slot || !slot->pending) { return std::move(*field); }
+
+        // Writing a union's field makes it the active one, as `x.name = v` does
+        builder_.emit_set_union_tag(slot->pending->union_address,
+                                    static_cast<u32>(slot->pending->index));
+        return operand{settle(*slot)};
+    }
     return resolve(lhs_ref, src);
 }
 

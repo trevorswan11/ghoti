@@ -2,6 +2,7 @@
 #include <string>
 #include <utility>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "helpers/analysis.hh"
@@ -29,11 +30,13 @@ namespace {
 
 TEST_CASE("std's tests analyze with the entry code") {
     const auto outcome{diff_std(UNWRAP(mod::find_stdlib()), {.testing = true, .entry = true})};
+    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
 TEST_CASE("std analyzes as a library") {
     const auto outcome{diff_std(UNWRAP(mod::find_stdlib()), {})};
+    INFO(outcome.detail);
     CHECK(builds(outcome));
 }
 
