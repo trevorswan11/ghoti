@@ -115,6 +115,19 @@ TEST_CASE("A local const function calling a later one is used before its declara
                    {{error::ILLEGAL_FIELD_ORDER_DEPENDENCY, std::pair{1UZ, 33UZ}}});
 }
 
+TEST_CASE("A local type naming a later one says how two can name each other") {
+    const auto notes{[](std::string_view body) {
+        const auto found{helpers::analysis_diagnostics(
+            fmt::format("pub const main = fn(): void {{ {} }};", body))};
+        REQUIRE(found.errors.size() == 1);
+        CHECK(found.errors[0].get_error() == error::ILLEGAL_FIELD_ORDER_DEPENDENCY);
+        return found.errors[0].get_notes().size();
+    }};
+    CHECK(notes("const A = struct { b: ^B }; const B = struct { a: ^A }; _ = B; _ = A;") == 1);
+    CHECK(notes("const A = struct { x: [n]u8 }; const n = 3; _ = n; _ = A;") == 0);
+    CHECK(notes("let x: ^B = undefined; const B = struct {}; _ = x; _ = B;") == 0);
+}
+
 TEST_CASE("Module scope is order independent") {
     check_lowers("const a = b + 1;\nconst b = 2;\nconst f = fn(): i32 { return g(); };\n"
                  "const g = fn(): i32 { return a; };");

@@ -336,10 +336,17 @@ auto generator::identifier(const source& src, source_location at, std::string_vi
         }
     }
     if (const auto early{found.as_opt<used_before_declaration>()}) {
-        report(at,
-               sema::error::ILLEGAL_FIELD_ORDER_DEPENDENCY,
-               "'{}' is used before its declaration",
-               name);
+        sema::diagnostic reported{fmt::format("'{}' is used before its declaration", name),
+                                  sema::error::ILLEGAL_FIELD_ORDER_DEPENDENCY,
+                                  at};
+        if (early->from_type && !early->from_type->empty()) {
+            reported.with_note(fmt::format(
+                "declare '{0}' before '{1}', or both inside one struct if each names the other: a "
+                "struct's members can name each other in any order",
+                name,
+                *early->from_type));
+        }
+        diags_.emplace_back(std::move(reported));
         return {add(tag::poison, {}, src), false};
     }
     if (name == "builtin") {
