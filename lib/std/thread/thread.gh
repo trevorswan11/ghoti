@@ -672,6 +672,10 @@ pub const SpawnError = enum : u8 {
         allocator: Allocator,
         /// The threads spawned here, newest first.
         newest: ^mut Header,
+        /// Which of its thread's scopes this is, which no other one on that thread ever was.
+        id: u64,
+        /// The scope this one's `scope` call was made inside, on the same thread.
+        outer: ^Scope,
 
         /// Runs `f` on a new thread that the scope joins when it ends.
         ///
@@ -693,7 +697,7 @@ pub const SpawnError = enum : u8 {
             header.os_thread = thread.handle;
             header.next = self.newest;
             self.newest = header;
-            return .ok(.{ .shared = thread.shared });
+            return .ok(.{ .shared = thread.shared, .scope = self.id });
         };
 
         /// Joins every thread that wasn't joined by its handle, and frees what each left.
@@ -711,13 +715,33 @@ pub const SpawnError = enum : u8 {
     /// A thread of a `Scope`, whose closure returns an `R`.
     ///
     /// `join` waits for it before the scope would. The handle belongs to its scope: it stays on
-    /// the thread that made it, and must not be kept past the `scope` call.
+    /// the thread that made it, and is of no use once the `scope` call has returned, which frees
+    /// the thread. Every method panics on a handle kept past that, however it got out.
     @[move_only] pub const ScopedThread = fn(comptime R: type): type {
         return struct {
             shared: ^mut Shared(R),
+            /// The `id` of the scope it was spawned on.
+            scope: u64,
+
+            /// Whether the scope it was spawned on is one the calling thread is still inside.
+            const in_scope = fn(&self): bool {
+                let mut at = innermost;
+                while (at != nullptr) : (at = at.outer) {
+                    if (at.id == self.scope) return true;
+                }
+                return false;
+            };
+
+            /// Panics on a handle whose scope has ended, since `shared` is freed by then.
+            const check = fn(&self): void {
+                if (!self.in_scope()) {
+                    @panic("a scoped thread's handle was used after its `scope` call returned");
+                }
+            };
 
             /// Waits for the thread to finish and returns what its closure returned.
             pub const join = fn(self): R {
+                self.check();
                 let header = ^mut self.shared.header;
                 native.join(header.os_thread);
                 // The scope frees the thread when it ends, and must not join it again
@@ -727,16 +751,24 @@ pub const SpawnError = enum : u8 {
 
             /// Whether the thread's closure has returned, so that `join` wouldn't wait long.
             pub const is_finished = fn(&self): bool {
+                self.check();
                 return self.shared.finished.load(.acquire);
             };
 
             /// A handle that wakes the thread from `park`, good for as long as it is kept.
             pub const unparker = fn(&self): Unparker {
+                self.check();
                 self.shared.header.hold();
                 return .{ .header = ^mut self.shared.header };
             };
         };
     };
+
+    /// The scope whose body the calling thread is running, innermost of those it is inside.
+    threadlocal let mut innermost: ^Scope = nullptr;
+
+    /// How many scopes the calling thread has made, which numbers the next one.
+    threadlocal let mut scopes_made: u64 = 0;
 
     // It points into its scope, which is gone when the `scope` call returns
     impl(R: type) !std.Owned for ScopedThread(R) {}
@@ -772,14 +804,26 @@ pub const SpawnError = enum : u8 {
     ///
     /// `body` may not return a `ScopedThread`, alone or inside its result, since the scope has
     /// freed every thread by then. It joins the handle itself and returns what the thread made.
+    /// A handle that leaves another way, through a variable `body` captured or a global, panics
+    /// where it is next used.
     pub const scope = fn(
         allocator: Allocator,
         body: impl Fn(s: &mut Scope): auto,
     ): std.meta.return_type(@TypeOf(
         body,
     )) where (!holds_scoped_thread(std.meta.return_type(@TypeOf(body)))) {
-        let mut threads: Scope = .{ .allocator = allocator, .newest = nullptr };
-        defer threads.finish();
+        scopes_made += 1;
+        let mut threads: Scope = .{
+            .allocator = allocator,
+            .newest = nullptr,
+            .id = scopes_made,
+            .outer = innermost,
+        };
+        innermost = ^threads;
+        defer {
+            threads.finish();
+            innermost = threads.outer;
+        }
         return body(&mut threads);
     };
 
@@ -828,6 +872,56 @@ pub const SpawnError = enum : u8 {
         comptime testing.expect(!holds_scoped_thread(std.Result(u32, SpawnError)))?;
         // A pointer to a handle isn't the handle, which stays where the body left it
         comptime testing.expect(!holds_scoped_thread(^ScopedThread(u32)))?;
+    }
+
+    test scope "knows a handle that outlived it, which its methods panic on" {
+        let mut kept: std.Option(ScopedThread(u32)) = .none;
+        let mut inner_kept: std.Option(ScopedThread(u32)) = .none;
+        let mut seen: [3]bool = .{ false, false, false };
+        scope(
+            testing.allocator,
+            fn(s: &mut Scope): std.Result(void, SpawnError) |
+                &mut kept,
+                &mut inner_kept,
+                &mut seen,
+            | {
+                let outer = s.spawn(fn(): u32 {
+                    return 7;
+                })?;
+                seen[0] = outer.in_scope();
+                scope(
+                    testing.allocator,
+                    fn(t: &mut Scope): std.Result(void, SpawnError) |
+                        &mut inner_kept,
+                        &mut seen,
+                        &outer,
+                    | {
+                        // A handle of a scope around this one is still good here
+                        seen[1] = outer.in_scope();
+                        inner_kept = .some(t.spawn(fn(): u32 {
+                            return 9;
+                        })?);
+                        return .ok;
+                    },
+                )?;
+                // The inner scope has ended, though this thread is still inside the outer one
+                if (&inner_kept) |handle| seen[2] = !handle.in_scope();
+                kept = .some(move outer);
+                return .ok;
+            },
+        )?;
+        testing.expect_equal(seen, .{ true, true, true })?;
+        let handle = (move kept).unwrap();
+        testing.expect(!handle.in_scope(), "its scope has returned")?;
+
+        // A later scope on this thread is a different one, wherever its `Scope` sits
+        scope(
+            testing.allocator,
+            fn(_: &mut Scope): void |&handle, &mut seen| {
+                seen[0] = handle.in_scope();
+            },
+        );
+        testing.expect(!seen[0], "a later scope isn't the one that ended")?;
     }
 
     test scope "returns what its body returned, after an early return too" {
