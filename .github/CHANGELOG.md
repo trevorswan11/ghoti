@@ -2438,3 +2438,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Containers clone their items one by one (#1582). `clone` on `ArrayList`, `HashMap`, `HashSet` and `HashTable` takes items that own something and are both `std.Clone` and `std.Deinit`, such as an `ArrayList(ArrayList(u8))`. When one fails, the ones already made are released
     - Items with nothing to release are copied as before, and those that borrow, such as `[]u8`, still share their data
     - An item with something to release and no `Clone` of its own is refused, also where a by-value use would copy it
+- Fixed: a check of the whole module, as the language server runs, analyzed an interface's default method for a type whose own method takes its place, and reported what was wrong with it there (#1583)
