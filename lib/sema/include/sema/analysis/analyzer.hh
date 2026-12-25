@@ -1680,6 +1680,8 @@ class analyzer {
     // What a module-level `const` yields, which may alias a `@[testing]` function
     stdx::option<inst_id>        aliased_;
     stdx::option<nominal&>       scope_;
+    // The call whose signature this analyzer reads, which asked for whatever it instantiates
+    stdx::option<instance_use>   asked_at_{};
     stdx::option<types::type&>   self_type_;
     stdx::option<impl_instance&> impl_;
     std::string                  symbol_prefix_;

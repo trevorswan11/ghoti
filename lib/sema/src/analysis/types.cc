@@ -270,9 +270,7 @@ auto type_checks::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
     if ((t == tag::slice_type && !pattern) || elem.get_kind() == types::type_kind::INTERFACE) {
         TRY(check_storable(elem, src));
     }
-    if (t == tag::slice_type && writes_reference(*a_.record(inst).ref_field())) {
-        TRY(check_element(elem, src));
-    }
+    if (t == tag::slice_type) { TRY(check_element(elem, *a_.record(inst).ref_field(), src)); }
 
     auto&                          ctx{a_.comp_.ctx()};
     const auto                     mut{container_mutability(bits)};
@@ -501,7 +499,7 @@ auto type_checks::analyze_array_type(inst_id inst) -> result<operand> {
         TRY(check_storable(elem, src));
         TRY(check_inhabited(elem, src));
     }
-    if (writes_reference(elem_ref)) { TRY(check_element(elem, src)); }
+    TRY(check_element(elem, elem_ref, src));
     if ((bits & flags::SENTINEL) != 0) { TRY(check_sentinel_element(elem, src)); }
 
     // Past 2^48 bytes no target can address the array, and sizes start overflowing
@@ -872,13 +870,56 @@ auto type_checks::writes_reference(ref r) const -> bool {
     return inst && a_.mod().tag_of(*inst) == tag::ref_type;
 }
 
-auto type_checks::check_element(const types::type& type, const source& src) -> result<void> {
+auto type_checks::asked_for() const -> stdx::option<const instance_use&> {
+    stdx::option<const instance_use&> found;
+    stdx::option<const instance&>     body{a_.fn_};
+    stdx::option<const nominal&>      scope{a_.scope_};
+    // A signature being read for a call was asked for by that call
+    if (a_.asked_at_) {
+        found = *a_.asked_at_;
+        body  = found->by;
+        scope = found->within;
+    }
+
+    std::vector<gsl::not_null<const instance_use*>> seen;
+    while (body || scope) {
+        // A member of an instance type was asked for with the type, by whoever built it
+        auto use{body && body->made_at ? stdx::option<const instance_use&>{*body->made_at}
+                                       : stdx::option<const instance_use&>{}};
+        for (auto type{body && body->scope ? stdx::option<const nominal&>{*body->scope} : scope};
+             !use && type;
+             type = type->enclosing) {
+            if (type->creator && type->creator->made_at) { use = *type->creator->made_at; }
+        }
+        if (!use || std::ranges::contains(seen, gsl::not_null{use.raw()})) { break; }
+        seen.emplace_back(use.raw());
+        found = use;
+        body  = use->by;
+        scope = use->within;
+    }
+    return found;
+}
+
+auto type_checks::check_element(const types::type& type, ref written, const source& src)
+    -> result<void> {
     if (type.get_kind() != types::type_kind::REFERENCE) { return {}; }
+    constexpr std::string_view REFUSED{
+        "an array or slice element cannot be a reference; use a raw pointer (`^T`)"};
+    // A reference that arrived as a type argument is refused where that argument was given
+    const auto asked{writes_reference(written) ? stdx::none : asked_for()};
+    if (!asked) {
+        return a_.comp_.report(
+            a_.u_, src, sema::error::ILLEGAL_REFERENCE_FIELD, std::string{REFUSED});
+    }
     return a_.comp_.report(
-        a_.u_,
-        src,
+        *asked->u,
+        asked->src,
         sema::error::ILLEGAL_REFERENCE_FIELD,
-        "an array or slice element cannot be a reference; use a raw pointer (`^T`)");
+        std::string{REFUSED},
+        a_.comp_.located_note(
+            a_.u_,
+            src,
+            fmt::format("its element is a '{}' here", a_.comp_.ctx().type_display_name(type))));
 }
 
 auto type_checks::zero_is_value(const types::type& type) -> bool {

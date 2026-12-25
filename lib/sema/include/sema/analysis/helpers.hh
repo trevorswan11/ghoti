@@ -69,9 +69,6 @@ namespace ghoti::sema::analysis {
 [[nodiscard]] auto element_view(sema::context& ctx, types::type& elem, bool constant)
     -> types::type&;
 
-// Whether an array of references `from` is the array of pointers `to` with no conversion
-[[nodiscard]] auto decays_to(const types::type& from, const types::type& to) -> bool;
-
 // Whether a value of `type` holds a `type` somewhere, which only exists at compile time
 [[nodiscard]] auto holds_types(const types::type& type) -> bool;
 

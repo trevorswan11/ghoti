@@ -70,6 +70,8 @@ struct instance_use {
     gsl::not_null<const unit*>    u;
     source                        src;
     stdx::option<const instance&> by{};
+    // The instance type whose field or member made the call, where no function's body did
+    stdx::option<const nominal&> within{};
 };
 
 // What calling a function with a frame makes: a generator, a future, or an async generator's stream

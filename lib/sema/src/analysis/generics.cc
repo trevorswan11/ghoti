@@ -575,6 +575,8 @@ auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) ->
             .u   = &u_,
             .src = src,
             .by  = fn_.transform([](instance& f) -> const instance& { return f; }),
+            .within =
+                fn_ ? stdx::none : scope_.transform([](nominal& n) -> const nominal& { return n; }),
         });
         made.made_depth = fn_ ? fn_->made_depth + 1 : 0;
 
@@ -762,6 +764,13 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
     // Parameter types are read in the template's scope, where earlier parameters are bound
     analyzer sig{comp_, *g.owner};
+    sig.asked_at_.emplace(instance_use{
+        .u   = &u_,
+        .src = src,
+        .by  = fn_.transform([](instance& f) -> const instance& { return f; }),
+        .within =
+            fn_ ? stdx::none : scope_.transform([](nominal& n) -> const nominal& { return n; }),
+    });
     sig.enter(member_context{.captures      = g.captures,
                              .pack_captures = g.pack_captures,
                              .self_type     = g.self_type,
