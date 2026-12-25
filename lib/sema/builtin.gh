@@ -1832,6 +1832,11 @@ impl ExitCode for AnyError {
     };
 }
 
+// `info` points at a table that is never written, so any thread may read through it
+impl Send for AnyError {}
+
+impl Sync for AnyError {}
+
 /// Compiler hook that implicitly converts an error enum value to `AnyError`.
 const __ghoti_any_error = fn(comptime E: type, e: E): AnyError {
     return .from(E, e);

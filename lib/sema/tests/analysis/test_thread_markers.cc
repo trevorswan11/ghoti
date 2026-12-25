@@ -111,6 +111,44 @@ pub const main = fn(): i32 { return 0; };
 )");
 }
 
+TEST_CASE("An impl written for a type decides its marker, where its `where` clause fails too") {
+    helpers::expect_accepted(R"(
+const Box = fn(comptime T: type): type { return struct { ptr: ^mut T }; };
+impl(T: type) builtin.Owned for Box(T) where T: builtin.Owned {}
+
+const Wrap = fn(comptime T: type): type { return struct { n: u32 }; };
+impl(T: type) builtin.Send for Wrap(T) where T: builtin.Send {}
+impl(T: type) !builtin.Sync for Wrap(T) where T: builtin.Send {}
+
+comptime {
+    @assert(@implements(Box(u8), builtin.Owned));
+    // A pointer is owned, but the impl asks more of what it points to
+    @assert(!@implements(Box(&u8), builtin.Owned));
+    @assert(@implements(Wrap(u8), builtin.Send));
+    @assert(!@implements(Wrap(^u8), builtin.Send));
+    // A negative impl that doesn't hold leaves a plain no
+    @assert(!@implements(Wrap(^u8), builtin.Sync));
+    @assert(!@implements(Wrap(^u8), !builtin.Sync));
+    @assert(@implements(Wrap(u8), !builtin.Sync));
+}
+pub const main = fn(): i32 { return 0; };
+)");
+
+    rejects(R"(
+const Box = fn(comptime T: type): type { return struct { ptr: ^mut T }; };
+impl(T: type) builtin.Owned for Box(T) where T: builtin.Owned {}
+const keep = fn(comptime T: type, x: T): void where T: builtin.Owned { _ = x; };
+pub const main = fn(): i32 {
+    let b: Box(&i32) = .{ .ptr = nullptr };
+    keep(Box(&i32), b);
+    return 0;
+};
+)",
+            error::UNMET_BOUND,
+            6,
+            8);
+}
+
 TEST_CASE("A closure is what its captures make it") {
     helpers::expect_accepted(R"(
 const check = fn(f: auto, comptime send: bool, comptime owned: bool): void {

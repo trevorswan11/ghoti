@@ -81,4 +81,11 @@ test AnyError "formats as its enum and variant" {
     testing.expect_equal(std.fmt.buf_print(buf[..], "{}", e).unwrap(), "IoError.denied")?;
 }
 
+test AnyError "crosses threads, as a thread's result does" {
+    comptime testing.expect(@implements(AnyError, std.Send))?;
+    comptime testing.expect(@implements(AnyError, std.Sync))?;
+    comptime testing.expect(@implements(AnyError, std.Owned))?;
+    comptime testing.expect(@implements(std.Result(u32, AnyError), std.Send))?;
+}
+
 pub const ErrorInfo = builtin.ErrorInfo;

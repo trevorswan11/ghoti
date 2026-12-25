@@ -88,6 +88,9 @@ pub const AllocatorVTable = interface {
 ///
 /// Resizing or remapping to length 0 frees the allocation instead of passing
 /// a zero-length request to the vtable.
+///
+/// A handle is `Send` and `Sync`, so it goes wherever its user does. Whether two threads may
+/// allocate through it at once is up to the allocator behind it, which says so in its own docs.
 pub const Allocator = struct {
     pub vtable: ^mut dyn AllocatorVTable,
 
@@ -419,6 +422,17 @@ pub const Allocator = struct {
         return .ok(*@ptrCast(^mut [:0]mut T, ^mut terminated));
     };
 };
+
+// The handle is only an address. What it points to keeps its own promise about threads
+impl std.Send for Allocator {}
+
+impl std.Sync for Allocator {}
+
+test Allocator "crosses threads as a handle" {
+    comptime testing.expect(@implements(Allocator, std.Send))?;
+    comptime testing.expect(@implements(Allocator, std.Sync))?;
+    comptime testing.expect(@implements(Allocator, std.Owned))?;
+}
 
 @cfg (std.os.HAS_BACKEND) {
     @[testing] const FailingAllocator = std.testing.FailingAllocator;

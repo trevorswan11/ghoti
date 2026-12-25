@@ -1045,6 +1045,18 @@ auto comp::impls::impl_interfaces(types::type& target)
     return interfaces;
 }
 
+auto comp::impls::written_for(types::type& target, types::type& iface) -> result<bool> {
+    for (const auto& group : TRY(match_impls(impl_subject(c_, target)))->groups) {
+        if (group.interface.raw() != &iface) { continue; }
+        const bool named{std::ranges::any_of(group.matched, [](const auto matched) {
+            const auto& entry{*matched->entry};
+            return !blanket_param(*entry.owner->uir, entry.inst);
+        })};
+        if (named) { return true; }
+    }
+    return false;
+}
+
 auto comp::impls::applied_impl(const impl_entry& entry, types::type& target)
     -> result<stdx::option<impl_instance&>> {
     const auto found{TRY(chosen_impls(target, [&](const impl_group& group) {

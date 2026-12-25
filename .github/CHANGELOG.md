@@ -2257,6 +2257,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A reference or slice is `Send` when a shared one's pointee is `Sync` or an exclusive one's is `Send`, is `Sync` when the pointee is, and is never `Owned`
     - A function and an `extern fn` have all three. An erased `fn` value has none, since anything may sit behind it. A `dyn I` has a marker only when `I` requires it
     - `impl Send for T {}` opts a type in, as an unchecked promise, and `impl !Send for T {}` opts one out. Either wins over the parts
+    - An impl written for a type is the whole answer for it: with `impl(T: type) Owned for Box(T) where T: Owned {}`, a `Box(&u8)` isn't `Owned`, though the pointer it is made of would be
     - A bound on one is checked like any bound, and an error names the field, capture or element in the way. A marker bound on an `impl` parameter is asked of the type `impl` stands for, so `x: impl Send` given a `^T` is refused
 - `@spinLoopHint()` tells the processor the code is spinning while it waits for another thread (#1387). It lowers to `pause` on x86, `isb` on AArch64, `yield` on Arm and the `pause` hint on RISC-V, and to nothing elsewhere or at compile time
 - The atomic builtins run at compile time, where they are the plain load, store or update: compile-time code has one thread (#1387)
@@ -2334,3 +2335,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `dyn` names an interface a constructor makes in place: `&dyn Conv(i32)`. It was a syntax error, so it needed a `const` alias
     - Associated types are bound in a list of their own after the arguments, `&dyn Conv(i32)(Out = u8)`, and `impl` and `where` bounds take the same form
 - A local type that names a type declared later in its function says how to let the two name each other: declare them inside one struct
+- std's types that own memory or a handle the compiler can't see into say what they are (#1493)
+    - `std.mem.Allocator` is `Send` and `Sync`. Whether two threads may allocate through one at once is up to the allocator behind it: the page and C allocators allow it, and an arena, a fixed buffer and the general-purpose allocator don't
+    - `ArrayList(T)` is `Owned` when `T` is. `HashMap`, `HashSet` and `HashTable` are `Send`, `Sync` and `Owned` when their keys and values are
+    - `File` and `AnyError` are `Send` and `Sync` on every OS
+    - A socket and an event loop stay bound to their thread

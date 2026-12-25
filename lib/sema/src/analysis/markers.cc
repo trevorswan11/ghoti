@@ -128,6 +128,11 @@ auto comp::markers::why_not(types::type& target, marker what, inquiry& q)
                 fmt::format("never implements `{}`", marker_name(what))};
         }
         if (TRY(comp::impls{c_}.impl_for(target, iface))) { return stdx::option<std::string>{}; }
+        // An impl written for the type says when it holds, which takes the place of its parts
+        if (TRY(comp::impls{c_}.written_for(target, iface))) {
+            return stdx::option<std::string>{fmt::format(
+                "doesn't meet the `where` clause of its impl of `{}`", marker_name(what))};
+        }
     }
     return shape_obstacle(target, what, q);
 }
