@@ -26,7 +26,7 @@ const TableLayout = bucket_.TableLayout;
 const capacity_to_buckets = bucket_.capacity_to_buckets;
 const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
 
-pub const RawTable = fn(comptime T: type): type {
+@[move_only] pub const RawTable = fn(comptime T: type): type {
     return struct {
         table: RawTableInner,
 
@@ -510,6 +510,8 @@ pub const RawTable = fn(comptime T: type): type {
     };
 };
 
+impl(T: type) std.Clone for RawTable(T) where T: std.Copy {}
+
 // The table owns its elements behind `ctrl`, so it is whatever they are
 impl(T: type) std.Send for RawTable(T) where T: std.Send {}
 
@@ -605,10 +607,7 @@ test RawTable "insert, find and get" {
     testing.expect_equal(lookup(table, 7).unwrap().value, 1)?;
     testing.expect_equal(table.get(Entry.hash_of(7), eq).unwrap().value, 1)?;
 
-    // Through an immutable table or a `&` to one, a read-only reference.
-    let view = table;
-    let from_view: &Entry = view.get(Entry.hash_of(7), eq).unwrap();
-    testing.expect_equal(from_view.value, 1)?;
+    // Through a `&` to the table, a read-only reference.
     let by_ref: &RawTable(Entry) = &table;
     let from_ref: &Entry = by_ref.get(Entry.hash_of(7), eq).unwrap();
     testing.expect_equal(from_ref.value, 1)?;
@@ -786,8 +785,8 @@ test RawTable "get_bucket and checked_bucket" {
     testing.expect_equal(full, 3)?;
     testing.expect(table.get_bucket(table.num_buckets()).is_none())?;
 
-    // Through an immutable table, `get_bucket` returns read-only references.
-    let view = table;
+    // Through a `&` to the table, `get_bucket` returns read-only references.
+    let view: &RawTable(Entry) = &table;
     for (0..view.num_buckets()) |i| {
         if (view.get_bucket(i)) |entry| {
             let read_only: &Entry = entry;
@@ -882,6 +881,10 @@ test RawTable "is cloned only when its elements are Copy" {
         }),
         &.{ .unmet_bound },
     )?;
+}
+
+test RawTable "is never copied" {
+    comptime testing.expect(!@implements(RawTable(u32), std.Copy))?;
 }
 
 test RawTable "zero-sized elements" {

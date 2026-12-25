@@ -212,6 +212,7 @@ auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
                                       stdx::option<inst_id>{inst}};
     if (nested) { declared_ = declaring_; }
     if (further || nested) { return declare_further_literal(*func, std::move(member)); }
+    member.on_use = on_use_;
     return comp_.declare_function(u_, take_declaring(), *func, member);
 }
 

@@ -490,10 +490,7 @@ impl(
     K: type,
     V: type,
     H: type
-) std.Clone for HashMap(K, V, H) where K: Hashable + std.Copy, V: std.Copy, H: Hasher {
-    const Context = Allocator;
-    const Error = AllocError;
-}
+) std.Clone for HashMap(K, V, H) where K: Hashable + std.Copy, V: std.Copy, H: Hasher {}
 
 test HashMap "is never copied" {
     comptime testing.expect(!@implements(HashMap(u32, u32), std.Copy))?;

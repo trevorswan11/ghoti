@@ -97,7 +97,6 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"next", "std.async.next"},
     std_name{"CancelStream", "std.async.CancelStream"},
     std_name{"cancel_stream", "std.async.cancel_stream"},
-    std_name{"Clone", "std.Clone"},
     std_name{"mem_replace", "std.mem.replace"},
     std_name{"mem_swap", "std.mem.swap"},
     std_name{"mem_read", "std.mem.read"},

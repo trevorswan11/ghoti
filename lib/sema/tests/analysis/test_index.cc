@@ -402,4 +402,29 @@ TEST_CASE("The LSP index finds a name written as a type") {
     CHECK(declared_at(m, "Box", 2).second == declared);
 }
 
+TEST_CASE("The LSP index leaves a blanket impl's methods until something calls them") {
+    // `twice` makes a type that meets the impl again, which `Pair` refuses past a few of them
+    mod::memory_loader loader;
+    loader.add("main.gh", R"(
+        const Pair = fn(comptime T: type): type {
+            if (@sizeOf(T) > 32) { @compileError("made for a pair of a pair of a pair"); }
+            return struct {
+                a: T,
+                b: T,
+                pub const of = fn(value: T): @This() { return .{ .a = value, .b = value }; };
+            };
+        };
+        const Twice = interface { const twice = fn(&self): Pair(@This()); };
+        impl(T: type) Twice for T where T: builtin.Copy {
+            pub const twice = fn(&self): Pair(T) { return Pair(T).of(*self); };
+        }
+        pub const main = fn(): i32 {
+            let x: i32 = 1;
+            return x.twice().b;
+        };
+    )");
+    const auto run{indexed(loader)};
+    CHECK(run->out->succeeded());
+}
+
 } // namespace ghoti::tests

@@ -550,10 +550,7 @@ const HashTable = table_.HashTable;
     return .ok;
 };
 
-impl(K: type, H: type) std.Clone for HashSet(K, H) where K: Hashable + std.Copy, H: Hasher {
-    const Context = Allocator;
-    const Error = AllocError;
-}
+impl(K: type, H: type) std.Clone for HashSet(K, H) where K: Hashable + std.Copy, H: Hasher {}
 
 test HashSet "is never copied" {
     comptime testing.expect(!@implements(HashSet(u32), std.Copy))?;

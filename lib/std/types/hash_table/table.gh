@@ -49,7 +49,7 @@ pub const ExtractIf = raw.RawExtractIf;
 /// require a hash value and equality function to be explicitly passed in as
 /// arguments. The method will then iterate over the elements with the given
 /// hash and call the equality function on each of them, until a match is found.
-pub const HashTable = fn(comptime T: type): type {
+@[move_only] pub const HashTable = fn(comptime T: type): type {
     return struct {
         raw: RawTable(T),
 
@@ -322,6 +322,8 @@ pub const HashTable = fn(comptime T: type): type {
         };
     };
 };
+
+impl(T: type) std.Clone for HashTable(T) where T: std.Copy {}
 
 @[testing] const hash_of = fn(key: u64): u64 {
     return key *% 0x9e37_79b9_7f4a_7c15;
@@ -721,6 +723,12 @@ test HashTable "is cloned only when its elements are Copy" {
         }),
         &.{ .unmet_bound },
     )?;
+    comptime testing.expect(@implements(HashTable(u32), std.Clone))?;
+    comptime testing.expect(!@implements(HashTable(std.ArrayList(u8)), std.Clone))?;
+}
+
+test HashTable "is never copied" {
+    comptime testing.expect(!@implements(HashTable(u32), std.Copy))?;
 }
 
 test HashTable "clone is independent" {

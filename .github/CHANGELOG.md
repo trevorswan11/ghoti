@@ -2178,7 +2178,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A started generator or future that is moved still panics in a safe build the next time it is resumed
 - **Breaking:** std's owning types are `@[move_only]` (#1415): `ArrayList`, `HashMap`, `HashSet`, `std.io.File`, `TcpStream`, `TcpListener`, `UdpSocket`, `PipeEnd`, `Loop` and `Task`, beside `Group` and every generator, future and stream. A copy of one was two owners of one allocation or one socket, and is now `MOVE_ONLY_COPY`: hand it on with `move`, or pass a reference
     - `std.mem.replace(&mut place, value)` puts a value in a place and gives back what was there, which is how a field or an element is taken. `std.mem.swap(&mut a, &mut b)` exchanges two. `std.mem.read(&place)` reads a value out and leaves the place to its caller, for a container giving up a slot
-    - `std.Clone` (`builtin.Clone`) is how a move-only type is duplicated on purpose: `clone(&self, cx: Context): Result(Self, Error)`, where `Context` is what the type needs, such as an allocator. `ArrayList`, `HashMap` and `HashSet` implement it, and `ArrayList.clone` is new
+    - `std.Clone` is how a move-only type is duplicated on purpose: `clone(&self, allocator: Allocator): Result(@This(), AllocError)`. `ArrayList`, `HashMap` and `HashSet` implement it, and `ArrayList.clone` is new
     - `ArrayList` hands its items on rather than copying them, so it can hold move-only items
     - **Breaking:** `std.async.take` is removed. `move f` takes a future that was never polled
 - **Breaking:** `move` binds tighter than what follows the name it takes (#1415), so `move x?`, `move x!`, `move x.await` and `move x.method()` move `x` first. `move x.field` and `move x[i]` are the syntax error `ILLEGAL_MOVE_OPERAND`
@@ -2414,3 +2414,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: whether a plain call reached a method of an inherent impl or an interface's method of the same name depended on which impl came first in the file. It is the inherent impl's now (#1558)
 - **Breaking:** `clone` on `ArrayList`, `HashMap`, `HashSet`, `HashTable` and `RawTable` asks that the items be `std.Copy`, a map's keys and values both, and so do the `std.Clone` impls (#1560)
     - Items are copied bytewise, so the clone of an `ArrayList(ArrayList(u8))` shared the inner lists with the original, and freeing both freed them twice. It is `UNMET_BOUND` now. Clone each item into a new container instead
+- Fixed: checking a file could make the language server use memory without end where an `impl(T: type)` had a method that captured `T` and returned a type the impl also applied to (#1559). Such a method's body is now analyzed only once something calls it, as other methods of a parameterized impl are
+- **Breaking:** `HashTable` is move-only, as `HashMap` and `HashSet` are (#1559). It owns its memory, so freeing a copy and the original freed it twice. `move` hands one over and `clone` duplicates it
+- Completion after a value's `.` lists what an impl gives it without naming its type, such as `hash`, after the type's own members (#1559)
+- **Breaking:** `std.Clone` takes an allocator for every type, and its associated `Context` and `Error` are gone, as is `builtin.Clone` (#1559). An impl drops the two and takes an `Allocator`, and code bounded by `T: std.Clone` calls `x.clone(allocator)` whatever `T` is
+    - Every `Copy` type is `Clone`, so that code takes a `u32` or a slice too. An impl written for one type is used over it
+    - `HashTable` implements it as `HashMap` does. `std.Arc`, `std.sync.Weak` and `std.thread.Unparker` implement it without allocating. `shared.clone()`, with no argument, still makes another handle

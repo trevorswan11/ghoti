@@ -1,0 +1,97 @@
+//! Duplicating a value on purpose.
+import std;
+@[testing] const testing = std.testing;
+
+const Allocator = std.mem.Allocator;
+const AllocError = std.mem.AllocError;
+const Result = std.Result;
+
+/// Interface for types that duplicate themselves on purpose, which is how a move-only value is
+/// copied.
+///
+/// `clone` takes an allocator whether or not a type needs one, so code bounded by `Clone` clones
+/// every type the same way. A type that needs none can keep a simpler `clone(&self)` of its own,
+/// as `std.Arc` does: a call on a value whose type is known reaches that one, and a call through
+/// the bound, or `Clone.clone(&x, allocator)`, reaches this one.
+pub const Clone = interface {
+    /// Returns a value equal to `self` that owns its own resources.
+    pub const clone = fn(&self, allocator: Allocator): Result(@This(), AllocError);
+};
+
+// A copy is a clone already. An impl written for one type wins over this one
+impl(T: type) Clone for T where T: std.Copy {
+    pub const clone = fn(&self, _: Allocator): Result(T, AllocError) {
+        return .ok(*self);
+    };
+}
+
+/// Clones a value the way bounded code does.
+@[testing] const duplicate = fn(comptime T: type, value: &T): Result(T, AllocError) where T: Clone {
+    return value.clone(testing.allocator);
+};
+
+@[testing] const Plain = struct { a: u32, b: bool };
+
+/// `Copy`, with a clone of its own that says it ran.
+@[testing] const Counted = struct { value: u32, clones: u32 = 0 };
+
+@[testing] impl Clone for Counted {
+    pub const clone = fn(&self, _: Allocator): Result(Counted, AllocError) {
+        return .ok(.{ .value = self.value, .clones = self.clones + 1 });
+    };
+}
+
+/// `Copy`, with a simpler method of the same name.
+@[testing] const Named = struct {
+    id: u32,
+
+    pub const clone = fn(&self): Named {
+        return .{ .id = self.id + 100 };
+    };
+};
+
+@[testing, move_only] const Token = struct { id: u32 };
+
+test Clone "takes every type a by-value use copies" {
+    let number: u32 = 7;
+    testing.expect_equal(duplicate(u32, &number)?, 7)?;
+    let text: []u8 = "text";
+    testing.expect_equal(duplicate([]u8, &text)?, "text")?;
+    let maybe: std.Option(u32) = .some(3);
+    testing.expect_equal(duplicate(std.Option(u32), &maybe)?, .some(3))?;
+    let plain: Plain = .{ .a = 1, .b = true };
+    let copy = duplicate(Plain, &plain)?;
+    testing.expect(copy.a == 1 and copy.b)?;
+    comptime testing.expect(@implements([4]u8, Clone))?;
+}
+
+test Clone "prefers the impl written for a type" {
+    let counted: Counted = .{ .value = 5 };
+    let copy = duplicate(Counted, &counted)?;
+    testing.expect_equal(copy.value, 5)?;
+    testing.expect_equal(copy.clones, 1)?;
+}
+
+test Clone "leaves a type its own method of the name" {
+    let named: Named = .{ .id = 1 };
+    testing.expect_equal(named.clone().id, 101)?;
+    testing.expect_equal(duplicate(Named, &named)?.id, 1)?;
+    testing.expect_equal(Clone.clone(&named, testing.allocator)?.id, 1)?;
+}
+
+test Clone "is not met by a move-only type that has no impl" {
+    comptime testing.expect(!@implements(Token, Clone))?;
+    comptime testing.expect(!@implements(std.io.File, Clone))?;
+}
+
+test Clone "duplicates containers of copies" {
+    let alloc = testing.allocator;
+    let mut list: std.ArrayList(u32) = .new();
+    defer list.deinit(alloc);
+    list.push(alloc, 4)?;
+
+    let mut copy = duplicate(std.ArrayList(u32), &list)?;
+    defer copy.deinit(alloc);
+    copy.items[0] = 5;
+    testing.expect_equal(list.items, &.{ 4 })?;
+}
