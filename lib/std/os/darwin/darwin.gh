@@ -251,6 +251,106 @@ pub const sleep_until_ns = fn(deadline_ns: u64): void {
     }
 };
 
+// <os/os_sync_wait_on_address.h>, in macOS 14.4 and later, so each is null on an older system
+extern("System", "os_sync_wait_on_address") weak const os_sync_wait: extern fn(
+    addr: ^opaque,
+    value: u64,
+    size: usize,
+    flags: u32,
+): c_int;
+extern("System", "os_sync_wait_on_address_with_timeout") weak const os_sync_wait_timeout: extern fn(
+    addr: ^opaque,
+    value: u64,
+    size: usize,
+    flags: u32,
+    clock: u32,
+    timeout_ns: u64,
+): c_int;
+extern("System", "os_sync_wake_by_address_any") weak const os_sync_wake_any: extern fn(
+    addr: ^opaque,
+    size: usize,
+    flags: u32,
+): c_int;
+extern("System", "os_sync_wake_by_address_all") weak const os_sync_wake_all: extern fn(
+    addr: ^opaque,
+    size: usize,
+    flags: u32,
+): c_int;
+const OS_CLOCK_MACH_ABSOLUTE_TIME: u32 = 32; /// the clock a timeout is counted on
+
+// <sys/ulock.h>, private, which libc++ waits through as well. `__ulock_wait2` came with macOS 11
+extern("System", "__ulock_wait2") weak const ulock_wait2: extern fn(
+    operation: u32,
+    addr: ^opaque,
+    value: u64,
+    timeout_ns: u64,
+    value2: u64,
+): c_int;
+extern("System", "__ulock_wait") const ulock_wait: extern fn(
+    operation: u32,
+    addr: ^opaque,
+    value: u64,
+    timeout_us: u32,
+): c_int;
+extern("System", "__ulock_wake") const ulock_wake: extern fn(
+    operation: u32,
+    addr: ^opaque,
+    wake_value: u64,
+): c_int;
+const UL_COMPARE_AND_WAIT: u32 = 1; /// wait while the 32-bit word holds a value
+const ULF_WAKE_ALL: u32 = 0x100; /// wake every waiter, not one
+const ULF_NO_ERRNO: u32 = 0x01000000; /// return the negated error, leaving `errno` alone
+
+/// Blocks the calling thread while `*word == expected`, until a `futex_wake` on `word` or until
+/// `timeout_ns` has passed. The check and the start of the wait are one step to a waker.
+///
+/// Returns `false` only when the time ran out. It may return `true` with nothing having woken it.
+pub const futex_wait = fn(word: ^u32, expected: u32, timeout_ns: std.Option(u64)): bool {
+    let addr = @ptrCast(^opaque, word);
+    let timed_out: c_int = -@backingInt(Errno.ETIMEDOUT);
+    if (@intFromPtr(os_sync_wait) != 0) {
+        // A timeout of zero is refused, so the shortest wait stands in for it
+        let ret = if (timeout_ns) |ns|
+            os_sync_wait_timeout(addr, expected, 4, 0, OS_CLOCK_MACH_ABSOLUTE_TIME, @max(ns, 1))
+            else os_sync_wait(addr, expected, 4, 0);
+        return ret >= 0 or last_errno() != .ETIMEDOUT;
+    }
+    let operation = UL_COMPARE_AND_WAIT | ULF_NO_ERRNO;
+    if (@intFromPtr(ulock_wait2) != 0) {
+        // Zero here means no timeout
+        let ns = if (timeout_ns) |ns| @max(ns, 1) else 0;
+        return ulock_wait2(operation, addr, expected, ns, 0) != timed_out;
+    }
+    // The oldest call counts microseconds in 32 bits, about 71 minutes
+    const US_MAX: u64 = 0xFFFFFFFF;
+    let mut us: u32 = 0;
+    let mut whole = true;
+    if (timeout_ns) |ns| {
+        let wanted = @max(ns / 1000 + (if (ns % 1000 == 0) 0 else 1), 1);
+        // A wait too long for one call ends early, as a wake that nothing sent
+        whole = wanted <= US_MAX;
+        us = if (whole) @intCast(u32, wanted) else @intCast(u32, US_MAX);
+    }
+    return ulock_wait(operation, addr, expected, us) != timed_out or !whole;
+};
+
+/// Wakes threads blocked in `futex_wait` on `word`: one for a `count` of 1, and all of them for
+/// more, since macOS wakes one or every waiter. A `count` of 0 wakes none.
+pub const futex_wake = fn(word: ^u32, count: u32): void {
+    if (count == 0) return;
+    let addr = @ptrCast(^opaque, word);
+    if (@intFromPtr(os_sync_wake_any) != 0) {
+        _ = if (count == 1) os_sync_wake_any(addr, 4, 0) else os_sync_wake_all(addr, 4, 0);
+        return;
+    }
+    let all = if (count == 1) 0 else ULF_WAKE_ALL;
+    loop {
+        // An interrupted wake may have reached no one
+        let ret = ulock_wake(UL_COMPARE_AND_WAIT | ULF_NO_ERRNO | all, addr, 0);
+        if (ret != -@backingInt(Errno.EINTR)) return;
+    }
+};
+
 // <sys/socket.h>, <netinet/in.h>
 pub const AF_INET: u16 = 2; /// IPv4
 pub const AF_INET6: u16 = 30; /// IPv6
