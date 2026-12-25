@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -114,7 +115,12 @@ struct elf_need {
                             fmt::format("{} loads '{}'", loaded->object.filename(), loaded->name)};
     }
 
-    for (const auto& symbol : unresolved_symbols(opts.objects, triple)) {
+    // A unit of the program leaves undefined what another unit defines, which is no call out
+    std::vector<std::filesystem::path> handed;
+    std::ranges::copy_if(opts.objects, std::back_inserter(handed), [&](const auto& input) {
+        return !std::ranges::contains(opts.units, input);
+    });
+    for (const auto& symbol : unresolved_symbols(handed, triple)) {
         const bool libc_only{std::ranges::binary_search(LINUX_LIBC_EXPORTS, symbol.name) &&
                              !is_compiler_rt_symbol(triple, symbol.name)};
         if (libc_only) {

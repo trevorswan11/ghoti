@@ -841,12 +841,15 @@ auto backend::link_artifact(gir::module_t&                gir_module,
     std::vector<std::filesystem::path> objects{linker_opts.objects.begin(),
                                                linker_opts.objects.end()};
     if (!opts.lto) { TRY(add_compiler_rt(effective_linker_opts, target_opts, temp_obj_path)); }
+    std::vector<std::filesystem::path> units;
     for (const auto& unit : more) {
         TRY(add_compiler_rt(effective_linker_opts, target_opts, unit->path));
         objects.emplace_back(unit->path);
+        units.emplace_back(unit->path);
     }
     TRY(add_input_compiler_rt(effective_linker_opts, target_opts, linker_opts.objects));
     effective_linker_opts.objects = objects;
+    effective_linker_opts.units   = units;
     return link_executable(temp_obj_path, output_path, target_opts, effective_linker_opts);
 }
 

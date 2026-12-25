@@ -131,6 +131,29 @@ TEST_CASE("A library only the source names turns `link_libc` on when it loads th
     CHECK(build.execute().has_value() == (named == "user"));
 }
 
+TEST_CASE("A program's code units share a variable named like a C function with no C library") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"link_libc_units"};
+    // The variable lives in the first unit, and the others read it as a symbol left undefined
+    dir.write("main.gh", R"(
+let mut signal: i32 = 40;
+@[inline(.never)] const first = fn(): i32 { signal += 1; return signal; };
+@[inline(.never)] const second = fn(): i32 { signal += 1; return signal; };
+@[inline(.never)] const third = fn(): i32 { return signal; };
+pub const main = fn(): i32 { return first() + second() + third() - 125; };
+)");
+    const auto         units{GENERATE(u32{1}, u32{2}, u32{4})};
+    std::ostringstream said;
+    cmd::build_exe     build{{.input_path  = dir.path / "main.gh",
+                              .output_path = dir.path / "main",
+                              .target_opts = {.triple_str = "x86_64-unknown-linux-gnu"},
+                              .opt_opts    = {.codegen_units = units}},
+                             said};
+    CAPTURE(units);
+    INFO(said.str());
+    CHECK(build.execute().has_value());
+}
+
 TEST_CASE("Asking for a C library where the target has none fails the build") {
     const codegen::llvm_scope scope;
     const auto built{build_for(EXPECTS_NONE, "wasm32-unknown-unknown", codegen::c_runtime::LIBC)};
