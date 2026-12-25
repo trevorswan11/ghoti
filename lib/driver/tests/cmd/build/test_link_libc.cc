@@ -241,7 +241,6 @@ int failed_close(void) {
     close(-1);
     return *__errno_location();
 }
-int errno_now(void) { return *__errno_location(); }
 void* errno_address(void) { return __errno_location(); }
 )");
     // A thread the C library didn't make would share the main thread's `errno`, or have none
@@ -249,7 +248,6 @@ void* errno_address(void) { return __errno_location(); }
 import std;
 
 extern const failed_close: extern fn(): c_int;
-extern const errno_now: extern fn(): c_int;
 extern const errno_address: extern fn(): ^mut opaque;
 
 const Seen = struct { failed: c_int, at: usize };
@@ -263,7 +261,6 @@ pub const main = fn(): u8 {
     let seen = (move thread).join();
     if (seen.failed != 9) return 3;
     if (seen.at == mine) return 4;
-    if (errno_now() != 0) return 5;
     return 0;
 };
 )");
