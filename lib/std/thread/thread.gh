@@ -237,12 +237,11 @@ pub const SpawnError = enum : u8 {
         sent.push(alloc, 4)?;
         sent.push(alloc, 5)?;
 
+        // The closure owns the list it was handed, so it is the one to free it
         let squares = spawn(fn(): std.Result(std.ArrayList(u32), std.mem.AllocError) |
             alloc,
-            move sent,
+            mut mine = move sent,
         | {
-            // The closure runs once, so what it was handed is taken out and freed here
-            let mut mine = std.mem.read(&sent);
             defer mine.deinit(alloc);
             let mut made: std.ArrayList(u32) = .new();
             errdefer made.deinit(alloc);
