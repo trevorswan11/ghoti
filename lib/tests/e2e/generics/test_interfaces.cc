@@ -1467,7 +1467,6 @@ TEST_CASE("a `dyn` of an interface reaches the methods of the interfaces it requ
                           sema::error::DYN_BY_VALUE_SELF));
 }
 
-// An interface's methods read the values around it, each set of them making an interface of its own
 TEST_CASE("an interface in a function reads the function's constants and types") {
     const auto body{GENERATE(
         as<std::string_view>{},

@@ -353,7 +353,7 @@ auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> voi
             pending_move_only_ = marks_move_only(decl);
             pending_declared_  = keeps_declared_layout(decl);
             if (out_.decl_at(id).owner) { pending_derives_ = nested_derives(decl); }
-            result             = expr(value);
+            result = expr(value);
             pending_derives_.clear();
             pending_type_name_ = {};
             pending_pinned_    = false;

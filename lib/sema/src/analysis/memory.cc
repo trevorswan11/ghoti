@@ -2618,8 +2618,8 @@ auto analyzer::declaration_use(const operand& value, bool as_place, const source
                                   "isn't known at compile time");
     }
 
-    auto&      type{*global->type};
-    auto slot{live_global_place(*global)};
+    auto& type{*global->type};
+    auto  slot{live_global_place(*global)};
     if (as_place) { return slot; }
 
     // A `let` that holds a `mut` field is used where it lives, never as a copy

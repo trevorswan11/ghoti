@@ -943,7 +943,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
             }
             sig.enter(*read);
         }
-        const auto    eval{[&](gsl::span<const inst_id> body) -> stdx::option<types::type&> {
+        const auto eval{[&](gsl::span<const inst_id> body) -> stdx::option<types::type&> {
             const auto type{sig.eval_type(body, im.src_of(method.func))};
             if (!type) { return stdx::none; }
             return **type;

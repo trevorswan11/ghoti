@@ -108,8 +108,8 @@ struct scope {
     scope_kind       kind{scope_kind::BLOCK};
     bool             is_boundary{false};  // a function, or an aggregate's namespace
     bool             is_aggregate{false}; // members reached through a type, exempt from shadowing
-    bool             is_impl{false}; // an impl's namespace, a module-level item with no captures
-    std::string_view type_name{};    // the aggregate's declared name, which members can't take
+    bool             is_impl{false};  // an impl's namespace, a module-level item with no captures
+    std::string_view type_name{};     // the aggregate's declared name, which members can't take
     stdx::option<binding> own_type{}; // a local type's name inside itself, which a member may hide
 
     std::vector<binding>                                            bindings;
@@ -394,9 +394,9 @@ class generator {
     [[nodiscard]] auto only_typed(const scope& boundary) const -> bool;
     [[nodiscard]] auto in_function() const noexcept -> bool;
     [[nodiscard]] auto in_test() const noexcept -> bool;
-    // The captures `boundary` collected, each resolved in its enclosing scope
     // What reads a binding where no boundary is between them
     [[nodiscard]] auto bound_value(const binding& b, source src) -> ref;
+    // The captures `boundary` collected, each resolved in its enclosing scope
     [[nodiscard]] auto outer_captures(const scope& boundary, source src) -> std::vector<ref>;
 
     // astgen_expr.cc
@@ -669,18 +669,18 @@ class generator {
     bool writing_part_{false};   // the name being lowered is written only in a field or element
     // Capture clause entries already reported
     ankerl::unordered_dense::set<std::pair<usize, usize>> reported_listings_;
-    std::string_view pending_type_name_;     // the declaration an aggregate value initializes
+    std::string_view      pending_type_name_;     // the declaration an aggregate value initializes
     stdx::option<binding> pending_own_type_;      // that declaration's name, when it is a body's
-    bool             pending_pinned_{false}; // the struct it initializes is `@[pinned]`
-    bool pending_move_only_{false};          // the aggregate being lowered next is `@[move_only]`
-    bool pending_declared_{false};           // the struct it initializes is `@[layout(.declared)]`
+    bool                  pending_pinned_{false}; // the struct it initializes is `@[pinned]`
+    bool pending_move_only_{false}; // the aggregate being lowered next is `@[move_only]`
+    bool pending_declared_{false};  // the struct it initializes is `@[layout(.declared)]`
     // The interfaces the aggregate being lowered next derives, and those a function's returns do
     std::vector<ast::expr_handle> pending_derives_;
     std::vector<ast::expr_handle> pending_fn_derives_;
     std::vector<ast::expr_handle> returned_derives_;
     bool                          derives_returned_{false}; // a `return` took the function's
-    bool pending_fn_move_only_{false};       // the function being lowered next is `@[move_only]`
-    bool move_only_returns_{false};          // the function being lowered marks what it returns
+    bool pending_fn_move_only_{false}; // the function being lowered next is `@[move_only]`
+    bool move_only_returns_{false};    // the function being lowered marks what it returns
     stdx::option<std::string_view> pending_label_; // a label waiting for the loop it names
     // The locals whose initializers are being lowered, named before they are bound
     std::vector<std::pair<std::string_view, source_location>> initializing_;

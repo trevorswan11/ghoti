@@ -584,7 +584,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
     const auto valid{ctx.arena.make_span<stdx::option<types::valid_range>>(count)};
     const auto flattened{ctx.arena.make_span<bool>(count)};
     for (u32 i{0}; i < count; ++i) {
-        const auto name{rec.str_field()};
+        const auto  name{rec.str_field()};
         const auto  field_bits{rec.u32_field()};
         const auto  type_body{rec.body_field()};
         const auto  default_body{rec.body_field()};
@@ -599,7 +599,7 @@ auto analyzer::resolve_struct(nominal& n) -> result<void> {
                                             "'{}' would rewrite the fields packed beside it",
                                             name));
         }
-        const auto  resolved{TRY(
+        const auto resolved{TRY(
             attributes{*this}.fold_attributes(attrs, {.target = ast::attribute_target::FIELD}))};
         alignments[i]  = resolved.alignment;
         markers[i]     = comp_.lasting_markers(resolved.markers);

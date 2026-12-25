@@ -1972,7 +1972,7 @@ auto analyzer::comptime_field(ip::index object, std::string_view name, const sou
         // A slice's pointer has the slice's mutability, whatever value it holds
         const auto mut{type.get_kind() == types::type_kind::SLICE ? type.get_key().get_mut()
                                                                   : types::mut::CONSTANT};
-        auto&                  ptr_type{comp_.ctx().get_slot_pointer(mut, *elem)};
+        auto&      ptr_type{comp_.ctx().get_slot_pointer(mut, *elem)};
         std::vector<ip::index> pointee;
         if (const auto text{value.data.as_opt<std::string>()}) {
             const std::string bytes{*text};
