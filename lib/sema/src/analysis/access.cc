@@ -162,7 +162,7 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
 
     // `@field(x, name)` of a runtime value is addressed where the field lives, as `x.name` is
     if (op.is<gir::value>()) {
-        auto field{TRY(field_builtin_place(r, src))};
+        auto field{TRY(field_builtin_place(r))};
         if (field && field->is<place>()) { op = std::move(*field); }
     }
     if (const auto p{op.as_opt<place>()}) {

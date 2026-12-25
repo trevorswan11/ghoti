@@ -388,6 +388,28 @@ TEST_CASE("The LSP index types expressions that aren't names") {
     CHECK(typed_nth<ast::initializer_expr>(m, 0) == "struct");
 }
 
+TEST_CASE("The LSP index sends a method called on an `@field` to the method") {
+    mod::memory_loader loader;
+    loader.add("main.gh", R"(
+        const Count = struct { n: i32, const next = fn(&self): i32 { return self.n + 1; }; };
+        const Pair = struct { a: Count, b: Count };
+        const total = fn(p: &Pair): i32 {
+            let mut sum: i32 = 0;
+            unroll for (@typeInfo(Pair).struct.fields) |field| {
+                sum += @field(p, field.name).next();
+            }
+            return sum;
+        };
+        pub const main = fn(): i32 {
+            let p: Pair = .{ .a = .{ .n = 1 }, .b = .{ .n = 2 } };
+            return total(&p);
+        };
+    )");
+    const auto  run{indexed(loader)};
+    const auto& m{*run->modules->find_file_module("main.gh")};
+    CHECK(declared_at(m, "next", 1).second == m.ast.location_of(identifier(m, "next")));
+}
+
 TEST_CASE("The LSP index finds a name written as a type") {
     mod::memory_loader loader;
     loader.add("main.gh", R"(

@@ -2173,11 +2173,11 @@ auto analyzer::check_range_copy(inst_id view, ref from_ref, const operand& from,
 
 auto analyzer::store_target(ref lhs_ref, const source& src) -> result<operand> {
     // `@field(x, name)` lowers as a read, so the field's place is found here
-    if (auto field{TRY(field_builtin_place(lhs_ref, src))}) { return std::move(*field); }
+    if (auto field{TRY(field_builtin_place(lhs_ref))}) { return std::move(*field); }
     return resolve(lhs_ref, src);
 }
 
-auto analyzer::field_builtin_place(ref r, const source& src) -> result<stdx::option<operand>> {
+auto analyzer::field_builtin_place(ref r) -> result<stdx::option<operand>> {
     const auto call{as_inst(r)};
     if (!call || mod().tag_of(*call) != tag::builtin) { return stdx::option<operand>{}; }
     auto rec{record(*call)};
@@ -2185,18 +2185,20 @@ auto analyzer::field_builtin_place(ref r, const source& src) -> result<stdx::opt
         return stdx::option<operand>{};
     }
 
-    const auto args{rec.refs_field()};
-    TRY(expect_arity(args, 2, src));
-    const auto name{TRY(field_name_of(args[1], src))};
+    // The field is the one named here, where `src` may be a method called on it
+    const auto& at{src_of(*call)};
+    const auto  args{rec.refs_field()};
+    TRY(expect_arity(args, 2, at));
+    const auto name{TRY(field_name_of(args[1], at))};
     if (const auto object{as_inst(args[0])}; object && mod().tag_of(*object) == tag::load) {
-        const auto held{TRY(resolve(mod().data_of(*object).un.operand, src))};
+        const auto held{TRY(resolve(mod().data_of(*object).un.operand, at))};
         if (const auto memory{held.as_opt<comptime_place>()}) {
-            return stdx::option<operand>{TRY(comptime_field_place(*memory, name, src))};
+            return stdx::option<operand>{TRY(comptime_field_place(*memory, name, at))};
         }
     }
 
-    const auto base{TRY(address_of(args[0], src))};
-    return stdx::option<operand>{operand{TRY(field_place(base, name, src))}};
+    const auto base{TRY(address_of(args[0], at))};
+    return stdx::option<operand>{operand{TRY(field_place(base, name, at))}};
 }
 
 auto analyzer::analyze_store(inst_id inst) -> result<operand> {
