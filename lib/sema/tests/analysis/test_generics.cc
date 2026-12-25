@@ -424,4 +424,18 @@ pub const main = fn(): i32 {
     }
 }
 
+TEST_CASE("A function handed over by name has the return type its body infers") {
+    helpers::expect_accepted(R"(
+const call = fn(f: impl Fn(): auto): builtin.return_type(@TypeOf(f)) { return f(); };
+const seven = fn(): auto { return @as(u32, 7); };
+pub const main = fn(): i32 {
+    let a: u32 = call(fn(): auto { return @as(u32, 7); });
+    let b: u32 = call(seven);
+    let c: u32 = call(fn(): auto |a| { return a; });
+    comptime { @assert(builtin.return_type(@TypeOf(seven)) == u32); }
+    return @intCast(i32, a + b + c);
+};
+)");
+}
+
 } // namespace ghoti::tests

@@ -341,6 +341,7 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
     for (u32 i{0}; i < count; ++i) {
         const auto body{rec.body_field()};
         const auto value{TRY(unevaluated(body))};
+        TRY(settle_inferred(value, src));
 
         // A list of values is a tuple of them, as is a pack named as a value
         const auto pack{value.as_opt<pack_ref>()};

@@ -510,6 +510,8 @@ class analyzer {
         -> result<operand>;
     // The declaration a module-level literal takes, recorded for the literals after it
     [[nodiscard]] auto take_declaring() -> decl_id;
+    // Reads the body of a function value whose return is inferred, so its type says what it returns
+    [[nodiscard]] auto settle_inferred(const operand& value, const source& src) -> result<void>;
     // Tracks a generic instance's first call site for errors and enforces recursion limits
     [[nodiscard]] auto note_made_at(generic_fn& g, instance& made, const source& src)
         -> result<void>;

@@ -562,6 +562,13 @@ auto comp::generics::versioned_name(const generic_fn& g) -> std::string {
     return index == 0 ? g.name : fmt::format("{}_v{}", g.name, index + 1);
 }
 
+auto analyzer::settle_inferred(const operand& value, const source& src) -> result<void> {
+    const auto item{value.as_opt<function_ref>()};
+    // A function named in its own body is still being read, and keeps the type it has so far
+    if (!item || item->fn.get() == fn_.raw() || comp_.body_analyzed(*item->fn)) { return {}; }
+    return comp_.infer_return(*item->fn, u_, src);
+}
+
 auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) -> result<void> {
     if (!made.made_at) {
         made.made_at.emplace(instance_use{
@@ -1436,6 +1443,8 @@ auto analyzer::call_generic(generic_fn&                     g,
                             const stdx::option<gir::value>& env) -> result<operand> {
     PROFILE_FUNCTION();
     if (g.dispatch) { return call_dispatched(g, std::move(args), src); }
+    // A function handed over by name has the type its body gives it, not the `auto` it wrote
+    for (const auto& arg : args) { TRY(settle_inferred(arg.value, src)); }
 
     // A type constructor called with an `auto` among its arguments is the pattern of its instances
     if (const auto pattern{TRY(ctor_pattern(g, args))}) { return operand{pattern->get_ip_index()}; }
