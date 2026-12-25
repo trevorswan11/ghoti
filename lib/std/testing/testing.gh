@@ -146,7 +146,7 @@ test expect_approx_eq_rel {
 ///     let first = std.testing.expect_some(list.first())?;
 @[track_caller, testing]
 pub const expect_some = fn(option: auto): std.Result(Held(@TypeOf(option), 0), Failure) {
-    if (option) |value| return .ok(value);
+    if (move option) |value| return .ok(move value);
     _ = opens_report("expect_some failed: found .none");
     return .err(failed());
 };
@@ -204,7 +204,7 @@ test expect_err "gives the error" {
 
 @[testing, move_only] const Ticket = struct { number: u32 };
 
-test expect_err "hands over what a move-only result holds, as `expect_ok` does" {
+test expect_err "hands over what a move-only result holds, as `expect_ok` and `expect_some` do" {
     let refused: std.Result(u32, Ticket) = .err(.{ .number = 3 });
     let ticket = expect_err(move refused)?;
     expect_equal(ticket.number, 3)?;
@@ -212,6 +212,10 @@ test expect_err "hands over what a move-only result holds, as `expect_ok` does" 
     let granted: std.Result(Ticket, u32) = .ok(.{ .number = 4 });
     let held = expect_ok(move granted)?;
     expect_equal(held.number, 4)?;
+
+    let kept: std.Option(Ticket) = .some(.{ .number = 5 });
+    let found = expect_some(move kept)?;
+    expect_equal(found.number, 5)?;
 }
 
 /// Checks that the slice `haystack` contains `needle` somewhere.
