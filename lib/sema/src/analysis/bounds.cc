@@ -27,7 +27,7 @@ namespace ghoti::sema::analysis {
 
 namespace {
 
-[[nodiscard]] auto has_method(compilation& comp, types::type& iface, std::string_view name)
+[[nodiscard]] auto has_method(compilation& comp, const types::type& iface, std::string_view name)
     -> bool {
     const auto n{comp.nominal_of(iface)};
     return n && std::ranges::contains(
