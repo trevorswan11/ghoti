@@ -94,6 +94,30 @@ defer guard.unlock();
 guard.get() += 1;` }
 		</code>
 	</pre>
+	<h2>Waiting for a Condition</h2>
+	<p><code>{ "std.CondVar" }</code> lets a thread that holds a lock wait for something another thread changes under it. <code>wait</code> lets go of the lock, blocks, and takes the lock again before it returns.</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `let queue: std.Mutex(std.ArrayList(u32)) = .new(.new());
+let ready: std.CondVar = .new();
+
+// The thread that takes
+let mut guard = queue.lock();
+defer guard.unlock();
+ready.wait_while(&mut guard, fn(items: &mut std.ArrayList(u32)): bool {
+    return items.len == 0;
+});
+
+// The thread that gives, after it pushed under the lock and let go
+ready.notify_one();` }
+		</code>
+	</pre>
+	<ul>
+		<li>A <code>wait</code> may return with no notification, so the condition is checked in a loop. <code>{ "wait_while(&mut guard, pending)" }</code> is that loop</li>
+		<li><code>{ "wait_timeout(&mut guard, limit)" }</code> returns <code>false</code> when the time passed with no notification, with the lock held again either way</li>
+		<li><code>{ "notify_one()" }</code> wakes one waiter and <code>{ "notify_all()" }</code> every one. A notification sent while no thread waits is gone, which is why the condition lives under the lock</li>
+		<li><code>{ "wait_raw(&lock)" }</code> and <code>{ "wait_raw_timeout" }</code> are for a thread that holds a bare <code>Lock</code> such as a <code>RawMutex</code>, with no guard</li>
+	</ul>
 	<h2>Testing a Lock</h2>
 	<p>A stress test that passes says little about a race that needs one rare order of steps. <code>{ "std.sync.testing.explore" }</code> runs a few threads one at a time and tries the orders their steps can come in. A lock is tested by giving it <code>ExplorerBackend</code>, whose every step on the word is a place where another thread may run first.</p>
 	<pre>
@@ -124,6 +148,7 @@ test "one thread at a time" {
 		<li>The body is the first thread and runs once for each schedule, so it puts what the threads share back to its starting state. As with <code>scope</code>, that is declared outside the call</li>
 		<li>A schedule fails when a <code>{ "check" }</code> is given <code>false</code>, when every thread left is blocked, which is how a lost wake shows, or when it takes more than <code>{ "max_steps" }</code></li>
 		<li>A failure is printed with the schedule that led to it, and <code>{ ".mode = .replay(\"2.1,5.1\")" }</code> runs that one again. <code>explore</code> returns it as a <code>Failure</code>, or how many schedules ran</li>
+		<li>A wait with a time limit may have its time pass before any wake, as one more of the <code>{ "spurious" }</code> choices, and always does where no other thread can run</li>
 		<li>The default mode runs every schedule that takes a thread off while it could go on at most <code>{ "preemptions" }</code> times, which is 2. Three threads on a mutex are about 2,500 schedules at that bound, and four are over 100,000, so a larger test uses <code>{ ".mode = .random(.{ .seed, .runs })" }</code></li>
 		<li>A <code>wait</code> that returns with no wake and a weak compare-exchange that fails for no reason are choices too, at most <code>{ "spurious" }</code> of them in a schedule</li>
 		<li><code>{ "pause()" }</code> is a step in code that has none of its own, such as what the lock guards, without which no other thread would run there</li>

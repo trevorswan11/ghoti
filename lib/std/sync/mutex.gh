@@ -83,6 +83,9 @@ impl(T: type, L: type) std.Deinit for MutexOver(T, L) where T: std.Deinit, L: Lo
         value: ^mut T,
         held: bool,
 
+        /// What the guard reaches.
+        pub const Value = T;
+
         /// The value the mutex guards, for as long as the guard holds the lock.
         pub const get = fn(&mut self): &mut T {
             if (@runtimeSafety() and !self.held) {
@@ -116,6 +119,28 @@ impl(T: type, L: type) !std.Owned for MutexGuard(T, L) where L: Lock {}
 impl(T: type, L: type) std.Deinit for MutexGuard(T, L) where L: Lock {
     pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
         self.unlock();
+    };
+}
+
+/// A held lock that can be let go for the length of a wait and taken again, which is what a
+/// `CondVar` asks of the guard it is given. A `MutexGuard` is one.
+pub const Relock = interface {
+    /// Lets go of the lock, which the guard still counts as its own.
+    pub const release = fn(&mut self): void;
+    /// Waits for the lock and takes it again.
+    pub const retake = fn(&mut self): void;
+};
+
+impl(T: type, L: type) Relock for MutexGuard(T, L) where L: Lock {
+    pub const release = fn(&mut self): void {
+        if (@runtimeSafety() and !self.held) {
+            @panic("a guard was given to a wait after it let go of the lock");
+        }
+        self.raw.unlock();
+    };
+
+    pub const retake = fn(&mut self): void {
+        self.raw.lock();
     };
 }
 
