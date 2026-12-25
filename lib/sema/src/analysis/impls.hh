@@ -15,9 +15,9 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "types/ip/index.hh"
 #include "types/type.hh"
-#include "support/diagnostic.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -55,6 +55,9 @@ class impls {
     [[nodiscard]] auto subject_of(types::type& target) -> types::type&;
     // Whether `target`'s own body declares `name`
     [[nodiscard]] auto declares(types::type& target, std::string_view name) -> bool;
+    // What an impl's block writes, none for one its target meets by itself
+    [[nodiscard]] static auto block_of(const impl_entry& entry)
+        -> stdx::option<const namespace_info&>;
     // The declaration of `name` an impl's block writes, if it does
     [[nodiscard]] static auto written_in(const impl_entry& entry, std::string_view name)
         -> stdx::option<decl_id>;
@@ -134,6 +137,9 @@ class impls {
     // `target`'s impls that could give it a member `name`, the rest left unsettled
     [[nodiscard]] auto impls_naming(types::type& target, std::string_view name)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
+    // Puts an impl that writes nothing in place of a blanket one `target`'s own methods meet
+    auto yield_to_own(types::type& target, std::vector<gsl::not_null<impl_instance*>>& found)
+        -> void;
     // `entry` applied to `target`, if it holds there
     [[nodiscard]] auto applied_impl(const impl_entry& entry, types::type& target)
         -> result<stdx::option<impl_instance&>>;

@@ -328,7 +328,7 @@ auto comp::conformance::check_impls(types::type&                                
     for (const auto impl : applied) {
         const auto& u{*impl->entry->owner};
         const auto& m{*u.uir};
-        const auto  ns{m.namespace_of(impl->entry->inst)};
+        const auto  ns{comp::impls::block_of(*impl->entry)};
         if (!ns) { continue; }
         // An impl already reported still gives its names, which a new impl's may share
         const auto before{c_.diagnostics_.size()};
@@ -788,7 +788,7 @@ auto comp::conformance::body_method_for(const impl_instance& applied, std::strin
     if (!found) { return stdx::none; }
     const auto& m{*n->owner->uir};
     const auto  func{declared_func(m, m.decl_at(*found))};
-    const auto iface{c_.nominal_of(*applied.interface)};
+    const auto  iface{c_.nominal_of(*applied.interface)};
     if (!func || !iface) { return stdx::none; }
     const auto methods{comp::dyn{c_}.interface_methods(*iface)};
     if (std::ranges::none_of(methods,
@@ -910,6 +910,40 @@ auto comp::conformance::check_written_twice(impl_instance& applied, const body_m
     report_written_twice(applied, *written, *own.owner->owner, own.decl);
 }
 
+auto comp::conformance::met_by_own_methods(impl_instance& applied) -> bool {
+    const auto iface{applied.interface ? c_.nominal_of(*applied.interface) : stdx::none};
+    if (!iface) { return false; }
+    const auto& im{*iface->owner->uir};
+    for (const bool types : {true, false}) {
+        const auto items{associated_items(im, iface->inst, types)};
+        if (!std::ranges::all_of(items, &associated_item::defaulted)) { return false; }
+    }
+
+    bool any{false};
+    for (const auto& method : comp::dyn{c_}.interface_methods(*iface)) {
+        const auto own{body_method_for(applied, method.name)};
+        if (!own) {
+            if (is_bodyless(im, method.func)) { return false; }
+            continue;
+        }
+        const auto& m{*own->owner->owner->uir};
+        if (shape_misfit(*iface, method, m, own->func) ||
+            comp::decls{c_}.member_in_progress(*own->owner, own->decl)) {
+            return false;
+        }
+
+        // Its own mistakes are reported where it's analyzed for itself
+        const auto before{c_.speculate()};
+        const auto member{comp::decls{c_}.analyze_member(
+            *own->owner, own->decl, source{*m.decl_at(own->decl).node})};
+        c_.abandon(before);
+        const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
+        if (!fn || type_misfit(applied, *iface, method, *fn->fn)) { return false; }
+        any = true;
+    }
+    return any;
+}
+
 auto comp::conformance::check_deferred_twins() -> void {
     for (usize i{0}; i < c_.twins_.size(); ++i) {
         const auto twin{c_.twins_[i]};
@@ -929,7 +963,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
     const auto& site{m.src_of(applied.entry->inst)};
     const auto  iface_name{c_.ctx_.type_display_name(*applied.interface)};
     const auto  target_name{c_.ctx_.type_display_name(*applied.target)};
-    const auto  ns{m.namespace_of(applied.entry->inst)};
+    const auto  ns{comp::impls::block_of(*applied.entry)};
     const auto  written{
         [&](std::string_view name) { return comp::impls::written_in(*applied.entry, name); }};
 

@@ -263,6 +263,7 @@ impl(T: type) std.cmp.PartialEquatable for Box(T) where T: std.cmp.PartialEquata
 			<strong>Overlap</strong>: every impl of one interface is compared with the others where it's written, before anything uses them. Two overlap when some type and interface instance fit both, the <code>where</code> clauses aside
 			<ul>
 				<li>When one covers only types the other does, it's the more specific and wins for them: <code>impl Show for u8</code> over <code>{ "impl(T: type) Show for T" }</code>, <code>{ "Box(T)" }</code> over <code>T</code>, <code>[]u8</code> over <code>[]T</code></li>
+				<li>A blanket impl also gives way to a type's own methods, where they are all the interface requires and have its signatures</li>
 				<li>Any other overlap is a <code>DUPLICATE_IMPL</code> at the later impl, pointing at the other: two blankets of one interface, or <code>{ "Pair(T, i32)" }</code> beside <code>{ "Pair(u8, U)" }</code>, which meet at <code>{ "Pair(u8, i32)" }</code></li>
 				<li>Identity is the canonical type, never the name, so <code>a.Writer</code> and <code>b.Writer</code> are independent interfaces and one type may implement both</li>
 			</ul>

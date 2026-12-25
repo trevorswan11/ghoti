@@ -2421,3 +2421,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Every type that is `Copy` and `Owned` is `Clone`, so that code takes a `u32` or an array too. An impl written for one type is used over it
     - A slice, a reference or a type that holds one isn't, since a copy still borrows the same data. Such a type implements `Clone` itself, duplicating the data or sharing it. A container of them keeps its own `clone(allocator)`
     - `HashTable` implements it as `HashMap` does. `std.Arc`, `std.sync.Weak` and `std.thread.Unparker` implement it without allocating. `shared.clone()`, with no argument, still makes another handle
+- A type's own methods meet an interface ahead of a blanket impl's (#1578). Where a type declares every method `I` requires, with `I`'s signatures, `impl(T: type) I for T` gives way to them as it does to an `impl I for T {}`. It was `DUPLICATE_MEMBER`, in code that never named the interface
+    - It applies only to types the blanket impl covers. Any other type still says `impl I for T {}` to use its own methods
+    - The interface's associated constants take their defaults, not the blanket impl's values
