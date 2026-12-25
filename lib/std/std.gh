@@ -7,6 +7,7 @@ import "types/any_error.gh" as any_error;
 import "types/hash_table/hash_table.gh" as hash_table;
 import "types/non_zero.gh" as non_zero;
 import "types/iter.gh" as iter;
+import "types/static.gh" as static;
 
 pub const Result = result.Result;
 pub const Option = option.Option;
@@ -21,6 +22,7 @@ pub const Atomic = atomic.Atomic;
 pub const Arc = sync.Arc;
 pub const Iterator = iter.Iterator;
 pub const Generator = iter.Generator;
+pub const Static = static.Static;
 
 pub const SourceLocation = builtin.SourceLocation;
 pub const Clone = builtin.Clone;
@@ -37,6 +39,7 @@ test {
     import "types/hash_table/hash_table.gh";
     import "types/non_zero.gh";
     import "types/iter.gh";
+    import "types/static.gh";
 }
 
 pub import "os/os.gh" as os;

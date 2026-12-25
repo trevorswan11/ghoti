@@ -157,6 +157,9 @@ pub const Sync = interface {};
 /// Answered like `Send`. A raw pointer is `Owned`, since nothing checks what it points to.
 pub const Owned = interface {};
 
+// The compiler points a location's text at the program's own data, which is never freed
+impl Owned for SourceLocation {}
+
 impl(T: type) !Send for ^T {}
 
 impl(T: type) !Sync for ^T {}
