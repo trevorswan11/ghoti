@@ -14,7 +14,9 @@ const Alignment = mem.Alignment;
 /// allocation behavior fully deterministic.
 ///
 /// Only the most recent allocation can be grown, shrunk, or reclaimed by
-/// `free`; freeing anything else is a no-op until `reset`. Not thread safe.
+/// `free`; freeing anything else is a no-op until `reset`.
+///
+/// Not thread safe. Threads that share one go through a `ThreadSafeAllocator`.
 pub const FixedBufferAllocator = struct {
     /// Backing buffer from which allocations are carved. Must outlive this allocator.
     pub buffer: []mut u8,

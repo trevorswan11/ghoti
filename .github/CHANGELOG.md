@@ -2382,3 +2382,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a function passed by name to a generic had no return type yet when its own was inferred, `fn(): auto`, and nothing had called it. `std.thread.spawn(worker)` failed on it (#1554). `@TypeOf` of one is settled the same way
 - Fixed: a `for` capture of a `[]mut T` or `^mut T` element read it as `[]T` or `^T`, so it couldn't be written through or passed where the element itself could
 - Fixed: a generic that uses the `.ptr` of a `comptime` slice parameter where the program runs, as in `@intFromPtr(s.ptr)`, crashed the compiler
+- `std.sync.RawMutex` (#1389): a lock with nothing inside it, for code that keeps what it guards somewhere else. `lock()`, `try_lock()`, `unlock()` and `is_locked()`, all on `&self`. It is one word over `std.sync.futex`: taking and letting go of a lock no other thread wants is one atomic step each, and a thread that has to wait looks again a few times before it sleeps
+    - It isn't fair and isn't reentrant, and `unlock` is for the thread that holds it, which nothing checks
+    - `std.sync.Lock` is the interface of those three calls. `std.sync.Backend` is what a lock is written against, an atomic word with a way to wait on it and wake its waiters, and `RawMutexOver(B)` is the mutex over any backend. `OsBackend` is the OS's own
+- **Breaking:** `GeneralPurposeAllocator` takes a lock around every call, so any number of threads may allocate, resize and free through one at once, and memory one thread allocated may be freed by another (#1550). `Config.thread_safe`, on by default, turns it off for an allocator that stays on one thread. An allocator value holds its lock and is no longer `Copy`
+    - `std.testing.allocator` is locked the same way, so the threads a test starts may use it and are leak-checked with the rest
+    - The config's `on_safety_error` and `on_leak` run with the lock held, and may not allocate through the same allocator
+- `std.heap.ThreadSafeAllocator` wraps any allocator in a lock, for the threads that share an arena or a fixed buffer (#1550)

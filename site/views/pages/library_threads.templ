@@ -72,6 +72,15 @@ std.thread.scope(fn(s: &mut std.thread.Scope): Result(void, std.thread.SpawnErro
 		<li>The last <code>deinit</code> frees the value's memory and runs nothing on it. <code>{ "into_inner()" }</code> lets go and gives the value back if the handle was the last, to exactly one of the threads that let go at once</li>
 		<li><code>{ "arc.downgrade()" }</code> gives a <code>{ "std.sync.Weak(T)" }</code>, which doesn't keep the value alive. Its <code>{ "upgrade()" }</code> gives an <code>Arc</code> back while any owner is left</li>
 		<li><code>{ "std.sync.futex" }</code> blocks a thread on an <code>{ "Atomic(u32)" }</code> until another thread wakes it: <code>{ "wait(word, expected, timeout)" }</code>, <code>{ "wake_one(word)" }</code> and <code>{ "wake_all(word)" }</code>. It is what locks are built on</li>
+		<li><code>{ "std.sync.RawMutex" }</code> is a lock with nothing inside it, for code that keeps what it guards somewhere else: <code>{ "lock()" }</code>, <code>{ "try_lock()" }</code> and <code>{ "unlock()" }</code>, all on a shared <code>{ "&self" }</code>. It is one word, taken and let go in one atomic step each when no other thread wants it. It isn't fair and isn't reentrant</li>
+		<li><code>{ "std.sync.Lock" }</code> is the interface those three calls make, and <code>{ "RawMutexOver(B)" }</code> is the same mutex over another <code>{ "std.sync.Backend" }</code>: an atomic word, a way to wait on it and a way to wake its waiters</li>
+	</ul>
+	<h2>Allocators and Threads</h2>
+	<p>An <code>Allocator</code> handle is <code>Send</code> and <code>Sync</code>, so it goes wherever its user does. Whether two threads may allocate through it at once is up to the allocator behind it.</p>
+	<ul>
+		<li><code>{ "std.heap.page_allocator" }</code> and <code>{ "std.heap.c_allocator" }</code> are safe: the first keeps no state, and the C library locks its own</li>
+		<li><code>{ "GeneralPurposeAllocator" }</code> is safe unless its config says <code>{ ".thread_safe = false" }</code>. It takes a lock around every call, so memory one thread allocated may be freed by another. <code>{ "std.testing.allocator" }</code> is one, so a test's threads may use it and are leak-checked with the rest</li>
+		<li><code>ArenaAllocator</code> and <code>FixedBufferAllocator</code> are for one thread at a time. <code>{ "std.heap.ThreadSafeAllocator" }</code> wraps any allocator in a lock for the threads that share it</li>
 	</ul>
 	<h2>The Rest</h2>
 	<ul>

@@ -118,9 +118,25 @@ pub const Config = struct {
     /// or alignment exceeds `slab_len / 2` bypass slabs and use large allocations.
     pub slab_len: usize = 65536uz,
     /// Invoked when a safety violation is detected. The faulting operation is then ignored.
+    /// It runs with the allocator's lock held, so it may not allocate through it.
     pub on_safety_error: fn(report: SafetyReport): void = default_safety_handler,
     /// Invoked by `deinit` once for each leaked allocation (requires `safety`).
+    /// It runs with the allocator's lock held, so it may not allocate through it.
     pub on_leak: fn(leak: Leak): void = default_leak_handler,
+    /// Takes a lock around every call, so any number of threads may allocate and free at once.
+    /// A program that keeps the allocator to one thread can turn it off and save the lock.
+    pub thread_safe: bool = true,
+};
+
+/// What stands in for the lock when `thread_safe` is off: every call is nothing.
+const NoLock = struct {
+    const new = fn(): NoLock {
+        return .{};
+    };
+
+    const lock = fn(&self): void {};
+
+    const unlock = fn(&self): void {};
 };
 
 const WORD_BITS = @bitSizeOf(usize);
@@ -215,7 +231,9 @@ const DebugLayout = struct {
 /// Because a request's class depends only on its length and alignment, `free`
 /// selects the correct path without a lookup.
 ///
-/// Not thread safe.
+/// With `thread_safe = true` (the default) any number of threads may allocate, resize and free
+/// through it at once, and memory one thread allocated may be freed by another. `deinit` and the
+/// public fields are for one thread at a time, with no other using the allocator.
 pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
     return struct {
         /// Backing allocator used for slabs and large allocations.
@@ -228,8 +246,10 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         pub requested_memory_limit: usize = math.max_int(usize),
         small: [CLASS_COUNT]ClassState(config.safety) = @splat(.{}),
         large_head: usize = 0uz,
+        mutex: Mutex = .new(),
 
         const Self = @This();
+        const Mutex = if (config.thread_safe) std.sync.RawMutex else NoLock;
 
         /// Number of small size classes: 8 bytes up to `slab_len / 2`.
         pub const CLASS_COUNT = log2_floor(config.slab_len) - MIN_CLASS_LOG2;
@@ -249,6 +269,8 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
         /// Releases all slabs and large allocations back to `backing`.
         /// Returns true if any allocations were leaked, invoking `on_leak` for each in safety mode.
         pub const deinit = fn(&mut self): bool {
+            self.mutex.lock();
+            defer self.mutex.unlock();
             let mut leaked = false;
             for (0uz..CLASS_COUNT) |class| {
                 let mut slab = self.small[class].slabs;
@@ -826,6 +848,8 @@ impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(co
         ret_addr: usize,
     ): std.Option(^mut u8) {
         @assert(len > 0uz, "len must be greater than zero");
+        self.mutex.lock();
+        defer self.mutex.unlock();
         if (!self.limit_allows(len)) return .none;
         let addr = match (@This().size_class(len, alignment)) {
             .some(|class|) => if comptime (config.safety)
@@ -846,6 +870,8 @@ impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(co
         ret_addr: usize,
     ): bool {
         @assert(new_len > 0uz, "new_len must be greater than zero");
+        self.mutex.lock();
+        defer self.mutex.unlock();
         return match (@This().size_class(memory.len, alignment)) {
             .some(|class|) => self.small_resize(class, memory, alignment, new_len, ret_addr),
             .none => self.large_resize(memory, alignment, new_len, ret_addr, false) != 0uz,
@@ -860,6 +886,8 @@ impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(co
         ret_addr: usize,
     ): std.Option(^mut u8) {
         @assert(new_len > 0uz, "new_len must be greater than zero");
+        self.mutex.lock();
+        defer self.mutex.unlock();
         let addr = match (@This().size_class(memory.len, alignment)) {
             .some(|class|) => if (self.small_resize(class, memory, alignment, new_len, ret_addr))
                 @intFromPtr(memory.ptr)
@@ -877,6 +905,8 @@ impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(co
         ret_addr: usize,
     ): void {
         if (memory.len == 0uz) return;
+        self.mutex.lock();
+        defer self.mutex.unlock();
         match (@This().size_class(memory.len, alignment)) {
             .some(|class|) => {
                 if comptime (config.safety) {
@@ -903,6 +933,71 @@ test GeneralPurposeAllocator "allocator test suite, fast" {
     std.heap.test_allocator(gpa.allocator())?;
     std.heap.test_allocator_errors(gpa.allocator())?;
     testing.expect(!gpa.deinit())?;
+}
+
+test GeneralPurposeAllocator "takes no lock, and holds none, with `thread_safe` off" {
+    const Locked = GeneralPurposeAllocator(.{ .safety = false });
+    const Unlocked = GeneralPurposeAllocator(.{ .safety = false, .thread_safe = false });
+    comptime testing.expect(@sizeOf(Unlocked) < @sizeOf(Locked))?;
+
+    let mut gpa: Unlocked = .{};
+    std.heap.test_allocator(gpa.allocator())?;
+    testing.expect(!gpa.deinit())?;
+}
+
+@[testing] let mut shared_gpa: GeneralPurposeAllocator(.{ .safety = true }) = .{};
+
+/// Fills, checks and frees blocks of many sizes through `shared_gpa`, as every thread of the
+/// test below does at once. Says whether each block still held what was written to it.
+@[testing] const churn = fn(): bool {
+    const ROUNDS = 600;
+    let a = shared_gpa.allocator();
+    let mut held: [16][]mut u8 = @splat(&.{});
+    let mut intact = true;
+    for (0..ROUNDS) |round| {
+        let slot = round % held.len;
+        let mark = @truncate(u8, slot + 1);
+        if (held[slot].len != 0) {
+            for (held[slot]) |byte| {
+                if (byte != mark) intact = false;
+            }
+            a.free(held[slot]);
+        }
+        // Mostly small classes, with a block past the slabs now and then
+        let len = if (round % 50 == 49) 40000uz else 1 + (round * 37) % 700;
+        let .ok(|block|) = a.alloc(u8, len) else return false;
+        @memset(block, mark);
+        held[slot] = block;
+    }
+    for (0..held.len) |slot| {
+        if (held[slot].len != 0) a.free(held[slot]);
+    }
+    return intact;
+};
+
+test GeneralPurposeAllocator "many threads allocate and free at once" {
+    const THREADS = 8;
+    shared_gpa = .{};
+    let mut running: [THREADS]std.Option(std.Thread(bool)) = @splat(.none);
+    for (0..THREADS) |i| {
+        running[i] = .some(std.thread.spawn(churn)?);
+    }
+    for (0..THREADS) |i| {
+        testing.expect((std.mem.replace(&mut running[i], .none).unwrap()).join())?;
+    }
+    // The checks for a double free and a wrong size ran through all of it, and nothing is left
+    testing.expect(!shared_gpa.deinit())?;
+}
+
+test GeneralPurposeAllocator "memory one thread allocated is freed by another" {
+    const LEN = 128;
+    let ours = testing.allocator.alloc(u8, LEN)?;
+    let ours_at = @intFromPtr(ours.ptr);
+    let theirs_at = (std.thread.spawn(fn(): usize |ours_at| {
+        testing.allocator.free(@sliceFromPtr(@ptrFromInt(^mut u8, ours_at), LEN));
+        return @intFromPtr(testing.allocator.alloc(u8, LEN).unwrap().ptr);
+    })?).join();
+    testing.allocator.free(@sliceFromPtr(@ptrFromInt(^mut u8, theirs_at), LEN));
 }
 
 test GeneralPurposeAllocator "size classes" {

@@ -47,10 +47,15 @@ test {
 
     pub const GeneralPurposeAllocator = general_purpose_allocator.GeneralPurposeAllocator;
 
+    import "thread_safe_allocator.gh" as thread_safe_alloc;
+
+    pub const ThreadSafeAllocator = thread_safe_alloc.ThreadSafeAllocator;
+
     test {
         import "page_allocator.gh";
         import "arena_allocator.gh";
         import "general_purpose_allocator.gh";
+        import "thread_safe_allocator.gh";
     }
 }
 
