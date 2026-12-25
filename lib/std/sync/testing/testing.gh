@@ -68,27 +68,29 @@ pub const FailureKind = enum {
     out_of_memory,
 };
 
+/// The longest schedule a `Failure` keeps, in bytes of its text.
+pub const SCHEDULE_MAX: usize = 240;
+
 /// A schedule that failed, and how.
-@[move_only] pub const Failure = struct {
+pub const Failure = struct {
     pub kind: FailureKind,
     /// What the failed `check` said, or what the kind means.
     pub message: []u8,
-    /// The choices that led here, to give back as `Mode.replay`. It is allocated.
-    pub schedule: []mut u8,
     /// How many schedules ran, this one included.
     pub schedules: u64,
     /// Threads that could not be brought to an end, and are left blocked with what they hold
     /// for as long as the process runs.
     pub abandoned: usize,
+    text: [SCHEDULE_MAX]u8,
+    len: usize,
+    fits: bool,
 
-    /// Frees `schedule`, with the allocator `explore` was given.
-    pub const deinit = fn(&mut self, allocator: Allocator): void {
-        allocator.free(self.schedule);
-        self.schedule = &.{};
+    /// The choices that led here, to give back as `Mode.replay`. `.none` for one longer than
+    /// `SCHEDULE_MAX`, as a seeded run may make, which is printed whole all the same.
+    pub const schedule = fn(&self): std.Option([]u8) {
+        return if (self.fits) .some(self.text[..self.len]) else .none;
     };
 };
-
-impl std.Deinit for Failure {}
 
 /// What an exploration that found nothing covered.
 @[derive(std.fmt.Debug)] pub const Explored = struct {
@@ -128,6 +130,10 @@ const Virtual = struct {
     target: usize,
     /// It said it is spinning, so another thread goes first where one can.
     yielded: bool,
+    /// Its `wait` has a time limit, so the schedule may end it with no wake.
+    timed: bool,
+    /// Its last timed `wait` ended that way.
+    timed_out: bool,
     real: std.Option(std.Thread(void)),
 };
 
@@ -290,6 +296,23 @@ const Shared = struct {
                 }
             }
         }
+        // A wait with a time limit may end with no wake. Where nothing else can run it has to,
+        // and elsewhere it is one of the unprompted things a schedule has a bound on
+        let within = self.spurious < self.options.spurious and
+            (!stays or self.preemptions < self.options.preemptions);
+        let must = n == 0;
+        if (must or within) {
+            for (0..self.count) |i| {
+                if (i != id and self.threads[i].status == .waiting and self.threads[i].timed) {
+                    candidates[n] = i;
+                    n += 1;
+                }
+            }
+            if (n == 0 and self.threads[id].status == .waiting and self.threads[id].timed) {
+                candidates[0] = id;
+                n = 1;
+            }
+        }
         if (n == 0) {
             if (self.all_finished()) return .none;
             self.fail(.deadlock, "every thread left is blocked, and none can wake another");
@@ -299,6 +322,11 @@ const Shared = struct {
         let next = candidates[self.choose(n)];
         if (self.draining) return self.drain_next(id);
         if (stays and next != id) self.preemptions += 1;
+        if (self.threads[next].status == .waiting) {
+            if (!must) self.spurious += 1;
+            self.threads[next].status = .runnable;
+            self.threads[next].timed_out = true;
+        }
         self.threads[next].yielded = false;
         return .some(next);
     };
@@ -365,16 +393,23 @@ const Shared = struct {
 
     /// Blocks thread `id` on the word at `address`, unless the schedule has the wait return
     /// with no wake.
-    const wait_on = fn(&mut self, id: usize, address: usize): void {
-        if (self.draining) return;
+    ///
+    /// A `timed` wait may also end because its time passed, which the schedule chooses as well,
+    /// and returns false then.
+    const wait_on = fn(&mut self, id: usize, address: usize, timed: bool): bool {
+        if (self.draining) return true;
         if (self.spurious < self.options.spurious and self.choose(2) == 1) {
             self.spurious += 1;
-            return;
+            return true;
         }
-        if (self.draining) return;
-        self.threads[id].status = .waiting;
-        self.threads[id].word = address;
+        if (self.draining) return true;
+        let thread = &mut self.threads[id];
+        thread.status = .waiting;
+        thread.word = address;
+        thread.timed = timed;
+        thread.timed_out = false;
         self.turn(id);
+        return !self.threads[id].timed_out;
     };
 
     /// Whether a weak compare-exchange that could succeed fails in this schedule.
@@ -460,34 +495,31 @@ const Shared = struct {
             .word = 0,
             .target = 0,
             .yielded = false,
+            .timed = false,
+            .timed_out = false,
             .real = .some(move real),
         };
         self.count += 1;
         return .some(id);
     };
 
-    /// The choices of the schedule that weren't the first way, as `index.way` pairs.
-    const describe = fn(&self): std.Result([]mut u8, std.mem.AllocError) {
+    /// Writes the choices of the schedule that weren't the first way, as `index.way` pairs, and
+    /// returns how many bytes that took. `.none` when `text` is too short.
+    const describe = fn(&self, text: []mut u8): std.Option(usize) {
         let mut scratch: [32]u8 = @splat(0);
-        let mut len: usize = 0;
-        for (0..self.at) |i| {
-            if (self.path[i].taken == 0) continue;
-            len += self.pair(&mut scratch, i).len + 1;
-        }
-        if (len == 0) return .ok(&.{});
-        let text = self.allocator.alloc(u8, len - 1)?;
         let mut filled: usize = 0;
         for (0..self.at) |i| {
             if (self.path[i].taken == 0) continue;
+            let written = self.pair(&mut scratch, i);
+            if (filled + written.len + 1 > text.len) return .none;
             if (filled > 0) {
                 text[filled] = ',';
                 filled += 1;
             }
-            let written = self.pair(&mut scratch, i);
             @memcpy(text[filled..filled + written.len], written);
             filled += written.len;
         }
-        return .ok(text);
+        return .some(filled);
     };
 
     const pair = fn(&self, scratch: &mut [32]u8, i: usize): []u8 {
@@ -524,7 +556,15 @@ const Shared = struct {
             failure.schedules,
             failure.message,
         );
-        _ = std.io.eprintln("  replay it with `.mode = .replay(\"{}\")`", failure.schedule);
+        _ = std.io.eprint("  replay it with `.mode = .replay(\"");
+        let mut scratch: [32]u8 = @splat(0);
+        let mut first = true;
+        for (0..self.at) |i| {
+            if (self.path[i].taken == 0) continue;
+            _ = std.io.eprint("{}{}", if (first) "" else ",", self.pair(&mut scratch, i));
+            first = false;
+        }
+        _ = std.io.eprintln("\")`");
         if (failure.abandoned > 0) {
             _ = std.io.eprintln(
                 "  {} thread(s) could not end, and are left blocked",
@@ -666,7 +706,16 @@ impl std.sync.Backend for ExplorerBackend {
         }
         active.point(me, .wait);
         if (word.value.load(.seq_cst) != expected) return;
-        active.wait_on(me, word.address());
+        _ = active.wait_on(me, word.address(), false);
+    };
+
+    /// Like `wait`, where the schedule may also have the time pass: before any wake where the
+    /// bounds allow, and always where no other thread can run. The length of `limit` isn't used.
+    pub const wait_for = fn(word: &Word, expected: u32, _: std.time.Duration): bool {
+        if (active == nullptr) return word.value.load(.seq_cst) != expected;
+        active.point(me, .wait);
+        if (word.value.load(.seq_cst) != expected) return true;
+        return active.wait_on(me, word.address(), true);
     };
 
     /// Wakes one thread that waits on `word`, which the schedule chooses.
@@ -744,8 +793,8 @@ pub const Run = struct {
 ///   threads do depends only on the order they run in
 /// - What the threads share is declared outside the call, and uses `ExplorerBackend`: a thread
 ///   is only taken off at a step on an `ExplorerWord`, a `wait`, a wake, a spin hint or a `pause`
-/// - `allocator` holds the explorer's records and each thread's closure. Threads that can't end
-///   after a failure keep theirs, so a leak check reports them
+/// - `allocator` holds the explorer's records and each thread's closure, and a `Failure` keeps
+///   none of it. Threads that can't end after a failure keep theirs, so a leak check reports them
 /// - Memory orderings aren't modelled: a bug that needs a weaker one than `seq_cst` isn't found
 pub const explore = fn(
     allocator: Allocator,
@@ -755,19 +804,21 @@ pub const explore = fn(
     let no_memory: Failure = .{
         .kind = .out_of_memory,
         .message = "no memory for the explorer's records",
-        .schedule = &.{},
         .schedules = 0,
         .abandoned = 0,
+        .text = @splat(0),
+        .len = 0,
+        .fits = true,
     };
-    let .ok(|shared|) = allocator.create(Shared) else return .err(move no_memory);
+    let .ok(|shared|) = allocator.create(Shared) else return .err(no_memory);
     let .ok(|path|) = allocator.alloc(Choice, 2 * options.max_steps + MAX_THREADS) else {
         allocator.destroy(shared);
-        return .err(move no_memory);
+        return .err(no_memory);
     }
     let .ok(|trace|) = allocator.alloc(Step, options.max_steps + 1) else {
         allocator.free(path);
         allocator.destroy(shared);
-        return .err(move no_memory);
+        return .err(no_memory);
     }
     *shared = .{
         .baton = .new(CONTROLLER),
@@ -858,13 +909,19 @@ pub const explore = fn(
         return .ok(.{ .schedules = schedules });
     }
 
-    let failure: Failure = .{
+    let mut failure: Failure = .{
         .kind = kind,
         .message = message,
-        .schedule = shared.describe().unwrap_or(&.{}),
         .schedules = schedules,
         .abandoned = abandoned,
+        .text = @splat(0),
+        .len = 0,
+        .fits = false,
     };
+    if (shared.describe(failure.text[..])) |len| {
+        failure.len = len;
+        failure.fits = true;
+    }
     if (options.report) shared.report(&failure);
     // Threads left blocked still point at the records, which stay for them
     if (abandoned == 0) {
@@ -872,7 +929,7 @@ pub const explore = fn(
         allocator.free(path);
         allocator.destroy(shared);
     }
-    return .err(move failure);
+    return .err(failure);
 };
 
 @[testing] const Backend = ExplorerBackend;
@@ -951,30 +1008,31 @@ test explore "finds the order in which a lock that looks, then takes, lets two t
         contend(run, &torn, &mut inside, &mut total);
     };
 
-    let mut failure = testing.expect_err(explore(testing.allocator, .{ .report = false }, body))?;
-    defer failure.deinit(testing.allocator);
+    let failure = testing.expect_err(explore(testing.allocator, .{ .report = false }, body))?;
     testing.expect_equal(failure.kind, FailureKind.check)?;
     testing.expect_equal(failure.message, "two threads hold the lock at once")?;
     testing.expect_equal(failure.abandoned, 0)?;
-    testing.expect(failure.schedule.len > 0, "the first schedule runs one thread after the other")?;
+    testing.expect(
+        failure.schedule().unwrap().len > 0,
+        "the first schedule runs one thread after the other",
+    )?;
 
     // The schedule it names is the same failure again, in one run
-    let mut again = testing.expect_err(explore(
+    let again = testing.expect_err(explore(
         testing.allocator,
-        .{ .mode = .replay(failure.schedule), .report = false },
+        .{ .mode = .replay(failure.schedule().unwrap()), .report = false },
         body,
     ))?;
-    defer again.deinit(testing.allocator);
     testing.expect_equal(again.kind, FailureKind.check)?;
     testing.expect_equal(again.schedules, 1)?;
-    testing.expect_equal(again.schedule, failure.schedule)?;
+    testing.expect_equal(again.schedule(), failure.schedule())?;
 }
 
 test explore "finds the wake a lock never sends, as threads left blocked" {
     let silent: SilentLock = .{ .word = .new(0) };
     let mut inside: u32 = 0;
     let mut total: u32 = 0;
-    let mut failure = testing.expect_err(explore(
+    let failure = testing.expect_err(explore(
         testing.allocator,
         .{ .spurious = 0, .report = false },
         fn(run: &mut Run): void |&silent, &mut inside, &mut total| {
@@ -982,7 +1040,6 @@ test explore "finds the wake a lock never sends, as threads left blocked" {
             contend(run, &silent, &mut inside, &mut total);
         },
     ))?;
-    defer failure.deinit(testing.allocator);
     testing.expect_equal(failure.kind, FailureKind.deadlock)?;
     // Once it has failed every wait returns, so the thread that was stuck finds the lock free
     testing.expect_equal(failure.abandoned, 0)?;
@@ -993,7 +1050,7 @@ test explore "gives up on threads that wait for each other, which stay blocked" 
     let first: Mutex = .new();
     let second: Mutex = .new();
     // What the abandoned threads hold is never freed, which a leak check would report
-    let mut failure = testing.expect_err(explore(
+    let failure = testing.expect_err(explore(
         std.heap.page_allocator,
         .{ .report = false },
         fn(run: &mut Run): void |&first, &second| {
@@ -1011,7 +1068,6 @@ test explore "gives up on threads that wait for each other, which stay blocked" 
             });
         },
     ))?;
-    defer failure.deinit(std.heap.page_allocator);
     testing.expect_equal(failure.kind, FailureKind.deadlock)?;
     // Each of the two holds what the other wants, and the body waits for both
     testing.expect_equal(failure.abandoned, 3)?;
@@ -1019,7 +1075,7 @@ test explore "gives up on threads that wait for each other, which stay blocked" 
 
 test explore "counts as a failure threads that never get anywhere" {
     let flag: ExplorerWord = .new(0);
-    let mut failure = testing.expect_err(explore(
+    let failure = testing.expect_err(explore(
         std.heap.page_allocator,
         .{ .max_steps = 200, .report = false },
         fn(run: &mut Run): void |&flag| {
@@ -1030,7 +1086,6 @@ test explore "counts as a failure threads that never get anywhere" {
             });
         },
     ))?;
-    defer failure.deinit(std.heap.page_allocator);
     testing.expect_equal(failure.kind, FailureKind.step_limit)?;
     testing.expect_equal(failure.abandoned, 2)?;
 }
@@ -1071,6 +1126,39 @@ test explore "tries a weak compare-exchange that fails, and a wait that returns 
         },
     )?;
     testing.expect_equal(weak_failures, 0)?;
+}
+
+test explore "ends a wait that has a time limit, before a wake or with none coming" {
+    let word: ExplorerWord = .new(0);
+    let mut timed_out: u32 = 0;
+    let mut woken: u32 = 0;
+    _ = explore(
+        testing.allocator,
+        .{},
+        fn(run: &mut Run): void |&word, &mut timed_out, &mut woken| {
+            word.store(0, .relaxed);
+            let waiter = run.spawn(fn(): void |&word, &mut timed_out, &mut woken| {
+                if (Backend.wait_for(&word, 0, .from_secs(1))) woken += 1 else timed_out += 1;
+            });
+            word.store(1, .release);
+            Backend.wake_all(&word);
+            waiter.join();
+        },
+    )?;
+    testing.expect(timed_out > 0 and woken > 0)?;
+
+    // With no one to wake it the time passes, where a wait with no limit would be a deadlock
+    timed_out = 0;
+    _ = explore(
+        testing.allocator,
+        .{ .spurious = 0 },
+        fn(_: &mut Run): void |&word, &mut timed_out| {
+            word.store(0, .relaxed);
+            if (!Backend.wait_for(&word, 0, .from_secs(1))) timed_out += 1;
+        },
+    )?;
+    testing.expect_equal(timed_out, 1)?;
+    testing.expect(Backend.wait_for(&word, 1, .ZERO), "a word that differs is no wait")?;
 }
 
 test explore "wakes each waiter in turn where a wake reaches only one" {
@@ -1121,14 +1209,12 @@ test explore "runs the schedules a seed picks, the same ones each time" {
         .preemptions = 8,
         .report = false,
     };
-    let mut failure = testing.expect_err(explore(testing.allocator, options, body))?;
-    defer failure.deinit(testing.allocator);
+    let failure = testing.expect_err(explore(testing.allocator, options, body))?;
     testing.expect_equal(failure.kind, FailureKind.check)?;
 
-    let mut same = testing.expect_err(explore(testing.allocator, options, body))?;
-    defer same.deinit(testing.allocator);
+    let same = testing.expect_err(explore(testing.allocator, options, body))?;
     testing.expect_equal(same.schedules, failure.schedules)?;
-    testing.expect_equal(same.schedule, failure.schedule)?;
+    testing.expect_equal(same.schedule(), failure.schedule())?;
 
     let mutex: Mutex = .new();
     let explored = explore(
@@ -1152,12 +1238,11 @@ test explore "refuses a schedule its body can't take" {
 
     let refused: [4][]u8 = .{ "0.9", "nonsense", "3.1,2.1", "1." };
     for (refused) |schedule| {
-        let mut failure = testing.expect_err(explore(
+        let failure = testing.expect_err(explore(
             testing.allocator,
             .{ .mode = .replay(schedule), .report = false },
             body,
         ))?;
-        defer failure.deinit(testing.allocator);
         testing.expect_equal(failure.kind, FailureKind.bad_schedule)?;
     }
     // No choice but the first is the schedule that runs each thread to its end in turn
@@ -1169,14 +1254,13 @@ test explore "stops at `max_schedules` when it has found nothing by then" {
     let mutex: Mutex = .new();
     let mut inside: u32 = 0;
     let mut total: u32 = 0;
-    let mut failure = testing.expect_err(explore(
+    let failure = testing.expect_err(explore(
         testing.allocator,
         .{ .max_schedules = 5, .report = false },
         fn(run: &mut Run): void |&mutex, &mut inside, &mut total| {
             contend(run, &mutex, &mut inside, &mut total);
         },
     ))?;
-    defer failure.deinit(testing.allocator);
     testing.expect_equal(failure.kind, FailureKind.schedule_limit)?;
     testing.expect_equal(failure.schedules, 5)?;
 }
