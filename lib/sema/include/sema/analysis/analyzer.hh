@@ -1026,8 +1026,7 @@ class analyzer {
     // What a store writes, which for `@field(x, name)` is the field its name picks
     [[nodiscard]] auto store_target(ref lhs_ref, const source& src) -> result<operand>;
     // Where the field `@field(x, name)` names lives, none when `r` is no such call
-    [[nodiscard]] auto field_builtin_place(ref r, const source& src)
-        -> result<stdx::option<operand>>;
+    [[nodiscard]] auto field_builtin_place(ref r) -> result<stdx::option<operand>>;
     // Where a store to `target` writes: a place, a written parameter, or what a pointer points at
     [[nodiscard]] auto store_destination(const operand& target, const source& src) -> result<place>;
     [[nodiscard]] auto analyze_load(inst_id inst) -> result<operand>;
@@ -1692,15 +1691,15 @@ class analyzer {
     // Analyzing the subject a test names, which may be a `@[testing]` function
     bool naming_test_subject_{false};
     // What a module-level `const` yields, which may alias a `@[testing]` function
-    stdx::option<inst_id>        aliased_;
-    stdx::option<nominal&>       scope_;
+    stdx::option<inst_id>  aliased_;
+    stdx::option<nominal&> scope_;
     // The call whose signature this analyzer reads, which asked for whatever it instantiates
     stdx::option<instance_use>   asked_at_{};
     stdx::option<types::type&>   self_type_;
     stdx::option<impl_instance&> impl_;
     // The bounds the body takes methods from, none where nothing around it is bounded
     stdx::option<const bound_scope&> bounds_;
-    std::string                  symbol_prefix_;
+    std::string                      symbol_prefix_;
     // The declared function's body waits for a use, as a parameterized impl's methods do
     bool on_use_{false};
     u32  frame_;

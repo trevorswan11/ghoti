@@ -2424,3 +2424,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A type's own methods meet an interface ahead of a blanket impl's (#1578). Where a type declares every method `I` requires, with `I`'s signatures, `impl(T: type) I for T` gives way to them as it does to an `impl I for T {}`. It was `DUPLICATE_MEMBER`, in code that never named the interface
     - It applies only to types the blanket impl covers. Any other type still says `impl I for T {}` to use its own methods
     - The interface's associated constants take their defaults, not the blanket impl's values
+- Fixed: in the language server, a method called on a `@field(x, name)` went to the field instead of the method (#1579)
