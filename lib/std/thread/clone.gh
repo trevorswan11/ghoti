@@ -1,0 +1,247 @@
+//! Threads on Linux with no C library: a raw `clone` onto a stack mapped here.
+//!
+//! One mapping holds a thread's guard page, its stack, its thread-local block and a small
+//! record of its state, from the lowest address up. Whoever joins the thread unmaps it. A
+//! detached thread unmaps itself as it exits.
+@cfg (os == .linux);
+
+import std;
+@[testing] const testing = std.testing;
+
+// What `std/start.gh` gives the main thread, for each thread made here
+extern const __ghoti_tls_area_align: extern fn(): usize;
+extern const __ghoti_tls_area_len: extern fn(): usize;
+extern const __ghoti_tls_init_area: extern fn(base: usize): usize;
+
+const linux = std.os.backend;
+const Atomic = std.Atomic;
+const SpawnError = std.thread.SpawnError;
+
+/// What a thread runs, with the pointer `spawn` was given.
+const Entry = extern fn(arg: ^mut opaque) callconv(.c): void;
+
+/// `Body.run` as the kernel's side of this file calls it
+const entry_of = fn(comptime Body: type): Entry {
+    return fn(arg: ^mut opaque) callconv(.c): void {
+        Body.run(arg);
+    };
+};
+
+/// The smallest stack a thread is given, which a larger request replaces.
+pub const MIN_STACK_SIZE: usize = 16 * 1024;
+
+/// The longest name a thread keeps, in bytes.
+pub const NAME_MAX: usize = linux.THREAD_NAME_MAX;
+
+const JOINABLE: u8 = 0; /// Someone will join it, and unmaps it then.
+const DETACHED: u8 = 1; /// No one will, so it unmaps itself as it exits.
+const EXITING: u8 = 2; /// It is past the point of unmapping itself.
+
+/// A thread's record, at the top of its mapping.
+const Record = struct {
+    /// The kernel's id for the thread, which the kernel clears and wakes when the thread is gone.
+    tid: Atomic(u32),
+    state: Atomic(u8),
+    /// The whole mapping.
+    base: usize,
+    len: usize,
+    entry: Entry,
+    arg: ^mut opaque,
+};
+
+/// A running thread, until it is joined or detached.
+pub const Native = ^mut Record;
+
+/// Starts a thread that runs `Body.run(arg)` on a stack of `stack_size` bytes, rounded up to
+/// whole pages, below which an unmapped page stops an overflow.
+pub const spawn = fn(comptime Body: type, arg: ^mut opaque, stack_size: usize): std.Result(
+    Native,
+    SpawnError,
+) {
+    let page = linux.page_size();
+    let wanted = @max(stack_size, MIN_STACK_SIZE);
+    let fits = std.math.max_int(usize) / 2;
+    if (wanted > fits) return .err(.out_of_memory);
+    let stack_len = std.mem.align_forward(usize, wanted, page);
+
+    // The block and the record are placed once the mapping's address is known, so room is left
+    // for aligning each
+    let tls_len = __ghoti_tls_area_len();
+    let tls_align = @max(__ghoti_tls_area_align(), 16);
+    let above = tls_align + tls_len + @alignOf(Record) + @sizeOf(Record);
+    let len = page + stack_len + std.mem.align_forward(usize, above, page);
+    let base = match (linux.alloc(len)) {
+        .ok(|ptr|) => ptr,
+        .err => return .err(.out_of_memory),
+    };
+    errdefer _ = linux.free(base, len);
+    if (linux.protect(base, page, linux.PROT_NONE) == .err) return .err(.out_of_memory);
+
+    let stack_top = @intFromPtr(base) + page + stack_len;
+    let tls_base = std.mem.align_forward(usize, stack_top, tls_align);
+    let thread_pointer = __ghoti_tls_init_area(tls_base);
+    let record_at = std.mem.align_forward(usize, tls_base + tls_len, @alignOf(Record));
+    let record = @ptrFromInt(^mut Record, record_at);
+    *record = .{
+        .tid = .new(0),
+        .state = .new(JOINABLE),
+        .base = @intFromPtr(base),
+        .len = len,
+        .entry = entry_of(Body),
+        .arg = arg,
+    };
+
+    let flags = linux.CLONE_VM | linux.CLONE_FS | linux.CLONE_FILES | linux.CLONE_SIGHAND |
+        linux.CLONE_THREAD | linux.CLONE_SYSVSEM | linux.CLONE_SETTLS | linux.CLONE_PARENT_SETTID |
+        linux.CLONE_CHILD_CLEARTID;
+    let made = linux.clone_thread(
+        flags,
+        stack_top,
+        record.tid.as_ptr(),
+        thread_pointer,
+        record.tid.as_ptr(),
+        run,
+        record_at,
+    );
+    if (made < 0) {
+        let limit: isize = -@backingInt(linux.Errno.EAGAIN);
+        let memory: isize = -@backingInt(linux.Errno.ENOMEM);
+        if (made == limit) return .err(.limit_reached);
+        return .err(if (made == memory) .out_of_memory else .unexpected);
+    }
+    return .ok(record);
+};
+
+/// The first code a new thread runs, and the last before it exits.
+const run = fn(at: usize) callconv(.c): void {
+    let record = @ptrFromInt(^mut Record, at);
+    record.entry(record.arg);
+    if (record.state.swap(EXITING, .acq_rel) != DETACHED) return;
+
+    // No one will join, so the thread frees its own stack. A signal handler would run on that
+    // stack, and the kernel would clear `tid` in memory that is someone else's by then
+    linux.block_signals();
+    linux.set_tid_address(0);
+    linux.unmap_and_exit_thread(record.base, record.len);
+};
+
+/// Waits until `thread` has exited, then frees its stack.
+pub const join = fn(thread: Native): void {
+    loop {
+        let tid = thread.tid.load(.acquire);
+        if (tid == 0) break;
+        linux.futex_wait_shared(thread.tid.as_ptr(), tid);
+    }
+    if (linux.free(@ptrFromInt(^mut u8, thread.base), thread.len) == .err) {
+        @panic("thread: munmap of a joined thread's stack failed");
+    }
+};
+
+/// Lets `thread` run on with no one to join it. It frees its own stack when it exits.
+pub const detach = fn(thread: Native): void {
+    // One already exiting left its stack for a joiner
+    if (thread.state.compare_exchange(JOINABLE, DETACHED, .acq_rel, .acquire) == .err) {
+        join(thread);
+    }
+};
+
+/// Names the calling thread with the zero-terminated `name`, keeping its first `NAME_MAX` bytes.
+pub const set_current_name = fn(name: ^u8): void {
+    linux.set_thread_name(name);
+};
+
+/// Reads the calling thread's name into `buf`, of `NAME_MAX + 1` bytes or more, and returns it.
+pub const current_name = fn(buf: []mut u8): []u8 {
+    return linux.thread_name(buf);
+};
+
+/// The lowest address of `thread`'s stack, just above its guard page.
+@[testing] const stack_floor = fn(thread: Native): usize {
+    return thread.base + linux.page_size();
+};
+
+@[testing] let entered: Atomic(u32) = .new(0);
+@[testing] let release: Atomic(u32) = .new(0);
+
+/// Says it started, then waits to be let go, so its stack stays mapped meanwhile
+@[testing] const WaitForRelease = struct {
+    pub const run = fn(_: ^mut opaque): void {
+        entered.store(1, .release);
+        std.sync.futex.wake_all(&entered);
+        while (release.load(.acquire) == 0) {
+            _ = std.sync.futex.wait(&release, 0);
+        }
+    };
+};
+
+test spawn "puts an unmapped page under the stack" {
+    entered.store(0, .relaxed);
+    release.store(0, .relaxed);
+    let thread = spawn(WaitForRelease, nullptr, 64 * 1024)?;
+    while (entered.load(.acquire) == 0) {
+        _ = std.sync.futex.wait(&entered, 0);
+    }
+
+    // The kernel refuses to write where a page isn't mapped, instead of faulting
+    let floor = stack_floor(thread);
+    let guard = @sliceFromPtr(@ptrFromInt(^mut u8, floor - 1), 1);
+    testing.expect_equal(linux.random_bytes(guard), .err(.EFAULT))?;
+    let lowest = @sliceFromPtr(@ptrFromInt(^mut u8, floor), 1);
+    testing.expect_equal(linux.random_bytes(lowest), .ok)?;
+
+    release.store(1, .release);
+    std.sync.futex.wake_all(&release);
+    join(thread);
+}
+
+@[testing] const CountOne = struct {
+    pub const run = fn(_: ^mut opaque): void {
+        _ = entered.fetch_add(1, .seq_cst);
+    };
+};
+
+/// How many mappings the process has
+@[testing] const mappings = fn(): std.Result(usize, std.io.Error) {
+    let mut maps = std.io.File.open("/proc/self/maps", .{})?;
+    defer maps.close();
+    let mut lines: usize = 0;
+    let mut buf: [4096]u8 = undefined;
+    loop {
+        let n = maps.read(buf[..])?;
+        if (n == 0) break;
+        for (buf[..n]) |byte| {
+            if (byte == '\n') lines += 1;
+        }
+    }
+    return .ok(lines);
+};
+
+test join "frees the thread's mapping" {
+    entered.store(0, .relaxed);
+    let before = mappings()?;
+    for (0..64) |_| {
+        join(spawn(CountOne, nullptr, 64 * 1024)?);
+    }
+    testing.expect_equal(entered.load(.seq_cst), 64)?;
+    testing.expect_equal(mappings()?, before)?;
+}
+
+test detach "leaves the thread to free its own mapping" {
+    entered.store(0, .relaxed);
+    let before = mappings()?;
+    for (0..64) |_| {
+        detach(spawn(CountOne, nullptr, 64 * 1024)?);
+    }
+    // Each unmaps itself after its last instruction here, so the count settles a little later
+    let deadline = std.time.Instant.now().after(.from_secs(10));
+    while (mappings()? != before and std.time.Instant.now() < deadline) {
+        linux.sched_yield();
+    }
+    testing.expect_equal(entered.load(.seq_cst), 64)?;
+    testing.expect_equal(mappings()?, before)?;
+}
+
+test spawn "refuses a stack no address space could hold" {
+    let huge = std.math.max_int(usize) / 4;
+    testing.expect_equal(spawn(CountOne, nullptr, huge).err_value(), .some(.out_of_memory))?;
+}

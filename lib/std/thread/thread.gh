@@ -1,0 +1,459 @@
+//! Threads: `spawn` runs a closure on a new thread and gives back a handle that joins it.
+import std;
+@[testing] const testing = std.testing;
+
+const Allocator = std.mem.Allocator;
+const Atomic = std.Atomic;
+
+/// Whether the target has threads.
+pub const SUPPORTED =
+    @cfgValue(os == .linux and !link_libc and (arch == .x86_64 or arch == .aarch64));
+
+/// Why a thread couldn't be started.
+pub const SpawnError = enum : u8 {
+    /// No memory for the thread's stack, or for its closure and result.
+    out_of_memory = 1,
+    /// The OS has a limit on threads, and it is reached.
+    limit_reached,
+    /// The OS refused for a reason std has no name for.
+    unexpected,
+};
+
+@cfg (SUPPORTED) {
+    import "clone.gh" as native;
+
+    test {
+        import "clone.gh";
+    }
+
+    /// The stack a thread gets unless `SpawnConfig` says otherwise, which is the main thread's.
+    pub const DEFAULT_STACK_SIZE: usize = 16 * 1024 * 1024;
+
+    /// The longest name a thread keeps on this OS, in bytes. A longer one is cut.
+    pub const NAME_MAX: usize = native.NAME_MAX;
+
+    /// How `spawn` sets a thread up.
+    pub const SpawnConfig = struct {
+        /// Bytes of stack, rounded up to whole pages.
+        pub stack_size: usize = DEFAULT_STACK_SIZE,
+        /// A name for the OS to show, in a debugger or a process listing.
+        pub name: std.Option([]u8) = .none,
+        /// Holds the thread's closure and result until it is joined, or until a detached thread
+        /// ends. It must outlive the thread, and be safe to use from the thread itself.
+        pub allocator: Allocator = std.heap.page_allocator,
+    };
+
+    /// What a thread's result is stored as. A closure that never returns leaves nothing.
+    const Slot = fn(comptime R: type): type {
+        return if (R == noreturn) void else R;
+    };
+
+    /// What a thread and its handle share: where the result goes, and how to free it all.
+    const Shared = fn(comptime R: type): type {
+        return struct {
+            /// How many hold this: the thread until it ends, and its handle until it is used.
+            holders: Atomic(u32),
+            /// Whether the closure has returned, with its result in place.
+            finished: Atomic(bool),
+            result: Slot(R),
+            allocator: Allocator,
+            /// The allocation this sits in, which also holds the closure.
+            whole: ^mut opaque,
+            free_whole: fn(allocator: Allocator, whole: ^mut opaque): void,
+            name: [NAME_MAX + 1]u8,
+            has_name: bool,
+
+            /// Lets go of one hold, and frees the allocation with the last.
+            const release = fn(&self): void {
+                if (self.holders.fetch_sub(1, .release) != 1) return;
+                // Whatever the other holder wrote is seen before the memory goes
+                @fence(.acquire);
+                self.free_whole(self.allocator, self.whole);
+            };
+        };
+    };
+
+    /// A thread's closure beside what it shares with its handle, as one allocation.
+    const Packet = fn(comptime F: type, comptime R: type): type {
+        return struct {
+            shared: Shared(R),
+            f: F,
+
+            const Self = @This();
+
+            /// What the new thread runs.
+            pub const run = fn(arg: ^mut opaque): void {
+                let packet = @ptrCast(^mut Self, arg);
+                let shared = ^mut packet.shared;
+                if (shared.has_name) {
+                    native.set_current_name(@ptrCast(^u8, ^shared.name));
+                }
+                if comptime (R == void or R == noreturn) {
+                    packet.f();
+                } else {
+                    shared.result = packet.f();
+                }
+                shared.finished.store(true, .release);
+                shared.release();
+            };
+
+            const free = fn(allocator: Allocator, whole: ^mut opaque): void {
+                allocator.destroy(@ptrCast(^mut Self, whole));
+            };
+        };
+    };
+
+    /// A running thread whose closure returns an `R`.
+    ///
+    /// It is move-only, and `spawn` gives it back as a result that must be used, so each thread
+    /// is joined or detached. One that is neither is never cleaned up.
+    @[move_only] pub const Thread = fn(comptime R: type): type {
+        return struct {
+            shared: ^mut Shared(R),
+            handle: native.Native,
+
+            /// Waits for the thread to finish and returns what its closure returned.
+            pub const join = fn(self): R {
+                native.join(self.handle);
+                if comptime (R == noreturn) {
+                    @panic("a thread whose closure never returns was joined");
+                } else if comptime (R == void) {
+                    self.shared.release();
+                } else {
+                    let result = std.mem.read(&self.shared.result);
+                    self.shared.release();
+                    return result;
+                }
+            };
+
+            /// Lets the thread run on with no one waiting for it. What its closure returns is
+            /// dropped, and the thread ends with the process if it is still running then.
+            pub const detach = fn(self): void {
+                native.detach(self.handle);
+                self.shared.release();
+            };
+
+            /// Whether the thread's closure has returned, so that `join` wouldn't wait long.
+            pub const is_finished = fn(&self): bool {
+                return self.shared.finished.load(.acquire);
+            };
+        };
+    };
+
+    // The handle only reaches the result, which is the thread's to give
+    impl(R: type) std.Send for Thread(R) where R: std.Send {}
+
+    impl(R: type) std.Sync for Thread(R) where R: std.Send {}
+
+    /// Runs `f` on a new thread, and returns the handle that joins it.
+    ///
+    /// - `f` is moved to the thread. It and what it returns must be `Send`, to cross to another
+    ///   thread, and `Owned`, since the thread may outlive everything its maker can see
+    /// - Shared state reaches the thread as a global it names or behind a pointer
+    /// - A panic on any thread ends the process
+    /// - The process ends when the main thread returns, whatever other threads are doing
+    pub const spawn = fn(f: impl Fn(): auto, config: SpawnConfig = .{}): std.Result(
+        Thread(std.meta.return_type(@TypeOf(f))),
+        SpawnError,
+    ) where
+        @TypeOf(f): std.Send + std.Owned,
+        std.meta.return_type(@TypeOf(f)): std.Send + std.Owned {
+        return start(move f, config);
+    };
+
+    /// Starts a thread for `f`, whatever it holds.
+    const start = fn(f: impl Fn(): auto, config: SpawnConfig): std.Result(
+        Thread(std.meta.return_type(@TypeOf(f))),
+        SpawnError,
+    ) {
+        const F = @TypeOf(f);
+        const R = std.meta.return_type(F);
+        let allocator = config.allocator;
+        let packet = match (allocator.create(Packet(F, R))) {
+            .ok(|made|) => made,
+            .err => return .err(.out_of_memory),
+        };
+        errdefer allocator.destroy(packet);
+
+        *packet = .{
+            .shared = .{
+                .holders = .new(2),
+                .finished = .new(false),
+                .result = undefined,
+                .allocator = allocator,
+                .whole = @ptrCast(^mut opaque, packet),
+                .free_whole = Packet(F, R).free,
+                .name = @splat(0),
+                .has_name = false,
+            },
+            .f = move f,
+        };
+        if (config.name) |name| {
+            let kept = @min(name.len, NAME_MAX);
+            @memcpy(packet.shared.name[..kept], name[..kept]);
+            packet.shared.has_name = true;
+        }
+
+        let made = native.spawn(Packet(F, R), @ptrCast(^mut opaque, packet), config.stack_size)?;
+        return .ok(.{ .shared = ^mut packet.shared, .handle = made });
+    };
+
+    test spawn "runs a closure on another thread and joins its result" {
+        let n: u64 = 20;
+        let doubled = spawn(fn(): u64 |n| {
+            return n * 2 + 2;
+        })?;
+        testing.expect_equal((move doubled).join(), 42)?;
+    }
+
+    @[testing] const Pair = struct { low: u32, high: u64 };
+
+    test spawn "joins whatever type the closure returns" {
+        (spawn(fn(): void {})?).join();
+        testing.expect((spawn(fn(): bool {
+            return true;
+        })?).join())?;
+
+        let pair = (spawn(fn(): Pair {
+            return .{ .low = 3, .high = 1 << 40 };
+        })?).join();
+        testing.expect_equal(pair.low, 3)?;
+        testing.expect_equal(pair.high, 1 << 40)?;
+
+        let bytes = (spawn(fn(): [4]u8 {
+            return .{ 1, 2, 3, 4 };
+        })?).join();
+        testing.expect_equal(bytes[3], 4)?;
+
+        let failed = (spawn(fn(): std.Result(u32, SpawnError) {
+            return .err(.limit_reached);
+        })?).join();
+        testing.expect_equal(failed.err_value(), .some(.limit_reached))?;
+    }
+
+    test spawn "moves a container to the thread and one back" {
+        let alloc = testing.allocator;
+        let mut sent: std.ArrayList(u32) = .new();
+        sent.push(alloc, 4)?;
+        sent.push(alloc, 5)?;
+
+        let squares = spawn(fn(): std.Result(std.ArrayList(u32), std.mem.AllocError) |
+            alloc,
+            move sent,
+        | {
+            // The closure runs once, so what it was handed is taken out and freed here
+            let mut mine = std.mem.read(&sent);
+            defer mine.deinit(alloc);
+            let mut made: std.ArrayList(u32) = .new();
+            errdefer made.deinit(alloc);
+            for (mine.items) |n| {
+                made.push(alloc, n * n)?;
+            }
+            return .ok(made);
+        })?;
+        let mut back = (move squares).join()?;
+        defer back.deinit(alloc);
+        testing.expect_equal(back.items, &.{ 16, 25 })?;
+    }
+
+    @[testing] threadlocal let mut local_count: u32 = 7;
+
+    test spawn "gives each thread its own thread-locals, at their first values" {
+        local_count = 100;
+        let seen = spawn(fn(): u32 {
+            local_count += 1;
+            return local_count;
+        })?;
+        testing.expect_equal((move seen).join(), 8)?;
+        testing.expect_equal(local_count, 100)?;
+        local_count = 7;
+    }
+
+    /// Writes one byte to each page of a buffer of `len` bytes on its own stack
+    @[testing] const touch_stack = fn(comptime len: usize): usize {
+        let mut buf: [len]u8 = undefined;
+        let mut touched: usize = 0;
+        let mut at: usize = 0;
+        while (at < len) : (at += 4096) {
+            buf[at] = @truncate(at);
+            touched += 1;
+        }
+        std.mem.do_not_optimize_away(&buf);
+        return touched;
+    };
+
+    test spawn "gives the stack its config asks for" {
+        const MIB: usize = 1024 * 1024;
+        let deep = spawn(
+            fn(): usize {
+                return touch_stack(24 * MIB);
+            },
+            .{ .stack_size = 32 * MIB },
+        )?;
+        testing.expect_equal((move deep).join(), 24 * MIB / 4096)?;
+
+        // A request too small to run on is raised to the least a thread needs
+        let shallow = spawn(
+            fn(): u32 {
+                return 9;
+            },
+            .{ .stack_size = 1 },
+        )?;
+        testing.expect_equal((move shallow).join(), 9)?;
+    }
+
+    @[testing] let tally: Atomic(u64) = .new(0);
+
+    test spawn "runs many threads at once, and frees what each was given" {
+        const THREADS = 16;
+        const EACH = 10000;
+        let alloc = testing.allocator;
+        tally.store(0, .relaxed);
+
+        let mut running: std.ArrayList(Thread(void)) = .new();
+        defer running.deinit(alloc);
+        running.reserve(alloc, THREADS)?;
+        // The handles are made and joined here, so only this thread uses the allocator
+        for (0..THREADS) |_| {
+            running.push_assume_capacity(spawn(
+                fn(): void {
+                    for (0..EACH) |_| {
+                        _ = tally.fetch_add(1, .relaxed);
+                    }
+                },
+                .{ .allocator = alloc, .stack_size = 64 * 1024 },
+            )?);
+        }
+        while (running.pop()) |thread| {
+            (move thread).join();
+        }
+        testing.expect_equal(tally.load(.relaxed), THREADS * EACH)?;
+    }
+
+    test spawn "starts and joins threads one after another without running out" {
+        for (0..500) |i| {
+            let n = @intCast(u32, i);
+            let echo = spawn(
+                fn(): u32 |n| {
+                    return n;
+                },
+                .{ .allocator = testing.allocator, .stack_size = 64 * 1024 },
+            )?;
+            testing.expect_equal((move echo).join(), n)?;
+        }
+    }
+
+    test spawn "reports the memory it couldn't get" {
+        // Which error a stack too large to map is depends on who maps it
+        let no_stack = spawn(fn(): void {}, .{ .stack_size = std.math.max_int(usize) / 4 });
+        testing.expect(no_stack.is_err())?;
+
+        let mut failing: testing.FailingAllocator(.{ .fail_index = .some(0) }) = .{
+            .internal_allocator = testing.allocator,
+        };
+        let no_packet = spawn(fn(): void {}, .{ .allocator = failing.allocator() });
+        testing.expect_equal(no_packet.err_value(), .some(.out_of_memory))?;
+    }
+
+    test spawn "refuses a closure that borrows, or that can't cross to another thread" {
+        let n: u32 = 1;
+        let at: ^u32 = ^n;
+        testing.expect_equal(
+            @compileErrors({
+                _ = spawn(fn(): u32 |&n| {
+                    return n;
+                });
+            }),
+            &.{ .unmet_bound },
+        )?;
+        testing.expect_equal(
+            @compileErrors({
+                _ = spawn(fn(): u32 |at| {
+                    return *at;
+                });
+            }),
+            &.{ .unmet_bound },
+        )?;
+        // What the closure returns crosses back, so it is held to the same
+        testing.expect_equal(
+            @compileErrors({
+                _ = spawn(fn(): ^u32 {
+                    return nullptr;
+                });
+            }),
+            &.{ .unmet_bound },
+        )?;
+        testing.expect(@compiles({
+            _ = spawn(fn(): u32 |n| {
+                return n;
+            });
+        }))?;
+    }
+
+    test spawn "gives the thread the name in its config, cut to what the OS keeps" {
+        let name = spawn(
+            fn(): [NAME_MAX + 1]u8 {
+                let mut buf: [NAME_MAX + 1]u8 = @splat(0);
+                _ = native.current_name(buf[..]);
+                return buf;
+            },
+            .{ .name = .some("a-thread-name-that-is-far-too-long-for-any-os-to-keep-all-of-it") },
+        )?;
+        let got = (move name).join();
+        let wanted = "a-thread-name-that-is-far-too-long-for-any-os-to-keep-all-of-it";
+        testing.expect_equal(got[..NAME_MAX], wanted[..NAME_MAX])?;
+        testing.expect_equal(got[NAME_MAX], 0)?;
+    }
+
+    @[testing] let signal: Atomic(u32) = .new(0);
+
+    test Thread "is finished once its closure has returned" {
+        signal.store(0, .relaxed);
+        let waiter = spawn(fn(): u32 {
+            while (signal.load(.acquire) == 0) {
+                _ = std.sync.futex.wait(&signal, 0);
+            }
+            return 3;
+        })?;
+        testing.expect(!waiter.is_finished())?;
+        signal.store(1, .release);
+        std.sync.futex.wake_all(&signal);
+        while (!waiter.is_finished()) {
+            std.atomic.spin_loop_hint();
+        }
+        testing.expect_equal((move waiter).join(), 3)?;
+    }
+
+    test Thread "detached, runs to its end with no one waiting" {
+        signal.store(0, .relaxed);
+        let alone = spawn(fn(): u64 {
+            signal.store(1, .release);
+            std.sync.futex.wake_all(&signal);
+            return 1;
+        })?;
+        (move alone).detach();
+        while (signal.load(.acquire) == 0) {
+            _ = std.sync.futex.wait(&signal, 0);
+        }
+    }
+
+    test Thread "detached after it finished, frees what the thread left" {
+        let done = spawn(
+            fn(): u64 {
+                return 1;
+            },
+            .{ .allocator = testing.allocator },
+        )?;
+        while (!done.is_finished()) {
+            std.atomic.spin_loop_hint();
+        }
+        (move done).detach();
+    }
+
+    test Thread "crosses threads when its result does" {
+        comptime testing.expect(@implements(Thread(u32), std.Send))?;
+        comptime testing.expect(@implements(Thread(u32), std.Sync))?;
+        comptime testing.expect(@implements(Thread(void), std.Owned))?;
+        comptime testing.expect(!@implements(Thread(u32), std.Copy))?;
+    }
+}
