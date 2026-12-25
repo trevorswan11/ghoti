@@ -1,0 +1,370 @@
+//! Shared ownership between threads: an `Arc(T)` keeps one value alive for as long as any handle
+//! to it exists.
+import std;
+@[testing] const testing = std.testing;
+
+const Allocator = std.mem.Allocator;
+const AllocError = std.mem.AllocError;
+const Atomic = std.Atomic;
+
+/// The most handles of a kind one value may have. A count past it could wrap round to zero.
+const MAX_HANDLES: usize = std.math.max_int(usize) / 2;
+
+/// What every handle to one value points at.
+const Inner = fn(comptime T: type): type {
+    return struct {
+        /// How many `Arc` handles there are, which own the value.
+        strong: Atomic(usize),
+        /// How many `Weak` handles there are, and one more while any `Arc` is left.
+        weaks: Atomic(usize),
+        allocator: Allocator,
+        value: T,
+
+        const Self = @This();
+
+        /// Counts one more handle of a kind, which an existing handle of that kind vouches for.
+        const count_up = fn(count: &Atomic(usize)): void {
+            // The handle being copied keeps the block alive, so nothing has to be ordered
+            if (count.fetch_add(1, .relaxed) > MAX_HANDLES) {
+                @panic("Arc: more handles to one value than can be counted");
+            }
+        };
+
+        /// Lets go of one weak hold, and frees the block with the last.
+        const drop_weak = fn(inner: ^mut Self): void {
+            if (inner.weaks.fetch_sub(1, .release) != 1) return;
+            // Whatever another holder wrote is seen before the memory goes
+            @fence(.acquire);
+            let allocator = inner.allocator;
+            allocator.destroy(inner);
+        };
+    };
+};
+
+/// A handle to a `T` that every clone of the handle shares.
+///
+/// - The value sits in one block from the allocator `new` was given, and stays until the last
+///   handle is let go, on whichever thread that happens
+/// - A handle gives `&T` only. A value that changes holds an `Atomic` or a lock
+/// - It is move-only: `clone` makes another handle, and each is let go with `deinit`
+/// - The last `deinit` frees the value's memory and runs nothing on it. A value that owns
+///   something of its own is taken out with `into_inner`, by whichever handle turns out last
+/// - Two values that hold handles to each other are never freed. One side holds a `Weak`
+@[move_only] pub const Arc = fn(comptime T: type): type {
+    return struct {
+        inner: ^mut Inner(T),
+
+        const Self = @This();
+
+        /// Moves `value` into a block from `allocator`, with this as its one handle.
+        ///
+        /// The block is freed by whichever thread lets go of the last handle, so the allocator
+        /// must outlive them all and be safe to use from each.
+        pub const new = fn(allocator: Allocator, value: T): std.Result(Self, AllocError) {
+            let inner = allocator.create(Inner(T))?;
+            *inner = .{
+                .strong = .new(1),
+                .weaks = .new(1),
+                .allocator = allocator,
+                .value = move value,
+            };
+            return .ok(.{ .inner = inner });
+        };
+
+        /// Another handle to the same value.
+        pub const clone = fn(&self): Self {
+            Inner(T).count_up(&self.inner.strong);
+            return .{ .inner = self.inner };
+        };
+
+        /// The shared value.
+        pub const get = fn(&self): &T {
+            return &self.inner.value;
+        };
+
+        /// Lets go of this handle, which holds nothing afterwards, so a second call is harmless.
+        /// The last handle to go frees the value's memory.
+        pub const deinit = fn(&mut self): void {
+            let inner = std.mem.replace(&mut self.inner, nullptr);
+            if (!inner) return;
+            if (inner.strong.fetch_sub(1, .release) != 1) return;
+            @fence(.acquire);
+            Inner(T).drop_weak(inner);
+        };
+
+        /// Lets go of this handle, and gives the value back if it was the last one.
+        ///
+        /// When several threads let go at once exactly one of them gets the value, which a
+        /// `try_unwrap` on each could leave to none.
+        pub const into_inner = fn(self): std.Option(T) {
+            let inner = self.inner;
+            if (inner.strong.fetch_sub(1, .release) != 1) return .none;
+            @fence(.acquire);
+            let value = std.mem.read(&inner.value);
+            Inner(T).drop_weak(inner);
+            return .some(value);
+        };
+
+        /// The value back when this is the only handle that owns it, and the handle back when
+        /// it isn't.
+        pub const try_unwrap = fn(self): std.Result(T, Self) {
+            let inner = self.inner;
+            if (inner.strong.compare_exchange(1, 0, .acquire, .relaxed) == .err) {
+                return .err(move self);
+            }
+            let value = std.mem.read(&inner.value);
+            Inner(T).drop_weak(inner);
+            return .ok(value);
+        };
+
+        /// A handle that doesn't keep the value alive, and can ask for one that does.
+        pub const downgrade = fn(&self): Weak(T) {
+            Inner(T).count_up(&self.inner.weaks);
+            return .{ .inner = self.inner };
+        };
+
+        /// How many handles own the value. Another thread may change it at any moment.
+        pub const strong_count = fn(&self): usize {
+            return self.inner.strong.load(.relaxed);
+        };
+
+        /// How many `Weak` handles there are. Another thread may change it at any moment.
+        pub const weak_count = fn(&self): usize {
+            return self.inner.weaks.load(.relaxed) - 1;
+        };
+
+        /// Whether `self` and `other` are handles to the same value, not merely to equal ones.
+        pub const ptr_eq = fn(&self, other: &Self): bool {
+            return self.inner == other.inner;
+        };
+    };
+};
+
+// Any handle may be the one that frees the value, and each gives out `&T`, on its own thread
+impl(T: type) std.Send for Arc(T) where T: std.Send + std.Sync {}
+
+impl(T: type) std.Sync for Arc(T) where T: std.Send + std.Sync {}
+
+// The value lives behind a pointer, so the handle borrows only what the value borrows
+impl(T: type) std.Owned for Arc(T) where T: std.Owned {}
+
+/// A handle to an `Arc`'s value that doesn't keep the value alive.
+///
+/// `upgrade` gives an `Arc` while any is left. It is how a value refers back to what owns it
+/// without the two keeping each other alive. It is move-only, and let go with `deinit`.
+@[move_only] pub const Weak = fn(comptime T: type): type {
+    return struct {
+        inner: ^mut Inner(T),
+
+        const Self = @This();
+
+        /// A handle that owns the value, if any still does.
+        pub const upgrade = fn(&self): std.Option(Arc(T)) {
+            let mut count = self.inner.strong.load(.relaxed);
+            loop {
+                // A count at zero stays there: the value is gone, or going
+                if (count == 0) return .none;
+                if (count > MAX_HANDLES) {
+                    @panic("Arc: more handles to one value than can be counted");
+                }
+                match (self.inner.strong.compare_exchange_weak(
+                    count,
+                    count + 1,
+                    .acquire,
+                    .relaxed,
+                )) {
+                    .ok => return .some(.{ .inner = self.inner }),
+                    .err(|seen|) => count = seen,
+                }
+            }
+        };
+
+        /// Another weak handle to the same value.
+        pub const clone = fn(&self): Self {
+            Inner(T).count_up(&self.inner.weaks);
+            return .{ .inner = self.inner };
+        };
+
+        /// Lets go of this handle, which holds nothing afterwards, so a second call is harmless.
+        /// The block's memory goes with the last handle of either kind.
+        pub const deinit = fn(&mut self): void {
+            let inner = std.mem.replace(&mut self.inner, nullptr);
+            if (inner) Inner(T).drop_weak(inner);
+        };
+
+        /// How many handles own the value, zero once it is gone.
+        pub const strong_count = fn(&self): usize {
+            return self.inner.strong.load(.relaxed);
+        };
+    };
+};
+
+impl(T: type) std.Send for Weak(T) where T: std.Send + std.Sync {}
+
+impl(T: type) std.Sync for Weak(T) where T: std.Send + std.Sync {}
+
+impl(T: type) std.Owned for Weak(T) where T: std.Owned {}
+
+test Arc "shares one value between its handles" {
+    let mut first: Arc(u64) = .new(testing.allocator, 7)?;
+    defer first.deinit();
+    let mut second = first.clone();
+    defer second.deinit();
+
+    testing.expect_equal(*first.get(), 7)?;
+    testing.expect_equal(*second.get(), 7)?;
+    testing.expect(first.ptr_eq(&second))?;
+    testing.expect_equal(@intFromPtr(^*first.get()), @intFromPtr(^*second.get()))?;
+
+    let mut other: Arc(u64) = .new(testing.allocator, 7)?;
+    defer other.deinit();
+    testing.expect(!first.ptr_eq(&other))?;
+}
+
+test Arc "counts its handles as they come and go" {
+    let mut first: Arc(u32) = .new(testing.allocator, 1)?;
+    defer first.deinit();
+    testing.expect_equal(first.strong_count(), 1)?;
+    testing.expect_equal(first.weak_count(), 0)?;
+
+    let mut second = first.clone();
+    let mut watcher = first.downgrade();
+    testing.expect_equal(first.strong_count(), 2)?;
+    testing.expect_equal(first.weak_count(), 1)?;
+
+    second.deinit();
+    testing.expect_equal(first.strong_count(), 1)?;
+    // A handle that was let go holds nothing, so letting go again changes nothing
+    second.deinit();
+    testing.expect_equal(first.strong_count(), 1)?;
+
+    watcher.deinit();
+    watcher.deinit();
+    testing.expect_equal(first.weak_count(), 0)?;
+}
+
+test Arc "gives its value back to the last handle" {
+    let alloc = testing.allocator;
+    let mut list: std.ArrayList(u32) = .new();
+    list.push(alloc, 3)?;
+
+    let first: Arc(std.ArrayList(u32)) = .new(alloc, move list)?;
+    let second = first.clone();
+    testing.expect((move first).into_inner().is_none())?;
+    // The value owns memory of its own, which the last handle takes out to free
+    let mut back = (move second).into_inner().unwrap();
+    defer back.deinit(alloc);
+    testing.expect_equal(back.items, &.{ 3 })?;
+}
+
+test Arc "unwraps only while it is the one owner" {
+    let first: Arc(u32) = .new(testing.allocator, 9)?;
+    let mut second = first.clone();
+
+    let mut still = (move first).try_unwrap().err_value().unwrap();
+    testing.expect_equal(still.strong_count(), 2)?;
+    second.deinit();
+    // A weak handle doesn't own the value, so it doesn't stand in the way
+    let mut watcher = still.downgrade();
+    defer watcher.deinit();
+    testing.expect_equal((move still).try_unwrap().ok_value(), .some(9))?;
+    testing.expect(watcher.upgrade().is_none())?;
+}
+
+test Weak "upgrades while an owner is left, and not after" {
+    let mut owner: Arc(u32) = .new(testing.allocator, 5)?;
+    let mut watcher = owner.downgrade();
+    defer watcher.deinit();
+    let mut second = watcher.clone();
+    defer second.deinit();
+    testing.expect_equal(watcher.strong_count(), 1)?;
+
+    let mut again = watcher.upgrade().unwrap();
+    testing.expect_equal(*again.get(), 5)?;
+    testing.expect_equal(owner.strong_count(), 2)?;
+    again.deinit();
+
+    owner.deinit();
+    testing.expect_equal(watcher.strong_count(), 0)?;
+    testing.expect(watcher.upgrade().is_none())?;
+    testing.expect(second.upgrade().is_none())?;
+}
+
+/// A value that borrows
+@[testing] const Borrower = struct { at: &u32 };
+
+test Arc "is shared between threads as far as its value allows" {
+    comptime testing.expect(@implements(Arc(u32), std.Send))?;
+    comptime testing.expect(@implements(Arc(u32), std.Sync))?;
+    comptime testing.expect(@implements(Arc(u32), std.Owned))?;
+    comptime testing.expect(@implements(Arc(std.Atomic(u32)), std.Send))?;
+    comptime testing.expect(@implements(Weak(u32), std.Send))?;
+    comptime testing.expect(!@implements(Arc(u32), std.Copy))?;
+    // A pointer crosses no thread, and a reference outlives nothing
+    comptime testing.expect(!@implements(Arc(^u32), std.Send))?;
+    comptime testing.expect(!@implements(Arc(^u32), std.Sync))?;
+    comptime testing.expect(@implements(Arc(Borrower), std.Send))?;
+    comptime testing.expect(!@implements(Arc(Borrower), std.Owned))?;
+    comptime testing.expect(!@implements(Weak(Borrower), std.Owned))?;
+}
+
+@cfg (std.thread.SUPPORTED) {
+    test Arc "keeps a value alive across threads that clone and let go of it" {
+        const THREADS = 8;
+        const ROUNDS = 2000;
+        let mut shared: Arc(std.Atomic(u64)) = .new(testing.allocator, .new(0))?;
+        // This handle is the last to go, so only this thread uses the allocator
+        defer shared.deinit();
+
+        let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
+        for (0..THREADS) |i| {
+            running[i] = .some(std.thread.spawn(
+                fn(): void |mut mine = shared.clone()| {
+                    defer mine.deinit();
+                    for (0..ROUNDS) |_| {
+                        let mut copy = mine.clone();
+                        _ = copy.get().fetch_add(1, .relaxed);
+                        let mut watcher = copy.downgrade();
+                        copy.deinit();
+                        let mut back = watcher.upgrade().unwrap();
+                        watcher.deinit();
+                        back.deinit();
+                    }
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        for (0..THREADS) |i| {
+            (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        }
+        testing.expect_equal(shared.get().load(.relaxed), THREADS * ROUNDS)?;
+        testing.expect_equal(shared.strong_count(), 1)?;
+        testing.expect_equal(shared.weak_count(), 0)?;
+    }
+
+    test Arc "hands the value to exactly one of the threads that let go together" {
+        const THREADS = 8;
+        let shared: Arc(u32) = .new(std.heap.page_allocator, 77)?;
+        let mut running: [THREADS]std.Option(std.Thread(std.Option(u32))) = @splat(.none);
+        for (0..THREADS) |i| {
+            running[i] = .some(std.thread.spawn(
+                fn(): std.Option(u32) |mine = shared.clone()| {
+                    return std.mem.read(&mine).into_inner();
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        let mut given: u32 = 0;
+        if ((move shared).into_inner()) |value| {
+            testing.expect_equal(value, 77)?;
+            given += 1;
+        }
+        for (0..THREADS) |i| {
+            if ((std.mem.replace(&mut running[i], .none).unwrap()).join()) |value| {
+                testing.expect_equal(value, 77)?;
+                given += 1;
+            }
+        }
+        testing.expect_equal(given, 1)?;
+    }
+}

@@ -18,6 +18,7 @@ pub const HashMap = hash_table.HashMap;
 pub const HashSet = hash_table.HashSet;
 pub const NonZero = non_zero.NonZero;
 pub const Atomic = atomic.Atomic;
+pub const Arc = sync.Arc;
 pub const Iterator = iter.Iterator;
 pub const Generator = iter.Generator;
 
