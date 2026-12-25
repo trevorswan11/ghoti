@@ -1037,46 +1037,45 @@ pub const random_bytes = fn(buf: []mut u8): R(void) {
 
 pub const AT_PAGESZ: u64 = 6u64;
 
-let mut cached_page_size: std.Option(usize) = .none;
+/// The page size once it has been asked for, and zero before. Threads that ask at the same
+/// moment each work it out and store the same answer.
+let cached_page_size: std.Atomic(usize) = .new(0);
 
 /// Query and return the OS page size in bytes without libc.
 /// Queries `/proc/self/auxv` for `AT_PAGESZ` once and caches the result.
 pub const page_size = fn(): usize {
-    if (cached_page_size == .none) {
-        let mut size: usize = 0uz;
-        let res = open("/proc/self/auxv", O_RDONLY, 0u16);
-        if (res == .ok) {
-            let h = match (res) { .ok(|fd|) => fd, .err => -1 };
-            defer _ = close(h);
+    let known = cached_page_size.load(.relaxed);
+    if (known != 0) return known;
+    let mut size: usize = 0uz;
+    let res = open("/proc/self/auxv", O_RDONLY, 0u16);
+    if (res == .ok) {
+        let h = match (res) { .ok(|fd|) => fd, .err => -1 };
+        defer _ = close(h);
 
-            let mut entry: [2]u64 = undefined;
-            let entry_bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut entry), 16uz);
-            loop {
-                let r = read(h, entry_bytes);
-                if (r != .ok) {
-                    break;
-                };
-                let bytes_read = match (r) { .ok(|n|) => n, .err => 0uz };
-                if (bytes_read < 16uz) {
-                    break;
-                };
-                if (entry[0] == 0u64) { // AT_NULL
-                    break;
-                };
-                if (entry[0] == AT_PAGESZ) {
-                    size = @intCast(usize, entry[1]);
-                    break;
-                };
+        let mut entry: [2]u64 = undefined;
+        let entry_bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut entry), 16uz);
+        loop {
+            let r = read(h, entry_bytes);
+            if (r != .ok) {
+                break;
+            };
+            let bytes_read = match (r) { .ok(|n|) => n, .err => 0uz };
+            if (bytes_read < 16uz) {
+                break;
+            };
+            if (entry[0] == 0u64) { // AT_NULL
+                break;
+            };
+            if (entry[0] == AT_PAGESZ) {
+                size = @intCast(usize, entry[1]);
+                break;
             };
         };
-
-        if (size > 0uz) {
-            cached_page_size = .some(size);
-        } else {
-            cached_page_size = .some(4096uz);
-        };
     };
-    return cached_page_size.some;
+
+    if (size == 0uz) size = 4096uz;
+    cached_page_size.store(size, .relaxed);
+    return size;
 };
 
 test page_size "returns non-zero power of two page size" {

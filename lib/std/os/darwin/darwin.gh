@@ -228,7 +228,9 @@ pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
     return sys_msync(@ptrCast(^mut opaque, ptr), len, MS_ASYNC) == 0i32;
 };
 
-let mut cached_page_size: std.Option(usize) = .none;
+/// The page size once it has been asked for, and zero before. Threads that ask at the same
+/// moment each work it out and store the same answer.
+let cached_page_size: std.Atomic(usize) = .new(0);
 
 /// Nanoseconds on the monotonic clock
 pub const monotonic_ns = fn(): u64 {
@@ -634,15 +636,12 @@ pub const random_bytes = fn(buf: []mut u8): R(void) {
 /// Query and return the OS page size in bytes.
 /// Queries `sysconf(_SC_PAGESIZE)` once and caches the result.
 pub const page_size = fn(): usize {
-    if (cached_page_size == .none) {
-        let ps = sys_sysconf(_SC_PAGESIZE);
-        if (ps > 0z) {
-            cached_page_size = .some(@intCast(usize, ps));
-        } else {
-            cached_page_size = .some(4096uz);
-        };
-    };
-    return cached_page_size.some;
+    let known = cached_page_size.load(.relaxed);
+    if (known != 0) return known;
+    let ps = sys_sysconf(_SC_PAGESIZE);
+    let size: usize = if (ps > 0z) @intCast(usize, ps) else 4096uz;
+    cached_page_size.store(size, .relaxed);
+    return size;
 };
 
 test page_size "returns non-zero power of two page size" {

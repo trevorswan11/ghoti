@@ -7,15 +7,15 @@ const Allocator = std.mem.Allocator;
 const AllocError = std.mem.AllocError;
 const Atomic = std.Atomic;
 
-/// The most handles of a kind one value may have. A count past it could wrap round to zero.
+/// The most handles of a kind one value may have. A count past it could wrap around to zero.
 const MAX_HANDLES: usize = std.math.max_int(usize) / 2;
 
 /// What every handle to one value points at.
 const Inner = fn(comptime T: type): type {
     return struct {
-        /// How many `Arc` handles there are, which own the value.
+        /// How many `Arc` handles there are.
         strong: Atomic(usize),
-        /// How many `Weak` handles there are, and one more while any `Arc` is left.
+        /// How many `Weak` handles there are.
         weaks: Atomic(usize),
         allocator: Allocator,
         value: T,
@@ -26,7 +26,7 @@ const Inner = fn(comptime T: type): type {
         const count_up = fn(count: &Atomic(usize)): void {
             // The handle being copied keeps the block alive, so nothing has to be ordered
             if (count.fetch_add(1, .relaxed) > MAX_HANDLES) {
-                @panic("Arc: more handles to one value than can be counted");
+                @panic("more handles to one value than can be counted");
             }
         };
 
@@ -92,7 +92,7 @@ const Inner = fn(comptime T: type): type {
             Inner(T).drop_weak(inner);
         };
 
-        /// Lets go of this handle, and gives the value back if it was the last one.
+        /// Lets go of this handle and gives the value back if it was the last one.
         ///
         /// When several threads let go at once exactly one of them gets the value, which a
         /// `try_unwrap` on each could leave to none.
@@ -165,7 +165,7 @@ impl(T: type) std.Owned for Arc(T) where T: std.Owned {}
                 // A count at zero stays there: the value is gone, or going
                 if (count == 0) return .none;
                 if (count > MAX_HANDLES) {
-                    @panic("Arc: more handles to one value than can be counted");
+                    @panic("more handles to one value than can be counted");
                 }
                 match (self.inner.strong.compare_exchange_weak(
                     count,
@@ -344,7 +344,7 @@ test Arc "is shared between threads as far as its value allows" {
 
     test Arc "hands the value to exactly one of the threads that let go together" {
         const THREADS = 8;
-        let shared: Arc(u32) = .new(std.heap.page_allocator, 77)?;
+        let shared: Arc(u32) = .new(std.heap.page_allocator, 77)?; // TODO: use testing.allocator when gpa is thread safe
         let mut running: [THREADS]std.Option(std.Thread(std.Option(u32))) = @splat(.none);
         for (0..THREADS) |i| {
             running[i] = .some(std.thread.spawn(

@@ -511,7 +511,9 @@ pub const stderr = fn(): R(Handle) {
     return std_handle(STD_ERROR_HANDLE);
 };
 
-let mut cached_page_size: std.Option(usize) = .none;
+/// The page size once it has been asked for, and zero before. Threads that ask at the same
+/// moment each work it out and store the same answer.
+let cached_page_size: std.Atomic(usize) = .new(0);
 
 /// Nanoseconds on the monotonic clock, which only moves forward
 pub const monotonic_ns = fn(): u64 {
@@ -1159,12 +1161,12 @@ pub const start_write = fn(h: Handle, buf: []u8, overlapped: ^mut Overlapped): R
     return pending_or(@fromBackingInt(GetLastError()));
 };
 
-/// Per-process counter used to generate unique named pipe names
-let mut pipe_count: u32 = 0;
+/// Per-process counter used to generate unique named pipe names, on whichever thread asks
+let pipe_count: std.Atomic(u32) = .new(0);
 
 /// Creates an overlapped, process-private named pipe, returning `[read_handle, write_handle]`
 pub const pipe = fn(): R([2]Handle) {
-    pipe_count += 1;
+    let number = pipe_count.fetch_add(1, .relaxed) + 1;
     let mut name: [64]u16 = @splat(0);
     let prefix = "\\\\.\\pipe\\ghoti.";
     for (prefix, 0..) |c, i| {
@@ -1173,7 +1175,7 @@ pub const pipe = fn(): R([2]Handle) {
     let mut at = prefix.len;
     at = write_number(name[..], at, GetCurrentProcessId());
     name[at] = '.';
-    at = write_number(name[..], at + 1, pipe_count);
+    at = write_number(name[..], at + 1, number);
     let reader = CreateNamedPipeW(
         ^name[0],
         PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
@@ -1227,16 +1229,13 @@ pub const random_bytes = fn(buf: []mut u8): R(void) {
 /// Query and return the OS page size in bytes.
 /// Queries `GetSystemInfo` once and caches the result.
 pub const page_size = fn(): usize {
-    if (cached_page_size == .none) {
-        let mut info: SystemInfo = undefined;
-        GetSystemInfo(^mut info);
-        if (info.page_size > 0u32) {
-            cached_page_size = .some(@intCast(usize, info.page_size));
-        } else {
-            cached_page_size = .some(4096uz);
-        };
-    };
-    return cached_page_size.some;
+    let known = cached_page_size.load(.relaxed);
+    if (known != 0) return known;
+    let mut info: SystemInfo = undefined;
+    GetSystemInfo(^mut info);
+    let size: usize = if (info.page_size > 0u32) @intCast(usize, info.page_size) else 4096uz;
+    cached_page_size.store(size, .relaxed);
+    return size;
 };
 
 test page_size "returns non-zero power of two page size" {
@@ -1245,19 +1244,19 @@ test page_size "returns non-zero power of two page size" {
     testing.expect_equal((ps & (ps - 1uz)), 0uz)?;
 }
 
-let mut cached_allocation_granularity: std.Option(usize) = .none;
+/// The granularity once it has been asked for, and zero before, kept as the page size is.
+let cached_allocation_granularity: std.Atomic(usize) = .new(0);
 
 /// The alignment every `VirtualAlloc` reservation starts on, in bytes (64 KiB in practice).
 /// Queries `GetSystemInfo` once and caches the result.
 pub const allocation_granularity = fn(): usize {
-    if (cached_allocation_granularity == .none) {
-        let mut info: SystemInfo = undefined;
-        GetSystemInfo(^mut info);
-        if (info.allocation_granularity > 0u32) {
-            cached_allocation_granularity = .some(@intCast(usize, info.allocation_granularity));
-        } else {
-            cached_allocation_granularity = .some(65536uz);
-        };
-    };
-    return cached_allocation_granularity.some;
+    let known = cached_allocation_granularity.load(.relaxed);
+    if (known != 0) return known;
+    let mut info: SystemInfo = undefined;
+    GetSystemInfo(^mut info);
+    let size: usize = if (info.allocation_granularity > 0u32)
+        @intCast(usize, info.allocation_granularity)
+        else 65536uz;
+    cached_allocation_granularity.store(size, .relaxed);
+    return size;
 };

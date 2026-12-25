@@ -111,14 +111,14 @@ pub const spawn = fn(comptime Body: type, arg: ^mut opaque, stack_size: usize): 
 pub const join = fn(thread: Native): void {
     let mut value: ^mut opaque = nullptr;
     if (pthread_join(thread, ^mut value) != 0) {
-        @panic("thread: pthread_join failed on a thread that was never joined or detached");
+        @panic("pthread_join failed on a thread that was never joined or detached");
     }
 };
 
 /// Lets `thread` run on with no one to join it. The C library frees its stack when it exits.
 pub const detach = fn(thread: Native): void {
     if (pthread_detach(thread) != 0) {
-        @panic("thread: pthread_detach failed on a thread that was never joined or detached");
+        @panic("pthread_detach failed on a thread that was never joined or detached");
     }
 };
 
