@@ -134,7 +134,14 @@ std.mem.swap(&mut a, &mut b);` }
 				<li>No impl says it: <code>{ "impl Copy for T {}" }</code> and <code>{ "impl !Copy for T {}" }</code> are errors, since <code>{ "@[move_only]" }</code> is how a type opts out</li>
 			</ul>
 		</li>
-		<li><code>std.Clone</code> is how a move-only type is duplicated on purpose: <code>clone(&amp;self, cx)</code>, where <code>cx</code> is what the type needs, such as an allocator</li>
+		<li>
+			<code>std.Clone</code> is how a move-only type is duplicated on purpose: <code>clone(&amp;self, allocator)</code>, which gives a <code>{ "Result(T, AllocError)" }</code>
+			<ul>
+				<li>Every <code>Copy</code> type is <code>Clone</code>, so code bounded by <code>{ "where T: std.Clone" }</code> duplicates any value the same way</li>
+				<li>Its own method may be simpler: <code>{ "shared.clone()" }</code> on a <code>{ "std.Arc" }</code> takes no allocator, while <code>{ "x.clone(allocator)" }</code> through the bound does</li>
+				<li><code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code> and <code>HashTable</code> are <code>Clone</code> when what they hold is <code>Copy</code></li>
+			</ul>
+		</li>
 		<li>In std, the owning types are move-only: <code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code>, <code>HashTable</code>, <code>std.io.File</code>, the sockets, and the event loop's <code>Loop</code>, <code>Task</code> and <code>Group</code></li>
 	</ul>
 	<pre>

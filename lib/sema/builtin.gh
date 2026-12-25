@@ -171,17 +171,6 @@ impl(T: type) !Sync for ^T {}
 /// by value. `where T: !Copy` takes only the types that aren't.
 pub const Copy = interface {};
 
-/// Interface for types that duplicate themselves on purpose.
-pub const Clone = interface {
-    /// What a clone needs, such as an allocator. `void` for a type that needs nothing.
-    Context: type;
-    /// What cloning can fail with.
-    Error: type;
-
-    /// Returns a value equal to `self` that owns its own resources.
-    pub const clone = fn(&self, cx: Context): Result(@This(), Error);
-};
-
 /// Puts `value` in `place` and returns what was there, so `place` is never left without a value.
 /// This is how a field or an element is taken, since `move` takes only a whole binding.
 pub const mem_replace = fn(

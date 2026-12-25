@@ -2417,3 +2417,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: checking a file could make the language server use memory without end where an `impl(T: type)` had a method that captured `T` and returned a type the impl also applied to (#1559). Such a method's body is now analyzed only once something calls it, as other methods of a parameterized impl are
 - **Breaking:** `HashTable` is move-only, as `HashMap` and `HashSet` are (#1559). It owns its memory, so freeing a copy and the original freed it twice. `move` hands one over and `clone` duplicates it
 - Completion after a value's `.` lists what an impl gives it without naming its type, such as `hash`, after the type's own members (#1559)
+- **Breaking:** `std.Clone` takes an allocator for every type, and its associated `Context` and `Error` are gone, as is `builtin.Clone` (#1559). An impl drops the two and takes an `Allocator`, and code bounded by `T: std.Clone` calls `x.clone(allocator)` whatever `T` is
+    - Every `Copy` type is `Clone`, so that code takes a `u32` or a slice too. An impl written for one type is used over it
+    - `HashTable` implements it as `HashMap` does. `std.Arc`, `std.sync.Weak` and `std.thread.Unparker` implement it without allocating. `shared.clone()`, with no argument, still makes another handle

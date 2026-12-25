@@ -140,6 +140,13 @@ const Inner = fn(comptime T: type): type {
     };
 };
 
+// A new handle allocates nothing, so this only calls the handle's own `clone`
+impl(T: type) std.Clone for Arc(T) {
+    pub const clone = fn(&self, _: Allocator): std.Result(Arc(T), AllocError) {
+        return .ok(self.clone());
+    };
+}
+
 // Any handle may be the one that frees the value, and each gives out `&T`, on its own thread
 impl(T: type) std.Send for Arc(T) where T: std.Send + std.Sync {}
 
@@ -198,6 +205,12 @@ impl(T: type) std.Owned for Arc(T) where T: std.Owned {}
         };
     };
 };
+
+impl(T: type) std.Clone for Weak(T) {
+    pub const clone = fn(&self, _: Allocator): std.Result(Weak(T), AllocError) {
+        return .ok(self.clone());
+    };
+}
 
 impl(T: type) std.Send for Weak(T) where T: std.Send + std.Sync {}
 
@@ -288,6 +301,30 @@ test Weak "upgrades while an owner is left, and not after" {
     testing.expect_equal(watcher.strong_count(), 0)?;
     testing.expect(watcher.upgrade().is_none())?;
     testing.expect(second.upgrade().is_none())?;
+}
+
+/// Clones a value the way code bounded by `Clone` does.
+@[testing] const duplicate = fn(value: &auto): std.Result(
+    @typeInfo(@TypeOf(value)).reference.child,
+    AllocError,
+) where @typeInfo(@TypeOf(value)).reference.child: std.Clone {
+    return value.clone(testing.allocator);
+};
+
+test Arc "gives bounded code another handle to the same value" {
+    let mut first: Arc(u32) = .new(testing.allocator, 6)?;
+    defer first.deinit();
+    let mut second = duplicate(&first)?;
+    defer second.deinit();
+    testing.expect(first.ptr_eq(&second))?;
+    testing.expect_equal(first.strong_count(), 2)?;
+
+    let mut watcher = first.downgrade();
+    defer watcher.deinit();
+    let mut other = duplicate(&watcher)?;
+    defer other.deinit();
+    testing.expect_equal(first.weak_count(), 2)?;
+    testing.expect_equal(first.strong_count(), 2)?;
 }
 
 /// A value that borrows

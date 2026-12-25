@@ -1069,6 +1069,13 @@ pub const SpawnError = enum : u8 {
         };
     };
 
+    // A new handle allocates nothing, so this only calls the handle's own `clone`
+    impl std.Clone for Unparker {
+        pub const clone = fn(&self, _: Allocator): std.Result(Unparker, std.mem.AllocError) {
+            return .ok(self.clone());
+        };
+    }
+
     // Waking is one atomic write and a wake of the word, which any thread may do
     impl std.Send for Unparker {}
 
@@ -1167,7 +1174,12 @@ pub const SpawnError = enum : u8 {
         theirs.deinit();
         theirs.deinit();
         copy.unpark();
+        // Code bounded by `Clone` gets another handle for the same thread too
+        let mut bounded = std.Clone.clone(&copy, testing.allocator)?;
+        testing.expect(bounded.header == copy.header)?;
+        bounded.deinit();
         copy.deinit();
+        comptime testing.expect(@implements(Unparker, std.Clone))?;
         comptime testing.expect(@implements(Unparker, std.Send))?;
         comptime testing.expect(@implements(Unparker, std.Sync))?;
         comptime testing.expect(!@implements(Unparker, std.Copy))?;

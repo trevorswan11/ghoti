@@ -510,6 +510,8 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
     };
 };
 
+impl(T: type) std.Clone for RawTable(T) where T: std.Copy {}
+
 // The table owns its elements behind `ctrl`, so it is whatever they are
 impl(T: type) std.Send for RawTable(T) where T: std.Send {}
 

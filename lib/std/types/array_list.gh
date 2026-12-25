@@ -319,10 +319,7 @@ const AllocError = mem.AllocError;
     };
 };
 
-impl(T: type) std.Clone for ArrayList(T) where T: std.Copy, (@sizeOf(T) > 0) {
-    const Context = Allocator;
-    const Error = AllocError;
-}
+impl(T: type) std.Clone for ArrayList(T) where T: std.Copy, (@sizeOf(T) > 0) {}
 
 // The list owns its items, so it borrows only what they borrow
 impl(T: type) std.Owned for ArrayList(T) where T: std.Owned, (@sizeOf(T) > 0) {}
