@@ -2359,3 +2359,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: on x86_64 Linux a `threadlocal` variable started as zero instead of its initial value when the program's thread-locals were aligned to less than eight bytes, as a lone `u32` is
 - Fixed: the parameters of a `@[naked]` function, which only its assembly reads, were reported as never used
 - Fixed: a statement that can't be a branch on its own, as the `_ = f();` in `if (x) _ = f();`, was reported with only its error code for a message. It now says to put the statement in a block
+- `std.Arc(T)` (#1497): a handle to one value that every clone of the handle shares, kept alive until the last handle is let go, on whichever thread that is. `std.sync.Weak(T)` is a handle that doesn't keep it alive
+    - `Arc.new(allocator, value)`, `clone()`, `get()` for a `&T`, `deinit()`, `strong_count()`, `weak_count()` and `ptr_eq()`. `downgrade()` gives a `Weak`, whose `upgrade()` gives an `Arc` back while any owner is left
+    - The last `deinit` frees the value's memory and runs nothing on it. `into_inner()` lets go and gives the value back if the handle was the last, to exactly one of the threads that let go at once, and `try_unwrap()` gives the value or the handle back
+    - Both are move-only. A handle that was let go holds nothing, so a second `deinit` is harmless
+    - An `Arc(T)` is `Send` and `Sync` when `T` is both, and `Owned` when `T` is, so it is how a spawned thread shares state that isn't a global
+    - A count that would pass half of `usize` panics
