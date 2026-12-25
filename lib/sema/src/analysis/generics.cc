@@ -1087,8 +1087,11 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             }
             std::string note{"required by this bound"};
             if (failed->close) { note = fmt::format("{}; {}", note, *failed->close); }
-            return comp_.report(u_,
-                                src,
+            // A default wrapper calls for whoever left the defaults off, where the call is written
+            const bool  stands_in{fn_ && fn_->made_at && is_default_wrapper(*fn_)};
+            const auto& written{stands_in ? *fn_->made_at->u : u_};
+            return comp_.report(written,
+                                stands_in ? fn_->made_at->src : src,
                                 sema::error::UNMET_BOUND,
                                 fmt::format("'{}' requires {}", g.name, failed->item),
                                 comp_.located_note(*g.owner, failed->at, std::move(note)));

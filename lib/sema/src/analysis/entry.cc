@@ -550,6 +550,11 @@ auto lists_discardable(const module_t& m, gsl::span<const inst_id> attrs) -> boo
     });
 }
 
+auto is_default_wrapper(const instance& fn) -> bool {
+    const auto& m{*fn.owner->uir};
+    return ast::wrapped_name(m.string(m.decl_at(fn.decl).name)).has_value();
+}
+
 auto lists_attribute(const module_t& m, gsl::span<const inst_id> attrs, ast::attribute_kind kind)
     -> bool {
     return std::ranges::any_of(attrs, [&](inst_id inst) {

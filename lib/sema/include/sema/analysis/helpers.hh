@@ -57,6 +57,8 @@ namespace ghoti::sema::analysis {
 [[nodiscard]] auto lists_discardable(const module_t& m, gsl::span<const inst_id> attrs) -> bool;
 // The places among `func`'s parameters of those its `@[escaping(...)]` names
 [[nodiscard]] auto escaping_params(const module_t& m, inst_id func) -> std::vector<usize>;
+// Whether `fn` is the wrapper a declaration gets for a call that leaves its defaults off
+[[nodiscard]] auto is_default_wrapper(const instance& fn) -> bool;
 // Whether an attribute list holds `kind`, whatever its arguments
 [[nodiscard]] auto lists_attribute(const module_t&          m,
                                    gsl::span<const inst_id> attrs,
