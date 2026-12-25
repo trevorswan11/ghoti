@@ -27,6 +27,7 @@ pub const Generator = iter.Generator;
 pub const Static = static.Static;
 pub const Clone = clone.Clone;
 pub const Deinit = deinit.Deinit;
+pub const Borrowed = deinit.Skip;
 pub const needs_deinit = deinit.needs_deinit;
 pub const release = deinit.release;
 

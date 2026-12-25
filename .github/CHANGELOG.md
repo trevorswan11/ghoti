@@ -2439,3 +2439,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Items with nothing to release are copied as before, and those that borrow, such as `[]u8`, still share their data
     - An item with something to release and no `Clone` of its own is refused, also where a by-value use would copy it
 - Fixed: a check of the whole module, as the language server runs, analyzed an interface's default method for a type whose own method takes its place, and reported what was wrong with it there (#1583)
+- Fixed: `@field(u, name) = v` on a union wrote the payload and left the old variant active, so reading it back found the wrong one (#1583). It switches the variant now, as `u.name = v` does
+- `@[derive(std.Deinit)]` and `@[derive(std.Clone)]` (#1583) go through a struct's fields or a tagged union's active variant. A derived `clone` releases the fields it made when one fails
+    - A slice or reference field is an error, since its type doesn't say who owns it. `@[mark(std.Borrowed)]` says it is borrowed: `Deinit` leaves it alone and `Clone` shares it
+    - Calling a derived `deinit` is an error on a `@[move_only]` type whose fields have nothing to release, such as one holding a file descriptor, and so is a derived `clone` on a type whose `deinit` releases something no field shows

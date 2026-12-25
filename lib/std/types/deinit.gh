@@ -14,13 +14,69 @@ const Allocator = std.mem.Allocator;
 /// A type that is `Copy` and `Owned` has it already, by an impl that does nothing. One whose own
 /// body has a `deinit` with this signature has it through that method, once it says
 /// `impl std.Deinit for T {}` where it is move-only.
+///
+/// `@[derive(std.Deinit)]` releases each field in turn, or the active variant's payload. A field
+/// that only borrows says so with `@[mark(std.Borrowed)]`, as its type doesn't, and is left alone.
 pub const Deinit = interface {
     /// Whether `deinit` does nothing, so that a container needn't call it for each item.
     const TRIVIAL: bool = false;
 
     /// Releases what `self` owns, which came from `allocator`. It is called once, and `self` isn't
     /// used afterwards. A type may promise more, as the std containers do: they are left empty.
-    pub const deinit = fn(&mut self, allocator: Allocator): void;
+    pub const deinit = fn(&mut self, allocator: Allocator): void {
+        const T = @This();
+        const info = @typeInfo(T);
+        if comptime (owns_unseen(T)) {
+            @compileError(
+                "`" ++ @typeName(T) ++
+                    "` is `@[move_only]`, but none of its fields has anything to release; write its `deinit` to say what it owns",
+            );
+        } else if comptime (info == .struct) {
+            unroll for (info.struct.fields) |field| {
+                if comptime (!std.meta.has_marker(field, Skip)) {
+                    release(&mut @field(self, field.name), allocator);
+                }
+            }
+        } else if comptime (info == .union) {
+            std.meta.require_tagged(T, "deinit");
+            let tag = @tagName(*self);
+            unroll for (info.union.fields) |field| {
+                if comptime (field.type != void and !std.meta.has_marker(field, Skip)) {
+                    if (tag == field.name) {
+                        release(&mut @field(self, field.name), allocator);
+                        return;
+                    }
+                }
+            }
+        } else {
+            _ = allocator;
+        }
+    };
+};
+
+/// Marks a field as borrowed. A derived `Deinit` leaves it alone, and a derived `Clone` shares it.
+/// Exported as `std.Borrowed`.
+// A derive looks for this name beside its interface
+pub const Skip = struct {};
+
+/// Whether a `T` is marked `@[move_only]` where no field is move-only or has anything to release.
+const owns_unseen = fn(comptime T: type): bool {
+    const info = @typeInfo(T);
+    if comptime (@implements(T, std.Copy)) return false;
+    if comptime (info == .struct) {
+        unroll for (info.struct.fields) |field| {
+            if comptime (!@implements(field.type, std.Copy) or
+                needs_deinit(field.type)) return false;
+        }
+    } else if comptime (info == .union) {
+        unroll for (info.union.fields) |field| {
+            if comptime (field.type != void) {
+                if comptime (!@implements(field.type, std.Copy) or
+                    needs_deinit(field.type)) return false;
+            }
+        }
+    }
+    return true;
 };
 
 // A copy that borrows nothing owns nothing either. An impl written for one type wins over this one
@@ -264,4 +320,57 @@ test Deinit "reaches an item that couldn't be stored" {
     let mut map: std.HashMap(u32, Owner) = .new();
     testing.expect(map.insert(alloc, 1, .{ .id = 100 }).is_err())?;
     testing.expect_equal(released, 111)?;
+}
+
+@[testing, move_only, derive(Deinit)] const User = struct {
+    name: std.ArrayList(u8),
+    id: u32,
+    owner: Owner,
+    @[mark(std.Borrowed)] team: []u8,
+};
+
+@[testing, derive(Deinit)] const Shape = union(enum) {
+    label: std.ArrayList(u8),
+    owner: Owner,
+    size: u32,
+    none: void,
+};
+
+test Deinit "derived releases each field that owns something" {
+    let alloc = testing.allocator;
+    let mut name: std.ArrayList(u8) = .new();
+    name.extend_from_slice(alloc, "abc")?;
+    released = 0;
+    let mut user: User = .{ .name = move name, .id = 7, .owner = .{ .id = 5 }, .team = "core" };
+    user.deinit(alloc);
+    testing.expect_equal(released, 5)?;
+    testing.expect_equal(user.team, "core")?;
+}
+
+test Deinit "derived for a union releases the active variant" {
+    let alloc = testing.allocator;
+    released = 0;
+    let mut owner: Shape = .{ .owner = .{ .id = 3 } };
+    owner.deinit(alloc);
+    testing.expect_equal(released, 3)?;
+    let mut text: std.ArrayList(u8) = .new();
+    text.extend_from_slice(alloc, "abc")?;
+    let mut label: Shape = .{ .label = move text };
+    label.deinit(alloc);
+    let mut none: Shape = .none;
+    none.deinit(alloc);
+    testing.expect_equal(released, 3)?;
+}
+
+test Deinit "derived is refused where the fields don't show what is owned" {
+    testing.expect_equal(
+        @compileErrors({
+            // Declared here, as a check of the whole module reports it wherever it is
+            @[move_only, derive(Deinit)] const Descriptor = struct { fd: i32 };
+
+            let mut file: Descriptor = .{ .fd = 3 };
+            file.deinit(testing.allocator);
+        }),
+        &.{ .compile_error_reached },
+    )?;
 }
