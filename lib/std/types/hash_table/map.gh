@@ -4,6 +4,7 @@
 //! - https://github.com/rust-lang/hashbrown/blob/main/src/map.rs
 import std;
 
+import "../deinit.gh" as deinit_;
 import "table.gh" as table_;
 
 const Option = std.Option;
@@ -256,11 +257,26 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
         /// Keeps only the entries `f` returns `true` for, visiting each once in no particular
         /// order. `f` may change the values it keeps.
         ///
-        /// The caller must free anything the removed entries own from within `f`.
-        pub const retain = fn(&mut self, f: impl Fn(key: &K, value: &mut V): bool): void {
+        /// Takes only entries with nothing to release. `retain_with` takes any.
+        pub const retain = fn(&mut self, f: impl Fn(key: &K, value: &mut V): bool): void where
+            (!std.needs_deinit(Pair)) {
             self.table.retain(fn(kv: &mut Pair): bool {
                 return f(kv.0, &mut kv.1);
             });
+        };
+
+        /// `retain`, releasing each entry it removes.
+        pub const retain_with = fn(
+            &mut self,
+            allocator: Allocator,
+            f: impl Fn(key: &K, value: &mut V): bool,
+        ): void {
+            self.table.retain_with(
+                allocator,
+                fn(kv: &mut Pair): bool {
+                    return f(kv.0, &mut kv.1);
+                },
+            );
         };
 
         /// Returns an iterator that removes and returns the entries its predicate selects.
@@ -273,9 +289,14 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
         /// Removes every entry without deallocating the map.
         ///
-        /// The caller must free anything the entries own first.
-        pub const clear = fn(&mut self): void {
+        /// Takes only entries with nothing to release. `clear_with` takes any.
+        pub const clear = fn(&mut self): void where (!std.needs_deinit(Pair)) {
             self.table.clear();
+        };
+
+        /// `clear`, releasing each of the entries.
+        pub const clear_with = fn(&mut self, allocator: Allocator): void {
+            self.table.clear_with(allocator);
         };
 
         /// Reserves room for at least `additional` more entries.
@@ -336,9 +357,16 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
                 fn(kv: &Pair): u64 {
                     return hash_key(seed, kv.0);
                 },
-            )?;
-            return .ok(match (found) {
-                .occupied(|inner|) => .{ .occupied = .{ .inner = inner } },
+            );
+            let .ok(|slot|) = found else {
+                deinit_.discard(move key, allocator);
+                return .err(.out_of_memory);
+            }
+            return .ok(match (slot) {
+                .occupied(|inner|) => {
+                    deinit_.discard(move key, allocator);
+                    return .ok(.{ .occupied = .{ .inner = inner } });
+                },
                 .vacant(|inner|) => .{ .vacant = .{ .inner = inner, .key = move key } },
             });
         };
@@ -377,15 +405,19 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
         /// Sets the value for `key`, returning the old value if the key was already there.
         ///
-        /// If the key already exists, the stored key is kept and `key` is not stored;
-        /// the caller must free anything owned by `key` and the returned old value.
+        /// If the key already exists, the stored key is kept and `key` is released. The caller
+        /// must release the returned old value.
         pub const insert = fn(
             &mut self,
             allocator: Allocator,
             key: K,
             value: V,
         ): Result(Option(V), AllocError) {
-            return .ok(match (self.entry(allocator, move key)?) {
+            let .ok(|slot|) = self.entry(allocator, move key) else {
+                deinit_.discard(move value, allocator);
+                return .err(.out_of_memory);
+            }
+            return .ok(match (slot) {
                 .occupied(|occupied|) => .some(occupied.insert(move value)),
                 .vacant(|vacant|) => {
                     _ = move vacant.insert(move value);
@@ -402,7 +434,11 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             key: K,
             value: V,
         ): Result(Result(&mut V, OccupiedError(K, V)), AllocError) {
-            return .ok(match (self.entry(allocator, move key)?) {
+            let .ok(|slot|) = self.entry(allocator, move key) else {
+                deinit_.discard(move value, allocator);
+                return .err(.out_of_memory);
+            }
+            return .ok(match (slot) {
                 .occupied(|occupied|) => .err(.{ .entry = occupied, .value = move value }),
                 .vacant(|vacant|) => .ok(move vacant.insert(move value)),
             });
@@ -410,13 +446,15 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
         /// Removes the entry for the key equivalent to `q`, returning its value.
         ///
-        /// The stored key is discarded, so when keys own memory use `remove_entry` to free it.
+        /// The stored key is discarded, so it takes only keys with nothing to release.
+        /// `remove_entry` gives any key back.
         pub const remove = fn(
             &mut self,
             q: &auto,
         ): Option(V) where
             std.meta.Child(@TypeOf(q)): Equivalent(K),
-            std.meta.Child(@TypeOf(q)): Hashable {
+            std.meta.Child(@TypeOf(q)): Hashable,
+            (!std.needs_deinit(K)) {
             let kv = self.remove_entry(q)?;
             return .some(kv.1);
         };
@@ -485,7 +523,6 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
 /// A key that owns something, as one holding an allocation does
 @[testing, move_only, derive(Equatable, Hashable)] const OwnedKey = struct { id: u32 };
-
 
 @[testing] impl std.Deinit for OwnedKey {
     pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
@@ -1366,8 +1403,9 @@ pub const OccupiedEntry = fn(comptime K: type, comptime V: type): type {
 
         /// Removes the entry, returning its value.
         ///
-        /// The stored key is discarded, so when keys own memory use `remove_entry` to free it.
-        pub const remove = fn(self): V {
+        /// The stored key is discarded, so it takes only keys with nothing to release.
+        /// `remove_entry` gives any key back.
+        pub const remove = fn(self): V where (!std.needs_deinit(K)) {
             return self.remove_entry().1;
         };
 
@@ -1542,18 +1580,22 @@ test HashMap "holds move-only values, handing each on once" {
     _ = map.entry(allocator, 4)?.or_insert(.{ .id = 40 });
     let mut total: u32 = 0;
     let mut entries = map.iter();
-    while (entries.next()) |entry| { total += entry.1.id; }
+    while (entries.next()) |entry| {
+        total += entry.1.id;
+    }
     testing.expect_equal(total, 11 + 40)?;
 
     let mut drained: u32 = 0;
     let mut drain = map.drain();
-    while (drain.next()) |entry| { drained += entry.1.id; }
+    while (drain.next()) |entry| {
+        drained += entry.1.id;
+    }
     testing.expect_equal(drained, 11 + 40)?;
     testing.expect(map.is_empty())?;
 }
 
-@[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)] const Token = struct { id: u32 };
-
+@[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)]
+const Token = struct { id: u32 };
 
 @[testing] impl std.Deinit for Token {
     pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
@@ -1576,6 +1618,8 @@ test HashMap "holds move-only keys" {
     testing.expect(pair.0.id == 1 and pair.1 == 11)?;
     let mut ids: u32 = 0;
     let mut drain = map.drain();
-    while (drain.next()) |entry| { ids += entry.0.id; }
+    while (drain.next()) |entry| {
+        ids += entry.0.id;
+    }
     testing.expect_equal(ids, 2)?;
 }

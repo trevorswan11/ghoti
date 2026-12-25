@@ -181,9 +181,14 @@ pub const ExtractIf = raw.RawExtractIf;
 
         /// Removes every element, keeping the allocation.
         ///
-        /// The caller must free anything the elements own first.
-        pub const clear = fn(&mut self): void {
+        /// Takes only elements with nothing to release. `clear_with` takes any.
+        pub const clear = fn(&mut self): void where (!std.needs_deinit(T)) {
             self.raw.clear();
+        };
+
+        /// `clear`, releasing each of the elements.
+        pub const clear_with = fn(&mut self, allocator: Allocator): void {
+            self.raw.clear_with(allocator);
         };
 
         /// Shrinks the allocation as far as the elements allow.
@@ -276,11 +281,26 @@ pub const ExtractIf = raw.RawExtractIf;
         ///
         /// In other words, remove all elements `e` such that `f(&e)` returns `false`.
         ///
-        /// The caller must free anything owned by removed elements from within `f`.
-        pub const retain = fn(&mut self, f: impl Fn(item: &mut T): bool): void {
+        /// Takes only elements with nothing to release. `retain_with` takes any.
+        pub const retain = fn(&mut self, f: impl Fn(item: &mut T): bool): void where
+            (!std.needs_deinit(T)) {
             let mut it = self.raw.iter();
             while (it.next()) |buck| {
                 if (!f(buck.as_ref())) self.raw.erase(buck);
+            }
+        };
+
+        /// `retain`, releasing each element it removes.
+        pub const retain_with = fn(
+            &mut self,
+            allocator: Allocator,
+            f: impl Fn(item: &mut T): bool,
+        ): void {
+            let mut it = self.raw.iter();
+            while (it.next()) |buck| {
+                if (f(buck.as_ref())) continue;
+                std.release(buck.as_ref(), allocator);
+                self.raw.erase(buck);
             }
         };
 
@@ -941,7 +961,7 @@ pub const Drain = fn(comptime T: type): type {
             })?;
 
             // Once the table is empty, drop the tombstones the removals left.
-            if (self.table.is_empty()) self.table.clear();
+            if (self.table.is_empty()) self.table.forget_all();
             return .some(item);
         };
 

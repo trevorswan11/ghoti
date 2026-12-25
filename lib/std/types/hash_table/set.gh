@@ -4,6 +4,7 @@
 //! - https://github.com/rust-lang/hashbrown/blob/main/src/set.rs
 import std;
 
+import "../deinit.gh" as deinit_;
 import "table.gh" as table_;
 
 const Option = std.Option;
@@ -216,11 +217,26 @@ const HashTable = table_.HashTable;
         /// Keeps only the values `f` returns `true` for, visiting each once in no particular
         /// order.
         ///
-        /// The caller must free anything the removed values own from within `f`.
-        pub const retain = fn(&mut self, f: impl Fn(value: &K): bool): void {
+        /// Takes only values with nothing to release. `retain_with` takes any.
+        pub const retain = fn(&mut self, f: impl Fn(value: &K): bool): void where
+            (!std.needs_deinit(K)) {
             self.table.retain(fn(value: &mut K): bool {
                 return f(value);
             });
+        };
+
+        /// `retain`, releasing each value it removes.
+        pub const retain_with = fn(
+            &mut self,
+            allocator: Allocator,
+            f: impl Fn(value: &K): bool,
+        ): void {
+            self.table.retain_with(
+                allocator,
+                fn(value: &mut K): bool {
+                    return f(value);
+                },
+            );
         };
 
         /// Returns an iterator that removes and returns the values its predicate selects.
@@ -233,9 +249,14 @@ const HashTable = table_.HashTable;
 
         /// Removes every value without deallocating the set.
         ///
-        /// The caller must free anything the values own first.
-        pub const clear = fn(&mut self): void {
+        /// Takes only values with nothing to release. `clear_with` takes any.
+        pub const clear = fn(&mut self): void where (!std.needs_deinit(K)) {
             self.table.clear();
+        };
+
+        /// `clear`, releasing each of the values.
+        pub const clear_with = fn(&mut self, allocator: Allocator): void {
+            self.table.clear_with(allocator);
         };
 
         /// Reserves room for at least `additional` more values.
@@ -334,8 +355,7 @@ const HashTable = table_.HashTable;
         /// Inserts `value` if an equal one isn't there yet, and returns a reference to the
         /// stored value.
         ///
-        /// If an equal value already exists, `value` is not stored;
-        /// the caller must free anything it owns.
+        /// If an equal value already exists, `value` is released instead.
         pub const get_or_insert = fn(
             &mut self,
             allocator: Allocator,
@@ -385,9 +405,16 @@ const HashTable = table_.HashTable;
                 fn(stored: &K): u64 {
                     return hash_value(seed, stored);
                 },
-            )?;
-            return .ok(match (found) {
-                .occupied(|inner|) => .{ .occupied = .{ .inner = inner } },
+            );
+            let .ok(|slot|) = found else {
+                deinit_.discard(move value, allocator);
+                return .err(.out_of_memory);
+            }
+            return .ok(match (slot) {
+                .occupied(|inner|) => {
+                    deinit_.discard(move value, allocator);
+                    return .ok(.{ .occupied = .{ .inner = inner } });
+                },
                 .vacant(|inner|) => .{ .vacant = .{ .inner = inner, .value = move value } },
             });
         };
@@ -415,8 +442,8 @@ const HashTable = table_.HashTable;
 
         /// Inserts `value`, returning `true` if no equal value was there.
         ///
-        /// If an equal value already exists, it is kept and `value` is not stored;
-        /// the caller must free anything `value` owns. Use `replace` to swap it instead.
+        /// If an equal value already exists, it is kept and `value` is released. Use `replace`
+        /// to swap it instead.
         pub const insert = fn(
             &mut self,
             allocator: Allocator,
@@ -441,6 +468,7 @@ const HashTable = table_.HashTable;
             let eq = fn(stored: &K): bool |&value| {
                 return stored == value;
             };
+
             if (self.table.find_entry(self.hash(value), eq)) |found| {
                 return .ok(.some(std.mem.replace(move found.into_mut(), move value)));
             }
@@ -455,13 +483,15 @@ const HashTable = table_.HashTable;
 
         /// Removes the value equivalent to `q`, returning `true` if there was one.
         ///
-        /// The stored value is discarded, so when values own memory use `take` to free it.
+        /// The stored value is discarded, so it takes only values with nothing to release.
+        /// `take` gives any value back.
         pub const remove = fn(
             &mut self,
             q: &auto,
         ): bool where
             std.meta.Child(@TypeOf(q)): Equivalent(K),
-            std.meta.Child(@TypeOf(q)): Hashable {
+            std.meta.Child(@TypeOf(q)): Hashable,
+            (!std.needs_deinit(K)) {
             return self.take(q).is_some();
         };
 
@@ -814,10 +844,57 @@ test HashSet "clone is independent" {
 /// A value that owns something, as one holding an allocation does
 @[testing, move_only, derive(std.cmp.Equatable, Hashable)] const OwnedKey = struct { id: u32 };
 
-
 @[testing] impl std.Deinit for OwnedKey {
     pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
         self.id = 0;
+    };
+}
+
+test HashSet "releases a value it was given and doesn't keep" {
+    let alloc = testing.allocator;
+    let mut set: HashSet(Text) = .new();
+    defer set.deinit(alloc);
+    for (0..3) |_| {
+        let mut text: Text = .{ .bytes = .new() };
+        text.bytes.extend_from_slice(alloc, "same")?;
+        _ = set.insert(alloc, move text)?;
+    }
+    testing.expect_equal(set.len(), 1)?;
+
+    let mut other: Text = .{ .bytes = .new() };
+    other.bytes.extend_from_slice(alloc, "other")?;
+    _ = set.insert(alloc, move other)?;
+    set.retain_with(
+        alloc,
+        fn(value: &Text): bool {
+            return value.bytes.items.len == 5;
+        },
+    );
+    testing.expect_equal(set.len(), 1)?;
+}
+
+/// A value that owns its bytes, equal to another with the same ones.
+@[testing] const Text = struct {
+    bytes: std.ArrayList(u8),
+
+    pub const deinit = fn(&mut self, allocator: Allocator): void {
+        self.bytes.deinit(allocator);
+    };
+};
+
+@[testing] impl std.Deinit for Text {}
+
+@[testing] impl std.cmp.Equatable for Text {}
+
+@[testing] impl std.cmp.PartialEquatable for Text {
+    pub const eq = fn(&self, other: &Text): bool {
+        return std.mem.eql(u8, self.bytes.items, other.bytes.items);
+    };
+}
+
+@[testing] impl Hashable for Text {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        self.bytes.items.hash(hasher);
     };
 }
 
@@ -1170,8 +1247,8 @@ pub const Union = fn(comptime K: type, comptime H: type): type {
     };
 };
 
-@[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)] const Ticket = struct { id: u32 };
-
+@[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)]
+const Ticket = struct { id: u32 };
 
 @[testing] impl std.Deinit for Ticket {
     pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
@@ -1194,10 +1271,12 @@ test HashSet "holds move-only items, handing each on once" {
     testing.expect_equal(set.get_or_insert(allocator, .{ .id = 3 })?.id, 3)?;
     let taken = set.take(&Ticket{ .id = 1 }).unwrap();
     testing.expect_equal(taken.id, 1)?;
-    testing.expect(set.remove(&Ticket{ .id = 2 }))?;
+    testing.expect(set.take(&Ticket{ .id = 2 }).is_some())?;
 
     let mut total: u32 = 0;
     let mut drain = set.drain();
-    while (drain.next()) |token| { total += token.id; }
+    while (drain.next()) |token| {
+        total += token.id;
+    }
     testing.expect_equal(total, 3)?;
 }
