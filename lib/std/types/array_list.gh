@@ -319,7 +319,8 @@ const AllocError = mem.AllocError;
     };
 };
 
-impl(T: type) std.Clone for ArrayList(T) where T: std.Copy, (@sizeOf(T) > 0) {}
+// Items that borrow still do once copied, so a list of them has only its own `clone`
+impl(T: type) std.Clone for ArrayList(T) where T: std.Copy + std.Owned, (@sizeOf(T) > 0) {}
 
 // The list owns its items, so it borrows only what they borrow
 impl(T: type) std.Owned for ArrayList(T) where T: std.Owned, (@sizeOf(T) > 0) {}
@@ -622,8 +623,18 @@ test ArrayList "is cloned on purpose, and never copied" {
     testing.expect_equal(c.items.len, 5)?;
 }
 
+test ArrayList "clones items that borrow by its own method, but not as a `Clone`" {
+    let allocator = std.testing.allocator;
+    let mut names: ArrayList([]u8) = .new();
+    defer names.deinit(allocator);
+    names.push(allocator, "abc")?;
+    let mut copy = names.clone(allocator)?;
+    defer copy.deinit(allocator);
+    testing.expect(copy.items[0].ptr == names.items[0].ptr)?;
+    comptime testing.expect(!@implements(ArrayList([]u8), std.Clone))?;
+}
+
 test ArrayList "is cloned only when its items are Copy" {
-    comptime testing.expect(@implements(ArrayList([]u8), std.Clone))?;
     comptime testing.expect(!@implements(ArrayList(ArrayList(u8)), std.Clone))?;
     comptime testing.expect(!@implements(ArrayList(std.Arc(u32)), std.Clone))?;
 

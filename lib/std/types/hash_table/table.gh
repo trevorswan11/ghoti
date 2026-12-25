@@ -323,7 +323,7 @@ pub const ExtractIf = raw.RawExtractIf;
     };
 };
 
-impl(T: type) std.Clone for HashTable(T) where T: std.Copy {}
+impl(T: type) std.Clone for HashTable(T) where T: std.Copy + std.Owned {}
 
 @[testing] const hash_of = fn(key: u64): u64 {
     return key *% 0x9e37_79b9_7f4a_7c15;
@@ -724,6 +724,7 @@ test HashTable "is cloned only when its elements are Copy" {
         &.{ .unmet_bound },
     )?;
     comptime testing.expect(@implements(HashTable(u32), std.Clone))?;
+    comptime testing.expect(!@implements(HashTable([]u8), std.Clone))?;
     comptime testing.expect(!@implements(HashTable(std.ArrayList(u8)), std.Clone))?;
 }
 

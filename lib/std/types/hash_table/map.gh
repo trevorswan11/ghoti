@@ -486,11 +486,11 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 /// A key that owns something, as one holding an allocation does
 @[testing, move_only, derive(Equatable, Hashable)] const OwnedKey = struct { id: u32 };
 
-impl(
-    K: type,
-    V: type,
-    H: type
-) std.Clone for HashMap(K, V, H) where K: Hashable + std.Copy, V: std.Copy, H: Hasher {}
+impl(K: type, V: type, H: type) std.Clone for HashMap(
+    K,
+    V,
+    H
+) where K: Hashable + std.Copy + std.Owned, V: std.Copy + std.Owned, H: Hasher {}
 
 test HashMap "is never copied" {
     comptime testing.expect(!@implements(HashMap(u32, u32), std.Copy))?;
@@ -1015,7 +1015,7 @@ test HashMap "clone is independent" {
 
 test HashMap "is cloned only when its keys and values are Copy" {
     const Bytes = std.ArrayList(u8);
-    comptime testing.expect(@implements(HashMap([]u8, u32), std.Clone))?;
+    comptime testing.expect(!@implements(HashMap([]u8, u32), std.Clone))?;
     comptime testing.expect(!@implements(HashMap(u32, Bytes), std.Clone))?;
     comptime testing.expect(!@implements(HashMap(OwnedKey, u32), std.Clone))?;
 
