@@ -3,16 +3,23 @@ import std;
 
 import "arc.gh" as arc;
 import "lock.gh" as lock;
+import "mutex.gh" as mutex;
 
 pub const Arc = arc.Arc;
 pub const Weak = arc.Weak;
 pub const Lock = lock.Lock;
 pub const Backend = lock.Backend;
 pub const RawMutexOver = lock.RawMutexOver;
+pub const SpinBackend = lock.SpinBackend;
+pub const SpinLockOver = lock.SpinLockOver;
+pub const SpinLock = lock.SpinLock;
+pub const MutexOver = mutex.MutexOver;
+pub const MutexGuard = mutex.MutexGuard;
 
 test {
     import "arc.gh";
     import "lock.gh";
+    import "mutex.gh";
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -21,6 +28,7 @@ test {
 
     pub const OsBackend = lock.OsBackend;
     pub const RawMutex = lock.RawMutex;
+    pub const Mutex = mutex.Mutex;
 
     test {
         import "futex.gh";

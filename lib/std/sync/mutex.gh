@@ -1,0 +1,281 @@
+//! A lock that owns what it guards, which is reached only while the lock is held.
+import std;
+@[testing] const testing = std.testing;
+
+const Lock = std.sync.Lock;
+
+/// A `T` behind the lock `L`. `lock` waits its turn and gives a guard, through which the value
+/// is reached until the guard lets go.
+///
+/// ```ghoti
+/// let counter: std.Mutex(u64) = .new(0);
+/// let mut guard = counter.lock();
+/// defer guard.unlock();
+/// guard.get() += 1;
+/// ```
+///
+/// - A panic ends the process, so no lock is left held by a thread that died: there is no
+///   poisoning
+/// - It is as fair and as reentrant as `L`, which for `std.Mutex` is neither
+pub const MutexOver = fn(comptime T: type, comptime L: type): type where L: Lock {
+    return struct {
+        raw: L,
+        mut value: T,
+
+        const Self = @This();
+
+        /// What `lock` gives.
+        pub const Guard = MutexGuard(T, L);
+
+        /// A mutex that no thread holds, around `value`.
+        pub const new = fn(value: T): Self {
+            return .{ .raw = .new(), .value = move value };
+        };
+
+        /// Waits until the lock is free, takes it, and gives the guard that reaches the value.
+        ///
+        /// The lock is held until the guard's `unlock`, which is written `defer guard.unlock();`
+        /// on the next line. A guard that is dropped with no `unlock` leaves it held for good.
+        pub const lock = fn(&self): Guard {
+            self.raw.lock();
+            return .{ .raw = ^self.raw, .value = ^mut self.value, .held = true };
+        };
+
+        /// Takes the lock if it is free, and gives the guard if it did.
+        pub const try_lock = fn(&self): std.Option(Guard) {
+            if (!self.raw.try_lock()) return .none;
+            return .some(.{ .raw = ^self.raw, .value = ^mut self.value, .held = true });
+        };
+
+        /// The value itself, with no locking: `&mut self` says no other thread has the mutex.
+        pub const get_mut = fn(&mut self): &mut T {
+            return &mut self.value;
+        };
+
+        /// Gives up the mutex for the value it held.
+        pub const into_inner = fn(self): T {
+            return std.mem.read(&self.value);
+        };
+    };
+};
+
+// One thread at a time reaches the value, so sharing the mutex hands the value from thread to
+// thread and never shares it
+impl(T: type, L: type) std.Sync for MutexOver(T, L) where T: std.Send, L: Lock + std.Sync {}
+
+impl(T: type, L: type) std.Send for MutexOver(T, L) where T: std.Send, L: Lock + std.Send {}
+
+impl(T: type, L: type) std.Deinit for MutexOver(T, L) where T: std.Deinit, L: Lock {
+    pub const deinit = fn(&mut self, allocator: std.mem.Allocator): void {
+        self.value.deinit(allocator);
+    };
+}
+
+/// A held `MutexOver(T, L)`, and the way to its value.
+///
+/// - `unlock` lets go, and is harmless a second time, so an early one may come before the
+///   deferred one
+/// - `get` after `unlock` panics where runtime safety is on
+/// - It stays on the thread that took the lock, which is the one that lets go of it
+@[move_only] pub const MutexGuard = fn(comptime T: type, comptime L: type): type where L: Lock {
+    return struct {
+        raw: ^L,
+        value: ^mut T,
+        held: bool,
+
+        /// The value the mutex guards, for as long as the guard holds the lock.
+        pub const get = fn(&mut self): &mut T {
+            if (@runtimeSafety() and !self.held) {
+                @panic("a guard was asked for its value after it let go of the lock");
+            }
+            return &mut *self.value;
+        };
+
+        /// Lets go of the lock, if the guard still holds it.
+        pub const unlock = fn(&mut self): void {
+            if (!self.held) return;
+            self.held = false;
+            self.raw.unlock();
+        };
+
+        /// Whether the guard still holds the lock.
+        pub const is_held = fn(&self): bool {
+            return self.held;
+        };
+    };
+};
+
+// A lock is let go by the thread that took it
+impl(T: type, L: type) !std.Send for MutexGuard(T, L) where L: Lock {}
+
+impl(T: type, L: type) std.Sync for MutexGuard(T, L) where T: std.Sync, L: Lock {}
+
+// It borrows the mutex it came from
+impl(T: type, L: type) !std.Owned for MutexGuard(T, L) where L: Lock {}
+
+impl(T: type, L: type) std.Deinit for MutexGuard(T, L) where L: Lock {
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        self.unlock();
+    };
+}
+
+@[testing] const Spun = MutexOver(u64, std.sync.SpinLock);
+
+test MutexOver "gives its value to one guard at a time" {
+    let counter: Spun = .new(40);
+    let mut guard = counter.lock();
+    testing.expect(guard.is_held())?;
+    guard.get() += 2;
+    testing.expect(counter.try_lock().is_none(), "the lock is held")?;
+    guard.unlock();
+    testing.expect(!guard.is_held())?;
+    // A second `unlock` is what an early one followed by the deferred one comes to
+    guard.unlock();
+
+    let mut second = testing.expect_some(counter.try_lock())?;
+    defer second.unlock();
+    testing.expect_equal(*second.get(), 42)?;
+}
+
+test MutexOver "is opened without its lock by whoever owns it" {
+    let mut counter: Spun = .new(1);
+    counter.get_mut() += 1;
+    testing.expect_equal((move counter).into_inner(), 2)?;
+}
+
+test MutexOver "locks at compile time, where no one else wants it" {
+    const total = fn(): u64 {
+        let counter: Spun = .new(5);
+        let mut guard = counter.lock();
+        guard.get() *= 2;
+        guard.unlock();
+        return (move counter).into_inner();
+    }();
+    testing.expect_equal(total, 10)?;
+}
+
+@[testing] const Borrowed = struct { at: ^u32 };
+
+test MutexOver "crosses threads when its value does, and its guard never" {
+    comptime testing.expect(@implements(Spun, std.Send))?;
+    comptime testing.expect(@implements(Spun, std.Sync))?;
+    comptime testing.expect(!@implements(Spun, std.Copy))?;
+    // A pointer isn't `Send`, and a mutex doesn't make it so
+    comptime testing.expect(!@implements(MutexOver(Borrowed, std.sync.SpinLock), std.Sync))?;
+    comptime testing.expect(!@implements(Spun.Guard, std.Send))?;
+    comptime testing.expect(!@implements(Spun.Guard, std.Owned))?;
+    comptime testing.expect(@implements(Spun.Guard, std.Sync))?;
+    comptime testing.expect(!@implements(Spun.Guard, std.Copy))?;
+}
+
+test MutexOver "releases what its value owns" {
+    let mut names: MutexOver(std.ArrayList(u32), std.sync.SpinLock) = .new(.new());
+    {
+        let mut guard = names.lock();
+        defer guard.unlock();
+        guard.get().push(testing.allocator, 7)?;
+    }
+    names.deinit(testing.allocator);
+}
+
+@cfg (std.os.HAS_BACKEND) {
+    /// A `T` behind a `std.sync.RawMutex`.
+    pub const Mutex = fn(comptime T: type): type {
+        return MutexOver(T, std.sync.RawMutex);
+    };
+
+    @[testing] let shared: Mutex(u64) = .new(0);
+
+    test Mutex "loses no count between threads" {
+        const THREADS = 8;
+        const EACH = 10000;
+        {
+            let mut guard = shared.lock();
+            defer guard.unlock();
+            guard.get() = 0;
+        }
+        let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
+        for (0..THREADS) |i| {
+            running[i] = .some(std.thread.spawn(
+                testing.allocator,
+                fn(): void {
+                    for (0..EACH) |_| {
+                        let mut guard = shared.lock();
+                        defer guard.unlock();
+                        guard.get() += 1;
+                    }
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        for (0..THREADS) |i| {
+            (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        }
+        let mut guard = shared.lock();
+        defer guard.unlock();
+        testing.expect_equal(*guard.get(), THREADS * EACH)?;
+    }
+
+    test Mutex "is borrowed by the threads of a scope" {
+        let total: Mutex(u32) = .new(0);
+        std.thread.scope(
+            testing.allocator,
+            fn(s: &mut std.thread.Scope): std.Result(void, std.thread.SpawnError) |&total| {
+                for (0..4) |_| {
+                    _ = s.spawn(fn(): void |&total| {
+                        for (0..500) |_| {
+                            let mut guard = total.lock();
+                            defer guard.unlock();
+                            guard.get() += 1;
+                        }
+                    })?;
+                }
+                return .ok;
+            },
+        )?;
+        let mut guard = total.lock();
+        defer guard.unlock();
+        testing.expect_equal(*guard.get(), 2000)?;
+    }
+
+    @[testing] const explorer = std.sync.testing;
+    @[testing] const Explored = MutexOver(u32, std.sync.RawMutexOver(explorer.ExplorerBackend));
+
+    test MutexOver "loses no update and no wake, in every order of three threads' steps" {
+        let counter: Explored = .new(0);
+        _ = explorer.explore(
+            testing.allocator,
+            .{},
+            fn(run: &mut explorer.Run): void |&counter| {
+                {
+                    let mut guard = counter.lock();
+                    defer guard.unlock();
+                    guard.get() = 0;
+                }
+                for (0..2) |_| {
+                    _ = run.spawn(fn(): void |&counter| {
+                        let mut guard = counter.lock();
+                        defer guard.unlock();
+                        let seen = *guard.get();
+                        explorer.pause();
+                        guard.get() = seen + 1;
+                    });
+                }
+                // The body takes its turn as well, with `try_lock` where that gets in
+                if (counter.try_lock()) |mut guard| {
+                    let seen = *guard.get();
+                    explorer.pause();
+                    guard.get() = seen + 1;
+                    guard.unlock();
+                } else {
+                    let mut guard = counter.lock();
+                    defer guard.unlock();
+                    guard.get() += 1;
+                }
+            },
+        )?;
+        let mut guard = counter.lock();
+        defer guard.unlock();
+        testing.expect_equal(*guard.get(), 3)?;
+    }
+}

@@ -105,6 +105,10 @@ test {
 }
 
 @cfg (os.HAS_BACKEND) {
+    pub const Mutex = sync.Mutex;
+}
+
+@cfg (os.HAS_BACKEND) {
     pub const panic_handler = fn(msg: []u8, loc: SourceLocation): noreturn {
         report_failure(msg, loc);
         @trap();
