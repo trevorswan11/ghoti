@@ -792,6 +792,39 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
     return {};
 }
 
+auto analyzer::reject_escaping_borrow(ref written, std::string_view callee) -> result<void> {
+    // What this function captured itself lives where it was made, further out than this frame
+    const auto own{fn_ && fn_->env ? fn_->env->type->get_data().as_opt<types::closure_t>()
+                                   : stdx::none};
+    for (const auto literal : closures_reached(written)) {
+        const auto made{values_.find(literal)};
+        if (made == values_.end()) { continue; }
+        const auto generic{comp_.closure_generic(type_of(made->second))};
+        auto&      env{generic && generic->env ? *generic->env->type : type_of(made->second)};
+        const auto closure{env.get_data().as_opt<types::closure_t>()};
+        if (!closure) { continue; }
+        for (const auto& capture : closure->captures) {
+            const bool by_ref{capture.mode == types::capture_mode::REF ||
+                              capture.mode == types::capture_mode::MUT_REF};
+            const bool outer{
+                own &&
+                std::ranges::contains(own->captures, capture.name, &types::closure_capture::name)};
+            if (!by_ref || outer) { continue; }
+            return comp_.report(
+                u_,
+                src_of(literal),
+                sema::error::ILLEGAL_CLOSURE_ESCAPE,
+                fmt::format("Closure borrows '{}' from the function it is written in, and '{}' "
+                            "keeps it after that function returns; declare '{}' further out, or "
+                            "list it in the capture clause to copy it",
+                            capture.name,
+                            callee,
+                            capture.name));
+        }
+    }
+    return {};
+}
+
 auto analyzer::return_outside_function(const source& src) -> result<operand> {
     return comp_.report(
         u_, src, sema::error::ILLEGAL_CONTROL_FLOW, "A return must be inside a function body");

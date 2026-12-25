@@ -88,6 +88,25 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     /// wakes up to `count` and Windows and macOS wake them all.
     pub const futex_wake = backend.futex_wake;
 
+    /// The OS's own id for the calling thread.
+    pub const thread_id = backend.thread_id;
+    /// Lets another thread that is ready to run have the processor.
+    pub const yield_now = backend.yield_now;
+    /// How many processors the program may run on at once, which is at least one. Linux counts
+    /// the ones the calling thread is allowed, and Windows and macOS the ones the system has.
+    pub const cpu_count = backend.cpu_count;
+
+    test cpu_count "is at least one, and the same when asked again" {
+        testing.expect(cpu_count() >= 1)?;
+        testing.expect_equal(cpu_count(), cpu_count())?;
+    }
+
+    test thread_id "names the calling thread the same way each time" {
+        testing.expect(thread_id() != 0)?;
+        testing.expect_equal(thread_id(), thread_id())?;
+        yield_now();
+    }
+
     pub const SEEK_SET = backend.SEEK_SET;
     pub const SEEK_CUR = backend.SEEK_CUR;
     pub const SEEK_END = backend.SEEK_END;

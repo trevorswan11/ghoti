@@ -1052,6 +1052,8 @@ class analyzer {
     // Reports a returned closure whose environment the returning frame owns
     [[nodiscard]] auto reject_closure_escape(ref written, const operand& value, const source& src)
         -> result<void>;
+    // Reports a closure made here that `callee` keeps, yet which borrows this function's locals
+    [[nodiscard]] auto reject_escaping_borrow(ref written, std::string_view callee) -> result<void>;
     // Reports a `return` reached with no function to return from
     [[nodiscard]] auto return_outside_function(const source& src) -> result<operand>;
     [[nodiscard]] auto analyze_ret(inst_id inst) -> result<operand>;

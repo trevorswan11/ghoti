@@ -481,6 +481,89 @@ TEST_CASE("A borrowing closure bound to a local first still cannot escape via th
         sema::diagnostic{sema::error::ILLEGAL_CLOSURE_ESCAPE, std::pair{7UZ, 12UZ}});
 }
 
+TEST_CASE(
+    "A closure handed to an `@[escaping]` parameter borrows nothing of the function it is in") {
+    using enum sema::error;
+    SECTION("a local, borrowed by a capture clause or by a write") {
+        helpers::expect_diagnostics(R"(
+@[escaping(f)] const keep = fn(f: impl Fn(): void): void { _ = f; };
+pub const main = fn(): i32 {
+    let mut n: i32 = 0;
+    keep(fn(): void |&mut n| { n += 1; });
+    keep(fn(): void { n += 1; });
+    return n;
+};
+)",
+                                    sema::diagnostic{ILLEGAL_CLOSURE_ESCAPE, std::pair{4UZ, 9UZ}},
+                                    sema::diagnostic{ILLEGAL_CLOSURE_ESCAPE, std::pair{5UZ, 9UZ}});
+    }
+
+    SECTION("a closure bound to a name first, and a parameter of the function") {
+        helpers::expect_diagnostics(R"(
+@[escaping(f)] const keep = fn(f: impl Fn(): i32): void { _ = f; };
+const pass = fn(k: i32): void {
+    let read = fn(): i32 |&k| { return k; };
+    keep(read);
+};
+pub const main = fn(): i32 { pass(1); return 0; };
+)",
+                                    sema::diagnostic{ILLEGAL_CLOSURE_ESCAPE, std::pair{3UZ, 15UZ}});
+    }
+
+    SECTION("through a method with a receiver and a default, and an erased `fn`") {
+        helpers::expect_diagnostics(
+            R"(
+const Scope = struct {
+    count: u32 = 0,
+    @[escaping(f)] pub const spawn = fn(&mut self, f: impl Fn(): void, by: u32 = 1): void {
+        self.count += by;
+        _ = f;
+    };
+};
+@[escaping(f)] const later = fn(f: fn(): void): void { _ = f; };
+pub const main = fn(): i32 {
+    let mut s: Scope = .{};
+    let mut n: i32 = 0;
+    s.spawn(fn(): void |&mut n| { n += 1; });
+    s.spawn(fn(): void |&mut n| { n += 1; }, 2);
+    later(fn(): void |&mut n| { n += 1; });
+    return n;
+};
+)",
+            sema::diagnostic{ILLEGAL_CLOSURE_ESCAPE, std::pair{12UZ, 12UZ}},
+            sema::diagnostic{ILLEGAL_CLOSURE_ESCAPE, std::pair{13UZ, 12UZ}},
+            sema::diagnostic{ILLEGAL_CLOSURE_ESCAPE, std::pair{14UZ, 10UZ}});
+    }
+
+    SECTION("what the function captured itself, a copy, and a closure made further out pass") {
+        helpers::expect_accepted(R"(
+@[escaping(f)] const keep = fn(f: impl Fn(): void): void { f(); };
+const run = fn(body: impl Fn(): void): void { body(); };
+pub const main = fn(): i32 {
+    let mut n: i32 = 0;
+    let k: i32 = 2;
+    let job = fn(): void |&mut n| { n += 1; };
+    run(fn(): void |&mut n, k, job| {
+        keep(fn(): void |&mut n| { n += 1; });
+        keep(fn(): void |&k| { _ = k; });
+        keep(fn(): void |k| { _ = k; });
+        keep(job);
+    });
+    keep(fn(): void |k| { _ = k; });
+    return n - 2;
+};
+)");
+    }
+
+    SECTION("the attribute names parameters") {
+        helpers::expect_diagnostics(R"(
+@[escaping(1)] const keep = fn(f: impl Fn(): void): void { _ = f; };
+pub const main = fn(): i32 { keep(fn(): void {}); return 0; };
+)",
+                                    sema::diagnostic{ILLEGAL_ATTRIBUTE, std::pair{1UZ, 11UZ}});
+    }
+}
+
 TEST_CASE("An escaping closure is told how to copy each capture it borrows") {
     helpers::expect_diagnostics(
         R"(

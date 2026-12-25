@@ -351,6 +351,40 @@ pub const futex_wake = fn(word: ^u32, count: u32): void {
     }
 };
 
+extern("System", "pthread_threadid_np") const sys_pthread_threadid: extern fn(
+    thread: usize,
+    id: ^mut u64,
+): c_int;
+extern("System", "sched_yield") const sys_sched_yield: extern fn(): c_int;
+extern("System", "sysctlbyname") const sys_sysctlbyname: extern fn(
+    name: ^u8,
+    old: ^mut opaque,
+    old_len: ^mut usize,
+    new: ^opaque,
+    new_len: usize,
+): c_int;
+
+/// The system's id for the calling thread, which no two threads of the machine share.
+pub const thread_id = fn(): u64 {
+    let mut id: u64 = 0;
+    _ = sys_pthread_threadid(0, ^mut id);
+    return id;
+};
+
+/// Lets another thread that is ready to run have the processor.
+pub const yield_now = fn(): void {
+    _ = sys_sched_yield();
+};
+
+/// How many processors the system has running, which is at least one.
+pub const cpu_count = fn(): usize {
+    let mut count: i32 = 0;
+    let mut len: usize = @sizeOf(i32);
+    let name: [:0]u8 = "hw.logicalcpu";
+    let ret = sys_sysctlbyname(name.ptr, @ptrCast(^mut opaque, ^mut count), ^mut len, nullptr, 0);
+    return if (ret != 0 or count < 1) 1 else @intCast(usize, count);
+};
+
 // <sys/socket.h>, <netinet/in.h>
 pub const AF_INET: u16 = 2; /// IPv4
 pub const AF_INET6: u16 = 30; /// IPv6

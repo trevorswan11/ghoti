@@ -714,6 +714,21 @@ auto calls::indirect_call(const gir::value&       callee,
     return gir::value{*result, ret};
 }
 
+namespace {
+
+// The argument slot a function's parameter takes, by its place among those written
+[[nodiscard]] auto slot_of_param(const instance& fn, usize place) -> stdx::option<usize> {
+    if (fn.bindings.empty()) { return place; }
+    if (place >= fn.bindings.size() || !fn.bindings[place].has_slot) { return stdx::none; }
+    usize slot{0};
+    for (usize i{0}; i < place; ++i) {
+        if (fn.bindings[i].has_slot) { ++slot; }
+    }
+    return slot;
+}
+
+} // namespace
+
 auto calls::call_function(instance&            target,
                           gsl::span<const ref> args,
                           const source&        src,
@@ -776,6 +791,14 @@ auto calls::call_function(instance&            target,
             continue;
         }
         values.emplace_back(TRY(a_.resolve_value(args[i], src)));
+    }
+
+    // A closure handed to a parameter that outlives the call borrows nothing of this frame
+    for (const auto place : escaping_params(*target.owner->uir, target.func)) {
+        const auto slot{slot_of_param(target, place)};
+        if (slot && *slot < args.size()) {
+            TRY(a_.reject_escaping_borrow(args[*slot], a_.comp_.callee_name(target)));
+        }
     }
 
     return a_.call_following_poly(target, std::move(values), src, through_member);

@@ -559,6 +559,27 @@ auto lists_attribute(const module_t& m, gsl::span<const inst_id> attrs, ast::att
     });
 }
 
+auto escaping_params(const module_t& m, inst_id func) -> std::vector<usize> {
+    std::vector<usize> places;
+    if (std::to_underlying(func) == 0 || m.tag_of(func) != tag::func) { return places; }
+    record_reader rec{m, m.data_of(func).pl.extra};
+    const auto    params{params_of(m, rec.body_field())};
+    rec.skip_body().skip_body().skip_u32().skip_u32();
+    for (const auto inst : rec.body_field()) {
+        if (m.tag_of(inst) != tag::attribute) { continue; }
+        record_reader attr{m, m.data_of(inst).pl.extra};
+        if (static_cast<ast::attribute_kind>(attr.u32_field()) != ast::attribute_kind::ESCAPING) {
+            continue;
+        }
+        for (const auto arg : attr.refs_field()) {
+            const auto named{as_inst(arg)};
+            const auto at{named ? std::ranges::find(params, *named) : params.end()};
+            if (at != params.end()) { places.emplace_back(at - params.begin()); }
+        }
+    }
+    return places;
+}
+
 auto comp::entry::is_testing(const instance& fn) -> bool {
     if (fn.attributes && fn.attributes->testing) { return true; }
     // A closure's declaration is the one it is written in

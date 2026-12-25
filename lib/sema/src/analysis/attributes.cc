@@ -241,6 +241,18 @@ auto attributes::check_deprecation_message(const attribute_item& item) -> void {
                             "Attribute 'deprecated' takes a string literal message"));
 }
 
+auto attributes::check_escaping_params(const attribute_item& item) -> void {
+    for (const auto arg : item.args) {
+        const auto inst{as_inst(arg)};
+        if (inst && a_.mod().tag_of(*inst) == tag::param) { continue; }
+        DISCARD(
+            a_.comp_.report(a_.u_,
+                            attribute_arg_src(arg, item.src),
+                            sema::error::ILLEGAL_ATTRIBUTE,
+                            "Attribute 'escaping' takes the names of the function's parameters"));
+    }
+}
+
 auto attributes::check_bodyless_attributes(gsl::span<const inst_id> attrs) -> void {
     if (attrs.empty()) { return; }
     const auto items{attribute_items(attrs)};
@@ -313,6 +325,7 @@ auto attributes::fold_attributes(gsl::span<const inst_id> body, const attribute_
         case attribute_kind::VISIBILITY:   resolved.visibility = attribute_visibility(item); break;
         case attribute_kind::TESTING:      resolved.testing = true; break;
         case attribute_kind::TRACK_CALLER: resolved.track_caller = true; break;
+        case attribute_kind::ESCAPING:     check_escaping_params(item); break;
         case attribute_kind::NO_BUILTINS:  resolved.no_builtins = attribute_bool(item); break;
         case attribute_kind::TARGET_FEATURES:
             resolved.target_features = attribute_features(item);

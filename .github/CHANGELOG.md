@@ -2365,3 +2365,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Both are move-only. A handle that was let go holds nothing, so a second `deinit` is harmless
     - An `Arc(T)` is `Send` and `Sync` when `T` is both, and `Owned` when `T` is, so it is how a spawned thread shares state that isn't a global
     - A count that would pass half of `usize` panics
+- Scoped threads (#1498): `std.thread.scope(body)` hands `body` a `Scope` to spawn threads on, joins every one of them on every way out of `body`, then returns what `body` returned. Those threads may borrow from the function that calls `scope`
+    - `Scope.spawn(f, config)` asks only `Send` of `f` and of what it returns, so `f` may capture by reference. It gives a `ScopedThread(R)`, whose `join()` waits early and returns the result. A handle that is dropped leaves its thread for the scope to join
+    - What a scoped thread borrows has to be declared outside the `scope` call. A local of the body is gone when the body returns, before the scope joins, so a closure written there that captures one by reference is `ILLEGAL_CLOSURE_ESCAPE`
+- `@[escaping(parameter...)]` on a function names parameters it keeps after its caller has returned (#1498). A closure written in the calling function and passed for one may not capture that function's own locals or parameters by reference. What the calling function captured itself, from further out, is fine, and so is a capture by copy. It is what `Scope.spawn` uses
+    - The check follows a closure bound to a name first. It doesn't see a reference held inside a captured value, as the check on a returned closure doesn't
+- Parking (#1498): `std.thread.park()` blocks the calling thread until an `Unparker` for it is used, and `park_timeout(d)` also gives up after `d`
+    - `std.thread.current_unparker()` gives one for the calling thread, and a `Thread` or `ScopedThread` gives one with `unparker()`. It is `Send` and `Sync`, move-only, copied with `clone()` and let go with `deinit()`, and stays good after its thread has ended
+    - An `unpark()` before the `park` makes that `park` return at once, and several count as one. `park` may return with no `unpark`, so a caller checks what it waits for in a loop
+- `std.thread.current_id()` is the OS's own number for the calling thread, `yield_now()` lets another ready thread run, `cpu_count()` is how many threads can run at once, and `sleep(d)` is `std.time.sleep` (#1498). `std.os` has `thread_id`, `yield_now` and `cpu_count` on each OS

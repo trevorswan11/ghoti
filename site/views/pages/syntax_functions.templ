@@ -188,6 +188,7 @@ qsort(buf.ptr, n, 1, less);  // Illegal, less uses ghoti's own` }
 		</li>
 		<li>Types and <code>const</code> values of the enclosing function are read directly rather than captured, since they are known at compile time</li>
 		<li>A closure that holds a reference into its enclosing function cannot be returned from it; list what it borrows as copies in its capture clause, <code>x</code> or <code>mut x</code>, to return it by its own type (an <code>auto</code> return)</li>
+		<li>A function marked <code>{ "@[escaping(f)]" }</code> keeps what it is given for <code>f</code> after its caller has returned, as <code>{ "std.thread.Scope.spawn" }</code> keeps a thread's closure. A closure written in the calling function and passed for <code>f</code> may not capture that function's own locals or parameters by reference. What the calling function captured itself, from further out, is fine</li>
 		<li>The type of a closure is not known to the programmer</li>
 	</ul>
 	<pre>
