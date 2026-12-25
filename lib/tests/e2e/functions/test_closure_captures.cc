@@ -308,9 +308,14 @@ TEST_CASE("A copied capture that is a reference is written through as the refere
           "Cannot assign to a field of constant memory");
     check("const P = struct { x: i32 }; pub const f = fn(): void { let mut p: P = .{ .x = 1 }; "
           "let g = fn(): void |p| { p.x = 2; }; g(); };",
-          "Cannot assign to constant variable");
+          "'p' is captured by copy, so the closure can't write a part of it; capture 'mut p'");
     check("pub const f = fn(): void { let mut a: [2]i32 = .{ 1, 2 }; let g = fn(): void |a| "
           "{ a[0] = 5; }; g(); };",
+          "'a' is captured by copy, so the closure can't write a part of it");
+    check("const P = struct { x: i32 }; pub const f = fn(): void { let mut p: P = .{ .x = 1 }; "
+          "let g = fn(): void |&p| { p.x = 2; }; g(); };",
+          "'p' is captured shared read-only, so the closure can't write a part of it");
+    check("pub const f = fn(s: []i32): void { let g = fn(): void |s| { s[0] = 5; }; g(); };",
           "Cannot assign to an element of a non-mutable array or slice");
 }
 
