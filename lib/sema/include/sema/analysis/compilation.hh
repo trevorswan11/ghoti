@@ -383,6 +383,8 @@ class compilation {
                               std::string                          message,
                               const stdx::option<diagnostic_note>& note  = stdx::none,
                               std::vector<diagnostic_fix>          fixes = {}) -> stdx::err<stop>;
+    // The errors so far, for a caller explaining further those its own work caused
+    [[nodiscard]] auto reported() noexcept -> sema::diagnostics& { return diagnostics_; }
     // Reports a diagnostic lowering built for Sema to confirm, without stopping analysis
     auto               report_lowered(const unit& u, sema::diagnostic d) -> void;
     [[nodiscard]] auto indexing() const noexcept -> bool { return opts_.index; }
@@ -771,6 +773,12 @@ class compilation {
         std::vector<stdx::option<decl_id>>  current;
     };
 
+    // A method an impl writes, and its target's own of that name, still to compare
+    struct method_twin {
+        gsl::not_null<impl_instance*> applied;
+        body_method                   own;
+    };
+
     // The type declarations `finish_indexes` sizes
     struct pending_layout {
         gsl::not_null<mod::module_t*>     owner;
@@ -1042,6 +1050,8 @@ class compilation {
     ankerl::unordered_dense::set<gsl::not_null<const generic_fn*>> bounded_seen_;
     std::vector<gsl::not_null<const impl_entry*>>                  bounded_impls_;
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
+    // The methods whose comparison waits for the end of the analysis
+    std::vector<method_twin> twins_;
     // The targets each written derive matched, whether or not their fields could take it
     ankerl::unordered_dense::set<impl_key, impl_key_hash> derived_matches_;
     // Impls whose target failed or lacks shape (match no type) in discovery order, for rollback

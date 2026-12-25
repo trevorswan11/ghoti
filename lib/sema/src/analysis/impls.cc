@@ -1016,12 +1016,25 @@ auto comp::impls::subject_of(types::type& target) -> types::type& {
 
 auto comp::impls::declares(types::type& target, std::string_view name) -> bool {
     const auto n{c_.nominal_of(target)};
-    if (!n) { return false; }
-    const auto& m{*n->owner->uir};
-    const auto  ns{m.namespace_of(n->inst)};
-    return ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
-               return m.string(m.decl_at(d).name) == name;
-           });
+    return n && comp::conformance::declared_in(*n, name);
+}
+
+auto comp::impls::written_in(const impl_entry& entry, std::string_view name)
+    -> stdx::option<decl_id> {
+    const auto& m{*entry.owner->uir};
+    const auto  ns{m.namespace_of(entry.inst)};
+    if (!ns) { return stdx::none; }
+    const auto at{std::ranges::find_if(
+        ns->decls, [&](decl_id d) { return m.string(m.decl_at(d).name) == name; })};
+    return at == ns->decls.end() ? stdx::option<decl_id>{} : stdx::option<decl_id>{*at};
+}
+
+auto comp::impls::has_own(const unit& user, types::type& target, std::string_view name)
+    -> result<bool> {
+    if (declares(target, name)) { return true; }
+    return std::ranges::any_of(TRY(impls_seen_from(user, target, name)), [&](const auto applied) {
+        return !applied->interface && written_in(*applied->entry, name);
+    });
 }
 
 auto comp::impls::bounds_of(impl_instance& applied) -> result<stdx::option<const bound_scope&>> {
@@ -1114,11 +1127,7 @@ auto comp::impls::group_names(const impl_group& group, std::string_view name) ->
         return true;
     }
     return std::ranges::any_of(group.matched, [&](const auto matched) {
-        const auto& m{*matched->entry->owner->uir};
-        const auto  ns{m.namespace_of(matched->entry->inst)};
-        return ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
-                   return m.string(m.decl_at(d).name) == name;
-               });
+        return written_in(*matched->entry, name).has_value();
     });
 }
 
@@ -2202,11 +2211,7 @@ auto comp::impls::scan_impls(types::type& target) -> result<void> {
             return is_derived(*matched->entry);
         }) || std::ranges::any_of(own, [&](const auto name) {
             return std::ranges::any_of(group.matched, [&](const auto matched) {
-                const auto& m{*matched->entry->owner->uir};
-                const auto  ns{m.namespace_of(matched->entry->inst)};
-                return ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
-                           return m.string(m.decl_at(d).name) == name;
-                       });
+                return written_in(*matched->entry, name).has_value();
             });
         });
     })));

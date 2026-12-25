@@ -27,6 +27,7 @@
 #include "ast/statement.hh"
 #include "bounded_bodies.hh"
 #include "calls.hh"
+#include "conformance.hh"
 #include "decls.hh"
 #include "entry.hh"
 #include "frames.hh"
@@ -307,6 +308,7 @@ auto compilation::run(bool keep) -> outcome {
     drain_queue();
     settle_probe_leftovers();
     comp::bounded_bodies{*this}.check_bounded_generics();
+    comp::conformance{*this}.check_deferred_twins();
     report_unused();
     // A frame still suspended once analysis ends can't be resumed by anything
     comp::frames{*this}.tear_down_frames();

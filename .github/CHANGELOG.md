@@ -2405,3 +2405,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Two bounds that give different functions of one name are `AMBIGUOUS_METHOD`, even if the type has its own, and `I.f(x)` names the one meant
     - Without a bound nothing changes
 - Fixed: `==`, `<` and the other comparison operators, and the exit code of a value `main` returns, were `AMBIGUOUS_METHOD` when another interface gave the type a method named `eq`, `partial_cmp`, `cmp` or `to_exit_code` (#1557)
+- A type's own method and an interface's method may share a name when their signatures differ (#1558). `Handle` can keep a `clone(&self): Self` and also implement an interface whose `clone` takes an allocator
+    - A call on a concrete value reaches the type's own method, from its body or an inherent `impl T {}`. A call through a bound, a `dyn` or `I.f(x)` reaches the interface's
+    - `self.f()` in a written `impl I for T` is the type's own `f` where it has one, so an impl can call it. In an interface's default body it is the interface's
+    - Two methods of one signature are still a `DUPLICATE_MEMBER`, where one signature means what an impl is checked for: the parameters, the return type, a compatible `self` and the `async` or `gen` kind. Before, any shared name was
+    - A type's own method that doesn't match, with none written in the impl, is still an `IMPL_SIGNATURE_MISMATCH`, which now has a note at the impl that could write its own
+    - A call whose arguments don't fit the method it reaches has a note at the other method of that name
+- Fixed: whether a plain call reached a method of an inherent impl or an interface's method of the same name depended on which impl came first in the file. It is the inherent impl's now (#1558)

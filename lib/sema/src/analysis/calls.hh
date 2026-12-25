@@ -81,6 +81,11 @@ class calls {
                                       gsl::span<const u32> pack_mask,
                                       const source&        src,
                                       const source&        callee_src) -> result<operand>;
+    // `T.name(args)`, the function `T` or a bound on it gives
+    [[nodiscard]] auto call_type_member(types::type&         owner,
+                                        std::string_view     name,
+                                        gsl::span<const ref> args,
+                                        const source&        src) -> result<operand>;
     // Whether the impl being written has its own `name` for the bounded receiver, its target
     [[nodiscard]] auto named_by_impl(const bounds::bounded_receiver& bounded,
                                      std::string_view                name) const -> bool;

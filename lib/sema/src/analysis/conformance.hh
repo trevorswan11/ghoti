@@ -21,10 +21,17 @@ class conformance {
     // The target's own function named for one of the interface's methods, which meets it
     [[nodiscard]] auto body_method_for(const impl_instance& applied, std::string_view name)
         -> stdx::option<body_method>;
+    // The declaration of `name` in `n`'s own body, if it has one
+    [[nodiscard]] static auto declared_in(const nominal& n, std::string_view name)
+        -> stdx::option<decl_id>;
+    // Whether an impl takes `name` from its target's body, writing none itself
+    [[nodiscard]] auto met_by_body(const impl_instance& applied, std::string_view name) -> bool;
     // Reports what the impls applied to `target` get wrong, the first time any is applied
     auto check_impls(types::type&                                   target,
                      stdx::option<types::type&>                     iface,
                      gsl::span<const gsl::not_null<impl_instance*>> applied) -> void;
+    // Compares the methods whose types weren't known yet when their impls were checked
+    auto check_deferred_twins() -> void;
     // Reports a method signature of an interface whose types can't hold their values
     auto check_interface(nominal& iface) -> void;
     // The interfaces `interface : A + B` requires, each reported once if it isn't an interface
@@ -43,10 +50,33 @@ class conformance {
         -> result<stdx::option<std::string>>;
 
   private:
+    // How a method differs from the one its interface declares
+    struct misfit {
+        sema::error code;
+        std::string message;
+    };
+
+    // Compares parameter counts and `self`, which needs neither method's types
+    [[nodiscard]] auto shape_misfit(const nominal&          iface,
+                                    const interface_method& method,
+                                    const module_t&         m,
+                                    inst_id                 func) -> stdx::option<misfit>;
+    // Compares the types `fn` spells with those the interface asks of `applied`'s target
+    [[nodiscard]] auto type_misfit(impl_instance&          applied,
+                                   nominal&                iface,
+                                   const interface_method& method,
+                                   const instance&         fn) -> stdx::option<misfit>;
+    // Reports a method the impl writes that the target's own function would meet as well
+    auto check_written_twice(impl_instance& applied, const body_method& own) -> void;
     // Reports what an interface's impl lacks, adds, or declares differently from it
     auto check_conformance(impl_instance& applied) -> void;
     // Reports a negative impl whose claim can never hold
     auto check_negative(impl_instance& applied) -> void;
+    // Reports a member the impl writes and its target's body has as well
+    auto report_written_twice(const impl_instance& applied,
+                              decl_id              written,
+                              const unit&          owner,
+                              decl_id              own) -> void;
     // Reports a type that meets two impls taken never to meet, at the impl that let it
     auto report_met_disjoint(types::type&          target,
                              const impl_instance&  first,

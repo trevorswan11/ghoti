@@ -18,6 +18,7 @@
 #include "ast/id.hh"
 #include "attributes.hh"
 #include "bounded_bodies.hh"
+#include "decls.hh"
 #include "dyn.hh"
 #include "impls.hh"
 #include "markers.hh"
@@ -342,19 +343,9 @@ auto comp::conformance::check_impls(types::type&                                
                 const auto own{gsl::span{names}.first(body_count)};
                 const auto earlier{std::ranges::find(own, name, &member_name::name)};
                 if (earlier == own.end()) { continue; }
-                const auto& owner{*earlier->owner};
-                DISCARD(c_.report(
-                    u,
-                    source{*m.decl_at(decl).node},
-                    sema::error::DUPLICATE_MEMBER,
-                    fmt::format("`{}` is already a member of `{}`, which meets `{}` itself; "
-                                "remove one of them",
-                                name,
-                                ctx.type_display_name(target),
-                                ctx.type_display_name(*impl->interface)),
-                    c_.located_note(owner,
-                                    source{*owner.uir->decl_at(earlier->decl).node},
-                                    "the type's own member is here")));
+                // Two methods may share the name, which their signatures are compared to tell
+                if (declared_func(m, m.decl_at(decl)) && body_method_for(*impl, name)) { continue; }
+                report_written_twice(*impl, decl, *earlier->owner, earlier->decl);
                 continue;
             }
             if (std::ranges::contains(fields, name)) {
@@ -394,6 +385,25 @@ auto comp::conformance::check_impls(types::type&                                
             check_conformance(*impl);
         }
     }
+}
+
+auto comp::conformance::report_written_twice(const impl_instance& applied,
+                                             decl_id              written,
+                                             const unit&          owner,
+                                             decl_id              own) -> void {
+    const auto& u{*applied.entry->owner};
+    const auto& d{u.uir->decl_at(written)};
+    DISCARD(c_.report(u,
+                      source{*d.node},
+                      sema::error::DUPLICATE_MEMBER,
+                      fmt::format("`{}` is already a member of `{}`, which meets `{}` itself; "
+                                  "remove one of them",
+                                  u.uir->string(d.name),
+                                  c_.ctx_.type_display_name(*applied.target),
+                                  c_.ctx_.type_display_name(*applied.interface)),
+                      c_.located_note(owner,
+                                      source{*owner.uir->decl_at(own).node},
+                                      "the type's own member is here")));
 }
 
 auto comp::conformance::report_met_disjoint(types::type&          target,
@@ -752,20 +762,32 @@ auto comp::conformance::unmet_binding(types::type& target, types::type& iface)
     return stdx::option<std::string>{};
 }
 
+auto comp::conformance::declared_in(const nominal& n, std::string_view name)
+    -> stdx::option<decl_id> {
+    const auto& m{*n.owner->uir};
+    const auto  ns{m.namespace_of(n.inst)};
+    if (!ns) { return stdx::none; }
+    const auto found{std::ranges::find_if(
+        ns->decls, [&](decl_id decl) { return m.string(m.decl_at(decl).name) == name; })};
+    return found == ns->decls.end() ? stdx::option<decl_id>{} : stdx::option<decl_id>{*found};
+}
+
+auto comp::conformance::met_by_body(const impl_instance& applied, std::string_view name) -> bool {
+    return !comp::impls::written_in(*applied.entry, name) &&
+           body_method_for(applied, name).has_value();
+}
+
 auto comp::conformance::body_method_for(const impl_instance& applied, std::string_view name)
     -> stdx::option<body_method> {
     if (!applied.interface) { return stdx::none; }
     const auto n{c_.nominal_of(*applied.target)};
     if (!n) { return stdx::none; }
-    const auto& m{*n->owner->uir};
-    const auto  ns{m.namespace_of(n->inst)};
-    if (!ns) { return stdx::none; }
 
     // Only a function counts, and only for a method the interface declares
-    const auto found{std::ranges::find_if(
-        ns->decls, [&](decl_id decl) { return m.string(m.decl_at(decl).name) == name; })};
-    if (found == ns->decls.end()) { return stdx::none; }
-    const auto func{declared_func(m, m.decl_at(*found))};
+    const auto found{declared_in(*n, name)};
+    if (!found) { return stdx::none; }
+    const auto& m{*n->owner->uir};
+    const auto  func{declared_func(m, m.decl_at(*found))};
     const auto iface{c_.nominal_of(*applied.interface)};
     if (!func || !iface) { return stdx::none; }
     const auto methods{comp::dyn{c_}.interface_methods(*iface)};
@@ -774,6 +796,126 @@ auto comp::conformance::body_method_for(const impl_instance& applied, std::strin
         return stdx::none;
     }
     return body_method{.owner = &*n, .decl = *found, .func = *func};
+}
+
+auto comp::conformance::shape_misfit(const nominal&          iface,
+                                     const interface_method& method,
+                                     const module_t&         m,
+                                     inst_id                 func) -> stdx::option<misfit> {
+    const auto want{shape_of_signature(*iface.owner->uir, method.func)};
+    const auto got{shape_of_signature(m, func)};
+    const auto iface_name{c_.ctx_.type_display_name(*iface.type)};
+    if (want.has_self != got.has_self || want.count != got.count) {
+        return misfit{.code = sema::error::IMPL_SIGNATURE_MISMATCH,
+                      .message =
+                          fmt::format("method `{}` does not match the signature required by `{}` "
+                                      "(parameter count or `self` differs)",
+                                      method.name,
+                                      iface_name)};
+    }
+    if (want.has_self && !self_compatible(want.how, got.how)) {
+        return misfit{.code    = sema::error::IMPL_SELF_MISMATCH,
+                      .message = fmt::format(
+                          "method `{}`: `self` binding is not compatible with the requirement in "
+                          "`{}`",
+                          method.name,
+                          iface_name)};
+    }
+    return stdx::none;
+}
+
+auto comp::conformance::type_misfit(impl_instance&          applied,
+                                    nominal&                iface,
+                                    const interface_method& method,
+                                    const instance&         fn) -> stdx::option<misfit> {
+    const auto got{fn.type->get_data().as_opt<types::function>()};
+    if (!got) { return stdx::none; }
+
+    const auto&   im{*iface.owner->uir};
+    const auto&   at{im.src_of(method.func)};
+    record_reader rec{im, im.data_of(method.func).pl.extra};
+    const auto    params{params_of(im, rec.body_field())};
+    const auto    ret{rec.body_field()};
+    analyzer      sig{c_, *iface.owner};
+    const auto    before{c_.speculate()};
+    const auto    restore{gsl::finally([&] { c_.abandon(before); })};
+    if (method.closure) {
+        auto read{comp::dyn{c_}.method_captures(iface, *method.closure, applied, stdx::none, at)};
+        if (!read) { return stdx::none; }
+        sig.enter(*read);
+    }
+    const auto eval{[&](gsl::span<const inst_id> body) -> stdx::option<types::type&> {
+        const auto type{sig.eval_type(body, at)};
+        if (!type) { return stdx::none; }
+        return **type;
+    }};
+    const auto differs{[&](std::string_view what) {
+        return misfit{.code = sema::error::IMPL_SIGNATURE_MISMATCH,
+                      .message =
+                          fmt::format("method `{}`: {} does not match the requirement in `{}`",
+                                      method.name,
+                                      what,
+                                      c_.ctx_.type_display_name(*iface.type))};
+    }};
+
+    const usize first{shape_of_signature(im, method.func).has_self ? 1UZ : 0UZ};
+    for (usize p{first}; p < params.size() && p < got->params.size(); ++p) {
+        record_reader param{im, im.data_of(params[p]).pl.extra};
+        param.skip_str();
+        const auto wanted{eval(param.body_field())};
+        if (!wanted) { break; }
+        if (!types::is_same_unqualified(*wanted, *got->params[p])) {
+            return differs(fmt::format("parameter {} type", p - first + 1));
+        }
+    }
+
+    // An `async fn` or `gen fn` requirement is met by one of the same kind with that output
+    const auto kind{frame_kind_of(im, method.func)};
+    const auto made{fn.generator};
+    if (kind && (!made || made->kind != *kind)) {
+        return differs(fmt::format("kind, which must be `{} fn`,", keywords_of(*kind)));
+    }
+    const auto& compared{kind && made ? *made->yields : got->return_type};
+    if (const auto wanted{eval(ret)}; wanted && !types::is_same_unqualified(*wanted, compared)) {
+        return differs("return type");
+    }
+    return stdx::none;
+}
+
+auto comp::conformance::check_written_twice(impl_instance& applied, const body_method& own)
+    -> void {
+    const auto& m{*own.owner->owner->uir};
+    const auto& d{m.decl_at(own.decl)};
+    const auto  name{m.string(d.name)};
+    const auto  iface{c_.nominal_of(*applied.interface)};
+    const auto  written{comp::impls::written_in(*applied.entry, name)};
+    const auto  methods{comp::dyn{c_}.interface_methods(*iface)};
+    const auto  method{std::ranges::find(methods, name, &interface_method::name)};
+    ASSERT(written && method != methods.end(), "the impl writes a method of its interface");
+    if (shape_misfit(*iface, *method, m, own.func)) { return; }
+
+    // A signature asking about the interface gets here before its own types are known
+    if (comp::decls{c_}.member_in_progress(*own.owner, own.decl)) {
+        c_.twins_.emplace_back<compilation::method_twin>({.applied = &applied, .own = own});
+        return;
+    }
+
+    // Its own mistakes are reported where it's analyzed for itself
+    const auto before{c_.speculate()};
+    const auto member{comp::decls{c_}.analyze_member(*own.owner, own.decl, source{*d.node})};
+    c_.abandon(before);
+    if (!member) { return; }
+    const auto fn{member->as_opt<function_ref>()};
+    if (fn && type_misfit(applied, *iface, *method, *fn->fn)) { return; }
+    report_written_twice(applied, *written, *own.owner->owner, own.decl);
+}
+
+auto comp::conformance::check_deferred_twins() -> void {
+    for (usize i{0}; i < c_.twins_.size(); ++i) {
+        const auto twin{c_.twins_[i]};
+        check_written_twice(*twin.applied, twin.own);
+    }
+    c_.twins_.clear();
 }
 
 auto comp::conformance::check_conformance(impl_instance& applied) -> void {
@@ -788,13 +930,8 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
     const auto  iface_name{c_.ctx_.type_display_name(*applied.interface)};
     const auto  target_name{c_.ctx_.type_display_name(*applied.target)};
     const auto  ns{m.namespace_of(applied.entry->inst)};
-    const auto  written{[&](std::string_view name) -> stdx::option<decl_id> {
-        if (!ns) { return stdx::none; }
-        for (const auto decl : ns->decls) {
-            if (m.string(m.decl_at(decl).name) == name) { return decl; }
-        }
-        return stdx::none;
-    }};
+    const auto  written{
+        [&](std::string_view name) { return comp::impls::written_in(*applied.entry, name); }};
 
     // A requirement's own requirements are reported at the impl that has them
     const bool derived{is_derived(*applied.entry)};
@@ -868,7 +1005,8 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
     const auto methods{comp::dyn{c_}.interface_methods(*iface)};
     for (const auto& method : methods) {
         const auto written_decl{written(method.name)};
-        const auto own{written_decl ? stdx::none : body_method_for(applied, method.name)};
+        const auto body{body_method_for(applied, method.name)};
+        const auto own{written_decl ? stdx::none : body};
         if (!written_decl && !own) {
             if (is_bodyless(im, method.func)) {
                 DISCARD(c_.report(u,
@@ -896,99 +1034,27 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
         const auto  func{declared_func(mm, d)};
         if (!func) { continue; }
         const source method_src{*d.node};
-        const auto   want{shape_of_signature(im, method.func)};
-        const auto   got{shape_of_signature(mm, *func)};
-        if (want.has_self != got.has_self || want.count != got.count) {
-            DISCARD(
-                c_.report(mu,
-                          method_src,
-                          sema::error::IMPL_SIGNATURE_MISMATCH,
-                          fmt::format("method `{}` does not match the signature required by `{}` "
-                                      "(parameter count or `self` differs)",
+        auto         wrong{shape_misfit(*iface, method, mm, *func)};
+        if (!wrong) {
+            const auto member{comp::impls{c_}.impl_member(applied, method.name, method_src)};
+            const auto fn{member && *member ? (*member)->as_opt<function_ref>() : stdx::none};
+            // The types are compared where both spell them plainly, the method's own not generic
+            if (fn) { wrong = type_misfit(applied, *iface, method, *fn->fn); }
+        }
+        if (wrong) {
+            // Taking the default instead would hide a mistyped override, so the impl says so
+            const auto keeps_both{
+                own ? stdx::option<diagnostic_note>{c_.located_note(
+                          u,
+                          site,
+                          fmt::format("this impl takes `{}` from `{}`; write one here to keep both",
                                       method.name,
-                                      iface_name)));
+                                      target_name))}
+                    : stdx::none};
+            DISCARD(c_.report(mu, method_src, wrong->code, std::move(wrong->message), keeps_both));
             continue;
         }
-
-        if (want.has_self && !self_compatible(want.how, got.how)) {
-            DISCARD(c_.report(
-                mu,
-                method_src,
-                sema::error::IMPL_SELF_MISMATCH,
-                fmt::format("method `{}`: `self` binding is not compatible with the requirement in "
-                            "`{}`",
-                            method.name,
-                            iface_name)));
-            continue;
-        }
-
-        // The types are compared where both spell them plainly, the method's own not generic
-        const auto member{comp::impls{c_}.impl_member(applied, method.name, method_src)};
-        const auto fn{member && *member ? (*member)->as_opt<function_ref>() : stdx::none};
-        if (!fn) { continue; }
-        const auto got_sig{fn->fn->type->get_data().as_opt<types::function>()};
-        if (!got_sig) { continue; }
-
-        record_reader rec{im, im.data_of(method.func).pl.extra};
-        const auto    params{params_of(im, rec.body_field())};
-        const auto    ret{rec.body_field()};
-        analyzer      sig{c_, *iface->owner};
-        const auto    before{c_.speculate()};
-        if (method.closure) {
-            auto read{comp::dyn{c_}.method_captures(
-                *iface, *method.closure, applied, stdx::none, im.src_of(method.func))};
-            if (!read) {
-                c_.abandon(before);
-                continue;
-            }
-            sig.enter(*read);
-        }
-        const auto eval{[&](gsl::span<const inst_id> body) -> stdx::option<types::type&> {
-            const auto type{sig.eval_type(body, im.src_of(method.func))};
-            if (!type) { return stdx::none; }
-            return **type;
-        }};
-
-        const usize first{want.has_self ? 1UZ : 0UZ};
-        bool        mismatch{false};
-        std::string what;
-        for (usize p{first}; p < params.size() && p < got_sig->params.size() && !mismatch; ++p) {
-            record_reader param{im, im.data_of(params[p]).pl.extra};
-            param.skip_str();
-            const auto wanted{eval(param.body_field())};
-            if (!wanted) { break; }
-            if (!types::is_same_unqualified(*wanted, *got_sig->params[p])) {
-                mismatch = true;
-                what     = fmt::format("parameter {} type", p - first + 1);
-            }
-        }
-        // An `async fn` or `gen fn` requirement is met by one of the same kind with that output
-        const auto& returned{got_sig->return_type};
-        const auto  kind{frame_kind_of(im, method.func)};
-        const auto  made{fn->fn->generator};
-        if (!mismatch && kind && (!made || made->kind != *kind)) {
-            mismatch = true;
-            what     = fmt::format("kind, which must be `{} fn`,", keywords_of(*kind));
-        }
-        const auto& compared{kind && made ? *made->yields : returned};
-        if (!mismatch) {
-            if (const auto wanted{eval(ret)};
-                wanted && !types::is_same_unqualified(*wanted, compared)) {
-                mismatch = true;
-                what     = "return type";
-            }
-        }
-        c_.abandon(before);
-
-        if (mismatch) {
-            DISCARD(c_.report(mu,
-                              method_src,
-                              sema::error::IMPL_SIGNATURE_MISMATCH,
-                              fmt::format("method `{}`: {} does not match the requirement in `{}`",
-                                          method.name,
-                                          what,
-                                          iface_name)));
-        }
+        if (written_decl && body) { check_written_twice(applied, *body); }
     }
 
     // Every required associated type is bound by the impl or defaulted by the interface

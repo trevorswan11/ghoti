@@ -4,10 +4,12 @@
 
 #include <gsl/pointers>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
+#include "support/diagnostic.hh"
 #include "types/type.hh"
 
 namespace ghoti::sema::analysis {
@@ -31,7 +33,20 @@ class bounds {
     [[nodiscard]] auto member_of(types::type& owner, std::string_view name, const source& src) const
         -> result<operand>;
 
+    // Notes the other method `name` of `owner` on what a failed call reported since `before`
+    auto explain_shared_name(types::type&               owner,
+                             std::string_view           name,
+                             usize                      before,
+                             const source&              src,
+                             stdx::option<types::type&> through = {}) const -> void;
+
   private:
+    // Where `owner` or an interface's impl has the `name` a call didn't reach
+    [[nodiscard]] auto other_method(types::type&               owner,
+                                    std::string_view           name,
+                                    stdx::option<types::type&> through,
+                                    const source&              src) const
+        -> result<stdx::option<diagnostic_note>>;
     // The interface a bound on `owner` takes `name` from, reporting two that disagree
     [[nodiscard]] auto
     interface_naming(types::type& owner, std::string_view name, const source& src) const

@@ -308,7 +308,13 @@ class member_list {
         // Blocks are found by the symbol as it is now, and a type may name it as it was
         const auto now{current_symbol(manager_, symbol)};
         if (!now) { return; }
-        for (const auto& impl : relations.impls_for(*now)) { add_block(*impl.owner, impl.block); }
+        // An inherent impl's methods are the type's own, which a call takes ahead of an interface's
+        const auto impls{relations.impls_for(*now)};
+        for (const bool inherent : {true, false}) {
+            for (const auto& impl : impls) {
+                if (!impl.interface == inherent) { add_block(*impl.owner, impl.block); }
+            }
+        }
     }
 
     // Whether what `owner` declares without `pub` can be named here

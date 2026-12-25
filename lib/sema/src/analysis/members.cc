@@ -17,6 +17,7 @@
 
 #include "ast/id.hh"
 #include "bounded_bodies.hh"
+#include "bounds.hh"
 #include "callables.hh"
 #include "calls.hh"
 #include "decls.hh"
@@ -502,6 +503,7 @@ auto analyzer::receiver_type(const operand& object) -> stdx::option<types::type&
 auto analyzer::interface_wrapper(types::type&               owner,
                                  std::string_view           name,
                                  usize                      written,
+                                 const instance&            called,
                                  const source&              src,
                                  stdx::option<types::type&> through)
     -> result<stdx::option<instance&>> {
@@ -514,6 +516,10 @@ auto analyzer::interface_wrapper(types::type&               owner,
         if (wrapper == name) { continue; }
         for (const auto applied : TRY(comp_.impls_of(owner, *wrapped))) {
             if (!comp_.share_program(u_, *applied->entry->owner)) { continue; }
+            // A type's own method doesn't take the defaults of another the interface has
+            const auto meets{TRY(comp::impls{comp_}.impl_member(*applied, name, src))};
+            const auto met{meets ? meets->as_opt<function_ref>() : stdx::none};
+            if (!met || met->fn.get() != &called) { continue; }
             const auto member{TRY(comp::impls{comp_}.impl_member(*applied, wrapper, src))};
             const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
             if (fn && fn->fn->self_modifier) { return stdx::option<instance&>{*fn->fn}; }
@@ -606,13 +612,7 @@ auto analyzer::has_direct_member(types::type& owner, std::string_view name) -> r
                 return true;
             }
         }
-        const auto& m{*applied->entry->owner->uir};
-        const auto  ns{m.namespace_of(applied->entry->inst)};
-        if (ns && std::ranges::any_of(ns->decls, [&](const decl_id d) {
-                return m.string(m.decl_at(d).name) == name;
-            })) {
-            return true;
-        }
+        if (comp::impls::written_in(*applied->entry, name)) { return true; }
     }
     return false;
 }
@@ -719,6 +719,19 @@ auto analyzer::call_method(types::type&               owner,
                            gsl::span<const u32>       pack_mask,
                            const source&              src,
                            stdx::option<types::type&> through) -> result<operand> {
+    const auto before{comp_.reported().size()};
+    auto       result{call_found_method(owner, object_ref, name, args, pack_mask, src, through)};
+    if (!result) { bounds{*this}.explain_shared_name(owner, name, before, src, through); }
+    return result;
+}
+
+auto analyzer::call_found_method(types::type&               owner,
+                                 ref                        object_ref,
+                                 std::string_view           name,
+                                 gsl::span<const ref>       args,
+                                 gsl::span<const u32>       pack_mask,
+                                 const source&              src,
+                                 stdx::option<types::type&> through) -> result<operand> {
     const auto member{through ? TRY(interface_member_of(owner, *through, name, src))
                               : TRY(member_of(owner, name, src))};
     // The interface's method is found at the call, as a member `member_of` reaches is
@@ -796,7 +809,7 @@ auto analyzer::call_method(types::type&               owner,
 
     // An impl's method takes its defaults from the interface, whose wrapper the impl inherits
     if (count + 1 < chosen->params.size()) {
-        if (const auto other{TRY(interface_wrapper(owner, name, count, src, through))}) {
+        if (const auto other{TRY(interface_wrapper(owner, name, count, *chosen, src, through))}) {
             chosen = &*other;
         }
     }

@@ -1207,7 +1207,9 @@ auto analyzer::member_of(types::type& owner, std::string_view name, const source
     // A member an impl adds to the type, which two interfaces' impls make ambiguous
     stdx::option<operand>              found;
     stdx::option<const impl_instance&> found_in;
-    for (const auto applied : TRY(comp::impls{comp_}.impls_seen_from(u_, owner, name))) {
+    auto impls{TRY(comp::impls{comp_}.impls_seen_from(u_, owner, name))};
+    std::ranges::stable_partition(impls, [](const auto applied) { return !applied->interface; });
+    for (const auto applied : impls) {
         const auto& impl_unit{*applied->entry->owner};
         const auto& use{&impl_unit == &u_ ? src : impl_unit.uir->src_of(applied->entry->inst)};
         const auto  member{TRY(comp::impls{comp_}.impl_member(*applied, name, use))};
@@ -1215,21 +1217,19 @@ auto analyzer::member_of(types::type& owner, std::string_view name, const source
         if (!found) {
             found.emplace(*member);
             found_in.emplace(*applied);
+            // An inherent impl's member is the type's own, which no interface's makes ambiguous
+            if (!applied->interface) { break; }
             continue;
         }
-        if (found_in->interface && applied->interface) {
-            const auto& ctx{comp_.ctx()};
-            return comp_.report(u_,
-                                src,
-                                sema::error::AMBIGUOUS_METHOD,
-                                fmt::format("`{}` gets a member `{}` from both `{}` and `{}`",
-                                            ctx.type_display_name(owner),
-                                            name,
-                                            ctx.type_display_name(*found_in->interface),
-                                            ctx.type_display_name(*applied->interface),
-                                            ctx.type_display_name(*found_in->interface),
-                                            name));
-        }
+        const auto& ctx{comp_.ctx()};
+        return comp_.report(u_,
+                            src,
+                            sema::error::AMBIGUOUS_METHOD,
+                            fmt::format("`{}` gets a member `{}` from both `{}` and `{}`",
+                                        ctx.type_display_name(owner),
+                                        name,
+                                        ctx.type_display_name(*found_in->interface),
+                                        ctx.type_display_name(*applied->interface)));
     }
     if (found) {
         // A method an impl gives is defined where the impl writes it, and hovers as its signature
