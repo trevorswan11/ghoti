@@ -284,6 +284,36 @@ TEST_CASE("A closure may capture a `void` value, beside others") {
     )") == (3 + 1 + 6) + (4 + 1 + 8));
 }
 
+TEST_CASE("A copied capture that is a reference is written through as the reference allows") {
+    CHECK(helpers::compile_and_run(R"(
+        const P = struct { x: i32, mut hits: i32 };
+        const bump = fn(p: &P): i32 {
+            let g = fn(): void |p| { p.hits += 3; };
+            g();
+            return p.hits;
+        };
+        const set = fn(p: &mut P): i32 {
+            let g = fn(): void |p| { p.x = 40; };
+            g();
+            return p.x;
+        };
+        pub const main = fn(): i32 {
+            let mut p: P = .{ .x = 1, .hits = 0 };
+            return bump(&p) + set(&mut p);
+        };
+    )") == 3 + 40);
+
+    check("const P = struct { x: i32 }; pub const f = fn(p: &P): void { let g = fn(): void |p| "
+          "{ p.x = 2; }; g(); };",
+          "Cannot assign to a field of constant memory");
+    check("const P = struct { x: i32 }; pub const f = fn(): void { let mut p: P = .{ .x = 1 }; "
+          "let g = fn(): void |p| { p.x = 2; }; g(); };",
+          "Cannot assign to constant variable");
+    check("pub const f = fn(): void { let mut a: [2]i32 = .{ 1, 2 }; let g = fn(): void |a| "
+          "{ a[0] = 5; }; g(); };",
+          "Cannot assign to an element of a non-mutable array or slice");
+}
+
 TEST_CASE("Capture clauses report misuse") {
     SECTION("writing a copy or a shared capture") {
         check("pub const f = fn(): void { let mut n: i32 = 1; let g = fn(): void |n| { n = 2; }; "
