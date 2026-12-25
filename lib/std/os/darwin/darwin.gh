@@ -366,6 +366,17 @@ extern("System", "sysctlbyname") const sys_sysctlbyname: extern fn(
     new_len: usize,
 ): c_int;
 
+extern("System") const pthread_main_np: extern fn(): c_int;
+
+/// Whether the calling thread is the one the process started with.
+pub const is_main_thread = fn(): bool {
+    return pthread_main_np() != 0;
+};
+
+test is_main_thread "holds for the thread that runs the tests" {
+    testing.expect(is_main_thread())?;
+}
+
 /// The system's id for the calling thread, which no two threads of the machine share.
 pub const thread_id = fn(): u64 {
     let mut id: u64 = 0;

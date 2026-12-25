@@ -1,5 +1,6 @@
 #include "codegen/elf_dynamic.hh"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <string>
@@ -92,6 +93,18 @@ template <typename ELFT>
         names.emplace_back(stdx::string::substr(name, 0, name.find('\0')));
     }
     return names;
+}
+
+// Whether a linked image has a `PT_TLS` segment, the template of its thread-locals
+template <typename ELFT>
+[[nodiscard]] auto has_tls_segment(const llvm::object::ELFFile<ELFT>& file) -> bool {
+    auto headers{file.program_headers()};
+    if (!headers) {
+        llvm::consumeError(headers.takeError());
+        return false;
+    }
+    return std::ranges::any_of(
+        *headers, [](const auto& header) { return header.p_type == llvm::ELF::PT_TLS; });
 }
 
 // The dynamic linker the target's C library installs, where every distribution puts it
@@ -207,6 +220,31 @@ auto needed_libraries(const std::filesystem::path& image) -> std::vector<std::st
         return needed_of(file->getELFFile());
     }
     return {};
+}
+
+auto keeps_thread_locals(const std::filesystem::path& image) -> bool {
+    llvm::file_magic magic;
+    if (llvm::identify_magic(image.string(), magic)) { return false; }
+    if (magic != llvm::file_magic::elf_shared_object) { return false; }
+    auto binary{llvm::object::ObjectFile::createObjectFile(image.string())};
+    if (!binary) {
+        llvm::consumeError(binary.takeError());
+        return false;
+    }
+    const auto* object{binary->getBinary()};
+    if (const auto* file{llvm::dyn_cast<llvm::object::ELF64LEObjectFile>(object)}) {
+        return has_tls_segment(file->getELFFile());
+    }
+    if (const auto* file{llvm::dyn_cast<llvm::object::ELF64BEObjectFile>(object)}) {
+        return has_tls_segment(file->getELFFile());
+    }
+    if (const auto* file{llvm::dyn_cast<llvm::object::ELF32LEObjectFile>(object)}) {
+        return has_tls_segment(file->getELFFile());
+    }
+    if (const auto* file{llvm::dyn_cast<llvm::object::ELF32BEObjectFile>(object)}) {
+        return has_tls_segment(file->getELFFile());
+    }
+    return false;
 }
 
 auto is_c_library_name(std::string_view name) -> bool {

@@ -49,6 +49,19 @@ pub const detach = fn(thread: Native): void {
     _ = win32.close(thread);
 };
 
+/// Whether a thread has been taken for the main thread yet.
+let main_taken: std.Atomic(bool) = .new(false);
+
+/// Whether the calling thread is taken for the one the process started with. Asked once for a
+/// thread.
+///
+/// Windows doesn't say which thread that was, so the first thread to ask is taken for it. Only a
+/// thread that `spawn` didn't start asks, and in a program whose threads all come from `spawn`
+/// that is the main thread.
+pub const is_main_thread = fn(): bool {
+    return !main_taken.swap(true, .acquire);
+};
+
 /// Names the calling thread with the zero-terminated `name`, keeping its first `NAME_MAX` bytes.
 pub const set_current_name = fn(name: ^u8): void {
     win32.set_thread_name(name);

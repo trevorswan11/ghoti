@@ -95,16 +95,19 @@ test ThreadSafeAllocator "lets threads share an allocator with no lock of its ow
 
     let mut running: [THREADS]std.Option(std.Thread(usize)) = @splat(.none);
     for (0..THREADS) |i| {
-        running[i] = .some(std.thread.spawn(fn(): usize {
-            let a = shared_safe.allocator();
-            let mut got = 0uz;
-            for (0..EACH) |_| {
-                let .ok(|block|) = a.alloc(u8, SIZE) else break;
-                @memset(block, 0x5A);
-                got += 1;
-            }
-            return got;
-        })?);
+        running[i] = .some(std.thread.spawn(
+            testing.allocator,
+            fn(): usize {
+                let a = shared_safe.allocator();
+                let mut got = 0uz;
+                for (0..EACH) |_| {
+                    let .ok(|block|) = a.alloc(u8, SIZE) else break;
+                    @memset(block, 0x5A);
+                    got += 1;
+                }
+                return got;
+            },
+        )?);
     }
     let mut total = 0uz;
     for (0..THREADS) |i| {

@@ -141,7 +141,8 @@ test wake "lets through one waiter for one pass, and the rest when all are woken
     through.store(0, .relaxed);
     let mut waiting: [WAITERS]std.Option(std.Thread(void)) = @splat(.none);
     for (0..WAITERS) |i| {
-        waiting[i] = .some(std.thread.spawn(take_pass, .{ .stack_size = 64 * 1024 })?);
+        waiting[i] =
+            .some(std.thread.spawn(testing.allocator, take_pass, .{ .stack_size = 64 * 1024 })?);
     }
 
     passes.store(1, .release);
@@ -164,11 +165,14 @@ test wake "lets through one waiter for one pass, and the rest when all are woken
 
 test wait "ends when another thread changes the word and wakes it" {
     ready.store(0, .relaxed);
-    let waker = std.thread.spawn(fn(): void {
-        std.time.sleep(.from_millis(5));
-        ready.store(1, .release);
-        wake_all(&ready);
-    })?;
+    let waker = std.thread.spawn(
+        testing.allocator,
+        fn(): void {
+            std.time.sleep(.from_millis(5));
+            ready.store(1, .release);
+            wake_all(&ready);
+        },
+    )?;
     // With a timeout far past any test run, only the wake ends this
     while (ready.load(.acquire) == 0) {
         testing.expect_equal(wait(&ready, 0, .some(.from_secs(600))), WaitResult.woken)?;

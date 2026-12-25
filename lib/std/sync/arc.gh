@@ -313,12 +313,12 @@ test Arc "is shared between threads as far as its value allows" {
         const THREADS = 8;
         const ROUNDS = 2000;
         let mut shared: Arc(std.Atomic(u64)) = .new(testing.allocator, .new(0))?;
-        // This handle is the last to go, so only this thread uses the allocator
         defer shared.deinit();
 
         let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
         for (0..THREADS) |i| {
             running[i] = .some(std.thread.spawn(
+                testing.allocator,
                 fn(): void |mut mine = shared.clone()| {
                     defer mine.deinit();
                     for (0..ROUNDS) |_| {
@@ -344,10 +344,12 @@ test Arc "is shared between threads as far as its value allows" {
 
     test Arc "hands the value to exactly one of the threads that let go together" {
         const THREADS = 8;
-        let shared: Arc(u32) = .new(std.heap.page_allocator, 77)?; // TODO: use testing.allocator when gpa is thread safe
+        // Whichever thread lets go last frees the value, through the allocator they all share
+        let shared: Arc(u32) = .new(testing.allocator, 77)?;
         let mut running: [THREADS]std.Option(std.Thread(std.Option(u32))) = @splat(.none);
         for (0..THREADS) |i| {
             running[i] = .some(std.thread.spawn(
+                testing.allocator,
                 fn(): std.Option(u32) |mine = shared.clone()| {
                     return std.mem.read(&mine).into_inner();
                 },

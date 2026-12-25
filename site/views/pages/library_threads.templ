@@ -6,7 +6,7 @@ templ LibraryThreadsPage() {
 	<pre>
 		<code class="language-ghoti">
 			{ `let n: u64 = 20;
-let doubled = std.thread.spawn(fn(): u64 |n| {
+let doubled = std.thread.spawn(allocator, fn(): u64 |n| {
     return n * 2;
 })?;
 let result = (move doubled).join(); // 40` }
@@ -15,10 +15,11 @@ let result = (move doubled).join(); // 40` }
 	<p>Threads exist wherever <code>{ "std.os" }</code> has a backend: Linux on x86_64 and aarch64, Windows and macOS. <code>{ "std.thread.SUPPORTED" }</code> says so at compile time.</p>
 	<h2>Spawning</h2>
 	<ul>
-		<li><code>{ "spawn(f, config)" }</code> gives a <code>{ "Result(std.Thread(R), SpawnError)" }</code>, where <code>R</code> is what <code>f</code> returns</li>
+		<li><code>{ "spawn(allocator, f, config)" }</code> gives a <code>{ "Result(std.Thread(R), SpawnError)" }</code>, where <code>R</code> is what <code>f</code> returns</li>
+		<li>The allocator keeps the closure and its result until the thread is joined. A detached thread frees them itself when it ends, so the allocator has to outlive the thread and be safe to use from it</li>
 		<li><code>{ "join()" }</code> waits for the thread and returns its result. <code>{ "detach()" }</code> lets it run on with no one waiting, and drops what it returns. <code>{ "is_finished()" }</code> asks whether its closure has returned</li>
 		<li>The handle is move-only, and <code>spawn</code>'s result must be used, so a thread is joined or detached. A named handle is joined as <code>{ "(move t).join()" }</code></li>
-		<li><code>{ "SpawnConfig" }</code> holds the stack size, 16 MiB unless set, a name for the OS to show, and the allocator that keeps the closure and its result until the thread is joined. That allocator is the page allocator unless set, and has to be safe to use from the thread itself</li>
+		<li><code>{ "SpawnConfig" }</code> holds the stack size, 16 MiB unless set, and a name for the OS to show</li>
 		<li><code>{ "SpawnError" }</code> is <code>{ ".out_of_memory" }</code>, <code>{ ".limit_reached" }</code> or <code>{ ".unexpected" }</code></li>
 		<li>A panic on any thread ends the process, and so does the main thread returning</li>
 		<li>Each thread has its own copy of every <code>threadlocal</code> variable, starting from the variable's initial value</li>
@@ -34,6 +35,8 @@ let result = (move doubled).join(); // 40` }
 		<li><code>{ "impl Send for T {}" }</code> opts a type in, as a promise the compiler doesn't check, and <code>{ "impl !Send for T {}" }</code> opts one out. An impl written for a type is the whole answer for it: with <code>{ "impl(T: type) Owned for Box(T) where T: Owned {}" }</code>, a <code>{ "Box(&u8)" }</code> isn't <code>Owned</code></li>
 		<li><code>spawn</code> asks <code>{ "Send + Owned" }</code> of the closure and of what it returns. A closure that captures a reference or a raw pointer is <code>{ "UNMET_BOUND" }</code>, with a note naming the capture</li>
 		<li>Shared state reaches a spawned thread as a global it names, through an <code>{ "std.Arc" }</code>, or behind a pointer</li>
+		<li><code>{ "std.Static(T)" }</code> is a <code>T</code> that refers only to the program's own data, and is <code>Owned</code> whatever <code>T</code> is. <code>{ "Static([]u8).of(\"worker\")" }</code> takes a value known at compile time and nothing else, and <code>{ "get()" }</code> gives it back. It is how a thread is given, or returns, a slice of a literal or of a table built at compile time. A global's address goes in as <code>{ ".of(comptime &TABLE)" }</code></li>
+		<li><code>{ "builtin.SourceLocation" }</code> is <code>Owned</code>, since the compiler only points one at the program's own text</li>
 	</ul>
 	<h2>Scoped Threads</h2>
 	<p><code>{ "std.thread.scope" }</code> runs threads that borrow from the function calling it. It joins every one of them before it returns, on every way out of its body.</p>
@@ -41,7 +44,7 @@ let result = (move doubled).join(); // 40` }
 		<code class="language-ghoti">
 			{ `let total: std.Atomic(u64) = .new(0);
 
-std.thread.scope(fn(s: &mut std.thread.Scope): Result(void, std.thread.SpawnError) |&total| {
+std.thread.scope(allocator, fn(s: &mut std.thread.Scope): Result(void, std.thread.SpawnError) |&total| {
     for (0..4) |_| {
         _ = s.spawn(fn(): void |&total| {
             _ = total.fetch_add(1, .relaxed);
@@ -54,7 +57,8 @@ std.thread.scope(fn(s: &mut std.thread.Scope): Result(void, std.thread.SpawnErro
 	<ul>
 		<li><code>{ "Scope.spawn" }</code> asks only <code>Send</code>, so its closure may capture by reference</li>
 		<li>It gives a <code>{ "ScopedThread(R)" }</code>, whose <code>{ "join()" }</code> waits early and returns the result. A handle that is dropped leaves its thread for the scope to join</li>
-		<li><code>scope</code> returns what its body returned</li>
+		<li><code>{ "scope(allocator, body)" }</code> returns what its body returned. The allocator keeps each thread's closure and result until the scope ends</li>
+		<li>The body may not return a <code>ScopedThread</code>, alone or inside its result, since the scope has freed every thread by then. It joins the handle and returns what the thread made</li>
 		<li>What a scoped thread borrows has to be declared outside the <code>scope</code> call. A local of the body is gone when the body returns, which is before the scope joins, so a closure written there that captures one by reference is <code>{ "ILLEGAL_CLOSURE_ESCAPE" }</code></li>
 	</ul>
 	<p>That last rule is the <code>{ "@[escaping]" }</code> attribute, which any function can put on a parameter it keeps after its caller has returned. A closure written in the calling function and passed there may not capture that function's own locals or parameters by reference. What the calling function captured itself, from further out, is fine. A function that hands its own parameter on to an escaping one marks it too, so the rule holds through wrappers.</p>
@@ -64,6 +68,7 @@ std.thread.scope(fn(s: &mut std.thread.Scope): Result(void, std.thread.SpawnErro
 		<li><code>{ "std.thread.current_unparker()" }</code> gives one for the calling thread, and <code>{ "handle.unparker()" }</code> one for a thread's handle. It is <code>Send</code> and <code>Sync</code>, move-only, copied with <code>{ "clone()" }</code> and let go with <code>{ "deinit()" }</code></li>
 		<li>An <code>{ "unpark()" }</code> that comes before the <code>park</code> makes that <code>park</code> return at once. Several before one <code>park</code> count as one</li>
 		<li><code>park</code> may return with no <code>unpark</code> at all, so a caller checks what it waits for in a loop</li>
+		<li>The main thread parks on state the program holds from the start, so parking never allocates. A thread that neither <code>spawn</code> nor the process started, such as one a C library made, has nothing to park on and panics</li>
 	</ul>
 	<h2>Sharing</h2>
 	<ul>
@@ -93,6 +98,7 @@ std.thread.scope(fn(s: &mut std.thread.Scope): Result(void, std.thread.SpawnErro
 		<li>On Linux with no C library linked, which is the default build, a thread is a raw <code>clone</code> onto one mapping: an unmapped guard page, the stack, the thread's thread-local block and a record of its state</li>
 		<li>On macOS, and on Linux when the C library is linked, a thread is a <code>pthread</code>, so the library's own per-thread state such as <code>errno</code> is right on it. std never links the C library for the sake of threads</li>
 		<li>On Windows a thread is <code>CreateThread</code></li>
+		<li>A shared object's own <code>threadlocal</code> variables get their storage from the C library's loader. A Linux program that links such a library links the C library with it, and <code>{ "--c-runtime none" }</code> is refused there</li>
 		<li>Waiting is <code>futex</code> on Linux, <code>WaitOnAddress</code> on Windows, and <code>{ "os_sync_wait_on_address" }</code> on macOS 14.4 and later with <code>{ "__ulock_wait" }</code> before it</li>
 	</ul>
 }

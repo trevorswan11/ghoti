@@ -99,6 +99,7 @@ const NS_PER_S: u64 = 1000000000;
     let NR_PIPE2: usize = 293uz;
     let NR_SCHED_YIELD: usize = 24uz;
     let NR_GETTID: usize = 186uz;
+    let NR_GETPID: usize = 39uz;
     let NR_FUTEX: usize = 202uz;
     let NR_MPROTECT: usize = 10uz;
     let NR_RT_SIGPROCMASK: usize = 14uz;
@@ -248,6 +249,7 @@ const NS_PER_S: u64 = 1000000000;
     let NR_PIPE2: usize = 59uz;
     let NR_SCHED_YIELD: usize = 124uz;
     let NR_GETTID: usize = 178uz;
+    let NR_GETPID: usize = 172uz;
     let NR_FUTEX: usize = 98uz;
     let NR_MPROTECT: usize = 226uz;
     let NR_RT_SIGPROCMASK: usize = 135uz;
@@ -781,6 +783,21 @@ pub const gettid = fn(): i32 {
 test gettid "names the same thread each time" {
     testing.expect(gettid() > 0)?;
     testing.expect_equal(gettid(), gettid())?;
+}
+
+/// The process's id, which is also the id of the thread it started with.
+pub const getpid = fn(): i32 {
+    return @intCast(i32, syscall0(NR_GETPID));
+};
+
+/// Whether the calling thread is the one the process started with.
+pub const is_main_thread = fn(): bool {
+    return gettid() == getpid();
+};
+
+test is_main_thread "holds for the thread that runs the tests" {
+    testing.expect(getpid() > 0)?;
+    testing.expect(is_main_thread())?;
 }
 
 /// The kernel's id for the calling thread, as every backend gives one.
