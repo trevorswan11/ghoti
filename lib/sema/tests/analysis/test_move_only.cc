@@ -167,6 +167,29 @@ pub const f = fn(p: &mut Pair): i32 {
 )");
 }
 
+TEST_CASE("`@field` of a move-only local copies nothing where the field is borrowed or assigned") {
+    accepts(R"(const all = fn(p: Pair): i32 {
+    let mut q = move p;
+    let mut sum: i32 = 0;
+    unroll for (@typeInfo(Pair).struct.fields) |field| {
+        if comptime (field.type == Conn) {
+            sum += look(&@field(q, field.name));
+            @field(q, field.name) = open(sum);
+            let slot = &mut @field(q, field.name);
+            sum += look(slot);
+        }
+    }
+    return sum + look(&q.a);
+};
+pub const f = fn(p: Pair): i32 { return all(move p); };
+)");
+    rejects("const first = fn(p: Pair, comptime name: []u8): i32 {\n"
+            "    let c = @field(p, name);\n    return take(move c);\n};\n"
+            "pub const f = fn(p: Pair): i32 { return first(move p, \"a\"); };\n",
+            1,
+            18);
+}
+
 TEST_CASE("`return x` and `break :label x` hand a move-only binding on without `move`") {
     accepts(R"(pub const wrapped = fn(c: Conn): Pair { return .{ .a = c, .n = 1 }; };
 pub const called = fn(c: Conn): i32 { return take(c); };

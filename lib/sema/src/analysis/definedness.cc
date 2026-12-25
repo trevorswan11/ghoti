@@ -518,7 +518,34 @@ class definedness {
             return destination ? load_use::WRITE : load_use::READ;
         }
 
+        if (const auto by_name{field_use(loaded, rest)}) { return *by_name; }
         return loop_use(loaded, rest).value_or(load_use::READ);
+    }
+
+    // How `@field(loaded, name)` among `rest` is used, none when it is read or isn't there
+    [[nodiscard]] auto field_use(ref loaded, gsl::span<const inst_id> rest) const
+        -> stdx::option<load_use> {
+        const auto call{std::ranges::find_if(rest, [&](inst_id i) {
+            if (!reads_field_by_name(i)) { return false; }
+            auto rec{a_.record(i)};
+            rec.skip_u32();
+            const auto args{rec.refs_field()};
+            return !args.empty() && args.front() == loaded;
+        })};
+        if (call == rest.end()) { return stdx::none; }
+
+        // A name known only as the program is analyzed fills the whole, as a `&mut` to it does
+        const auto field{inst_ref(*call)};
+        for (const auto next : rest.subspan(static_cast<usize>(call - rest.begin()) + 1)) {
+            const auto t{mod_.tag_of(next)};
+            if (t == tag::store && mod_.data_of(next).bin.lhs == field) { return load_use::WRITE; }
+            if (t != tag::ref_of && t != tag::address_of) { continue; }
+            auto rec{a_.record(next)};
+            if (*rec.ref_field() != field) { continue; }
+            const bool writable{(rec.u32_field() & (flags::MUT | flags::LENIENT)) != 0};
+            return writable ? load_use::WRITE : load_use::NONE;
+        }
+        return stdx::none;
     }
 
     // How a `for` among `rest` takes `iterated`, as its captures say, none when none walks it

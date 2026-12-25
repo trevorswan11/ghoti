@@ -500,6 +500,25 @@ pub const g = fn(): P {
 )");
 }
 
+TEST_CASE("Writing or mutably borrowing a field by a computed name defines the struct") {
+    constexpr std::string_view filled{R"(
+const P = struct {{ a: i32, b: i32 }};
+const fill = fn(slot: &mut i32): void {{ slot = 1; }};
+const made = fn(comptime name: []u8): i32 {{
+    let mut p: P = undefined;
+    {}
+    return @field(p, name);
+}};
+pub const f = fn(): i32 {{ return made("a"); }};
+)"};
+    helpers::expect_accepted(fmt::format(filled, "@field(p, name) = 1;"));
+    helpers::expect_accepted(fmt::format(filled, "@field(p, name) = if (name.len > 0) 1 else 2;"));
+    helpers::expect_accepted(fmt::format(filled, "fill(&mut @field(p, name));"));
+
+    // A `&` to it writes nothing, so a read by value still finds none
+    rejects_read(fmt::format(filled, "_ = &@field(p, name);"), 6, 18);
+}
+
 TEST_CASE("A struct with more than 64 leaf fields is still defined field by field") {
     // 72 leaves, so `.c.z` lands in the second word of the set
     constexpr std::string_view TYPES{R"(
