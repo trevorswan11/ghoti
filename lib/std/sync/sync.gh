@@ -17,11 +17,13 @@ test {
 
 @cfg (std.os.HAS_BACKEND) {
     pub import "futex.gh" as futex;
+    pub import "testing/testing.gh" as testing;
 
     pub const OsBackend = lock.OsBackend;
     pub const RawMutex = lock.RawMutex;
 
     test {
         import "futex.gh";
+        import "testing/testing.gh";
     }
 }

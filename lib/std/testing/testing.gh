@@ -173,8 +173,8 @@ test expect_none {
 ///     let parsed = std.testing.expect_ok(parse_int(u8, "42", 10))?;
 @[track_caller, testing]
 pub const expect_ok = fn(result: auto): std.Result(Held(@TypeOf(result), 0), Failure) {
-    match (result) {
-        .ok(|value|) => return .ok(value),
+    match (move result) {
+        .ok(|value|) => return .ok(move value),
         .err(|e|) => if (opens_report("expect_ok failed: found .err")) show("error:   ", e),
     }
     return .err(failed());
@@ -190,8 +190,8 @@ test expect_ok "gives the value" {
 ///     std.testing.expect_equal(std.testing.expect_err(open("missing"))?, .not_found)?;
 @[track_caller, testing]
 pub const expect_err = fn(result: auto): std.Result(Held(@TypeOf(result), 1), Failure) {
-    match (result) {
-        .err(|e|) => return .ok(e),
+    match (move result) {
+        .err(|e|) => return .ok(move e),
         .ok(|value|) => if (opens_report("expect_err failed: found .ok")) show("value:   ", value),
     }
     return .err(failed());
@@ -200,6 +200,18 @@ pub const expect_err = fn(result: auto): std.Result(Held(@TypeOf(result), 1), Fa
 test expect_err "gives the error" {
     let r: std.Result(i32, Failure) = .err(.failed);
     expect_equal(expect_err(r)?, .failed)?;
+}
+
+@[testing, move_only] const Ticket = struct { number: u32 };
+
+test expect_err "hands over what a move-only result holds, as `expect_ok` does" {
+    let refused: std.Result(u32, Ticket) = .err(.{ .number = 3 });
+    let ticket = expect_err(move refused)?;
+    expect_equal(ticket.number, 3)?;
+
+    let granted: std.Result(Ticket, u32) = .ok(.{ .number = 4 });
+    let held = expect_ok(move granted)?;
+    expect_equal(held.number, 4)?;
 }
 
 /// Checks that the slice `haystack` contains `needle` somewhere.
