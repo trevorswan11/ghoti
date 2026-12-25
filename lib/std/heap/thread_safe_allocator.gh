@@ -1,0 +1,116 @@
+//! A wrapping allocator that lets threads share one that wasn't written for it.
+import std;
+@[testing] const testing = std.testing;
+
+const mem = std.mem;
+const Allocator = mem.Allocator;
+const Alignment = mem.Alignment;
+
+/// An allocator that takes a lock around every call to `backing`, so any number of threads may
+/// allocate and free through it at once.
+///
+/// It is for an allocator that keeps state with no lock of its own, such as an `ArenaAllocator`
+/// or a `FixedBufferAllocator`. The threads must reach `backing` only through this wrapper, since
+/// a call made around it isn't locked. `GeneralPurposeAllocator` locks by itself, and
+/// `page_allocator` and `c_allocator` need none.
+pub const ThreadSafeAllocator = struct {
+    /// The allocator every call goes to, one at a time.
+    pub backing: Allocator,
+    mutex: std.sync.RawMutex = .new(),
+
+    pub const new = fn(backing: Allocator): ThreadSafeAllocator {
+        return .{ .backing = backing };
+    };
+
+    /// Returns an `Allocator` interface backed by this instance. `self` must outlive it.
+    pub const allocator = fn(&mut self): Allocator {
+        return .{ .vtable = self };
+    };
+};
+
+impl mem.AllocatorVTable for ThreadSafeAllocator {
+    pub const alloc = fn(
+        &mut self,
+        len: usize,
+        alignment: Alignment,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return self.backing.raw_alloc(len, alignment, ret_addr);
+    };
+
+    pub const resize = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): bool {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return self.backing.raw_resize(memory, alignment, new_len, ret_addr);
+    };
+
+    pub const remap = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        new_len: usize,
+        ret_addr: usize,
+    ): std.Option(^mut u8) {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return self.backing.raw_remap(memory, alignment, new_len, ret_addr);
+    };
+
+    pub const free = fn(
+        &mut self,
+        memory: []mut u8,
+        alignment: Alignment,
+        ret_addr: usize,
+    ): void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        self.backing.raw_free(memory, alignment, ret_addr);
+    };
+}
+
+test ThreadSafeAllocator "allocator test suite" {
+    let mut safe: ThreadSafeAllocator = .new(testing.allocator);
+    std.heap.test_allocator(safe.allocator())?;
+    std.heap.test_allocator_errors(safe.allocator())?;
+}
+
+@[testing] let mut shared_buffer: [64 * 1024]u8 = undefined;
+@[testing] let mut shared_fixed: std.heap.FixedBufferAllocator = undefined;
+@[testing] let mut shared_safe: ThreadSafeAllocator = undefined;
+
+test ThreadSafeAllocator "lets threads share an allocator with no lock of its own" {
+    const THREADS = 6;
+    const EACH = 64;
+    const SIZE = 96;
+    shared_fixed = .new(&mut shared_buffer);
+    shared_safe = .new(shared_fixed.allocator());
+
+    let mut running: [THREADS]std.Option(std.Thread(usize)) = @splat(.none);
+    for (0..THREADS) |i| {
+        running[i] = .some(std.thread.spawn(fn(): usize {
+            let a = shared_safe.allocator();
+            let mut got = 0uz;
+            for (0..EACH) |_| {
+                let .ok(|block|) = a.alloc(u8, SIZE) else break;
+                @memset(block, 0x5A);
+                got += 1;
+            }
+            return got;
+        })?);
+    }
+    let mut total = 0uz;
+    for (0..THREADS) |i| {
+        total += (std.mem.replace(&mut running[i], .none).unwrap()).join();
+    }
+    // A bump allocator that two threads raced would hand out more or less than it holds
+    testing.expect_equal(total, THREADS * EACH)?;
+    testing.expect_equal(shared_fixed.end_index, THREADS * EACH * SIZE)?;
+}

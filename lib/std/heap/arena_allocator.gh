@@ -56,7 +56,7 @@ const aligned_index = fn(buf: usize, end_index: usize, alignment: Alignment): st
 /// Blocks grow geometrically, so the number of backing calls is logarithmic
 /// in the total bytes allocated.
 ///
-/// Not thread safe.
+/// Not thread safe. Threads that share one go through a `ThreadSafeAllocator`.
 pub const ArenaAllocator = struct {
     /// Backing allocator used for block allocations. Must outlive this arena.
     pub backing: Allocator,

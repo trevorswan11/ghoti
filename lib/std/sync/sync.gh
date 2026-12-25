@@ -2,16 +2,24 @@
 import std;
 
 import "arc.gh" as arc;
+import "lock.gh" as lock;
 
 pub const Arc = arc.Arc;
 pub const Weak = arc.Weak;
+pub const Lock = lock.Lock;
+pub const Backend = lock.Backend;
+pub const RawMutexOver = lock.RawMutexOver;
 
 test {
     import "arc.gh";
+    import "lock.gh";
 }
 
 @cfg (std.os.HAS_BACKEND) {
     pub import "futex.gh" as futex;
+
+    pub const OsBackend = lock.OsBackend;
+    pub const RawMutex = lock.RawMutex;
 
     test {
         import "futex.gh";

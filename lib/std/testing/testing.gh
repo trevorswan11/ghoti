@@ -359,6 +359,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         .slab_len = 65536uz,
         .on_safety_error = record_misuse,
         .on_leak = record_leak,
+        .thread_safe = true,
     };
 
     pub const TestingAllocator = std.heap.GeneralPurposeAllocator(ALLOCATOR_CONFIG);
@@ -368,7 +369,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     pub let mut allocator_instance: TestingAllocator = .{ .backing = std.heap.page_allocator };
 
     /// General-purpose debug allocator for tests. Checks for leaks and misuse and reports
-    /// any failures at the end of each test.
+    /// any failures at the end of each test. Any thread a test starts may use it.
     pub let allocator: std.mem.Allocator = .{ .vtable = ^mut allocator_instance };
 
     /// Number of allocator misuses recorded during the current test.

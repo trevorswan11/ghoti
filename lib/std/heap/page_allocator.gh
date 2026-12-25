@@ -2,6 +2,8 @@ import std;
 @[testing] const testing = std.testing;
 
 /// A horribly inefficient allocator that allocates full OS pages at a time.
+///
+/// Stateless and thread safe.
 pub const PageAllocator = struct {};
 
 impl std.mem.AllocatorVTable for PageAllocator {
