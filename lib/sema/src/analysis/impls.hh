@@ -72,6 +72,8 @@ class impls {
     // The negative impl by which `target` never implements `iface`, when the narrowest is one
     [[nodiscard]] auto denial_for(types::type& target, types::type& iface)
         -> result<stdx::option<impl_instance&>>;
+    // Whether an impl of `iface` names `target`'s own shape, as a blanket impl doesn't, held or not
+    [[nodiscard]] auto written_for(types::type& target, types::type& iface) -> result<bool>;
     // Compares the impls of each interface once all are registered: one whose pattern another's
     // covers wins for the types it names, and any other overlap is reported where it's written
     auto check_impl_coherence() -> void;
