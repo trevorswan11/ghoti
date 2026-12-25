@@ -466,6 +466,11 @@ auto compilation::add_call_notes(sema::diagnostic& d) const -> void {
     auto body{bodies_.empty() ? stdx::option<const instance&>{} : *bodies_.back()};
     for (usize hops{0}; body && body->made_at && hops <= MAX_CALL_NOTES; ++hops) {
         const auto& use{*body->made_at};
+        // A default wrapper is no function anyone wrote, and its caller is the next one out
+        if (is_default_wrapper(*body)) {
+            body = use.by;
+            continue;
+        }
         notes.emplace_back(
             fmt::format("in the instance of '{}' called here", qualified_name(*body)),
             located_span{use.u->source->path, span_of(*use.u, use.src)});

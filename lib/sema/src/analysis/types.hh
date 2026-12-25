@@ -95,7 +95,10 @@ class type_checks {
     // Whether `r` spells a reference type itself, rather than naming one through a parameter
     [[nodiscard]] auto writes_reference(ref r) const -> bool;
     // Reports a reference as an array or slice element
-    [[nodiscard]] auto check_element(const types::type& type, const source& src) -> result<void>;
+    [[nodiscard]] auto check_element(const types::type& type, ref written, const source& src)
+        -> result<void>;
+    // The use, outside every generic, that asked for the instance this analysis is of
+    [[nodiscard]] auto asked_for() const -> stdx::option<const instance_use&>;
     [[nodiscard]] auto
     negated_to_fit(inst_id inst, const big_int& value, const types::type& type) const -> bool;
     // A tuple's or anonymous struct's field type as it is stored, `label` naming it in errors

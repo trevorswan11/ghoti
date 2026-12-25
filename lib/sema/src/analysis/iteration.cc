@@ -1225,7 +1225,8 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
     for (usize i{0}; i < infos.size(); ++i) {
         if (!binds[i]) { continue; }
         const auto& info{infos[i]};
-        auto&       read_only{*a_.comp_.ctx().pool.with_const(*info.elem, true)};
+        // A pointer or slice element is read as it is, since its `mut` is about what it reaches
+        auto& read_only{element_view(a_.comp_.ctx(), *info.elem, true)};
         if (info.is_range) {
             // The counter changes in the step, so the body reads a snapshot of it
             const auto current{a_.builder_.emit_load(info.counter, *info.elem)};

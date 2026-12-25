@@ -172,4 +172,32 @@ TEST_CASE("A program links the builtins Sema built") {
     )") == 1);
 }
 
+TEST_CASE("A `for` capture of a slice or pointer element writes through it as the element does") {
+    // The capture once read a `[]mut u8` element as `[]u8`
+    CHECK(helpers::compile_and_run(R"(
+        const bump = fn(s: []mut u8): void { s[0] += 1; };
+        pub const main = fn(): i32 {
+            let mut a: [2]u8 = .{ 1, 2 };
+            let mut b: [2]u8 = .{ 3, 4 };
+            let held: [2][]mut u8 = .{ &mut a, &mut b };
+            for (held) |block| { bump(block); }
+            let ends: [2]^mut u8 = .{ ^mut a[1], ^mut b[1] };
+            for (ends) |end| { *end += 10; }
+            for (held[0..]) |block| { block[0] += 1; }
+            return a[0] + b[0] + a[1] + b[1];
+        };
+    )") == (3 + 5) + (12 + 14));
+}
+
+TEST_CASE("The `.ptr` of a `comptime` slice parameter is read where the program runs") {
+    // The check of the generic's body, which knows no slice, once crashed making that address
+    CHECK(helpers::compile_and_run(R"(
+        const PRIMES: [4]u32 = .{ 2, 3, 5, 7 };
+        const second = fn(comptime s: []u32): u32 {
+            return *@ptrFromInt(^u32, @intFromPtr(s.ptr) + @sizeOf(u32));
+        };
+        pub const main = fn(): i32 { return @intCast(i32, second(comptime &PRIMES)); };
+    )") == 3);
+}
+
 } // namespace ghoti::tests

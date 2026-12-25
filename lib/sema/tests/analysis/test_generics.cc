@@ -401,4 +401,41 @@ TEST_CASE("Functions taking function pointer types do not trigger monomorphizati
     CHECK(has_c);
 }
 
+TEST_CASE("An unmet bound on a call that leaves a default off is reported at that call") {
+    constexpr std::string_view source{R"(
+const keep = fn(f: impl Fn(): auto, tag: u32 = 0): u32 where @TypeOf(f): builtin.Owned {
+    _ = f;
+    return tag;
+};
+pub const main = fn(): i32 {
+    let n: u32 = 1;
+    return @intCast(i32, keep(fn(): u32 |&n| { return n; }ARGS));
+};
+)"};
+    const auto                 with{[&](std::string_view args) {
+        std::string text{source};
+        text.replace(text.find("ARGS"), 4, args);
+        return text;
+    }};
+    // The wrapper that fills the default in is no place anyone wrote
+    for (const std::string_view args : {"", ", 3"}) {
+        helpers::expect_diagnostics(
+            with(args), sema::diagnostic{sema::error::UNMET_BOUND, std::pair{7UZ, 29UZ}});
+    }
+}
+
+TEST_CASE("A function handed over by name has the return type its body infers") {
+    helpers::expect_accepted(R"(
+const call = fn(f: impl Fn(): auto): builtin.return_type(@TypeOf(f)) { return f(); };
+const seven = fn(): auto { return @as(u32, 7); };
+pub const main = fn(): i32 {
+    let a: u32 = call(fn(): auto { return @as(u32, 7); });
+    let b: u32 = call(seven);
+    let c: u32 = call(fn(): auto |a| { return a; });
+    comptime { @assert(builtin.return_type(@TypeOf(seven)) == u32); }
+    return @intCast(i32, a + b + c);
+};
+)");
+}
+
 } // namespace ghoti::tests

@@ -103,20 +103,6 @@ auto option_payload(const ip::pool& pool, ip::index i) -> stdx::option<ip::index
     return un->payload.front();
 }
 
-auto decays_to(const types::type& from, const types::type& to) -> bool {
-    const auto from_array{from.get_data().as_opt<types::array>()};
-    const auto to_array{to.get_data().as_opt<types::array>()};
-    if (!from_array || !to_array || from_array->len != to_array->len) { return false; }
-    const auto ref{from_array->underlying.get_data().as_opt<types::reference>()};
-    const auto ptr{to_array->underlying.get_data().as_opt<types::pointer>()};
-    if (!ref || !ptr) { return false; }
-
-    // A pointer may not grant a write its reference doesn't
-    const bool permitted{!from_array->underlying.is_constant() ||
-                         to_array->underlying.is_constant()};
-    return permitted && types::is_same_unqualified(ref->underlying, ptr->underlying);
-}
-
 auto analyzer::untyped_takes(const operand& op, const types::type& target) const -> bool {
     using types::type_kind;
     const auto kind{target.get_kind()};
@@ -500,11 +486,6 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     // Every error enum's value converts to `AnyError`, with the enum it came from
     if (from.get_kind() == types::type_kind::ENUM && synthesized{*this}.is_any_error(target)) {
         return TRY(synthesized{*this}.to_any_error(op, src));
-    }
-
-    // An array of references is an array of pointers to the same values
-    if (const auto value{op.as_opt<gir::value>()}; value && decays_to(from, target)) {
-        return operand{gir::value{value->data, target}};
     }
 
     // A pointer or slice converts to a smaller alignment, which still holds (#430)

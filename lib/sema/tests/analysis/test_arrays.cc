@@ -53,14 +53,38 @@ TEST_CASE("an array or slice element cannot be a reference") {
         helpers::raised("const A = struct { a: [3]&i32 };", sema::error::ILLEGAL_REFERENCE_FIELD));
 }
 
-TEST_CASE("a `[N]&mut T` value (via a type parameter) decays to `[N]^mut T`") {
+TEST_CASE("A reference element reached through a type parameter is reported where it was asked") {
+    // Each is reported once, at the use the program wrote and not inside the generic
+    helpers::expect_diagnostics(
+        R"(
+const List = fn(comptime T: type): type { return struct { items: []mut T = &.{} }; };
+const Outer = fn(comptime T: type): type { return struct { inner: List(T) = .{} }; };
+const pair = fn(comptime T: type, xs: [2]T): usize { return xs.len; };
+pub const main = fn(): i32 {
+    let mut x: i32 = 0;
+    let direct: List(&i32) = .{};
+    let nested: Outer(&mut i32) = .{};
+    let n = pair(&mut i32, .{ &mut x, &mut x });
+    _ = &direct;
+    _ = &nested;
+    return @intCast(i32, n);
+};
+)",
+        sema::diagnostic{sema::error::ILLEGAL_REFERENCE_FIELD, std::pair{6UZ, 16UZ}},
+        sema::diagnostic{sema::error::ILLEGAL_REFERENCE_FIELD, std::pair{7UZ, 16UZ}},
+        sema::diagnostic{sema::error::ILLEGAL_REFERENCE_FIELD, std::pair{8UZ, 16UZ}});
+
+    // A raw pointer is what a generic container of addresses holds
     helpers::expect_accepted(R"(
-        const gen = fn(comptime T: type, xs: [2]T): [2]T { return xs; };
-        const takeMut = fn(a: [2]^mut i32): void { *a[0] = 1; };
-        const use = fn(): void {
-            let mut x: i32 = 0; let mut y: i32 = 0;
-            takeMut(gen(&mut i32, .{ &mut x, &mut y }));
-        };
+const List = fn(comptime T: type): type { return struct { items: []mut T = &.{} }; };
+const gen = fn(comptime T: type, xs: [2]T): [2]T { return xs; };
+const use = fn(): void {
+    let mut x: i32 = 0;
+    let held: List(^mut i32) = .{};
+    let both = gen(^mut i32, .{ ^mut x, ^mut x });
+    *both[0] = 1;
+    _ = &held;
+};
 )");
 }
 

@@ -57,6 +57,8 @@ namespace ghoti::sema::analysis {
 [[nodiscard]] auto lists_discardable(const module_t& m, gsl::span<const inst_id> attrs) -> bool;
 // The places among `func`'s parameters of those its `@[escaping(...)]` names
 [[nodiscard]] auto escaping_params(const module_t& m, inst_id func) -> std::vector<usize>;
+// Whether `fn` is the wrapper a declaration gets for a call that leaves its defaults off
+[[nodiscard]] auto is_default_wrapper(const instance& fn) -> bool;
 // Whether an attribute list holds `kind`, whatever its arguments
 [[nodiscard]] auto lists_attribute(const module_t&          m,
                                    gsl::span<const inst_id> attrs,
@@ -66,9 +68,6 @@ namespace ghoti::sema::analysis {
 // its own mutability, which is its pointee's
 [[nodiscard]] auto element_view(sema::context& ctx, types::type& elem, bool constant)
     -> types::type&;
-
-// Whether an array of references `from` is the array of pointers `to` with no conversion
-[[nodiscard]] auto decays_to(const types::type& from, const types::type& to) -> bool;
 
 // Whether a value of `type` holds a `type` somewhere, which only exists at compile time
 [[nodiscard]] auto holds_types(const types::type& type) -> bool;

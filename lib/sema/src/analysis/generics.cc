@@ -562,12 +562,21 @@ auto comp::generics::versioned_name(const generic_fn& g) -> std::string {
     return index == 0 ? g.name : fmt::format("{}_v{}", g.name, index + 1);
 }
 
+auto analyzer::settle_inferred(const operand& value, const source& src) -> result<void> {
+    const auto item{value.as_opt<function_ref>()};
+    // A function named in its own body is still being read, and keeps the type it has so far
+    if (!item || item->fn.get() == fn_.raw() || comp_.body_analyzed(*item->fn)) { return {}; }
+    return comp_.infer_return(*item->fn, u_, src);
+}
+
 auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) -> result<void> {
     if (!made.made_at) {
         made.made_at.emplace(instance_use{
             .u   = &u_,
             .src = src,
             .by  = fn_.transform([](instance& f) -> const instance& { return f; }),
+            .within =
+                fn_ ? stdx::none : scope_.transform([](nominal& n) -> const nominal& { return n; }),
         });
         made.made_depth = fn_ ? fn_->made_depth + 1 : 0;
 
@@ -755,6 +764,13 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
     // Parameter types are read in the template's scope, where earlier parameters are bound
     analyzer sig{comp_, *g.owner};
+    sig.asked_at_.emplace(instance_use{
+        .u   = &u_,
+        .src = src,
+        .by  = fn_.transform([](instance& f) -> const instance& { return f; }),
+        .within =
+            fn_ ? stdx::none : scope_.transform([](nominal& n) -> const nominal& { return n; }),
+    });
     sig.enter(member_context{.captures      = g.captures,
                              .pack_captures = g.pack_captures,
                              .self_type     = g.self_type,
@@ -1087,8 +1103,11 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             }
             std::string note{"required by this bound"};
             if (failed->close) { note = fmt::format("{}; {}", note, *failed->close); }
-            return comp_.report(u_,
-                                src,
+            // A default wrapper calls for whoever left the defaults off, where the call is written
+            const bool  stands_in{fn_ && fn_->made_at && is_default_wrapper(*fn_)};
+            const auto& written{stands_in ? *fn_->made_at->u : u_};
+            return comp_.report(written,
+                                stands_in ? fn_->made_at->src : src,
                                 sema::error::UNMET_BOUND,
                                 fmt::format("'{}' requires {}", g.name, failed->item),
                                 comp_.located_note(*g.owner, failed->at, std::move(note)));
@@ -1433,6 +1452,8 @@ auto analyzer::call_generic(generic_fn&                     g,
                             const stdx::option<gir::value>& env) -> result<operand> {
     PROFILE_FUNCTION();
     if (g.dispatch) { return call_dispatched(g, std::move(args), src); }
+    // A function handed over by name has the type its body gives it, not the `auto` it wrote
+    for (const auto& arg : args) { TRY(settle_inferred(arg.value, src)); }
 
     // A type constructor called with an `auto` among its arguments is the pattern of its instances
     if (const auto pattern{TRY(ctor_pattern(g, args))}) { return operand{pattern->get_ip_index()}; }
