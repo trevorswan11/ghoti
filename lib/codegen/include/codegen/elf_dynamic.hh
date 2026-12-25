@@ -26,6 +26,9 @@ namespace ghoti::codegen {
 // The names `image`'s `DT_NEEDED` entries load, none when it isn't a linked ELF image
 [[nodiscard]] auto needed_libraries(const std::filesystem::path& image) -> std::vector<std::string>;
 
+// Whether `image` is a linked ELF image with a thread-local segment of its own
+[[nodiscard]] auto keeps_thread_locals(const std::filesystem::path& image) -> bool;
+
 // Whether `name` is the file a C library installs itself as
 [[nodiscard]] auto is_c_library_name(std::string_view name) -> bool;
 

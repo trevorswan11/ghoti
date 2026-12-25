@@ -131,6 +131,49 @@ TEST_CASE("A library only the source names turns `link_libc` on when it loads th
     CHECK(build.execute().has_value() == (named == "user"));
 }
 
+TEST_CASE(
+    "A shared object with thread-locals turns `link_libc` on, as only its loader sets them up") {
+    const codegen::llvm_scope    scope;
+    const tempdir                dir{"link_libc_tls"};
+    const target::target_options target_opts{.triple_str = "x86_64-unknown-linux-gnu"};
+    dir.write("counter.gh",
+              "threadlocal let mut count: u64 = 0;\n"
+              "export const bump = fn(): u64 { count += 1; return count; };\n");
+    dir.write("plain.gh", "export const one = fn(): u64 { return 1; };\n");
+    for (const std::string_view name : {"counter", "plain"}) {
+        cmd::build_lib library{{.input_path  = dir.path / fmt::format("{}.gh", name),
+                                .output_path = dir.path / fmt::format("lib{}.so", name),
+                                .target_opts = target_opts,
+                                .dynamic     = true}};
+        REQUIRE(library.execute());
+    }
+
+    std::ostringstream said;
+    const auto         builds{[&](std::string_view   source,
+                                  std::string        library,
+                                  codegen::c_runtime runtime = codegen::c_runtime::DETECT) {
+        dir.write("main.gh", source);
+        cmd::build_obj build{{.input_path    = dir.path / "main.gh",
+                              .output_path   = dir.path / "main.o",
+                              .target_opts   = target_opts,
+                              .library_paths = {dir.path},
+                              .libraries     = {std::move(library)},
+                              .c_runtime     = runtime},
+                             said};
+        return build.execute().has_value();
+    }};
+    CHECK(builds(EXPECTS_LIBC, "counter"));
+    CHECK_FALSE(builds(EXPECTS_NONE, "counter"));
+    // One with none of its own leaves the program free of the C library
+    CHECK(builds(EXPECTS_NONE, "plain"));
+
+    // Nothing else gives those thread-locals their storage, so leaving the library out is refused
+    CHECK_FALSE(builds(EXPECTS_NONE, "counter", codegen::c_runtime::NONE));
+    CHECK(said.str().contains("libcounter.so has thread-locals"));
+    CHECK(said.str().contains("pass `--c-runtime libc`"));
+    CHECK(builds(EXPECTS_NONE, "plain", codegen::c_runtime::NONE));
+}
+
 TEST_CASE("A program's code units share a variable named like a C function with no C library") {
     const codegen::llvm_scope scope;
     const tempdir             dir{"link_libc_units"};

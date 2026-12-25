@@ -90,6 +90,8 @@ constexpr std::string_view START_OBJECT{"crt1.o"};
 struct elf_need {
     std::string reason;
     bool        named{false};
+    // Whether only the C library supplies it, so a link that leaves the library out can't work
+    bool only_libc{false};
 };
 
 // The first thing among an ELF link's inputs and libraries that brings a C library
@@ -114,6 +116,14 @@ struct elf_need {
         return elf_need{.reason =
                             fmt::format("{} loads '{}'", loaded->object.filename(), loaded->name)};
     }
+    // Only the C library's loader gives a shared object's thread-locals their storage
+    if (const auto with_tls{std::ranges::find_if(shared, keeps_thread_locals)};
+        with_tls != shared.end()) {
+        return elf_need{.reason    = fmt::format("{} has thread-locals, which the C library's "
+                                                 "loader sets up",
+                                                 with_tls->filename()),
+                        .only_libc = true};
+    }
 
     // A unit of the program leaves undefined what another unit defines, which is no call out
     std::vector<std::filesystem::path> handed;
@@ -133,22 +143,29 @@ struct elf_need {
 }
 
 [[nodiscard]] auto choose_for_elf(const llvm::Triple& triple, const extra_linker_options& opts)
-    -> c_library_choice {
+    -> stdx::result<c_library_choice, diagnostic> {
     auto need{find_elf_need(triple, opts)};
     if (opts.runtime == c_runtime::NONE) {
+        if (need && need->only_libc) {
+            return make_codegen_err(
+                fmt::format("{}, so the program can't go without one; pass `--c-runtime libc`",
+                            need->reason),
+                error::LINKING_FAILED);
+        }
         c_library_choice set_aside;
         if (need) { set_aside.reason = std::move(need->reason); }
         return set_aside;
     }
     if (need) {
-        return {.linked = true, .reason = std::move(need->reason), .names_library = !need->named};
+        return c_library_choice{
+            .linked = true, .reason = std::move(need->reason), .names_library = !need->named};
     }
     if (opts.runtime == c_runtime::LIBC) {
-        return {.linked        = true,
-                .reason        = std::string{"`--c-runtime libc` asks for it"},
-                .names_library = true};
+        return c_library_choice{.linked        = true,
+                                .reason        = std::string{"`--c-runtime libc` asks for it"},
+                                .names_library = true};
     }
-    return {};
+    return c_library_choice{};
 }
 
 [[nodiscard]] auto choose_for_windows(const llvm::Triple& triple, const extra_linker_options& opts)
