@@ -2394,7 +2394,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `std.testing.allocator` is locked the same way, so the threads a test starts may use it and are leak-checked with the rest
     - The config's `on_safety_error` and `on_leak` run with the lock held, and may not allocate through the same allocator
 - `std.heap.ThreadSafeAllocator` wraps any allocator in a lock, for the threads that share an arena or a fixed buffer (#1550)
-- `std.Static(T)` (#1547): a `T` that refers only to the program's own data, and so is `Owned` whatever `T` is. `Static([]u8).of("worker")` takes a value known at compile time and nothing else, and `get()` gives it back. It is how a spawned thread is handed, or returns, a slice or a reference into static data, which `Owned` otherwise refuses
-    - A literal, a call that can run at compile time and a global's address (`.of(&TABLE)`) go in as they are
+- `std.Static(T)` (#1547): a `T` that refers only to the program's own data, and so is `Owned` whatever `T` is. `Static([]u8).new("worker")` takes a value known at compile time and nothing else, and `get()` gives it back. It is how a spawned thread is handed, or returns, a slice or a reference into static data, which `Owned` otherwise refuses
+    - A literal, a call that can run at compile time and a global's address (`.new(&TABLE)`) go in as they are
     - `builtin.SourceLocation` is `Owned`, since the compiler only points one at the program's own text
 - Fixed: a Linux program with no C library that linked a shared object with `threadlocal` variables of its own failed at the link with an undefined `__tls_get_addr` (#1552). Only the C library's loader gives those variables their storage, so such a library now brings the C library as one that loads it does, and `--c-runtime none` is refused with an error that says to pass `--c-runtime libc`

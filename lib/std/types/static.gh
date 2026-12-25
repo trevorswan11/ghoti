@@ -7,15 +7,15 @@ import std;
 ///
 /// A slice or a reference borrows what it refers to, and nothing in its type says for how long,
 /// so neither is `Owned` and a spawned thread may not take one. A `Static(T)` is `Owned` whatever
-/// `T` is, because the only way to make one is `of`, from a value known at compile time. What
+/// `T` is, because the only way to make one is `new`, from a value known at compile time. What
 /// such a value refers to is part of the program and is never freed.
 ///
 /// A literal, a call that can run at compile time and the address of a global go in as they
-/// are: `.of("worker")`, `.of(&TABLE)`. A `let mut` global's address is known at compile time
+/// are: `.new("worker")`, `.new(&TABLE)`. A `let mut` global's address is known at compile time
 /// too, though what it holds isn't.
 ///
 /// ```ghoti
-/// let name: std.Static([]u8) = .of("worker");
+/// let name: std.Static([]u8) = .new("worker");
 /// let t = std.thread.spawn(allocator, fn(): usize |name| {
 ///     return name.get().len;
 /// })?;
@@ -27,7 +27,7 @@ pub const Static = fn(comptime T: type): type {
         const Self = @This();
 
         /// Keeps `value`, which is known at compile time.
-        pub const of = fn(comptime value: T): Self {
+        pub const new = fn(comptime value: T): Self {
             return .{ .value = value };
         };
 
@@ -38,7 +38,7 @@ pub const Static = fn(comptime T: type): type {
     };
 };
 
-// Nothing reaches the field but `of`, so what it borrows is the program's own
+// Nothing reaches the field but `new`, so what it borrows is the program's own
 impl(T: type) std.Owned for Static(T) {}
 
 @[testing] const PRIMES: [4]u32 = .{ 2, 3, 5, 7 };
@@ -50,21 +50,21 @@ impl(T: type) std.Owned for Static(T) {}
 };
 
 test Static "holds a value known at compile time" {
-    let literal: Static([]u8) = .of("worker");
+    let literal: Static([]u8) = .new("worker");
     testing.expect_equal(literal.get(), "worker")?;
 
     // A call is run at compile time when its result is asked for there
-    let called: Static([]u8) = .of(label());
+    let called: Static([]u8) = .new(label());
     testing.expect_equal(called.get().len, 6)?;
 
-    let table: Static([]u32) = .of(&PRIMES);
+    let table: Static([]u32) = .new(&PRIMES);
     testing.expect_equal(table.get()[3], 7)?;
 
-    let global: Static(&u32) = .of(&LIMIT);
+    let global: Static(&u32) = .new(&LIMIT);
     testing.expect_equal(*global.get(), 64)?;
     testing.expect(global.get() == &LIMIT, "it refers to the global itself")?;
 
-    let counter: Static(&mut u32) = .of(&mut COUNT);
+    let counter: Static(&mut u32) = .new(&mut COUNT);
     *counter.get() += 1;
     testing.expect_equal(COUNT, 1)?;
 }
@@ -79,23 +79,23 @@ test Static "is `Owned` where what it holds isn't" {
 
 test Static "is made from nothing a program works out as it runs" {
     testing.expect(@compiles({
-        _ = Static([]u8).of("known");
+        _ = Static([]u8).new("known");
     }))?;
     let mut buffer: [4]u8 = "runs";
     let worked_out: []u8 = &buffer;
     testing.expect(!@compiles({
-        _ = Static([]u8).of(worked_out);
+        _ = Static([]u8).new(worked_out);
     }))?;
     _ = &mut buffer;
 }
 
 @cfg (std.os.HAS_BACKEND) {
     test Static "goes into a thread and comes back from one" {
-        let name: Static([]u8) = .of("worker");
+        let name: Static([]u8) = .new("worker");
         let seen = (std.thread.spawn(
             testing.allocator,
             fn(): Static([]u8) |name| {
-                return if (name.get().len == 6) .of("six") else .of("other");
+                return if (name.get().len == 6) .new("six") else .new("other");
             },
         )?).join();
         testing.expect_equal(seen.get(), "six")?;
