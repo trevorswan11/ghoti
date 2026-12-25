@@ -399,4 +399,23 @@ TEST_CASE("threadlocal globals start from their initial values and keep writes")
     )") == 42 + 5 + 9);
 }
 
+TEST_CASE("A lone threadlocal narrower than a word starts from its initial value") {
+    // Its segment is aligned to four bytes, which a block rounded to a word must not shift
+    CHECK(helpers::compile_and_run(R"(
+        threadlocal let mut small: u32 = 7;
+        pub const main = fn(): i32 {
+            small += 1;
+            return @intCast(i32, small);
+        };
+    )") == 8);
+    CHECK(helpers::compile_and_run(R"(
+        threadlocal let mut flag: u8 = 3;
+        threadlocal let mut byte: u8 = 0;
+        pub const main = fn(): i32 {
+            byte += 2;
+            return flag + byte;
+        };
+    )") == 5);
+}
+
 } // namespace ghoti::tests
