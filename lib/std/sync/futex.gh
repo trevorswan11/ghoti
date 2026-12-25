@@ -107,3 +107,71 @@ test wake "is harmless with no thread waiting" {
     wake_all(&word);
     testing.expect_equal(word.load(.relaxed), 0)?;
 }
+
+/// Passes that waiters take one each, and how many got one
+@[testing] let passes: Atomic(u32) = .new(0);
+@[testing] let through: Atomic(u32) = .new(0);
+
+/// Waits for a pass, takes it, and counts itself through
+@[testing] const take_pass = fn(): void {
+    loop {
+        let left = passes.load(.acquire);
+        if (left == 0) {
+            _ = wait(&passes, 0);
+            continue;
+        }
+        if (passes.compare_exchange_weak(left, left - 1, .acq_rel, .acquire) == .ok) break;
+    }
+    _ = through.fetch_add(1, .seq_cst);
+};
+
+/// Waits until `through` reaches `count`, or a generous while passes
+@[testing] const settles_at = fn(count: u32): bool {
+    let deadline = std.time.Instant.now().after(.from_secs(20));
+    while (through.load(.seq_cst) != count) {
+        if (std.time.Instant.now() >= deadline) return false;
+        std.time.sleep(.from_millis(1));
+    }
+    return true;
+};
+
+test wake "lets through one waiter for one pass, and the rest when all are woken" {
+    const WAITERS = 6;
+    passes.store(0, .relaxed);
+    through.store(0, .relaxed);
+    let mut waiting: [WAITERS]std.Option(std.Thread(void)) = @splat(.none);
+    for (0..WAITERS) |i| {
+        waiting[i] = .some(std.thread.spawn(take_pass, .{ .stack_size = 64 * 1024 })?);
+    }
+
+    passes.store(1, .release);
+    wake_one(&passes);
+    testing.expect(settles_at(1), "one pass let one waiter through")?;
+    // The others find no pass, however they came to look
+    std.time.sleep(.from_millis(20));
+    testing.expect_equal(through.load(.seq_cst), 1)?;
+
+    passes.store(WAITERS - 1, .release);
+    wake_all(&passes);
+    testing.expect(settles_at(WAITERS), "a pass each let every waiter through")?;
+    for (0..WAITERS) |i| {
+        (std.mem.replace(&mut waiting[i], .none).unwrap()).join();
+    }
+    testing.expect_equal(passes.load(.relaxed), 0)?;
+}
+
+@[testing] let ready: Atomic(u32) = .new(0);
+
+test wait "ends when another thread changes the word and wakes it" {
+    ready.store(0, .relaxed);
+    let waker = std.thread.spawn(fn(): void {
+        std.time.sleep(.from_millis(5));
+        ready.store(1, .release);
+        wake_all(&ready);
+    })?;
+    // With a timeout far past any test run, only the wake ends this
+    while (ready.load(.acquire) == 0) {
+        testing.expect_equal(wait(&ready, 0, .some(.from_secs(600))), WaitResult.woken)?;
+    }
+    (move waker).join();
+}
