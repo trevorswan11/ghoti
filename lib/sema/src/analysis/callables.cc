@@ -17,6 +17,7 @@
 
 #include "ast/attributes.hh"
 #include "ast/id.hh"
+#include "bounds.hh"
 #include "calls.hh"
 #include "entry.hh"
 #include "generics.hh"
@@ -648,7 +649,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
             if (at != slot) { continue; }
             if (method.empty()) { return true; }
             const auto before{a_.comp_.speculate()};
-            const auto member{a_.member_of(owner, method, src)};
+            const auto member{bounds{a_}.member_of(owner, method, src)};
             a_.comp_.abandon(before);
             if (!member) { return true; }
             stdx::option<ast::type_modifier::modifier> how;

@@ -334,7 +334,8 @@ auto bounded_bodies::check_bounded_body(generic_fn& g, bool judged) -> result<vo
                              .pack_captures = g.pack_captures,
                              .self_type     = g.self_type,
                              .scope         = g.scope,
-                             .impl          = g.impl});
+                             .impl          = g.impl,
+                             .bounds        = g.bounds});
     std::vector<call_arg>                    args;
     std::vector<gsl::not_null<types::type*>> stand_ins;
     std::vector<stdx::option<types::type&>>  param_stand_ins(params.size());

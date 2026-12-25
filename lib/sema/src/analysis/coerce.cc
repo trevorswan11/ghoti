@@ -15,6 +15,7 @@
 #include <stdx/types.hh>
 
 #include "arith.hh"
+#include "bounds.hh"
 #include "callables.hh"
 #include "calls.hh"
 #include "dyn.hh"
@@ -272,7 +273,7 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
                 return made;
             }
         }
-        const auto member{TRY(member_of(target, name, name_src))};
+        const auto member{TRY(bounds{*this}.member_of(target, name, name_src))};
         lsp_index{*this}.note_resolved_member(name_src, member);
         auto result{TRY(calls{*this}.call_operand(member, args, call_src, name_src))};
         // The unwrap reads its operand through the call's instruction, which now has a value
@@ -304,7 +305,7 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
                          returned->get_kind() == types::type_kind::UNION ||
                          returned->get_kind() == types::type_kind::ENUM)) {
             TRY(comp_.require_fields(u_, src, *returned));
-            const auto member{TRY(member_of(*returned, name, name_src))};
+            const auto member{TRY(bounds{*this}.member_of(*returned, name, name_src))};
             return operand{TRY(coerce_to(member, target, src, {.what = use_site::kind::STORE}))};
         }
 
@@ -318,7 +319,7 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
         }};
         if ((kind == types::type_kind::STRUCT || kind == types::type_kind::UNION) &&
             !union_field()) {
-            auto member{TRY(member_of(target, name, name_src))};
+            auto member{TRY(bounds{*this}.member_of(target, name, name_src))};
 
             // Compile time reads a constant's value rather than its global
             if (const auto g{member.as_opt<global_const>()}; g && is_comptime()) {

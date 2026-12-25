@@ -462,7 +462,8 @@ auto reflection::generic_attributes(generic_fn& g, const source& src)
                              .pack_captures = g.pack_captures,
                              .self_type     = g.self_type,
                              .scope         = g.scope,
-                             .impl          = g.impl});
+                             .impl          = g.impl,
+                             .bounds        = g.bounds});
     const auto& d{m.decl_at(g.decl)};
     auto        folded{TRY(attributes{sig}.fold_attributes(
         attrs,

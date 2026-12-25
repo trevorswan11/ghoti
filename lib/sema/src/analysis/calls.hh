@@ -8,6 +8,7 @@
 #include <stdx/types.hh>
 #include <string_view>
 
+#include "bounds.hh"
 #include "gir/instruction.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -80,6 +81,9 @@ class calls {
                                       gsl::span<const u32> pack_mask,
                                       const source&        src,
                                       const source&        callee_src) -> result<operand>;
+    // Whether the impl being written has its own `name` for the bounded receiver, its target
+    [[nodiscard]] auto named_by_impl(const bounds::bounded_receiver& bounded,
+                                     std::string_view                name) const -> bool;
     // `s.f()` where `f` is a field holding a plain function
     [[nodiscard]] auto call_through_field(ref                  object_ref,
                                           std::string_view     name,

@@ -29,6 +29,18 @@ enum class decl_status : u8 {
 
 struct impl_instance;
 
+// A type a `where` or `impl` bound names, and the interface it says that type has
+struct held_bound {
+    gsl::not_null<types::type*> subject;
+    gsl::not_null<types::type*> iface;
+};
+
+// The bounds one declaration's body may count on, and those of what encloses it
+struct bound_scope {
+    std::vector<held_bound>          bounds;
+    stdx::option<const bound_scope&> outer{};
+};
+
 struct decl_state {
     decl_status           status{decl_status::UNRESOLVED};
     stdx::option<operand> value{};
@@ -142,6 +154,8 @@ struct instance {
     stdx::option<nominal&> scope{};
     // The applied impl declaring a method, whose sibling members its body reads
     stdx::option<impl_instance&> impl{};
+    // The bounds its body takes methods from
+    stdx::option<const bound_scope&> bounds{};
     // Its folded attributes, once known
     stdx::option<sema::resolved_attributes> attributes{};
     // A closure's body takes its environment first
@@ -212,6 +226,8 @@ struct generic_fn {
     stdx::option<types::type&>   self_type{};
     stdx::option<nominal&>       scope{};
     stdx::option<impl_instance&> impl{};
+    // The bounds in force where it's declared, which its instances add their own to
+    stdx::option<const bound_scope&> bounds{};
     // The ctor instance declaring it, which its instances' symbols end with
     stdx::option<types::type&> enclosing{};
     // A local generic's captures, which every instance takes first
@@ -250,6 +266,8 @@ struct member_context {
     stdx::option<nominal&> scope{};
     // The impl applied whose members a body reads, as a method reads a sibling `const`
     stdx::option<impl_instance&> impl{};
+    // The bounds in force where it's declared
+    stdx::option<const bound_scope&> bounds{};
     // The whole symbol, for a function no declaration names: an interface's default method
     std::string_view symbol{};
     // A body analyzed only once something uses it, like a parameterized impl's methods
@@ -319,6 +337,8 @@ struct generic_binding {
     std::vector<std::string>                   mangled_params{};
     std::vector<std::string>                   comptime_suffixes{};
     stdx::option<types::type&>                 return_type{};
+    // What its `where` clause and `impl` parameters say of these arguments
+    std::vector<held_bound>                    bounds{};
     bool                                       infers_return{false};
     stdx::option<ast::type_modifier::modifier> self_modifier{};
 };

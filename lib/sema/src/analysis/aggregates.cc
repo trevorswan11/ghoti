@@ -232,6 +232,13 @@ auto compilation::declare_nominal(const unit&            u,
     return n;
 }
 
+auto compilation::bounds_within(stdx::option<const bound_scope&> outer,
+                                std::vector<held_bound>          bounds)
+    -> stdx::option<const bound_scope&> {
+    if (bounds.empty()) { return outer; }
+    return *arena_.make<bound_scope>(bound_scope{.bounds = std::move(bounds), .outer = outer});
+}
+
 auto compilation::lasting_name(std::string_view name) -> std::string_view {
     // The context outlives the compilation, so the names it keeps live in its arena
     const auto chars{make_uninit_span<char>(ctx_.arena, name.size())};
@@ -385,6 +392,7 @@ auto analyzer::analyze_nominal_decl(inst_id inst, types::type_kind kind) -> resu
             n.symbol_prefix = fmt::format("cap{}", n.type->get_symbol_table_idx());
         }
     }
+    if (n.state == nominal_state::DECLARED && !n.sealed && !n.bounds) { n.bounds = bounds_; }
     if (enclosing && !n.enclosing) { n.enclosing.emplace(*enclosing); }
     if (in_impl && !n.enclosing_impl) { n.enclosing_impl.emplace(*in_impl); }
 

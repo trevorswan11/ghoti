@@ -25,6 +25,7 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "bounded_bodies.hh"
+#include "bounds.hh"
 #include "calls.hh"
 #include "conformance.hh"
 #include "decls.hh"
@@ -425,6 +426,7 @@ auto comp::generics::declare_generic(const unit&           u,
         .self_type     = member.self_type,
         .scope         = member.scope,
         .impl          = member.impl,
+        .bounds        = member.bounds,
         .enclosing     = enclosing,
     }))};
     return generic_ref{&fn};
@@ -676,6 +678,7 @@ auto comp::generics::instance_for(generic_fn& g, generic_binding binding)
         // Its type's members read that type's own bindings, as a plain method's do
         .scope     = g.scope,
         .impl      = g.impl,
+        .bounds    = c_.bounds_within(g.bounds, std::move(binding.bounds)),
         .generator = gen,
     }))};
     if (gen) { comp::generators{c_}.settle_on_demand(fn); }
@@ -775,7 +778,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                              .pack_captures = g.pack_captures,
                              .self_type     = g.self_type,
                              .scope         = g.scope,
-                             .impl          = g.impl});
+                             .impl          = g.impl,
+                             .bounds        = g.bounds});
     // Bounds reading earlier params (e.g. `impl Fn(x: T)`) defer until prior params bind
     std::vector<inst_id> pending;
     const auto           prepare_pending{[&] {
@@ -792,6 +796,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     prepare_pending();
 
     generic_binding binding{.key = {.fn = &g, .args = {}}};
+    const auto      hold{[&](std::vector<held_bound> held) {
+        binding.bounds.insert(binding.bounds.end(), held.begin(), held.end());
+    }};
     for (usize i{0}; i < params.size(); ++i) {
         prepare_pending();
         const auto    param{params[i]};
@@ -844,7 +851,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                     auto& type{declared ? *declared : type_of(operand{index})};
                     for (const auto& bound : bounds) {
                         if (bounds_param(bound, i)) {
-                            TRY(check_bound(sig, bound, type, g, param, args[j], src));
+                            hold(TRY(check_bound(sig, bound, type, g, param, args[j], src)));
                         }
                     }
                     binding.key.args.emplace_back(index);
@@ -880,7 +887,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                     auto& bounded{types::is_comptime_numeric(type.get_kind())
                                       ? comp_.ctx().default_concrete(type)
                                       : type};
-                    TRY(check_bound(sig, bound, bounded, g, param, args[j], src));
+                    hold(TRY(check_bound(sig, bound, bounded, g, param, args[j], src)));
                 }
 
                 const bool passed{types::is_value_type(type.get_kind()) ||
@@ -966,7 +973,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             auto& type{declared ? *declared : type_of(arg)};
             for (const auto& bound : bounds) {
                 if (bounds_param(bound, i)) {
-                    TRY(check_bound(sig, bound, type, g, param, args[i], src));
+                    hold(TRY(check_bound(sig, bound, type, g, param, args[i], src)));
                 }
             }
             sig.bind(param, operand{index});
@@ -1030,7 +1037,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
         for (const auto& bound : bounds) {
             if (bounds_param(bound, i)) {
-                TRY(check_bound(sig, bound, type, g, param, args[i], src));
+                hold(TRY(check_bound(sig, bound, type, g, param, args[i], src)));
             }
         }
 
@@ -1112,6 +1119,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                 fmt::format("'{}' requires {}", g.name, failed->item),
                                 comp_.located_note(*g.owner, failed->at, std::move(note)));
         }
+        if (!comp_.has_instance(binding.key)) { hold(TRY(where{sig}.held_bounds(wheres))); }
     }
 
     if (written_type(m, ret) == well_known::auto_type) {
@@ -1412,7 +1420,7 @@ auto analyzer::settled_instance(const types::ctor_pattern&   pattern,
             }
         }
 
-        const auto member{member_of(owner, name, src)};
+        const auto member{bounds{*this}.member_of(owner, name, src)};
         const auto fn{member ? type_of(*member).get_data().as_opt<types::function>() : stdx::none};
         if (!fn) {
             comp_.abandon(before);
@@ -1749,9 +1757,10 @@ auto analyzer::check_bound(analyzer&         sig,
                            const generic_fn& g,
                            inst_id           param,
                            const call_arg&   arg,
-                           const source&     src) -> result<void> {
-    const auto& m{*g.owner->uir};
-    auto&       pointee{element_of(type).value_or(type)};
+                           const source&     src) -> result<std::vector<held_bound>> {
+    const auto&             m{*g.owner->uir};
+    auto&                   pointee{element_of(type).value_or(type)};
+    std::vector<held_bound> held;
     for (const auto interface_ref : bound.interfaces) {
         // A bound whose speculative read failed is read again, to report why
         if (const auto named{as_inst(interface_ref)}; named && !sig.values_.contains(*named)) {
@@ -1798,7 +1807,10 @@ auto analyzer::check_bound(analyzer&         sig,
                             : auto_part(*TRY(sig.signature_type(type_body, m.src_of(param))), type);
         }
         auto& leaf{exact ? *exact : pointee};
-        if (TRY(comp::conformance{comp_}.implements(leaf, iface))) { continue; }
+        if (TRY(comp::conformance{comp_}.implements(leaf, iface))) {
+            held.emplace_back<held_bound>({.subject = &leaf, .iface = &iface});
+            continue;
+        }
 
         // Inside a check, a stand-in falling short is the checked body's to answer for
         const auto stand_in{comp_.checking_bounds()
@@ -1859,7 +1871,7 @@ auto analyzer::check_bound(analyzer&         sig,
                             std::move(fixes));
     }
 
-    return {};
+    return held;
 }
 
 auto analyzer::bind_comptime_pack(inst_id param, gsl::span<const ip::index> values) -> void {

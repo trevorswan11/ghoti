@@ -213,6 +213,7 @@ impl(T: type) Size for []T where T: Size {           // []u8, []mut u16, [:0]u8,
 		<li>What the check can't know isn't judged: an unbounded type beside a bounded one, a compile-time value parameter, and code inside a <code>comptime</code> branch that reflects on the bounded type, as <code>{ "if comptime (@typeInfo(T) == .int)" }</code></li>
 		<li>A call that leaves default arguments off checks their bounds too: <code>{ "std.sort.pdq(T, items)" }</code> needs <code>T: PartialComparable</code> through its default <code>asc(T)</code></li>
 		<li>The methods of a parameterized impl and of the type a bounded type constructor makes are checked the same way</li>
+		<li>A call on a bounded value reaches the bound's method: under <code>T: I</code>, both <code>x.f()</code> and <code>T.f(&amp;x)</code> are the <code>f</code> of <code>I</code>, even when the caller's type gets another <code>f</code> elsewhere. Two bounds giving different ones make the call an <code>AMBIGUOUS_METHOD</code>, and <code>{ "I.f(x)" }</code> names the one meant</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">

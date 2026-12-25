@@ -51,6 +51,15 @@ class impls {
     // `impls_naming` for member lookup in `user`, ignoring impls from other co-analyzed programs
     [[nodiscard]] auto impls_seen_from(const unit& user, types::type& target, std::string_view name)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
+    // The type whose impls `target` has, seen through a reference or a `mut` view
+    [[nodiscard]] auto subject_of(types::type& target) -> types::type&;
+    // Whether `target`'s own body declares `name`
+    [[nodiscard]] auto declares(types::type& target, std::string_view name) -> bool;
+    // The bounds an impl's `where` clause puts in force for its members
+    [[nodiscard]] auto bounds_of(impl_instance& applied)
+        -> result<stdx::option<const bound_scope&>>;
+    // Whether an interface declares a method or associated item `name`
+    [[nodiscard]] auto interface_names(const nominal& iface, std::string_view name) -> bool;
     // Whether `user` sees any impl that holds for `target`
     [[nodiscard]] auto has_impls(const unit& user, types::type& target) -> result<bool>;
     // The interfaces an impl's target matches `target` for, whether or not the impl holds there
@@ -135,8 +144,6 @@ class impls {
     // Whether a matched impl's `where` clause and a derive's fields let it apply
     [[nodiscard]] auto impl_holds(impl_instance& matched, stdx::option<types::type&> wanted = {})
         -> result<bool>;
-    // Whether an interface declares a method or an associated item `name`
-    [[nodiscard]] auto interface_names(const nominal& iface, std::string_view name) -> bool;
     // Records that `entry`'s block applies to `target`, for completion to list its members
     auto note_applied_impl(const impl_entry& entry, const types::type& target) -> void;
     // The derives a nested or local type's own declaration carries
