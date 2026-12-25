@@ -266,6 +266,13 @@ const no_args = fn(): []Arg {
     };
 
     @cfg (arch == .x86_64 or arch == .aarch64) {
+        // `std.thread` gives each thread it makes a block of its own through these
+        comptime {
+            @export(tls_area_align, .{ .name = "__ghoti_tls_area_align" });
+            @export(tls_area_len, .{ .name = "__ghoti_tls_area_len" });
+            @export(tls_init_area, .{ .name = "__ghoti_tls_init_area" });
+        }
+
         // <elf.h>
         const AT_NULL: usize = 0;
         const AT_PHDR: usize = 3; /// Address of the loaded program header table.
@@ -284,23 +291,36 @@ const no_args = fn(): []Arg {
             p_align: u64,
         };
 
+        const WORD: usize = @sizeOf(usize);
+
+        /// The values every thread's thread-locals start from.
+        const TlsTemplate = struct {
+            start: usize, /// Address of the initialized bytes.
+            file_len: usize, /// How many bytes are initialized. The rest start as zero.
+            mem_len: usize, /// Size of the whole block, zero for a program with none.
+            alignment: usize, /// Alignment of the block, which the linker laid its offsets out by.
+        };
+
+        /// The program's template, found as the main thread starts.
+        let mut tls_template: TlsTemplate =
+            .{ .start = 0, .file_len = 0, .mem_len = 0, .alignment = 1 };
+
         const align_up = fn(x: usize, alignment: usize): usize {
             return (x + alignment - 1) & ~(alignment - 1);
         };
 
-        /// Initializes static thread-local storage for the main thread from the `PT_TLS` segment.
-        @[no_builtins] const init_tls = fn(argc: usize, argv: ^^u8): void {
-            // Walk past the environment list to reach the aux vector and locate program headers.
-            const word = @sizeOf(usize);
-            let mut at = @intFromPtr(argv) + (argc + 1) * word;
-            while (*@ptrFromInt(^usize, at) != 0) : (at += word) {}
-            at += word;
+        /// Reads the program's template from the aux vector, which follows `argv` and the
+        /// environment.
+        @[no_builtins] const find_tls_template = fn(argc: usize, argv: ^^u8): void {
+            let mut at = @intFromPtr(argv) + (argc + 1) * WORD;
+            while (*@ptrFromInt(^usize, at) != 0) : (at += WORD) {}
+            at += WORD;
 
             let mut phdr_addr: usize = 0;
             let mut phnum: usize = 0;
-            while (*@ptrFromInt(^usize, at) != AT_NULL) : (at += 2 * word) {
+            while (*@ptrFromInt(^usize, at) != AT_NULL) : (at += 2 * WORD) {
                 let key = *@ptrFromInt(^usize, at);
-                let value = *@ptrFromInt(^usize, at + word);
+                let value = *@ptrFromInt(^usize, at + WORD);
                 if (key == AT_PHDR) phdr_addr = value;
                 if (key == AT_PHNUM) phnum = value;
             }
@@ -315,28 +335,59 @@ const no_args = fn(): []Arg {
                 if (ph.p_type == PT_TLS) tls_at = i;
             }
             if (tls_at == phnum) return;
-            let tls = @ptrFromInt(^ElfPhdr, phdr_addr + tls_at * @sizeOf(ElfPhdr));
-            let alignment = @max(@intCast(usize, tls.p_align), word);
-            let mem_len = @intCast(usize, tls.p_memsz);
-            let file_len = @intCast(usize, tls.p_filesz);
-            let template = @intCast(usize, tls.p_vaddr) + bias;
 
+            let tls = @ptrFromInt(^ElfPhdr, phdr_addr + tls_at * @sizeOf(ElfPhdr));
+            tls_template = .{
+                .start = @intCast(usize, tls.p_vaddr) + bias,
+                .file_len = @intCast(usize, tls.p_filesz),
+                .mem_len = @intCast(usize, tls.p_memsz),
+                .alignment = @max(@intCast(usize, tls.p_align), 1),
+            };
+        };
+
+        /// The alignment a thread's block is placed at: the template's, and a word's for what
+        /// the thread pointer points at.
+        const tls_area_align = fn() callconv(.c): usize {
+            return @max(tls_template.alignment, WORD);
+        };
+
+        /// How many bytes a thread's block takes, with the words the thread pointer points at.
+        const tls_area_len = fn() callconv(.c): usize {
             @cfg (arch == .x86_64) {
-                // x86_64 variant II: TLS block precedes the thread pointer, which points to itself.
-                let block_len = align_up(mem_len, alignment);
-                let base = map_zeroed(alignment + block_len + word);
-                let tp = align_up(base + block_len, alignment);
-                copy_bytes(tp - block_len, template, file_len);
-                *@ptrFromInt(^mut usize, tp) = tp;
-                set_thread_pointer(tp);
-            } else @cfg (arch == .aarch64) {
-                // AArch64 variant I: two-word TCB at the thread pointer, followed by the TLS block.
-                let tcb_len = align_up(2 * word, alignment);
-                let base = map_zeroed(alignment + tcb_len + mem_len);
-                let tp = align_up(base, alignment);
-                copy_bytes(tp + tcb_len, template, file_len);
-                set_thread_pointer(tp);
+                return align_up(align_up(tls_template.mem_len, tls_template.alignment), WORD) +
+                    WORD;
+            } else {
+                return align_up(2 * WORD, tls_template.alignment) + tls_template.mem_len;
             }
+        };
+
+        /// Builds a thread's block in the `tls_area_len()` zeroed bytes at `base`, which is
+        /// aligned to `tls_area_align()`, and returns the thread pointer for it.
+        @[no_builtins] const tls_init_area = fn(base: usize) callconv(.c): usize {
+            @cfg (arch == .x86_64) {
+                // Variant II: the block ends at the thread pointer, which points to itself. The
+                // linker counts each variable back from there, over the size rounded up to the
+                // template's own alignment and no further.
+                let block_len = align_up(tls_template.mem_len, tls_template.alignment);
+                let tp = base + align_up(block_len, WORD);
+                copy_bytes(tp - block_len, tls_template.start, tls_template.file_len);
+                *@ptrFromInt(^mut usize, tp) = tp;
+                return tp;
+            } else {
+                // Variant I: two words at the thread pointer, followed by the block.
+                let header_len = align_up(2 * WORD, tls_template.alignment);
+                copy_bytes(base + header_len, tls_template.start, tls_template.file_len);
+                return base;
+            }
+        };
+
+        /// Gives the main thread its block, before any `threadlocal` variable is read.
+        @[no_builtins] const init_tls = fn(argc: usize, argv: ^^u8): void {
+            find_tls_template(argc, argv);
+            if (tls_template.mem_len == 0) return;
+            let alignment = tls_area_align();
+            let base = map_zeroed(alignment + tls_area_len());
+            set_thread_pointer(tls_init_area(align_up(base, alignment)));
         };
 
         /// Copies initial `.tdata` bytes; the remainder stays zeroed for `.tbss`.

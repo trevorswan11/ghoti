@@ -60,6 +60,7 @@ pub import "atomic/atomic.gh" as atomic;
 pub import "time/time.gh" as time;
 pub import "net/net.gh" as net;
 pub import "sync/sync.gh" as sync;
+pub import "thread/thread.gh" as thread;
 
 test {
     import "os/os.gh";
@@ -84,6 +85,11 @@ test {
     import "time/time.gh";
     import "net/net.gh";
     import "sync/sync.gh";
+    import "thread/thread.gh";
+}
+
+@cfg (thread.SUPPORTED) {
+    pub const Thread = thread.Thread;
 }
 
 @cfg (os.HAS_BACKEND) {

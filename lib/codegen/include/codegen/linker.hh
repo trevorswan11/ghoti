@@ -73,6 +73,8 @@ struct extra_linker_options {
     bool debug_info{false};
     // Objects the build compiled from C, whose C library calls link from the target's C runtime
     gsl::span<const std::filesystem::path> c_objects{};
+    // Those of `objects` that are the program's own code units, which read each other's symbols
+    gsl::span<const std::filesystem::path> units{};
     // The symbol an executable starts at; unset is ghoti's own entry code for the target
     stdx::option<std::string> entry{};
     // The C runtime the link brings: the target's when asked, MinGW's when an archive needs it

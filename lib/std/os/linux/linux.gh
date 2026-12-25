@@ -51,6 +51,7 @@ const S_IFMT: u16 = 0o170000u16; /// file-type mask within `stx_mode`
 const S_IFDIR: u16 = 0o040000u16; /// directory
 
 // <asm-generic/mman-common.h>
+pub const PROT_NONE: usize = 0x0uz; /// pages can't be touched
 pub const PROT_READ: usize = 0x1uz; /// pages can be read
 pub const PROT_WRITE: usize = 0x2uz; /// pages can be written
 pub const MAP_PRIVATE: usize = 0x02uz; /// changes are private (copy-on-write)
@@ -99,6 +100,10 @@ const NS_PER_S: u64 = 1000000000;
     let NR_SCHED_YIELD: usize = 24uz;
     let NR_GETTID: usize = 186uz;
     let NR_FUTEX: usize = 202uz;
+    let NR_MPROTECT: usize = 10uz;
+    let NR_RT_SIGPROCMASK: usize = 14uz;
+    let NR_PRCTL: usize = 157uz;
+    let NR_SET_TID_ADDRESS: usize = 218uz;
 
     // System V AMD64 syscall ABI: nr in rax; args in rdi, rsi, rdx, r10, r8, r9;
     // result in rax; the `syscall` instruction clobbers rcx and r11.
@@ -243,6 +248,10 @@ const NS_PER_S: u64 = 1000000000;
     let NR_SCHED_YIELD: usize = 124uz;
     let NR_GETTID: usize = 178uz;
     let NR_FUTEX: usize = 98uz;
+    let NR_MPROTECT: usize = 226uz;
+    let NR_RT_SIGPROCMASK: usize = 135uz;
+    let NR_PRCTL: usize = 167uz;
+    let NR_SET_TID_ADDRESS: usize = 96uz;
 
     // AArch64 Linux syscall ABI: nr in x8; args in x0..x5; result in x0.
     /// `svc #0` clobbers no general registers beyond x0's result.
@@ -528,6 +537,12 @@ pub const free = fn(ptr: ^mut u8, len: usize): R(void) {
     return if (failed(ret)) .err(to_errno(ret)) else .ok;
 };
 
+/// Changes what the pages of `[ptr, ptr + len)` allow to `prot`. `ptr` must be page-aligned.
+pub const protect = fn(ptr: ^mut u8, len: usize, prot: usize): R(void) {
+    let ret = syscall3(NR_MPROTECT, @intFromPtr(ptr), len, prot);
+    return if (failed(ret)) .err(to_errno(ret)) else .ok;
+};
+
 /// Whether every page in `[ptr, ptr + len)` is mapped. `ptr` must be page-aligned.
 ///
 /// `msync` fails with `ENOMEM` when any part of the range is unmapped.
@@ -597,6 +612,163 @@ pub const futex_wait = fn(word: ^u32, expected: u32, timeout_ns: std.Option(u64)
 pub const futex_wake = fn(word: ^u32, count: u32): void {
     let most = @min(count, 0x7fffffff);
     _ = syscall3(NR_FUTEX, @intFromPtr(word), FUTEX_WAKE | FUTEX_PRIVATE_FLAG, most);
+};
+
+// <linux/sched.h>
+pub const CLONE_VM: usize = 0x100; /// share the address space
+pub const CLONE_FS: usize = 0x200; /// share the working directory and umask
+pub const CLONE_FILES: usize = 0x400; /// share the open files
+pub const CLONE_SIGHAND: usize = 0x800; /// share the signal handlers
+pub const CLONE_THREAD: usize = 0x10000; /// join the caller's thread group
+pub const CLONE_SYSVSEM: usize = 0x40000; /// share System V semaphore undo values
+pub const CLONE_SETTLS: usize = 0x80000; /// start with the thread pointer given
+pub const CLONE_PARENT_SETTID: usize = 0x100000; /// store the new thread's id before returning
+pub const CLONE_CHILD_CLEARTID: usize = 0x200000; /// clear that id and wake its futex at exit
+
+/// What a new thread runs, on its own stack.
+pub const ThreadEntry = extern fn(arg: usize) callconv(.c): void;
+
+/// Starts a thread with `clone(2)`: it runs `entry(arg)` from the top of `stack`, and exits
+/// without ending the process when `entry` returns.
+///
+/// Returns the new thread's id, or a negated `Errno`. `parent_tid`, `tls` and `child_tid` are
+/// read as `flags` says, and `stack` is the address just past the stack's highest byte.
+@[naked] pub const clone_thread = fn(
+    flags: usize,
+    stack: usize,
+    parent_tid: ^mut u32,
+    tls: usize,
+    child_tid: ^mut u32,
+    entry: ThreadEntry,
+    arg: usize,
+) callconv(.c): isize {
+    @cfg (arch == .x86_64) {
+        // The child finds `entry` and `arg` on its own stack, since it shares no registers
+        // with a caller. The kernel takes `child_tid` in r10 and `tls` in r8
+        asm {
+            template:
+                \\andq $-16, %%rsi
+                \\subq $16, %%rsi
+                \\movq %%r9, 0(%%rsi)
+                \\movq 8(%%rsp), %%rax
+                \\movq %%rax, 8(%%rsi)
+                \\movq %%r8, %%r10
+                \\movq %%rcx, %%r8
+                \\movl $56, %%eax
+                \\syscall
+                \\testq %%rax, %%rax
+                \\jz 1f
+                \\retq
+                \\1:
+                \\xorl %%ebp, %%ebp
+                \\popq %%rax
+                \\popq %%rdi
+                \\callq *%%rax
+                \\movl $60, %%eax
+                \\xorl %%edi, %%edi
+                \\syscall
+                \\ud2
+            ,
+            clobbers: ("memory"),
+            options: (volatile, noreturn, att),
+        };
+    } else {
+        // The arguments already sit where the kernel reads them, x0 to x4
+        asm {
+            template:
+                \\and x1, x1, #-16
+                \\stp x5, x6, [x1, #-16]!
+                \\mov x8, #220
+                \\svc #0
+                \\cbz x0, 1f
+                \\ret
+                \\1:
+                \\mov x29, xzr
+                \\mov x30, xzr
+                \\ldp x1, x0, [sp], #16
+                \\blr x1
+                \\mov x8, #93
+                \\mov x0, xzr
+                \\svc #0
+                \\brk #0
+            ,
+            clobbers: ("memory"),
+            options: (volatile, noreturn),
+        };
+    }
+};
+
+/// Unmaps `[base, base + len)` and ends the calling thread, for a thread that frees its own
+/// stack. Nothing runs between the two calls, since the stack is gone.
+@[naked] pub const unmap_and_exit_thread = fn(base: usize, len: usize) callconv(.c): noreturn {
+    @cfg (arch == .x86_64) {
+        asm {
+            template:
+                \\movl $11, %%eax
+                \\syscall
+                \\movl $60, %%eax
+                \\xorl %%edi, %%edi
+                \\syscall
+                \\ud2
+            ,
+            clobbers: ("memory"),
+            options: (volatile, noreturn, att),
+        };
+    } else {
+        asm {
+            template:
+                \\mov x8, #215
+                \\svc #0
+                \\mov x8, #93
+                \\mov x0, xzr
+                \\svc #0
+                \\brk #0
+            ,
+            clobbers: ("memory"),
+            options: (volatile, noreturn),
+        };
+    }
+};
+
+/// Blocks while `*word == expected`, until a wake that isn't marked private, as the one the
+/// kernel sends a thread's id word when the thread exits.
+pub const futex_wait_shared = fn(word: ^u32, expected: u32): void {
+    const FUTEX_WAIT: usize = 0;
+    _ = syscall4(NR_FUTEX, @intFromPtr(word), FUTEX_WAIT, expected, 0);
+};
+
+/// Tells the kernel which word to clear and wake when the calling thread exits, or none for 0.
+pub const set_tid_address = fn(word: usize): void {
+    _ = syscall1(NR_SET_TID_ADDRESS, word);
+};
+
+/// Holds back every signal on the calling thread from here on.
+pub const block_signals = fn(): void {
+    const SIG_BLOCK: usize = 0;
+    let all: u64 = std.math.max_int(u64);
+    _ = syscall4(NR_RT_SIGPROCMASK, SIG_BLOCK, @intFromPtr(^all), 0, @sizeOf(u64));
+};
+
+/// The most bytes of a thread's name the kernel keeps.
+pub const THREAD_NAME_MAX: usize = 15;
+
+/// Names the calling thread with the zero-terminated `name`, keeping its first
+/// `THREAD_NAME_MAX` bytes.
+pub const set_thread_name = fn(name: ^u8): void {
+    const PR_SET_NAME: usize = 15;
+    _ = syscall2(NR_PRCTL, PR_SET_NAME, @intFromPtr(name));
+};
+
+/// Reads the calling thread's name into `buf`, which holds `THREAD_NAME_MAX + 1` bytes or more,
+/// and returns the part before its terminator.
+pub const thread_name = fn(buf: []mut u8): []u8 {
+    const PR_GET_NAME: usize = 16;
+    @assert(buf.len > THREAD_NAME_MAX, "buf must hold a full name and its terminator");
+    buf[0] = 0;
+    _ = syscall2(NR_PRCTL, PR_GET_NAME, @intFromPtr(buf.ptr));
+    let mut len: usize = 0;
+    while (len < THREAD_NAME_MAX and buf[len] != 0) : (len += 1) {}
+    return buf[..len];
 };
 
 /// The kernel's id for the calling thread, which is the process id on the main thread.
