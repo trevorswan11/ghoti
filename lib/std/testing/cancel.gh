@@ -1,7 +1,7 @@
 //! Helpers for testing future and stream cancellation at every poll point.
 import std;
 
-const Option = builtin.Option;
+const Option = std.Option;
 
 /// Tracks scopes whose cleanups must run under `cancel_at_each`.
 /// Call `enter` when entering a scope and `defer leave` so every exit is counted.

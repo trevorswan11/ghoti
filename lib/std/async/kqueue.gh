@@ -4,8 +4,8 @@
 import std;
 
 const darwin = std.os.backend;
-const Waker = builtin.Waker;
-const Option = builtin.Option;
+const Waker = std.async.Waker;
+const Option = std.Option;
 const Allocator = std.mem.Allocator;
 const Handle = darwin.Handle;
 const Error = std.io.Error;

@@ -4,10 +4,10 @@
 import std;
 
 const win32 = std.os.backend;
-const Waker = builtin.Waker;
-const Option = builtin.Option;
-const Context = builtin.Context;
-const Poll = builtin.Poll;
+const Waker = std.async.Waker;
+const Option = std.Option;
+const Context = std.async.Context;
+const Poll = std.async.Poll;
 const Allocator = std.mem.Allocator;
 const Handle = win32.Handle;
 const Error = std.io.Error;
@@ -95,7 +95,7 @@ pub const waiting_for = fn(ev: &Loop, op: &mut Completion): Completed {
     return .{ .ev = ev, .op = op };
 };
 
-impl builtin.Future for Completed {
+impl std.async.Future for Completed {
     const Output = std.Result(usize, Error);
 }
 

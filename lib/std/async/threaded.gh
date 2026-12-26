@@ -7,10 +7,10 @@ import "loop.gh" as event_loop;
 
 const Allocator = std.mem.Allocator;
 const AllocError = std.mem.AllocError;
-const Context = builtin.Context;
-const Option = builtin.Option;
-const Poll = builtin.Poll;
-const Waker = builtin.Waker;
+const Context = std.async.Context;
+const Option = std.Option;
+const Poll = std.async.Poll;
+const Waker = std.async.Waker;
 const OutputOf = combinators.Output;
 const Task = event_loop.Task;
 const TaskCore = event_loop.TaskCore;
@@ -797,7 +797,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for ThreadedSleep {
+    impl std.async.Future for ThreadedSleep {
         const Output = void;
     }
 
@@ -845,7 +845,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for ThreadedReadyFor {
+    impl std.async.Future for ThreadedReadyFor {
         const Output = std.Result(void, std.io.Error);
     }
 
@@ -892,7 +892,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             };
         };
 
-        impl builtin.Future for ThreadedCompleted {
+        impl std.async.Future for ThreadedCompleted {
             const Output = std.Result(usize, std.io.Error);
         }
 
@@ -1084,7 +1084,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl(F: type) builtin.Future for InGroup(F) {
+    impl(F: type) std.async.Future for InGroup(F) {
         const Output = void;
     }
 
@@ -1124,7 +1124,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for ThreadedGroupWait {
+    impl std.async.Future for ThreadedGroupWait {
         const Output = void;
     }
 
@@ -1188,7 +1188,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for Turns {
+    impl std.async.Future for Turns {
         const Output = u32;
     }
 
@@ -1210,7 +1210,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for Stuck {
+    impl std.async.Future for Stuck {
         const Output = u32;
     }
 
@@ -1364,7 +1364,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for Local {
+    impl std.async.Future for Local {
         const Output = u32;
     }
 
@@ -1628,7 +1628,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for Awaited {
+    impl std.async.Future for Awaited {
         const Output = void;
     }
 

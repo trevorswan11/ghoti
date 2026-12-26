@@ -42,13 +42,13 @@ pub const lanes_of = fn(comptime V: type): comptime_int {
 /// Returns the widest vector register size (in bits) guaranteed for the target CPU, or `0` if none.
 const register_bits = fn(): comptime_int {
     @cfg (arch == .x86_64 or arch == .x86) {
-        if comptime (builtin.cpu.has(.avx512f)) {
+        if comptime (std.cpu.target.has(.avx512f)) {
             return 512;
         }
-        if comptime (builtin.cpu.has(.avx2) or builtin.cpu.has(.avx)) {
+        if comptime (std.cpu.target.has(.avx2) or std.cpu.target.has(.avx)) {
             return 256;
         }
-        if comptime (builtin.cpu.has(.sse2)) {
+        if comptime (std.cpu.target.has(.sse2)) {
             return 128;
         }
         return 0;
@@ -56,12 +56,12 @@ const register_bits = fn(): comptime_int {
         // Every AArch64 CPU has NEON, and SVE's registers are at least as wide
         return 128;
     } else @cfg (arch == .arm) {
-        return if comptime (builtin.cpu.has(.neon)) 128 else 0;
+        return if comptime (std.cpu.target.has(.neon)) 128 else 0;
     } else @cfg (arch == .riscv64 or arch == .riscv32) {
         // The `v` extension's registers are at least 128 bits wide
-        return if comptime (builtin.cpu.has(.v)) 128 else 0;
+        return if comptime (std.cpu.target.has(.v)) 128 else 0;
     } else @cfg (arch == .wasm32 or arch == .wasm64) {
-        return if comptime (builtin.cpu.has(.simd128)) 128 else 0;
+        return if comptime (std.cpu.target.has(.simd128)) 128 else 0;
     } else {
         return 0;
     }

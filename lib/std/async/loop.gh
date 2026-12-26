@@ -3,10 +3,10 @@ import std;
 @[testing] const testing = std.testing;
 import "combinators.gh" as combinators;
 
-const Context = builtin.Context;
-const Poll = builtin.Poll;
-const Option = builtin.Option;
-const Waker = builtin.Waker;
+const Context = std.async.Context;
+const Poll = std.async.Poll;
+const Option = std.Option;
+const Waker = std.async.Waker;
 const Duration = std.time.Duration;
 const Instant = std.time.Instant;
 const Allocator = std.mem.Allocator;
@@ -395,7 +395,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
         };
     };
 
-    impl(E: type, R: type) builtin.Future for Blocking(E, R) {
+    impl(E: type, R: type) std.async.Future for Blocking(E, R) {
         const Output = R;
     }
 
@@ -1057,7 +1057,7 @@ pub const ReadyFor = struct {
     };
 };
 
-impl builtin.Future for ReadyFor {
+impl std.async.Future for ReadyFor {
     const Output = std.Result(void, std.io.Error);
 }
 
@@ -1178,7 +1178,7 @@ impl(T: type) std.Deinit for Task(T) {
     };
 }
 
-impl(T: type) builtin.Future for Task(T) {
+impl(T: type) std.async.Future for Task(T) {
     const Output = T;
 }
 
@@ -1251,7 +1251,7 @@ test Task "a detached task runs on and frees itself" {
         };
     };
 
-    impl builtin.Future for KeepWaker {
+    impl std.async.Future for KeepWaker {
         const Output = void;
     }
 }
@@ -1358,7 +1358,7 @@ pub const CancelTask = fn(comptime T: type): type {
     };
 };
 
-impl(T: type) builtin.Future for CancelTask(T) {
+impl(T: type) std.async.Future for CancelTask(T) {
     const Output = Option(T);
 }
 
@@ -1511,7 +1511,7 @@ pub const GroupWait = struct {
     };
 };
 
-impl builtin.Future for GroupWait {
+impl std.async.Future for GroupWait {
     const Output = void;
 }
 
@@ -1548,7 +1548,7 @@ impl builtin.Future for GroupWait {
     };
 };
 
-impl builtin.Future for Sleep {
+impl std.async.Future for Sleep {
     const Output = void;
 }
 
@@ -1606,7 +1606,7 @@ pub const Timeout = fn(comptime S: type, comptime F: type): type {
     };
 };
 
-impl(S: type, F: type) builtin.Future for Timeout(S, F) {
+impl(S: type, F: type) std.async.Future for Timeout(S, F) {
     const Output = Option(OutputOf(F));
 }
 
@@ -1752,7 +1752,7 @@ test Executor "is what code is written against, and `Loop` is one" {
         };
     };
 
-    impl builtin.Future for Awaited {
+    impl std.async.Future for Awaited {
         const Output = void;
     }
 
