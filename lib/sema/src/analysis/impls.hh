@@ -194,6 +194,9 @@ class impls {
     // Whether the interface `call` of an impl names `param`, directly or in a ctor call inside
     [[nodiscard]] auto pattern_mentions(const impl_entry& entry, inst_id call, inst_id param)
         -> result<bool>;
+    // The module `inst` of an impl's target names, as `std.sync` does
+    [[nodiscard]] auto module_named(const impl_entry& entry, inst_id inst)
+        -> result<stdx::option<module_ref>>;
     // The ctor an impl target's call names, with the arguments written
     [[nodiscard]] auto called_ctor(const impl_entry& entry, inst_id call)
         -> result<stdx::option<ctor_call>>;

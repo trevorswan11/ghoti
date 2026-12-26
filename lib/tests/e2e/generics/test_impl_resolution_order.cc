@@ -1,6 +1,7 @@
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
@@ -523,6 +524,37 @@ TEST_CASE("A parameterized impl only expands for its own module's type construct
     std::string padding;
     for (usize i{0}; i < count; ++i) { padding += fmt::format("const pad{} = {};\n", i, i); }
     helpers::expect_accepted(fmt::format(fmt::runtime(source), padding));
+}
+
+TEST_CASE("An impl's target may be named through several modules") {
+    const std::string_view target{GENERATE("root.sub.Box(T)", "Box(T)")};
+    CAPTURE(target);
+    CHECK(helpers::compile_and_run(
+              R"(
+        import "box.gh" as box;
+        import "shown.gh" as shown;
+        pub const main = fn(): i32 {
+            let b: box.Box(i32) = .{ .v = 7 };
+            return shown.show(&b);
+        };
+    )",
+              {mock_file{
+                   "box.gh",
+                   "pub const Box = fn(comptime T: type): type { return struct { pub v: T }; };",
+                   "box"},
+               mock_file{"sub.gh", "import \"box.gh\" as box; pub const Box = box.Box;", "sub"},
+               mock_file{"root.gh", "pub import \"sub.gh\" as sub;", "root"},
+               mock_file{"shown.gh",
+                         fmt::format(R"(
+        import "root.gh" as root;
+        const Box = root.sub.Box;
+        const Unused = Box(u8);
+        pub const Show = interface {{ pub const value = fn(&self): i32; }};
+        impl(T: type) Show for {} {{ pub const value = fn(&self): i32 {{ return self.v; }}; }}
+        pub const show = fn(s: &impl Show): i32 {{ return s.value(); }};
+    )",
+                                     target),
+                         "shown"}}) == 7);
 }
 
 } // namespace ghoti::tests

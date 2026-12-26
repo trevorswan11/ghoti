@@ -559,6 +559,49 @@ auto comp::impls::impl_params_for(const impl_entry&                     entry,
     return stdx::option<std::vector<ip::index>>{std::move(values)};
 }
 
+namespace {
+
+// The object `inst` takes a member of, through the load of one
+[[nodiscard]] auto member_object(const module_t& m, inst_id inst) -> stdx::option<inst_id> {
+    const auto read{m.tag_of(inst) == tag::load ? as_inst(m.data_of(inst).un.operand)
+                                                : stdx::option<inst_id>{inst}};
+    if (!read || (m.tag_of(*read) != tag::field_val && m.tag_of(*read) != tag::field_ptr)) {
+        return stdx::none;
+    }
+    record_reader rec{m, m.data_of(*read).pl.extra};
+    return as_inst(*rec.ref_field());
+}
+
+// Whether `inst` is a declaration's name or a path such as `std.sync.Mutex`
+[[nodiscard]] auto names_through_modules(const module_t& m, inst_id inst) -> bool {
+    if (m.tag_of(inst) == tag::decl_val) { return true; }
+    const auto object{member_object(m, inst)};
+    return object && names_through_modules(m, *object);
+}
+
+} // namespace
+
+auto comp::impls::module_named(const impl_entry& entry, inst_id inst)
+    -> result<stdx::option<module_ref>> {
+    const auto& m{*entry.owner->uir};
+    if (m.tag_of(inst) == tag::decl_val) {
+        analyzer   a{c_, *entry.owner};
+        const auto named{TRY(analysis::decls{a}.analyze_decl(decl_id{m.data_of(inst).un.aux}))};
+        const auto module{named.as_opt<module_ref>()};
+        return module ? stdx::option<module_ref>{*module} : stdx::none;
+    }
+    const auto object{member_object(m, inst)};
+    const auto holder{object ? TRY(module_named(entry, *object)) : stdx::none};
+    if (!holder) { return stdx::option<module_ref>{}; }
+    const auto    read{m.tag_of(inst) == tag::load ? *as_inst(m.data_of(inst).un.operand) : inst};
+    record_reader rec{m, m.data_of(read).pl.extra};
+    rec.skip_ref();
+    const auto member{TRY(
+        comp::modules{c_}.module_member(*holder, rec.str_field(), *entry.owner, m.src_of(inst)))};
+    const auto module{member.as_opt<module_ref>()};
+    return module ? stdx::option<module_ref>{*module} : stdx::none;
+}
+
 auto comp::impls::called_ctor(const impl_entry& entry, inst_id call)
     -> result<stdx::option<ctor_call>> {
     // The ctor is a declaration of this module, or a member of an imported one as `std.Option`
@@ -577,7 +620,7 @@ auto comp::impls::called_ctor(const impl_entry& entry, inst_id call)
             // A declaration may alias a ctor declared elsewhere, as `const Result = std.Result`
             const auto& d{m.decl_at(decl)};
             const auto  init{d.value_body ? yielded_inst(m, m.body(d.value_body)) : stdx::none};
-            if (init && (m.tag_of(*init) == tag::field_val || m.tag_of(*init) == tag::decl_val)) {
+            if (init && names_through_modules(m, *init)) {
                 analyzer   a{c_, *entry.owner};
                 const auto named{TRY(analysis::decls{a}.analyze_decl(decl))};
                 if (const auto g{named.as_opt<generic_ref>()}) {
@@ -589,18 +632,13 @@ auto comp::impls::called_ctor(const impl_entry& entry, inst_id call)
     } else {
         const auto name{rec.str_field()};
         rec.skip_u32().skip_ref();
-        if (callee && m.tag_of(*callee) == tag::decl_val) {
-            analyzer   a{c_, *entry.owner};
-            const auto object{
-                TRY(analysis::decls{a}.analyze_decl(decl_id{m.data_of(*callee).un.aux}))};
-            // The member may alias the ctor, so the generic it names is the one matched
-            if (const auto module{object.as_opt<module_ref>()}) {
-                const auto member{
-                    TRY(comp::modules{c_}.module_member(*module, name, *entry.owner, src))};
-                if (const auto g{member.as_opt<generic_ref>()}) {
-                    ctor_decl.emplace(g->fn->decl);
-                    ctor_unit = g->fn->owner.get();
-                }
+        // The member may alias the ctor, so the generic it names is the one matched
+        if (const auto module{callee ? TRY(module_named(entry, *callee)) : stdx::none}) {
+            const auto member{
+                TRY(comp::modules{c_}.module_member(*module, name, *entry.owner, src))};
+            if (const auto g{member.as_opt<generic_ref>()}) {
+                ctor_decl.emplace(g->fn->decl);
+                ctor_unit = g->fn->owner.get();
             }
         }
     }
