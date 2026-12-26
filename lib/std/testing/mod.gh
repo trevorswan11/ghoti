@@ -691,7 +691,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
             },
         );
         expect_contains(printed, "  expect failed: one beats two\n    at ")?;
-        expect_contains(printed, "testing.gh:")?;
+        expect_contains(printed, "mod.gh:")?;
     }
 
     test expect_equal "reports both values" {

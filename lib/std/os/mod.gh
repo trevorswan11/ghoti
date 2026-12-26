@@ -7,19 +7,19 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     (os == .linux and (arch == .x86_64 or arch == .aarch64)));
 
 @cfg (os == .macos) {
-    pub import "darwin/darwin.gh" as backend;
+    pub import darwin as backend;
     test {
-        import "darwin/darwin.gh";
+        import darwin as _;
     }
 } else @cfg (os == .windows) {
-    pub import "win32/win32.gh" as backend;
+    pub import win32 as backend;
     test {
-        import "win32/win32.gh";
+        import win32 as _;
     }
 } else @cfg (HAS_BACKEND and os == .linux) {
-    pub import "linux/linux.gh" as backend;
+    pub import linux as backend;
     test {
-        import "linux/linux.gh";
+        import linux as _;
     }
 }
 
