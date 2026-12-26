@@ -239,11 +239,18 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             return self.started;
         };
 
+        /// How many tasks there are that haven't been freed, as of now
+        pub const task_count = fn(&self): usize {
+            self.lock.lock();
+            defer self.lock.unlock();
+            return self.tasks;
+        };
+
         /// Starts `future` as a task, which a worker polls first as soon as one is free
         pub const spawn = fn(&self, future: auto): std.Result(
             Task(OutputOf(@TypeOf(future))),
             AllocError
-        ) where @TypeOf(future): std.Send + std.Owned, OutputOf(@TypeOf(future)): std.Send {
+        ) where @TypeOf(future): std.Send, OutputOf(@TypeOf(future)): std.Send {
             const F = @TypeOf(future);
             let task = self.allocator.create(Box(F))?;
             self.lock.lock();
@@ -482,6 +489,573 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 };
+
+@cfg (std.thread.SUPPORTED) {
+    const Duration = std.time.Duration;
+    const Instant = std.time.Instant;
+    const Executor = event_loop.Executor;
+    const Interest = event_loop.Interest;
+    const Timer = event_loop.Timer;
+    const Core = ThreadedCore(std.thread.OsWorkers);
+
+    /// How a `ThreadedLoop` is set up.
+    pub const ThreadedConfig = struct {
+        /// How many workers poll tasks. `.none` is one for each processor.
+        pub threads: std.Option(usize) = .none,
+        /// Bytes of stack for each worker
+        pub stack_size: usize = 16 * 1024 * 1024,
+    };
+
+    /// Why a `ThreadedLoop` couldn't be made: the OS refused its poller, or there was no memory
+    pub const InitError = std.io.Error || AllocError;
+
+    /// What the thread in `run` owns and the workers reach: the timers and the poller, behind
+    /// one lock that the thread in `run` holds while it waits for I/O.
+    const Io = struct {
+        lock: std.sync.RawMutex,
+        mut timers: event_loop.TimerList,
+        mut poller: event_loop.Poller,
+        /// How many threads want the lock, which the thread in `run` makes way for
+        wanted: std.Atomic(usize),
+        /// Whether the thread in `run` is in the poller, or about to be
+        waiting: std.Atomic(bool),
+        /// Set by the root future's waker
+        root_woken: std.Atomic(bool),
+        /// How many wakes are promised from outside the loop
+        outside: std.Atomic(usize),
+        mut blocking: std.thread.Pool,
+        allocator: Allocator,
+
+        /// Takes the lock from a thread that isn't the one in `run`, which is woken from the
+        /// poller to give it up
+        const enter = fn(&self): void {
+            _ = self.wanted.fetch_add(1, .seq_cst);
+            if (self.waiting.load(.seq_cst)) self.poller.nudge();
+            self.lock.lock();
+        };
+
+        const leave = fn(&self): void {
+            self.lock.unlock();
+            _ = self.wanted.fetch_sub(1, .seq_cst);
+        };
+
+        /// Wakes the thread in `run` if it is in the poller
+        const rouse = fn(&self): void {
+            if (self.waiting.load(.seq_cst)) self.poller.nudge();
+        };
+
+        const wake_root = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
+            let io = @ptrCast(^Io, ctx);
+            io.root_woken.store(true, .seq_cst);
+            io.rouse();
+        };
+    };
+
+    /// An event loop whose tasks run on several worker threads.
+    ///
+    /// ```ghoti
+    /// let mut ev: std.async.ThreadedLoop = .init(allocator, .{})?;
+    /// defer ev.deinit();
+    /// let out = ev.run(serve(&ev))?;
+    /// ```
+    ///
+    /// - It is an `Executor`, as `Loop` is, so code written against the interface runs on both
+    /// - `spawn` takes a future that is `Send`, since any worker may poll it, and two tasks may
+    ///   run at the same moment. It may borrow, as on a `Loop`: a task finishes before what it
+    ///   borrows goes away, the loop itself included
+    /// - The thread that calls `run` polls the future it is given and drives the timers and
+    ///   the I/O. That future need not be `Send`. Timers fire only while `run` is running
+    /// - `allocator` is used from every thread, so it must be safe for that
+    @[move_only] pub const ThreadedLoop = struct {
+        core: ^mut Core,
+        io: ^mut Io,
+
+        /// A loop with `config`'s workers started
+        pub const init = fn(allocator: Allocator, config: ThreadedConfig): std.Result(
+            ThreadedLoop,
+            InitError
+        ) {
+            let io = allocator.create(Io)?;
+            errdefer allocator.destroy(io);
+            // Each part is made in place, so that what was made is undone if a later one fails
+            io.poller = event_loop.Poller.init()?;
+            errdefer io.poller.deinit(allocator);
+            io.blocking = std.thread.Pool.new(
+                allocator,
+                .{
+                    .max_threads = .some(event_loop.BLOCKING_THREADS),
+                    .min_threads = .some(0),
+                    .name = .some("blocking"),
+                },
+            )?;
+            errdefer io.blocking.deinit();
+            let core = Core.create(
+                allocator,
+                .{
+                    .threads = config.threads,
+                    .name = .some("async"),
+                    .stack_size = config.stack_size,
+                },
+            )?;
+            io.lock = .new();
+            io.timers = .{};
+            io.wanted = .new(0);
+            io.waiting = .new(false);
+            io.root_woken = .new(false);
+            io.outside = .new(0);
+            io.allocator = allocator;
+            return .ok(.{ .core = core, .io = io });
+        };
+
+        /// Lets the loop go: blocking calls still running end first, then the workers. Every
+        /// task has been awaited, cancelled or detached and has finished by then.
+        pub const deinit = fn(&mut self): void {
+            let io = std.mem.replace(&mut self.io, nullptr);
+            if (io == nullptr) return;
+            // A call that is still running wakes a task when it returns
+            io.blocking.deinit();
+            Core.destroy(std.mem.replace(&mut self.core, nullptr));
+            io.poller.deinit(io.allocator);
+            io.allocator.destroy(io);
+        };
+
+        /// The time on the OS's monotonic clock
+        pub const now = fn(&self): Instant {
+            _ = self;
+            return .now();
+        };
+
+        /// How many workers poll tasks
+        pub const workers = fn(&self): usize {
+            return self.core.workers();
+        };
+
+        /// Polls `future` on the calling thread until it is ready, and runs the loop's timers
+        /// and I/O meanwhile, while the workers run its tasks.
+        ///
+        /// It panics if `future` is pending with nothing left that could wake it: no task, no
+        /// timer, no I/O, and no wake expected from outside.
+        pub const run = fn(&self, future: auto): std.Result(
+            OutputOf(@TypeOf(future)),
+            std.io.Error
+        ) {
+            let io = self.io;
+            let mut running = move future;
+            let mut cx: Context = .{
+                .waker = .{ .ctx = @ptrCast(^mut opaque, io), .wake_fn = Io.wake_root },
+            };
+            io.root_woken.store(true, .seq_cst);
+            loop {
+                if (io.root_woken.swap(false, .seq_cst)) {
+                    match (running.poll(&mut cx)) {
+                        .ready(|out|) => return .ok(move out),
+                        .pending => {},
+                    }
+                }
+                // Each due timer is taken under the lock and woken outside it
+                loop {
+                    io.lock.lock();
+                    let due = io.timers.pop_due(Instant.now());
+                    io.lock.unlock();
+                    let .some(|waker|) = due else break;
+                    waker.wake();
+                }
+
+                io.lock.lock();
+                // A thread that wants the lock said so before it asked, and gets it first
+                if (io.root_woken.load(.seq_cst) or io.wanted.load(.seq_cst) != 0) {
+                    io.lock.unlock();
+                    if (io.wanted.load(.seq_cst) != 0) std.thread.yield_now();
+                    continue;
+                }
+                let idle = io.timers.is_empty() and io.poller.waiting == 0 and
+                    io.outside.load(.seq_cst) == 0;
+                // A task wakes whoever waits for it before it is freed, so the flag is read
+                // after the count: no task left and no wake means none is coming
+                if (idle and self.core.task_count() == 0 and !io.root_woken.load(.seq_cst)) {
+                    io.lock.unlock();
+                    @panic("the loop has nothing left that could wake the future it runs");
+                }
+                io.waiting.store(true, .seq_cst);
+                if (io.root_woken.load(.seq_cst) or io.wanted.load(.seq_cst) != 0) {
+                    io.waiting.store(false, .seq_cst);
+                    io.lock.unlock();
+                    continue;
+                }
+                let waited = io.poller.wait(io.timers.timeout_ms(Instant.now()));
+                io.waiting.store(false, .seq_cst);
+                io.lock.unlock();
+                waited?;
+            }
+        };
+
+        /// Starts `future` as a task of its own on the workers, and gives the handle that
+        /// awaits its output
+        pub const spawn = fn(&self, future: auto): std.Result(
+            Task(OutputOf(@TypeOf(future))),
+            AllocError
+        ) where @TypeOf(future): std.Send, OutputOf(@TypeOf(future)): std.Send {
+            return self.core.spawn(move future);
+        };
+
+        /// A future that completes after `duration`, starting on its first poll
+        pub const sleep = fn(&self, duration: Duration): ThreadedSleep {
+            return .{
+                .io = self.io,
+                .duration = duration,
+                .timer = .{ .deadline = .{ .nanos = 0 }, .waker = undefined },
+            };
+        };
+
+        /// A group with no tasks in it yet
+        pub const group = fn(&self): ThreadedGroup {
+            return .{
+                .core = self.core,
+                .lock = .new(),
+                .members = nullptr,
+                .count = 0,
+                .cancelling = false,
+                .waiter = .none,
+            };
+        };
+
+        /// A future that waits until `fd` is ready for `interest`
+        pub const ready_for = fn(&self, fd: i32, interest: Interest): ThreadedReadyFor {
+            return .{ .io = self.io, .fd = fd, .interest = interest };
+        };
+
+        /// Stops watching `fd` before it is closed, with no task waiting on it
+        pub const forget = fn(&self, fd: i32): void {
+            self.io.enter();
+            self.io.poller.forget(fd);
+            self.io.leave();
+        };
+
+        pub const expect_wake = fn(&self): void {
+            _ = self.io.outside.fetch_add(1, .seq_cst);
+        };
+
+        pub const wake_arrived = fn(&self): void {
+            _ = self.io.outside.fetch_sub(1, .seq_cst);
+            self.io.rouse();
+        };
+
+        /// The pool `blocking` runs its calls on, apart from the workers that poll tasks
+        pub const blocking_pool = fn(&self): std.Result(&std.thread.Pool, AllocError) {
+            return .ok(&self.io.blocking);
+        };
+    };
+
+    impl Executor for ThreadedLoop {
+        const Sleep = ThreadedSleep;
+        const Group = ThreadedGroup;
+        const ReadyFor = ThreadedReadyFor;
+    }
+
+    // Everything it reaches is behind a lock or atomic
+    impl std.Send for ThreadedLoop {}
+
+    impl std.Sync for ThreadedLoop {}
+
+    /// Future returned by `ThreadedLoop.sleep`
+    @[pinned] pub const ThreadedSleep = struct {
+        io: ^Io,
+        duration: Duration,
+        timer: Timer,
+        started: bool = false,
+
+        pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
+            if (!self.started) {
+                self.started = true;
+                if (self.duration == Duration.ZERO) return .ready;
+                self.timer.deadline = Instant.now().after(self.duration);
+                self.timer.waker = cx.waker;
+                self.io.enter();
+                self.io.timers.add(^mut self.timer);
+                self.io.leave();
+                return .pending;
+            }
+            // The thread in `run` takes a due timer off the list under the same lock
+            self.io.enter();
+            defer self.io.leave();
+            if (!self.timer.linked) return .ready;
+            self.timer.waker = cx.waker;
+            return .pending;
+        };
+
+        /// Cancels at once. `.some` if the time had already passed.
+        pub const poll_cancel = fn(&mut self, _: &mut Context): Poll(Option(void)) {
+            if (!self.started) return .ready(.none);
+            if (self.duration == Duration.ZERO) return .ready(.some);
+            self.io.enter();
+            defer self.io.leave();
+            if (self.timer.linked) {
+                self.io.timers.remove(^mut self.timer);
+                return .ready(.none);
+            }
+            return .ready(.some);
+        };
+    };
+
+    impl builtin.Future for ThreadedSleep {
+        const Output = void;
+    }
+
+    // It reaches the loop's timers, which are locked
+    impl std.Send for ThreadedSleep {}
+
+    /// Future returned by `ThreadedLoop.ready_for`
+    pub const ThreadedReadyFor = struct {
+        io: ^Io,
+        fd: i32,
+        interest: Interest,
+        armed: bool = false,
+
+        pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(void, std.io.Error)) {
+            let io = self.io;
+            io.enter();
+            defer io.leave();
+            if (!self.armed) {
+                if (io.poller.arm(io.allocator, self.fd, self.interest, cx.waker).err_value()) |e| {
+                    return .ready(.err(e));
+                }
+                self.armed = true;
+                return .pending;
+            }
+            if (io.poller.still_waiting(self.fd, self.interest, cx.waker)) return .pending;
+            self.armed = false;
+            return .ready(.ok);
+        };
+
+        /// Disarms at once. `.some(.ok)` if the descriptor became ready anyway.
+        pub const poll_cancel = fn(
+            &mut self,
+            cx: &mut Context,
+        ): Poll(Option(std.Result(void, std.io.Error))) {
+            if (!self.armed) return .ready(.none);
+            self.armed = false;
+            let io = self.io;
+            io.enter();
+            defer io.leave();
+            if (io.poller.still_waiting(self.fd, self.interest, cx.waker)) {
+                io.poller.disarm(self.fd, self.interest);
+                return .ready(.none);
+            }
+            return .ready(.some(.ok));
+        };
+    };
+
+    impl builtin.Future for ThreadedReadyFor {
+        const Output = std.Result(void, std.io.Error);
+    }
+
+    impl std.Send for ThreadedReadyFor {}
+
+    /// A task's place in its group's list, which lives in the task and so never moves
+    const Member = struct {
+        next: ^mut Member,
+        prev: ^mut Member,
+        waker: Option(Waker),
+        linked: bool,
+    };
+
+    /// A set of tasks on a `ThreadedLoop` that are waited for or cancelled together. Their
+    /// outputs are discarded.
+    ///
+    /// It is pinned, since each of its tasks points back at it: declare it where it stays,
+    /// often with `defer group.cancel().await`.
+    @[pinned] pub const ThreadedGroup = struct {
+        core: ^Core,
+        lock: std.sync.RawMutex,
+        /// The tasks that have been polled at least once and haven't finished
+        mut members: ^mut Member,
+        /// The tasks that haven't finished, polled yet or not
+        mut count: usize,
+        mut cancelling: bool,
+        /// Who waits for the group to be empty
+        mut waiter: Option(Waker),
+
+        /// Starts `future` as a task of the group
+        pub const spawn = fn(&mut self, future: auto): std.Result(void, AllocError) where
+            @TypeOf(future): std.Send {
+            self.lock.lock();
+            self.count += 1;
+            self.lock.unlock();
+            let started = self.core.spawn(InGroup(@TypeOf(future)){
+                .group = .{ .at = ^*self },
+                .inner = move future,
+                .member = .{ .next = nullptr, .prev = nullptr, .waker = .none, .linked = false },
+            });
+            let .ok(|task|) = move started else {
+                self.lock.lock();
+                self.count -= 1;
+                self.lock.unlock();
+                return .err(.out_of_memory);
+            }
+            (move task).detach();
+            return .ok;
+        };
+
+        /// How many of the group's tasks haven't finished
+        pub const len = fn(&self): usize {
+            self.lock.lock();
+            defer self.lock.unlock();
+            return self.count;
+        };
+
+        /// A future that waits for every task, those spawned while it waits among them
+        pub const wait = fn(&mut self): ThreadedGroupWait {
+            return .{ .group = ^*self, .cancelling = false };
+        };
+
+        /// A future that cancels every task and waits for them to stop
+        pub const cancel = fn(&mut self): ThreadedGroupWait {
+            return .{ .group = ^*self, .cancelling = true };
+        };
+
+        /// Marks the group as cancelling and wakes each task, which polls its cancellation next
+        const cancel_all = fn(&self): void {
+            self.lock.lock();
+            self.cancelling = true;
+            let mut at = self.members;
+            while (at != nullptr) : (at = at.next) {
+                if (at.waker) |waker| waker.wake();
+            }
+            self.lock.unlock();
+        };
+    };
+
+    /// Where a group is, for its tasks
+    const GroupReach = struct { at: ^ThreadedGroup };
+
+    // The group is locked, and outlives its tasks
+    impl std.Send for GroupReach {}
+
+    /// A group's task: the future it was given, and its place in the group
+    const InGroup = fn(comptime F: type): type {
+        return struct {
+            group: GroupReach,
+            inner: F,
+            member: Member,
+
+            /// Notes who to wake for a cancel, and says whether one has come
+            const check_in = fn(&mut self, cx: &mut Context): bool {
+                let group = self.group.at;
+                group.lock.lock();
+                defer group.lock.unlock();
+                if (!self.member.linked) {
+                    self.member.linked = true;
+                    self.member.prev = nullptr;
+                    self.member.next = group.members;
+                    if (group.members != nullptr) group.members.prev = ^mut self.member;
+                    group.members = ^mut self.member;
+                }
+                self.member.waker = .some(cx.waker);
+                return group.cancelling;
+            };
+
+            /// Leaves the group, and wakes whoever waits for it once it is empty
+            const check_out = fn(&mut self): void {
+                let group = self.group.at;
+                group.lock.lock();
+                if (self.member.linked) {
+                    if (self.member.prev != nullptr) {
+                        self.member.prev.next = self.member.next;
+                    } else {
+                        group.members = self.member.next;
+                    }
+                    if (self.member.next != nullptr) self.member.next.prev = self.member.prev;
+                    self.member.linked = false;
+                }
+                group.count -= 1;
+                let waiter =
+                    if (group.count == 0) std.mem.replace(&mut group.waiter, .none) else .none;
+                group.lock.unlock();
+                if (waiter) |waker| waker.wake();
+            };
+
+            pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
+                if (self.check_in(cx)) return self.stop(cx);
+                match (self.inner.poll(cx)) {
+                    .ready(|out|) => {
+                        let mut left = move out;
+                        std.release(&mut left, self.group.at.core.allocator);
+                        self.check_out();
+                        return .ready;
+                    },
+                    .pending => return .pending,
+                }
+            };
+
+            pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
+                _ = self.check_in(cx);
+                return match (self.stop(cx)) {
+                    .ready => .ready(.none),
+                    .pending => .pending,
+                };
+            };
+
+            /// Polls the future's cancellation, and leaves the group when it has stopped
+            const stop = fn(&mut self, cx: &mut Context): Poll(void) {
+                match (self.inner.poll_cancel(cx)) {
+                    .ready(|out|) => {
+                        let mut left = move out;
+                        std.release(&mut left, self.group.at.core.allocator);
+                        self.check_out();
+                        return .ready;
+                    },
+                    .pending => return .pending,
+                }
+            };
+        };
+    };
+
+    impl(F: type) builtin.Future for InGroup(F) {
+        const Output = void;
+    }
+
+    // Its place in the group is only touched under the group's lock
+    impl(F: type) std.Send for InGroup(F) where F: std.Send {}
+
+    /// Future returned by `ThreadedGroup.wait` and `cancel`
+    pub const ThreadedGroupWait = struct {
+        group: ^ThreadedGroup,
+        cancelling: bool,
+        /// Whether the cancel has been sent
+        sent: bool = false,
+
+        pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
+            let group = self.group;
+            if (self.cancelling and !self.sent) {
+                self.sent = true;
+                group.cancel_all();
+            }
+            group.lock.lock();
+            defer group.lock.unlock();
+            if (group.count == 0) {
+                group.waiter = .none;
+                return .ready;
+            }
+            group.waiter = .some(cx.waker);
+            return .pending;
+        };
+
+        /// Cancels every task of the group and waits for them to stop
+        pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
+            self.cancelling = true;
+            return match (self.poll(cx)) {
+                .ready => .ready(.none),
+                .pending => .pending,
+            };
+        };
+    };
+
+    impl builtin.Future for ThreadedGroupWait {
+        const Output = void;
+    }
+
+    impl std.Send for ThreadedGroupWait {}
+}
 
 @cfg (std.os.HAS_BACKEND and testing) {
     const explorer = std.sync.testing;
@@ -730,5 +1304,341 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             let n: u32 = 1;
             _ = core.spawn(Local{ .at = ^n });
         }))?;
+    }
+}
+
+@cfg (std.os.HAS_BACKEND and testing) {
+    const Small: ThreadedConfig = .{ .threads = .some(4), .stack_size = 256 * 1024 };
+
+    /// Written against any executor: spawns, sleeps, times out, groups and blocks
+    const on_any = async fn(ev: &impl Executor): std.Result(u64, AllocError) {
+        let double = ev.spawn(async fn(): u64 {
+            return 21 * 2;
+        }())?;
+        ev.sleep(Duration.from_millis(5)).await;
+        let late = ev.timeout(Duration.from_millis(1), ev.sleep(Duration.from_millis(200))).await;
+        let mut tasks = ev.group();
+        tasks.spawn(async fn(): void {}())?;
+        tasks.wait().await;
+        let hashed = ev.blocking(fn(): u64 {
+            return 100;
+        })?;
+        return .ok((move double).await + (move hashed).await + @intFromBool(late.is_none()));
+    };
+
+    test ThreadedLoop "runs what is written against `Executor`, as a `Loop` does" {
+        comptime testing.expect(@implements(ThreadedLoop, Executor))?;
+        comptime testing.expect(@implements(ThreadedLoop, std.Sync))?;
+        comptime testing.expect(!@implements(ThreadedLoop, std.Copy))?;
+        let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
+        defer ev.deinit();
+        testing.expect_equal(ev.workers(), 4)?;
+        testing.expect_equal(ev.run(on_any(&ev))??, 143)?;
+
+        let mut single = event_loop.Loop.init(testing.allocator)?;
+        defer single.deinit();
+        testing.expect_equal(single.run(on_any(&single))??, 143)?;
+    }
+
+    /// Records the order things happened in, from any worker
+    const Order = struct {
+        entries: std.Mutex([16]u32) = .new(@splat(0)),
+        len: std.Atomic(usize) = .new(0),
+
+        const add = fn(&self, tag: u32): void {
+            let mut guard = self.entries.lock();
+            defer guard.unlock();
+            let at = self.len.fetch_add(1, .seq_cst);
+            guard.get()[at] = tag;
+        };
+
+        const is = fn(&self, want: []u32): bool {
+            let mut guard = self.entries.lock();
+            defer guard.unlock();
+            return std.mem.eql(u32, guard.get()[..self.len.load(.seq_cst)], want);
+        };
+    };
+
+    const nap = async fn(ev: &ThreadedLoop, ms: u64, order: &Order, tag: u32): u32 {
+        ev.sleep(Duration.from_millis(ms)).await;
+        order.add(tag);
+        return tag;
+    };
+
+    const three_naps = async fn(ev: &ThreadedLoop, order: &Order): std.Result(u32, AllocError) {
+        let a = ev.spawn(nap(ev, 120, order, 3))?;
+        let b = ev.spawn(nap(ev, 20, order, 1))?;
+        let c = ev.spawn(nap(ev, 70, order, 2))?;
+        return .ok((move a).await + (move b).await * 10 + (move c).await * 100);
+    };
+
+    test ThreadedLoop "fires timers set on its workers in the order of their deadlines" {
+        let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
+        defer ev.deinit();
+        let order: Order = .{};
+        let start = Instant.now();
+        testing.expect_equal(ev.run(three_naps(&ev, &order))??, 3 + 10 + 200)?;
+        testing.expect(order.is(&.{ 1, 2, 3 }))?;
+        testing.expect(start.elapsed() >= Duration.from_millis(120))?;
+    }
+
+    const add_some = async fn(ev: &ThreadedLoop, from: u64): u64 {
+        let mut total: u64 = 0;
+        for (from..from + 50) |i| {
+            total += i;
+            if (i % 8 == 0) std.async.yield_now().await;
+        }
+        ev.sleep(Duration.ZERO).await;
+        return total;
+    };
+
+    const fan_out = async fn(ev: &ThreadedLoop, count: u64): std.Result(u64, AllocError) {
+        let mut total: u64 = 0;
+        let mut at: u64 = 0;
+        // Batches, so that a great many tasks don't all wait on one stack frame
+        while (at < count) {
+            let mut batch: [32]Option(Task(u64)) = @splat(.none);
+            let size = @min(32, count - at);
+            for (0..size) |i| {
+                batch[i] = .some(ev.spawn(add_some(ev, at + i))?);
+            }
+            for (0..size) |i| {
+                total += std.mem.replace(&mut batch[i], .none).unwrap().await;
+            }
+            at += size;
+        }
+        return .ok(total);
+    };
+
+    test ThreadedLoop "runs many tasks across its workers and gives each handle its output" {
+        const TASKS = testing.scaled(256, 20000);
+        let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
+        defer ev.deinit();
+        // Each task adds up `i .. i + 50`
+        testing.expect_equal(
+            ev.run(fan_out(&ev, TASKS))??,
+            TASKS * 1225 + 50 * (TASKS * (TASKS - 1) / 2),
+        )?;
+    }
+
+    const count_up = async fn(ev: &ThreadedLoop, done: &std.Atomic(u32), ms: u64): void {
+        ev.sleep(Duration.from_millis(ms)).await;
+        _ = done.fetch_add(1, .seq_cst);
+    };
+
+    const group_waits = async fn(
+        ev: &ThreadedLoop,
+        done: &std.Atomic(u32),
+    ): std.Result(usize, AllocError) {
+        let mut tasks = ev.group();
+        for (0..8) |i| {
+            tasks.spawn(count_up(ev, done, 5 + i))?;
+        }
+        let started = tasks.len();
+        tasks.wait().await;
+        return .ok(started * 100 + tasks.len());
+    };
+
+    /// Counts when it is let go, finished or cancelled
+    const count_stops = async fn(ev: &ThreadedLoop, stopped: &std.Atomic(u32), ms: u64): void {
+        defer _ = stopped.fetch_add(1, .seq_cst);
+        ev.sleep(Duration.from_millis(ms)).await;
+    };
+
+    const group_cancels = async fn(
+        ev: &ThreadedLoop,
+        stopped: &std.Atomic(u32),
+    ): std.Result(u32, AllocError) {
+        let mut tasks = ev.group();
+        defer tasks.cancel().await;
+        tasks.spawn(count_stops(ev, stopped, 1))?;
+        for (0..6) |_| {
+            tasks.spawn(count_stops(ev, stopped, 60000))?;
+        }
+        ev.sleep(Duration.from_millis(40)).await;
+        return .ok(stopped.load(.seq_cst));
+    };
+
+    test ThreadedLoop "waits for a group's tasks, and stops the ones still running on a cancel" {
+        let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
+        defer ev.deinit();
+        let done: std.Atomic(u32) = .new(0);
+        testing.expect_equal(ev.run(group_waits(&ev, &done))??, 800)?;
+        testing.expect_equal(done.load(.seq_cst), 8)?;
+
+        let stopped: std.Atomic(u32) = .new(0);
+        let start = Instant.now();
+        // One had finished before the cancel, and the rest ran their cleanup because of it
+        testing.expect_equal(ev.run(group_cancels(&ev, &stopped))??, 1)?;
+        testing.expect_equal(stopped.load(.seq_cst), 7)?;
+        testing.expect(
+            start.elapsed() < Duration.from_secs(30),
+            "a minute-long sleep was cut short",
+        )?;
+    }
+
+    /// Spins on a worker until told to stop, so that a cancel finds it mid-poll
+    const busy = async fn(stop: &std.Atomic(bool), polls: &std.Atomic(u32)): u32 {
+        while (!stop.load(.seq_cst)) {
+            _ = polls.fetch_add(1, .relaxed);
+            std.thread.yield_now();
+            std.async.yield_now().await;
+        }
+        return 7;
+    };
+
+    const cancel_running = async fn(
+        ev: &ThreadedLoop,
+        stop: &std.Atomic(bool),
+        polls: &std.Atomic(u32),
+    ): std.Result(Option(u32), AllocError) {
+        let task = ev.spawn(busy(stop, polls))?;
+        // It is being polled over and over on a worker while this thread cancels it
+        while (polls.load(.relaxed) < 50) {
+            ev.sleep(Duration.from_millis(1)).await;
+        }
+        return .ok((move task).cancel().await);
+    };
+
+    test ThreadedLoop "cancels a task that another worker is polling at that moment" {
+        let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
+        defer ev.deinit();
+        for (0..testing.scaled(20, 2000)) |_| {
+            let stop: std.Atomic(bool) = .new(false);
+            let polls: std.Atomic(u32) = .new(0);
+            // A task that never stops by itself gives nothing when it is cancelled
+            testing.expect_equal(ev.run(cancel_running(&ev, &stop, &polls))??, .none)?;
+        }
+        testing.expect_equal(ev.core.task_count(), 0)?;
+    }
+
+    /// Waits for another thread to set `done` and call the waker it left
+    const Handoff = struct {
+        done: std.Atomic(bool) = .new(false),
+        waker: std.Mutex(Option(Waker)) = .new(.none),
+
+        const complete = fn(&self): void {
+            self.done.store(true, .seq_cst);
+            let mut guard = self.waker.lock();
+            let left = std.mem.replace(guard.get(), .none);
+            guard.unlock();
+            if (left) |waker| waker.wake();
+        };
+    };
+
+    const Awaited = struct {
+        ev: &ThreadedLoop,
+        handoff: &Handoff,
+        expecting: bool = false,
+
+        pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
+            {
+                let mut guard = self.handoff.waker.lock();
+                defer guard.unlock();
+                guard.get() = .some(cx.waker);
+            }
+            if (self.handoff.done.load(.seq_cst)) {
+                if (self.expecting) self.ev.wake_arrived();
+                self.expecting = false;
+                return .ready;
+            }
+            if (!self.expecting) self.ev.expect_wake();
+            self.expecting = true;
+            return .pending;
+        };
+
+        pub const poll_cancel = fn(&mut self, _: &mut Context): Poll(Option(void)) {
+            if (self.expecting) self.ev.wake_arrived();
+            self.expecting = false;
+            return .ready(.none);
+        };
+    };
+
+    impl builtin.Future for Awaited {
+        const Output = void;
+    }
+
+    const await_task_and_root = async fn(
+        ev: &ThreadedLoop,
+        on_task: &Handoff,
+        on_root: &Handoff,
+    ): std.Result(void, AllocError) {
+        let task = ev.spawn(Awaited{ .ev = ev, .handoff = on_task })?;
+        // One wake reaches a task on a worker, and the other the future this thread polls
+        Awaited{ .ev = ev, .handoff = on_root }.await;
+        (move task).await;
+        return .ok;
+    };
+
+    test ThreadedLoop "is woken by a thread of its own, for a task and for the future it runs" {
+        let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
+        defer ev.deinit();
+        let on_task: Handoff = .{};
+        let on_root: Handoff = .{};
+        let reach: Reach(Handoff) = .{ .at = @constCast(^on_task) };
+        let root_reach: Reach(Handoff) = .{ .at = @constCast(^on_root) };
+        let start = Instant.now();
+        let outside = std.thread.spawn(
+            testing.allocator,
+            fn(): void |reach, root_reach| {
+                std.time.sleep(.from_millis(20));
+                reach.at.complete();
+                std.time.sleep(.from_millis(20));
+                root_reach.at.complete();
+            },
+        )?;
+        ev.run(await_task_and_root(&ev, &on_task, &on_root))??;
+        (move outside).join();
+        // With no timer and no descriptor, only those two wakes could have ended the wait
+        testing.expect(start.elapsed() >= Duration.from_millis(40))?;
+        testing.expect_equal(ev.io.outside.load(.seq_cst), 0)?;
+    }
+
+    const block_and_tick = async fn(
+        ev: &ThreadedLoop,
+        ticks: &std.Atomic(u32),
+    ): std.Result(u64, AllocError) {
+        let stop: std.Atomic(bool) = .new(false);
+        let ticking = ev.spawn(async fn(
+            inner: &ThreadedLoop,
+            seen: &std.Atomic(u32),
+            end: &std.Atomic(bool),
+        ): void {
+            while (!end.load(.seq_cst)) {
+                inner.sleep(Duration.from_millis(1)).await;
+                _ = seen.fetch_add(1, .seq_cst);
+            }
+        }(ev, ticks, &stop))?;
+        let slow = ev.blocking(fn(): u64 {
+            std.time.sleep(.from_millis(40));
+            return 42;
+        })?;
+        let out = (move slow).await;
+        stop.store(true, .seq_cst);
+        (move ticking).await;
+        return .ok(out);
+    };
+
+    test ThreadedLoop "runs a blocking call on its own pool, apart from the workers" {
+        let mut ev: ThreadedLoop =
+            .init(testing.allocator, .{ .threads = .some(1), .stack_size = 256 * 1024 })?;
+        defer ev.deinit();
+        let ticks: std.Atomic(u32) = .new(0);
+        // With one worker, a call that took it would leave the ticker at nothing
+        testing.expect_equal(ev.run(block_and_tick(&ev, &ticks))??, 42)?;
+        testing.expect(ticks.load(.seq_cst) >= 2)?;
+    }
+
+    test ThreadedSleep "is cancelled before its time, and crosses threads with its task" {
+        comptime testing.expect(@implements(ThreadedSleep, std.Send))?;
+        comptime testing.expect(@implements(ThreadedReadyFor, std.Send))?;
+        let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
+        defer ev.deinit();
+        let start = Instant.now();
+        let late = ev.run(ev.timeout(Duration.from_millis(5), ev.sleep(Duration.from_secs(60))))?;
+        testing.expect(late.is_none())?;
+        testing.expect(start.elapsed() < Duration.from_secs(30))?;
+        // Nothing is left on the timer list for the loop to wait out
+        ev.run(ev.sleep(Duration.ZERO))?;
     }
 }

@@ -23,7 +23,8 @@ const OutputOf = combinators.Output;
     import "no_poller.gh" as poller_impl;
 }
 
-const Poller = poller_impl.Poller;
+/// What a loop waits for I/O in: epoll, kqueue or a completion port
+pub const Poller = poller_impl.Poller;
 
 // The lock around what a wake from another thread touches. With no OS there is no other thread
 @cfg (std.os.HAS_BACKEND) {
@@ -44,12 +45,75 @@ const Clock = union(enum) {
 };
 
 /// Intrusive timer node linked in deadline order, stored inside the waiting future
-const Timer = struct {
-    deadline: Instant,
-    waker: Waker,
+pub const Timer = struct {
+    pub deadline: Instant,
+    pub waker: Waker,
     next: Option(^mut Timer) = .none,
     prev: Option(^mut Timer) = .none,
-    linked: bool = false,
+    /// Whether it is on a list, which it leaves when it fires or is removed
+    pub linked: bool = false,
+};
+
+/// The timers of a loop, earliest first. Whoever owns it sees that one thread at a time uses it.
+pub const TimerList = struct {
+    head: Option(^mut Timer) = .none,
+
+    pub const is_empty = fn(&self): bool {
+        return self.head.is_none();
+    };
+
+    /// The earliest deadline, if there is a timer
+    pub const next_deadline = fn(&self): Option(Instant) {
+        let .some(|first|) = self.head else return .none;
+        return .some(first.deadline);
+    };
+
+    /// Links `timer` in deadline order, after any with the same deadline
+    pub const add = fn(&mut self, timer: ^mut Timer): void {
+        timer.linked = true;
+        let mut prev: Option(^mut Timer) = .none;
+        let mut at = self.head;
+        while (at) |other| {
+            if (timer.deadline < other.deadline) break;
+            prev = at;
+            at = other.next;
+        }
+        timer.prev = prev;
+        timer.next = at;
+        match (prev) {
+            .some(|p|) => p.next = .some(timer),
+            .none => self.head = .some(timer),
+        }
+        if (at) |next| next.prev = .some(timer);
+    };
+
+    /// Unlinks `timer`, which must be linked
+    pub const remove = fn(&mut self, timer: ^mut Timer): void {
+        match (timer.prev) {
+            .some(|p|) => p.next = timer.next,
+            .none => self.head = timer.next,
+        }
+        if (timer.next) |next| next.prev = timer.prev;
+        timer.next = .none;
+        timer.prev = .none;
+        timer.linked = false;
+    };
+
+    /// Unlinks the earliest timer if its deadline has passed at `now`, and gives its waker
+    pub const pop_due = fn(&mut self, now: Instant): Option(Waker) {
+        let .some(|timer|) = self.head else return .none;
+        if (now < timer.deadline) return .none;
+        self.remove(timer);
+        return .some(timer.waker);
+    };
+
+    /// Milliseconds from `now` until the earliest deadline, rounded up, or `.none` with no timers
+    pub const timeout_ms = fn(&self, now: Instant): Option(u32) {
+        let .some(|next|) = self.head else return .none;
+        let left = next.deadline.since(now);
+        let ms = (left.nanos + Duration.from_millis(1).nanos - 1) / Duration.from_millis(1).nanos;
+        return .some(@intCast(u32, @min(ms, 0x7fffffff)));
+    };
 };
 
 /// How many slots the loop asks its allocator for at a time.
@@ -174,7 +238,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
     const ThreadPool = std.thread.Pool;
 
     /// The most threads a blocking pool grows to
-    const BLOCKING_THREADS: usize = 512;
+    pub const BLOCKING_THREADS: usize = 512;
 
     /// A blocking pool that isn't made until it is first wanted
     pub const BlockingPool = struct {
@@ -477,7 +541,7 @@ pub const Executor = interface {
     mut poller: Poller,
     mut ready_head: Option(^mut TaskHeader) = .none,
     mut ready_tail: Option(^mut TaskHeader) = .none,
-    mut timers: Option(^mut Timer) = .none,
+    mut timers: TimerList = .{},
     /// Number of live task allocations owned by `alloc`
     mut tasks: usize = 0,
     /// Set by the root future's waker, from whichever thread calls it
@@ -554,13 +618,13 @@ pub const Executor = interface {
             self.fire_timers();
             if (self.has_work()) continue;
             let waits = self.poller.waiting != 0 or self.outside.load(.seq_cst) != 0;
-            if (!waits and self.timers.is_none()) {
+            if (!waits and self.timers.is_empty()) {
                 @panic("the loop has nothing left that could wake the future it runs");
             }
             // A virtual clock has nothing to wait in: time moves straight to the next deadline
             if (self.clock == .virtual) {
-                match (self.timers) {
-                    .some(|next|) => self.wait_until(next.deadline),
+                match (self.timers.next_deadline()) {
+                    .some(|deadline|) => self.wait_until(deadline),
                     .none => @panic("a loop with a virtual clock can't wait for another thread"),
                 }
                 continue;
@@ -753,44 +817,11 @@ pub const Executor = interface {
         if (header.joiner) |joiner| joiner.wake();
     };
 
-    /// Links `timer` in deadline order, after any with the same deadline
-    const add_timer = fn(&self, timer: ^mut Timer): void {
-        timer.linked = true;
-        let mut prev: Option(^mut Timer) = .none;
-        let mut at = self.timers;
-        while (at) |other| {
-            if (timer.deadline < other.deadline) break;
-            prev = at;
-            at = other.next;
-        }
-        timer.prev = prev;
-        timer.next = at;
-        match (prev) {
-            .some(|p|) => p.next = .some(timer),
-            .none => self.timers = .some(timer),
-        }
-        if (at) |next| next.prev = .some(timer);
-    };
-
-    /// Unlinks `timer`, which must be linked
-    const remove_timer = fn(&self, timer: ^mut Timer): void {
-        match (timer.prev) {
-            .some(|p|) => p.next = timer.next,
-            .none => self.timers = timer.next,
-        }
-        if (timer.next) |next| next.prev = timer.prev;
-        timer.next = .none;
-        timer.prev = .none;
-        timer.linked = false;
-    };
-
     /// Unlinks and wakes every timer whose deadline has passed, earliest first
     const fire_timers = fn(&self): void {
         let now_at = self.now();
-        while (self.timers) |timer| {
-            if (now_at < timer.deadline) return;
-            self.remove_timer(timer);
-            timer.waker.wake();
+        while (self.timers.pop_due(now_at)) |waker| {
+            waker.wake();
         }
     };
 
@@ -839,10 +870,7 @@ pub const Executor = interface {
 
     /// Milliseconds until the next timer deadline (rounded up), or `.none` if no timers are set
     const timeout_ms = fn(&self): Option(u32) {
-        let .some(|next|) = self.timers else return .none;
-        let left = next.deadline.since(self.now());
-        let ms = (left.nanos + Duration.from_millis(1).nanos - 1) / Duration.from_millis(1).nanos;
-        return .some(@intCast(u32, @min(ms, 0x7fffffff)));
+        return self.timers.timeout_ms(self.now());
     };
 
     /// Advances the clock to `deadline` (sleeps on the OS clock, jumps immediately on virtual)
@@ -1465,7 +1493,7 @@ impl builtin.Future for GroupWait {
             self.timer.deadline = self.ev.now().after(self.duration);
             if (self.duration == Duration.ZERO) return .ready;
             self.timer.waker = cx.waker;
-            self.ev.add_timer(^mut self.timer);
+            self.ev.timers.add(^mut self.timer);
             return .pending;
         }
         if (!self.timer.linked) return .ready;
@@ -1478,7 +1506,7 @@ impl builtin.Future for GroupWait {
         _ = cx;
         if (!self.started) return .ready(.none);
         if (self.timer.linked) {
-            self.ev.remove_timer(^mut self.timer);
+            self.ev.timers.remove(^mut self.timer);
             return .ready(.none);
         }
         return .ready(.some);
