@@ -1,0 +1,943 @@
+//! Queues that hand values from thread to thread.
+//!
+//! A channel has two kinds of handle: a `Sender` puts values in and a `Receiver` takes them
+//! out, in the order they went in. There may be many of each, on as many threads.
+import std;
+@[testing] const testing = std.testing;
+
+const Allocator = std.mem.Allocator;
+const AllocError = std.mem.AllocError;
+const Backend = std.sync.Backend;
+const Duration = std.time.Duration;
+const Instant = std.time.Instant;
+
+/// Why a value wasn't sent.
+pub const SendFailure = enum {
+    /// The channel is closed: by `close`, or because every receiver is gone.
+    closed,
+    /// An unbounded channel had no memory to hold the value.
+    out_of_memory,
+    /// `try_send` found a bounded channel full.
+    full,
+    /// `send_timeout` found a bounded channel full for the whole of its limit.
+    timed_out,
+};
+
+/// A value that wasn't sent, and why. The value is handed back, as nothing else would release it.
+pub const SendError = fn(comptime T: type): type {
+    return struct {
+        pub value: T,
+        pub reason: SendFailure,
+    };
+};
+
+/// Why no value was received.
+pub const RecvError = enum {
+    /// `try_recv` found nothing waiting, in a channel that may yet get something.
+    empty,
+    /// `recv_timeout` found nothing for the whole of its limit.
+    timed_out,
+    /// The channel is closed and everything sent before that has been taken.
+    closed,
+};
+
+/// How long a call waits for room or for a value
+const Wait = union(enum) {
+    forever: void,
+    never: void,
+    until: Instant,
+};
+
+/// How many values a block of an unbounded channel holds.
+const BLOCK_ITEMS: usize = 32;
+
+const Block = fn(comptime T: type): type {
+    return struct {
+        next: ^mut @This(),
+        items: [BLOCK_ITEMS]T,
+    };
+};
+
+/// What a channel's lock guards: the values on their way, and who is left to send and take them.
+///
+/// A bounded channel keeps its values in a ring of fixed size. An unbounded one keeps them in
+/// a chain of blocks, adding one at the back when the last is full and freeing the front one
+/// when it has been emptied.
+const Queue = fn(comptime T: type): type {
+    return struct {
+        bounded: bool,
+        ring: []mut T,
+        /// Where the oldest value is: in the ring, or in the first block.
+        head: usize,
+        count: usize,
+        first: ^mut Block(T),
+        last: ^mut Block(T),
+        /// How many slots of the last block are used.
+        last_used: usize,
+        senders: usize,
+        receivers: usize,
+        closed: bool,
+
+        const Self = @This();
+
+        const is_full = fn(&self): bool {
+            return self.bounded and self.count == self.ring.len;
+        };
+
+        /// Makes room for one more value, which only an unbounded channel may lack memory for.
+        const reserve = fn(&mut self, allocator: Allocator): std.Result(void, AllocError) {
+            if (self.bounded or (self.last != nullptr and self.last_used < BLOCK_ITEMS)) return .ok;
+            let block = allocator.create(Block(T))?;
+            block.next = nullptr;
+            if (self.last == nullptr) {
+                self.first = block;
+                self.head = 0;
+            } else {
+                self.last.next = block;
+            }
+            self.last = block;
+            self.last_used = 0;
+            return .ok;
+        };
+
+        /// Puts `value` at the back, in the room `reserve` made.
+        const push = fn(&mut self, value: T): void {
+            if (self.bounded) {
+                let at = (self.head + self.count) % self.ring.len;
+                self.ring[at] = move value;
+            } else {
+                self.last.items[self.last_used] = move value;
+                self.last_used += 1;
+            }
+            self.count += 1;
+        };
+
+        /// Takes the oldest value, of which there is at least one.
+        const pop = fn(&mut self, allocator: Allocator): T {
+            self.count -= 1;
+            if (self.bounded) {
+                let value = std.mem.read(&self.ring[self.head]);
+                self.head = (self.head + 1) % self.ring.len;
+                return value;
+            }
+            let block = self.first;
+            let value = std.mem.read(&block.items[self.head]);
+            self.head += 1;
+            // A block is done with once every slot of it was read, or it was the last and is empty
+            let emptied = block == self.last and self.head == self.last_used;
+            if (self.head == BLOCK_ITEMS or emptied) {
+                self.first = block.next;
+                self.head = 0;
+                if (emptied) {
+                    self.last = nullptr;
+                    self.last_used = 0;
+                }
+                allocator.destroy(block);
+            }
+            return value;
+        };
+
+        /// Releases every value still on its way, and the memory that held them.
+        const deinit = fn(&mut self, allocator: Allocator): void {
+            while (self.count > 0) {
+                let mut left = self.pop(allocator);
+                std.release(&mut left, allocator);
+            }
+            if (self.bounded) allocator.free(self.ring);
+        };
+    };
+};
+
+/// What the handles of one channel share.
+const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
+    return struct {
+        queue: std.sync.MutexOver(Queue(T), std.sync.RawMutexOver(B)),
+        /// Where receivers wait for a value.
+        filled: std.sync.CondVarOver(B),
+        /// Where senders wait for room.
+        drained: std.sync.CondVarOver(B),
+        allocator: Allocator,
+
+        const Self = @This();
+
+        const create = fn(
+            allocator: Allocator,
+            bound: std.Option(usize),
+        ): std.Result(^mut Self, AllocError) {
+            let inner = allocator.create(Self)?;
+            errdefer allocator.destroy(inner);
+            let ring: []mut T = if (bound) |n| allocator.alloc(T, n)? else &.{};
+            *inner = .{
+                .queue = .new(.{
+                    .bounded = bound.is_some(),
+                    .ring = ring,
+                    .head = 0,
+                    .count = 0,
+                    .first = nullptr,
+                    .last = nullptr,
+                    .last_used = 0,
+                    .senders = 1,
+                    .receivers = 1,
+                    .closed = false,
+                }),
+                .filled = .new(),
+                .drained = .new(),
+                .allocator = allocator,
+            };
+            return .ok(inner);
+        };
+
+        /// Puts `value` in the queue, waiting for room as `wait` says.
+        const put = fn(&self, value: T, wait: Wait): std.Result(void, SendError(T)) {
+            let mut guard = self.queue.lock();
+            defer guard.unlock();
+            loop {
+                if (guard.get().closed) return .err(.{ .value = move value, .reason = .closed });
+                if (!guard.get().is_full()) break;
+                match (wait) {
+                    .forever => self.drained.wait(&mut guard),
+                    .never => return .err(.{ .value = move value, .reason = .full }),
+                    .until(|deadline|) => {
+                        let now = B.now();
+                        if (now >= deadline) {
+                            return .err(.{ .value = move value, .reason = .timed_out });
+                        }
+                        _ = self.drained.wait_timeout(&mut guard, deadline.since(now));
+                    },
+                }
+            }
+            if (guard.get().reserve(self.allocator).is_err()) {
+                return .err(.{ .value = move value, .reason = .out_of_memory });
+            }
+            guard.get().push(move value);
+            self.filled.notify_one();
+            return .ok;
+        };
+
+        /// Takes the oldest value, waiting for one as `wait` says.
+        const take = fn(&self, wait: Wait): std.Result(T, RecvError) {
+            let mut guard = self.queue.lock();
+            defer guard.unlock();
+            loop {
+                if (guard.get().count > 0) break;
+                // What was sent before the channel closed is still taken
+                if (guard.get().closed) return .err(.closed);
+                match (wait) {
+                    .forever => self.filled.wait(&mut guard),
+                    .never => return .err(.empty),
+                    .until(|deadline|) => {
+                        let now = B.now();
+                        if (now >= deadline) return .err(.timed_out);
+                        _ = self.filled.wait_timeout(&mut guard, deadline.since(now));
+                    },
+                }
+            }
+            let value = guard.get().pop(self.allocator);
+            self.drained.notify_one();
+            return .ok(move value);
+        };
+
+        /// Closes the channel and wakes every thread that waits on it.
+        const close = fn(&self): void {
+            {
+                let mut guard = self.queue.lock();
+                defer guard.unlock();
+                guard.get().closed = true;
+            }
+            self.filled.notify_all();
+            self.drained.notify_all();
+        };
+
+        /// Counts a handle out. The channel closes when a side has none left, and is freed when
+        /// neither has.
+        const let_go = fn(inner: ^mut Self, sender: bool): void {
+            let mut closes = false;
+            let mut last = false;
+            {
+                let mut guard = inner.queue.lock();
+                defer guard.unlock();
+                let queue = guard.get();
+                if (sender) queue.senders -= 1 else queue.receivers -= 1;
+                if ((queue.senders == 0 or queue.receivers == 0) and !queue.closed) {
+                    queue.closed = true;
+                    closes = true;
+                }
+                last = queue.senders == 0 and queue.receivers == 0;
+            }
+            if (closes) {
+                inner.filled.notify_all();
+                inner.drained.notify_all();
+            }
+            if (last) {
+                let allocator = inner.allocator;
+                inner.queue.get_mut().deinit(allocator);
+                allocator.destroy(inner);
+            }
+        };
+
+        const count_up = fn(&self, sender: bool): void {
+            let mut guard = self.queue.lock();
+            defer guard.unlock();
+            if (sender) guard.get().senders += 1 else guard.get().receivers += 1;
+        };
+
+        const len = fn(&self): usize {
+            let mut guard = self.queue.lock();
+            defer guard.unlock();
+            return guard.get().count;
+        };
+
+        const capacity = fn(&self): std.Option(usize) {
+            let mut guard = self.queue.lock();
+            defer guard.unlock();
+            return if (guard.get().bounded) .some(guard.get().ring.len) else .none;
+        };
+
+        const is_closed = fn(&self): bool {
+            let mut guard = self.queue.lock();
+            defer guard.unlock();
+            return guard.get().closed;
+        };
+    };
+};
+
+/// The end of a channel that values go in at, over the backend `B`.
+///
+/// - `clone` gives another sender, for another thread. Each is let go with `deinit`, and when
+///   the last one is, the receivers take what is left and then find the channel closed
+/// - A handle that is dropped with no `deinit` is never counted out, so the receivers wait on
+/// - Every call takes `&self`, so one sender may also be shared between threads
+@[move_only] pub const SenderOver = fn(comptime T: type, comptime B: type): type where B: Backend {
+    return struct {
+        inner: ^mut Inner(T, B),
+
+        const Self = @This();
+
+        /// Sends `value`, waiting for room while a bounded channel is full.
+        ///
+        /// Fails, with the value back, when the channel is closed, or when an unbounded one has
+        /// no memory for it.
+        pub const send = fn(&self, value: T): std.Result(void, SendError(T)) {
+            return self.inner.put(move value, .forever);
+        };
+
+        /// Sends `value` if there is room for it now, and fails with `.full` otherwise.
+        pub const try_send = fn(&self, value: T): std.Result(void, SendError(T)) {
+            return self.inner.put(move value, .never);
+        };
+
+        /// Sends `value`, waiting at most `limit` for room, and fails with `.timed_out` after.
+        pub const send_timeout = fn(&self, value: T, limit: Duration): std.Result(
+            void,
+            SendError(T)
+        ) {
+            return self.inner.put(move value, .until(B.now().after(limit)));
+        };
+
+        /// Another sender for the same channel.
+        pub const clone = fn(&self): Self {
+            self.inner.count_up(true);
+            return .{ .inner = self.inner };
+        };
+
+        /// Closes the channel for every handle: sends fail from now on, and receivers take what
+        /// was already sent and then find it closed.
+        pub const close = fn(&self): void {
+            self.inner.close();
+        };
+
+        /// Whether the channel is closed, which may change before the caller looks.
+        pub const is_closed = fn(&self): bool {
+            return self.inner.is_closed();
+        };
+
+        /// How many values are on their way right now.
+        pub const len = fn(&self): usize {
+            return self.inner.len();
+        };
+
+        /// How many values the channel holds at most, or `.none` for an unbounded one.
+        pub const capacity = fn(&self): std.Option(usize) {
+            return self.inner.capacity();
+        };
+
+        /// Lets go of this sender, which holds nothing afterwards, so a second call is harmless.
+        pub const deinit = fn(&mut self): void {
+            let inner = std.mem.replace(&mut self.inner, nullptr);
+            if (inner != nullptr) Inner(T, B).let_go(inner, true);
+        };
+    };
+};
+
+/// The end of a channel that values come out at, over the backend `B`.
+///
+/// - `clone` gives another receiver. Each value goes to one of them, whichever takes it first
+/// - Each is let go with `deinit`. When the last one is, sends fail, and what was never taken
+///   is released with the channel
+/// - It is an `Iterator`, whose `next` is `recv`: it ends when the channel is closed and empty
+@[move_only]
+pub const ReceiverOver = fn(comptime T: type, comptime B: type): type where B: Backend {
+    return struct {
+        inner: ^mut Inner(T, B),
+
+        const Self = @This();
+
+        /// Takes the oldest value, waiting for one while the channel is empty. `.none` once the
+        /// channel is closed and everything sent before that has been taken.
+        pub const recv = fn(&self): std.Option(T) {
+            return self.inner.take(.forever).ok_value();
+        };
+
+        /// Takes the oldest value if there is one now, and fails with `.empty` otherwise, or
+        /// with `.closed`.
+        pub const try_recv = fn(&self): std.Result(T, RecvError) {
+            return self.inner.take(.never);
+        };
+
+        /// Takes the oldest value, waiting at most `limit` for one, and fails with `.timed_out`
+        /// after, or with `.closed`.
+        pub const recv_timeout = fn(&self, limit: Duration): std.Result(T, RecvError) {
+            return self.inner.take(.until(B.now().after(limit)));
+        };
+
+        /// Another receiver for the same channel.
+        pub const clone = fn(&self): Self {
+            self.inner.count_up(false);
+            return .{ .inner = self.inner };
+        };
+
+        /// Closes the channel for every handle: sends fail from now on, and receivers take what
+        /// was already sent and then find it closed.
+        pub const close = fn(&self): void {
+            self.inner.close();
+        };
+
+        /// Whether the channel is closed, which may change before the caller looks. A closed
+        /// channel may still hold values to take.
+        pub const is_closed = fn(&self): bool {
+            return self.inner.is_closed();
+        };
+
+        /// How many values are on their way right now.
+        pub const len = fn(&self): usize {
+            return self.inner.len();
+        };
+
+        /// How many values the channel holds at most, or `.none` for an unbounded one.
+        pub const capacity = fn(&self): std.Option(usize) {
+            return self.inner.capacity();
+        };
+
+        /// Lets go of this receiver, which holds nothing afterwards, so a second call is harmless.
+        pub const deinit = fn(&mut self): void {
+            let inner = std.mem.replace(&mut self.inner, nullptr);
+            if (inner != nullptr) Inner(T, B).let_go(inner, false);
+        };
+    };
+};
+
+impl(T: type, B: type) std.Iterator for ReceiverOver(T, B) where B: Backend {
+    const Item = T;
+
+    pub const next = fn(&mut self): std.Option(T) {
+        return self.recv();
+    };
+}
+
+// A new handle allocates nothing, so these only call the handle's own `clone`
+impl(T: type, B: type) std.Clone for SenderOver(T, B) where B: Backend {
+    pub const clone = fn(&self, _: Allocator): std.Result(SenderOver(T, B), AllocError) {
+        return .ok(self.clone());
+    };
+}
+
+impl(T: type, B: type) std.Clone for ReceiverOver(T, B) where B: Backend {
+    pub const clone = fn(&self, _: Allocator): std.Result(ReceiverOver(T, B), AllocError) {
+        return .ok(self.clone());
+    };
+}
+
+impl(T: type, B: type) std.Deinit for SenderOver(T, B) where B: Backend {
+    pub const deinit = fn(&mut self, _: Allocator): void {
+        self.deinit();
+    };
+}
+
+impl(T: type, B: type) std.Deinit for ReceiverOver(T, B) where B: Backend {
+    pub const deinit = fn(&mut self, _: Allocator): void {
+        self.deinit();
+    };
+}
+
+// A value goes in on one thread and comes out on another, and is never on two at once
+impl(T: type, B: type) std.Send for SenderOver(T, B) where T: std.Send, B: Backend {}
+
+impl(T: type, B: type) std.Sync for SenderOver(T, B) where T: std.Send, B: Backend {}
+
+impl(T: type, B: type) std.Send for ReceiverOver(T, B) where T: std.Send, B: Backend {}
+
+impl(T: type, B: type) std.Sync for ReceiverOver(T, B) where T: std.Send, B: Backend {}
+
+/// The two ends of a new channel.
+@[move_only] pub const EndsOver = fn(comptime T: type, comptime B: type): type where B: Backend {
+    return struct {
+        pub sender: SenderOver(T, B),
+        pub receiver: ReceiverOver(T, B),
+    };
+};
+
+/// A channel of `T` over the backend `B` that holds at most `capacity` values, which is at
+/// least one: a `send` to a full one waits for a receiver to make room.
+pub const bounded_over = fn(
+    comptime T: type,
+    comptime B: type,
+    allocator: Allocator,
+    capacity: usize,
+): std.Result(EndsOver(T, B), AllocError) where B: Backend {
+    if (capacity == 0) @panic("a bounded channel holds at least one value");
+    let inner = Inner(T, B).create(allocator, .some(capacity))?;
+    return .ok(.{ .sender = .{ .inner = inner }, .receiver = .{ .inner = inner } });
+};
+
+/// A channel of `T` over the backend `B` that holds as many values as there is memory for.
+pub const unbounded_over = fn(
+    comptime T: type,
+    comptime B: type,
+    allocator: Allocator,
+): std.Result(EndsOver(T, B), AllocError) where B: Backend {
+    let inner = Inner(T, B).create(allocator, .none)?;
+    return .ok(.{ .sender = .{ .inner = inner }, .receiver = .{ .inner = inner } });
+};
+
+@[testing] const Spin = std.sync.SpinBackend;
+
+test bounded_over "hands values over in the order they were sent, up to its capacity" {
+    let mut ends = bounded_over(u32, Spin, testing.allocator, 3)?;
+    defer ends.sender.deinit();
+    defer ends.receiver.deinit();
+    testing.expect_equal(ends.sender.capacity(), .some(3))?;
+    for (1..4) |i| {
+        testing.expect(ends.sender.send(@intCast(u32, i)).is_ok())?;
+    }
+    testing.expect_equal(ends.receiver.len(), 3)?;
+    let refused = testing.expect_err(ends.sender.try_send(9))?;
+    testing.expect_equal(refused.reason, SendFailure.full)?;
+    testing.expect_equal(refused.value, 9)?;
+
+    testing.expect_equal(ends.receiver.recv(), .some(1))?;
+    // The ring wraps: the fourth value goes where the first was
+    testing.expect(ends.sender.try_send(4).is_ok())?;
+    testing.expect_equal(ends.receiver.try_recv(), .ok(2))?;
+    testing.expect_equal(ends.receiver.try_recv(), .ok(3))?;
+    testing.expect_equal(ends.receiver.try_recv(), .ok(4))?;
+    testing.expect_equal(ends.receiver.try_recv(), .err(.empty))?;
+    testing.expect_equal(ends.sender.len(), 0)?;
+}
+
+test unbounded_over "holds as much as is sent, across many blocks" {
+    let mut ends = unbounded_over(usize, Spin, testing.allocator)?;
+    defer ends.sender.deinit();
+    defer ends.receiver.deinit();
+    testing.expect(ends.receiver.capacity().is_none())?;
+    const MANY = BLOCK_ITEMS * 3 + 5;
+    for (0..MANY) |i| {
+        testing.expect(ends.sender.try_send(i).is_ok())?;
+    }
+    testing.expect_equal(ends.sender.len(), MANY)?;
+    for (0..MANY) |i| {
+        testing.expect_equal(ends.receiver.recv(), .some(i))?;
+    }
+    // Taking and sending in step crosses block ends with the queue nearly empty
+    for (0..BLOCK_ITEMS * 2) |i| {
+        testing.expect(ends.sender.send(i).is_ok())?;
+        testing.expect(ends.sender.send(i + 1).is_ok())?;
+        testing.expect_equal(ends.receiver.recv(), .some(i))?;
+        testing.expect_equal(ends.receiver.recv(), .some(i + 1))?;
+    }
+    testing.expect_equal(ends.receiver.try_recv(), .err(.empty))?;
+}
+
+test SenderOver "finds the channel closed once every receiver is gone, and gets its value back" {
+    let mut ends = bounded_over(u32, Spin, testing.allocator, 2)?;
+    defer ends.sender.deinit();
+    let mut second = ends.receiver.clone();
+    ends.receiver.deinit();
+    testing.expect(!ends.sender.is_closed(), "one receiver is left")?;
+    testing.expect(ends.sender.send(1).is_ok())?;
+    second.deinit();
+    second.deinit();
+    testing.expect(ends.sender.is_closed())?;
+    let refused = testing.expect_err(ends.sender.send(7))?;
+    testing.expect_equal(refused.reason, SendFailure.closed)?;
+    testing.expect_equal(refused.value, 7)?;
+    testing.expect_equal(testing.expect_err(ends.sender.try_send(8))?.reason, SendFailure.closed)?;
+}
+
+test ReceiverOver "takes what was sent before the channel closed, and then finds it closed" {
+    let mut ends = unbounded_over(u32, Spin, testing.allocator)?;
+    defer ends.receiver.deinit();
+    let mut other = ends.sender.clone();
+    testing.expect(other.send(1).is_ok())?;
+    testing.expect(ends.sender.send(2).is_ok())?;
+    other.deinit();
+    testing.expect(!ends.receiver.is_closed(), "one sender is left")?;
+    ends.sender.deinit();
+    testing.expect(ends.receiver.is_closed())?;
+    testing.expect_equal(ends.receiver.recv(), .some(1))?;
+    testing.expect_equal(ends.receiver.try_recv(), .ok(2))?;
+    testing.expect_equal(ends.receiver.try_recv(), .err(.closed))?;
+    testing.expect_equal(ends.receiver.recv(), .none)?;
+}
+
+test ReceiverOver "is an iterator over what is sent until the channel closes" {
+    let mut ends = bounded_over(u32, Spin, testing.allocator, 4)?;
+    defer ends.sender.deinit();
+    defer ends.receiver.deinit();
+    for (1..4) |i| {
+        testing.expect(ends.sender.send(@intCast(u32, i)).is_ok())?;
+    }
+    // Either end may close it early, with handles of both kinds still held
+    ends.receiver.close();
+    testing.expect_equal(testing.expect_err(ends.sender.send(4))?.reason, SendFailure.closed)?;
+    let mut total: u32 = 0;
+    while (ends.receiver.next()) |value| {
+        total += value;
+    }
+    testing.expect_equal(total, 6)?;
+}
+
+test EndsOver "releases what was sent and never taken, with the channel" {
+    let mut ends = unbounded_over(std.ArrayList(u32), Spin, testing.allocator)?;
+    for (0..BLOCK_ITEMS + 2) |i| {
+        let mut list: std.ArrayList(u32) = .new();
+        list.push(testing.allocator, @intCast(u32, i))?;
+        testing.expect(ends.sender.send(move list).is_ok())?;
+    }
+    let mut first = ends.receiver.recv().unwrap();
+    testing.expect_equal(first.items[0], 0)?;
+    first.deinit(testing.allocator);
+
+    ends.receiver.deinit();
+    // A value sent to a closed channel comes back, for its sender to release
+    let mut late: std.ArrayList(u32) = .new();
+    late.push(testing.allocator, 99)?;
+    let mut refused = testing.expect_err(ends.sender.send(move late))?;
+    refused.value.deinit(testing.allocator);
+    ends.sender.deinit();
+
+    let mut ring = bounded_over(std.ArrayList(u32), Spin, testing.allocator, 2)?;
+    let mut kept: std.ArrayList(u32) = .new();
+    kept.push(testing.allocator, 1)?;
+    testing.expect(ring.sender.send(move kept).is_ok())?;
+    ring.sender.deinit();
+    ring.receiver.deinit();
+}
+
+test SenderOver "crosses threads when its values do, and is cloned as any handle is" {
+    const S = SenderOver(u32, Spin);
+    const R = ReceiverOver(u32, Spin);
+    comptime testing.expect(@implements(S, std.Send))?;
+    comptime testing.expect(@implements(S, std.Sync))?;
+    comptime testing.expect(@implements(R, std.Send))?;
+    comptime testing.expect(@implements(S, std.Owned))?;
+    comptime testing.expect(@implements(S, std.Clone))?;
+    comptime testing.expect(@implements(R, std.Iterator))?;
+    comptime testing.expect(!@implements(S, std.Copy))?;
+    const Borrowed = struct { at: ^u32 };
+
+    comptime testing.expect(!@implements(SenderOver(Borrowed, Spin), std.Send))?;
+
+    let mut ends = bounded_over(u32, Spin, testing.allocator, 1)?;
+    let mut again = std.Clone.clone(&ends.sender, testing.allocator)?;
+    testing.expect(again.send(5).is_ok())?;
+    std.Deinit.deinit(&mut again, testing.allocator);
+    testing.expect_equal(ends.receiver.recv(), .some(5))?;
+    ends.sender.deinit();
+    ends.receiver.deinit();
+}
+
+@cfg (std.os.HAS_BACKEND) {
+    /// The end of a channel that values go in at.
+    pub const Sender = fn(comptime T: type): type {
+        return SenderOver(T, std.sync.OsBackend);
+    };
+
+    /// The end of a channel that values come out at.
+    pub const Receiver = fn(comptime T: type): type {
+        return ReceiverOver(T, std.sync.OsBackend);
+    };
+
+    /// The two ends of a new channel.
+    pub const Ends = fn(comptime T: type): type {
+        return EndsOver(T, std.sync.OsBackend);
+    };
+
+    /// A channel of `T` that holds at most `capacity` values, which is at least one: a `send` to
+    /// a full one waits for a receiver to make room.
+    ///
+    /// ```ghoti
+    /// let mut ends = std.sync.channel.bounded(Job, allocator, 16)?;
+    /// defer ends.sender.deinit();
+    /// defer ends.receiver.deinit();
+    /// ```
+    ///
+    /// `allocator` holds the channel until its last handle is let go, on whichever thread that
+    /// is, so it must outlive them all and be safe to use from each.
+    pub const bounded = fn(
+        comptime T: type,
+        allocator: Allocator,
+        capacity: usize,
+    ): std.Result(Ends(T), AllocError) {
+        return bounded_over(T, std.sync.OsBackend, allocator, capacity);
+    };
+
+    /// A channel of `T` that holds as many values as there is memory for: a `send` never waits,
+    /// and fails with `.out_of_memory` when `allocator` has none left.
+    pub const unbounded = fn(
+        comptime T: type,
+        allocator: Allocator,
+    ): std.Result(Ends(T), AllocError) {
+        return unbounded_over(T, std.sync.OsBackend, allocator);
+    };
+
+    test bounded "carries every value from its senders to its receivers, each to one of them" {
+        const SENDERS = testing.scaled(4, 8);
+        const RECEIVERS = testing.scaled(3, 8);
+        const EACH = testing.scaled(2000, 100000);
+        let mut ends = bounded(u64, testing.allocator, 8)?;
+        let mut sending: [SENDERS]std.Option(std.Thread(void)) = @splat(.none);
+        let mut taking: [RECEIVERS]std.Option(std.Thread(u64)) = @splat(.none);
+        for (0..RECEIVERS) |i| {
+            let receiver = ends.receiver.clone();
+            taking[i] = .some(std.thread.spawn(
+                testing.allocator,
+                fn(): u64 |mut mine = move receiver| {
+                    defer mine.deinit();
+                    let mut sum: u64 = 0;
+                    while (mine.next()) |value| {
+                        sum += value;
+                    }
+                    return sum;
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        for (0..SENDERS) |i| {
+            let sender = ends.sender.clone();
+            sending[i] = .some(std.thread.spawn(
+                testing.allocator,
+                fn(): void |mut mine = move sender| {
+                    defer mine.deinit();
+                    for (1..EACH + 1) |value| {
+                        _ = mine.send(value);
+                    }
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        // With the test's own handles gone, the channel closes when the last sender finishes
+        ends.sender.deinit();
+        ends.receiver.deinit();
+        for (0..SENDERS) |i| {
+            (std.mem.replace(&mut sending[i], .none).unwrap()).join();
+        }
+        let mut total: u64 = 0;
+        for (0..RECEIVERS) |i| {
+            total += (std.mem.replace(&mut taking[i], .none).unwrap()).join();
+        }
+        testing.expect_equal(total, SENDERS * (EACH * (EACH + 1) / 2))?;
+    }
+
+    test unbounded "never makes a sender wait, and a receiver waits for what comes later" {
+        let mut ends = unbounded(u32, testing.allocator)?;
+        defer ends.receiver.deinit();
+        let sender = ends.sender.clone();
+        ends.sender.deinit();
+        let feeder = std.thread.spawn(
+            testing.allocator,
+            fn(): void |mut mine = move sender| {
+                defer mine.deinit();
+                std.time.sleep(.from_millis(5));
+                for (0..500) |i| {
+                    _ = mine.send(@intCast(u32, i));
+                }
+            },
+        )?;
+        let mut next: u32 = 0;
+        while (ends.receiver.recv()) |value| {
+            testing.expect_equal(value, next)?;
+            next += 1;
+        }
+        testing.expect_equal(next, 500)?;
+        (move feeder).join();
+    }
+
+    test Receiver "gives up a timed wait for a value that doesn't come, as a sender does for room" {
+        let mut ends = bounded(u32, testing.allocator, 1)?;
+        defer ends.sender.deinit();
+        defer ends.receiver.deinit();
+        let start = std.time.Instant.now();
+        testing.expect_equal(ends.receiver.recv_timeout(.from_millis(20)), .err(.timed_out))?;
+        testing.expect(start.elapsed() >= Duration.from_millis(20))?;
+
+        testing.expect(ends.sender.send_timeout(1, .from_secs(60)).is_ok())?;
+        let refused = testing.expect_err(ends.sender.send_timeout(2, .from_millis(10)))?;
+        testing.expect_equal(refused.reason, SendFailure.timed_out)?;
+        testing.expect_equal(refused.value, 2)?;
+        testing.expect_equal(ends.receiver.recv_timeout(.from_secs(60)), .ok(1))?;
+    }
+
+    @[testing] const explorer = std.sync.testing;
+    @[testing] const Explored = explorer.ExplorerBackend;
+
+    test bounded_over "loses and repeats nothing with one slot, in every order of two threads" {
+        let mut taken: [3]u32 = .{ 0, 0, 0 };
+        let mut count: u32 = 0;
+        // A sender or receiver left waiting for a wake that never comes fails the exploration
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = testing.scaled(2, 3) },
+            fn(run: &mut explorer.Run): void |&mut taken, &mut count| {
+                let made = bounded_over(u32, Explored, testing.allocator, 1);
+                let .ok(|mut ends|) = move made else {
+                    explorer.check(false, "no memory for the channel");
+                    return;
+                }
+                count = 0;
+                let sender = ends.sender.clone();
+                let feeder = run.spawn(fn(): void |mut mine = move sender| {
+                    for (1..4) |i| {
+                        explorer.check(mine.send(@intCast(u32, i)).is_ok(), "a send was refused");
+                    }
+                    mine.deinit();
+                });
+                ends.sender.deinit();
+                while (ends.receiver.recv()) |value| {
+                    if (count < 3) taken[count] = value;
+                    count += 1;
+                }
+                feeder.join();
+                ends.receiver.deinit();
+                explorer.check(count == 3, "a value was lost or came twice");
+                explorer.check(
+                    taken[0] == 1 and taken[1] == 2 and taken[2] == 3,
+                    "values came out of order",
+                );
+            },
+        )?;
+        testing.expect_equal(count, 3)?;
+    }
+
+    test unbounded_over "gives each value to one of two receivers, and closes for both" {
+        let mut sum: u32 = 0;
+        let mut got: u32 = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = testing.scaled(2, 3) },
+            fn(run: &mut explorer.Run): void |&mut sum, &mut got| {
+                let made = unbounded_over(u32, Explored, testing.allocator);
+                let .ok(|mut ends|) = move made else {
+                    explorer.check(false, "no memory for the channel");
+                    return;
+                }
+                sum = 0;
+                got = 0;
+                let other = ends.receiver.clone();
+                let second = run.spawn(fn(): void |mut mine = move other, &mut sum, &mut got| {
+                    while (mine.recv()) |value| {
+                        sum += value;
+                        got += 1;
+                    }
+                    mine.deinit();
+                });
+                explorer.check(
+                    ends.sender.send(1).is_ok() and ends.sender.send(2).is_ok(),
+                    "a send was refused",
+                );
+                ends.sender.deinit();
+                while (ends.receiver.recv()) |value| {
+                    sum += value;
+                    got += 1;
+                }
+                second.join();
+                ends.receiver.deinit();
+                explorer.check(got == 2 and sum == 3, "a value was lost or taken twice");
+            },
+        )?;
+        testing.expect_equal(sum, 3)?;
+    }
+
+    test SenderOver "is woken with its value back when the channel closes under it" {
+        let mut refused: u32 = 0;
+        let mut sent: u32 = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{},
+            fn(run: &mut explorer.Run): void |&mut refused, &mut sent| {
+                let made = bounded_over(u32, Explored, testing.allocator, 1);
+                let .ok(|mut ends|) = move made else {
+                    explorer.check(false, "no memory for the channel");
+                    return;
+                }
+                explorer.check(ends.sender.send(1).is_ok(), "the first value has room");
+                let sender = ends.sender.clone();
+                let blocked = run.spawn(fn(): void |
+                    mut mine = move sender,
+                    &mut refused,
+                    &mut sent,
+                | {
+                    // The slot is taken, so this waits for room or for the channel to close
+                    match (mine.send(2)) {
+                        .ok => sent += 1,
+                        .err(|back|) => {
+                            explorer.check(back.value == 2, "another value came back");
+                            explorer.check(back.reason == .closed, "the send failed another way");
+                            refused += 1;
+                        },
+                    }
+                    mine.deinit();
+                });
+                explorer.pause();
+                ends.receiver.deinit();
+                blocked.join();
+                ends.sender.deinit();
+            },
+        )?;
+        testing.expect(refused > 0)?;
+        testing.expect_equal(sent, 0)?;
+    }
+
+    test ReceiverOver "ends a timed wait with a value or with none, as the schedule has it" {
+        let mut outcomes: [3]u32 = .{ 0, 0, 0 };
+        _ = explorer.explore(
+            testing.allocator,
+            .{},
+            fn(run: &mut explorer.Run): void |&mut outcomes| {
+                let made = bounded_over(u32, Explored, testing.allocator, 1);
+                let .ok(|mut ends|) = move made else {
+                    explorer.check(false, "no memory for the channel");
+                    return;
+                }
+                let receiver = ends.receiver.clone();
+                let waiter = run.spawn(fn(): void |mut mine = move receiver, &mut outcomes| {
+                    match (mine.recv_timeout(.from_millis(1))) {
+                        .ok(|value|) => {
+                            explorer.check(value == 7, "another value was received");
+                            outcomes[0] += 1;
+                        },
+                        .err(.timed_out) => outcomes[1] += 1,
+                        .err(.closed) => outcomes[2] += 1,
+                        .err(.empty) => explorer.check(false, "a timed wait said `empty`"),
+                    }
+                    mine.deinit();
+                });
+                explorer.pause();
+                explorer.check(ends.sender.try_send(7).is_ok(), "the slot was free");
+                ends.sender.deinit();
+                waiter.join();
+                ends.receiver.deinit();
+            },
+        )?;
+        testing.expect(outcomes[0] > 0 and outcomes[1] > 0)?;
+    }
+}

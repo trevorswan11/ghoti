@@ -167,6 +167,34 @@ slots.acquire();
 defer slots.release();` }
 		</code>
 	</pre>
+	<h2>Channels</h2>
+	<p>A channel hands values from thread to thread, in the order they were sent. <code>{ "std.sync.channel.bounded(T, allocator, n)" }</code> holds at most <code>n</code>, and <code>{ "unbounded(T, allocator)" }</code> as many as there is memory for. Each gives a <code>{ "Sender(T)" }</code> and a <code>{ "Receiver(T)" }</code>, and there may be many of both.</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `let ends = std.sync.channel.bounded(Job, allocator, 16)?;
+let .{ .sender = |mut jobs|, .receiver = |mut todo| } = move ends;
+
+let worker = std.thread.spawn(allocator, fn(): void |mut mine = move todo| {
+    defer mine.deinit();
+    while (mine.recv()) |job| {
+        run(job);
+    }
+})?;
+
+jobs.send(first)?;
+jobs.deinit();
+(move worker).join();` }
+		</code>
+	</pre>
+	<ul>
+		<li><code>{ "send(value)" }</code> waits for room while a bounded channel is full. When it fails, its error holds the value and the reason: <code>{ ".closed" }</code>, or <code>{ ".out_of_memory" }</code> from an unbounded channel</li>
+		<li><code>{ "recv()" }</code> waits for a value and gives <code>{ ".none" }</code> once the channel is closed and everything sent before that has been taken. A receiver is an <code>Iterator</code> whose <code>next</code> is <code>recv</code></li>
+		<li><code>{ "try_send" }</code> and <code>{ "try_recv" }</code> never wait, and <code>{ "send_timeout" }</code> and <code>{ "recv_timeout" }</code> wait at most a given time. Their errors say <code>{ ".full" }</code>, <code>{ ".empty" }</code>, <code>{ ".timed_out" }</code> or <code>{ ".closed" }</code></li>
+		<li><code>{ "clone()" }</code> gives another handle of the same kind, and <code>{ "deinit()" }</code> lets one go. The channel closes when the last sender or the last receiver is let go, and either end may <code>{ "close()" }</code> it sooner. A handle that is dropped with no <code>deinit</code> is never counted out, so the other side waits on</li>
+		<li>Values still in the channel when its last handle goes are released, as a container's items are</li>
+		<li><code>{ "len()" }</code>, <code>{ "capacity()" }</code> and <code>{ "is_closed()" }</code> say how things stand right now</li>
+		<li>The handles are <code>Send</code> and <code>Sync</code> when <code>T</code> is <code>Send</code>. A closure takes one with <code>{ "|mut mine = move handle|" }</code>, to be able to let it go</li>
+	</ul>
 	<h2>Testing a Lock</h2>
 	<p>A stress test that passes says little about a race that needs one rare order of steps. <code>{ "std.sync.testing.explore" }</code> runs a few threads one at a time and tries the orders their steps can come in. A lock is tested by giving it <code>ExplorerBackend</code>, whose every step on the word is a place where another thread may run first.</p>
 	<pre>
