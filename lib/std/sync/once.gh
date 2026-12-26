@@ -1,0 +1,426 @@
+//! Things done once, whichever thread gets there first.
+import std;
+@[testing] const testing = std.testing;
+
+const Backend = std.sync.Backend;
+
+const INCOMPLETE: u32 = 0; /// No call has started.
+const RUNNING: u32 = 1; /// A call runs, and no thread waits for it.
+const QUEUED: u32 = 2; /// A call runs, and threads wait for it.
+const COMPLETE: u32 = 3; /// The call returned.
+
+/// Whether a `Once` remembers which thread runs its call, to tell a call from inside itself.
+const TRACKS = @cfgValue(safety) and std.thread.SUPPORTED;
+
+/// Runs one call exactly once however many threads ask, over the backend `B`.
+///
+/// `call(f)` runs `f` if no call has run, and otherwise waits for the one that runs to return.
+/// Either way the call has finished when `call` returns.
+///
+/// ```ghoti
+/// let SETUP: std.Once = .new();
+///
+/// SETUP.call(fn(): void {
+///     open_log();
+/// });
+/// ```
+///
+/// - `new()` is known at compile time, so a `Once` can be a global with no start-up code
+/// - A `call` from inside its own `f` would wait for itself. It panics where runtime safety is
+///   on, and is a deadlock elsewhere
+pub const OnceOver = fn(comptime B: type): type where B: Backend {
+    return struct {
+        state: B.Word,
+        /// The thread that runs the call, while one does.
+        runner: if (TRACKS) std.Atomic(u64) else void,
+
+        const Self = @This();
+
+        /// A `Once` whose call hasn't run.
+        pub const new = fn(): Self {
+            return .{ .state = .new(INCOMPLETE), .runner = if (TRACKS) .new(0) else {} };
+        };
+
+        /// Whether the call has run and returned.
+        pub const is_done = fn(&self): bool {
+            return self.state.load(.acquire) == COMPLETE;
+        };
+
+        /// Runs `f` unless a call has run, and returns once the one that runs has returned.
+        pub const call = fn(&self, f: impl Fn(): void): void {
+            if (self.state.load(.acquire) == COMPLETE) return;
+            self.call_slow(&f);
+        };
+
+        const call_slow = fn(&self, f: &impl Fn(): void): void {
+            let mut state = self.state.load(.acquire);
+            loop {
+                match (state) {
+                    COMPLETE => return,
+                    INCOMPLETE => {
+                        match (self.state.compare_exchange(
+                            INCOMPLETE,
+                            RUNNING,
+                            .acquire,
+                            .acquire,
+                        )) {
+                            .ok => break,
+                            .err(|seen|) => state = seen,
+                        }
+                    },
+                    RUNNING => {
+                        self.refuse_reentry();
+                        // Says that a thread waits, so that the call's end wakes it
+                        match (self.state.compare_exchange(RUNNING, QUEUED, .acquire, .acquire)) {
+                            .ok => state = QUEUED,
+                            .err(|seen|) => state = seen,
+                        }
+                    },
+                    _ => {
+                        self.refuse_reentry();
+                        B.wait(&self.state, QUEUED);
+                        state = self.state.load(.acquire);
+                    },
+                }
+            }
+
+            self.mark_runner(true);
+            (*f)();
+            self.mark_runner(false);
+            if (self.state.swap(COMPLETE, .release) == QUEUED) B.wake_all(&self.state);
+        };
+
+        const mark_runner = fn(&self, running: bool): void {
+            if comptime {} else {
+                if comptime (TRACKS) {
+                    self.runner.store(if (running) std.thread.current_id() else 0, .relaxed);
+                }
+            }
+        };
+
+        /// Panics where the calling thread is the one that runs the call it would wait for.
+        const refuse_reentry = fn(&self): void {
+            if comptime {} else {
+                if comptime (TRACKS) {
+                    if (@runtimeSafety() and
+                        self.runner.load(.relaxed) == std.thread.current_id()) {
+                        @panic(
+                            "a `Once` was called from inside its own call, which would wait for itself",
+                        );
+                    }
+                }
+            }
+        };
+    };
+};
+
+impl(B: type) std.Deinit for OnceOver(B) where B: Backend {
+    const TRIVIAL: bool = true;
+
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        _ = self;
+    };
+}
+
+@[testing] const Spun = OnceOver(std.sync.SpinBackend);
+@[testing] let SETUP: Spun = .new();
+@[testing] let mut runs: u32 = 0;
+
+test OnceOver "runs the first call and none after it" {
+    testing.expect(!SETUP.is_done())?;
+    for (0..3) |_| {
+        SETUP.call(fn(): void {
+            runs += 1;
+        });
+    }
+    testing.expect(SETUP.is_done())?;
+    testing.expect_equal(runs, 1)?;
+
+    let mut local: u32 = 0;
+    let once: Spun = .new();
+    once.call(fn(): void |&mut local| {
+        local += 5;
+    });
+    once.call(fn(): void |&mut local| {
+        local += 5;
+    });
+    testing.expect_equal(local, 5)?;
+}
+
+test OnceOver "runs at compile time, and is shared between threads" {
+    const count = fn(): u32 {
+        let once: Spun = .new();
+        let mut n: u32 = 0;
+        once.call(fn(): void |&mut n| {
+            n += 1;
+        });
+        once.call(fn(): void |&mut n| {
+            n += 1;
+        });
+        return if (once.is_done()) n else 0;
+    }();
+    testing.expect_equal(count, 1)?;
+    comptime testing.expect(@implements(Spun, std.Sync))?;
+    comptime testing.expect(@implements(Spun, std.Send))?;
+    comptime testing.expect(!@implements(Spun, std.Copy))?;
+}
+
+/// A `T` that is set once, by whichever thread gets there first, and read by all from then on.
+///
+/// ```ghoti
+/// let CONFIG: std.OnceCell(Config) = .new();
+///
+/// let config = CONFIG.get_or_init(load_config);
+/// ```
+///
+/// - `new()` is known at compile time, so a cell can be a global with no start-up code
+/// - The value is never changed once it is set, so `get` gives a `&T` that any thread may keep
+///   for as long as the cell lasts
+/// - `get_or_init` from inside its own `init` would wait for itself, as with a `Once`
+pub const OnceCellOver = fn(comptime T: type, comptime B: type): type where B: Backend {
+    return struct {
+        once: OnceOver(B),
+        mut value: T,
+
+        const Self = @This();
+
+        /// A cell with nothing in it.
+        pub const new = fn(): Self {
+            return .{ .once = .new(), .value = undefined };
+        };
+
+        /// The value, if one has been set.
+        pub const get = fn(&self): std.Option(&T) {
+            return if (self.once.is_done()) .some(&self.value) else .none;
+        };
+
+        /// The value, set from `init` if none was. Where threads race, one of them runs its
+        /// `init` and the rest wait for it and get what it made.
+        pub const get_or_init = fn(&self, init: impl Fn(): T): &T {
+            self.once.call(fn(): void |self, &init| {
+                self.value = init();
+            });
+            return &self.value;
+        };
+
+        /// Sets the value, or gives `value` back if the cell already has one.
+        pub const set = fn(&self, value: T): std.Result(void, T) {
+            let mut offered: std.Option(T) = .some(move value);
+            self.once.call(fn(): void |self, &mut offered| {
+                self.value = std.mem.replace(&mut offered, .none).unwrap();
+            });
+            return match (move offered) {
+                .some(|back|) => .err(move back),
+                .none => .ok,
+            };
+        };
+
+        /// The value itself, to change: `&mut self` says no other thread has the cell.
+        pub const get_mut = fn(&mut self): std.Option(&mut T) {
+            return if (self.once.is_done()) .some(&mut self.value) else .none;
+        };
+
+        /// Takes the value out, leaving the cell with nothing in it.
+        pub const take = fn(&mut self): std.Option(T) {
+            if (!self.once.is_done()) return .none;
+            self.once = .new();
+            return .some(std.mem.read(&self.value));
+        };
+
+        /// Gives up the cell for the value it held, if it held one.
+        pub const into_inner = fn(self): std.Option(T) {
+            if (!self.once.is_done()) return .none;
+            return .some(std.mem.read(&self.value));
+        };
+    };
+};
+
+// `get` hands every thread a `&T`, and whichever thread sets the value hands it to the rest
+impl(T: type, B: type) std.Sync for OnceCellOver(T, B) where T: std.Send + std.Sync, B: Backend {}
+
+impl(T: type, B: type) std.Send for OnceCellOver(T, B) where T: std.Send, B: Backend {}
+
+impl(T: type, B: type) std.Deinit for OnceCellOver(T, B) where T: std.Deinit, B: Backend {
+    pub const deinit = fn(&mut self, allocator: std.mem.Allocator): void {
+        if (self.get_mut()) |value| value.deinit(allocator);
+    };
+}
+
+@[testing] const Cell = OnceCellOver(u32, std.sync.SpinBackend);
+@[testing] let ANSWER: Cell = .new();
+
+@[testing] const forty_two = fn(): u32 {
+    return 42;
+};
+
+test OnceCellOver "keeps the first value it is given" {
+    testing.expect(ANSWER.get().is_none())?;
+    testing.expect_equal(*ANSWER.get_or_init(forty_two), 42)?;
+    let seven: u32 = 7;
+    testing.expect_equal(
+        *ANSWER.get_or_init(fn(): u32 |seven| {
+            return seven;
+        }),
+        42,
+    )?;
+    testing.expect_equal(*testing.expect_some(ANSWER.get())?, 42)?;
+    testing.expect_equal(ANSWER.set(9).err_value(), .some(9))?;
+
+    let cell: Cell = .new();
+    testing.expect(cell.set(3).is_ok())?;
+    testing.expect_equal(cell.set(4).err_value(), .some(4))?;
+    testing.expect_equal(*testing.expect_some(cell.get())?, 3)?;
+}
+
+test OnceCellOver "is opened and emptied by whoever owns it" {
+    let mut cell: Cell = .new();
+    testing.expect(cell.get_mut().is_none())?;
+    testing.expect(cell.take().is_none())?;
+    testing.expect(cell.set(1).is_ok())?;
+    if (cell.get_mut()) |value| value += 1;
+    testing.expect_equal(cell.take(), .some(2))?;
+    testing.expect(cell.get().is_none())?;
+    testing.expect(cell.set(8).is_ok(), "an emptied cell is set again")?;
+    testing.expect_equal((move cell).into_inner(), .some(8))?;
+    let empty: Cell = .new();
+    testing.expect((move empty).into_inner().is_none())?;
+}
+
+test OnceCellOver "is set at compile time" {
+    const made = fn(): u32 {
+        let cell: Cell = .new();
+        let first = *cell.get_or_init(forty_two);
+        return first + @intFromBool(cell.set(1).is_err());
+    }();
+    testing.expect_equal(made, 43)?;
+}
+
+@[testing] const Borrowed = struct { at: ^u32 };
+
+test OnceCellOver "is shared between threads when its value can be, and releases what it owns" {
+    comptime testing.expect(@implements(Cell, std.Sync))?;
+    comptime testing.expect(@implements(Cell, std.Send))?;
+    comptime testing.expect(!@implements(Cell, std.Copy))?;
+    comptime testing.expect(!@implements(OnceCellOver(Borrowed, std.sync.SpinBackend), std.Sync))?;
+
+    let mut names: OnceCellOver(std.ArrayList(u32), std.sync.SpinBackend) = .new();
+    names.deinit(testing.allocator);
+    let mut list: std.ArrayList(u32) = .new();
+    list.push(testing.allocator, 1)?;
+    testing.expect(names.set(move list).is_ok())?;
+    names.deinit(testing.allocator);
+}
+
+@cfg (std.os.HAS_BACKEND) {
+    /// Runs one call exactly once, however many threads ask.
+    pub const Once = OnceOver(std.sync.OsBackend);
+
+    /// A `T` that is set once and read by every thread from then on.
+    pub const OnceCell = fn(comptime T: type): type {
+        return OnceCellOver(T, std.sync.OsBackend);
+    };
+
+    @[testing] let STARTED: Once = .new();
+    @[testing] let starts: std.Atomic(u32) = .new(0);
+    @[testing] let after: std.Atomic(u32) = .new(0);
+    @[testing] let TABLE: OnceCell(u64) = .new();
+
+    test Once "runs once for many threads, each of which finds it finished" {
+        const THREADS = 8;
+        let mut running: [THREADS]std.Option(std.Thread(u64)) = @splat(.none);
+        for (0..THREADS) |i| {
+            running[i] = .some(std.thread.spawn(
+                testing.allocator,
+                fn(): u64 {
+                    STARTED.call(fn(): void {
+                        std.time.sleep(.from_millis(2));
+                        _ = starts.fetch_add(1, .seq_cst);
+                    });
+                    // The call has returned by the time any caller goes on
+                    if (starts.load(.seq_cst) == 1) {
+                        _ = after.fetch_add(1, .relaxed);
+                    }
+                    return *TABLE.get_or_init(fn(): u64 {
+                        std.time.sleep(.from_millis(2));
+                        return std.thread.current_id();
+                    });
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        let mut first: u64 = 0;
+        for (0..THREADS) |i| {
+            let seen = (std.mem.replace(&mut running[i], .none).unwrap()).join();
+            if (i == 0) first = seen;
+            testing.expect_equal(seen, first)?;
+        }
+        testing.expect_equal(starts.load(.relaxed), 1)?;
+        testing.expect_equal(after.load(.relaxed), THREADS)?;
+        testing.expect(STARTED.is_done())?;
+    }
+
+    @[testing] const explorer = std.sync.testing;
+    @[testing] const Explored = explorer.ExplorerBackend;
+
+    test OnceOver "runs its call once and has every caller wait for it, in every order" {
+        let mut once: OnceOver(Explored) = .new();
+        let mut runs_here: u32 = 0;
+        let mut finished = false;
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = 3 },
+            fn(run: &mut explorer.Run): void |&mut once, &mut runs_here, &mut finished| {
+                once = .new();
+                runs_here = 0;
+                finished = false;
+                let ask = fn(): void |&once, &mut runs_here, &mut finished| {
+                    once.call(fn(): void |&mut runs_here, &mut finished| {
+                        runs_here += 1;
+                        explorer.pause();
+                        finished = true;
+                    });
+                    explorer.check(finished, "a caller went on before the call had returned");
+                    explorer.check(runs_here == 1, "the call ran more than once");
+                };
+
+                _ = run.spawn(ask);
+                _ = run.spawn(ask);
+                ask();
+            },
+        )?;
+        testing.expect(once.is_done())?;
+    }
+
+    test OnceCellOver "gives every thread the one value that was set, in every order" {
+        let mut cell: OnceCellOver(u32, Explored) = .new();
+        let mut made: u32 = 0;
+        let mut kept: u32 = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{},
+            fn(run: &mut explorer.Run): void |&mut cell, &mut made, &mut kept| {
+                cell = .new();
+                made = 0;
+                kept = 0;
+                _ = run.spawn(fn(): void |&cell, &mut made, &mut kept| {
+                    let seen = *cell.get_or_init(fn(): u32 |&mut made| {
+                        made += 1;
+                        explorer.pause();
+                        return 10;
+                    });
+                    explorer.check(seen == *cell.get().unwrap(), "a later look saw another value");
+                    explorer.check(seen == 10 or seen == 20, "the value is no one's");
+                    kept = seen;
+                });
+                _ = run.spawn(fn(): void |&cell, &mut made| {
+                    if (cell.set(20).is_ok()) made += 1;
+                });
+                if (cell.get()) |seen| {
+                    explorer.check(*seen == 10 or *seen == 20, "a value was seen half set");
+                }
+            },
+        )?;
+        testing.expect_equal(made, 1)?;
+        testing.expect_equal(*cell.get().unwrap(), kept)?;
+    }
+}

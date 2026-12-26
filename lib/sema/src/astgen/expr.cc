@@ -293,13 +293,14 @@ auto generator::identifier(const source& src, source_location at, std::string_vi
                 const auto listed{std::ranges::find_if(hit->crossed, [&](const auto& boundary) {
                     const auto entry{boundary->listed.find(name)};
                     if (entry == boundary->listed.end()) { return false; }
-                    // A part of a shared capture may be a `mut` field, which Sema knows
+                    // A part may be a `mut` field, or reached through a reference, which Sema knows
                     const auto how{entry->second.how};
-                    return how == ast::closure_capture::mode::COPY ||
-                           how == ast::closure_capture::mode::MOVE ||
-                           (how == ast::closure_capture::mode::SHARED && !writing_part_);
+                    return !writing_part_ && (how == ast::closure_capture::mode::COPY ||
+                                              how == ast::closure_capture::mode::MOVE ||
+                                              how == ast::closure_capture::mode::SHARED);
                 })};
-                if (listed != hit->crossed.end() || (b.is_capture_copy && hit->crossed.empty())) {
+                if (listed != hit->crossed.end() ||
+                    (b.is_capture_copy && hit->crossed.empty() && !writing_part_)) {
                     const bool shared{listed != hit->crossed.end() &&
                                       (*listed)->listed.at(name).how ==
                                           ast::closure_capture::mode::SHARED};

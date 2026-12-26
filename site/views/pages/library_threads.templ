@@ -135,6 +135,24 @@ ready.notify_one();` }
 		<li><code>{ "notify_one()" }</code> wakes one waiter and <code>{ "notify_all()" }</code> every one. A notification sent while no thread waits is gone, which is why the condition lives under the lock</li>
 		<li><code>{ "wait_raw(&lock)" }</code> and <code>{ "wait_raw_timeout" }</code> are for a thread that holds a bare <code>Lock</code> such as a <code>RawMutex</code>, with no guard</li>
 	</ul>
+	<h2>Doing Something Once</h2>
+	<p><code>{ "std.Once" }</code> runs one call exactly once however many threads ask, and <code>{ "std.OnceCell(T)" }</code> is a value set that way. Both are made at compile time, so they can be globals with no start-up code.</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `let CONFIG: std.OnceCell(Config) = .new();
+
+pub const config = fn(): &Config {
+    return CONFIG.get_or_init(load_config);
+};` }
+		</code>
+	</pre>
+	<ul>
+		<li><code>{ "once.call(f)" }</code> runs <code>f</code> unless a call has run already, and then waits for the one that runs to return. <code>{ "is_done()" }</code> says whether it has</li>
+		<li><code>{ "cell.get()" }</code> is an <code>{ "Option(&T)" }</code>. <code>{ "get_or_init(init)" }</code> sets the value from <code>init</code> where none was. Where threads race, one runs its <code>init</code> and the rest get what it made</li>
+		<li><code>{ "cell.set(value)" }</code> gives <code>value</code> back as its error if the cell already had one. <code>{ "get_mut()" }</code>, <code>{ "take()" }</code> and <code>{ "into_inner()" }</code> are for whoever owns the cell</li>
+		<li>A call from inside its own call would wait for itself. It panics where runtime safety is on, and is a deadlock elsewhere</li>
+		<li><code>{ "OnceCell(T)" }</code> is <code>Sync</code> when <code>T</code> is <code>Send</code> and <code>Sync</code></li>
+	</ul>
 	<h2>Testing a Lock</h2>
 	<p>A stress test that passes says little about a race that needs one rare order of steps. <code>{ "std.sync.testing.explore" }</code> runs a few threads one at a time and tries the orders their steps can come in. A lock is tested by giving it <code>ExplorerBackend</code>, whose every step on the word is a place where another thread may run first.</p>
 	<pre>
