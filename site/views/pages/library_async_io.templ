@@ -8,7 +8,7 @@ templ LibraryAsyncIoPage() {
 			{ `pub const main = fn(): i32 {
     let mut ev = std.async.Loop.init(std.heap.page_allocator)!;
     defer ev.deinit();
-    let got = ev.run(fetch(&mut ev))!;
+    let got = ev.run(fetch(&ev))!;
     return if (got.is_ok()) 0 else 1;
 };` }
 		</code>
@@ -19,13 +19,14 @@ templ LibraryAsyncIoPage() {
 		<li>The loop picks its poller by system: epoll on Linux, kqueue on macOS, and an I/O completion port on Windows</li>
 		<li><code>{ "ev.spawn(f)" }</code> runs <code>f</code> as a task of its own and gives a <code>{ "Task(T)" }</code> handle. Awaiting the handle gives the task's output, <code>{ "handle.cancel()" }</code> cancels the task and gives its <code>{ "Option(T)" }</code>, and <code>{ "handle.detach()" }</code> lets the task run on unwatched</li>
 		<li>A <code>{ "std.async.Group" }</code> owns the tasks it spawns. <code>{ "group.wait()" }</code> waits for all of them, and <code>{ "group.cancel()" }</code> cancels each one still running. A group is pinned: declare it where it stays, often as <code>{ "defer group.cancel().await" }</code></li>
+		<li><code>{ "std.async.Executor" }</code> is the interface a loop meets: <code>spawn</code>, <code>sleep</code>, <code>timeout</code>, <code>group</code>, <code>now</code>, <code>{ "ready_for" }</code> and <code>forget</code>. A function that takes <code>{ "ev: &impl std.async.Executor" }</code> runs on any of them. A loop's methods take <code>{ "&self" }</code>, so it is passed as <code>{ "&ev" }</code></li>
 		<li><code>{ "ev.deinit()" }</code> frees the loop. In a safe build it panics if a task is left that no handle or group finished</li>
 	</ul>
 	<h2>Time</h2>
 	<ul>
 		<li><code>{ "std.time.Duration" }</code> is a span in nanoseconds: <code>{ "Duration.millis(250)" }</code>, <code>{ "Duration.secs(5)" }</code>, saturating <code>plus</code>, <code>minus</code> and <code>times</code>, compared with <code>{ "<" }</code>. <code>{ "std.time.Instant.now()" }</code> reads a monotonic clock</li>
-		<li><code>{ "std.async.sleep(ev, d)" }</code> is ready once <code>d</code> has passed on the loop's clock</li>
-		<li><code>{ "std.async.timeout(ev, d, f)" }</code> gives <code>f</code> at most <code>d</code> to finish. It gives <code>{ ".some(v)" }</code> when <code>f</code> finished in time, and <code>{ ".none" }</code> after cancelling it</li>
+		<li><code>{ "ev.sleep(d)" }</code> is ready once <code>d</code> has passed on the loop's clock. <code>{ "std.async.sleep(ev, d)" }</code> is the same</li>
+		<li><code>{ "ev.timeout(d, f)" }</code>, or <code>{ "std.async.timeout(ev, d, f)" }</code>, gives <code>f</code> at most <code>d</code> to finish. It gives <code>{ ".some(v)" }</code> when <code>f</code> finished in time, and <code>{ ".none" }</code> after cancelling it</li>
 		<li><code>{ "Loop.init_virtual(alloc)" }</code> makes a loop whose clock jumps to its next timer instead of sleeping, so tests of timeouts run at once</li>
 	</ul>
 	<h2>Networking and Pipes</h2>
@@ -62,7 +63,7 @@ templ LibraryAsyncIoPage() {
     return .ok;
 };
 
-const serve = async fn(ev: &mut Loop, listener: &mut net.TcpListener): Result(void, Error) {
+const serve = async fn(ev: &Loop, listener: &mut net.TcpListener): Result(void, Error) {
     let mut connections: std.async.Group = .init(ev);
     defer connections.cancel().await;
     loop {
