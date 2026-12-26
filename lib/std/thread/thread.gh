@@ -21,7 +21,6 @@ test {
 const Allocator = std.mem.Allocator;
 const Atomic = std.Atomic;
 const Duration = std.time.Duration;
-const futex = std.sync.futex;
 
 /// Whether the target has threads, which is wherever `std.os` has a backend.
 pub const SUPPORTED = @cfgValue(std.os.HAS_BACKEND);
@@ -37,6 +36,8 @@ pub const SpawnError = enum : u8 {
 };
 
 @cfg (SUPPORTED) {
+    const futex = std.sync.futex;
+
     // A linked C library keeps state for each thread, which only a thread it made has
     @cfg (os == .windows) {
         import "windows.gh" as native;

@@ -2500,3 +2500,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - **Breaking:** `std.async.Loop`'s methods take `&self`, and what held or took a `&mut Loop` takes a `&Loop`: `std.net`, the pipe types, and `std.async.sleep` and `timeout`, which take any executor. A loop is passed as `&ev`. `Loop` is `!Sync`, so it still stays on one thread
     - `ev.sleep(d)`, `ev.timeout(d, f)` and `ev.group()` are methods. `std.async.Timeout` is generic over the executor's sleep future as well as the one it times
     - A `Task(T)` reaches its task through `std.async.TaskCore`, four functions an executor fills in, so one handle type serves every executor
+- `ev.blocking(f)` (#1612) runs `f` on a thread of the loop's blocking pool and gives a future of what it returns, so a call that waits in the OS or computes for long doesn't stall every other task. It is part of `std.async.Executor`
+    - `f` and its result are `Send` and `Owned`. The call starts at once, and cancelling its future lets go of it: it can't be stopped, so it runs to its end on its thread, where what it returned is released
+    - The pool is a `std.thread.Pool` the loop makes at the first call, with no threads while there is nothing to run and up to 512 under load. `ev.blocking_pool()` reaches it, and `Loop.deinit` runs what is still queued and joins it
+    - `Executor` also gains `expect_wake` and `wake_arrived`, which `blocking` is built on. `std.thread.Pool` gains `allocator()`
+    - `std.async.Timeout` carries an output that is move-only
+- Fixed: a program with debug info crashed the compiler when a generic type's instance was only ever pointed at, as `^mut Job(u32)` in a field nothing reads, since its fields were never laid out
+- Fixed: the language server reported `ILLEGAL_AUTO_USAGE` on an interface requirement whose return type is built from an `auto` parameter, as `fn(&self, x: auto): Wrap(@TypeOf(x))`, though the compiler took it

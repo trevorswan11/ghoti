@@ -243,6 +243,8 @@ auto debug_info::pair_of(std::string_view                           name,
 auto debug_info::make_type(const types::type& type) -> llvm::DIType* {
     using enum types::type_kind;
     const auto name{name_of(type)};
+    // A type only ever pointed at was never laid out, so only its name is known
+    if (!type.is_resolved()) { return builder_.createUnspecifiedType(as_ref(name)); }
     switch (type.get_kind()) {
     case INT:
     case ISIZE:
