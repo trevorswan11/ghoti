@@ -51,20 +51,20 @@ TEST_CASE("A generic function satisfies an `impl Fn` bound") {
 
 TEST_CASE("A generic function becomes the erased `fn` its signature asks for") {
     CHECK(helpers::compile_and_run(R"(
-        const Op = struct { f: fn(n: i32): i32 };
-        const apply = fn(g: fn(n: i32): i32, v: i32): i32 { return g(v); };
-        const apply_ptr = fn(g: ^fn(n: i32): i32, v: i32): i32 { return g(v); };
+        const Op = struct { f: dyn Fn(n: i32): i32 };
+        const apply = fn(g: dyn Fn(n: i32): i32, v: i32): i32 { return g(v); };
+        const apply_ptr = fn(g: ^dyn Fn(n: i32): i32, v: i32): i32 { return g(v); };
         const twice = fn(x: auto): @TypeOf(x) { return x * 2; };
 
         pub const main = fn(): i32 {
             let off: i32 = 2;
             let g = fn(x: auto): i32 { return @as(i32, @intCast(x)) + off; };
-            let mut h: fn(n: i32): i32 = g;
+            let mut h: dyn Fn(n: i32): i32 = g;
             let first = h(1);
             h = twice;
-            let p: ^fn(n: u8): i32 = g;
+            let p: ^dyn Fn(n: u8): i32 = g;
             let op: Op = .{ .f = g };
-            let fs = [2]fn(n: i32): i32{ g, twice };
+            let fs = [2]dyn Fn(n: i32): i32{ g, twice };
             return first + h(2) + p(@as(u8, 3)) + op.f(4) + fs[0](5) + fs[1](6) + apply(g, 7) +
                    apply_ptr(twice, 8);
         };
@@ -73,7 +73,7 @@ TEST_CASE("A generic function becomes the erased `fn` its signature asks for") {
 
 TEST_CASE("A generic function that doesn't fit the expected signature is rejected") {
     CHECK(helpers::raised(R"(
-        const apply = fn(g: fn(n: i32): i32, v: i32): i32 { return g(v); };
+        const apply = fn(g: dyn Fn(n: i32): i32, v: i32): i32 { return g(v); };
         pub const main = fn(): i32 {
             let f = fn(x: auto): bool { return x > 0; };
             return apply(f, 4);
@@ -152,7 +152,7 @@ TEST_CASE("A returned generic function can't keep a reference into the returning
     )",
                           sema::error::ILLEGAL_CLOSURE_ESCAPE));
     CHECK(helpers::raised(R"(
-        const IntFn = fn(n: i32): i32;
+        const IntFn = dyn Fn(n: i32): i32;
         const make = fn(off: i32): IntFn {
             return fn(x: auto): i32 { return @as(i32, @intCast(x)) + off; };
         };

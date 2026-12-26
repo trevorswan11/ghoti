@@ -34,9 +34,10 @@ TEST_CASE("A mutable-reference-capturing closure mutates the enclosing local") {
     )") == 3);
 }
 
-TEST_CASE("A capturing closure is passed to a fn(T): U generic parameter and called through it") {
+TEST_CASE(
+    "A capturing closure is passed to a dyn Fn(T): U generic parameter and called through it") {
     CHECK(helpers::compile_and_run(R"(
-        const apply = fn(comptime T: type, val: T, func: fn(x: T): T): T {
+        const apply = fn(comptime T: type, val: T, func: dyn Fn(x: T): T): T {
             return func(val);
         };
 
@@ -110,7 +111,7 @@ TEST_CASE("map over a slice with Ctx parameter") {
 
 TEST_CASE("map over a slice with a capturing closure, no explicit Ctx parameter needed") {
     CHECK(helpers::compile_and_run(R"(
-        const map = fn(comptime T: type, arr: []mut T, func: fn(x: T): T): void {
+        const map = fn(comptime T: type, arr: []mut T, func: dyn Fn(x: T): T): void {
             let mut i: usize = 0;
             while (i < arr.len) : (i += 1uz) {
                 arr[i] = func(arr[i]);

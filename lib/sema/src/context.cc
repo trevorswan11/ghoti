@@ -68,7 +68,7 @@ auto context::get_pointer(types::mut::mutability_modifiers mutability,
                           types::type&                     underlying,
                           stdx::option<types::alignment>   align) -> types::type& {
     // Code can't be written, so a mutable pointer is to the memory holding the callable
-    if (mutability == types::mut::MUTABLE && types::is_erased_fn(underlying)) {
+    if (mutability == types::mut::MUTABLE && underlying.get_kind() == types::type_kind::FUNCTION) {
         return get_slot_pointer(mutability, underlying, align);
     }
     auto& type{align ? *pool[{types::type_kind::POINTER,
@@ -83,7 +83,9 @@ auto context::get_pointer(types::mut::mutability_modifiers mutability,
 auto context::get_slot_pointer(types::mut::mutability_modifiers mutability,
                                types::type&                     underlying,
                                stdx::option<types::alignment>   align) -> types::type& {
-    if (!types::is_erased_fn(underlying)) { return get_pointer(mutability, underlying, align); }
+    if (underlying.get_kind() != types::type_kind::FUNCTION) {
+        return get_pointer(mutability, underlying, align);
+    }
     types::key_t key{types::type_kind::POINTER, mutability, underlying, FN_SLOT_MARKER};
     if (align) { key.imprint(ALIGNMENT_MARKER + to_bytes(*align)); }
     auto& type{*pool[key]};

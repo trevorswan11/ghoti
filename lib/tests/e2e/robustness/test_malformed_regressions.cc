@@ -275,14 +275,14 @@ TEST_CASE("A module-level initializer must match its array annotation") {
 
 TEST_CASE("A function literal in an indexed call's arguments gets its scope") {
     helpers::expect_compile_error(R"(
-        const map = fn(func: fn(x: i32): i32): void {};
+        const map = fn(func: dyn Fn(x: i32): i32): void {};
         pub const main = fn(): i32 {
             map(fn(x: i32): i32 { return x; })[0];
             return 0;
         };
     )");
     CHECK(helpers::compile_and_run(R"(
-        const map = fn(func: fn(x: i32): i32): [2]i32 { return .{ func(1), func(2) }; };
+        const map = fn(func: dyn Fn(x: i32): i32): [2]i32 { return .{ func(1), func(2) }; };
         pub const main = fn(): i32 {
             let offset: i32 = 10;
             return map(fn(x: i32): i32 { return x + offset; })[1];

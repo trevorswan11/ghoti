@@ -99,12 +99,12 @@ TEST_CASE("`@export` needs a function with a C-side convention") {
     )") == 7);
 }
 
-TEST_CASE("an erased `fn` takes a function of any convention through its trampoline") {
+TEST_CASE("a `dyn Fn` takes a function of any convention through its trampoline") {
     CHECK(helpers::compile_and_run(R"(
         const P = struct { a: i64, b: i64, c: i64, d: i64 };
         const for_c = fn(p: P) callconv(.c): i64 { return p.a + p.d; };
         const own = fn(p: P): i64 { return p.b; };
-        const apply = fn(f: fn(p: P): i64, p: P): i64 { return f(p); };
+        const apply = fn(f: dyn Fn(p: P): i64, p: P): i64 { return f(p); };
         pub const main = fn(): i32 {
             const p = P{ .a = 1, .b = 2, .c = 3, .d = 4 };
             const k: i64 = 10;

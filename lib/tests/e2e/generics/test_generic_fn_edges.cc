@@ -12,7 +12,7 @@ namespace ghoti::tests {
 using helpers::mock_file;
 
 TEST_CASE("A reference to a closure or generic function becomes an erased `fn`") {
-    const std::string_view param{GENERATE("fn(n: i32): i32", "&dyn Fn(n: i32): i32")};
+    const std::string_view param{GENERATE("dyn Fn(n: i32): i32", "&dyn Fn(n: i32): i32")};
     CHECK(helpers::compile_and_run(fmt::format(R"(
             const apply = fn(g: {}, v: i32): i32 {{ return g(v); }};
             pub const main = fn(): i32 {{

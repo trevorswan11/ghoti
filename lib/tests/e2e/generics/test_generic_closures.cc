@@ -105,7 +105,7 @@ TEST_CASE("Nested closures in a generic body forward captures per instantiation"
 
 TEST_CASE("A closure in a generic body is passed on to another generic") {
     CHECK(helpers::compile_and_run(R"(
-        const apply = fn(comptime T: type, v: T, func: fn(x: T): T): T { return func(v); };
+        const apply = fn(comptime T: type, v: T, func: dyn Fn(x: T): T): T { return func(v); };
         const scaled = fn(comptime T: type, k: T, v: T): T {
             return apply(T, v, fn(x: T): T { return x * k; });
         };

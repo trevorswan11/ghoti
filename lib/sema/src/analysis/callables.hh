@@ -59,6 +59,12 @@ class callables {
                                     instance&            body,
                                     gsl::span<const ref> args,
                                     const source&        src) -> result<operand>;
+    // Reports a closure given to a thin `target`, which has nowhere to keep what it captured
+    [[nodiscard]] auto
+    reject_thin_closure(types::type& given, types::type& target, const source& src) -> result<void>;
+    // A function as the `fn(...)` or `^fn(...)` `target`, none when it isn't one of that signature
+    [[nodiscard]] auto as_thin_callable(const operand& op, types::type& target, const source& src)
+        -> result<stdx::option<operand>>;
     // A function or callable value as the erased `target`, none when it isn't one
     [[nodiscard]] auto as_erased_callable(const operand& op, types::type& target, const source& src)
         -> result<stdx::option<operand>>;

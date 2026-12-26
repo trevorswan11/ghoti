@@ -34,6 +34,7 @@
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
 #include "support/arena.hh"
+#include "types/callables.hh"
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
@@ -1191,6 +1192,7 @@ auto callables::comptime_callable(const operand& op, types::type& target, const 
     if (!signature.get_data().is<types::function>()) { return stdx::none; }
     const auto index{a_.comptime_value(op)};
     if (index && a_.comp_.const_function(*index)) { return operand{*index}; }
+    TRY(reject_thin_closure(a_.type_of(op), target, src));
 
     // A known closure is its body's copy over the environment
     if (const auto body{a_.comp_.closure_body(a_.type_of(op))}; index && body) {
@@ -1257,15 +1259,69 @@ auto callables::instance_for_signature(generic_fn&            g,
     return &target_fn;
 }
 
+auto callables::reject_thin_closure(types::type& given, types::type& target, const source& src)
+    -> result<void> {
+    const auto signature{types::signature_of(target)};
+    auto&      from{types::pointee_of(given).value_or(given)};
+    // A generic closure keeps what it captured in the environment it was made over
+    const auto generic{a_.comp_.closure_generic(from)};
+    const auto env{generic ? generic->env : stdx::none};
+    const auto closure{(env ? *env->type : from).get_data().as_opt<types::closure_t>()};
+    if (!signature || signature->erased || !closure || closure->captures.empty()) { return {}; }
+
+    auto& erased{a_.comp_.ctx().get_function(
+        signature->params, signature->return_type, false, signature->conv, true)};
+    return a_.comp_.report(
+        a_.u_,
+        src,
+        sema::error::CLOSURE_IN_THIN_FN,
+        fmt::format("This closure captures '{}', and a `fn` is the address of code alone; type "
+                    "what holds it '{}', which carries what it captured too",
+                    closure->captures.front().name,
+                    a_.comp_.ctx().type_display_name(erased)));
+}
+
+auto callables::as_thin_callable(const operand& op, types::type& target, const source& src)
+    -> result<stdx::option<operand>> {
+    const auto pointer{target.get_data().as_opt<types::pointer>()};
+    if (pointer && pointer->to_fn_slot) { return stdx::none; }
+    auto& signature{pointer ? pointer->underlying : target};
+    auto& given{a_.type_of(op)};
+    TRY(reject_thin_closure(given, target, src));
+
+    // A generic that captures nothing is its instance for the signature's parameters
+    stdx::option<instance&> named;
+    if (const auto fn{op.as_opt<function_ref>()}) {
+        named = *fn->fn;
+    } else if (const auto generic{op.as_opt<generic_ref>()}; generic && !generic->fn->env) {
+        named = *TRY(
+            instance_for_signature(*generic->fn, signature.get_data().as<types::function>(), src));
+    }
+    if (named) {
+        auto& type{*named->type};
+        if (!types::is_same_unqualified(type, signature)) { return stdx::none; }
+        TRY(comp::entry{a_.comp_}.reject_tracked_value(*named, a_.u_, src));
+        TRY(a_.require_runtime(src));
+        a_.comp_.request_body(*named);
+        const auto code{a_.constant(a_.comp_.constants().intern(named->symbol, type), type)};
+        return operand{gir::value{code.data, pointer ? target : type}};
+    }
+
+    // A `fn` is never null, so a `^fn` takes it as it is
+    if (!pointer || !types::is_same_unqualified(given, signature)) { return stdx::none; }
+    return operand{gir::value{TRY(a_.as_runtime(op, src)).data, target}};
+}
+
 auto callables::as_erased_callable(const operand& op, types::type& target, const source& src)
     -> result<stdx::option<operand>> {
     if (a_.is_comptime()) { return comptime_callable(op, target, src); }
 
-    // A `^fn(...)` is the same two words, but nullable
+    // A `^dyn Fn(...)` is the same two words, but nullable
     const auto pointer{target.get_data().as_opt<types::pointer>()};
     auto&      signature{pointer ? pointer->underlying : target};
     const auto erased{signature.get_data().as_opt<types::function>()};
-    if (!erased || !erased->erased) { return stdx::none; }
+    if (!erased) { return stdx::none; }
+    if (!erased->erased) { return as_thin_callable(op, target, src); }
 
     auto& ctx{a_.comp_.ctx()};
 

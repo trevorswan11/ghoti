@@ -79,7 +79,7 @@ TEST_CASE("A compile-time closure erases to `fn` at compile time and at runtime"
         const mk = fn(n: i32): impl Fn(x: i32): i32 {
             return fn(x: i32): i32 { return x * n; };
         };
-        const apply = fn(f: fn(x: i32): i32, v: i32): i32 { return f(v); };
+        const apply = fn(f: dyn Fn(x: i32): i32, v: i32): i32 { return f(v); };
         const r = apply(mk(3), 4);
         pub const main = fn(): i32 { return r + apply(mk(2), 5); };
     )") == 12 + 10);

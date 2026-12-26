@@ -174,12 +174,15 @@ pub const main = fn(): i32 {
 TEST_CASE("A function value crosses threads unless it is erased") {
     helpers::expect_accepted(R"(
 const plain = fn(x: i32): i32 { return x; };
-const Thin = extern fn(x: i32): i32;
-const Erased = fn(x: i32): i32;
+const Thin = fn(x: i32): i32;
+const Foreign = extern fn(x: i32): i32;
+const Erased = dyn Fn(x: i32): i32;
 comptime {
     @assert(@implements(@TypeOf(plain), builtin.Send));
     @assert(@implements(Thin, builtin.Send));
     @assert(@implements(Thin, builtin.Owned));
+    @assert(@implements(Thin, builtin.Copy));
+    @assert(@implements(Foreign, builtin.Send));
     @assert(!@implements(Erased, builtin.Send));
     @assert(!@implements(Erased, builtin.Owned));
 }

@@ -232,9 +232,9 @@ TEST_CASE("A plain function still satisfies a fn(T): U generic parameter") {
     )");
 }
 
-TEST_CASE("A capturing closure satisfies a fn(T): U generic parameter") {
+TEST_CASE("A capturing closure satisfies a dyn Fn(T): U generic parameter") {
     helpers::expect_accepted(R"(
-        const apply = fn(comptime T: type, val: T, func: fn(x: T): T): T {
+        const apply = fn(comptime T: type, val: T, func: dyn Fn(x: T): T): T {
             return func(val);
         };
 
@@ -250,7 +250,7 @@ TEST_CASE("A capturing closure satisfies a fn(T): U generic parameter") {
 
 TEST_CASE("A non-generic-looking function with a plain fn(...) parameter still accepts a closure") {
     helpers::expect_accepted(R"(
-        const apply_once = fn(func: fn(n: i32): i32): i32 {
+        const apply_once = fn(func: dyn Fn(n: i32): i32): i32 {
             return func(5);
         };
 

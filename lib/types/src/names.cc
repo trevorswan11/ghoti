@@ -185,8 +185,10 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
                 foreign && fn.conv != ast::calling_convention::C
                     ? fmt::format(" callconv(.{})", ast::calling_convention_name(fn.conv))
                     : std::string{}};
-            return fmt::format("{}fn({}){}: {}",
-                               foreign ? "extern " : "",
+            return fmt::format("{}({}){}: {}",
+                               fn.erased ? "dyn Fn"
+                               : foreign ? "extern fn"
+                                         : "fn",
                                params_str,
                                conv,
                                fn.return_type.to_string(names));

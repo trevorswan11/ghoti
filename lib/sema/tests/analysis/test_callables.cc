@@ -48,7 +48,7 @@ TEST_CASE("A function item is an erased `fn`, and a `let` naming it calls it dir
 
 TEST_CASE("A closure stores each capture by value, borrowed or by `&mut`") {
     const auto outcome{built_source(R"(
-        const apply = fn(f: fn(x: i32): i32, v: i32): i32 { return f(v); };
+        const apply = fn(f: dyn Fn(x: i32): i32, v: i32): i32 { return f(v); };
         pub const main = fn(): i32 {
             let mut base: i32 = 3;
             let add = fn(x: i32): i32 |base| { return x + base; };
@@ -146,7 +146,7 @@ TEST_CASE("A `^fn` is a nullable erased callable and `&f` is the function itself
 TEST_CASE("A function passed to a `comptime` parameter is a copy of it the instance calls") {
     const auto outcome{built_source(R"(
         const inc = fn(x: i32): i32 { return x + 1; };
-        const apply = fn(comptime f: fn(n: i32): i32, v: i32): i32 { return f(f(v)); };
+        const apply = fn(comptime f: dyn Fn(n: i32): i32, v: i32): i32 { return f(f(v)); };
         pub const main = fn(): i32 {
             let step: i32 = 3;
             return apply(inc, 40) + apply(fn(x: i32): i32 { return x + step; }, 36);
@@ -308,18 +308,18 @@ TEST_CASE("`^r` of a reference is the address the reference holds") {
 
 TEST_CASE("Generics, closures and references to them become erased `fn`s") {
     const auto outcome{built_source(R"(
-        const Op = struct { f: fn(n: i32): i32 };
-        const apply = fn(g: fn(n: i32): i32, v: i32): i32 { return g(v); };
-        const apply_ptr = fn(g: ^fn(n: i32): i32, v: i32): i32 { return g(v); };
-        const fixed = fn(comptime g: fn(n: i32): i32, v: i32): i32 { return g(v); };
+        const Op = struct { f: dyn Fn(n: i32): i32 };
+        const apply = fn(g: dyn Fn(n: i32): i32, v: i32): i32 { return g(v); };
+        const apply_ptr = fn(g: ^dyn Fn(n: i32): i32, v: i32): i32 { return g(v); };
+        const fixed = fn(comptime g: dyn Fn(n: i32): i32, v: i32): i32 { return g(v); };
         const twice = fn(x: auto): @TypeOf(x) { return x * 2; };
         pub const main = fn(): i32 {
             let off: i32 = 2;
             let g = fn(x: auto): i32 { return @as(i32, @intCast(x)) + off; };
             let c = fn(x: i32): i32 { return x + off; };
-            let mut h: fn(n: i32): i32 = g;
+            let mut h: dyn Fn(n: i32): i32 = g;
             h = twice;
-            let p: ^fn(n: u8): i32 = g;
+            let p: ^dyn Fn(n: u8): i32 = g;
             let op: Op = .{ .f = g };
             return h(2) + p(@as(u8, 3)) + op.f(4) + apply(&c, 1) + apply(&g, 2) +
                    apply_ptr(twice, 8) + fixed(twice, 21);

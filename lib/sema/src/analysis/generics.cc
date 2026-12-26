@@ -1059,7 +1059,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         binding.key.args.emplace_back(interned_type(type));
         binding.bindings.emplace_back<param_binding>({.value = stdx::none, .has_slot = true});
         binding.slots.emplace_back(&type);
-        // A function item or closure passed as an erased `fn` keeps its own type in the symbol
+        // A function item or closure passed as a `dyn Fn` keeps its own type in the symbol
         const bool spelled_as_type{is_untyped_literal(arg) && sized_by_param(m, type_body, params)};
         const auto item{arg.as_opt<function_ref>()};
         const bool erased_param{type.get_kind() == types::type_kind::FUNCTION};
@@ -1707,7 +1707,7 @@ auto analyzer::callable_mismatch(const types::type& pattern, const operand& arg)
     // A generic is settled by the call inside the body
     if (arg.is<generic_ref>()) { return stdx::none; }
 
-    // A function, closure, or erased `fn` value, directly or through `^` / `&`
+    // A function, closure, or `dyn Fn` value, directly or through `^` / `&`
     auto& given{type_of(arg)};
     auto& callee{types::pointee_of(given).value_or(given)};
     if (comp_.closure_generic(callee)) { return stdx::none; }

@@ -329,15 +329,22 @@ auto type_checks::analyze_fn_type(inst_id inst) -> result<operand> {
     const auto conv{static_cast<ast::calling_convention>(rec.u32_field())};
     const auto bits{rec.u32_field()};
     const bool is_extern{(bits & flags::EXTERN_FN) != 0};
-    // `dyn Fn(...)` is an erased `fn(...)` and an `impl Fn(...)` bound is a copmtime contract
+    // An `impl Fn(...)` bound is a compile-time contract, which any callable may meet
     const bool is_pattern{(bits & flags::IMPL_FN) != 0};
+    const bool is_erased{is_pattern || (bits & flags::DYN_FN) != 0};
 
-    if (!is_extern && (bits & flags::EXPLICIT_CONV) != 0) {
-        return a_.comp_.report(a_.u_,
-                               src,
-                               sema::error::CALLCONV_REQUIRES_EXTERN_FN,
-                               "`callconv(...)` only applies to a thin `extern fn(...)` type; an "
-                               "erased `fn(...)` callable has no C calling convention");
+    const bool explicit_conv{(bits & flags::EXPLICIT_CONV) != 0};
+    if (!is_extern && explicit_conv) {
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::CALLCONV_REQUIRES_EXTERN_FN,
+            "`callconv(...)` only applies to an `extern fn(...)` type; `fn(...)` "
+            "and `dyn Fn(...)` have ghoti's own calling convention");
+    }
+    if (is_extern && explicit_conv && conv == ast::calling_convention::AUTO) {
+        return a_.comp_.report(
+            a_.u_, src, sema::error::EXTERN_FN_AUTO_CALLCONV, std::string{EXTERN_FN_AUTO});
     }
 
     // Neither end of a function type may be inferred or have no size
@@ -365,8 +372,8 @@ auto type_checks::analyze_fn_type(inst_id inst) -> result<operand> {
     const auto& ret_src{as_inst(ret) ? a_.src_of(*as_inst(ret)) : src};
     auto&       return_type{*TRY(a_.resolve_type(ret, ret_src))};
     TRY(check(return_type, ret_src, "return type"));
-    auto& fn_type{ctx.get_function(
-        param_types, return_type, (bits & flags::VARIADIC) != 0, conv, !is_extern)};
+    auto& fn_type{
+        ctx.get_function(param_types, return_type, (bits & flags::VARIADIC) != 0, conv, is_erased)};
     if (is_extern) { TRY(check_c_abi_model(fn_type, src)); }
     return a_.interned_type(fn_type);
 }
@@ -596,6 +603,7 @@ constexpr std::string_view EXTERN_SCALARS{
 struct abi_holdings {
     bool dyn{false};
     bool erased_fn{false};
+    bool ghoti_fn{false}; // code called by ghoti's own convention
     bool reference{false};
 };
 
@@ -609,7 +617,9 @@ auto scan_holdings(const types::type& t, abi_holdings& found) -> void {
                        [&](const types::slice& s) { scan_holdings(s.underlying, found); },
                        [&](const types::array& a) { scan_holdings(a.underlying, found); },
                        [&](const types::function& fn) {
-                           if (fn.erased) { found.erased_fn = true; }
+                           const bool own{fn.conv == ast::calling_convention::AUTO};
+                           found.erased_fn = found.erased_fn || fn.erased;
+                           found.ghoti_fn  = found.ghoti_fn || (own && !fn.erased);
                            for (const auto param : fn.params) { scan_holdings(*param, found); }
                            scan_holdings(fn.return_type, found);
                        },
@@ -736,8 +746,15 @@ auto type_checks::check_extern_field(const types::type& type,
     }
     if (found.erased_fn) {
         return refuse(
-            fmt::format("extern {} field '{}' holds an erased `fn(...)` callable, which has "
-                        "no C ABI representation; use a thin `extern fn(...)`",
+            fmt::format("extern {} field '{}' holds a `dyn Fn(...)`, a context beside its code, "
+                        "which has no C ABI representation; use an `extern fn(...)`",
+                        kind,
+                        name));
+    }
+    if (found.ghoti_fn) {
+        return refuse(
+            fmt::format("extern {} field '{}' holds a `fn(...)`, whose calling convention is "
+                        "ghoti's own; use an `extern fn(...)`, which C can call",
                         kind,
                         name));
     }

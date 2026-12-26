@@ -22,9 +22,9 @@ TEST_CASE("An `extern fn` is a code pointer the pointer casts take and give") {
     )") == 42);
 }
 
-TEST_CASE("An erased `fn` value isn't a code pointer to cast") {
+TEST_CASE("A `dyn Fn` value isn't a code pointer to cast") {
     CHECK(helpers::raised(R"(
-        const f = fn(g: fn(x: i32): i32): usize { return @intFromPtr(g); };
+        const f = fn(g: dyn Fn(x: i32): i32): usize { return @intFromPtr(g); };
     )",
                           sema::error::TYPE_MISMATCH));
 }

@@ -584,8 +584,13 @@ export const read = fn(): Plain { return .{ .a = 1 }; };
     }
 
     SECTION("A callable with a context") {
+        const auto err{refusal_of("export const call = fn(_f: dyn Fn(): void): void {};")};
+        CHECK(err.contains("parameter '_f': 'dyn Fn(): void' carries a context pointer"));
+    }
+
+    SECTION("A function pointer of ghoti's own convention") {
         const auto err{refusal_of("export const call = fn(_f: fn(): void): void {};")};
-        CHECK(err.contains("parameter '_f': 'fn(): void' carries a context pointer"));
+        CHECK(err.contains("it uses ghoti's own calling convention"));
     }
 
     SECTION("A vector of a width compilers pass differently") {

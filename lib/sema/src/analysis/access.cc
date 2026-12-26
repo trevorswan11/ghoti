@@ -1716,7 +1716,7 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
     }
 
     // `*p` of a `^fn` is the callable it holds, which a call goes through
-    if (types::is_fat_callable(type)) {
+    if (types::is_nullable_fn(type)) {
         if (as_place) {
             return comp_.report(u_,
                                 src,

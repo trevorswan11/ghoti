@@ -2101,8 +2101,8 @@ auto analyzer::builtin_fn_type(gsl::span<const ref> args, const source& src) -> 
 
     if (erased && *conv != ast::calling_convention::AUTO) {
         return fail(sema::error::CALLCONV_REQUIRES_EXTERN_FN,
-                    "`callconv(...)` only applies to a thin `extern fn(...)` type; an erased "
-                    "`fn(...)` callable has no C calling convention");
+                    "`callconv(...)` only applies to an `extern fn(...)` type; a `dyn Fn(...)` has "
+                    "ghoti's own calling convention");
     }
 
     const auto param_types{ctx.pool.get_many_unsafe(elements.size())};

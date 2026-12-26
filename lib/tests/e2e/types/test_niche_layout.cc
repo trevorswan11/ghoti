@@ -17,7 +17,8 @@ TEST_CASE("A union with one payload keeps its tag in a pointer that is never nul
             @expect(@sizeOf(Option(&mut u8)) == PTR);
             @expect(@sizeOf(Option([]u8)) == 2 * PTR);
             @expect(@sizeOf(Option([:0]u8)) == 2 * PTR);
-            @expect(@sizeOf(Option(fn(): void)) == 2 * PTR);
+            @expect(@sizeOf(Option(fn(): void)) == PTR);
+            @expect(@sizeOf(Option(dyn Fn(): void)) == 2 * PTR);
             @expect(@sizeOf(Option(extern fn(): void)) == PTR);
             @expect(@sizeOf(Slot) == 2 * PTR);
             @expect(@sizeOf(Lone) == PTR);

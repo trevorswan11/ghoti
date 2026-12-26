@@ -969,7 +969,7 @@ auto initializers::materialized_element(ip::index element, types::type& slot, co
     -> result<gir::value> {
     auto value{TRY(a_.as_runtime(element, src))};
 
-    // A function item in an erased `fn` slot is its code behind the trampoline
+    // A function item in a `dyn Fn` slot is its code behind the trampoline
     const auto erased{types::fat_callable_fn(slot)};
     const auto thin{value.type ? value.type->get_data().as_opt<types::function>() : stdx::none};
     if (!erased || !thin || thin->erased) { return value; }

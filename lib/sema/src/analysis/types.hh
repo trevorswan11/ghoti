@@ -17,6 +17,10 @@
 
 namespace ghoti::sema::analysis {
 
+constexpr std::string_view EXTERN_FN_AUTO{"`.auto` is ghoti's own calling convention, which "
+                                          "`fn(...)` already has; `extern fn(...)` is for "
+                                          "the ones C uses"};
+
 class type_checks {
   public:
     explicit type_checks(analyzer& a) noexcept : a_{a} {}

@@ -364,7 +364,7 @@ TEST_CASE("Functions taking function pointer types do not trigger monomorphizati
             a(c);
         };
 
-        const a = fn(func: ^fn(): void): void {};
+        const a = fn(func: ^dyn Fn(): void): void {};
         const b = fn(): void {};
         const c = fn(): void {};
     )")};
@@ -383,8 +383,8 @@ TEST_CASE("Functions taking function pointer types do not trigger monomorphizati
             has_main = true;
             const auto dump_text{helpers::dump_gir(UNWRAP(fn))};
             // Each thin function is wrapped into the erased `^fn` pair before the single `a`
-            CHECK(dump_text.contains("make_callable ^fn(): void \"b\""));
-            CHECK(dump_text.contains("make_callable ^fn(): void \"c\""));
+            CHECK(dump_text.contains("make_callable ^dyn Fn(): void \"b\""));
+            CHECK(dump_text.contains("make_callable ^dyn Fn(): void \"c\""));
         } else if (name == "a") {
             has_a = true;
             CHECK(fn->get_params().size() == 1);
