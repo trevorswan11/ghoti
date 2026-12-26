@@ -23,6 +23,23 @@ templ LibraryAsyncIoPage() {
 		<li><code>{ "ev.blocking(f)" }</code> runs <code>f</code> on a thread of the loop's blocking pool and gives a future of what it returns, for a call that would otherwise stall every task. <code>f</code> and its result are <code>Send</code> and <code>Owned</code>. Cancelling the future lets go of the call, which runs to its end on its thread</li>
 		<li><code>{ "ev.deinit()" }</code> frees the loop. In a safe build it panics if a task is left that no handle or group finished</li>
 	</ul>
+	<h2>Several Threads</h2>
+	<p><code>{ "std.async.ThreadedLoop" }</code> runs its tasks on worker threads. It is an <code>Executor</code> as <code>Loop</code> is, so a function written against the interface runs on either.</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `let mut ev: std.async.ThreadedLoop = .init(allocator, .{})?;
+defer ev.deinit();
+
+let out = ev.run(serve(&ev))?;` }
+		</code>
+	</pre>
+	<ul>
+		<li><code>{ "ev.spawn(f)" }</code> takes a future that is <code>Send</code>, since any worker may poll it and two tasks may run at the same moment. A task may borrow, the loop included, and finishes before what it borrows goes away</li>
+		<li>The thread that calls <code>{ "ev.run(f)" }</code> polls <code>f</code>, which need not be <code>Send</code>, and drives the timers and the I/O. Timers fire only while <code>run</code> is running</li>
+		<li><code>{ "ev.group()" }</code>, <code>{ "ev.sleep(d)" }</code>, <code>{ "ev.timeout(d, f)" }</code> and <code>{ "ev.blocking(f)" }</code> are as on a <code>Loop</code>. Blocking calls run on a pool of their own, apart from the workers</li>
+		<li>Cancelling a task marks it and wakes it. Whichever worker polls it next runs its cancellation, so a task is only ever on one thread at a time</li>
+		<li>The config sets how many workers there are, one for each processor by default, and their stack size. The allocator is used from every thread</li>
+	</ul>
 	<h2>Time</h2>
 	<ul>
 		<li><code>{ "std.time.Duration" }</code> is a span in nanoseconds: <code>{ "Duration.millis(250)" }</code>, <code>{ "Duration.secs(5)" }</code>, saturating <code>plus</code>, <code>minus</code> and <code>times</code>, compared with <code>{ "<" }</code>. <code>{ "std.time.Instant.now()" }</code> reads a monotonic clock</li>
