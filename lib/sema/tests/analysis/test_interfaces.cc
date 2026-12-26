@@ -58,6 +58,43 @@ TEST_CASE("a requirement may return a type built from what an `auto` parameter i
     CHECK(found.errors.empty());
 }
 
+TEST_CASE("a signature is judged alike in a function, a method and a requirement") {
+    constexpr std::string_view prelude{R"(
+const Wrap = fn(comptime T: type): type { return struct { v: T }; };
+const Hidden = opaque;
+const Shape = interface { pub const area = fn(&self): i32; };
+)"};
+    const auto*                signature{GENERATE("x: []auto): i32",
+                                                  "x: &auto): i32",
+                                                  "x: Wrap(auto)): i32",
+                                                  "x: &Wrap(auto)): i32",
+                                                  "x: []Wrap(auto)): i32",
+                                                  "x: auto): Wrap(@TypeOf(x))",
+                                                  "x: impl Shape): i32",
+                                                  "x: &dyn Shape): i32",
+                                                  "x: ^Hidden): i32",
+                                                  "x: Hidden): i32",
+                                                  "x: i32): Hidden",
+                                                  "x: dyn Shape): i32",
+                                                  "x: i32): dyn Shape",
+                                                  "x: Shape): i32",
+                                                                 "x: [-1]u8): i32",
+                                                  "x: Missing): i32")};
+    CAPTURE(signature);
+    const auto codes{[&](std::string_view form) {
+        return helpers::resolver_error_codes(
+            fmt::format("{}{}", prelude, fmt::format(fmt::runtime(form), signature)));
+    }};
+    const auto function{codes("const f = fn({} {{ @panic(\"x\"); }};\n")};
+    CHECK(
+        codes(
+            "const S = struct {{ a: i32, pub const f = fn(&self, {} {{ @panic(\"x\"); }}; }};\n") ==
+        function);
+    CHECK(codes("const I = interface {{ pub const f = fn(&self, {}; }};\n") == function);
+    CHECK(codes("const I = interface {{ pub const f = fn(&self, {} {{ @panic(\"x\"); }}; }};\n") ==
+          function);
+}
+
 TEST_CASE("an inherent impl block resolves in phase 1") {
     helpers::expect_accepted(R"(
         const S = struct { x: i32 };

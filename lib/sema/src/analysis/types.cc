@@ -855,6 +855,31 @@ auto type_checks::check_storable(const types::type& type, const source& src) -> 
     return {};
 }
 
+auto type_checks::check_param(const types::type& type, const source& src) -> result<void> {
+    // `[]auto` and `&Ctor(auto)` take their type from what each call gives
+    for (stdx::option<const types::type&> at{type}; at;) {
+        if (at->get_kind() == types::type_kind::AUTO || at->get_data().is<types::ctor_pattern>()) {
+            return {};
+        }
+        if (const auto arr{at->get_data().as_opt<types::array>()}) {
+            at = arr->underlying;
+        } else if (const auto s{at->get_data().as_opt<types::slice>()}) {
+            at = s->underlying;
+        } else {
+            at = types::pointee_of(*at);
+        }
+    }
+    TRY(check_passable(type, src));
+    return check_storable(type, src);
+}
+
+auto type_checks::check_return(const types::type& type, const source& src) -> result<void> {
+    // A `Ctor(auto)` result is inferred like `auto`, then checked against the pattern
+    if (type.get_data().is<types::ctor_pattern>()) { return {}; }
+    TRY(check_passable(type, src));
+    return check_storable(type, src);
+}
+
 auto type_checks::check_inhabited(const types::type& type, const source& src) -> result<void> {
     const types::type* leaf{&type};
     while (const auto arr{leaf->get_data().as_opt<types::array>()}) { leaf = &arr->underlying; }
