@@ -403,7 +403,6 @@ TEST_CASE("`for (...) |x| .await` reports what it can't walk where it's written"
         )")};
         CHECK(error.error_name == "TYPE_MISMATCH");
         CHECK(error.message.contains("not a 'Generator("));
-        CHECK(error.message.contains("`while (it.next()) |x|`"));
     }
 
     SECTION("nothing to wait on") {

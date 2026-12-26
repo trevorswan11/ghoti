@@ -677,8 +677,7 @@ auto generators::analyze_await_iterables(inst_id inst) -> result<operand> {
             fmt::format("A `for` with `.await` walks streams, arrays, slices and ranges, not a "
                         "'{}'{}",
                         ctx.type_display_name(walked),
-                        iterates ? "; an iterator's items come from `while (it.next()) |x|`"
-                                 : "")));
+                        iterates ? "; an iterator's items need no `.await`" : "")));
         failed = true;
     }
     if (failed) { return stdx::err{stop::POISON}; }

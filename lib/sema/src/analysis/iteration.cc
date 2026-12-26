@@ -20,6 +20,8 @@
 #include "ast/id.hh"
 #include "bounded_bodies.hh"
 #include "calls.hh"
+#include "conformance.hh"
+#include "dyn.hh"
 #include "generators.hh"
 #include "gir/checks.hh"
 #include "gir/instruction.hh"
@@ -40,6 +42,7 @@
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
+#include "unwrap.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -636,6 +639,142 @@ auto iteration::counter_type(const range_operands& r) -> types::type& {
     return a_.comp_.ctx().default_concrete(*elem);
 }
 
+auto iteration::iterator_in(types::type& given, const source& src)
+    -> result<stdx::option<types::type&>> {
+    auto& type{given.get_kind() == types::type_kind::REFERENCE ? *types::pointee_of(given) : given};
+    if (type.is_poison() || type.get_kind() == types::type_kind::ARRAY ||
+        type.get_kind() == types::type_kind::SLICE) {
+        return stdx::option<types::type&>{};
+    }
+    auto&      iterator{*TRY(a_.comp_.prelude_type("Iterator", a_.u_, src))};
+    const bool iterates{dyn_meets(type, iterator) ||
+                        TRY(comp::conformance{a_.comp_}.implements(type, iterator))};
+    return iterates ? stdx::option<types::type&>{type} : stdx::none;
+}
+
+auto iteration::walked_at(inst_id inst, usize at, types::type& given)
+    -> result<stdx::option<walked_iterator>> {
+    auto rec{a_.record(inst)};
+    rec.skip_str().skip_u32();
+    const auto iterables{rec.refs_field()};
+    rec.skip_body().skip_body();
+    const auto cursors{rec.body_field()};
+    usize      slot{0};
+    for (usize i{0}; i < at; ++i) {
+        const auto before{as_inst(iterables[i])};
+        if (!before || a_.mod().tag_of(*before) != tag::range) { ++slot; }
+    }
+
+    const inst_id cursor{cursors[2 * slot]};
+    const auto&   src{a_.src_of(cursor)};
+    const auto    type{TRY(iterator_in(given, src))};
+    if (!type) { return stdx::option<walked_iterator>{}; }
+    walked_iterator out{.type   = type.get(),
+                        .cursor = inst_ref(cursor),
+                        .item   = inst_ref(cursors[(2 * slot) + 1]),
+                        .src    = src};
+
+    if (given.get_kind() == types::type_kind::REFERENCE) {
+        if (!given.is_constant()) { return stdx::option<walked_iterator>{out}; }
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::ASSIGNMENT_TO_CONST,
+                               fmt::format("A `for` advances the iterator it walks, and this is a "
+                                           "read-only reference to a '{}'",
+                                           a_.comp_.ctx().type_display_name(*type)));
+    }
+
+    // A copy would leave the iterator the program can still name where it was
+    const auto node{src.as_opt<ast::node_id>()};
+    if (!node ||
+        !node->any<ast::identifier_expr, ast::dot_expr, ast::index_expr, ast::dereference_expr>()) {
+        return stdx::option<walked_iterator>{out};
+    }
+    const auto                  start{a_.u_.source->ast.location_of(*node)};
+    const auto                  written{a_.u_.source->source_of(*node)};
+    std::vector<diagnostic_fix> fixes;
+    for (const std::string_view how : {"&mut ", "move "}) {
+        fixes.emplace_back<diagnostic_fix>({
+            .title = fmt::format("Write `{}{}`", how, written),
+            .edits = {fix_edit{.span = source_span{start, start}, .replacement = std::string{how}}},
+        });
+    }
+    return a_.comp_.report(
+        a_.u_,
+        src,
+        sema::error::COPIED_ITERATOR,
+        fmt::format("A `for` advances the iterator it walks; write `&mut {0}` to "
+                    "go on using '{0}' afterwards, or `move {0}` to hand it over",
+                    written),
+        stdx::none,
+        std::move(fixes));
+}
+
+auto iteration::advance(walked_iterator& walked) -> result<void> {
+    auto&      iterator{*TRY(a_.comp_.prelude_type("Iterator", a_.u_, walked.src))};
+    const auto cursor{*as_inst(walked.cursor)};
+    const auto erased{
+        walked.type->get_data().is<types::dyn_t>()
+            ? TRY(dyn_objects{a_}.call_dyn(cursor, a_.values_.at(cursor), "next", {}, walked.src))
+            : stdx::none};
+    const auto item{erased
+                        ? *erased
+                        : TRY(a_.call_method(
+                              *walked.type, walked.cursor, "next", {}, {}, walked.src, iterator))};
+    a_.values_.insert_or_assign(*as_inst(walked.item), item);
+    walked.shape.emplace(
+        TRY(unwrap{a_}.capture_shape(item, stdx::none, "for", walked.src, walked.src)));
+    walked.flow.emplace(TRY(unwrap{a_}.emit_flow(walked.item, item, *walked.shape, walked.src)));
+    return {};
+}
+
+auto iteration::bind_item(inst_id inst, usize at, inst_id bind, const walked_iterator& walked)
+    -> result<void> {
+    const auto& loop{
+        a_.u_.source->ast.get_as<ast::for_loop_expr>(*a_.src_of(inst).as_opt<ast::node_id>())};
+    a_.values_.insert_or_assign(
+        bind, TRY(unwrap{a_}.payload_capture(loop.captures[at], *walked.flow, *walked.shape)));
+    return {};
+}
+
+auto iteration::not_iterable(types::type& type, usize at, const source& src) -> stop {
+    auto& ctx{a_.comp_.ctx()};
+    auto& held{type.get_kind() == types::type_kind::REFERENCE ? *types::pointee_of(type) : type};
+    std::string why;
+
+    // A stream's items are awaited, which the loop says after its captures
+    std::vector<diagnostic_fix> fixes;
+    const auto                  stream{generators{a_}.is_stream(held, src)};
+    if (!stream) { return stream.error(); }
+    if (*stream) {
+        why   = "; a stream's items are awaited, with `.await` after the captures";
+        fixes = generators{a_}.for_await_fixes(src);
+    } else if (const auto has_iter{a_.has_direct_member(held, "iter")}; has_iter && *has_iter) {
+        why = "; its `.iter()` gives an iterator over what it holds";
+        const auto loop{src.as_opt<ast::node_id>()};
+        const auto node{loop ? a_.u_.source->ast.get_as_opt<ast::for_loop_expr>(*loop)
+                             : stdx::none};
+        if (node && &held == &type) {
+            const auto end{a_.u_.source->ast.end_location_of(ast::node_id{node->iterables[at]})};
+            fixes.emplace_back<diagnostic_fix>({
+                .title = "Add `.iter()`",
+                .edits = {fix_edit{.span = source_span{end, end}, .replacement = ".iter()"}},
+            });
+        }
+    }
+    return a_.comp_
+        .report(a_.u_,
+                src,
+                sema::error::TYPE_MISMATCH,
+                fmt::format("A `for` iterates over ranges, arrays, slices and iterators, not a "
+                            "'{}'{}",
+                            ctx.type_display_name(type),
+                            why),
+                stdx::none,
+                std::move(fixes))
+        .error();
+}
+
 auto iteration::run_for(inst_id                  inst,
                         gsl::span<const ref>     iterables,
                         const for_captures&      captures,
@@ -654,8 +793,11 @@ auto iteration::run_for(inst_id                  inst,
         bool                        descending{false};
         gsl::not_null<types::type*> elem;
         std::vector<operand>        elements;
+        // Its values come one `next` at a time instead
+        stdx::option<walked_iterator> walked{};
     };
     std::vector<source_values> sources;
+    bool                       walks{false};
     stdx::option<usize>        length;
     const auto                 not_static{[&](std::string_view why) {
         return a_.comp_.report(a_.u_,
@@ -735,6 +877,40 @@ auto iteration::run_for(inst_id                  inst,
 
             sources.emplace_back(std::move(values));
             continue;
+        }
+
+        // An iterator is kept in compile-time memory, which each `next` writes
+        if (const auto held{a_.resolve(iterable_ref, src)}; held && !held->is<pack_ref>()) {
+            auto& given_type{a_.type_of(*held)};
+            if (auto walked{TRY(walked_at(inst, at, given_type))}) {
+                auto kept{*held};
+                if (!a_.is_comptime()) {
+                    const auto scope{a_.comptime_scope()};
+                    auto       again{a_.reevaluate(iterable_ref, src)};
+                    if (!again && again.error() == stop::RUNTIME) {
+                        return not_static("iterator must be known at compile time");
+                    }
+                    kept = TRY(std::move(again));
+                }
+                if (given_type.get_kind() != types::type_kind::REFERENCE) {
+                    const auto known{TRY(a_.require_comptime(kept, src))};
+                    kept = operand{a_.comp_.new_alloc({
+                        .type                = *walked->type,
+                        .contents            = {.whole = known, .parts = {}},
+                        .frame               = a_.frame_,
+                        .runtime_depth       = a_.absolute_runtime_depth(),
+                        .keeps_comptime_type = false,
+                    })};
+                }
+                a_.values_.insert_or_assign(*as_inst(walked->cursor), kept);
+                walks = true;
+                sources.emplace_back<source_values>({.start      = stdx::none,
+                                                     .descending = false,
+                                                     .elem       = walked->type,
+                                                     .elements   = {},
+                                                     .walked     = std::move(*walked)});
+                continue;
+            }
         }
 
         // A `&v` or `^v` capture reaches each element where it lives in compile-time memory
@@ -856,6 +1032,9 @@ auto iteration::run_for(inst_id                  inst,
         const auto  text{
             value.data.as_opt<std::string>().transform([](const std::string& t) { return t; })};
         const auto elem{value.type ? element_type_of(*value.type) : stdx::none};
+        if (!unrolled && value.type && !elem) {
+            return stdx::err{not_iterable(*value.type, at, src)};
+        }
         if ((!agg && !text) || !elem) {
             return not_static("iterable must be a compile-time-known array/slice value");
         }
@@ -878,7 +1057,7 @@ auto iteration::run_for(inst_id                  inst,
         sources.emplace_back(std::move(values));
     }
 
-    if (!length) {
+    if (!length && !walks) {
         if (unrolled) {
             return not_static("driving range must have a compile-time-known upper bound");
         }
@@ -893,7 +1072,7 @@ auto iteration::run_for(inst_id                  inst,
 
     const auto owns{
         [&](jump::kind k) { return a_.jump_ && a_.jump_->what == k && a_.jump_->target == inst; }};
-    for (usize i{0}; i < *length; ++i) {
+    for (usize i{0}; !length || i < *length; ++i) {
         const auto limit{a_.comp_.limits().unroll};
         if (i == limit) {
             return a_.comp_.report(
@@ -905,9 +1084,24 @@ auto iteration::run_for(inst_id                  inst,
                             limit));
         }
 
+        // The loop ends with whichever iterable does first
+        bool ended{false};
+        for (auto& source : sources) {
+            if (!source.walked) { continue; }
+            const auto scope{a_.comptime_scope()};
+            TRY(advance(*source.walked));
+            ended = source.walked->flow->known->is_break;
+            if (ended) { break; }
+        }
+        if (ended) { break; }
+
         for (usize s{0}; s < sources.size(); ++s) {
             if (!binds[s]) { continue; }
             const auto& source{sources[s]};
+            if (source.walked) {
+                TRY(bind_item(inst, s, *binds[s], *source.walked));
+                continue;
+            }
             if (source.start) {
                 const auto step{big_int{static_cast<i128>(i)}};
                 const auto current{source.descending ? *source.start - step : *source.start + step};
@@ -1062,6 +1256,11 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
     // Open ranges' known starts, and the length of an array they run alongside
     std::vector<std::pair<usize, big_int>> open_starts;
     stdx::option<usize>                    array_len;
+    // The iterators among them, by position
+    std::vector<std::pair<usize, walked_iterator>> walked_iterators;
+    const auto                                     walked_in{[&](usize at) {
+        return std::ranges::find(walked_iterators, at, &std::pair<usize, walked_iterator>::first);
+    }};
     for (const auto iterable_ref : iterables) {
         const auto iterable_inst{as_inst(iterable_ref)};
         if (iterable_inst && a_.mod().tag_of(*iterable_inst) == tag::range) {
@@ -1120,9 +1319,34 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
         auto       container{stored ? *stored : TRY(a_.address_of(iterable_ref, src))};
         auto&      container_type{a_.binding_view(iterable_ref, *container.pointee)};
         container.address = gir::value{container.address.data, container_type};
+        auto& ctx{a_.comp_.ctx()};
+
+        // An iterator is advanced where the loop keeps it, or where the reference it was given goes
+        if (auto walked{TRY(walked_at(inst, infos.size(), container_type))}) {
+            auto&      cursor_type{ctx.get_reference(types::mut::MUTABLE, *walked->type)};
+            const bool borrowed{container_type.get_kind() == types::type_kind::REFERENCE};
+            const auto cursor{
+                borrowed
+                    ? gir::value{a_.builder_.emit_load(container.address, cursor_type), cursor_type}
+                    : gir::value{container.address.data, cursor_type}};
+            a_.values_.insert_or_assign(*as_inst(walked->cursor), operand{cursor});
+            infos.emplace_back<iterable>({
+                .is_range   = false,
+                .inclusive  = false,
+                .open_upper = false,
+                .counter    = {},
+                .elem       = walked->type,
+                .end        = {},
+                .descending = stdx::none,
+                .container  = cursor,
+                .is_slice   = false,
+            });
+            walked_iterators.emplace_back(infos.size() - 1, std::move(*walked));
+            continue;
+        }
+
         const auto index_slot{a_.builder_.emit_alloca(usize_type)};
         a_.builder_.emit_store(index_slot, a_.usize_constant(0));
-        auto& ctx{a_.comp_.ctx()};
         if (const auto arr{container_type.get_data().as_opt<types::array>()}) {
             array_len = arr->len.known();
             infos.emplace_back<iterable>({
@@ -1153,23 +1377,7 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
             });
         } else {
             if (container_type.is_poison()) { return stdx::err{stop::POISON}; }
-            // A stream's items are awaited, which the loop says after its captures
-            auto&      walked{container_type.get_kind() == types::type_kind::REFERENCE
-                                  ? *types::pointee_of(container_type)
-                                  : container_type};
-            const bool stream{TRY(generators{a_}.is_stream(walked, src))};
-            return a_.comp_.report(
-                a_.u_,
-                src,
-                sema::error::TYPE_MISMATCH,
-                fmt::format("A `for` iterates over ranges, arrays and slices, not "
-                            "a '{}'{}",
-                            ctx.type_display_name(container_type),
-                            stream ? "; a stream's items are awaited, with "
-                                     "`.await` after the captures"
-                                   : ""),
-                stdx::none,
-                stream ? generators{a_}.for_await_fixes(src) : std::vector<diagnostic_fix>{});
+            return stdx::err{not_iterable(container_type, infos.size(), src)};
         }
 
         // An array's elements are as writable as its place, a slice's as the slice says
@@ -1201,8 +1409,10 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
     // Each iterable with an end of its own has to stay within it
     a_.switch_to(cond_seg);
     stdx::option<gir::value> cond;
-    for (const auto& info : infos) {
+    for (usize i{0}; i < infos.size(); ++i) {
+        const auto& info{infos[i]};
         if (info.is_range && (info.open_upper || info.inclusive)) { continue; }
+        if (walked_in(i) != walked_iterators.end()) { continue; }
         const auto current{a_.builder_.emit_load(info.counter, *info.counter.type)};
         const auto within{
             a_.builder_.emit_binary(info.is_range ? instruction_kind::NE : instruction_kind::LT,
@@ -1218,12 +1428,26 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
     }
 
     const auto done{else_seg.value_or(exit)};
+    // Iterators go last, so none gives up an item the turn doesn't take
+    const auto first{walked_iterators.empty() ? body_seg : a_.new_segment()};
     a_.builder_.emit_cond_goto(
-        cond.value_or(a_.constant(pool.intern(true, bool_type), bool_type)), body_seg, done);
+        cond.value_or(a_.constant(pool.intern(true, bool_type), bool_type)), first, done);
+    for (usize i{0}; i < walked_iterators.size(); ++i) {
+        if (i == 0) { a_.switch_to(first); }
+        auto& walked{walked_iterators[i].second};
+        TRY(advance(walked));
+        const auto next{i + 1 < walked_iterators.size() ? a_.new_segment() : body_seg};
+        a_.builder_.emit_cond_goto(walked.flow->is_break, done, next);
+        if (next != body_seg) { a_.switch_to(next); }
+    }
 
     a_.switch_to(body_seg);
     for (usize i{0}; i < infos.size(); ++i) {
         if (!binds[i]) { continue; }
+        if (const auto walked{walked_in(i)}; walked != walked_iterators.end()) {
+            TRY(bind_item(inst, i, *binds[i], walked->second));
+            continue;
+        }
         const auto& info{infos[i]};
         // A pointer or slice element is read as it is, since its `mut` is about what it reaches
         auto& read_only{element_view(a_.comp_.ctx(), *info.elem, true)};
@@ -1273,7 +1497,9 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
     if (!a_.terminated()) { a_.emit_goto(step_seg); }
 
     a_.switch_to(step_seg);
-    for (const auto& info : infos) {
+    for (usize i{0}; i < infos.size(); ++i) {
+        if (walked_in(i) != walked_iterators.end()) { continue; }
+        const auto& info{infos[i]};
         if (!info.is_range) {
             const auto current{a_.builder_.emit_load(info.counter, usize_type)};
             const auto next{a_.builder_.emit_binary(instruction_kind::ADD,

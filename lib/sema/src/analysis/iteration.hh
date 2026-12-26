@@ -42,7 +42,30 @@ class iteration {
     using target         = analyzer::target;
     using use_site       = analyzer::use_site;
 
+    // An iterator a `for` advances with `next`, and what its last call gave
+    struct walked_iterator {
+        gsl::not_null<types::type*>          type;
+        ref                                  cursor;
+        ref                                  item;
+        source                               src;
+        stdx::option<analyzer::flow_result>  flow{};
+        stdx::option<analyzer::unwrap_shape> shape{};
+    };
+
   private:
+    // The iterator that `given`, an iterable's type, is or refers to
+    [[nodiscard]] auto iterator_in(types::type& given, const source& src)
+        -> result<stdx::option<types::type&>>;
+    // The iterator the iterable at `at` is, once checked that the loop may advance it
+    [[nodiscard]] auto walked_at(inst_id inst, usize at, types::type& given)
+        -> result<stdx::option<walked_iterator>>;
+    // Calls `next`, whose result `walked` keeps
+    [[nodiscard]] auto advance(walked_iterator& walked) -> result<void>;
+    // Binds the item of the turn to the loop's capture at `at`
+    [[nodiscard]] auto
+    bind_item(inst_id inst, usize at, inst_id bind, const walked_iterator& walked) -> result<void>;
+    // Reports an iterable that is none, with `.iter()` as a fix where the type has one
+    [[nodiscard]] auto not_iterable(types::type& type, usize at, const source& src) -> stop;
     // Reports a compile-time value that is a type where a loop iterates or reads its items
     [[nodiscard]] auto reject_type_iterable(ip::index known, const source& src) -> result<void>;
     // The pack of the elements a pack's compile-time slice bounds select
