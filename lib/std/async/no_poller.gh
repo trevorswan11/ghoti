@@ -7,7 +7,7 @@ const Error = std.io.Error;
 
 pub const Interest = enum { read, write };
 
-pub const Poller = struct {
+pub(mod) const Poller = struct {
     /// Always zero since no I/O operations can wait on this target
     pub waiting: usize = 0,
 
