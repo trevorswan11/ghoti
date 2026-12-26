@@ -24,6 +24,14 @@ const OutputOf = combinators.Output;
 }
 
 const Poller = poller_impl.Poller;
+
+// The lock around what a wake from another thread touches. With no OS there is no other thread
+@cfg (std.os.HAS_BACKEND) {
+    const InboxLock = std.sync.RawMutex;
+} else {
+    const InboxLock = std.sync.SpinLock;
+}
+
 /// Readiness event that `Loop.ready_for` waits for on a descriptor
 pub const Interest = poller_impl.Interest;
 
@@ -53,6 +61,8 @@ const Slot = struct {
     /// Which task of the many that have had this slot it belongs to now. A waker carries the
     /// number it was made with, and a wake with an older one is for a task that has ended.
     generation: usize,
+    /// The loop whose slot this is, which never changes
+    ev: ^mut Loop,
     /// The task that has the slot. It is only read by a wake whose generation matches.
     header: ^mut TaskHeader,
     /// The next slot no task has, for one that has none itself.
@@ -126,17 +136,23 @@ const TaskBox = fn(comptime F: type): type {
 
 /// Schedules the woken task back onto the loop's ready queue, if it is still the task the
 /// waker was made for
+///
+/// It may be called from any thread: the slot is the loop's until `deinit`, and the generation
+/// and the ready list are only touched under the loop's lock.
 const wake_task = fn(ctx: ^mut opaque, token: usize) callconv(.c): void {
     let slot = @ptrCast(^mut Slot, ctx);
-    if (slot.generation != token) return;
-    let header = slot.header;
-    header.ev.schedule(header);
+    let ev = slot.ev;
+    ev.inbox.lock();
+    if (slot.generation == token) ev.enqueue(slot.header);
+    ev.inbox.unlock();
+    ev.rouse();
 };
 
 /// Marks the root future passed to `run` as ready to be polled again
 const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
-    let woken = @ptrCast(^mut bool, ctx);
-    *woken = true;
+    let ev = @ptrCast(^mut Loop, ctx);
+    ev.main_woken.store(true, .seq_cst);
+    ev.rouse();
 };
 
 /// Single-threaded event loop that drives a root future via `run`, alongside spawned tasks,
@@ -152,7 +168,14 @@ const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
     timers: Option(^mut Timer) = .none,
     /// Number of live task allocations owned by `alloc`
     tasks: usize = 0,
-    main_woken: bool = false,
+    /// Set by the root future's waker, from whichever thread calls it
+    main_woken: std.Atomic(bool) = .new(false),
+    /// Guards the ready list, each task's `queued` and `finished`, and each slot's generation
+    inbox: InboxLock = .new(),
+    /// Whether `run` is waiting in the poller, or about to, so that a wake has to nudge it
+    sleeping: std.Atomic(bool) = .new(false),
+    /// How many wakes are promised from outside the loop, by `expect_wake`
+    outside: std.Atomic(usize) = .new(0),
     /// Every block of slots made so far, newest first, freed at `deinit`
     blocks: ^mut SlotBlock = nullptr,
     /// The slots no task has, each linked to the next
@@ -204,12 +227,11 @@ const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
         std.io.Error
     ) {
         let mut cx: Context = .{
-            .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut self.main_woken), .wake_fn = wake_main },
+            .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut *self), .wake_fn = wake_main },
         };
-        self.main_woken = true;
+        self.main_woken.store(true, .seq_cst);
         loop {
-            if (self.main_woken) {
-                self.main_woken = false;
+            if (self.main_woken.swap(false, .seq_cst)) {
                 match (future.poll(&mut cx)) {
                     .ready(|out|) => return .ok(out),
                     .pending => {},
@@ -217,17 +239,56 @@ const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
             }
             self.run_ready();
             self.fire_timers();
-            if (self.main_woken or self.ready_head.is_some()) continue;
-            // Wait for I/O readiness or the next timer deadline
-            if (self.poller.waiting != 0) {
-                self.poller.wait(self.timeout_ms())?;
+            if (self.has_work()) continue;
+            let waits = self.poller.waiting != 0 or self.outside.load(.seq_cst) != 0;
+            if (!waits and self.timers.is_none()) {
+                @panic("the loop has nothing left that could wake the future it runs");
+            }
+            // A virtual clock has nothing to wait in: time moves straight to the next deadline
+            if (self.clock == .virtual) {
+                match (self.timers) {
+                    .some(|next|) => self.wait_until(next.deadline),
+                    .none => @panic("a loop with a virtual clock can't wait for another thread"),
+                }
                 continue;
             }
-            match (self.timers) {
-                .some(|next|) => self.wait_until(next.deadline),
-                .none => @panic("the loop has nothing left that could wake the future it runs"),
+            // A wake from another thread sees the flag and nudges the poller. One that came
+            // just before the flag is found by looking once more
+            self.sleeping.store(true, .seq_cst);
+            if (self.has_work()) {
+                self.sleeping.store(false, .seq_cst);
+                continue;
             }
+            let waited = self.poller.wait(self.timeout_ms());
+            self.sleeping.store(false, .seq_cst);
+            waited?;
         }
+    };
+
+    /// Whether the root future or any task is ready to be polled
+    const has_work = fn(&mut self): bool {
+        if (self.main_woken.load(.seq_cst)) return true;
+        self.inbox.lock();
+        defer self.inbox.unlock();
+        return self.ready_head.is_some();
+    };
+
+    /// Wakes `run` if it waits in the poller. It is what a wake ends with, on any thread.
+    const rouse = fn(&self): void {
+        if (self.sleeping.load(.seq_cst)) self.poller.nudge();
+    };
+
+    /// Says that a wake will come from outside the loop: from another thread, for something
+    /// the loop itself can't see. `run` then waits for it where it would otherwise find
+    /// nothing left to wait for. Each call is matched by one `wake_arrived`.
+    pub const expect_wake = fn(&self): void {
+        _ = self.outside.fetch_add(1, .seq_cst);
+    };
+
+    /// Says that a wake promised by `expect_wake` has come, or never will. Any thread may call it.
+    pub const wake_arrived = fn(&self): void {
+        _ = self.outside.fetch_sub(1, .seq_cst);
+        self.rouse();
     };
 
     /// Spawns `future` as a background task, first polled on the next loop turn.
@@ -279,8 +340,12 @@ const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
             block.next = self.blocks;
             self.blocks = block;
             for (0..SLOT_BLOCK) |i| {
-                block.slots[i] =
-                    .{ .generation = 0, .header = nullptr, .next_free = self.free_slots };
+                block.slots[i] = .{
+                    .generation = 0,
+                    .ev = ^mut *self,
+                    .header = nullptr,
+                    .next_free = self.free_slots,
+                };
                 self.free_slots = ^mut block.slots[i];
             }
         }
@@ -293,14 +358,23 @@ const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
     /// Takes a slot back from a task that is being freed. Every waker made for that task is
     /// one generation behind from here on, and wakes nothing.
     const give_back = fn(&mut self, slot: ^mut Slot): void {
+        self.inbox.lock();
         slot.generation +%= 1;
         slot.header = nullptr;
+        self.inbox.unlock();
         slot.next_free = self.free_slots;
         self.free_slots = slot;
     };
 
     /// Adds `header` to the ready queue unless it is already queued or finished
     const schedule = fn(&mut self, header: ^mut TaskHeader): void {
+        self.inbox.lock();
+        defer self.inbox.unlock();
+        self.enqueue(header);
+    };
+
+    /// `schedule` for a caller that holds the lock
+    const enqueue = fn(&mut self, header: ^mut TaskHeader): void {
         if (header.queued or header.finished) return;
         header.queued = true;
         header.next_ready = .none;
@@ -313,12 +387,17 @@ const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
 
     /// Polls each currently queued task once so a self-waking task cannot starve others
     const run_ready = fn(&mut self): void {
+        self.inbox.lock();
         let mut batch = self.ready_head;
         self.ready_head = .none;
         self.ready_tail = .none;
+        self.inbox.unlock();
         while (batch) |header| {
+            // A wake from here on puts the task back on the list, for the next turn
+            self.inbox.lock();
             batch = header.next_ready;
             header.queued = false;
+            self.inbox.unlock();
             let slot = header.slot;
             let mut cx: Context = .{
                 .waker = .{
@@ -334,7 +413,9 @@ const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
 
     /// Marks a task finished; frees it immediately if grouped or detached, else wakes its joiner
     const finish = fn(&mut self, header: ^mut TaskHeader): void {
+        self.inbox.lock();
         header.finished = true;
+        self.inbox.unlock();
         if (header.group) |group| {
             group.remove(header);
             header.destroy(header);
@@ -737,7 +818,8 @@ test Task "a detached task runs on and frees itself" {
 ): std.Result(usize, AllocError) {
     let first = ev.spawn(KeepWaker{ .kept = kept })?;
     (move first).await;
-    let second = ev.spawn(nap(ev, 10, log, 9))?;
+    // Long enough that a real clock's coarse sleeps don't reach it first
+    let second = ev.spawn(nap(ev, 300, log, 9))?;
     sleep(ev, Duration.from_millis(1)).await;
     // The second task has the first one's slot, and would run early if this reached it
     if (*kept) |stale| stale.wake();
@@ -1135,5 +1217,156 @@ test timeout "runs at compile time too" {
         let start = Instant.now();
         ev.run(real_nap(&mut ev))?;
         testing.expect(start.elapsed() >= Duration.from_millis(2))?;
+    }
+}
+
+@cfg (std.os.HAS_BACKEND and testing) {
+    /// Something a task waits for that another thread brings about: the thread sets `done`
+    /// and calls whatever waker the task left
+    const Handoff = struct {
+        done: std.Atomic(bool) = .new(false),
+        waker: std.Mutex(Option(Waker)) = .new(.none),
+
+        /// What the other thread does: makes it so, and wakes whoever waits
+        const complete = fn(&self): void {
+            self.done.store(true, .seq_cst);
+            let mut guard = self.waker.lock();
+            let left = std.mem.replace(guard.get(), .none);
+            guard.unlock();
+            if (left) |waker| waker.wake();
+        };
+    };
+
+    /// Waits for a `Handoff`, telling its loop that the wake comes from outside
+    const Awaited = struct {
+        ev: &mut Loop,
+        handoff: &Handoff,
+        expecting: bool = false,
+
+        pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
+            {
+                let mut guard = self.handoff.waker.lock();
+                defer guard.unlock();
+                guard.get() = .some(cx.waker);
+            }
+            // Looked at after the waker is in place, so the other thread finds one or the other
+            if (self.handoff.done.load(.seq_cst)) {
+                if (self.expecting) self.ev.wake_arrived();
+                self.expecting = false;
+                return .ready;
+            }
+            if (!self.expecting) self.ev.expect_wake();
+            self.expecting = true;
+            return .pending;
+        };
+
+        pub const poll_cancel = fn(&mut self, _: &mut Context): Poll(Option(void)) {
+            if (self.expecting) self.ev.wake_arrived();
+            self.expecting = false;
+            return .ready(.none);
+        };
+    };
+
+    impl builtin.Future for Awaited {
+        const Output = void;
+    }
+
+    /// A reference to what a test's threads share, which the test outlives them with
+    const Reach = fn(comptime T: type): type {
+        return struct { at: &T };
+    };
+
+    impl(T: type) std.Send for Reach(T) {}
+
+    impl(T: type) std.Owned for Reach(T) {}
+
+    const await_handoff = async fn(ev: &mut Loop, handoff: &Handoff): void {
+        Awaited{ .ev = ev, .handoff = handoff }.await;
+    };
+
+    test Loop "is woken in its poller by a thread that wakes the future it runs" {
+        let mut ev = Loop.init(std.testing.allocator)?;
+        defer ev.deinit();
+        let handoff: Handoff = .{};
+        let reach: Reach(Handoff) = .{ .at = &handoff };
+        let start = Instant.now();
+        let waker = std.thread.spawn(
+            std.testing.allocator,
+            fn(): void |reach| {
+                std.time.sleep(.from_millis(20));
+                reach.at.complete();
+            },
+        )?;
+        ev.run(await_handoff(&mut ev, &handoff))?;
+        (move waker).join();
+        // Nothing else could have ended the wait: no timer, and no descriptor
+        testing.expect(start.elapsed() >= Duration.from_millis(20))?;
+        testing.expect_equal(ev.outside.load(.seq_cst), 0)?;
+    }
+
+    const await_all = async fn(ev: &mut Loop, handoffs: []Handoff): std.Result(usize, AllocError) {
+        let mut tasks: Group = .init(ev);
+        for (handoffs) |&handoff| {
+            tasks.spawn(await_handoff(ev, handoff))?;
+        }
+        let started = tasks.len();
+        tasks.wait().await;
+        return .ok(started);
+    };
+
+    test Loop "runs each task that a thread wakes, however many threads and tasks" {
+        const THREADS = testing.scaled(4, 8);
+        const EACH = testing.scaled(50, 2000);
+        let mut ev = Loop.init(std.testing.allocator)?;
+        defer ev.deinit();
+        let handoffs = std.testing.allocator.alloc(Handoff, THREADS * EACH)?;
+        defer std.testing.allocator.free(handoffs);
+        for (handoffs) |&mut handoff| {
+            handoff = .{};
+        }
+        let mut waking: [THREADS]Option(std.Thread(void)) = @splat(.none);
+        for (0..THREADS) |t| {
+            let share: Reach([]Handoff) = .{ .at = &handoffs };
+            waking[t] = .some(std.thread.spawn(
+                std.testing.allocator,
+                fn(): void |share, t| {
+                    let mine = (*share.at)[t * EACH..(t + 1) * EACH];
+                    for (mine) |&handoff| {
+                        handoff.complete();
+                        if (t % 2 == 0) std.thread.yield_now();
+                    }
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        testing.expect_equal(ev.run(await_all(&mut ev, handoffs))??, THREADS * EACH)?;
+        for (0..THREADS) |t| {
+            (std.mem.replace(&mut waking[t], .none).unwrap()).join();
+        }
+        testing.expect_equal(ev.tasks, 0)?;
+        testing.expect_equal(ev.outside.load(.seq_cst), 0)?;
+    }
+
+    test Waker "is called from another thread after its task has ended, and wakes nothing" {
+        let mut ev = Loop.init(std.testing.allocator)?;
+        defer ev.deinit();
+        let mut log: Log = .{};
+        let mut kept: Option(Waker) = .none;
+        testing.expect_equal(ev.run(wake_after_the_end(&mut ev, &mut log, &mut kept))??, 0)?;
+        let stale = testing.expect_some(kept)?;
+        comptime testing.expect(@implements(Waker, std.Send))?;
+        comptime testing.expect(@implements(Waker, std.Sync))?;
+        let caller = std.thread.spawn(
+            std.testing.allocator,
+            fn(): void |stale| {
+                for (0..1000) |_| {
+                    stale.wake();
+                }
+            },
+        )?;
+        // The loop goes on meanwhile, with new tasks in the slot the stale waker names
+        ev.run(spawn_many(&mut ev, 100))??;
+        (move caller).join();
+        testing.expect_equal(ev.tasks, 0)?;
     }
 }

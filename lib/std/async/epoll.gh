@@ -25,16 +25,36 @@ const Waiters = struct {
 const READ_EVENTS: u32 = linux.EPOLLIN | linux.EPOLLRDHUP | linux.EPOLLERR | linux.EPOLLHUP;
 const WRITE_EVENTS: u32 = linux.EPOLLOUT | linux.EPOLLERR | linux.EPOLLHUP;
 
+/// What the eventfd is registered with, which no descriptor's number is
+const NUDGE: u64 = std.math.max_int(u64);
+
 pub const Poller = struct {
     /// The `epoll` instance, or `.none` on a loop with a virtual clock
     epoll: Option(Handle),
+    /// An eventfd the instance watches, which `nudge` writes to from any thread
+    wakeup: Option(Handle) = .none,
     /// Indexed by descriptor since descriptors are small and reused
     table: std.ArrayList(Waiters) = .new(),
     /// Number of wakers currently waiting on descriptors
     pub waiting: usize = 0,
 
     pub const init = fn(): std.Result(Poller, Error) {
-        return .ok(.{ .epoll = .some(linux.epoll_create().map_err(Error.from_os)?) });
+        let epoll = linux.epoll_create().map_err(Error.from_os)?;
+        errdefer _ = linux.close(epoll);
+        let wakeup = linux.eventfd().map_err(Error.from_os)?;
+        errdefer _ = linux.close(wakeup);
+        // Level-triggered, so it reports until `wait` has read it
+        linux.epoll_ctl(epoll, linux.EPOLL_CTL_ADD, wakeup, linux.EPOLLIN, NUDGE).map_err(
+            Error.from_os,
+        )?;
+        return .ok(.{ .epoll = .some(epoll), .wakeup = .some(wakeup) });
+    };
+
+    /// Has a `wait` in progress, or the next one, return. It is safe from any thread.
+    pub const nudge = fn(&self): void {
+        let .some(|wakeup|) = self.wakeup else return;
+        let one: u64 = 1;
+        _ = linux.write(wakeup, @ptrCast(^u8, ^one)[0..8]);
     };
 
     /// Returns an inactive poller for a loop with a virtual clock
@@ -49,6 +69,9 @@ pub const Poller = struct {
 
     pub const deinit = fn(&mut self, alloc: Allocator): void {
         self.table.deinit(alloc);
+        if (self.wakeup) |wakeup| {
+            _ = linux.close(wakeup);
+        }
         if (self.epoll) |epoll| {
             _ = linux.close(epoll);
         }
@@ -116,6 +139,14 @@ pub const Poller = struct {
             std.io.Error.from_os,
         )?;
         for (events[..count]) |event| {
+            if (event.data() == NUDGE) {
+                // Reading takes the count back to nothing, so it stops reporting
+                let mut count_read: u64 = 0;
+                if (self.wakeup) |wakeup| {
+                    _ = linux.read(wakeup, @ptrCast(^mut u8, ^mut count_read)[0..8]);
+                }
+                continue;
+            }
             let fd = @intCast(Handle, event.data());
             let slot = &mut self.table.items[@intCast(usize, fd)];
             // `EPOLLONESHOT` disables the descriptor after firing until re-armed via `update`
