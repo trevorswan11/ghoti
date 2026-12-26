@@ -1322,7 +1322,23 @@ auto comp::impls::own_derives(types::type& target)
 
 auto comp::impls::settle_impls(types::type& target, impl_group& group)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
-    if (group.settled) { return group.held; }
+    const auto check{[&](gsl::span<const gsl::not_null<impl_instance*>> found) {
+        const auto before{c_.diagnostics_.size()};
+        comp::conformance{c_}.check_impls(target, group.interface, found);
+        if (c_.speculating() && c_.diagnostics_.size() != before) {
+            c_.failed_checks_.emplace_back<impl_group_key>(
+                {.target = &target, .interface = group.interface});
+        }
+    }};
+    if (group.settled) {
+        const impl_group_key key{.target = &target, .interface = group.interface};
+        if (!c_.dropped_checks_.empty() && c_.dropped_checks_.erase(key) != 0) {
+            auto found{group.held};
+            if (group.denied) { found.emplace_back(group.denied.get()); }
+            check(found);
+        }
+        return group.held;
+    }
 
     // An impl whose `where` clause asks for this interface again is answered without that impl
     const bool nested{std::exchange(group.settling, true)};
@@ -1382,7 +1398,7 @@ auto comp::impls::settle_impls(types::type& target, impl_group& group)
     if (denied) { held.clear(); }
     if (nested) { return held; }
 
-    if (!found.empty()) { comp::conformance{c_}.check_impls(target, group.interface, found); }
+    if (!found.empty()) { check(found); }
     group.held    = held;
     group.denied  = denied;
     group.settled = true;

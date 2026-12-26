@@ -211,7 +211,8 @@ auto compilation::note_store(const comptime_place& p) -> void {
 compilation::speculation::speculation(compilation& comp) noexcept
     : diagnostics{comp.diagnostics_.size()}, reports{comp.reports_}, logs{comp.logs_.size()},
       memo{comp.memo_.size()}, failed_decls{comp.failed_decls_.size()},
-      broken_impls{comp.broken_order_.size()}, runtime_site{comp.runtime_site_.has_value()},
+      broken_impls{comp.broken_order_.size()}, failed_checks{comp.failed_checks_.size()},
+      runtime_site{comp.runtime_site_.has_value()},
       outer_allocs{std::exchange(comp.speculation_allocs_, comp.alloc_count())}, owner{comp} {
     ++comp.speculating_;
 }
@@ -359,6 +360,13 @@ auto compilation::abandon(const speculation& s) -> void {
     broken_order_.erase(broken_order_.begin() +
                             static_cast<isize>(std::min(broken_order_.size(), s.broken_impls)),
                         broken_order_.end());
+
+    // And a type's impls checked here, which its next lookup checks again
+    while (failed_checks_.size() > s.failed_checks) {
+        checked_impls_.erase(failed_checks_.back());
+        dropped_checks_.insert(failed_checks_.back());
+        failed_checks_.pop_back();
+    }
     if (!s.runtime_site) { runtime_site_.reset(); }
 }
 

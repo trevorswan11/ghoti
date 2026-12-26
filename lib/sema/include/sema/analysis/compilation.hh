@@ -102,6 +102,7 @@ class compilation {
         usize        memo;
         usize        failed_decls;
         usize        broken_impls;
+        usize        failed_checks;
         bool         runtime_site;
         u32          outer_allocs;
         compilation& owner;
@@ -1032,6 +1033,9 @@ class compilation {
     stdx::option<types::type&> test_table_;
     // Each type's interfaces whose impls were checked, its inherent impls apart
     impl_group_set checked_impls_;
+    // The ones a trial check reported on, in order, and those whose errors it then dropped
+    std::vector<impl_group_key> failed_checks_;
+    impl_group_set              dropped_checks_;
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<interface_requirement>>
                                            requirements_;
     std::vector<derived_requirement_entry> derived_requirements_;
