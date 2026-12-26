@@ -851,6 +851,80 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
 
     impl std.Send for ThreadedReadyFor {}
 
+    @cfg (os == .windows) {
+        const iocp = std.async.iocp;
+
+        /// Future returned by `ThreadedLoop.completed`: the outcome of an overlapped call
+        pub const ThreadedCompleted = struct {
+            io: ^Io,
+            op: &mut iocp.Completion,
+
+            pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(
+                usize,
+                std.io.Error,
+            )) {
+                // The thread in `run` fills the completion in under the same lock
+                self.io.enter();
+                defer self.io.leave();
+                if (self.op.done) return .ready(self.op.result());
+                self.op.waker = .some(cx.waker);
+                return .pending;
+            };
+
+            /// Asks for the call to be cancelled and waits for its completion, which still
+            /// comes. `.none` if it was cancelled, and its result if it completed anyway.
+            pub const poll_cancel = fn(
+                &mut self,
+                cx: &mut Context,
+            ): Poll(Option(std.Result(usize, std.io.Error))) {
+                self.io.enter();
+                defer self.io.leave();
+                if (!self.op.done) {
+                    if (!self.op.cancel_asked) {
+                        self.op.cancel_asked = true;
+                        std.os.backend.cancel_io(self.op.handle, ^mut self.op.overlapped);
+                    }
+                    self.op.waker = .some(cx.waker);
+                    return .pending;
+                }
+                if (self.op.status == iocp.STATUS_CANCELLED) return .ready(.none);
+                return .ready(.some(self.op.result()));
+            };
+        };
+
+        impl builtin.Future for ThreadedCompleted {
+            const Output = std.Result(usize, std.io.Error);
+        }
+
+        impl std.Send for ThreadedCompleted {}
+
+        impl iocp.Completions for ThreadedLoop {
+            const Completed = ThreadedCompleted;
+
+            /// Associates the handle `h` with the loop's completion port
+            pub const associate = fn(
+                &self,
+                h: std.os.backend.Handle,
+            ): std.Result(void, std.io.Error) {
+                self.io.enter();
+                defer self.io.leave();
+                return self.io.poller.associate(h);
+            };
+
+            /// A future that waits for the overlapped call for `op`, which was already started
+            pub const completed = fn(&self, op: &mut iocp.Completion): ThreadedCompleted {
+                self.io.enter();
+                // On another thread, the call may have completed already
+                if (!op.done) {
+                    op.counted = true;
+                    self.io.poller.waiting += 1;
+                }
+                self.io.leave();
+                return .{ .io = self.io, .op = op };
+            };
+        }
+    }
+
     /// A task's place in its group's list, which lives in the task and so never moves
     const Member = struct {
         next: ^mut Member,
@@ -1640,5 +1714,147 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         testing.expect(start.elapsed() < Duration.from_secs(30))?;
         // Nothing is left on the timer list for the loop to wait out
         ev.run(ev.sleep(Duration.ZERO))?;
+    }
+
+    const net = std.net;
+    const Listener = net.TcpListenerOn(ThreadedLoop);
+    const Stream = net.TcpStreamOn(ThreadedLoop);
+
+    const pipe_writer = async fn(
+        end: &mut std.async.fd.PipeEndOn(ThreadedLoop),
+        count: u32,
+    ): std.Result(void, std.io.Error) {
+        for (0..count) |i| {
+            let line: [4]u8 = .{ 'a' + @intCast(u8, i % 26), 'b', 'c', '\n' };
+            std.async.io.Writer.write_all(end, line[..]).await?;
+        }
+        end.close();
+        return .ok;
+    };
+
+    const pipe_reader = async fn(
+        end: &mut std.async.fd.PipeEndOn(ThreadedLoop),
+    ): std.Result(usize, std.io.Error) {
+        let mut total: usize = 0;
+        let mut buf: [64]u8 = @splat(0);
+        while (end.read(buf[..]).await?) |n| {
+            total += n;
+        }
+        return .ok(total);
+    };
+
+    const through_pipe = async fn(ev: &ThreadedLoop, count: u32): std.Result(usize, std.io.Error) {
+        let mut pipe = std.async.fd.pipe(ev)?;
+        defer pipe.reader.close();
+        // One task writes on a worker while another reads on whichever worker is free
+        let writing = ev.spawn(pipe_writer(
+            &mut pipe.writer,
+            count,
+        )).map_err(fn(_: AllocError): std.io.Error {
+            return .no_space;
+        })?;
+        let reading = ev.spawn(pipe_reader(
+            &mut pipe.reader,
+        )).map_err(fn(_: AllocError): std.io.Error {
+            return .no_space;
+        })?;
+        (move writing).await?;
+        return (move reading).await;
+    };
+
+    test ThreadedLoop "carries bytes through a pipe between tasks on its workers" {
+        comptime testing.expect(@implements(std.async.fd.PipeEndOn(ThreadedLoop), std.Send))?;
+        comptime testing.expect(!@implements(std.async.fd.PipeEnd, std.Send))?;
+        let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
+        defer ev.deinit();
+        const LINES = testing.scaled(200, 20000);
+        testing.expect_equal(ev.run(through_pipe(&ev, LINES))??, LINES * 4)?;
+    }
+
+    /// Echoes what one connection sends, until its peer stops sending
+    const echo = async fn(conn: Stream): std.Result(usize, std.io.Error) {
+        let mut stream = move conn;
+        defer stream.close();
+        let mut total: usize = 0;
+        let mut buf: [128]u8 = @splat(0);
+        while (stream.read(buf[..]).await?) |n| {
+            std.async.io.Writer.write_all(&mut stream, buf[..n]).await?;
+            total += n;
+        }
+        return .ok(total);
+    };
+
+    const serve = async fn(
+        ev: &ThreadedLoop,
+        listener: &mut Listener,
+        clients: usize,
+    ): std.Result(usize, std.io.Error) {
+        let mut total: usize = 0;
+        for (0..clients) |_| {
+            let conn = listener.accept().await?;
+            // Each connection is a task of its own, on whichever worker takes it
+            let serving = ev.spawn(echo(move conn)).map_err(fn(_: AllocError): std.io.Error {
+                return .no_space;
+            })?;
+            total += (move serving).await?;
+        }
+        return .ok(total);
+    };
+
+    const call = async fn(
+        ev: &ThreadedLoop,
+        to: net.Address,
+        tag: u8,
+    ): std.Result(bool, std.io.Error) {
+        let mut stream = Stream.connect(ev, to).await?;
+        defer stream.close();
+        let sent: [5]u8 = .{ 'h', 'e', 'y', ' ', tag };
+        std.async.io.Writer.write_all(&mut stream, sent[..]).await?;
+        stream.shutdown_write()?;
+        let mut back: [5]u8 = @splat(0);
+        let mut got: usize = 0;
+        while (got < back.len) {
+            let .some(|n|) = stream.read(back[got..]).await? else break;
+            got += n;
+        }
+        return .ok(got == sent.len and std.mem.eql(u8, back[..], sent[..]));
+    };
+
+    const echo_round = async fn(
+        ev: &ThreadedLoop,
+        clients: usize,
+    ): std.Result(usize, std.io.Error) {
+        let mut listener = Listener.bind(ev, net.Address.localhost(0))?;
+        defer listener.close();
+        let at = listener.local_address()?;
+        let server = ev.spawn(serve(
+            ev,
+            &mut listener,
+            clients,
+        )).map_err(fn(_: AllocError): std.io.Error {
+            return .no_space;
+        })?;
+        let mut matched: usize = 0;
+        for (0..clients) |i| {
+            let calling = ev.spawn(call(
+                ev,
+                at,
+                'a' + @intCast(u8, i % 26),
+            )).map_err(fn(_: AllocError): std.io.Error {
+                return .no_space;
+            })?;
+            if ((move calling).await?) matched += 1;
+        }
+        let echoed = (move server).await?;
+        return .ok(matched * 1000 + echoed);
+    };
+
+    test ThreadedLoop "serves TCP connections on its workers, each echoed back whole" {
+        comptime testing.expect(@implements(Stream, std.Send))?;
+        comptime testing.expect(!@implements(net.TcpStream, std.Send))?;
+        let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
+        defer ev.deinit();
+        const CLIENTS = testing.scaled(6, 200);
+        testing.expect_equal(ev.run(echo_round(&ev, CLIENTS))??, CLIENTS * 1000 + CLIENTS * 5)?;
     }
 }

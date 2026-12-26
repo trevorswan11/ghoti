@@ -177,6 +177,8 @@ pub const Address = union(enum) {
 @cfg (std.os.HAS_BACKEND and (os == .linux or os == .macos)) {
     const Handle = sys.Handle;
     const fd_ops = std.async.fd;
+    /// What a socket asks of an executor: descriptor readiness, which every one has
+    const Io = std.async.Executor;
 
     /// Creates a socket of `kind` with `SO_REUSEADDR` and binds it to `addr`
     const bound = fn(addr: Address, kind: u32): Result(Handle, Error) {
@@ -195,106 +197,120 @@ pub const Address = union(enum) {
     };
 
     /// A listening TCP socket that accepts incoming connections
-    @[move_only] pub const TcpListener = struct {
-        ev: &Loop,
-        fd: Handle,
+    @[move_only] pub const TcpListenerOn = fn(comptime E: type): type where E: Io {
+        return struct {
+            ev: &E,
+            fd: Handle,
 
-        /// Binds to `addr` and begins listening immediately
-        pub const bind = fn(ev: &Loop, addr: Address): Result(TcpListener, Error) {
-            let fd = bound(addr, sys.SOCK_STREAM)?;
-            errdefer _ = sys.close(fd);
-            sys.listen(fd, 128).map_err(Error.from_os)?;
-            return .ok(.{ .ev = ev, .fd = fd });
-        };
+            /// Binds to `addr` and begins listening immediately
+            pub const bind = fn(ev: &E, addr: Address): Result(TcpListenerOn(E), Error) {
+                let fd = bound(addr, sys.SOCK_STREAM)?;
+                errdefer _ = sys.close(fd);
+                sys.listen(fd, 128).map_err(Error.from_os)?;
+                return .ok(.{ .ev = ev, .fd = fd });
+            };
 
-        /// Returns the local address the listener is bound to (useful when binding to port 0)
-        pub const local_address = fn(&self): Result(Address, Error) {
-            return local_of(self.fd);
-        };
+            /// Returns the local address the listener is bound to (useful when binding to port 0)
+            pub const local_address = fn(&self): Result(Address, Error) {
+                return local_of(self.fd);
+            };
 
-        /// Waits for the next connection
-        pub const accept = async fn(&mut self): Result(TcpStream, Error) {
-            loop {
-                let mut sa: Sockaddr = .{};
-                match (sys.accept(self.fd, sa.mut_ptr(), ^mut sa.len)) {
-                    .ok(|fd|) => return .ok(.{ .ev = self.ev, .fd = fd }),
-                    .err(.EAGAIN) => self.ev.ready_for(self.fd, .read).await?,
-                    .err(|e|) => return .err(.from_os(e)),
+            /// Waits for the next connection
+            pub const accept = async fn(&mut self): Result(TcpStreamOn(E), Error) {
+                loop {
+                    let mut sa: Sockaddr = .{};
+                    match (sys.accept(self.fd, sa.mut_ptr(), ^mut sa.len)) {
+                        .ok(|fd|) => return .ok(.{ .ev = self.ev, .fd = fd }),
+                        .err(.EAGAIN) => self.ev.ready_for(self.fd, .read).await?,
+                        .err(|e|) => return .err(.from_os(e)),
+                    }
                 }
-            }
-        };
+            };
 
-        /// Yields each connection as it's accepted, ending with the first error
-        pub const incoming = async gen fn(&mut self): Result(TcpStream, Error) {
-            loop {
-                yield .ok(self.accept().await?);
-            }
-        };
+            /// Yields each connection as it's accepted, ending with the first error
+            pub const incoming = async gen fn(&mut self): Result(TcpStreamOn(E), Error) {
+                loop {
+                    yield .ok(self.accept().await?);
+                }
+            };
 
-        /// Closes the listener. Must not be called while an `accept` is in flight.
-        pub const close = fn(&mut self): void {
-            fd_ops.close(self.ev, self.fd);
+            /// Closes the listener. Must not be called while an `accept` is in flight.
+            pub const close = fn(&mut self): void {
+                fd_ops.close(self.ev, self.fd);
+            };
         };
     };
+
+    /// `TcpListenerOn` a `Loop`
+    pub const TcpListener = TcpListenerOn(Loop);
 
     /// A TCP connection
-    @[move_only] pub const TcpStream = struct {
-        ev: &Loop,
-        fd: Handle,
+    @[move_only] pub const TcpStreamOn = fn(comptime E: type): type where E: Io {
+        return struct {
+            ev: &E,
+            fd: Handle,
 
-        /// Connects to `addr`
-        pub const connect = async fn(ev: &Loop, addr: Address): Result(TcpStream, Error) {
-            let fd = sys.socket(family_of(addr), sys.SOCK_STREAM).map_err(Error.from_os)?;
-            errdefer fd_ops.close(ev, fd);
-            let sa = Sockaddr.of(addr);
-            match (sys.connect(fd, sa.ptr(), sa.len)) {
-                .ok => {},
-                .err(.EINPROGRESS) => {
-                    // Connect completes once writable; `SO_ERROR` reports the result.
-                    ev.ready_for(fd, .write).await?;
-                    let failed =
-                        sys.getsockopt(fd, sys.SOL_SOCKET, sys.SO_ERROR).map_err(Error.from_os)?;
-                    if (failed != 0) return .err(.from_os(@fromBackingInt(@intCast(i32, failed))));
-                },
-                .err(|e|) => return .err(.from_os(e)),
-            }
-            return .ok(.{ .ev = ev, .fd = fd });
-        };
+            /// Connects to `addr`
+            pub const connect = async fn(ev: &E, addr: Address): Result(TcpStreamOn(E), Error) {
+                let fd = sys.socket(family_of(addr), sys.SOCK_STREAM).map_err(Error.from_os)?;
+                errdefer fd_ops.close(ev, fd);
+                let sa = Sockaddr.of(addr);
+                match (sys.connect(fd, sa.ptr(), sa.len)) {
+                    .ok => {},
+                    .err(.EINPROGRESS) => {
+                        // Connect completes once writable; `SO_ERROR` reports the result.
+                        ev.ready_for(fd, .write).await?;
+                        let failed = sys.getsockopt(fd, sys.SOL_SOCKET, sys.SO_ERROR).map_err(
+                            Error.from_os,
+                        )?;
+                        if (failed != 0) return .err(.from_os(@fromBackingInt(@intCast(
+                            i32,
+                            failed,
+                        ))));
+                    },
+                    .err(|e|) => return .err(.from_os(e)),
+                }
+                return .ok(.{ .ev = ev, .fd = fd });
+            };
 
-        /// Shuts down the write half so the peer sees EOF while reads remain open
-        pub const shutdown_write = fn(&mut self): Result(void, Error) {
-            return sys.shutdown(self.fd, sys.SHUT_WR).map_err(Error.from_os);
-        };
+            /// Shuts down the write half so the peer sees EOF while reads remain open
+            pub const shutdown_write = fn(&mut self): Result(void, Error) {
+                return sys.shutdown(self.fd, sys.SHUT_WR).map_err(Error.from_os);
+            };
 
-        pub const local_address = fn(&self): Result(Address, Error) {
-            return local_of(self.fd);
-        };
+            pub const local_address = fn(&self): Result(Address, Error) {
+                return local_of(self.fd);
+            };
 
-        /// Closes the connection. Must not be called while a read or write is in flight.
-        pub const close = fn(&mut self): void {
-            fd_ops.close(self.ev, self.fd);
+            /// Closes the connection. Must not be called while a read or write is in flight.
+            pub const close = fn(&mut self): void {
+                fd_ops.close(self.ev, self.fd);
+            };
         };
     };
 
-    impl std.Deinit for TcpListener {
+    /// `TcpStreamOn` a `Loop`
+    pub const TcpStream = TcpStreamOn(Loop);
+
+    impl(E: type) std.Deinit for TcpListenerOn(E) where E: Io {
         pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
             self.close();
         };
     }
 
-    impl std.Deinit for TcpStream {
+    impl(E: type) std.Deinit for TcpStreamOn(E) where E: Io {
         pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
             self.close();
         };
     }
 
-    impl std.Deinit for UdpSocket {
+    impl(E: type) std.Deinit for UdpSocketOn(E) where E: Io {
         pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
             self.close();
         };
     }
 
-    impl std.async.io.Reader for TcpStream {
+    impl(E: type) std.async.io.Reader for TcpStreamOn(E) where E: Io {
         /// Waits for incoming data and reads it into `buf`.
         /// Returns `.none` once the peer shuts down sending.
         pub const read = async fn(&mut self, buf: []mut u8): Result(Option(usize), Error) {
@@ -302,7 +318,7 @@ pub const Address = union(enum) {
         };
     }
 
-    impl std.async.io.Writer for TcpStream {
+    impl(E: type) std.async.io.Writer for TcpStreamOn(E) where E: Io {
         /// Waits until the socket is writable, sends up to `buf.len` bytes, and returns the count
         /// sent
         pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
@@ -317,55 +333,62 @@ pub const Address = union(enum) {
     };
 
     /// A UDP socket for sending and receiving datagrams
-    @[move_only] pub const UdpSocket = struct {
-        ev: &Loop,
-        fd: Handle,
+    @[move_only] pub const UdpSocketOn = fn(comptime E: type): type where E: Io {
+        return struct {
+            ev: &E,
+            fd: Handle,
 
-        pub const bind = fn(ev: &Loop, addr: Address): Result(UdpSocket, Error) {
-            return .ok(.{ .ev = ev, .fd = bound(addr, sys.SOCK_DGRAM)? });
-        };
+            pub const bind = fn(ev: &E, addr: Address): Result(UdpSocketOn(E), Error) {
+                return .ok(.{ .ev = ev, .fd = bound(addr, sys.SOCK_DGRAM)? });
+            };
 
-        pub const local_address = fn(&self): Result(Address, Error) {
-            return local_of(self.fd);
-        };
+            pub const local_address = fn(&self): Result(Address, Error) {
+                return local_of(self.fd);
+            };
 
-        /// Sends `buf` as one datagram to `to`
-        pub const send_to = async fn(&mut self, buf: []u8, to: Address): Result(usize, Error) {
-            let sa = Sockaddr.of(to);
-            loop {
-                match (sys.sendto(self.fd, buf, sa.ptr(), sa.len)) {
-                    .ok(|n|) => return .ok(n),
-                    .err(.EAGAIN) => self.ev.ready_for(self.fd, .write).await?,
-                    .err(|e|) => return .err(.from_os(e)),
+            /// Sends `buf` as one datagram to `to`
+            pub const send_to = async fn(&mut self, buf: []u8, to: Address): Result(usize, Error) {
+                let sa = Sockaddr.of(to);
+                loop {
+                    match (sys.sendto(self.fd, buf, sa.ptr(), sa.len)) {
+                        .ok(|n|) => return .ok(n),
+                        .err(.EAGAIN) => self.ev.ready_for(self.fd, .write).await?,
+                        .err(|e|) => return .err(.from_os(e)),
+                    }
                 }
-            }
-        };
+            };
 
-        /// Receives a single datagram into `buf`, truncating it if it exceeds `buf.len`
-        pub const recv_from = async fn(&mut self, buf: []mut u8): Result(Received, Error) {
-            loop {
-                let mut sa: Sockaddr = .{};
-                match (sys.recvfrom(self.fd, buf, sa.mut_ptr(), ^mut sa.len)) {
-                    .ok(|n|) => return .ok(.{ .len = n, .from = sa.address() }),
-                    .err(.EAGAIN) => self.ev.ready_for(self.fd, .read).await?,
-                    .err(|e|) => return .err(.from_os(e)),
+            /// Receives a single datagram into `buf`, truncating it if it exceeds `buf.len`
+            pub const recv_from = async fn(&mut self, buf: []mut u8): Result(Received, Error) {
+                loop {
+                    let mut sa: Sockaddr = .{};
+                    match (sys.recvfrom(self.fd, buf, sa.mut_ptr(), ^mut sa.len)) {
+                        .ok(|n|) => return .ok(.{ .len = n, .from = sa.address() }),
+                        .err(.EAGAIN) => self.ev.ready_for(self.fd, .read).await?,
+                        .err(|e|) => return .err(.from_os(e)),
+                    }
                 }
-            }
-        };
+            };
 
-        /// Closes the socket. Must not be called while a send or receive is in flight.
-        pub const close = fn(&mut self): void {
-            fd_ops.close(self.ev, self.fd);
+            /// Closes the socket. Must not be called while a send or receive is in flight.
+            pub const close = fn(&mut self): void {
+                fd_ops.close(self.ev, self.fd);
+            };
         };
     };
+
+    /// `UdpSocketOn` a `Loop`
+    pub const UdpSocket = UdpSocketOn(Loop);
 }
 
 @cfg (std.os.HAS_BACKEND and os == .windows) {
+    /// What a socket asks of an executor: a completion port to wait on
+    const Io = std.async.iocp.Completions;
     const iocp = std.async.iocp;
     const Socket = sys.Socket;
 
     /// Creates an overlapped socket associated with `ev`, closing it if association fails
-    const loop_socket = fn(ev: &Loop, family: u16, kind: u32): Result(Socket, Error) {
+    const loop_socket = fn(ev: &impl Io, family: u16, kind: u32): Result(Socket, Error) {
         let s = sys.socket(family, kind).map_err(Error.from_os)?;
         errdefer sys.close_socket(s);
         ev.associate(sys.socket_handle(s))?;
@@ -373,7 +396,7 @@ pub const Address = union(enum) {
     };
 
     /// Creates an overlapped socket associated with `ev` and bound to `addr`
-    const bound_socket = fn(ev: &Loop, addr: Address, kind: u32): Result(Socket, Error) {
+    const bound_socket = fn(ev: &impl Io, addr: Address, kind: u32): Result(Socket, Error) {
         let s = loop_socket(ev, family_of(addr), kind)?;
         errdefer sys.close_socket(s);
         let sa = Sockaddr.of(addr);
@@ -388,122 +411,132 @@ pub const Address = union(enum) {
     };
 
     /// Waits for incoming data on `s` and receives it into `buf`
-    const receive = async fn(ev: &Loop, s: Socket, buf: []mut u8): Result(usize, Error) {
+    const receive = async fn(ev: &impl Io, s: Socket, buf: []mut u8): Result(usize, Error) {
         let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
         sys.start_recv(s, buf, ^mut op.overlapped).map_err(Error.from_os)?;
         return ev.completed(&mut op).await;
     };
 
     /// Sends up to `buf.len` bytes on `s` and returns the count sent
-    const send_some = async fn(ev: &Loop, s: Socket, buf: []u8): Result(usize, Error) {
+    const send_some = async fn(ev: &impl Io, s: Socket, buf: []u8): Result(usize, Error) {
         let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
         sys.start_send(s, buf, ^mut op.overlapped).map_err(Error.from_os)?;
         return ev.completed(&mut op).await;
     };
 
     /// A listening TCP socket that accepts incoming connections
-    @[move_only] pub const TcpListener = struct {
-        ev: &Loop,
-        s: Socket,
-        family: u16,
+    @[move_only] pub const TcpListenerOn = fn(comptime E: type): type where E: Io {
+        return struct {
+            ev: &E,
+            s: Socket,
+            family: u16,
 
-        /// Binds to `addr` and begins listening immediately
-        pub const bind = fn(ev: &Loop, addr: Address): Result(TcpListener, Error) {
-            let s = bound_socket(ev, addr, sys.SOCK_STREAM)?;
-            errdefer sys.close_socket(s);
-            sys.listen(s, 128).map_err(Error.from_os)?;
-            return .ok(.{ .ev = ev, .s = s, .family = family_of(addr) });
-        };
+            /// Binds to `addr` and begins listening immediately
+            pub const bind = fn(ev: &E, addr: Address): Result(TcpListenerOn(E), Error) {
+                let s = bound_socket(ev, addr, sys.SOCK_STREAM)?;
+                errdefer sys.close_socket(s);
+                sys.listen(s, 128).map_err(Error.from_os)?;
+                return .ok(.{ .ev = ev, .s = s, .family = family_of(addr) });
+            };
 
-        /// Returns the local address the listener is bound to (useful when binding to port 0)
-        pub const local_address = fn(&self): Result(Address, Error) {
-            return local_of(self.s);
-        };
+            /// Returns the local address the listener is bound to (useful when binding to port 0)
+            pub const local_address = fn(&self): Result(Address, Error) {
+                return local_of(self.s);
+            };
 
-        /// Waits for the next connection
-        pub const accept = async fn(&mut self): Result(TcpStream, Error) {
-            let into = loop_socket(self.ev, self.family, sys.SOCK_STREAM)?;
-            errdefer sys.close_socket(into);
-            // `AcceptEx` writes local and remote addresses here, each with 16 extra reserved bytes.
-            let mut addresses: [288]u8 = undefined;
-            let mut op: iocp.Completion = .{ .handle = sys.socket_handle(self.s) };
-            sys.start_accept(self.s, into, addresses[..], ^mut op.overlapped).map_err(
-                Error.from_os,
-            )?;
-            _ = self.ev.completed(&mut op).await?;
-            sys.accepted(self.s, into).map_err(Error.from_os)?;
-            return .ok(.{ .ev = self.ev, .s = into });
-        };
+            /// Waits for the next connection
+            pub const accept = async fn(&mut self): Result(TcpStreamOn(E), Error) {
+                let into = loop_socket(self.ev, self.family, sys.SOCK_STREAM)?;
+                errdefer sys.close_socket(into);
+                // `AcceptEx` writes local and remote addresses here, each with 16 extra reserved bytes.
+                let mut addresses: [288]u8 = undefined;
+                let mut op: iocp.Completion = .{ .handle = sys.socket_handle(self.s) };
+                sys.start_accept(self.s, into, addresses[..], ^mut op.overlapped).map_err(
+                    Error.from_os,
+                )?;
+                _ = self.ev.completed(&mut op).await?;
+                sys.accepted(self.s, into).map_err(Error.from_os)?;
+                return .ok(.{ .ev = self.ev, .s = into });
+            };
 
-        /// Yields each connection as it's accepted, ending with the first error
-        pub const incoming = async gen fn(&mut self): Result(TcpStream, Error) {
-            loop {
-                yield .ok(self.accept().await?);
-            }
-        };
+            /// Yields each connection as it's accepted, ending with the first error
+            pub const incoming = async gen fn(&mut self): Result(TcpStreamOn(E), Error) {
+                loop {
+                    yield .ok(self.accept().await?);
+                }
+            };
 
-        /// Closes the listener. Must not be called while an `accept` is in flight.
-        pub const close = fn(&mut self): void {
-            sys.close_socket(self.s);
+            /// Closes the listener. Must not be called while an `accept` is in flight.
+            pub const close = fn(&mut self): void {
+                sys.close_socket(self.s);
+            };
         };
     };
+
+    /// `TcpListenerOn` a `Loop`
+    pub const TcpListener = TcpListenerOn(Loop);
 
     /// A TCP connection
-    @[move_only] pub const TcpStream = struct {
-        ev: &Loop,
-        s: Socket,
+    @[move_only] pub const TcpStreamOn = fn(comptime E: type): type where E: Io {
+        return struct {
+            ev: &E,
+            s: Socket,
 
-        /// Connects to `addr`
-        pub const connect = async fn(ev: &Loop, addr: Address): Result(TcpStream, Error) {
-            // `ConnectEx` requires the socket to be bound first, so bind to an ephemeral port.
-            let here = match (addr) {
-                .ipv4 => Address.any(0),
-                .ipv6 => Address.v6(@splat(0), 0),
+            /// Connects to `addr`
+            pub const connect = async fn(ev: &E, addr: Address): Result(TcpStreamOn(E), Error) {
+                // `ConnectEx` requires the socket to be bound first, so bind to an ephemeral port.
+                let here = match (addr) {
+                    .ipv4 => Address.any(0),
+                    .ipv6 => Address.v6(@splat(0), 0),
+                };
+                let s = bound_socket(ev, here, sys.SOCK_STREAM)?;
+                errdefer sys.close_socket(s);
+                let sa = Sockaddr.of(addr);
+                let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
+                sys.start_connect(s, sa.ptr(), sa.len, ^mut op.overlapped).map_err(Error.from_os)?;
+                _ = ev.completed(&mut op).await?;
+                sys.connected(s).map_err(Error.from_os)?;
+                return .ok(.{ .ev = ev, .s = s });
             };
-            let s = bound_socket(ev, here, sys.SOCK_STREAM)?;
-            errdefer sys.close_socket(s);
-            let sa = Sockaddr.of(addr);
-            let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
-            sys.start_connect(s, sa.ptr(), sa.len, ^mut op.overlapped).map_err(Error.from_os)?;
-            _ = ev.completed(&mut op).await?;
-            sys.connected(s).map_err(Error.from_os)?;
-            return .ok(.{ .ev = ev, .s = s });
-        };
 
-        /// Shuts down the write half so the peer sees EOF while reads remain open
-        pub const shutdown_write = fn(&mut self): Result(void, Error) {
-            return sys.shutdown(self.s, sys.SD_SEND).map_err(Error.from_os);
-        };
+            /// Shuts down the write half so the peer sees EOF while reads remain open
+            pub const shutdown_write = fn(&mut self): Result(void, Error) {
+                return sys.shutdown(self.s, sys.SD_SEND).map_err(Error.from_os);
+            };
 
-        pub const local_address = fn(&self): Result(Address, Error) {
-            return local_of(self.s);
-        };
+            pub const local_address = fn(&self): Result(Address, Error) {
+                return local_of(self.s);
+            };
 
-        /// Closes the connection. Must not be called while a read or write is in flight.
-        pub const close = fn(&mut self): void {
-            sys.close_socket(self.s);
+            /// Closes the connection. Must not be called while a read or write is in flight.
+            pub const close = fn(&mut self): void {
+                sys.close_socket(self.s);
+            };
         };
     };
 
-    impl std.Deinit for TcpListener {
+    /// `TcpStreamOn` a `Loop`
+    pub const TcpStream = TcpStreamOn(Loop);
+
+    impl(E: type) std.Deinit for TcpListenerOn(E) where E: Io {
         pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
             self.close();
         };
     }
 
-    impl std.Deinit for TcpStream {
+    impl(E: type) std.Deinit for TcpStreamOn(E) where E: Io {
         pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
             self.close();
         };
     }
 
-    impl std.Deinit for UdpSocket {
+    impl(E: type) std.Deinit for UdpSocketOn(E) where E: Io {
         pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
             self.close();
         };
     }
 
-    impl std.async.io.Reader for TcpStream {
+    impl(E: type) std.async.io.Reader for TcpStreamOn(E) where E: Io {
         /// Waits for incoming data and reads it into `buf`.
         /// Returns `.none` once the peer shuts down sending.
         pub const read = async fn(&mut self, buf: []mut u8): Result(Option(usize), Error) {
@@ -512,7 +545,7 @@ pub const Address = union(enum) {
         };
     }
 
-    impl std.async.io.Writer for TcpStream {
+    impl(E: type) std.async.io.Writer for TcpStreamOn(E) where E: Io {
         /// Sends up to `buf.len` bytes, waiting for completion, and returns the count sent
         pub const write = async fn(&mut self, buf: []u8): Result(usize, Error) {
             return send_some(self.ev, self.s, buf).await;
@@ -526,49 +559,54 @@ pub const Address = union(enum) {
     };
 
     /// A UDP socket for sending and receiving datagrams
-    @[move_only] pub const UdpSocket = struct {
-        ev: &Loop,
-        s: Socket,
+    @[move_only] pub const UdpSocketOn = fn(comptime E: type): type where E: Io {
+        return struct {
+            ev: &E,
+            s: Socket,
 
-        pub const bind = fn(ev: &Loop, addr: Address): Result(UdpSocket, Error) {
-            return .ok(.{ .ev = ev, .s = bound_socket(ev, addr, sys.SOCK_DGRAM)? });
-        };
+            pub const bind = fn(ev: &E, addr: Address): Result(UdpSocketOn(E), Error) {
+                return .ok(.{ .ev = ev, .s = bound_socket(ev, addr, sys.SOCK_DGRAM)? });
+            };
 
-        pub const local_address = fn(&self): Result(Address, Error) {
-            return local_of(self.s);
-        };
+            pub const local_address = fn(&self): Result(Address, Error) {
+                return local_of(self.s);
+            };
 
-        /// Sends `buf` as one datagram to `to`
-        pub const send_to = async fn(&mut self, buf: []u8, to: Address): Result(usize, Error) {
-            let sa = Sockaddr.of(to);
-            let mut op: iocp.Completion = .{ .handle = sys.socket_handle(self.s) };
-            sys.start_send_to(self.s, buf, sa.ptr(), sa.len, ^mut op.overlapped).map_err(
-                Error.from_os,
-            )?;
-            return self.ev.completed(&mut op).await;
-        };
+            /// Sends `buf` as one datagram to `to`
+            pub const send_to = async fn(&mut self, buf: []u8, to: Address): Result(usize, Error) {
+                let sa = Sockaddr.of(to);
+                let mut op: iocp.Completion = .{ .handle = sys.socket_handle(self.s) };
+                sys.start_send_to(self.s, buf, sa.ptr(), sa.len, ^mut op.overlapped).map_err(
+                    Error.from_os,
+                )?;
+                return self.ev.completed(&mut op).await;
+            };
 
-        /// Receives a single datagram into `buf`, truncating it if it exceeds `buf.len`
-        pub const recv_from = async fn(&mut self, buf: []mut u8): Result(Received, Error) {
-            let mut sa: Sockaddr = .{};
-            let mut from_len: i32 = 128;
-            let mut op: iocp.Completion = .{ .handle = sys.socket_handle(self.s) };
-            sys.start_recv_from(
-                self.s,
-                buf,
-                sa.mut_ptr(),
-                ^mut from_len,
-                ^mut op.overlapped,
-            ).map_err(Error.from_os)?;
-            let n = self.ev.completed(&mut op).await?;
-            return .ok(.{ .len = n, .from = sa.address() });
-        };
+            /// Receives a single datagram into `buf`, truncating it if it exceeds `buf.len`
+            pub const recv_from = async fn(&mut self, buf: []mut u8): Result(Received, Error) {
+                let mut sa: Sockaddr = .{};
+                let mut from_len: i32 = 128;
+                let mut op: iocp.Completion = .{ .handle = sys.socket_handle(self.s) };
+                sys.start_recv_from(
+                    self.s,
+                    buf,
+                    sa.mut_ptr(),
+                    ^mut from_len,
+                    ^mut op.overlapped,
+                ).map_err(Error.from_os)?;
+                let n = self.ev.completed(&mut op).await?;
+                return .ok(.{ .len = n, .from = sa.address() });
+            };
 
-        /// Closes the socket. Must not be called while a send or receive is in flight.
-        pub const close = fn(&mut self): void {
-            sys.close_socket(self.s);
+            /// Closes the socket. Must not be called while a send or receive is in flight.
+            pub const close = fn(&mut self): void {
+                sys.close_socket(self.s);
+            };
         };
     };
+
+    /// `UdpSocketOn` a `Loop`
+    pub const UdpSocket = UdpSocketOn(Loop);
 }
 
 @cfg (std.os.HAS_BACKEND) {

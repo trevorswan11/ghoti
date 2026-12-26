@@ -2517,3 +2517,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A group's tasks are cancelled by marking the group and waking each one, and blocking calls run on a pool apart from the workers
     - `ThreadedConfig` sets the number of workers and their stack size, and `init` fails with `std.async.ThreadedInitError`, an I/O error or no memory
     - `std.async.Timer` and `TimerList` are the timer list both loops keep
+- Sockets and pipes run on a `ThreadedLoop` (#1615). `std.net.TcpListenerOn(E)`, `TcpStreamOn(E)` and `UdpSocketOn(E)`, and `std.async.fd.PipeOn(E)` and `PipeEndOn(E)`, are the types over any executor `E`. `TcpListener`, `TcpStream`, `UdpSocket`, `Pipe` and `PipeEnd` are the ones on a `Loop`, as before
+    - On a threaded loop they are `Send`, so a connection is handed to a task on any worker. On a `Loop` they are not
+    - `std.async.fd`'s `read`, `write`, `send` and `close` take any executor
+    - On Windows `std.async.iocp.Completions` is the interface of an executor that waits on a completion port, with `associate` and `completed`, which both loops meet
+    - A `Task(T)` is `Send` and `Sync` when `T` is `Send`: a `Loop`'s record of a task is now locked as a threaded loop's is, so a handle may be awaited, cancelled or let go on another thread
