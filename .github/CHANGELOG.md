@@ -2511,3 +2511,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A task is polled by one worker at a time, and a wake that comes during a poll brings it back afterwards. Cancelling marks it and wakes it, and its next poll is its cancellation. The ready list and every task's state are behind one lock
     - `std.sync.testing.VirtualWorkers` is a `std.thread.Workers` whose workers are threads of an exploration, for testing a pool or a loop over every order of their steps. `std.thread.WorkerEntry` names what a worker is started with
     - `Task(T).from_core` makes the handle for a task an executor has started
+- `std.async.ThreadedLoop` (#1614): an event loop whose tasks run on worker threads. It is an `Executor`, so what is written against `&impl std.async.Executor` runs on it as on a `Loop`: `spawn`, `group`, `sleep`, `timeout`, `blocking`, `ready_for`
+    - `spawn` takes a future that is `Send`. It may borrow, the loop included, as on a `Loop`: a task finishes before what it borrows goes away
+    - The thread that calls `run` polls the future it is given, which need not be `Send`, and drives the timers and the I/O behind one lock, which a worker takes to set a timer or to wait on a descriptor
+    - A group's tasks are cancelled by marking the group and waking each one, and blocking calls run on a pool apart from the workers
+    - `ThreadedConfig` sets the number of workers and their stack size, and `init` fails with `std.async.ThreadedInitError`, an I/O error or no memory
+    - `std.async.Timer` and `TimerList` are the timer list both loops keep

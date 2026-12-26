@@ -38,6 +38,13 @@ pub const Executor = event_loop.Executor;
 pub const TaskCore = event_loop.TaskCore;
 pub const ThreadedCore = threaded.ThreadedCore;
 pub const CoreConfig = threaded.CoreConfig;
+
+@cfg (std.thread.SUPPORTED) {
+    pub const ThreadedLoop = threaded.ThreadedLoop;
+    pub const ThreadedConfig = threaded.ThreadedConfig;
+    pub const ThreadedInitError = threaded.InitError;
+}
+
 pub const Task = event_loop.Task;
 pub const CancelTask = event_loop.CancelTask;
 pub const Group = event_loop.Group;
