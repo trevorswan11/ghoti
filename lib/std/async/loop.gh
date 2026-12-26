@@ -169,6 +169,211 @@ const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
     ev.rouse();
 };
 
+@cfg (std.thread.SUPPORTED) {
+    /// What `blocking` runs its calls on
+    const ThreadPool = std.thread.Pool;
+
+    /// The most threads a blocking pool grows to
+    const BLOCKING_THREADS: usize = 512;
+
+    /// A blocking pool that isn't made until it is first wanted
+    pub const BlockingPool = struct {
+        mut pool: Option(std.thread.Pool) = .none,
+
+        /// The pool, made from `alloc` if this is the first call. It is for the executor's
+        /// own thread to call.
+        pub const get = fn(&self, alloc: Allocator): std.Result(&ThreadPool, AllocError) {
+            if (self.pool.is_none()) {
+                self.pool = .some(
+                    std.thread.Pool.new(
+                        alloc,
+                        .{
+                            .max_threads = .some(BLOCKING_THREADS),
+                            .min_threads = .some(0),
+                            .name = .some("blocking"),
+                        },
+                    )?,
+                );
+            }
+            return .ok(self.pool.as_ref().unwrap());
+        };
+
+        /// Runs every call still queued, and joins the threads
+        pub const deinit = fn(&mut self): void {
+            let held = std.mem.replace(&mut self.pool, .none);
+            match (move held) {
+                .some(|mut pool|) => pool.deinit(),
+                .none => {},
+            }
+        };
+    };
+
+    /// What a blocking call and the future of its result share. Whichever of the two is done
+    /// with it second frees it.
+    const BlockingShared = fn(comptime R: type): type {
+        return struct {
+            lock: std.sync.RawMutex,
+            /// The call has returned, and `result` is in place
+            done: bool,
+            /// The future was cancelled, so the call frees this itself
+            abandoned: bool,
+            /// Who to wake when the call returns
+            waker: Option(Waker),
+            result: R,
+            allocator: Allocator,
+
+            const Self = @This();
+
+            const create = fn(allocator: Allocator): std.Result(^mut Self, AllocError) {
+                let shared = allocator.create(Self)?;
+                shared.lock = .new();
+                shared.done = false;
+                shared.abandoned = false;
+                shared.waker = .none;
+                shared.allocator = allocator;
+                return .ok(shared);
+            };
+
+            const destroy = fn(shared: ^mut Self): void {
+                shared.allocator.destroy(shared);
+            };
+
+            /// What the pool's thread does once the call has returned `result`
+            const finish = fn(shared: ^mut Self, result: R): void {
+                shared.lock.lock();
+                shared.result = move result;
+                if (shared.abandoned) {
+                    shared.lock.unlock();
+                    std.release(&mut shared.result, shared.allocator);
+                    destroy(shared);
+                    return;
+                }
+                shared.done = true;
+                // The future may free this the moment the lock is let go, so the waker is
+                // taken out first
+                let waiting = std.mem.replace(&mut shared.waker, .none);
+                shared.lock.unlock();
+                if (waiting) |waker| waker.wake();
+            };
+        };
+    };
+
+    /// The address of a call's shared state, for the pool's thread
+    const BlockingReach = fn(comptime R: type): type {
+        return struct { shared: ^mut BlockingShared(R) };
+    };
+
+    // The state is locked, and its result is `Send`
+    impl(R: type) std.Send for BlockingReach(R) {}
+
+    /// Future returned by `blocking`: what a call on another thread returns
+    @[move_only] pub const Blocking = fn(comptime E: type, comptime R: type): type {
+        return struct {
+            ev: &E,
+            shared: ^mut BlockingShared(R),
+            /// Whether the executor has been told a wake is on its way
+            expecting: bool = false,
+
+            /// Stops telling the executor to wait, and gives up the shared state
+            const settle = fn(&mut self): ^mut BlockingShared(R) {
+                if (self.expecting) self.ev.wake_arrived();
+                self.expecting = false;
+                return std.mem.replace(&mut self.shared, nullptr);
+            };
+
+            pub const poll = fn(&mut self, cx: &mut Context): Poll(R) {
+                if (self.shared == nullptr) @panic("a blocking call was awaited twice");
+                self.shared.lock.lock();
+                if (!self.shared.done) {
+                    self.shared.waker = .some(cx.waker);
+                    self.shared.lock.unlock();
+                    if (!self.expecting) self.ev.expect_wake();
+                    self.expecting = true;
+                    return .pending;
+                }
+                self.shared.lock.unlock();
+                let shared = self.settle();
+                if comptime (R == void) {
+                    BlockingShared(R).destroy(shared);
+                    return .ready;
+                } else {
+                    let out = std.mem.read(&shared.result);
+                    BlockingShared(R).destroy(shared);
+                    return .ready(out);
+                }
+            };
+
+            /// Lets go of the call at once. `.some` if it had returned already.
+            pub const poll_cancel = fn(&mut self, _: &mut Context): Poll(Option(R)) {
+                if (self.shared == nullptr) return .ready(.none);
+                self.shared.lock.lock();
+                if (!self.shared.done) {
+                    self.shared.abandoned = true;
+                    self.shared.waker = .none;
+                    self.shared.lock.unlock();
+                    _ = self.settle();
+                    return .ready(.none);
+                }
+                self.shared.lock.unlock();
+                let shared = self.settle();
+                if comptime (R == void) {
+                    BlockingShared(R).destroy(shared);
+                    return .ready(.some);
+                } else {
+                    let out = std.mem.read(&shared.result);
+                    BlockingShared(R).destroy(shared);
+                    return .ready(.some(out));
+                }
+            };
+        };
+    };
+
+    impl(E: type, R: type) builtin.Future for Blocking(E, R) {
+        const Output = R;
+    }
+
+    // As with a cancelled one: the call runs on, and releases what it returns
+    impl(E: type, R: type) std.Deinit for Blocking(E, R) {
+        pub const deinit = fn(&mut self, allocator: Allocator): void {
+            if (self.shared == nullptr) return;
+            self.shared.lock.lock();
+            if (!self.shared.done) {
+                self.shared.abandoned = true;
+                self.shared.waker = .none;
+                self.shared.lock.unlock();
+                _ = self.settle();
+                return;
+            }
+            self.shared.lock.unlock();
+            let shared = self.settle();
+            std.release(&mut shared.result, allocator);
+            BlockingShared(R).destroy(shared);
+        };
+    }
+
+    // It reaches the executor through `&E`, and the call's result through a locked state
+    impl(E: type, R: type) std.Send for Blocking(E, R) where E: std.Sync, R: std.Send {}
+} else {
+    /// With no threads there is no pool, and `blocking` can't be called
+    const ThreadPool = struct {};
+
+    /// What `blocking` would give, were there a thread to run its call on
+    pub const Blocking = fn(comptime E: type, comptime R: type): type {
+        return struct { ev: &E, result: R };
+    };
+
+    pub const BlockingPool = struct {
+        pub const get = fn(&self, _: Allocator): std.Result(&ThreadPool, AllocError) {
+            _ = self;
+            @panic("this target has no threads to run a blocking call on");
+        };
+
+        pub const deinit = fn(&mut self): void {
+            _ = self;
+        };
+    };
+}
+
 /// What runs tasks: a `Loop` on one thread, or a loop that spreads them over several. Code
 /// written against it runs on either.
 ///
@@ -207,6 +412,50 @@ pub const Executor = interface {
     /// Stops watching `fd` before it is closed, with no task waiting on it
     pub const forget = fn(&self, fd: i32): void;
 
+    /// Says that a wake will come from outside the executor, from another thread, for
+    /// something it can't see itself, so that it keeps waiting for it. Each call is matched by
+    /// one `wake_arrived`. A future that hands its waker to another thread calls both.
+    pub const expect_wake = fn(&self): void;
+
+    /// Says that a wake promised by `expect_wake` has come, or never will
+    pub const wake_arrived = fn(&self): void;
+
+    /// The pool `blocking` runs its calls on, made the first time it is asked for
+    pub const blocking_pool = fn(&self): std.Result(&ThreadPool, AllocError);
+
+    /// Runs `f` on a thread of the executor's blocking pool, and gives a future of what it
+    /// returns. It is for a call that would otherwise stall every task: one that waits
+    /// in the OS, or computes for a long time.
+    ///
+    /// - `f` and what it returns must be `Send` and `Owned`, as for `std.thread.spawn`
+    /// - The call starts at once, whether or not the future is polled
+    /// - Cancelling the future lets go of the call, which can't be stopped: it runs to its
+    ///   end on its thread, where what it returned is released
+    pub const blocking = fn(
+        &self,
+        f: impl Fn(): auto,
+    ): std.Result(Blocking(@This(), std.meta.return_type(@TypeOf(f))), AllocError) where
+        @TypeOf(f): std.Send + std.Owned,
+        std.meta.return_type(@TypeOf(f)): std.Send + std.Owned {
+        if comptime (!@cfgValue(std.thread.SUPPORTED)) {
+            @compileError("this target has no threads to run a blocking call on");
+        } else {
+            const R = std.meta.return_type(@TypeOf(f));
+            let pool = self.blocking_pool()?;
+            let shared = BlockingShared(R).create(pool.allocator())?;
+            let reach: BlockingReach(R) = .{ .shared = shared };
+            let started = pool.spawn(fn(): void |f, reach| {
+                BlockingShared(R).finish(reach.shared, f());
+            });
+            let .ok(|task|) = move started else {
+                BlockingShared(R).destroy(shared);
+                return .err(.out_of_memory);
+            }
+            (move task).detach();
+            return .ok(.{ .ev = self, .shared = shared });
+        }
+    };
+
     /// Runs `future` until it finishes or `duration` passes. On expiry `future` is cancelled
     /// and waited for. `.some` if it produced a value, even while being cancelled.
     pub const timeout = fn(
@@ -239,6 +488,8 @@ pub const Executor = interface {
     sleeping: std.Atomic(bool) = .new(false),
     /// How many wakes are promised from outside the loop, by `expect_wake`
     outside: std.Atomic(usize) = .new(0),
+    /// The threads `blocking` runs its calls on, once there has been one
+    mut blocking_threads: BlockingPool = .{},
     /// Every block of slots made so far, newest first, freed at `deinit`
     mut blocks: ^mut SlotBlock = nullptr,
     /// The slots no task has, each linked to the next
@@ -263,6 +514,8 @@ pub const Executor = interface {
         @cfg (safety) {
             if (self.tasks != 0) @panic("the loop ended with tasks no handle or group finished");
         }
+        // Calls still running hold wakers for this loop's slots, so they end first
+        self.blocking_threads.deinit();
         self.poller.deinit(self.alloc);
         // No task is left to wake, so nothing points at a slot any more
         let mut block = std.mem.replace(&mut self.blocks, nullptr);
@@ -336,6 +589,12 @@ pub const Executor = interface {
     /// Wakes `run` if it waits in the poller. It is what a wake ends with, on any thread.
     const rouse = fn(&self): void {
         if (self.sleeping.load(.seq_cst)) self.poller.nudge();
+    };
+
+    /// The pool `blocking` runs its calls on, made the first time it is asked for: no threads
+    /// while there is nothing to run, and each one ends after a while with none
+    pub const blocking_pool = fn(&self): std.Result(&ThreadPool, AllocError) {
+        return self.blocking_threads.get(self.alloc);
     };
 
     /// Says that a wake will come from outside the loop: from another thread, for something
@@ -1254,7 +1513,7 @@ pub const Timeout = fn(comptime S: type, comptime F: type): type {
                 match (self.future.poll(cx)) {
                     .ready(|out|) => {
                         _ = self.timer.poll_cancel(cx);
-                        return .ready(.some(out));
+                        return .ready(.some(move out));
                     },
                     .pending => {},
                 }
@@ -1268,8 +1527,8 @@ pub const Timeout = fn(comptime S: type, comptime F: type): type {
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Option(OutputOf(F)))) {
             _ = self.timer.poll_cancel(cx);
             return match (self.future.poll_cancel(cx)) {
-                .ready(|out|) => match (out) {
-                    .some(|v|) => .ready(.some(.some(v))),
+                .ready(|out|) => match (move out) {
+                    .some(|v|) => .ready(.some(.some(move v))),
                     .none => .ready(.none),
                 },
                 .pending => .pending,
@@ -1525,5 +1784,161 @@ test Executor "is what code is written against, and `Loop` is one" {
         ev.run(spawn_many(&mut ev, 100))??;
         (move caller).join();
         testing.expect_equal(ev.tasks, 0)?;
+    }
+}
+
+@cfg (std.os.HAS_BACKEND and testing) {
+    /// Counts up every millisecond until told to stop, as proof the loop kept running
+    const ticker = async fn(ev: &Loop, ticks: &mut u32, stop: &bool): void {
+        while (!*stop) {
+            ev.sleep(Duration.from_millis(1)).await;
+            ticks += 1;
+        }
+    };
+
+    const block_meanwhile = async fn(ev: &Loop, ticks: &mut u32): std.Result(u64, AllocError) {
+        let mut stop = false;
+        let counting = ev.spawn(ticker(ev, ticks, &stop))?;
+        let slow = ev.blocking(fn(): u64 {
+            std.time.sleep(.from_millis(40));
+            return 42;
+        })?;
+        let out = (move slow).await;
+        stop = true;
+        (move counting).await;
+        return .ok(out);
+    };
+
+    test Loop "runs a blocking call on another thread, and its own tasks meanwhile" {
+        let mut ev = Loop.init(std.testing.allocator)?;
+        defer ev.deinit();
+        let mut ticks: u32 = 0;
+        testing.expect_equal(ev.run(block_meanwhile(&ev, &mut ticks))??, 42)?;
+        // A call made on the loop's own thread would have left the ticker at nothing
+        testing.expect(ticks >= 2, "the loop went on while the call blocked")?;
+        testing.expect_equal(ev.outside.load(.seq_cst), 0)?;
+        let pool = ev.blocking_pool()?;
+        testing.expect(pool.workers() <= 1)?;
+    }
+
+    /// Written against any executor
+    const sum_blocking = async fn(ev: &impl Executor, count: u64): std.Result(u64, AllocError) {
+        let mut total: u64 = 0;
+        for (0..count) |i| {
+            let call = ev.blocking(fn(): u64 |i| {
+                return i * 2;
+            })?;
+            total += (move call).await;
+        }
+        let nothing = ev.blocking(fn(): void {})?;
+        (move nothing).await;
+        return .ok(total);
+    };
+
+    test Executor "gives what each blocking call returned, a value or nothing" {
+        let mut ev = Loop.init(std.testing.allocator)?;
+        defer ev.deinit();
+        const CALLS = testing.scaled(50, 5000);
+        testing.expect_equal(ev.run(sum_blocking(&ev, CALLS))??, CALLS * (CALLS - 1))?;
+    }
+
+    const many_at_once = async fn(
+        ev: &Loop,
+        gate: &std.sync.Semaphore,
+    ): std.Result(usize, AllocError) {
+        const CALLS = 6;
+        let mut calls: [CALLS]Option(Blocking(Loop, u32)) = @splat(.none);
+        let reach: Reach(std.sync.Semaphore) = .{ .at = gate };
+        for (0..CALLS) |i| {
+            calls[i] = .some(ev.blocking(fn(): u32 |reach| {
+                reach.at.acquire();
+                return 1;
+            })?);
+        }
+        // Every call holds a thread until the gate opens, so the pool has grown to them all
+        ev.sleep(Duration.from_millis(30)).await;
+        let most = (ev.blocking_pool()?).workers();
+        gate.release(CALLS);
+        let mut total: u32 = 0;
+        for (0..CALLS) |i| {
+            total += (std.mem.replace(&mut calls[i], .none).unwrap()).await;
+        }
+        return .ok(most * 100 + total);
+    };
+
+    test Loop "grows its blocking pool to the calls that block at once" {
+        let mut ev = Loop.init(std.testing.allocator)?;
+        defer ev.deinit();
+        let gate: std.sync.Semaphore = .new(0);
+        testing.expect_equal(ev.run(many_at_once(&ev, &gate))??, 606)?;
+    }
+
+    const cancel_blocking = async fn(
+        ev: &Loop,
+        gate: &std.sync.Semaphore,
+    ): std.Result(bool, AllocError) {
+        let reach: Reach(std.sync.Semaphore) = .{ .at = gate };
+        let held = ev.blocking(fn(): std.ArrayList(u32) |reach| {
+            reach.at.acquire();
+            let mut list: std.ArrayList(u32) = .new();
+            list.push(std.testing.allocator, 7).unwrap();
+            return list;
+        })?;
+        // The call is still waiting at the gate when its future gives up on it
+        let late = ev.timeout(Duration.from_millis(5), move held).await;
+        gate.release();
+        return .ok(late.is_none());
+    };
+
+    test Loop "lets go of a blocking call that is cancelled, and releases what it returns" {
+        let gate: std.sync.Semaphore = .new(0);
+        {
+            let mut ev = Loop.init(std.testing.allocator)?;
+            // The call returns after the loop's future has, so `deinit` is what waits for it
+            defer ev.deinit();
+            testing.expect(ev.run(cancel_blocking(&ev, &gate))??)?;
+            testing.expect_equal(ev.outside.load(.seq_cst), 0)?;
+        }
+        // The list the call made was released on its own thread: the leak check sees nothing
+    }
+
+    const finished_then_cancelled = async fn(
+        ev: &Loop,
+    ): std.Result(Option(Option(u32)), AllocError) {
+        let quick = ev.blocking(fn(): u32 {
+            return 5;
+        })?;
+        ev.sleep(Duration.from_millis(30)).await;
+        // A cancel that comes after the call returned still gets its result
+        let cancelled = timeout(ev, Duration.ZERO, move quick);
+        return .ok(.some((move cancelled).await));
+    };
+
+    test Loop "gives a blocking call's result to a cancel that comes after it returned" {
+        let mut ev = Loop.init(std.testing.allocator)?;
+        defer ev.deinit();
+        let out = ev.run(finished_then_cancelled(&ev))??;
+        testing.expect_equal(out, .some(.some(5)))?;
+    }
+
+    test Loop "can't run a blocking call at compile time, where there are no threads" {
+        const at_compile_time_blocks = fn(): u32 {
+            if comptime {
+                let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
+                defer ev.deinit();
+                let call = ev.blocking(fn(): u32 {
+                    return 1;
+                }).unwrap();
+                return ev.run(move call).unwrap();
+            } else {
+                return 0;
+            }
+        };
+
+        testing.expect(!@compiles({
+            _ = comptime at_compile_time_blocks();
+        }))?;
+        comptime testing.expect(!@implements(Blocking(Loop, u32), std.Send))?;
+        comptime testing.expect(!@implements(Blocking(Loop, u32), std.Copy))?;
     }
 }

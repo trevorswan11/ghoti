@@ -2,6 +2,7 @@
 #include <string_view>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -29,6 +30,33 @@ raised_with_import(std::string_view src, std::string_view other_source, sema::er
 }
 
 } // namespace
+
+TEST_CASE("a requirement may return a type built from what an `auto` parameter is given") {
+    // Checked as the language server checks a module, with no call to bind the parameter
+    const auto found{helpers::analysis_diagnostics(R"(
+        const Wrap = fn(comptime T: type): type { return struct { v: T }; };
+        const Maker = interface {
+            pub const make = fn(&self, from: auto): Wrap(@TypeOf(from));
+            pub const twice = fn(&self, from: auto): Wrap(Wrap(@TypeOf(from))) {
+                return .{ .v = self.make(from) };
+            };
+        };
+        const S = struct {};
+        impl Maker for S {
+            pub const make = fn(&self, from: auto): Wrap(@TypeOf(from)) {
+                _ = self;
+                return .{ .v = from };
+            };
+        }
+        pub const main = fn(): i32 {
+            let s: S = .{};
+            let n: i32 = 21;
+            return s.twice(n).v.v * 2;
+        };
+    )")};
+    INFO(fmt::format("{}", found.errors.size()));
+    CHECK(found.errors.empty());
+}
 
 TEST_CASE("an inherent impl block resolves in phase 1") {
     helpers::expect_accepted(R"(

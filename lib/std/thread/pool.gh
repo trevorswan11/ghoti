@@ -499,9 +499,9 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
         };
 
         /// A pool with no workers yet, set up as `config` says.
-        pub const new = fn(allocator: Allocator, config: PoolConfig): std.Result(Self, AllocError) {
+        pub const new = fn(alloc: Allocator, config: PoolConfig): std.Result(Self, AllocError) {
             let max = @max(config.max_threads.unwrap_or(W.default_threads()), 1);
-            let core = allocator.create(Core)?;
+            let core = alloc.create(Core)?;
             *core = .{
                 .state = .new(.{
                     .first = nullptr,
@@ -515,7 +515,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
                 }),
                 .work = .new(),
                 .settled = .new(),
-                .allocator = allocator,
+                .allocator = alloc,
                 .max = max,
                 .min = @min(config.min_threads.unwrap_or(max), max),
                 .idle_timeout = config.idle_timeout,
@@ -562,6 +562,11 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
             while (!guard.get().is_idle()) {
                 self.core.settled.wait(&mut guard);
             }
+        };
+
+        /// The allocator the pool was made with, which holds its workers and tasks.
+        pub const allocator = fn(&self): Allocator {
+            return self.core.allocator;
         };
 
         /// How many workers there are right now.
