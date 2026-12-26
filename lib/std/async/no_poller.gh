@@ -19,6 +19,11 @@ pub const Poller = struct {
         return .{};
     };
 
+    /// Nothing waits here, so there is nothing to wake
+    pub const nudge = fn(&self): void {
+        _ = self;
+    };
+
     pub const deinit = fn(&mut self, alloc: Allocator): void {
         _ = self;
         _ = alloc;

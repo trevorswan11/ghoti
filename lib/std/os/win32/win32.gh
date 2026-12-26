@@ -732,6 +732,12 @@ extern("kernel32") const CreateIoCompletionPort: extern fn(
     key: usize,
     threads: u32,
 ) callconv(.winapi): Handle;
+extern("kernel32") const PostQueuedCompletionStatus: extern fn(
+    port: Handle,
+    bytes: u32,
+    key: usize,
+    overlapped: ^mut Overlapped,
+) callconv(.winapi): BOOL;
 extern("kernel32") const GetQueuedCompletionStatusEx: extern fn(
     port: Handle,
     entries: ^mut OverlappedEntry,
@@ -972,6 +978,12 @@ pub const dequeue = fn(
         return if (e == WAIT_TIMEOUT) .ok(0) else .err(@fromBackingInt(e));
     }
     return .ok(@as(usize, removed));
+};
+
+/// Queues a completion that belongs to no call, with no `Overlapped`, which a thread blocked
+/// in `dequeue` on `port` returns for
+pub const post = fn(port: Handle): void {
+    _ = PostQueuedCompletionStatus(port, 0, 0, nullptr);
 };
 
 /// Requests cancellation of the overlapped operation on `h`. Its completion still arrives.
