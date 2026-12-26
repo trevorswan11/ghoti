@@ -402,11 +402,11 @@ auto generator::enum_decl(const source& src, const ast::enum_expr& node) -> ref 
 }
 
 auto generator::configured_members(const ast::interface_expr& written) -> ast::interface_expr {
-    ankerl::unordered_dense::set<u32> dropped;
+    ankerl::unordered_dense::set<usize> dropped;
     for (const auto& group : written.cfg_groups) {
         const auto taken{cfg_.select_arm_of(group.arms)};
         for (const auto& arm : group.arms) {
-            if (taken && &arm == &*taken) { continue; }
+            if (taken && &arm == taken.get()) { continue; }
             for (const auto name : arm.items) { dropped.insert(ast::node_id{name}.get_index()); }
         }
     }
