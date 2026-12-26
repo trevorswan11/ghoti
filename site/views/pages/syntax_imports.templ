@@ -65,7 +65,7 @@ pub import "node.gh" as node; // Public file import with alias` }
 		<li>Each goes wherever <code>pub</code> does: declarations, fields, methods, imports and interface members</li>
 		<li>The folder of a library's or a package's root file is a module whatever that file is called. <code>pub(mod)</code> in a file no module holds is <code>NO_ENCLOSING_MODULE</code></li>
 		<li>With no manifest, the package is every file that isn't in std or another library</li>
-		<li><code>@typeInfo</code>'s <code>is_pub</code> is true only for a plain <code>pub</code></li>
+		<li><code>{ "@typeInfo" }</code>'s <code>is_pub</code> is true only for a plain <code>pub</code></li>
 	</ul>
 	<h2>File Import Declaration</h2>
 	<ul>
