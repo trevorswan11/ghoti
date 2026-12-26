@@ -2,6 +2,7 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
@@ -896,6 +897,45 @@ test "assigned" {
     _ = h.v;
 }
 )");
+}
+
+TEST_CASE("A body that is the first to use `?` on a type is checked like any other") {
+    // Each body unwraps a type of its own, so each resolves it for the first time
+    const auto* body{GENERATE(R"(
+    let x: i32 = undefined;
+    eat(x);
+)",
+                              R"(
+    let x: i32 = 1;
+    eat(move x);
+    eat(x);
+)",
+                              R"(
+    let x: Handle = .{ .v = 1 };
+    take(x);
+)")};
+    const auto  code{GENERATE_COPY(values(
+        {std::string_view{"if (may(c)? == 2) return .none;"}, std::string_view{"_ = may(c)?;"}}))};
+    CAPTURE(body, code);
+    const auto diagnostics{helpers::analysis_diagnostics(fmt::format(R"(
+@[move_only] const Handle = struct {{ v: i32 }};
+const eat = fn(v: i32): void {{ _ = v; }};
+const take = fn(h: Handle): void {{ _ = h.v; }};
+const may = fn(c: bool): builtin.Option(i32) {{ if (c) return .none; return .some(1); }};
+pub const f = fn(c: bool): builtin.Option(i32) {{
+    {1}
+    {0}
+    return .some(1);
+}};
+pub const g = fn(c: bool): builtin.Option(i32) {{
+    {0}
+    {1}
+    return .some(1);
+}};
+)",
+                                                                     body,
+                                                                     code))};
+    CHECK(diagnostics.errors.size() == 2);
 }
 
 } // namespace ghoti::tests
