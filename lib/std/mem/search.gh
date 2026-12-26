@@ -492,9 +492,9 @@ const u8x16 = @Vector(16, u8);
 /// Returns true if the target supports hardware 16-byte table lookup (`lookup16`).
 const has_lookup16 = fn(): bool {
     @cfg (arch == .aarch64) {
-        return builtin.cpu.has(.neon);
+        return std.cpu.target.has(.neon);
     } else @cfg (arch == .x86_64 or arch == .x86) {
-        return builtin.cpu.has(.ssse3);
+        return std.cpu.target.has(.ssse3);
     } else {
         return false;
     }

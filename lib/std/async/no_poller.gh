@@ -1,7 +1,7 @@
 //! Stub poller for targets without async I/O support (timers only)
 import std;
 
-const Waker = builtin.Waker;
+const Waker = std.async.Waker;
 const Allocator = std.mem.Allocator;
 const Error = std.io.Error;
 

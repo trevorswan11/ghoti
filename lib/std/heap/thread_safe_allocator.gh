@@ -1,4 +1,5 @@
-//! A wrapping allocator that lets threads share one that wasn't written for it.
+//! Thread-safe allocator wrapper that synchronizes access to an underlying non-thread-safe
+//! allocator.
 import std;
 @[testing] const testing = std.testing;
 
@@ -6,15 +7,15 @@ const mem = std.mem;
 const Allocator = mem.Allocator;
 const Alignment = mem.Alignment;
 
-/// An allocator that takes a lock around every call to `backing`, so any number of threads may
-/// allocate and free through it at once.
+/// Wraps `backing` with a mutex so multiple threads may safely allocate, resize, remap, and free
+/// concurrently.
 ///
-/// It is for an allocator that keeps state with no lock of its own, such as an `ArenaAllocator`
-/// or a `FixedBufferAllocator`. The threads must reach `backing` only through this wrapper, since
-/// a call made around it isn't locked. `GeneralPurposeAllocator` locks by itself, and
-/// `page_allocator` and `c_allocator` need none.
+/// Intended for allocators without internal synchronization, such as `ArenaAllocator` or
+/// `FixedBufferAllocator`. All threads must access `backing` exclusively through this wrapper;
+/// direct calls to `backing` bypass the lock. `GeneralPurposeAllocator`, `page_allocator`, and
+/// `c_allocator` are already thread-safe.
 pub const ThreadSafeAllocator = struct {
-    /// The allocator every call goes to, one at a time.
+    /// Underlying allocator; all operations are serialized by an internal mutex.
     pub backing: Allocator,
     mutex: std.sync.RawMutex = .new(),
 
@@ -113,7 +114,7 @@ test ThreadSafeAllocator "lets threads share an allocator with no lock of its ow
     for (0..THREADS) |i| {
         total += (std.mem.replace(&mut running[i], .none).unwrap()).join();
     }
-    // A bump allocator that two threads raced would hand out more or less than it holds
+    // Without synchronization, concurrent bump allocations would race on `end_index`.
     testing.expect_equal(total, THREADS * EACH)?;
     testing.expect_equal(shared_fixed.end_index, THREADS * EACH * SIZE)?;
 }

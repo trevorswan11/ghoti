@@ -418,17 +418,16 @@ pub const free = fn(ptr: ^mut u8, _: usize): R(void) {
     return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
 };
 
-/// How many times `alloc_aligned` retries when another allocation takes its
-/// aligned range between the probe and the real reservation
+/// Maximum retry count for `alloc_aligned` when another allocation claims the target range
+/// between probing and re-reserving.
 const ALIGNED_ALLOC_ATTEMPTS: usize = 16uz;
 
-/// Like `alloc`, but the result is aligned to `alignment` bytes, a power of two.
+/// Like `alloc`, but aligned to `alignment` bytes (a power of two).
 ///
-/// Reservations already start on the allocation granularity (64 KiB), so
-/// smaller alignments are a plain `alloc`. For larger ones, `VirtualFree`
-/// can't release part of a reservation, so this reserves a range with room to
-/// align inside it, releases it, and reserves again at the aligned address.
-/// Another thread can take that address in between; that case retries.
+/// Because `VirtualAlloc` already aligns reservations to the allocation granularity (64 KiB),
+/// smaller alignments delegate directly to `alloc`. For larger alignments, since `VirtualFree`
+/// cannot release a partial reservation, this probes a larger range, releases it, and re-reserves
+/// at the aligned address, retrying if another thread claims the range in between.
 pub const alloc_aligned = fn(len: usize, alignment: usize): R(^mut u8) {
     @assert(
         std.mem.is_valid_align(alignment),
@@ -511,18 +510,18 @@ pub const stderr = fn(): R(Handle) {
     return std_handle(STD_ERROR_HANDLE);
 };
 
-/// The page size once it has been asked for, and zero before. Threads that ask at the same
-/// moment each work it out and store the same answer.
+/// Cached OS page size in bytes, or `0` before initialization. Concurrent callers may race to
+/// populate it idempotently.
 let cached_page_size: std.Atomic(usize) = .new(0);
 
-/// Nanoseconds on the monotonic clock, which only moves forward
+/// Returns nanoseconds from a monotonically increasing clock.
 pub const monotonic_ns = fn(): u64 {
     const NS_PER_S: u64 = 1000000000;
     let mut count: i64 = 0;
     let mut frequency: i64 = 0;
     _ = QueryPerformanceCounter(^mut count);
     _ = QueryPerformanceFrequency(^mut frequency);
-    // Whole seconds first, so the product stays far from overflowing
+    // Split into whole seconds and remainder to avoid intermediate overflow.
     let ticks = @intCast(u64, count);
     let per_s = @intCast(u64, frequency);
     return (ticks / per_s) * NS_PER_S + (ticks % per_s) * NS_PER_S / per_s;
@@ -767,7 +766,7 @@ extern("kernel32") const CreateNamedPipeW: extern fn(
 extern("kernel32") const GetCurrentProcessId: extern fn() callconv(.winapi): u32;
 extern("ntdll") const RtlNtStatusToDosError: extern fn(status: u32) callconv(.winapi): u32;
 
-// <synchapi.h>, which the API set exports and kernel32 doesn't
+// <synchapi.h> functions exported by the API set rather than kernel32.
 extern("api-ms-win-core-synch-l1-2-0") const WaitOnAddress: extern fn(
     address: ^opaque,
     compare: ^opaque,
@@ -781,9 +780,9 @@ extern("api-ms-win-core-synch-l1-2-0") const WakeByAddressAll: extern fn(
     address: ^opaque
 ) callconv(.winapi): void;
 
-const ERROR_TIMEOUT: u32 = 1460; /// the wait ran out of time
+const ERROR_TIMEOUT: u32 = 1460; /// wait timed out
 
-/// What `CreateThread` starts, returning the thread's exit code.
+/// Entry-point signature for `CreateThread`; returns the thread exit code.
 pub const ThreadStart = extern fn(arg: ^mut opaque) callconv(.winapi): u32;
 
 extern("kernel32") const CreateThread: extern fn(
@@ -823,40 +822,40 @@ extern("kernel32") const GetCurrentThreadId: extern fn() callconv(.winapi): u32;
 extern("kernel32") const SwitchToThread: extern fn() callconv(.winapi): BOOL;
 extern("kernel32") const GetActiveProcessorCount: extern fn(group: u16) callconv(.winapi): u32;
 
-/// The system's id for the calling thread, which no two running threads share.
+/// Returns the system-assigned identifier for the calling thread.
 pub const thread_id = fn(): u64 {
     return GetCurrentThreadId();
 };
 
-/// Lets another thread that is ready to run have the processor.
+/// Yields execution to another runnable thread.
 pub const yield_now = fn(): void {
     _ = SwitchToThread();
 };
 
-/// How many processors the system has running, in every processor group, which is at least one.
+/// Returns the number of active logical processors across all processor groups (at least 1).
 pub const cpu_count = fn(): usize {
     const ALL_PROCESSOR_GROUPS: u16 = 0xffff;
     return @max(@as(usize, GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)), 1);
 };
 
-/// Starts a thread at `start(arg)` with `stack_size` bytes of stack reserved for it.
+/// Spawns a thread executing `start(arg)` with `stack_size` bytes of reserved stack space.
 pub const create_thread = fn(start: ThreadStart, arg: ^mut opaque, stack_size: usize): R(Handle) {
-    // Without this the size is how much to commit at once, and the reservation stays 1 MiB
+    // Without this flag, `stack_size` sets the initial commit size rather than the reservation.
     const STACK_SIZE_PARAM_IS_A_RESERVATION: u32 = 0x10000;
     let thread =
         CreateThread(nullptr, stack_size, start, arg, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     return if (thread == nullptr) .err(@fromBackingInt(GetLastError())) else .ok(thread);
 };
 
-/// Blocks until the thread or process behind `h` has ended.
+/// Blocks until the thread or process handle `h` is signaled (exits).
 pub const wait_for = fn(h: Handle): void {
     _ = WaitForSingleObject(h, INFINITE);
 };
 
-/// The most bytes of a thread's name std passes on. Windows itself sets no limit.
+/// Maximum thread name length in bytes forwarded by `std` (Windows itself has no fixed limit).
 pub const THREAD_NAME_MAX: usize = 63;
 
-/// Names the calling thread with the zero-terminated UTF-8 `name`.
+/// Sets the calling thread's name from the NUL-terminated UTF-8 string `name`.
 pub const set_thread_name = fn(name: ^u8): void {
     let mut wide: [THREAD_NAME_MAX + 1]u16 = undefined;
     let n = MultiByteToWideChar(
@@ -872,7 +871,7 @@ pub const set_thread_name = fn(name: ^u8): void {
     }
 };
 
-/// Reads the calling thread's name into `buf` as UTF-8 and returns it, cut to what fits.
+/// Reads the calling thread's name into `buf` as UTF-8, truncated to fit `buf`.
 pub const thread_name = fn(buf: []mut u8): []u8 {
     let mut wide: ^mut u16 = nullptr;
     if (GetThreadDescription(GetCurrentThread(), ^mut wide) < 0) return buf[..0];
@@ -892,11 +891,10 @@ pub const thread_name = fn(buf: []mut u8): []u8 {
     return buf[..@intCast(usize, @max(n, 0))];
 };
 
-/// Blocks the calling thread while `*word == expected`, until a `futex_wake` on `word` or until
-/// `timeout_ns` has passed, rounded up to a millisecond. The check and the start of the wait are
-/// one step to a waker.
+/// Atomically checks `*word == expected` and blocks the calling thread until woken by
+/// `futex_wake` on `word` or until `timeout_ns` elapses (rounded up to milliseconds).
 ///
-/// Returns `false` only when the time ran out. It may return `true` with nothing having woken it.
+/// Returns `false` only on timeout; may return `true` spuriously without a matching wake.
 pub const futex_wait = fn(word: ^u32, expected: u32, timeout_ns: std.Option(u64)): bool {
     const NS_PER_MS: u64 = 1000000;
     let mut ms: u32 = INFINITE;
@@ -908,13 +906,13 @@ pub const futex_wait = fn(word: ^u32, expected: u32, timeout_ns: std.Option(u64)
     }
     let woken = WaitOnAddress(@ptrCast(^opaque, word), @ptrCast(^opaque, ^expected), 4, ms);
     if (woken != 0 or GetLastError() != ERROR_TIMEOUT) return true;
-    // The wait is cut to what one call takes and counted in timer ticks, so it can end before
-    // the time is up, which is then a wake that nothing sent
+    // `WaitOnAddress` clamps timeouts to `INFINITE - 1` and uses coarse timer ticks, so early
+    // returns are treated as spurious wakes.
     return monotonic_ns() < deadline;
 };
 
-/// Wakes threads blocked in `futex_wait` on `word`: one for a `count` of 1, and all of them for
-/// more, since Windows wakes one or every waiter. A `count` of 0 wakes none.
+/// Wakes threads blocked in `futex_wait` on `word`. Wakes one thread for `count == 1`, all
+/// waiters for `count > 1`, and does nothing for `count == 0`.
 pub const futex_wake = fn(word: ^u32, count: u32): void {
     if (count == 1) {
         WakeByAddressSingle(@ptrCast(^opaque, word));
@@ -980,8 +978,7 @@ pub const dequeue = fn(
     return .ok(@as(usize, removed));
 };
 
-/// Queues a completion that belongs to no call, with no `Overlapped`, which a thread blocked
-/// in `dequeue` on `port` returns for
+/// Posts a synthetic completion packet (with null `Overlapped`) to wake a thread in `dequeue`.
 pub const post = fn(port: Handle): void {
     _ = PostQueuedCompletionStatus(port, 0, 0, nullptr);
 };
@@ -1173,7 +1170,7 @@ pub const start_write = fn(h: Handle, buf: []u8, overlapped: ^mut Overlapped): R
     return pending_or(@fromBackingInt(GetLastError()));
 };
 
-/// Per-process counter used to generate unique named pipe names, on whichever thread asks
+/// Atomic counter for generating unique named-pipe names across threads.
 let pipe_count: std.Atomic(u32) = .new(0);
 
 /// Creates an overlapped, process-private named pipe, returning `[read_handle, write_handle]`
@@ -1256,7 +1253,8 @@ test page_size "returns non-zero power of two page size" {
     testing.expect_equal((ps & (ps - 1uz)), 0uz)?;
 }
 
-/// The granularity once it has been asked for, and zero before, kept as the page size is.
+/// Cached VM allocation granularity in bytes, or `0` before initialization. Concurrent callers
+/// may race to populate it idempotently.
 let cached_allocation_granularity: std.Atomic(usize) = .new(0);
 
 /// The alignment every `VirtualAlloc` reservation starts on, in bytes (64 KiB in practice).

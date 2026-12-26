@@ -1,6 +1,6 @@
 //! Runtime CPU feature detection.
 //!
-//! `builtin.cpu` describes the CPU the code was compiled for, whereas `detect` queries
+//! `target` describes the CPU the code was compiled for, whereas `detect` queries
 //! the running machine so `@[target_features(...)]` functions are only called when supported.
 import std;
 @[testing] const testing = std.testing;
@@ -49,12 +49,12 @@ pub const CACHE_LINE_SIZE = @cfgValue(
 
 /// Returns the CPU features supported by the running machine.
 ///
-/// Starts from the compile-time features in `builtin.cpu.features` and adds any
+/// Starts from the compile-time features in `target.features` and adds any
 /// additional features reported by the hardware and OS. Runtime detection is
 /// implemented for x86 and for AArch64 on Linux, macOS, and Windows; on other
-/// targets, this returns `builtin.cpu.features`.
-pub const detect = fn(): builtin.CpuFeatureSet {
-    let mut set = builtin.cpu.features;
+/// targets, this returns `target.features`.
+pub const detect = fn(): CpuFeatureSet {
+    let mut set = target.features;
     @cfg (arch == .x86_64 or arch == .x86) {
         x86.detect(&mut set);
     } else @cfg (arch == .aarch64 and os == .linux) {
@@ -71,8 +71,8 @@ test detect "finds every feature the code was compiled for" {
     let found = detect();
     for (0..found.words.len) |i| {
         testing.expect_equal(
-            (found.words[i] & builtin.cpu.features.words[i]),
-            builtin.cpu.features.words[i],
+            (found.words[i] & target.features.words[i]),
+            target.features.words[i],
         )?;
     }
     @cfg (arch == .x86_64) {
@@ -121,8 +121,8 @@ const bit = fn(word: u64, n: u6): bool {
         };
 
         const on = fn(
-            set: &mut builtin.CpuFeatureSet,
-            feature: builtin.CpuFeature,
+            set: &mut CpuFeatureSet,
+            feature: CpuFeature,
             word: u32,
             n: u6,
         ): void {
@@ -131,7 +131,7 @@ const bit = fn(word: u64, n: u6): bool {
             }
         };
 
-        const detect = fn(set: &mut builtin.CpuFeatureSet): void {
+        const detect = fn(set: &mut CpuFeatureSet): void {
             let max_leaf = cpuid(0, 0).eax;
             let max_ext = cpuid(0x80000000, 0).eax;
             if (max_leaf < 1) {
@@ -290,8 +290,8 @@ const bit = fn(word: u64, n: u6): bool {
         };
 
         const on = fn(
-            set: &mut builtin.CpuFeatureSet,
-            feature: builtin.CpuFeature,
+            set: &mut CpuFeatureSet,
+            feature: CpuFeature,
             word: u64,
             n: u6,
         ): void {
@@ -333,7 +333,7 @@ const bit = fn(word: u64, n: u6): bool {
             return caps;
         };
 
-        const detect = fn(set: &mut builtin.CpuFeatureSet): void {
+        const detect = fn(set: &mut CpuFeatureSet): void {
             let caps = hwcaps();
             let hw = caps[0];
             let hw2 = caps[1];
@@ -398,8 +398,8 @@ const bit = fn(word: u64, n: u6): bool {
         };
 
         const on = fn(
-            set: &mut builtin.CpuFeatureSet,
-            feature: builtin.CpuFeature,
+            set: &mut CpuFeatureSet,
+            feature: CpuFeature,
             name: [:0]u8,
         ): void {
             if (has(name)) {
@@ -407,7 +407,7 @@ const bit = fn(word: u64, n: u6): bool {
             }
         };
 
-        const detect = fn(set: &mut builtin.CpuFeatureSet): void {
+        const detect = fn(set: &mut CpuFeatureSet): void {
             on(set, .lse, "hw.optional.arm.FEAT_LSE");
             on(set, .crc, "hw.optional.armv8_crc32");
             on(set, .rdm, "hw.optional.arm.FEAT_RDM");
@@ -439,13 +439,13 @@ const bit = fn(word: u64, n: u6): bool {
     ) callconv(.winapi): i32;
 
     const aarch64_windows = struct {
-        const on = fn(set: &mut builtin.CpuFeatureSet, feature: builtin.CpuFeature, pf: u32): void {
+        const on = fn(set: &mut CpuFeatureSet, feature: CpuFeature, pf: u32): void {
             if (IsProcessorFeaturePresent(pf) != 0) {
                 set.set(feature, true);
             }
         };
 
-        const detect = fn(set: &mut builtin.CpuFeatureSet): void {
+        const detect = fn(set: &mut CpuFeatureSet): void {
             // `PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE` covers both AES and SHA2
             on(set, .aes, 30);
             on(set, .sha2, 30);

@@ -4,10 +4,10 @@
 import std;
 
 const win32 = std.os.backend;
-const Waker = builtin.Waker;
-const Option = builtin.Option;
-const Context = builtin.Context;
-const Poll = builtin.Poll;
+const Waker = std.async.Waker;
+const Option = std.Option;
+const Context = std.async.Context;
+const Poll = std.async.Poll;
 const Allocator = std.mem.Allocator;
 const Handle = win32.Handle;
 const Error = std.io.Error;
@@ -17,7 +17,19 @@ const Loop = std.async.Loop;
 pub const Interest = enum { read, write };
 
 /// NTSTATUS indicating the overlapped call was cancelled before completion
-const STATUS_CANCELLED: u32 = 0xc0000120;
+pub const STATUS_CANCELLED: u32 = 0xc0000120;
+
+/// Executor backed by a Windows I/O completion port for overlapped I/O.
+pub const Completions = interface : std.async.Executor {
+    /// Future returned by `completed`, resolving to the transferred byte count or error.
+    Completed: type;
+
+    /// Associates the handle `h` with the executor's completion port
+    pub const associate = fn(&self, h: Handle): std.Result(void, Error);
+
+    /// Returns a future that waits for the already-started overlapped operation `op`.
+    pub const completed = fn(&self, op: &mut Completion): Completed;
+};
 
 /// State for an in-flight overlapped call, shared between the kernel, the completion port, and
 /// the waiting task.
@@ -27,11 +39,15 @@ pub const Completion = struct {
     pub overlapped: win32.Overlapped = .{},
     /// Handle passed to `CancelIoEx` when cancelling
     pub handle: Handle,
-    done: bool = false,
-    bytes: u32 = 0,
-    status: u32 = 0,
-    waker: Option(Waker) = .none,
-    cancel_asked: bool = false,
+    /// Set by the loop upon completion, along with `bytes` and `status`.
+    pub done: bool = false,
+    pub bytes: u32 = 0,
+    pub status: u32 = 0,
+    /// Waker notified when the operation completes.
+    pub waker: Option(Waker) = .none,
+    pub cancel_asked: bool = false,
+    /// Whether the loop's in-flight `waiting` counter includes this operation (set by `completed`).
+    pub counted: bool = false,
 
     /// Returns the completed byte count or error
     pub const result = fn(&self): std.Result(usize, Error) {
@@ -39,6 +55,9 @@ pub const Completion = struct {
         return .err(.from_os(win32.status_errno(self.status)));
     };
 };
+
+// OS handles are thread-safe; the remaining fields are synchronized by the owning loop.
+impl std.Send for Completion {}
 
 /// Future that completes when the overlapped call for `op` finishes.
 /// The call must already be started so a completion notification is guaranteed.
@@ -76,8 +95,14 @@ pub const waiting_for = fn(ev: &Loop, op: &mut Completion): Completed {
     return .{ .ev = ev, .op = op };
 };
 
-impl builtin.Future for Completed {
+impl std.async.Future for Completed {
     const Output = std.Result(usize, Error);
+}
+
+const LoopCompleted = Completed;
+
+impl Completions for Loop {
+    const Completed = LoopCompleted;
 }
 
 pub const Poller = struct {
@@ -106,7 +131,7 @@ pub const Poller = struct {
         }
     };
 
-    /// Has a `wait` in progress, or the next one, return. It is safe from any thread.
+    /// Wakes an in-progress (or subsequent) `wait` call. Safe to call from any thread.
     pub const nudge = fn(&self): void {
         if (self.port) |port| win32.post(port);
     };
@@ -157,13 +182,14 @@ pub const Poller = struct {
         let mut entries: [64]win32.OverlappedEntry = undefined;
         let count = win32.dequeue(port, entries[..], timeout_ms).map_err(std.io.Error.from_os)?;
         for (entries[..count]) |entry| {
-            // A nudge is a completion of no call
+            // A null `OVERLAPPED` pointer indicates a wakeup posted by `nudge`.
             if (entry.overlapped == nullptr) continue;
             let op = @fieldParentPtr(Completion, "overlapped", entry.overlapped);
             op.done = true;
             op.bytes = entry.bytes;
             op.status = @truncate(op.overlapped.internal);
-            self.waiting -= 1;
+            // An operation may complete before `completed` increments `self.waiting`.
+            if (op.counted) self.waiting -= 1;
             if (op.waker) |waker| waker.wake();
         }
         return .ok;

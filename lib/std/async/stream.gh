@@ -12,10 +12,10 @@ const Allocator = std.mem.Allocator;
 const AllocError = std.mem.AllocError;
 const ArrayList = std.ArrayList;
 
-/// Yields `f(x)` for each item `x` of `stream`, which it owns and ends when it's cancelled.
-/// Each item is moved into `f`.
+/// Yields `f(x)` for each item `x` of `stream`. Takes ownership of `stream`, moves each item into
+/// `f`, and cancels `stream` when cancelled.
 pub const map = async gen fn(
-    stream: impl builtin.Stream,
+    stream: impl std.async.Stream,
     f: impl Fn(x: Item(@TypeOf(stream))): auto,
 ): std.meta.return_type(@TypeOf(f)) {
     for (move stream) |x| .await {
@@ -23,9 +23,9 @@ pub const map = async gen fn(
     }
 };
 
-/// Yields the items of `stream` that `keep` accepts, which only looks at each one
+/// Yields items of `stream` for which `keep(&x)` returns `true`.
 pub const filter = async gen fn(
-    stream: impl builtin.Stream,
+    stream: impl std.async.Stream,
     keep: impl Fn(x: &Item(@TypeOf(stream))): bool,
 ): Item(@TypeOf(stream)) {
     for (move stream) |x| .await {
@@ -33,24 +33,25 @@ pub const filter = async gen fn(
     }
 };
 
-/// Yields the first `n` items of `stream`, then ends it without asking for another
-pub const take = async gen fn(stream: impl builtin.Stream, n: usize): Item(@TypeOf(stream)) {
+/// Yields at most the first `n` items of `stream`, then cancels it without polling for another.
+pub const take = async gen fn(stream: impl std.async.Stream, n: usize): Item(@TypeOf(stream)) {
     for (0..n, move stream) |_, x| .await {
         yield x;
     }
 };
 
-/// Yields each item of the iterator `it`, as a stream that never waits
-pub const from_iter = async gen fn(it: impl builtin.Iterator): @TypeOf(it).Item {
+/// Adapts a synchronous `Iterator` into a stream that never suspends.
+pub const from_iter = async gen fn(it: impl std.Iterator): @TypeOf(it).Item {
     let mut items = move it;
     while (items.next()) |x| {
         yield x;
     }
 };
 
-/// Collects every item of `stream` into a list the caller frees with `deinit(alloc)`
+/// Collects all items of `stream` into an `ArrayList` allocated with `alloc`.
+/// The caller must call `deinit(alloc)` on the returned list.
 pub const collect = async fn(
-    stream: impl builtin.Stream,
+    stream: impl std.async.Stream,
     alloc: Allocator,
 ): std.Result(ArrayList(Item(@TypeOf(stream))), AllocError) {
     let mut list: ArrayList(Item(@TypeOf(stream))) = .new();
@@ -159,10 +160,10 @@ test Next "losing a race leaves its stream to continue where it was" {
     testing.expect_equal(RACED, 0 + 1 + 2)?;
 }
 
-/// Sums a stream walked through a `dyn builtin.Stream`
+/// Sums a stream accessed through a `dyn std.async.Stream`.
 @[testing] const erased_total = async fn(): u32 {
     let mut items = counting(4);
-    let erased: &mut dyn builtin.Stream(Item = u32) = &mut items;
+    let erased: &mut dyn std.async.Stream(Item = u32) = &mut items;
     let mut total: u32 = 0;
     for (erased) |v| .await {
         total += v;
@@ -233,7 +234,7 @@ test collect "gathers a stream made from an iterator into a list" {
     testing.expect_equal(std.async.block_on(collected(testing.allocator))?, 63)?;
 }
 
-/// Takes one item of a guarded stream through `take`, which ends it after
+/// Consumes one item from a guarded stream via `take`, which cancels the stream afterward.
 @[testing] const taken = async fn(c: &mut std.testing.Cleanups): u32 {
     let mut total: u32 = 0;
     for (take(guarded(c), 1)) |v| .await {

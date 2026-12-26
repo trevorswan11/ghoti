@@ -3,7 +3,6 @@ import std;
 @[testing] const testing = std.testing;
 
 /// Converts a value returned from `main` into a process exit code.
-/// Implemented by every sized integer; see `builtin.ExitCode`.
 pub const ExitCode = builtin.ExitCode;
 
 test {

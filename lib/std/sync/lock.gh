@@ -1,49 +1,47 @@
-//! Locks with nothing inside them: a thread takes one, does what it guards, and lets go.
+//! Low-level locks that protect external state without owning a value.
 import std;
 @[testing] const testing = std.testing;
 
-/// What a lock does, whatever it guards.
+/// Interface for a mutual exclusion lock that protects external state.
 ///
-/// Every call takes `&self`, since threads share the lock in order to take turns at it.
+/// All methods take `&self` so multiple threads can synchronize through a shared reference.
 pub const Lock = interface {
-    /// A lock that no thread holds.
+    /// Returns a new unlocked instance.
     pub const new = fn(): @This();
-    /// Waits until the lock is free, and takes it.
+    /// Blocks until the lock is acquired.
     pub const lock = fn(&self): void;
-    /// Takes the lock if it is free, and says whether it did.
+    /// Acquires the lock if uncontended, returning `true` on success.
     pub const try_lock = fn(&self): bool;
-    /// Lets go of the lock, which the calling thread holds.
+    /// Releases the lock. Must be called by the owning thread.
     pub const unlock = fn(&self): void;
 };
 
-/// What a lock is written against: a 32-bit atomic word, a way to wait on it and to wake its
-/// waiters, and a hint for the processor while spinning.
+/// Platform backend providing a 32-bit atomic word, wait/wake operations, and a spin-loop hint.
 ///
-/// The OS's own is `OsBackend`. A test backend can run the same lock one step at a time.
+/// Production code uses `OsBackend`; tests can substitute a deterministic scheduler backend.
 pub const Backend = interface {
-    /// The word a lock keeps its state in, with `Atomic(u32)`'s operations.
+    /// 32-bit atomic word type supporting `Atomic(u32)` operations.
     Word: type;
 
-    /// How many times a lock looks again before it waits, for a holder that is about to let go.
+    /// Number of spin iterations attempted before parking on the OS.
     const SPINS: u32 = 100;
 
-    /// Blocks while `word` holds `expected`, until a wake. It may return with none.
+    /// Blocks while `word` equals `expected` until woken. May return spuriously.
     pub const wait = fn(word: &Word, expected: u32): void;
-    /// Like `wait`, for at most `limit`. Returns false when that long passed with no wake.
+    /// Like `wait`, waiting at most `limit`. Returns `false` if the timeout expired.
     pub const wait_for = fn(word: &Word, expected: u32, limit: std.time.Duration): bool;
-    /// The time on the clock `wait_for` counts its limit by, which code over a backend reads in
-    /// place of `std.time`.
+    /// Returns the current instant on the clock used by `wait_for`.
     pub const now = fn(): std.time.Instant;
-    /// Wakes one thread that waits on `word`.
+    /// Wakes one thread waiting on `word`.
     pub const wake_one = fn(word: &Word): void;
-    /// Wakes every thread that waits on `word`.
+    /// Wakes all threads waiting on `word`.
     pub const wake_all = fn(word: &Word): void;
-    /// Tells the processor the thread is spinning.
+    /// Hints to the processor that the caller is inside a spin loop.
     pub const spin_hint = fn(): void;
 };
 
 @cfg (std.os.HAS_BACKEND) {
-    /// The backend real programs use: `std.Atomic(u32)` and `std.sync.futex`.
+    /// Production backend built on `std.Atomic(u32)` and `std.sync.futex`.
     pub const OsBackend = struct {};
 
     impl Backend for OsBackend {
@@ -75,10 +73,10 @@ pub const Backend = interface {
     }
 }
 
-/// A backend with no OS under it, for a freestanding target: a thread that waits spins.
+/// Spinning backend for freestanding targets with no OS wait support.
 ///
-/// `wait` returns after one spin hint, which a `Backend` may do, as a wait can end with no wake.
-/// So any lock over it is a spinning one that holds its processor until it gets in.
+/// `wait` emits a single spin hint and returns (allowed as a spurious wakeup), so locks built on
+/// this backend busy-wait until acquired.
 pub const SpinBackend = struct {};
 
 impl Backend for SpinBackend {
@@ -88,13 +86,13 @@ impl Backend for SpinBackend {
         if (word.load(.relaxed) == expected) std.atomic.spin_loop_hint();
     };
 
-    /// Returns as `wait` does, and never says the time passed: it has no clock to know by.
+    /// Behaves like `wait` and always returns `true` (no clock is available to track timeouts).
     pub const wait_for = fn(word: &Word, expected: u32, _: std.time.Duration): bool {
         if (word.load(.relaxed) == expected) std.atomic.spin_loop_hint();
         return true;
     };
 
-    /// Always the same instant, so that no time is ever seen to pass.
+    /// Always returns the zero instant so elapsed time never advances.
     pub const now = fn(): std.time.Instant {
         return .{ .nanos = 0 };
     };
@@ -108,50 +106,50 @@ impl Backend for SpinBackend {
     };
 }
 
-const UNLOCKED: u32 = 0; /// No thread holds the lock.
-const LOCKED: u32 = 1; /// A thread holds it, and none waits.
-const CONTENDED: u32 = 2; /// A thread holds it, and others may be waiting.
+const UNLOCKED: u32 = 0; /// Lock is unheld.
+const LOCKED: u32 = 1; /// Held by one thread with no waiters.
+const CONTENDED: u32 = 2; /// Held by one thread; other threads may be waiting.
 
-/// A mutex over the backend `B`: one word, where taking and letting go of a lock no one else
-/// wants is one atomic step each.
+/// Low-level mutex over backend `B` using a single atomic word. Uncontended lock and unlock each
+/// perform a single atomic operation.
 ///
-/// - It isn't fair: a thread that just let go may take the lock again ahead of one that waits
-/// - It isn't reentrant: a thread that locks it twice waits for itself
-/// - `unlock` is for the thread that holds the lock, which nothing checks
+/// - Not fair: a thread that just unlocked may re-acquire ahead of waiting threads.
+/// - Not reentrant: locking twice on the same thread deadlocks.
+/// - Calling `unlock` from a thread that does not hold the lock is unchecked and invalid.
 pub const RawMutexOver = fn(comptime B: type): type where B: Backend {
     return struct {
         word: B.Word,
 
         const Self = @This();
 
-        /// A mutex that no thread holds.
+        /// Creates an unlocked mutex.
         pub const new = fn(): Self {
             return .{ .word = .new(UNLOCKED) };
         };
 
-        /// Waits until the lock is free, and takes it.
+        /// Blocks until the mutex is acquired.
         pub const lock = fn(&self): void {
             if (self.word.compare_exchange(UNLOCKED, LOCKED, .acquire, .relaxed) == .ok) return;
             self.lock_contended();
         };
 
-        /// Takes the lock if it is free, and says whether it did.
+        /// Acquires the mutex if uncontended, returning `true` on success.
         pub const try_lock = fn(&self): bool {
             return self.word.compare_exchange(UNLOCKED, LOCKED, .acquire, .relaxed) == .ok;
         };
 
-        /// Lets go of the lock, and wakes a thread that waits for it.
+        /// Releases the mutex and wakes a waiting thread if contended.
         pub const unlock = fn(&self): void {
             if (self.word.swap(UNLOCKED, .release) == CONTENDED) B.wake_one(&self.word);
         };
 
-        /// Whether some thread holds the lock right now, which may change before the caller looks.
+        /// Returns whether the mutex is currently held (may change concurrently).
         pub const is_locked = fn(&self): bool {
             return self.word.load(.relaxed) != UNLOCKED;
         };
 
-        /// Looks again a few times while the lock is held with no one waiting, and returns what
-        /// it last saw.
+        /// Spins up to `B.SPINS` times while the lock is `LOCKED` without waiters, returning the
+        /// last observed state.
         const spin = fn(&self): u32 {
             let mut left = B.SPINS;
             loop {
@@ -162,7 +160,7 @@ pub const RawMutexOver = fn(comptime B: type): type where B: Backend {
             }
         };
 
-        /// The slow way in, once the lock was found held.
+        /// Slow path entered when the fast-path `lock` finds the mutex held.
         const lock_contended = fn(&self): void {
             let mut state = self.spin();
             if (state == UNLOCKED) {
@@ -172,8 +170,8 @@ pub const RawMutexOver = fn(comptime B: type): type where B: Backend {
                 }
             }
             loop {
-                // Taking it marked as contended is right even with no one else waiting: the
-                // unlock then wakes a thread, which costs a call and loses nothing
+                // Acquire with CONTENDED even if no waiters remain; the extra wake on unlock is
+                // harmless and avoids losing wakeups for concurrent waiters.
                 if (state != CONTENDED and self.word.swap(CONTENDED, .acquire) == UNLOCKED) return;
                 B.wait(&self.word, CONTENDED);
                 state = self.spin();
@@ -192,47 +190,46 @@ impl(B: type) std.Deinit for RawMutexOver(B) where B: Backend {
     };
 }
 
-/// A lock that spins until it gets in, over the word and spin hint of the backend `B`, and
-/// never asks the OS to wait.
+/// Spinlock over backend `B`'s atomic word and spin hint; never blocks in the OS.
 ///
-/// - It is for sections of a few instructions. A holder that is taken off its processor leaves
-///   every other thread spinning for as long as it is away
-/// - It isn't fair and isn't reentrant, and `unlock` is for the thread that holds it
+/// - Intended only for very short critical sections. If the holder is preempted, waiting threads
+///   busy-wait until it resumes.
+/// - Not fair and not reentrant; `unlock` must be called by the owning thread.
 pub const SpinLockOver = fn(comptime B: type): type where B: Backend {
     return struct {
         word: B.Word,
 
         const Self = @This();
 
-        /// A lock that no thread holds.
+        /// Creates an unlocked spinlock.
         pub const new = fn(): Self {
             return .{ .word = .new(UNLOCKED) };
         };
 
-        /// Spins until the lock is free, and takes it.
+        /// Spins until the lock is acquired.
         pub const lock = fn(&self): void {
             loop {
                 if (self.word.compare_exchange_weak(UNLOCKED, LOCKED, .acquire, .relaxed) == .ok) {
                     return;
                 }
-                // Only reading while it is held leaves the word's cache line with its holder
+                // Spin on relaxed loads to avoid cache-line bouncing while held.
                 while (self.word.load(.relaxed) != UNLOCKED) {
                     B.spin_hint();
                 }
             }
         };
 
-        /// Takes the lock if it is free, and says whether it did.
+        /// Acquires the lock if uncontended, returning `true` on success.
         pub const try_lock = fn(&self): bool {
             return self.word.compare_exchange(UNLOCKED, LOCKED, .acquire, .relaxed) == .ok;
         };
 
-        /// Lets go of the lock.
+        /// Releases the lock.
         pub const unlock = fn(&self): void {
             self.word.store(UNLOCKED, .release);
         };
 
-        /// Whether some thread holds the lock right now, which may change before the caller looks.
+        /// Returns whether the lock is currently held (may change concurrently).
         pub const is_locked = fn(&self): bool {
             return self.word.load(.relaxed) != UNLOCKED;
         };
@@ -249,7 +246,7 @@ impl(B: type) std.Deinit for SpinLockOver(B) where B: Backend {
     };
 }
 
-/// A lock with no OS underneath, for a freestanding target and for sections of a few instructions.
+/// Spinlock for freestanding targets and very short critical sections.
 pub const SpinLock = SpinLockOver(SpinBackend);
 
 test SpinLock "is taken by one holder at a time, at compile time too" {
@@ -288,7 +285,7 @@ test SpinBackend "makes of the mutex a lock that spins" {
 }
 
 @cfg (std.os.HAS_BACKEND) {
-    /// A mutex with nothing inside it, for code that keeps what it guards somewhere else.
+    /// OS-backed mutex that protects external state without owning a value.
     pub const RawMutex = RawMutexOver(OsBackend);
 
     test RawMutex "is taken by one holder at a time" {
@@ -321,7 +318,7 @@ test SpinBackend "makes of the mutex a lock that spins" {
         comptime testing.expect(!@implements(RawMutex, std.Copy))?;
     }
 
-    /// A counter with no protection of its own, and the lock its users take turns with
+    /// Unprotected shared counter guarded by `guarded`.
     @[testing] let guarded: RawMutex = .new();
     @[testing] let mut tally: u64 = 0;
 
@@ -336,7 +333,7 @@ test SpinBackend "makes of the mutex a lock that spins" {
                 fn(): void {
                     for (0..EACH) |_| {
                         guarded.lock();
-                        // A read and a write that two threads at once would lose counts in
+                        // Non-atomic read-modify-write that loses updates without mutual exclusion.
                         let seen = tally;
                         tally = seen + 1;
                         guarded.unlock();
@@ -363,7 +360,7 @@ test SpinBackend "makes of the mutex a lock that spins" {
                 let free = guarded.try_lock();
                 held.store(1, .release);
                 guarded.lock();
-                // The holder set this before it let go, so seeing it means the lock made us wait
+                // Set before unlock, so observing 2 confirms `lock()` blocked until released.
                 let after = held.load(.acquire) == 2;
                 guarded.unlock();
                 return !free and after;
@@ -381,7 +378,8 @@ test SpinBackend "makes of the mutex a lock that spins" {
     @[testing] const explorer = std.sync.testing;
     @[testing] const Explored = RawMutexOver(explorer.ExplorerBackend);
 
-    /// Has `threads` threads each take `mutex`, count themselves in and out, and let go
+    /// Spawns `threads` threads that each lock `mutex`, verify mutual exclusion, and increment
+    /// `total`.
     @[testing] const take_turns = fn(
         run: &mut explorer.Run,
         mutex: &Explored,
@@ -408,7 +406,7 @@ test SpinBackend "makes of the mutex a lock that spins" {
         let mutex: Explored = .new();
         let mut inside: u32 = 0;
         let mut total: u32 = 0;
-        // A thread left waiting for a wake that never comes is a failure of the exploration
+        // A missed wakeup leaves a thread blocked and fails the exploration.
         _ = explorer.explore(
             testing.allocator,
             .{ .preemptions = testing.scaled(3, 5) },

@@ -1,4 +1,4 @@
-//! Raw OS primitives for the target platform with a defined backend implementation
+//! Raw OS primitives for supported target platforms.
 import std;
 @[testing] const testing = std.testing;
 
@@ -46,7 +46,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     pub const page_size = backend.page_size;
     pub const is_mapped = backend.is_mapped;
 
-    /// Fill `buf` from the OS's cryptographically secure random source
+    /// Fills `buf` with bytes from the OS cryptographically secure random number generator.
     pub const random_bytes = backend.random_bytes;
 
     test random_bytes "fills the whole buffer" {
@@ -64,7 +64,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
         testing.expect_equal(random_bytes(none[..]), .ok)?;
     }
 
-    /// Nanoseconds on a monotonically increasing clock
+    /// Returns nanoseconds from a monotonically increasing clock.
     pub const monotonic_ns = backend.monotonic_ns;
 
     test monotonic_ns "is monotonically increasing and a sleep reaches its deadline" {
@@ -74,26 +74,26 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
         testing.expect(after >= start + 2000000)?;
         testing.expect(monotonic_ns() >= after)?;
     }
-    /// Blocks the current thread until `monotonic_ns()` reaches at least `deadline_ns`
+    /// Blocks the current thread until `monotonic_ns()` reaches at least `deadline_ns`.
     pub const sleep_until_ns = backend.sleep_until_ns;
 
-    /// Blocks the calling thread while `*word == expected`, until a `futex_wake` on `word` or,
-    /// given a timeout in nanoseconds, until that long has passed. A waker sees the check and the
-    /// start of the wait as one step.
+    /// Atomically checks `*word == expected` and blocks the calling thread until woken by
+    /// `futex_wake` on `word` or until `timeout_ns` elapses.
     ///
-    /// Returns `false` only when the time ran out. It may return `true` with nothing having
-    /// woken it. `std.sync.futex` is the checked form of this.
+    /// Returns `false` only on timeout; may return `true` spuriously without a matching wake.
+    /// Prefer `std.sync.futex` for the checked wrapper.
     pub const futex_wait = backend.futex_wait;
-    /// Wakes threads blocked in `futex_wait` on `word`: one for a `count` of 1. For more, Linux
-    /// wakes up to `count` and Windows and macOS wake them all.
+    /// Wakes threads blocked in `futex_wait` on `word`.
+    /// Wakes one thread when `count == 1`. For `count > 1`, Linux wakes up to `count` threads,
+    /// while Windows and macOS wake all waiting threads.
     pub const futex_wake = backend.futex_wake;
 
-    /// The OS's own id for the calling thread.
+    /// Returns the OS-assigned identifier for the calling thread.
     pub const thread_id = backend.thread_id;
-    /// Lets another thread that is ready to run have the processor.
+    /// Yields execution to another runnable thread.
     pub const yield_now = backend.yield_now;
-    /// How many processors the program may run on at once, which is at least one. Linux counts
-    /// the ones the calling thread is allowed, and Windows and macOS the ones the system has.
+    /// Returns the number of available logical processors (at least 1). On Linux this reflects
+    /// the calling thread's CPU affinity mask; on Windows and macOS it reflects the system count.
     pub const cpu_count = backend.cpu_count;
 
     test cpu_count "is at least one, and the same when asked again" {

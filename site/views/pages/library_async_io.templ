@@ -39,6 +39,7 @@ let out = ev.run(serve(&ev))?;` }
 		<li><code>{ "ev.group()" }</code>, <code>{ "ev.sleep(d)" }</code>, <code>{ "ev.timeout(d, f)" }</code> and <code>{ "ev.blocking(f)" }</code> are as on a <code>Loop</code>. Blocking calls run on a pool of their own, apart from the workers</li>
 		<li>Cancelling a task marks it and wakes it. Whichever worker polls it next runs its cancellation, so a task is only ever on one thread at a time</li>
 		<li>The config sets how many workers there are, one for each processor by default, and their stack size. The allocator is used from every thread</li>
+		<li>Sockets and pipes run on it through the same types, named with the loop they are on: <code>{ "std.net.TcpListenerOn(ThreadedLoop)" }</code>, <code>{ "TcpStreamOn(E)" }</code>, <code>{ "UdpSocketOn(E)" }</code> and <code>{ "std.async.fd.PipeOn(E)" }</code>. <code>TcpStream</code> and the rest are the ones on a <code>Loop</code>. A stream on a threaded loop is <code>Send</code>, so a connection can be handed to a task on any worker</li>
 	</ul>
 	<h2>Time</h2>
 	<ul>

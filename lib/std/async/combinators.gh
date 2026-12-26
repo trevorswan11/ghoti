@@ -2,10 +2,10 @@
 import std;
 @[testing] const testing = std.testing;
 
-const Future = builtin.Future;
-const Poll = builtin.Poll;
-const Context = builtin.Context;
-const Option = builtin.Option;
+const Future = std.async.Future;
+const Poll = std.async.Poll;
+const Context = std.async.Context;
+const Option = std.Option;
 
 /// The output of a future of type `F`
 pub const Output = fn(comptime F: type): type {

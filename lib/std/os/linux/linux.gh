@@ -585,12 +585,12 @@ pub const sleep_until_ns = fn(deadline_ns: u64): void {
 const FUTEX_WAKE: usize = 1; /// wake waiters on the word
 const FUTEX_WAIT_BITSET: usize = 9; /// wait until an absolute time on the monotonic clock
 const FUTEX_PRIVATE_FLAG: usize = 128; /// the word is shared by threads, not by processes
-const FUTEX_BITSET_MATCH_ANY: usize = 0xffffffff; /// a wait any wake ends
+const FUTEX_BITSET_MATCH_ANY: usize = 0xffffffff; /// match any wake bitset
 
-/// Blocks the calling thread while `*word == expected`, until a `futex_wake` on `word` or until
-/// `timeout_ns` has passed. The check and the start of the wait are one step to a waker.
+/// Atomically checks `*word == expected` and blocks the calling thread until woken by
+/// `futex_wake` on `word` or until `timeout_ns` elapses.
 ///
-/// Returns `false` only when the time ran out. It may return `true` with nothing having woken it.
+/// Returns `false` only on timeout; may return `true` spuriously without a matching wake.
 pub const futex_wait = fn(word: ^u32, expected: u32, timeout_ns: std.Option(u64)): bool {
     let mut until: timespec = undefined;
     let mut until_addr: usize = 0;
@@ -631,14 +631,14 @@ pub const CLONE_SETTLS: usize = 0x80000; /// start with the thread pointer given
 pub const CLONE_PARENT_SETTID: usize = 0x100000; /// store the new thread's id before returning
 pub const CLONE_CHILD_CLEARTID: usize = 0x200000; /// clear that id and wake its futex at exit
 
-/// What a new thread runs, on its own stack.
+/// Entry-point signature for a thread started with `clone_thread`.
 pub const ThreadEntry = extern fn(arg: usize) callconv(.c): void;
 
-/// Starts a thread with `clone(2)`: it runs `entry(arg)` from the top of `stack`, and exits
-/// without ending the process when `entry` returns.
+/// Spawns a thread via `clone(2)`, running `entry(arg)` on the top of `stack`. The thread exits
+/// cleanly without terminating the process when `entry` returns.
 ///
-/// Returns the new thread's id, or a negated `Errno`. `parent_tid`, `tls` and `child_tid` are
-/// read as `flags` says, and `stack` is the address just past the stack's highest byte.
+/// Returns the new thread's TID, or a negated `Errno`. `parent_tid`, `tls`, and `child_tid` are
+/// interpreted according to `flags`. `stack` must point one byte past the end of the stack buffer.
 @[naked] pub const clone_thread = fn(
     flags: usize,
     stack: usize,
@@ -649,8 +649,8 @@ pub const ThreadEntry = extern fn(arg: usize) callconv(.c): void;
     arg: usize,
 ) callconv(.c): isize {
     @cfg (arch == .x86_64) {
-        // The child finds `entry` and `arg` on its own stack, since it shares no registers
-        // with a caller. The kernel takes `child_tid` in r10 and `tls` in r8
+        // Pass `entry` and `arg` on the child stack since the child does not inherit caller
+        // registers. Linux x86_64 `clone` expects `child_tid` in r10 and `tls` in r8.
         asm {
             template:
                 \\andq $-16, %%rsi
@@ -679,7 +679,7 @@ pub const ThreadEntry = extern fn(arg: usize) callconv(.c): void;
             options: (volatile, noreturn, att),
         };
     } else {
-        // The arguments already sit where the kernel reads them, x0 to x4
+        // Arguments x0..x4 already match the Linux AArch64 `clone` syscall register layout.
         asm {
             template:
                 \\and x1, x1, #-16
@@ -704,8 +704,8 @@ pub const ThreadEntry = extern fn(arg: usize) callconv(.c): void;
     }
 };
 
-/// Unmaps `[base, base + len)` and ends the calling thread, for a thread that frees its own
-/// stack. Nothing runs between the two calls, since the stack is gone.
+/// Unmaps `[base, base + len)` and terminates the calling thread. Used by threads freeing their
+/// own stack; no stack accesses occur between the two syscalls.
 @[naked] pub const unmap_and_exit_thread = fn(base: usize, len: usize) callconv(.c): noreturn {
     @cfg (arch == .x86_64) {
         asm {
@@ -736,37 +736,37 @@ pub const ThreadEntry = extern fn(arg: usize) callconv(.c): void;
     }
 };
 
-/// Blocks while `*word == expected`, until a wake that isn't marked private, as the one the
-/// kernel sends a thread's id word when the thread exits.
+/// Blocks while `*word == expected` until a non-private futex wake (such as the kernel wake on
+/// thread exit when `CLONE_CHILD_CLEARTID` is set).
 pub const futex_wait_shared = fn(word: ^u32, expected: u32): void {
     const FUTEX_WAIT: usize = 0;
     _ = syscall4(NR_FUTEX, @intFromPtr(word), FUTEX_WAIT, expected, 0);
 };
 
-/// Tells the kernel which word to clear and wake when the calling thread exits, or none for 0.
+/// Registers `word` to be cleared and woken via futex when the calling thread exits (`0` clears it).
 pub const set_tid_address = fn(word: usize): void {
     _ = syscall1(NR_SET_TID_ADDRESS, word);
 };
 
-/// Holds back every signal on the calling thread from here on.
+/// Blocks all signals on the calling thread.
 pub const block_signals = fn(): void {
     const SIG_BLOCK: usize = 0;
     let all: u64 = std.math.max_int(u64);
     _ = syscall4(NR_RT_SIGPROCMASK, SIG_BLOCK, @intFromPtr(^all), 0, @sizeOf(u64));
 };
 
-/// The most bytes of a thread's name the kernel keeps.
+/// Maximum thread name length in bytes retained by the kernel (excluding NUL).
 pub const THREAD_NAME_MAX: usize = 15;
 
-/// Names the calling thread with the zero-terminated `name`, keeping its first
-/// `THREAD_NAME_MAX` bytes.
+/// Sets the calling thread's name from the NUL-terminated `name`, truncated to `THREAD_NAME_MAX`
+/// bytes.
 pub const set_thread_name = fn(name: ^u8): void {
     const PR_SET_NAME: usize = 15;
     _ = syscall2(NR_PRCTL, PR_SET_NAME, @intFromPtr(name));
 };
 
-/// Reads the calling thread's name into `buf`, which holds `THREAD_NAME_MAX + 1` bytes or more,
-/// and returns the part before its terminator.
+/// Reads the calling thread's name into `buf` (length must exceed `THREAD_NAME_MAX`) and returns
+/// the slice before the NUL terminator.
 pub const thread_name = fn(buf: []mut u8): []u8 {
     const PR_GET_NAME: usize = 16;
     @assert(buf.len > THREAD_NAME_MAX, "buf must hold a full name and its terminator");
@@ -777,7 +777,7 @@ pub const thread_name = fn(buf: []mut u8): []u8 {
     return buf[..len];
 };
 
-/// The kernel's id for the calling thread, which is the process id on the main thread.
+/// Returns the kernel thread ID (equal to the PID on the main thread).
 pub const gettid = fn(): i32 {
     return @intCast(i32, syscall0(NR_GETTID));
 };
@@ -787,12 +787,12 @@ test gettid "names the same thread each time" {
     testing.expect_equal(gettid(), gettid())?;
 }
 
-/// The process's id, which is also the id of the thread it started with.
+/// Returns the process ID (also the TID of the main thread).
 pub const getpid = fn(): i32 {
     return @intCast(i32, syscall0(NR_GETPID));
 };
 
-/// Whether the calling thread is the one the process started with.
+/// Returns `true` if the calling thread is the process's main thread.
 pub const is_main_thread = fn(): bool {
     return gettid() == getpid();
 };
@@ -802,22 +802,22 @@ test is_main_thread "holds for the thread that runs the tests" {
     testing.expect(is_main_thread())?;
 }
 
-/// The kernel's id for the calling thread, as every backend gives one.
+/// Returns the kernel thread ID widened to `u64`.
 pub const thread_id = fn(): u64 {
     return @intCast(u64, gettid());
 };
 
-/// Lets another thread that is ready to run have the processor.
+/// Yields execution to another runnable thread.
 pub const sched_yield = fn(): void {
     _ = syscall0(NR_SCHED_YIELD);
 };
 
-/// Lets another thread that is ready to run have the processor.
+/// Yields execution to another runnable thread.
 pub const yield_now = sched_yield;
 
-/// How many processors the calling thread may run on, which is at least one.
+/// Returns the number of processors the calling thread is permitted to run on (at least 1).
 pub const cpu_count = fn(): usize {
-    // The kernel fills as many bytes as its own mask has, and refuses a buffer that is shorter
+    // Kernel writes the full affinity mask and fails if `buf` is smaller than the kernel mask.
     let mut mask: [1024]u8 = @splat(0);
     let ret = syscall3(NR_SCHED_GETAFFINITY, 0, mask.len, @intFromPtr(^mut mask));
     if (failed(ret)) return 1;
@@ -997,8 +997,8 @@ pub const pipe = fn(): R([2]Handle) {
     return if (failed(ret)) .err(to_errno(ret)) else .ok(ends);
 };
 
-/// Makes a non-blocking, close-on-exec eventfd: a counter that a write adds to and a read
-/// takes, and that is readable while it isn't zero
+/// Creates a non-blocking, close-on-exec `eventfd` counter. Writes add to the counter; reads
+/// return and reset it. Readable whenever the counter is non-zero.
 pub const eventfd = fn(): R(Handle) {
     let ret = syscall2(NR_EVENTFD2, 0, SOCK_NONBLOCK | SOCK_CLOEXEC);
     return if (failed(ret)) .err(to_errno(ret)) else .ok(@intCast(Handle, ret));
@@ -1045,8 +1045,8 @@ pub const epoll_wait = fn(
     return .ok(ret);
 };
 
-/// Fill `buf` from the kernel's random source with `getrandom(2)` (Linux 3.17+). It blocks only
-/// until the source is first seeded at boot, and retries interrupted and partial reads.
+/// Fills `buf` via `getrandom(2)` (Linux 3.17+), blocking only until initial boot seeding
+/// completes and retrying interrupted or partial reads.
 pub const random_bytes = fn(buf: []mut u8): R(void) {
     let mut done: usize = 0uz;
     while (done < buf.len) {
@@ -1063,8 +1063,8 @@ pub const random_bytes = fn(buf: []mut u8): R(void) {
 
 pub const AT_PAGESZ: u64 = 6u64;
 
-/// The page size once it has been asked for, and zero before. Threads that ask at the same
-/// moment each work it out and store the same answer.
+/// Cached OS page size in bytes, or `0` before initialization. Concurrent callers may race to
+/// populate it idempotently.
 let cached_page_size: std.Atomic(usize) = .new(0);
 
 /// Query and return the OS page size in bytes without libc.

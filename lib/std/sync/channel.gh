@@ -1,7 +1,7 @@
-//! Queues that hand values from thread to thread.
+//! Multi-producer, multi-consumer FIFO channels for passing values between threads.
 //!
-//! A channel has two kinds of handle: a `Sender` puts values in and a `Receiver` takes them
-//! out, in the order they went in. There may be many of each, on as many threads.
+//! A channel exposes two handle types: `Sender` enqueues values and `Receiver` dequeues them in
+//! FIFO order. Both handles can be cloned and shared across threads.
 import std;
 @[testing] const testing = std.testing;
 
@@ -11,19 +11,19 @@ const Backend = std.sync.Backend;
 const Duration = std.time.Duration;
 const Instant = std.time.Instant;
 
-/// Why a value wasn't sent.
+/// Reason a send operation failed.
 pub const SendFailure = enum {
-    /// The channel is closed: by `close`, or because every receiver is gone.
+    /// The channel is closed via `close` or because all receivers were dropped.
     closed,
-    /// An unbounded channel had no memory to hold the value.
+    /// Allocation failed while growing an unbounded channel.
     out_of_memory,
-    /// `try_send` found a bounded channel full.
+    /// `try_send` found the bounded channel at capacity.
     full,
-    /// `send_timeout` found a bounded channel full for the whole of its limit.
+    /// `send_timeout` expired while the bounded channel remained full.
     timed_out,
 };
 
-/// A value that wasn't sent, and why. The value is handed back, as nothing else would release it.
+/// Error returned by send operations, returning the unsent value so the caller can release it.
 pub const SendError = fn(comptime T: type): type {
     return struct {
         pub value: T,
@@ -31,24 +31,24 @@ pub const SendError = fn(comptime T: type): type {
     };
 };
 
-/// Why no value was received.
+/// Reason a receive operation failed.
 pub const RecvError = enum {
-    /// `try_recv` found nothing waiting, in a channel that may yet get something.
+    /// `try_recv` found the channel empty while still open.
     empty,
-    /// `recv_timeout` found nothing for the whole of its limit.
+    /// `recv_timeout` expired while the channel remained empty.
     timed_out,
-    /// The channel is closed and everything sent before that has been taken.
+    /// The channel is closed and all previously sent values have been drained.
     closed,
 };
 
-/// How long a call waits for room or for a value
+/// Blocking policy for send and receive operations.
 const Wait = union(enum) {
     forever: void,
     never: void,
     until: Instant,
 };
 
-/// How many values a block of an unbounded channel holds.
+/// Number of elements stored per linked block in an unbounded channel.
 const BLOCK_ITEMS: usize = 32;
 
 const Block = fn(comptime T: type): type {
@@ -58,21 +58,21 @@ const Block = fn(comptime T: type): type {
     };
 };
 
-/// What a channel's lock guards: the values on their way, and who is left to send and take them.
+/// Lock-protected queue state and endpoint reference counts.
 ///
-/// A bounded channel keeps its values in a ring of fixed size. An unbounded one keeps them in
-/// a chain of blocks, adding one at the back when the last is full and freeing the front one
-/// when it has been emptied.
+/// Bounded channels store elements in a fixed-size ring buffer. Unbounded channels use a linked
+/// list of fixed-size blocks, appending a new block when full and freeing the head block once
+/// drained.
 const Queue = fn(comptime T: type): type {
     return struct {
         bounded: bool,
         ring: []mut T,
-        /// Where the oldest value is: in the ring, or in the first block.
+        /// Index of the oldest element in the ring buffer or head block.
         head: usize,
         count: usize,
         first: ^mut Block(T),
         last: ^mut Block(T),
-        /// How many slots of the last block are used.
+        /// Number of slots populated in `last`.
         last_used: usize,
         senders: usize,
         receivers: usize,
@@ -84,7 +84,8 @@ const Queue = fn(comptime T: type): type {
             return self.bounded and self.count == self.ring.len;
         };
 
-        /// Makes room for one more value, which only an unbounded channel may lack memory for.
+        /// Ensures capacity for one more element (allocates a new block for unbounded channels when
+        /// needed).
         const reserve = fn(&mut self, allocator: Allocator): std.Result(void, AllocError) {
             if (self.bounded or (self.last != nullptr and self.last_used < BLOCK_ITEMS)) return .ok;
             let block = allocator.create(Block(T))?;
@@ -100,7 +101,7 @@ const Queue = fn(comptime T: type): type {
             return .ok;
         };
 
-        /// Puts `value` at the back, in the room `reserve` made.
+        /// Enqueues `value` into the space previously prepared by `reserve`.
         const push = fn(&mut self, value: T): void {
             if (self.bounded) {
                 let at = (self.head + self.count) % self.ring.len;
@@ -112,7 +113,7 @@ const Queue = fn(comptime T: type): type {
             self.count += 1;
         };
 
-        /// Takes the oldest value, of which there is at least one.
+        /// Dequeues and returns the oldest element. Caller must ensure `count > 0`.
         const pop = fn(&mut self, allocator: Allocator): T {
             self.count -= 1;
             if (self.bounded) {
@@ -123,7 +124,7 @@ const Queue = fn(comptime T: type): type {
             let block = self.first;
             let value = std.mem.read(&block.items[self.head]);
             self.head += 1;
-            // A block is done with once every slot of it was read, or it was the last and is empty
+            // Free the block once all slots are read or it is the final block and now empty.
             let emptied = block == self.last and self.head == self.last_used;
             if (self.head == BLOCK_ITEMS or emptied) {
                 self.first = block.next;
@@ -137,7 +138,7 @@ const Queue = fn(comptime T: type): type {
             return value;
         };
 
-        /// Releases every value still on its way, and the memory that held them.
+        /// Releases all remaining queued values and frees the backing ring buffer.
         const deinit = fn(&mut self, allocator: Allocator): void {
             while (self.count > 0) {
                 let mut left = self.pop(allocator);
@@ -148,13 +149,13 @@ const Queue = fn(comptime T: type): type {
     };
 };
 
-/// What the handles of one channel share.
+/// Shared state backing all `Sender` and `Receiver` handles of a channel.
 const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
     return struct {
         queue: std.sync.MutexOver(Queue(T), std.sync.RawMutexOver(B)),
-        /// Where receivers wait for a value.
+        /// Condition variable signaled when values become available or the channel closes.
         filled: std.sync.CondVarOver(B),
-        /// Where senders wait for room.
+        /// Condition variable signaled when space frees up or the channel closes.
         drained: std.sync.CondVarOver(B),
         allocator: Allocator,
 
@@ -187,7 +188,7 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
             return .ok(inner);
         };
 
-        /// Puts `value` in the queue, waiting for room as `wait` says.
+        /// Enqueues `value`, waiting for capacity according to `wait`.
         const put = fn(&self, value: T, wait: Wait): std.Result(void, SendError(T)) {
             let mut guard = self.queue.lock();
             defer guard.unlock();
@@ -214,13 +215,13 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
             return .ok;
         };
 
-        /// Takes the oldest value, waiting for one as `wait` says.
+        /// Dequeues the oldest value, waiting for availability according to `wait`.
         const take = fn(&self, wait: Wait): std.Result(T, RecvError) {
             let mut guard = self.queue.lock();
             defer guard.unlock();
             loop {
                 if (guard.get().count > 0) break;
-                // What was sent before the channel closed is still taken
+                // Drain any values queued before the channel closed.
                 if (guard.get().closed) return .err(.closed);
                 match (wait) {
                     .forever => self.filled.wait(&mut guard),
@@ -237,7 +238,7 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
             return .ok(move value);
         };
 
-        /// Closes the channel and wakes every thread that waits on it.
+        /// Marks the channel closed and wakes all blocked senders and receivers.
         const close = fn(&self): void {
             {
                 let mut guard = self.queue.lock();
@@ -248,8 +249,8 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
             self.drained.notify_all();
         };
 
-        /// Counts a handle out. The channel closes when a side has none left, and is freed when
-        /// neither has.
+        /// Decrements the sender or receiver handle count, closing the channel when either side
+        /// hits zero and freeing it when both sides hit zero.
         const let_go = fn(inner: ^mut Self, sender: bool): void {
             let mut closes = false;
             let mut last = false;
@@ -301,32 +302,34 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
     };
 };
 
-/// The end of a channel that values go in at, over the backend `B`.
+/// Sending end of a channel over backend `B`.
 ///
-/// - `clone` gives another sender, for another thread. Each is let go with `deinit`, and when
-///   the last one is, the receivers take what is left and then find the channel closed
-/// - A handle that is dropped with no `deinit` is never counted out, so the receivers wait on
-/// - Every call takes `&self`, so one sender may also be shared between threads
+/// - `clone` creates another sender handle. Release each with `deinit`; once the last sender is
+///   released, receivers drain remaining values and then observe the channel as closed.
+/// - Forgetting to call `deinit` leaks the sender count, leaving receivers blocked indefinitely.
+/// - All methods take `&self`, so a single sender can also be shared across threads.
 @[move_only] pub const SenderOver = fn(comptime T: type, comptime B: type): type where B: Backend {
     return struct {
         inner: ^mut Inner(T, B),
 
         const Self = @This();
 
-        /// Sends `value`, waiting for room while a bounded channel is full.
+        /// Sends `value`, blocking if a bounded channel is full.
         ///
-        /// Fails, with the value back, when the channel is closed, or when an unbounded one has
-        /// no memory for it.
+        /// Fails (returning `value`) if the channel is closed or if allocating storage for an
+        /// unbounded channel fails.
         pub const send = fn(&self, value: T): std.Result(void, SendError(T)) {
             return self.inner.put(move value, .forever);
         };
 
-        /// Sends `value` if there is room for it now, and fails with `.full` otherwise.
+        /// Attempts to send `value` without blocking, failing with `.full` if a bounded channel is
+        /// full.
         pub const try_send = fn(&self, value: T): std.Result(void, SendError(T)) {
             return self.inner.put(move value, .never);
         };
 
-        /// Sends `value`, waiting at most `limit` for room, and fails with `.timed_out` after.
+        /// Sends `value`, waiting up to `limit` for capacity and failing with `.timed_out` on
+        /// expiry.
         pub const send_timeout = fn(&self, value: T, limit: Duration): std.Result(
             void,
             SendError(T)
@@ -334,34 +337,34 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
             return self.inner.put(move value, .until(B.now().after(limit)));
         };
 
-        /// Another sender for the same channel.
+        /// Returns a new sender handle for the same channel.
         pub const clone = fn(&self): Self {
             self.inner.count_up(true);
             return .{ .inner = self.inner };
         };
 
-        /// Closes the channel for every handle: sends fail from now on, and receivers take what
-        /// was already sent and then find it closed.
+        /// Closes the channel for all handles. Subsequent sends fail; receivers still drain
+        /// previously queued values before observing closure.
         pub const close = fn(&self): void {
             self.inner.close();
         };
 
-        /// Whether the channel is closed, which may change before the caller looks.
+        /// Returns whether the channel is closed (may change concurrently).
         pub const is_closed = fn(&self): bool {
             return self.inner.is_closed();
         };
 
-        /// How many values are on their way right now.
+        /// Returns the approximate number of queued values.
         pub const len = fn(&self): usize {
             return self.inner.len();
         };
 
-        /// How many values the channel holds at most, or `.none` for an unbounded one.
+        /// Returns the bounded capacity, or `.none` for an unbounded channel.
         pub const capacity = fn(&self): std.Option(usize) {
             return self.inner.capacity();
         };
 
-        /// Lets go of this sender, which holds nothing afterwards, so a second call is harmless.
+        /// Releases this sender handle and nulls it out, making repeated calls no-ops.
         pub const deinit = fn(&mut self): void {
             let inner = std.mem.replace(&mut self.inner, nullptr);
             if (inner != nullptr) Inner(T, B).let_go(inner, true);
@@ -369,12 +372,12 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
     };
 };
 
-/// The end of a channel that values come out at, over the backend `B`.
+/// Receiving end of a channel over backend `B`.
 ///
-/// - `clone` gives another receiver. Each value goes to one of them, whichever takes it first
-/// - Each is let go with `deinit`. When the last one is, sends fail, and what was never taken
-///   is released with the channel
-/// - It is an `Iterator`, whose `next` is `recv`: it ends when the channel is closed and empty
+/// - `clone` creates another receiver handle. Each value is delivered to exactly one receiver.
+/// - Release each with `deinit`; once the last receiver is released, sends fail and any unread
+///   values are released when the channel is freed.
+/// - Implements `Iterator` via `recv`, terminating once the channel is closed and empty.
 @[move_only]
 pub const ReceiverOver = fn(comptime T: type, comptime B: type): type where B: Backend {
     return struct {
@@ -382,53 +385,52 @@ pub const ReceiverOver = fn(comptime T: type, comptime B: type): type where B: B
 
         const Self = @This();
 
-        /// Takes the oldest value, waiting for one while the channel is empty. `.none` once the
-        /// channel is closed and everything sent before that has been taken.
+        /// Dequeues the oldest value, blocking while empty. Returns `.none` once the channel is
+        /// closed and all previously sent values have been consumed.
         pub const recv = fn(&self): std.Option(T) {
             return self.inner.take(.forever).ok_value();
         };
 
-        /// Takes the oldest value if there is one now, and fails with `.empty` otherwise, or
-        /// with `.closed`.
+        /// Attempts to dequeue a value without blocking, returning `.empty` or `.closed` on
+        /// failure.
         pub const try_recv = fn(&self): std.Result(T, RecvError) {
             return self.inner.take(.never);
         };
 
-        /// Takes the oldest value, waiting at most `limit` for one, and fails with `.timed_out`
-        /// after, or with `.closed`.
+        /// Dequeues a value, waiting up to `limit` before returning `.timed_out` or `.closed`.
         pub const recv_timeout = fn(&self, limit: Duration): std.Result(T, RecvError) {
             return self.inner.take(.until(B.now().after(limit)));
         };
 
-        /// Another receiver for the same channel.
+        /// Returns a new receiver handle for the same channel.
         pub const clone = fn(&self): Self {
             self.inner.count_up(false);
             return .{ .inner = self.inner };
         };
 
-        /// Closes the channel for every handle: sends fail from now on, and receivers take what
-        /// was already sent and then find it closed.
+        /// Closes the channel for all handles. Subsequent sends fail; receivers still drain
+        /// previously queued values before observing closure.
         pub const close = fn(&self): void {
             self.inner.close();
         };
 
-        /// Whether the channel is closed, which may change before the caller looks. A closed
-        /// channel may still hold values to take.
+        /// Returns whether the channel is closed (may change concurrently). A closed channel may
+        /// still contain unread values.
         pub const is_closed = fn(&self): bool {
             return self.inner.is_closed();
         };
 
-        /// How many values are on their way right now.
+        /// Returns the approximate number of queued values.
         pub const len = fn(&self): usize {
             return self.inner.len();
         };
 
-        /// How many values the channel holds at most, or `.none` for an unbounded one.
+        /// Returns the bounded capacity, or `.none` for an unbounded channel.
         pub const capacity = fn(&self): std.Option(usize) {
             return self.inner.capacity();
         };
 
-        /// Lets go of this receiver, which holds nothing afterwards, so a second call is harmless.
+        /// Releases this receiver handle and nulls it out, making repeated calls no-ops.
         pub const deinit = fn(&mut self): void {
             let inner = std.mem.replace(&mut self.inner, nullptr);
             if (inner != nullptr) Inner(T, B).let_go(inner, false);
@@ -444,7 +446,7 @@ impl(T: type, B: type) std.Iterator for ReceiverOver(T, B) where B: Backend {
     };
 }
 
-// A new handle allocates nothing, so these only call the handle's own `clone`
+// Cloning a handle never allocates, so delegate directly to the inherent `clone`.
 impl(T: type, B: type) std.Clone for SenderOver(T, B) where B: Backend {
     pub const clone = fn(&self, _: Allocator): std.Result(SenderOver(T, B), AllocError) {
         return .ok(self.clone());
@@ -469,7 +471,7 @@ impl(T: type, B: type) std.Deinit for ReceiverOver(T, B) where B: Backend {
     };
 }
 
-// A value goes in on one thread and comes out on another, and is never on two at once
+// Values transfer ownership from sender to receiver and are never shared concurrently.
 impl(T: type, B: type) std.Send for SenderOver(T, B) where T: std.Send, B: Backend {}
 
 impl(T: type, B: type) std.Sync for SenderOver(T, B) where T: std.Send, B: Backend {}
@@ -478,7 +480,7 @@ impl(T: type, B: type) std.Send for ReceiverOver(T, B) where T: std.Send, B: Bac
 
 impl(T: type, B: type) std.Sync for ReceiverOver(T, B) where T: std.Send, B: Backend {}
 
-/// The two ends of a new channel.
+/// Paired sender and receiver ends returned when creating a channel.
 @[move_only] pub const EndsOver = fn(comptime T: type, comptime B: type): type where B: Backend {
     return struct {
         pub sender: SenderOver(T, B),
@@ -486,8 +488,8 @@ impl(T: type, B: type) std.Sync for ReceiverOver(T, B) where T: std.Send, B: Bac
     };
 };
 
-/// A channel of `T` over the backend `B` that holds at most `capacity` values, which is at
-/// least one: a `send` to a full one waits for a receiver to make room.
+/// Creates a bounded channel over backend `B` holding at most `capacity` values (must be >= 1).
+/// Senders block when the channel is full until a receiver removes an item.
 pub const bounded_over = fn(
     comptime T: type,
     comptime B: type,
@@ -499,7 +501,7 @@ pub const bounded_over = fn(
     return .ok(.{ .sender = .{ .inner = inner }, .receiver = .{ .inner = inner } });
 };
 
-/// A channel of `T` over the backend `B` that holds as many values as there is memory for.
+/// Creates an unbounded channel over backend `B` that grows dynamically using `allocator`.
 pub const unbounded_over = fn(
     comptime T: type,
     comptime B: type,
@@ -525,7 +527,7 @@ test bounded_over "hands values over in the order they were sent, up to its capa
     testing.expect_equal(refused.value, 9)?;
 
     testing.expect_equal(ends.receiver.recv(), .some(1))?;
-    // The ring wraps: the fourth value goes where the first was
+    // Ring buffer wraps around so slot 0 is reused.
     testing.expect(ends.sender.try_send(4).is_ok())?;
     testing.expect_equal(ends.receiver.try_recv(), .ok(2))?;
     testing.expect_equal(ends.receiver.try_recv(), .ok(3))?;
@@ -547,7 +549,7 @@ test unbounded_over "holds as much as is sent, across many blocks" {
     for (0..MANY) |i| {
         testing.expect_equal(ends.receiver.recv(), .some(i))?;
     }
-    // Taking and sending in step crosses block ends with the queue nearly empty
+    // Interleaved send/recv crosses block boundaries while keeping the queue short.
     for (0..BLOCK_ITEMS * 2) |i| {
         testing.expect(ends.sender.send(i).is_ok())?;
         testing.expect(ends.sender.send(i + 1).is_ok())?;
@@ -596,7 +598,7 @@ test ReceiverOver "is an iterator over what is sent until the channel closes" {
     for (1..4) |i| {
         testing.expect(ends.sender.send(@intCast(u32, i)).is_ok())?;
     }
-    // Either end may close it early, with handles of both kinds still held
+    // Either endpoint may close the channel while both sides still hold handles.
     ends.receiver.close();
     testing.expect_equal(testing.expect_err(ends.sender.send(4))?.reason, SendFailure.closed)?;
     let mut total: u32 = 0;
@@ -618,7 +620,7 @@ test EndsOver "releases what was sent and never taken, with the channel" {
     first.deinit(testing.allocator);
 
     ends.receiver.deinit();
-    // A value sent to a closed channel comes back, for its sender to release
+    // Failed sends return the value so the caller can release it.
     let mut late: std.ArrayList(u32) = .new();
     late.push(testing.allocator, 99)?;
     let mut refused = testing.expect_err(ends.sender.send(move late))?;
@@ -657,23 +659,23 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
 }
 
 @cfg (std.os.HAS_BACKEND) {
-    /// The end of a channel that values go in at.
+    /// Sending end of a channel backed by the OS.
     pub const Sender = fn(comptime T: type): type {
         return SenderOver(T, std.sync.OsBackend);
     };
 
-    /// The end of a channel that values come out at.
+    /// Receiving end of a channel backed by the OS.
     pub const Receiver = fn(comptime T: type): type {
         return ReceiverOver(T, std.sync.OsBackend);
     };
 
-    /// The two ends of a new channel.
+    /// Paired sender and receiver ends of a channel backed by the OS.
     pub const Ends = fn(comptime T: type): type {
         return EndsOver(T, std.sync.OsBackend);
     };
 
-    /// A channel of `T` that holds at most `capacity` values, which is at least one: a `send` to
-    /// a full one waits for a receiver to make room.
+    /// Creates a bounded channel holding at most `capacity` values (must be >= 1). Senders block
+    /// when the channel is full until a receiver removes an item.
     ///
     /// ```ghoti
     /// let mut ends = std.sync.channel.bounded(Job, allocator, 16)?;
@@ -681,8 +683,8 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
     /// defer ends.receiver.deinit();
     /// ```
     ///
-    /// `allocator` holds the channel until its last handle is let go, on whichever thread that
-    /// is, so it must outlive them all and be safe to use from each.
+    /// `allocator` backs the channel until the last handle is released on whichever thread that
+    /// occurs, so it must outlive all handles and be thread-safe.
     pub const bounded = fn(
         comptime T: type,
         allocator: Allocator,
@@ -691,8 +693,8 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
         return bounded_over(T, std.sync.OsBackend, allocator, capacity);
     };
 
-    /// A channel of `T` that holds as many values as there is memory for: a `send` never waits,
-    /// and fails with `.out_of_memory` when `allocator` has none left.
+    /// Creates an unbounded channel. Sends never block, returning `.out_of_memory` if `allocator`
+    /// fails to allocate a new block.
     pub const unbounded = fn(
         comptime T: type,
         allocator: Allocator,
@@ -735,7 +737,7 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
                 .{ .stack_size = 64 * 1024 },
             )?);
         }
-        // With the test's own handles gone, the channel closes when the last sender finishes
+        // After dropping the main thread's handles, the channel closes when the last sender exits.
         ends.sender.deinit();
         ends.receiver.deinit();
         for (0..SENDERS) |i| {
@@ -793,7 +795,7 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
     test bounded_over "loses and repeats nothing with one slot, in every order of two threads" {
         let mut taken: [3]u32 = .{ 0, 0, 0 };
         let mut count: u32 = 0;
-        // A sender or receiver left waiting for a wake that never comes fails the exploration
+        // A missed wake leaves a thread blocked and fails the exploration.
         _ = explorer.explore(
             testing.allocator,
             .{ .preemptions = testing.scaled(2, 3) },
@@ -886,7 +888,7 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
                     &mut refused,
                     &mut sent,
                 | {
-                    // The slot is taken, so this waits for room or for the channel to close
+                    // Buffer is full, so `send` blocks until room opens or the channel closes.
                     match (mine.send(2)) {
                         .ok => sent += 1,
                         .err(|back|) => {

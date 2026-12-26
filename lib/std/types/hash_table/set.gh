@@ -70,7 +70,7 @@ const HashTable = table_.HashTable;
 
         /// Releases every value and the set's memory, leaving it empty.
         ///
-        /// What the values own must have come from `allocator` too.
+        /// Any resources owned by the values must also have been allocated with `allocator`.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
             self.table.deinit(allocator);
         };
@@ -149,7 +149,7 @@ const HashTable = table_.HashTable;
                 return;
             }
             @cfg (std.os.HAS_BACKEND) {
-                // A random 0 can't be a `NonZero`, so it's taken as 1
+                // Replace a random 0 with 1 to satisfy `NonZero`.
                 let fresh = NonZero(u64).new(std.hash.random_seed());
                 self.seed = .some(fresh.unwrap_or(NonZero(u64).new_unchecked(1)));
             }
@@ -218,7 +218,7 @@ const HashTable = table_.HashTable;
         /// Keeps only the values `f` returns `true` for, visiting each once in no particular
         /// order.
         ///
-        /// Takes only values with nothing to release. `retain_with` takes any.
+        /// Requires values that do not need cleanup; use `retain_with` otherwise.
         pub const retain = fn(&mut self, f: impl Fn(value: &K): bool): void where
             (!std.needs_deinit(K)) {
             self.table.retain(fn(value: &mut K): bool {
@@ -226,7 +226,8 @@ const HashTable = table_.HashTable;
             });
         };
 
-        /// `retain`, releasing each value it removes.
+        /// Keeps only values for which `f` returns `true`, releasing removed values with
+        /// `allocator`.
         pub const retain_with = fn(
             &mut self,
             allocator: Allocator,
@@ -250,12 +251,12 @@ const HashTable = table_.HashTable;
 
         /// Removes every value without deallocating the set.
         ///
-        /// Takes only values with nothing to release. `clear_with` takes any.
+        /// Requires values that do not need cleanup; use `clear_with` otherwise.
         pub const clear = fn(&mut self): void where (!std.needs_deinit(K)) {
             self.table.clear();
         };
 
-        /// `clear`, releasing each of the values.
+        /// Removes all values without deallocating, releasing each value with `allocator`.
         pub const clear_with = fn(&mut self, allocator: Allocator): void {
             self.table.clear_with(allocator);
         };
@@ -465,7 +466,7 @@ const HashTable = table_.HashTable;
             allocator: Allocator,
             value: K,
         ): Result(Option(K), AllocError) {
-            // An equal value is swapped where it is stored, so `value` is handed on exactly once
+            // Swap in place when an equal value exists so ownership of `value` transfers once.
             let eq = fn(stored: &K): bool |&value| {
                 return stored == value;
             };
@@ -484,8 +485,7 @@ const HashTable = table_.HashTable;
 
         /// Removes the value equivalent to `q`, returning `true` if there was one.
         ///
-        /// The stored value is discarded, so it takes only values with nothing to release.
-        /// `take` gives any value back.
+        /// Discards the stored value, so `K` must not need cleanup; use `take` otherwise.
         pub const remove = fn(
             &mut self,
             q: &auto,
@@ -514,8 +514,8 @@ const HashTable = table_.HashTable;
 
         /// Returns a copy of the set in a new allocation with the same seed.
         ///
-        /// Each value is cloned, or copied where it has nothing to release. When one fails, the
-        /// ones already made are released.
+        /// Each value is cloned (or copied bitwise if it requires no cleanup). If any clone fails,
+        /// values already cloned are released.
         pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) where
             (clone_.is_item(K)) {
             return .ok(.{
@@ -763,8 +763,8 @@ test HashSet "retain, extract_if and drain" {
     testing.expect(extracted == 4 and set.len() == 4)?;
     set.verify()?;
 
-    // Removals may leave tombstones that count against `capacity`, so the drain is checked to
-    // keep the allocation instead
+    // Removals may leave tombstones affecting `capacity`, so verify `allocation_size` stays
+    // unchanged.
     let size = set.allocation_size();
     let mut drain = set.drain();
     testing.expect_equal(drain.len(), 4)?;
@@ -842,7 +842,7 @@ test HashSet "clone is independent" {
     copy.verify()?;
 }
 
-/// A value that owns something, as one holding an allocation does
+/// Move-only test element with `Deinit` but no `Clone`.
 @[testing, move_only, derive(std.cmp.Equatable, Hashable)] const OwnedKey = struct { id: u32 };
 
 @[testing] impl std.Deinit for OwnedKey {

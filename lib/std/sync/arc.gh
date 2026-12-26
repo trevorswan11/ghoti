@@ -1,5 +1,4 @@
-//! Shared ownership between threads: an `Arc(T)` keeps one value alive for as long as any handle
-//! to it exists.
+//! Thread-safe reference-counted shared ownership via `Arc(T)` and `Weak(T)`.
 import std;
 @[testing] const testing = std.testing;
 
@@ -7,33 +6,34 @@ const Allocator = std.mem.Allocator;
 const AllocError = std.mem.AllocError;
 const Atomic = std.Atomic;
 
-/// The most handles of a kind one value may have. A count past it could wrap around to zero.
+/// Maximum strong or weak reference count; exceeding it risks counter overflow.
 const MAX_HANDLES: usize = std.math.max_int(usize) / 2;
 
-/// What every handle to one value points at.
+/// Heap-allocated control block shared by all `Arc` and `Weak` handles to the same value.
 const Inner = fn(comptime T: type): type {
     return struct {
-        /// How many `Arc` handles there are.
+        /// Number of live `Arc` handles.
         strong: Atomic(usize),
-        /// How many `Weak` handles there are.
+        /// Number of live `Weak` handles, plus 1 while any `Arc` handle exists.
         weaks: Atomic(usize),
         allocator: Allocator,
         value: T,
 
         const Self = @This();
 
-        /// Counts one more handle of a kind, which an existing handle of that kind vouches for.
+        /// Increments the strong or weak reference count. Callers must already hold a handle of the
+        /// same kind so the control block cannot be freed concurrently.
         const count_up = fn(count: &Atomic(usize)): void {
-            // The handle being copied keeps the block alive, so nothing has to be ordered
+            // The existing handle keeps the control block alive, so relaxed ordering is sufficient.
             if (count.fetch_add(1, .relaxed) > MAX_HANDLES) {
                 @panic("more handles to one value than can be counted");
             }
         };
 
-        /// Lets go of one weak hold, and frees the block with the last.
+        /// Decrements the weak reference count and frees the control block when it reaches zero.
         const drop_weak = fn(inner: ^mut Self): void {
             if (inner.weaks.fetch_sub(1, .release) != 1) return;
-            // Whatever another holder wrote is seen before the memory goes
+            // Synchronizes with the release decrements of other handles before freeing the block.
             @fence(.acquire);
             let allocator = inner.allocator;
             allocator.destroy(inner);
@@ -41,25 +41,26 @@ const Inner = fn(comptime T: type): type {
     };
 };
 
-/// A handle to a `T` that every clone of the handle shares.
+/// A thread-safe reference-counted handle to a shared `T`.
 ///
-/// - The value sits in one block from the allocator `new` was given, and stays until the last
-///   handle is let go, on whichever thread that happens
-/// - A handle gives `&T` only. A value that changes holds an `Atomic` or a lock
-/// - It is move-only: `clone` makes another handle, and each is let go with `deinit`
-/// - The last `deinit` releases the value, which must have what it owns from that allocator too,
-///   and frees its memory. `into_inner` takes the value out instead
-/// - Two values that hold handles to each other are never freed. One side holds a `Weak`
+/// - The value is stored in a single heap allocation from the allocator passed to `new` and
+///   stays alive until the last `Arc` handle is released, on whichever thread that occurs.
+/// - Only shared (`&T`) access is exposed; use an `Atomic` or lock for interior mutability.
+/// - Move-only: call `clone` to create another handle and `deinit` to release each handle.
+/// - The last `deinit` releases the inner value (using the same allocator) and frees the control
+///   block. Use `into_inner` to take ownership of the value out instead.
+/// - Reference cycles between `Arc` values leak memory; break cycles with `Weak`.
 @[move_only] pub const Arc = fn(comptime T: type): type {
     return struct {
         inner: ^mut Inner(T),
 
         const Self = @This();
 
-        /// Moves `value` into a block from `allocator`, with this as its one handle.
+        /// Allocates `value` in a shared control block using `allocator` and returns the initial
+        /// handle.
         ///
-        /// The block is freed by whichever thread lets go of the last handle, so the allocator
-        /// must outlive them all and be safe to use from each.
+        /// The control block is freed by whichever thread drops the last handle, so `allocator`
+        /// must outlive all handles and be thread-safe.
         pub const new = fn(allocator: Allocator, value: T): std.Result(Self, AllocError) {
             let inner = allocator.create(Inner(T))?;
             *inner = .{
@@ -71,19 +72,21 @@ const Inner = fn(comptime T: type): type {
             return .ok(.{ .inner = inner });
         };
 
-        /// Another handle to the same value.
+        /// Returns a new `Arc` handle sharing ownership of the same value.
         pub const clone = fn(&self): Self {
             Inner(T).count_up(&self.inner.strong);
             return .{ .inner = self.inner };
         };
 
-        /// The shared value.
+        /// Returns a shared reference to the inner value.
         pub const get = fn(&self): &T {
             return &self.inner.value;
         };
 
-        /// Lets go of this handle, which holds nothing afterwards, so a second call is harmless.
-        /// The last handle to go releases the value and frees its memory.
+        /// Releases this handle and nulls it out, making repeated calls no-ops.
+        ///
+        /// When the last strong handle is released, the inner value is deinitialized and the
+        /// control block is freed once no `Weak` handles remain.
         pub const deinit = fn(&mut self): void {
             let inner = std.mem.replace(&mut self.inner, nullptr);
             if (!inner) return;
@@ -93,10 +96,10 @@ const Inner = fn(comptime T: type): type {
             Inner(T).drop_weak(inner);
         };
 
-        /// Lets go of this handle and gives the value back if it was the last one.
+        /// Consumes this handle and returns the inner value if it was the last strong handle.
         ///
-        /// When several threads let go at once exactly one of them gets the value, which a
-        /// `try_unwrap` on each could leave to none.
+        /// When multiple threads drop their handles concurrently, exactly one receives the value
+        /// (unlike calling `try_unwrap` on each, where all could fail).
         pub const into_inner = fn(self): std.Option(T) {
             let inner = self.inner;
             if (inner.strong.fetch_sub(1, .release) != 1) return .none;
@@ -106,8 +109,8 @@ const Inner = fn(comptime T: type): type {
             return .some(value);
         };
 
-        /// The value back when this is the only handle that owns it, and the handle back when
-        /// it isn't.
+        /// Returns the inner value if this is the only strong handle; otherwise returns `self`
+        /// unchanged.
         pub const try_unwrap = fn(self): std.Result(T, Self) {
             let inner = self.inner;
             if (inner.strong.compare_exchange(1, 0, .acquire, .relaxed) == .err) {
@@ -118,30 +121,30 @@ const Inner = fn(comptime T: type): type {
             return .ok(value);
         };
 
-        /// A handle that doesn't keep the value alive, and can ask for one that does.
+        /// Creates a `Weak` handle to this value that does not prevent it from being freed.
         pub const downgrade = fn(&self): Weak(T) {
             Inner(T).count_up(&self.inner.weaks);
             return .{ .inner = self.inner };
         };
 
-        /// How many handles own the value. Another thread may change it at any moment.
+        /// Returns the current number of strong handles (may race with concurrent updates).
         pub const strong_count = fn(&self): usize {
             return self.inner.strong.load(.relaxed);
         };
 
-        /// How many `Weak` handles there are. Another thread may change it at any moment.
+        /// Returns the current number of weak handles (may race with concurrent updates).
         pub const weak_count = fn(&self): usize {
             return self.inner.weaks.load(.relaxed) - 1;
         };
 
-        /// Whether `self` and `other` are handles to the same value, not merely to equal ones.
+        /// Returns true if `self` and `other` point to the same control block.
         pub const ptr_eq = fn(&self, other: &Self): bool {
             return self.inner == other.inner;
         };
     };
 };
 
-// A new handle allocates nothing, so this only calls the handle's own `clone`
+// Cloning an `Arc` never allocates, so delegate directly to the inherent `clone`.
 impl(T: type) std.Clone for Arc(T) {
     pub const clone = fn(&self, _: Allocator): std.Result(Arc(T), AllocError) {
         return .ok(self.clone());
@@ -154,29 +157,30 @@ impl(T: type) std.Deinit for Arc(T) {
     };
 }
 
-// Any handle may be the one that frees the value, and each gives out `&T`, on its own thread
+// Any handle may drop the value on its own thread, and all handles expose `&T` concurrently.
 impl(T: type) std.Send for Arc(T) where T: std.Send + std.Sync {}
 
 impl(T: type) std.Sync for Arc(T) where T: std.Send + std.Sync {}
 
-// The value lives behind a pointer, so the handle borrows only what the value borrows
+// The value is heap-allocated behind a pointer, so `Arc` is `Owned` whenever `T` is.
 impl(T: type) std.Owned for Arc(T) where T: std.Owned {}
 
-/// A handle to an `Arc`'s value that doesn't keep the value alive.
+/// A non-owning handle to an `Arc`'s value that does not keep it alive.
 ///
-/// `upgrade` gives an `Arc` while any is left. It is how a value refers back to what owns it
-/// without the two keeping each other alive. It is move-only, and let go with `deinit`.
+/// Call `upgrade` to obtain an `Arc` while at least one strong handle still exists. Useful for
+/// breaking reference cycles. Move-only; release each handle with `deinit`.
 @[move_only] pub const Weak = fn(comptime T: type): type {
     return struct {
         inner: ^mut Inner(T),
 
         const Self = @This();
 
-        /// A handle that owns the value, if any still does.
+        /// Upgrades to an `Arc` if at least one strong handle still exists; otherwise returns
+        /// `.none`.
         pub const upgrade = fn(&self): std.Option(Arc(T)) {
             let mut count = self.inner.strong.load(.relaxed);
             loop {
-                // A count at zero stays there: the value is gone, or going
+                // Once the strong count reaches zero, the value is being or has been destroyed.
                 if (count == 0) return .none;
                 if (count > MAX_HANDLES) {
                     @panic("more handles to one value than can be counted");
@@ -193,20 +197,21 @@ impl(T: type) std.Owned for Arc(T) where T: std.Owned {}
             }
         };
 
-        /// Another weak handle to the same value.
+        /// Returns a new `Weak` handle pointing to the same control block.
         pub const clone = fn(&self): Self {
             Inner(T).count_up(&self.inner.weaks);
             return .{ .inner = self.inner };
         };
 
-        /// Lets go of this handle, which holds nothing afterwards, so a second call is harmless.
-        /// The block's memory goes with the last handle of either kind.
+        /// Releases this handle and nulls it out, making repeated calls no-ops.
+        ///
+        /// The control block is freed once all strong and weak handles have been released.
         pub const deinit = fn(&mut self): void {
             let inner = std.mem.replace(&mut self.inner, nullptr);
             if (inner) Inner(T).drop_weak(inner);
         };
 
-        /// How many handles own the value, zero once it is gone.
+        /// Returns the current number of strong handles, or zero once the value has been dropped.
         pub const strong_count = fn(&self): usize {
             return self.inner.strong.load(.relaxed);
         };
@@ -260,7 +265,7 @@ test Arc "counts its handles as they come and go" {
 
     second.deinit();
     testing.expect_equal(first.strong_count(), 1)?;
-    // A handle that was let go holds nothing, so letting go again changes nothing
+    // Calling `deinit` on an already-released handle is a no-op.
     second.deinit();
     testing.expect_equal(first.strong_count(), 1)?;
 
@@ -277,7 +282,7 @@ test Arc "gives its value back to the last handle" {
     let first: Arc(std.ArrayList(u32)) = .new(alloc, move list)?;
     let second = first.clone();
     testing.expect((move first).into_inner().is_none())?;
-    // The value owns memory of its own, which the last handle takes out to free
+    // The last handle extracts the owned value so the caller can deinitialize it.
     let mut back = (move second).into_inner().unwrap();
     defer back.deinit(alloc);
     testing.expect_equal(back.items, &.{ 3 })?;
@@ -290,7 +295,7 @@ test Arc "unwraps only while it is the one owner" {
     let mut still = (move first).try_unwrap().err_value().unwrap();
     testing.expect_equal(still.strong_count(), 2)?;
     second.deinit();
-    // A weak handle doesn't own the value, so it doesn't stand in the way
+    // Weak handles do not prevent `try_unwrap`.
     let mut watcher = still.downgrade();
     defer watcher.deinit();
     testing.expect_equal((move still).try_unwrap().ok_value(), .some(9))?;
@@ -316,7 +321,7 @@ test Weak "upgrades while an owner is left, and not after" {
     testing.expect(second.upgrade().is_none())?;
 }
 
-/// Clones a value the way code bounded by `Clone` does.
+/// Helper that clones a value via the `std.Clone` interface.
 @[testing] const duplicate = fn(value: &auto): std.Result(
     @typeInfo(@TypeOf(value)).reference.child,
     AllocError,
@@ -340,7 +345,7 @@ test Arc "gives bounded code another handle to the same value" {
     testing.expect_equal(first.strong_count(), 2)?;
 }
 
-/// A value that borrows
+/// Test type holding a borrowed reference.
 @[testing] const Borrower = struct { at: &u32 };
 
 test Arc "is shared between threads as far as its value allows" {
@@ -350,7 +355,7 @@ test Arc "is shared between threads as far as its value allows" {
     comptime testing.expect(@implements(Arc(std.Atomic(u32)), std.Send))?;
     comptime testing.expect(@implements(Weak(u32), std.Send))?;
     comptime testing.expect(!@implements(Arc(u32), std.Copy))?;
-    // A pointer crosses no thread, and a reference outlives nothing
+    // Raw pointers are not `Send`/`Sync`, and borrowed references are not `Owned`.
     comptime testing.expect(!@implements(Arc(^u32), std.Send))?;
     comptime testing.expect(!@implements(Arc(^u32), std.Sync))?;
     comptime testing.expect(@implements(Arc(Borrower), std.Send))?;
@@ -394,7 +399,7 @@ test Arc "is shared between threads as far as its value allows" {
 
     test Arc "hands the value to exactly one of the threads that let go together" {
         const THREADS = 8;
-        // Whichever thread lets go last frees the value, through the allocator they all share
+        // The last thread to drop its handle frees the control block via the shared allocator.
         let shared: Arc(u32) = .new(testing.allocator, 77)?;
         let mut running: [THREADS]std.Option(std.Thread(std.Option(u32))) = @splat(.none);
         for (0..THREADS) |i| {

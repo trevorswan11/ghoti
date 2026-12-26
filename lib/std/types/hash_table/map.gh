@@ -84,7 +84,8 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
         /// Releases every key and value and the map's memory, leaving it empty.
         ///
-        /// What the keys and values own must have come from `allocator` too.
+        /// Any resources owned by the keys and values must also have been allocated with
+        /// `allocator`.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
             self.table.deinit(allocator);
         };
@@ -183,7 +184,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
                 return;
             }
             @cfg (std.os.HAS_BACKEND) {
-                // A random 0 can't be a `NonZero`, so it's taken as 1
+                // Replace a random 0 with 1 to satisfy `NonZero`.
                 let fresh = NonZero(u64).new(std.hash.random_seed());
                 self.seed = .some(fresh.unwrap_or(NonZero(u64).new_unchecked(1)));
             }
@@ -258,7 +259,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
         /// Keeps only the entries `f` returns `true` for, visiting each once in no particular
         /// order. `f` may change the values it keeps.
         ///
-        /// Takes only entries with nothing to release. `retain_with` takes any.
+        /// Requires entries that do not need cleanup; use `retain_with` otherwise.
         pub const retain = fn(&mut self, f: impl Fn(key: &K, value: &mut V): bool): void where
             (!std.needs_deinit(Pair)) {
             self.table.retain(fn(kv: &mut Pair): bool {
@@ -266,7 +267,8 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             });
         };
 
-        /// `retain`, releasing each entry it removes.
+        /// Keeps only entries for which `f` returns `true`, releasing removed entries with
+        /// `allocator`.
         pub const retain_with = fn(
             &mut self,
             allocator: Allocator,
@@ -290,12 +292,12 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
         /// Removes every entry without deallocating the map.
         ///
-        /// Takes only entries with nothing to release. `clear_with` takes any.
+        /// Requires entries that do not need cleanup; use `clear_with` otherwise.
         pub const clear = fn(&mut self): void where (!std.needs_deinit(Pair)) {
             self.table.clear();
         };
 
-        /// `clear`, releasing each of the entries.
+        /// Removes all entries without deallocating, releasing each entry with `allocator`.
         pub const clear_with = fn(&mut self, allocator: Allocator): void {
             self.table.clear_with(allocator);
         };
@@ -447,8 +449,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
         /// Removes the entry for the key equivalent to `q`, returning its value.
         ///
-        /// The stored key is discarded, so it takes only keys with nothing to release.
-        /// `remove_entry` gives any key back.
+        /// Discards the stored key, so `K` must not need cleanup; use `remove_entry` otherwise.
         pub const remove = fn(
             &mut self,
             q: &auto,
@@ -478,8 +479,8 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
         /// Returns a copy of the map in a new allocation with the same seed.
         ///
-        /// Each key and value is cloned, or copied where it has nothing to release. When one
-        /// fails, the ones already made are released.
+        /// Each key and value is cloned (or copied bitwise if it requires no cleanup). If any
+        /// clone fails, entries already cloned are released.
         pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) where
             (clone_.is_item(Pair)) {
             return .ok(.{
@@ -521,7 +522,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
 @[testing, derive(Equatable, Hashable)] const Point = struct { x: i32, y: i32 };
 
-/// A key that owns something, as one holding an allocation does
+/// Move-only test key with `Deinit` but no `Clone`.
 @[testing, move_only, derive(Equatable, Hashable)] const OwnedKey = struct { id: u32 };
 
 @[testing] impl std.Deinit for OwnedKey {
@@ -663,7 +664,7 @@ test HashMap "looks up `[]mut u8` keys with `[]u8`" {
     testing.expect(map.get(ab).unwrap() == 1 and map.get(bc).unwrap() == 2)?;
     testing.expect(!map.contains_key(ac))?;
 
-    // A key looks up itself too
+    // A key can also be queried by its own type.
     let key: []mut u8 = buf[..2];
     testing.expect(map.get(key).unwrap() == 1)?;
     testing.expect(map.remove(bc).unwrap() == 2 and map.len() == 1)?;
@@ -745,7 +746,7 @@ test HashMap "a seed is picked when the map first allocates" {
     let settled = map.seed;
     testing.expect_equal(settled.is_some(), std.os.HAS_BACKEND)?;
 
-    // Growing and clearing keep it
+    // Growing and clearing preserve the settled seed.
     for (2..100) |k| {
         _ = map.insert(testing.allocator, @intCast(u32, k), 0)?;
     }
@@ -1396,8 +1397,7 @@ pub const OccupiedEntry = fn(comptime K: type, comptime V: type): type {
 
         /// Removes the entry, returning its value.
         ///
-        /// The stored key is discarded, so it takes only keys with nothing to release.
-        /// `remove_entry` gives any key back.
+        /// Discards the stored key, so `K` must not need cleanup; use `remove_entry` otherwise.
         pub const remove = fn(self): V where (!std.needs_deinit(K)) {
             return self.remove_entry().1;
         };

@@ -1,11 +1,11 @@
-//! A lock that owns what it guards, which is reached only while the lock is held.
+//! Mutual exclusion lock that owns its protected value, granting access only while locked.
 import std;
 @[testing] const testing = std.testing;
 
 const Lock = std.sync.Lock;
 
-/// A `T` behind the lock `L`. `lock` waits its turn and gives a guard, through which the value
-/// is reached until the guard lets go.
+/// Protects a `T` with lock `L`. Call `lock` to obtain a guard granting exclusive mutable access
+/// to the value until unlocked.
 ///
 /// ```ghoti
 /// let counter: std.Mutex(u64) = .new(0);
@@ -14,9 +14,8 @@ const Lock = std.sync.Lock;
 /// guard.get() += 1;
 /// ```
 ///
-/// - A panic ends the process, so no lock is left held by a thread that died: there is no
-///   poisoning
-/// - It is as fair and as reentrant as `L`, which for `std.Mutex` is neither
+/// - Panics abort the process, so there is no mutex poisoning.
+/// - Inherits fairness and reentrancy from `L` (`std.Mutex` is neither fair nor reentrant).
 pub const MutexOver = fn(comptime T: type, comptime L: type): type where L: Lock {
     return struct {
         raw: L,
@@ -24,43 +23,42 @@ pub const MutexOver = fn(comptime T: type, comptime L: type): type where L: Lock
 
         const Self = @This();
 
-        /// What `lock` gives.
+        /// Guard type returned by `lock` and `try_lock`.
         pub const Guard = MutexGuard(T, L);
 
-        /// A mutex that no thread holds, around `value`.
+        /// Creates an unlocked mutex wrapping `value`.
         pub const new = fn(value: T): Self {
             return .{ .raw = .new(), .value = move value };
         };
 
-        /// Waits until the lock is free, takes it, and gives the guard that reaches the value.
+        /// Blocks until the lock is acquired and returns a guard providing access to the value.
         ///
-        /// The lock is held until the guard's `unlock`, which is written `defer guard.unlock();`
-        /// on the next line. A guard that is dropped with no `unlock` leaves it held for good.
+        /// Release via `defer guard.unlock();` immediately after acquiring. Dropping a guard
+        /// without calling `unlock` leaves the mutex locked permanently.
         pub const lock = fn(&self): Guard {
             self.raw.lock();
             return .{ .raw = ^self.raw, .value = ^mut self.value, .held = true };
         };
 
-        /// Takes the lock if it is free, and gives the guard if it did.
+        /// Attempts to acquire the lock without blocking, returning a guard on success.
         pub const try_lock = fn(&self): std.Option(Guard) {
             if (!self.raw.try_lock()) return .none;
             return .some(.{ .raw = ^self.raw, .value = ^mut self.value, .held = true });
         };
 
-        /// The value itself, with no locking: `&mut self` says no other thread has the mutex.
+        /// Returns a mutable reference to the inner value without locking (safe via `&mut self`).
         pub const get_mut = fn(&mut self): &mut T {
             return &mut self.value;
         };
 
-        /// Gives up the mutex for the value it held.
+        /// Consumes the mutex and returns its inner value.
         pub const into_inner = fn(self): T {
             return std.mem.read(&self.value);
         };
     };
 };
 
-// One thread at a time reaches the value, so sharing the mutex hands the value from thread to
-// thread and never shares it
+// Only one thread accesses `T` at a time, so `MutexOver` only requires `T: Send` for `Sync`.
 impl(T: type, L: type) std.Sync for MutexOver(T, L) where T: std.Send, L: Lock + std.Sync {}
 
 impl(T: type, L: type) std.Send for MutexOver(T, L) where T: std.Send, L: Lock + std.Send {}
@@ -71,22 +69,21 @@ impl(T: type, L: type) std.Deinit for MutexOver(T, L) where T: std.Deinit, L: Lo
     };
 }
 
-/// A held `MutexOver(T, L)`, and the way to its value.
+/// RAII-style guard representing a held `MutexOver(T, L)`.
 ///
-/// - `unlock` lets go, and is harmless a second time, so an early one may come before the
-///   deferred one
-/// - `get` after `unlock` panics where runtime safety is on
-/// - It stays on the thread that took the lock, which is the one that lets go of it
+/// - `unlock` is idempotent, so an explicit early unlock followed by a deferred unlock is safe.
+/// - Calling `get` after `unlock` panics when runtime safety checks are enabled.
+/// - Must remain on the thread that acquired the lock (`!Send`).
 @[move_only] pub const MutexGuard = fn(comptime T: type, comptime L: type): type where L: Lock {
     return struct {
         raw: ^L,
         value: ^mut T,
         held: bool,
 
-        /// What the guard reaches.
+        /// Type of the protected value.
         pub const Value = T;
 
-        /// The value the mutex guards, for as long as the guard holds the lock.
+        /// Returns a mutable reference to the protected value while the guard is held.
         pub const get = fn(&mut self): &mut T {
             if (@runtimeSafety() and !self.held) {
                 @panic("a guard was asked for its value after it let go of the lock");
@@ -94,26 +91,26 @@ impl(T: type, L: type) std.Deinit for MutexOver(T, L) where T: std.Deinit, L: Lo
             return &mut *self.value;
         };
 
-        /// Lets go of the lock, if the guard still holds it.
+        /// Releases the lock if this guard still holds it.
         pub const unlock = fn(&mut self): void {
             if (!self.held) return;
             self.held = false;
             self.raw.unlock();
         };
 
-        /// Whether the guard still holds the lock.
+        /// Returns whether this guard still holds the lock.
         pub const is_held = fn(&self): bool {
             return self.held;
         };
     };
 };
 
-// A lock is let go by the thread that took it
+// Guards must be unlocked on the acquiring thread.
 impl(T: type, L: type) !std.Send for MutexGuard(T, L) where L: Lock {}
 
 impl(T: type, L: type) std.Sync for MutexGuard(T, L) where T: std.Sync, L: Lock {}
 
-// It borrows the mutex it came from
+// Guards borrow the mutex that created them.
 impl(T: type, L: type) !std.Owned for MutexGuard(T, L) where L: Lock {}
 
 impl(T: type, L: type) std.Deinit for MutexGuard(T, L) where L: Lock {
@@ -122,12 +119,12 @@ impl(T: type, L: type) std.Deinit for MutexGuard(T, L) where L: Lock {
     };
 }
 
-/// A held lock that can be let go for the length of a wait and taken again, which is what a
-/// `CondVar` asks of the guard it is given. A `MutexGuard` is one.
+/// Interface for lock guards that can be temporarily released and re-acquired by a `CondVar`.
+/// Implemented by `MutexGuard`.
 pub const Relock = interface {
-    /// Lets go of the lock, which the guard still counts as its own.
+    /// Temporarily releases the underlying lock while keeping the guard marked held.
     pub const release = fn(&mut self): void;
-    /// Waits for the lock and takes it again.
+    /// Re-acquires the underlying lock.
     pub const retake = fn(&mut self): void;
 };
 
@@ -154,7 +151,7 @@ test MutexOver "gives its value to one guard at a time" {
     testing.expect(counter.try_lock().is_none(), "the lock is held")?;
     guard.unlock();
     testing.expect(!guard.is_held())?;
-    // A second `unlock` is what an early one followed by the deferred one comes to
+    // Repeated `unlock` is safe (matches explicit unlock followed by `defer`).
     guard.unlock();
 
     let mut second = testing.expect_some(counter.try_lock())?;
@@ -185,7 +182,7 @@ test MutexOver "crosses threads when its value does, and its guard never" {
     comptime testing.expect(@implements(Spun, std.Send))?;
     comptime testing.expect(@implements(Spun, std.Sync))?;
     comptime testing.expect(!@implements(Spun, std.Copy))?;
-    // A pointer isn't `Send`, and a mutex doesn't make it so
+    // Wrapping a non-`Send` type does not make it `Sync`.
     comptime testing.expect(!@implements(MutexOver(Borrowed, std.sync.SpinLock), std.Sync))?;
     comptime testing.expect(!@implements(Spun.Guard, std.Send))?;
     comptime testing.expect(!@implements(Spun.Guard, std.Owned))?;
@@ -204,7 +201,7 @@ test MutexOver "releases what its value owns" {
 }
 
 @cfg (std.os.HAS_BACKEND) {
-    /// A `T` behind a `std.sync.RawMutex`.
+    /// Mutual exclusion lock wrapping `T` over `std.sync.RawMutex`.
     pub const Mutex = fn(comptime T: type): type {
         return MutexOver(T, std.sync.RawMutex);
     };
@@ -287,7 +284,7 @@ test MutexOver "releases what its value owns" {
                         guard.get() = seen + 1;
                     });
                 }
-                // The body takes its turn as well, with `try_lock` where that gets in
+                // Main thread also participates, exercising both `try_lock` and `lock`.
                 if (counter.try_lock()) |mut guard| {
                     let seen = *guard.get();
                     explorer.pause();

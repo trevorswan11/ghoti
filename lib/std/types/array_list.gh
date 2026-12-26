@@ -35,7 +35,7 @@ const AllocError = mem.AllocError;
 
         /// Releases every item and all allocated memory, and resets the list to empty.
         ///
-        /// What the items own must have come from `allocator` too.
+        /// Any resources owned by the elements must also have been allocated with `allocator`.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
             if comptime (std.needs_deinit(T)) {
                 for (self.items) |&mut item| {
@@ -76,8 +76,8 @@ const AllocError = mem.AllocError;
 
         /// Returns a copy of the list in a new allocation with the same capacity.
         ///
-        /// Each item is cloned, or copied where it has nothing to release. When one fails, the
-        /// ones already made are released.
+        /// Each element is cloned (or copied bitwise if it requires no cleanup). If any clone
+        /// fails, elements already cloned are released.
         pub const clone = fn(&self, allocator: Allocator): Result(Self) where (clone_.is_item(T)) {
             let mut copy = Self.with_capacity(allocator, self.capacity)?;
             errdefer copy.deinit(allocator);
@@ -117,7 +117,7 @@ const AllocError = mem.AllocError;
         };
 
         /// Appends `item` to the end of the list in amortized O(1) time.
-        /// Invalidates element pointers if reallocation is needed. A failure releases `item`.
+        /// Invalidates element pointers if reallocation is needed. On failure, `item` is released.
         pub const push = fn(&mut self, allocator: Allocator, item: T): Result(void) {
             if (self.reserve(allocator, 1).is_err()) {
                 deinit_.discard(move item, allocator);
@@ -225,13 +225,14 @@ const AllocError = mem.AllocError;
         /// - Does nothing if `new_len > items.len`.
         /// - Equivalent to `clear` when `new_len == 0`.
         /// - Invalidates element pointers at and past `new_len`.
-        /// - Takes only elements with nothing to release. `truncate_with` takes any.
+        /// - Requires elements that do not need cleanup; use `truncate_with` otherwise.
         pub const truncate = fn(&mut self, new_len: usize): void where (!std.needs_deinit(T)) {
             if (new_len > self.items.len) return;
             self.items.len = new_len;
         };
 
-        /// `truncate`, releasing each element it removes.
+        /// Shortens the list to `new_len` elements, releasing each removed element with
+        /// `allocator`.
         pub const truncate_with = fn(&mut self, allocator: Allocator, new_len: usize): void {
             if (new_len > self.items.len) return;
             if comptime (std.needs_deinit(T)) {
@@ -244,12 +245,12 @@ const AllocError = mem.AllocError;
 
         /// Removes all elements while retaining capacity, invalidating all element pointers.
         ///
-        /// Takes only elements with nothing to release. `clear_with` takes any.
+        /// Requires elements that do not need cleanup; use `clear_with` otherwise.
         pub const clear = fn(&mut self): void where (!std.needs_deinit(T)) {
             self.items.len = 0;
         };
 
-        /// `clear`, releasing each element.
+        /// Removes all elements while retaining capacity, releasing each element with `allocator`.
         pub const clear_with = fn(&mut self, allocator: Allocator): void {
             self.truncate_with(allocator, 0);
         };
@@ -363,12 +364,13 @@ const AllocError = mem.AllocError;
 
 impl(T: type) std.Deinit for ArrayList(T) where (@sizeOf(T) > 0) {}
 
-// Items that borrow still do once copied, so a list of them has only its own `clone`
+// Only implement `Clone` when elements are `Clone + Deinit`; borrowing elements use the
+// inherent `clone` method.
 impl(T: type) std.Clone for ArrayList(
     T
 ) where T: std.Clone + std.Deinit, (@sizeOf(T) > 0 and clone_.is_item(T)) {}
 
-// The list owns its items, so it borrows only what they borrow
+// An `ArrayList` owns its buffer, so it is `Owned` whenever its element type is.
 impl(T: type) std.Owned for ArrayList(T) where T: std.Owned, (@sizeOf(T) > 0) {}
 
 test ArrayList "is never copied, nor is what holds one" {
@@ -376,7 +378,7 @@ test ArrayList "is never copied, nor is what holds one" {
     comptime testing.expect(!@implements(std.Option(ArrayList(u8)), std.Copy))?;
 }
 
-/// An item that borrows, as a slice's element can't itself be a reference
+/// Test element type containing a reference, since slices cannot hold references directly.
 @[testing] const Borrower = struct { at: &u8 };
 
 test ArrayList "crosses threads and outlives its maker as its items do" {
@@ -596,7 +598,7 @@ test ArrayList "clear and free" {
     testing.expect_equal(a.capacity, 0)?;
     testing.expect_equal(a.items.len, 0)?;
 
-    // The list is still usable afterwards
+    // The list remains usable after `clear_and_free`.
     a.push(allocator, 'q')?;
     testing.expect_equal(a.items[0], 'q')?;
     a.deinit(allocator);

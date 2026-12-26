@@ -1,4 +1,4 @@
-//! Lets a thread that holds a lock wait for something another thread changes under it.
+//! Condition variables for waiting on state changes protected by a lock.
 import std;
 @[testing] const testing = std.testing;
 
@@ -7,11 +7,12 @@ const Duration = std.time.Duration;
 const Lock = std.sync.Lock;
 const Relock = std.sync.Relock;
 
-/// A place to wait for a condition that other threads change under a lock, over the backend `B`.
+/// Condition variable over backend `B` for waiting on state guarded by a lock.
 ///
-/// A waiter holds the lock, finds the condition false, and calls `wait`, which lets go of the
-/// lock, blocks, and takes the lock again before it returns. A thread that makes the condition
-/// true under the same lock then calls `notify_one` or `notify_all`.
+/// A waiter acquires the lock, checks the predicate, and calls `wait` while the predicate is
+/// false. `wait` atomically releases the lock and blocks, then re-acquires the lock before
+/// returning. Another thread updates the state under the same lock and calls `notify_one` or
+/// `notify_all`.
 ///
 /// ```ghoti
 /// let mut guard = queue.lock();
@@ -21,26 +22,27 @@ const Relock = std.sync.Relock;
 /// }
 /// ```
 ///
-/// - A `wait` may return with no notification, so the condition is checked in a loop, which
-///   `wait_while` does
-/// - A notification reaches only threads already waiting. One sent while no thread waits is
-///   gone, which is why the condition lives under the lock and not in the `CondVar`
-/// - The waiters of one `CondVar` use the same lock, or a notification may reach a thread
-///   whose condition it didn't change
+/// - `wait` may return spuriously, so always re-check the predicate in a loop (or use
+///   `wait_while`).
+/// - Notifications are not buffered: signals sent with no thread waiting are lost, which is why
+///   the predicate must live under the lock.
+/// - All waiters on a given `CondVar` should use the same lock to avoid lost or misdirected
+///   wakeups.
 pub const CondVarOver = fn(comptime B: type): type where B: Backend {
     return struct {
-        /// Counts notifications. A waiter reads it under the lock and blocks only while it holds
-        /// what was read, so a notification between letting go and blocking isn't missed.
+        /// Notification sequence counter. Waiters read it under the lock and sleep only if it is
+        /// unchanged, preventing missed wakeups between unlocking and blocking.
         seq: B.Word,
 
         const Self = @This();
 
-        /// A condition variable with no thread waiting.
+        /// Creates a condition variable with no waiting threads.
         pub const new = fn(): Self {
             return .{ .seq = .new(0) };
         };
 
-        /// Lets go of the guard's lock, blocks until a notification, and takes the lock again.
+        /// Releases `guard`'s lock, blocks until notified, and re-acquires the lock before
+        /// returning.
         pub const wait = fn(&self, guard: &mut impl Relock): void {
             let seen = self.seq.load(.relaxed);
             guard.release();
@@ -48,8 +50,8 @@ pub const CondVarOver = fn(comptime B: type): type where B: Backend {
             guard.retake();
         };
 
-        /// Like `wait`, for at most `limit`. Returns false when that long passed with no
-        /// notification. The lock is taken again either way.
+        /// Like `wait`, but returns after at most `limit`. Returns `false` if the timeout expired
+        /// without notification. The lock is re-acquired in either case.
         pub const wait_timeout = fn(&self, guard: &mut impl Relock, limit: Duration): bool {
             let seen = self.seq.load(.relaxed);
             guard.release();
@@ -58,8 +60,8 @@ pub const CondVarOver = fn(comptime B: type): type where B: Backend {
             return notified;
         };
 
-        /// Waits for as long as `pending` says so of the value the guard reaches, and returns
-        /// with the lock held and `pending` false.
+        /// Repeatedly waits while `pending` returns `true` for the guarded value, returning with
+        /// the lock held and `pending` false.
         pub const wait_while = fn(
             &self,
             guard: &mut auto,
@@ -70,7 +72,7 @@ pub const CondVarOver = fn(comptime B: type): type where B: Backend {
             }
         };
 
-        /// `wait` for a thread that holds `lock` with no guard, as with a `RawMutex`.
+        /// Like `wait`, for a raw `Lock` held without a guard.
         pub const wait_raw = fn(&self, lock: &impl Lock): void {
             let seen = self.seq.load(.relaxed);
             lock.unlock();
@@ -78,7 +80,7 @@ pub const CondVarOver = fn(comptime B: type): type where B: Backend {
             lock.lock();
         };
 
-        /// `wait_timeout` for a thread that holds `lock` with no guard.
+        /// Like `wait_timeout`, for a raw `Lock` held without a guard.
         pub const wait_raw_timeout = fn(&self, lock: &impl Lock, limit: Duration): bool {
             let seen = self.seq.load(.relaxed);
             lock.unlock();
@@ -87,13 +89,13 @@ pub const CondVarOver = fn(comptime B: type): type where B: Backend {
             return notified;
         };
 
-        /// Wakes one waiting thread, if any waits.
+        /// Wakes one waiting thread, if any.
         pub const notify_one = fn(&self): void {
             _ = self.seq.fetch_add(1, .relaxed);
             B.wake_one(&self.seq);
         };
 
-        /// Wakes every waiting thread.
+        /// Wakes all waiting threads.
         pub const notify_all = fn(&self): void {
             _ = self.seq.fetch_add(1, .relaxed);
             B.wake_all(&self.seq);
@@ -119,7 +121,7 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
         let flag: std.sync.MutexOver(bool, std.sync.SpinLock) = .new(true);
         made.notify_all();
         let mut guard = flag.lock();
-        // The condition already holds, so nothing waits
+        // Predicate is already false, so `wait_while` returns immediately.
         made.wait_while(
             &mut guard,
             fn(pending: &mut bool): bool {
@@ -134,7 +136,7 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
 }
 
 @cfg (std.os.HAS_BACKEND) {
-    /// A place to wait for a condition that other threads change under a `Mutex` or a `RawMutex`.
+    /// OS-backed condition variable for use with `Mutex` or `RawMutex`.
     pub const CondVar = CondVarOver(std.sync.OsBackend);
 
     test CondVar "is shared between threads and never copied" {
@@ -144,7 +146,7 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
         comptime testing.expect(@implements(std.Mutex(u32).Guard, Relock))?;
     }
 
-    /// Puts `value` in what `slot` guards
+    /// Stores `value` in `slot` while holding its lock.
     @[testing] const put = fn(slot: &auto, value: u32): void {
         let mut guard = slot.lock();
         defer guard.unlock();
@@ -186,7 +188,7 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
         let mut guard = stock.lock();
         defer guard.unlock();
         let start = std.time.Instant.now();
-        // A wait may end early for no reason, so only the answer false says the time passed
+        // Loop to handle spurious wakeups until `wait_timeout` reports expiry (`false`).
         while (restocked.wait_timeout(&mut guard, .from_millis(20))) {}
         testing.expect(start.elapsed() >= Duration.from_millis(20))?;
         testing.expect(guard.is_held())?;
@@ -227,7 +229,7 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
         }
         testing.expect_equal(passed, WAITERS)?;
         gate.lock();
-        // A wait of no time only looks, and the lock is held again after it
+        // A zero timeout checks without blocking and leaves the lock held.
         testing.expect(!opened.wait_raw_timeout(&gate, .ZERO))?;
         testing.expect(!gate.try_lock())?;
         gate.unlock();
@@ -242,7 +244,7 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
         let filled: CondVarOver(Explored) = .new();
         let mut inside: u32 = 0;
         let mut taken: u32 = 0;
-        // A waiter whose notification was lost stays blocked, which fails the exploration
+        // A lost notification leaves the waiter blocked and fails the exploration.
         _ = explorer.explore(
             testing.allocator,
             .{},
@@ -279,7 +281,7 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
         testing.expect_equal(taken, 5)?;
     }
 
-    /// Two threads that each wait for `slot` to hold something, and take one of it
+    /// Spawns two threads that each wait until `slot` is non-zero and decrement it.
     @[testing] const takers = fn(
         run: &mut explorer.Run,
         slot: &Slot,

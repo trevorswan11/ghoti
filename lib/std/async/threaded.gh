@@ -1,4 +1,4 @@
-//! Runs tasks on several worker threads, from one queue.
+//! Multi-threaded work-queue executor and event loop.
 import std;
 @[testing] const testing = std.testing;
 
@@ -7,44 +7,43 @@ import "loop.gh" as event_loop;
 
 const Allocator = std.mem.Allocator;
 const AllocError = std.mem.AllocError;
-const Context = builtin.Context;
-const Option = builtin.Option;
-const Poll = builtin.Poll;
-const Waker = builtin.Waker;
+const Context = std.async.Context;
+const Option = std.Option;
+const Poll = std.async.Poll;
+const Waker = std.async.Waker;
 const OutputOf = combinators.Output;
 const Task = event_loop.Task;
 const TaskCore = event_loop.TaskCore;
 const Workers = std.thread.Workers;
 
-/// How many slots the core asks its allocator for at a time.
+/// Number of `Slot` entries allocated per block.
 const SLOT_BLOCK: usize = 64;
 
-/// Where a task stands with the workers. Only a thread that holds the core's lock reads or
-/// changes it.
+/// Lifecycle state of a task on a `ThreadedCore`. Protected by the core's lock.
 const State = enum : u8 {
-    /// Waiting to be woken
+    /// Idle; waiting for a wake.
     idle,
-    /// On the ready list, for a worker to take
+    /// Enqueued on the ready list for a worker to pick up.
     queued,
-    /// Being polled by a worker, which alone touches its future
+    /// Currently being polled by a single worker (exclusive access to the future).
     running,
-    /// Being polled, and woken meanwhile: it goes back on the list when the poll returns
+    /// Being polled and woken concurrently; re-queued when the current poll returns.
     notified,
-    /// Finished, or not a task at all
+    /// Finished, or unused (on the free list).
     done,
 };
 
-/// How a config sets up a `ThreadedCore`.
+/// Configuration for `ThreadedCore`.
 pub const CoreConfig = struct {
-    /// How many workers poll tasks. `.none` is one for each processor.
+    /// Number of worker threads (`.none` uses `W.default_threads()`).
     pub threads: std.Option(usize) = .none,
-    /// What the workers are named, each with its number after it
+    /// Base thread name; each worker appends `-<index>`.
     pub name: std.Option([]u8) = .none,
-    /// Bytes of stack for each worker
+    /// Stack size in bytes for each worker thread.
     pub stack_size: usize = 16 * 1024 * 1024,
 };
 
-/// What a thread that isn't a worker waits on for a future it polls itself
+/// Wait state used by a non-worker thread polling a future directly (e.g., `ThreadedCore.wait`).
 const Parked = fn(comptime B: type): type where B: std.sync.Backend {
     return struct {
         woken: B.Word,
@@ -57,30 +56,28 @@ const Parked = fn(comptime B: type): type where B: std.sync.Backend {
     };
 };
 
-/// The part of a multithreaded loop that decides which worker polls which task: the ready
-/// list, the workers that take from it, and every task's state, all behind one lock.
+/// Shared task scheduler for a multi-threaded executor: ready queue, worker threads, and task
+/// states protected by a single lock.
 ///
-/// - A task is polled by one worker at a time. A wake that comes while it is being polled puts
-///   it back on the list when that poll returns
-/// - A waker holds its task's slot and the slot's generation, as on a `Loop`, so a wake for a
-///   task that has ended does nothing
-/// - Cancelling marks the task and wakes it, and the worker that takes it next polls its
-///   cancellation
-/// - `W` is what starts the workers, so that a test can make them threads of an exploration
+/// - Each task is polled by at most one worker at a time; a wake during polling sets `.notified`
+///   so the task is re-queued when the poll returns.
+/// - Wakers hold a task's slot pointer and generation (as on `Loop`), so stale wakes are no-ops.
+/// - Cancellation sets `cancelling` and wakes the task; its next poll calls `poll_cancel`.
+/// - `W` supplies worker creation so tests can plug in deterministic virtual workers.
 pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
     return struct {
         lock: std.sync.RawMutexOver(B),
-        /// Where workers wait for a task
+        /// Signaled when tasks are enqueued or the core is closing.
         work: std.sync.CondVarOver(B),
         allocator: Allocator,
         mut ready_head: ^mut Slot,
         mut ready_tail: ^mut Slot,
         mut blocks: ^mut SlotBlock,
         mut free_slots: ^mut Slot,
-        /// How many tasks are allocated
+        /// Number of live allocated tasks.
         mut tasks: usize,
         mut closed: bool,
-        /// What joins each worker, in the order they were started
+        /// Join handles for spawned workers, in startup order.
         mut handles: []mut std.Option(W.Handle),
         mut started: usize,
         name: std.Option([]u8),
@@ -89,15 +86,15 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         const Self = @This();
         const B = W.Backend;
 
-        /// What a task's waker points at, kept until the core is let go
+        /// Stable waker target kept in pool blocks until `ThreadedCore.destroy`.
         const Slot = struct {
-            /// Which of the tasks that have had this slot it belongs to now
+            /// Generation counter incremented on slot reuse to invalidate stale wakers.
             generation: usize,
             state: State,
             core: ^Self,
-            /// The task, while one has the slot
+            /// Occupying task header, or null when free.
             header: ^mut Header,
-            /// The next slot on the ready list, or the next free one
+            /// Intrusive link for either the ready queue or the free list.
             next: ^mut Slot,
         };
 
@@ -106,14 +103,14 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             slots: [SLOT_BLOCK]Slot,
         };
 
-        /// The part of a task that doesn't depend on its future's type
+        /// Type-erased header embedded at the start of every task allocation.
         const Header = struct {
             core: TaskCore,
             owner: ^Self,
             slot: ^mut Slot,
-            /// Polls the task, or its cancellation, and says whether it finished
+            /// Polls the task (or `poll_cancel` when `cancelling`); returns `true` when finished.
             step: extern fn(header: ^mut Header, cx: ^mut Context, cancelling: bool): bool,
-            /// Frees the task's memory
+            /// Frees the task allocation.
             destroy: extern fn(header: ^mut Header): void,
             finished: bool,
             cancelling: bool,
@@ -121,7 +118,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             joiner: Option(Waker),
         };
 
-        /// A task's header, future and output, as one allocation
+        /// Single heap allocation containing a task's header, future, and optional output.
         const Box = fn(comptime F: type): type {
             return struct {
                 header: Header,
@@ -159,8 +156,8 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             };
         };
 
-        /// A core with `config`'s workers, which start as soon as it is made. It is made in
-        /// place, on the heap, since its workers and every waker point at it.
+        /// Allocates a `ThreadedCore` on the heap and starts its worker threads immediately.
+        /// Heap-allocated because workers and wakers hold stable pointers to it.
         pub const create = fn(allocator: Allocator, config: CoreConfig): std.Result(
             ^mut Self,
             AllocError
@@ -197,7 +194,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                     .{ .at = @ptrCast(^mut opaque, core), .run = work_loop };
                 let worker = W.start(allocator, entry, name, core.stack_size);
                 let .some(|handle|) = move worker else {
-                    // With at least one worker the core does its job, more slowly
+                    // Proceed with fewer workers as long as at least the first started.
                     if (i == 0) {
                         allocator.free(handles);
                         return .err(.out_of_memory);
@@ -210,8 +207,8 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             return .ok(core);
         };
 
-        /// Stops the workers once the ready list is empty, joins them, and frees the core.
-        /// Every task has been awaited, cancelled or detached and has finished by then.
+        /// Marks the core closed, joins all workers after draining the ready queue, and frees the
+        /// core. All tasks must have finished (panics in safe builds if `tasks != 0`).
         pub const destroy = fn(core: ^mut Self): void {
             core.lock.lock();
             core.closed = true;
@@ -234,19 +231,19 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             allocator.destroy(core);
         };
 
-        /// How many workers poll tasks
+        /// Returns the number of running worker threads.
         pub const workers = fn(&self): usize {
             return self.started;
         };
 
-        /// How many tasks there are that haven't been freed, as of now
+        /// Returns the current number of live (unfreed) tasks.
         pub const task_count = fn(&self): usize {
             self.lock.lock();
             defer self.lock.unlock();
             return self.tasks;
         };
 
-        /// Starts `future` as a task, which a worker polls first as soon as one is free
+        /// Spawns `future` onto the ready queue and returns a handle to await or cancel it.
         pub const spawn = fn(&self, future: auto): std.Result(
             Task(OutputOf(@TypeOf(future))),
             AllocError
@@ -287,8 +284,8 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             return .ok(.from_core(^mut task.header.core, ^mut task.output));
         };
 
-        /// Polls `future` on the calling thread until it is ready, blocking between polls.
-        /// It is for a thread that isn't one of the workers, to wait for what they do.
+        /// Polls `future` on the calling thread until ready, blocking between polls.
+        /// Intended for non-worker threads waiting on tasks.
         pub const wait = fn(&self, future: auto): OutputOf(@TypeOf(future)) {
             let mut running = move future;
             let mut parked: Parked(B) = .{ .woken = .new(1) };
@@ -307,7 +304,8 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             }
         };
 
-        /// A slot for a new task, for a caller that holds the lock
+        /// Pops a `Slot` from the free list (growing by `SLOT_BLOCK` if empty).
+        /// Caller must hold `self.lock`.
         const take_slot = fn(&self): std.Result(^mut Slot, AllocError) {
             if (self.free_slots == nullptr) {
                 let block = self.allocator.create(SlotBlock)?;
@@ -330,14 +328,14 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             return .ok(slot);
         };
 
-        /// Puts a queued slot at the back of the ready list, for a caller that holds the lock
+        /// Appends `slot` to the ready queue. Caller must hold `self.lock`.
         const push = fn(&self, slot: ^mut Slot): void {
             slot.next = nullptr;
             if (self.ready_tail == nullptr) self.ready_head = slot else self.ready_tail.next = slot;
             self.ready_tail = slot;
         };
 
-        /// What a task's waker calls, from any thread
+        /// Waker callback safe to call from any thread.
         const wake_slot = fn(ctx: ^mut opaque, token: usize) callconv(.c): void {
             let slot = @ptrCast(^mut Slot, ctx);
             let core = slot.core;
@@ -356,7 +354,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             if (queued) core.work.notify_one();
         };
 
-        /// What each worker runs until the core closes
+        /// Worker thread entry point; polls queued tasks until `closed` and the queue is empty.
         const work_loop = fn(at: ^mut opaque) callconv(.c): void {
             let core = @ptrCast(^Self, at);
             loop {
@@ -390,7 +388,8 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             }
         };
 
-        /// What a worker does with a task once its poll has returned
+        /// Updates task state after a poll: re-queues on concurrent wake, or finalizes and wakes
+        /// its joiner.
         const settle = fn(&self, slot: ^mut Slot, header: ^mut Header, finished: bool): void {
             let mut requeued = false;
             let mut joiner: Option(Waker) = .none;
@@ -400,7 +399,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 header.finished = true;
                 slot.state = .done;
                 joiner = std.mem.replace(&mut header.joiner, .none);
-                // No handle is left to free a detached task
+                // Detached tasks have no handle left, so the worker frees them here.
                 if (header.detached) {
                     self.give_back(slot);
                     freed = true;
@@ -421,7 +420,8 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             }
         };
 
-        /// Takes a slot back from a task that is being freed, for a caller that holds the lock
+        /// Returns `slot` to the free list and increments its generation.
+        /// Caller must hold `self.lock`.
         const give_back = fn(&self, slot: ^mut Slot): void {
             slot.generation +%= 1;
             slot.state = .done;
@@ -449,7 +449,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             owner.lock.lock();
             if (!header.cancelling and !header.finished) {
                 header.cancelling = true;
-                // The mark alone reaches a task that is being polled, at its next poll
+                // A running task observes `cancelling` when re-polled; `.notified` re-queues it.
                 if (slot.state == .idle) {
                     slot.state = .queued;
                     owner.push(slot);
@@ -498,36 +498,35 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
     const Timer = event_loop.Timer;
     const Core = ThreadedCore(std.thread.OsWorkers);
 
-    /// How a `ThreadedLoop` is set up.
+    /// Configuration for `ThreadedLoop`.
     pub const ThreadedConfig = struct {
-        /// How many workers poll tasks. `.none` is one for each processor.
+        /// Number of worker threads (`.none` uses the OS default).
         pub threads: std.Option(usize) = .none,
-        /// Bytes of stack for each worker
+        /// Stack size in bytes for each worker thread.
         pub stack_size: usize = 16 * 1024 * 1024,
     };
 
-    /// Why a `ThreadedLoop` couldn't be made: the OS refused its poller, or there was no memory
+    /// Error returned by `ThreadedLoop.init`.
     pub const InitError = std.io.Error || AllocError;
 
-    /// What the thread in `run` owns and the workers reach: the timers and the poller, behind
-    /// one lock that the thread in `run` holds while it waits for I/O.
+    /// Shared timer and poller state driven by the `run` thread and accessed by workers under
+    /// `lock` (held across `poller.wait`).
     const Io = struct {
         lock: std.sync.RawMutex,
         mut timers: event_loop.TimerList,
         mut poller: event_loop.Poller,
-        /// How many threads want the lock, which the thread in `run` makes way for
+        /// Count of worker threads requesting `lock` so the `run` thread yields to them.
         wanted: std.Atomic(usize),
-        /// Whether the thread in `run` is in the poller, or about to be
+        /// Whether the `run` thread is blocked in (or about to enter) `poller.wait`.
         waiting: std.Atomic(bool),
-        /// Set by the root future's waker
+        /// Set by the root future's waker.
         root_woken: std.Atomic(bool),
-        /// How many wakes are promised from outside the loop
+        /// Count of outstanding external wakes registered via `expect_wake`.
         outside: std.Atomic(usize),
         mut blocking: std.thread.Pool,
         allocator: Allocator,
 
-        /// Takes the lock from a thread that isn't the one in `run`, which is woken from the
-        /// poller to give it up
+        /// Acquires `lock` from a non-`run` thread, nudging the poller if `run` is sleeping.
         const enter = fn(&self): void {
             _ = self.wanted.fetch_add(1, .seq_cst);
             if (self.waiting.load(.seq_cst)) self.poller.nudge();
@@ -539,7 +538,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             _ = self.wanted.fetch_sub(1, .seq_cst);
         };
 
-        /// Wakes the thread in `run` if it is in the poller
+        /// Nudges the poller if the `run` thread is sleeping.
         const rouse = fn(&self): void {
             if (self.waiting.load(.seq_cst)) self.poller.nudge();
         };
@@ -551,7 +550,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    /// An event loop whose tasks run on several worker threads.
+    /// Multi-threaded event loop running spawned tasks across worker threads.
     ///
     /// ```ghoti
     /// let mut ev: std.async.ThreadedLoop = .init(allocator, .{})?;
@@ -559,25 +558,25 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
     /// let out = ev.run(serve(&ev))?;
     /// ```
     ///
-    /// - It is an `Executor`, as `Loop` is, so code written against the interface runs on both
-    /// - `spawn` takes a future that is `Send`, since any worker may poll it, and two tasks may
-    ///   run at the same moment. It may borrow, as on a `Loop`: a task finishes before what it
-    ///   borrows goes away, the loop itself included
-    /// - The thread that calls `run` polls the future it is given and drives the timers and
-    ///   the I/O. That future need not be `Send`. Timers fire only while `run` is running
-    /// - `allocator` is used from every thread, so it must be safe for that
+    /// - Implements `Executor`, so code written against `Executor` works with both `Loop` and
+    ///   `ThreadedLoop`.
+    /// - `spawn` requires `Send` futures because tasks may run concurrently on any worker thread.
+    ///   Futures may still borrow data that outlives the task (including the loop itself).
+    /// - The thread calling `run` polls the root future (need not be `Send`) and drives timers
+    ///   and I/O. Timers only fire while `run` is executing.
+    /// - `allocator` is shared across all threads and must be thread-safe.
     @[move_only] pub const ThreadedLoop = struct {
         core: ^mut Core,
         io: ^mut Io,
 
-        /// A loop with `config`'s workers started
+        /// Initializes a `ThreadedLoop` and starts its worker threads.
         pub const init = fn(allocator: Allocator, config: ThreadedConfig): std.Result(
             ThreadedLoop,
             InitError
         ) {
             let io = allocator.create(Io)?;
             errdefer allocator.destroy(io);
-            // Each part is made in place, so that what was made is undone if a later one fails
+            // Initialize fields in place so `errdefer` tears down already-created resources on err.
             io.poller = event_loop.Poller.init()?;
             errdefer io.poller.deinit(allocator);
             io.blocking = std.thread.Pool.new(
@@ -607,34 +606,34 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             return .ok(.{ .core = core, .io = io });
         };
 
-        /// Lets the loop go: blocking calls still running end first, then the workers. Every
-        /// task has been awaited, cancelled or detached and has finished by then.
+        /// Joins in-flight blocking calls, stops and joins worker threads, and frees loop state.
+        /// All tasks must have finished.
         pub const deinit = fn(&mut self): void {
             let io = std.mem.replace(&mut self.io, nullptr);
             if (io == nullptr) return;
-            // A call that is still running wakes a task when it returns
+            // Drain blocking calls before destroying workers since they may wake tasks on finish.
             io.blocking.deinit();
             Core.destroy(std.mem.replace(&mut self.core, nullptr));
             io.poller.deinit(io.allocator);
             io.allocator.destroy(io);
         };
 
-        /// The time on the OS's monotonic clock
+        /// Returns the current time on the OS monotonic clock.
         pub const now = fn(&self): Instant {
             _ = self;
             return .now();
         };
 
-        /// How many workers poll tasks
+        /// Returns the number of running worker threads.
         pub const workers = fn(&self): usize {
             return self.core.workers();
         };
 
-        /// Polls `future` on the calling thread until it is ready, and runs the loop's timers
-        /// and I/O meanwhile, while the workers run its tasks.
+        /// Polls `future` on the calling thread until ready while driving timers and I/O and
+        /// letting worker threads execute spawned tasks.
         ///
-        /// It panics if `future` is pending with nothing left that could wake it: no task, no
-        /// timer, no I/O, and no wake expected from outside.
+        /// Panics if `future` is pending with no remaining tasks, timers, I/O waiters, or expected
+        /// external wakes.
         pub const run = fn(&self, future: auto): std.Result(
             OutputOf(@TypeOf(future)),
             std.io.Error
@@ -652,7 +651,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                         .pending => {},
                     }
                 }
-                // Each due timer is taken under the lock and woken outside it
+                // Pop each due timer under the lock, then wake it after unlocking.
                 loop {
                     io.lock.lock();
                     let due = io.timers.pop_due(Instant.now());
@@ -662,7 +661,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 }
 
                 io.lock.lock();
-                // A thread that wants the lock said so before it asked, and gets it first
+                // Yield to workers that signaled `wanted` before blocking on `lock`.
                 if (io.root_woken.load(.seq_cst) or io.wanted.load(.seq_cst) != 0) {
                     io.lock.unlock();
                     if (io.wanted.load(.seq_cst) != 0) std.thread.yield_now();
@@ -670,8 +669,8 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 }
                 let idle = io.timers.is_empty() and io.poller.waiting == 0 and
                     io.outside.load(.seq_cst) == 0;
-                // A task wakes whoever waits for it before it is freed, so the flag is read
-                // after the count: no task left and no wake means none is coming
+                // Check `root_woken` after `task_count() == 0`; a task wakes its waiter before
+                // freeing itself, so zero tasks plus no wake means nothing can wake the root.
                 if (idle and self.core.task_count() == 0 and !io.root_woken.load(.seq_cst)) {
                     io.lock.unlock();
                     @panic("the loop has nothing left that could wake the future it runs");
@@ -689,8 +688,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             }
         };
 
-        /// Starts `future` as a task of its own on the workers, and gives the handle that
-        /// awaits its output
+        /// Spawns `future` onto the worker pool and returns a handle to await or cancel it.
         pub const spawn = fn(&self, future: auto): std.Result(
             Task(OutputOf(@TypeOf(future))),
             AllocError
@@ -698,7 +696,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             return self.core.spawn(move future);
         };
 
-        /// A future that completes after `duration`, starting on its first poll
+        /// Returns a future that completes after `duration`, starting on first poll.
         pub const sleep = fn(&self, duration: Duration): ThreadedSleep {
             return .{
                 .io = self.io,
@@ -707,7 +705,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             };
         };
 
-        /// A group with no tasks in it yet
+        /// Creates an empty task group.
         pub const group = fn(&self): ThreadedGroup {
             return .{
                 .core = self.core,
@@ -719,12 +717,12 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             };
         };
 
-        /// A future that waits until `fd` is ready for `interest`
+        /// Returns a future that waits until `fd` is ready for `interest`.
         pub const ready_for = fn(&self, fd: i32, interest: Interest): ThreadedReadyFor {
             return .{ .io = self.io, .fd = fd, .interest = interest };
         };
 
-        /// Stops watching `fd` before it is closed, with no task waiting on it
+        /// Unregisters `fd` before closing. No task may be waiting on it.
         pub const forget = fn(&self, fd: i32): void {
             self.io.enter();
             self.io.poller.forget(fd);
@@ -740,7 +738,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             self.io.rouse();
         };
 
-        /// The pool `blocking` runs its calls on, apart from the workers that poll tasks
+        /// Returns the dedicated blocking thread pool (separate from async workers).
         pub const blocking_pool = fn(&self): std.Result(&std.thread.Pool, AllocError) {
             return .ok(&self.io.blocking);
         };
@@ -752,7 +750,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         const ReadyFor = ThreadedReadyFor;
     }
 
-    // Everything it reaches is behind a lock or atomic
+    // All shared state is protected by locks or atomics.
     impl std.Send for ThreadedLoop {}
 
     impl std.Sync for ThreadedLoop {}
@@ -775,7 +773,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 self.io.leave();
                 return .pending;
             }
-            // The thread in `run` takes a due timer off the list under the same lock
+            // The `run` thread unlinks due timers under `io.lock`.
             self.io.enter();
             defer self.io.leave();
             if (!self.timer.linked) return .ready;
@@ -783,7 +781,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             return .pending;
         };
 
-        /// Cancels at once. `.some` if the time had already passed.
+        /// Cancels immediately; returns `.some` if the deadline had already passed.
         pub const poll_cancel = fn(&mut self, _: &mut Context): Poll(Option(void)) {
             if (!self.started) return .ready(.none);
             if (self.duration == Duration.ZERO) return .ready(.some);
@@ -797,11 +795,11 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for ThreadedSleep {
+    impl std.async.Future for ThreadedSleep {
         const Output = void;
     }
 
-    // It reaches the loop's timers, which are locked
+    // Timer state is guarded by `io.lock`.
     impl std.Send for ThreadedSleep {}
 
     /// Future returned by `ThreadedLoop.ready_for`
@@ -827,7 +825,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             return .ready(.ok);
         };
 
-        /// Disarms at once. `.some(.ok)` if the descriptor became ready anyway.
+        /// Disarms immediately; returns `.some(.ok)` if the descriptor became ready anyway.
         pub const poll_cancel = fn(
             &mut self,
             cx: &mut Context,
@@ -845,13 +843,87 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for ThreadedReadyFor {
+    impl std.async.Future for ThreadedReadyFor {
         const Output = std.Result(void, std.io.Error);
     }
 
     impl std.Send for ThreadedReadyFor {}
 
-    /// A task's place in its group's list, which lives in the task and so never moves
+    @cfg (os == .windows) {
+        const iocp = std.async.iocp;
+
+        /// Future returned by `ThreadedLoop.completed` for an in-flight overlapped operation.
+        pub const ThreadedCompleted = struct {
+            io: ^Io,
+            op: &mut iocp.Completion,
+
+            pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(
+                usize,
+                std.io.Error,
+            )) {
+                // The `run` thread writes completion fields under `io.lock`.
+                self.io.enter();
+                defer self.io.leave();
+                if (self.op.done) return .ready(self.op.result());
+                self.op.waker = .some(cx.waker);
+                return .pending;
+            };
+
+            /// Requests cancellation and waits for completion.
+            /// Returns `.none` if cancelled, or `.some(result)` if it completed anyway.
+            pub const poll_cancel = fn(
+                &mut self,
+                cx: &mut Context,
+            ): Poll(Option(std.Result(usize, std.io.Error))) {
+                self.io.enter();
+                defer self.io.leave();
+                if (!self.op.done) {
+                    if (!self.op.cancel_asked) {
+                        self.op.cancel_asked = true;
+                        std.os.backend.cancel_io(self.op.handle, ^mut self.op.overlapped);
+                    }
+                    self.op.waker = .some(cx.waker);
+                    return .pending;
+                }
+                if (self.op.status == iocp.STATUS_CANCELLED) return .ready(.none);
+                return .ready(.some(self.op.result()));
+            };
+        };
+
+        impl std.async.Future for ThreadedCompleted {
+            const Output = std.Result(usize, std.io.Error);
+        }
+
+        impl std.Send for ThreadedCompleted {}
+
+        impl iocp.Completions for ThreadedLoop {
+            const Completed = ThreadedCompleted;
+
+            /// Associates handle `h` with the loop's completion port.
+            pub const associate = fn(
+                &self,
+                h: std.os.backend.Handle,
+            ): std.Result(void, std.io.Error) {
+                self.io.enter();
+                defer self.io.leave();
+                return self.io.poller.associate(h);
+            };
+
+            /// Returns a future waiting for the already-started overlapped operation `op`.
+            pub const completed = fn(&self, op: &mut iocp.Completion): ThreadedCompleted {
+                self.io.enter();
+                // The operation may already have completed on the `run` thread.
+                if (!op.done) {
+                    op.counted = true;
+                    self.io.poller.waiting += 1;
+                }
+                self.io.leave();
+                return .{ .io = self.io, .op = op };
+            };
+        }
+    }
+
+    /// Intrusive list node stored inside each grouped task (pinned in place).
     const Member = struct {
         next: ^mut Member,
         prev: ^mut Member,
@@ -859,23 +931,23 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         linked: bool,
     };
 
-    /// A set of tasks on a `ThreadedLoop` that are waited for or cancelled together. Their
-    /// outputs are discarded.
+    /// Collection of tasks on a `ThreadedLoop` awaited or cancelled together; outputs are
+    /// discarded.
     ///
-    /// It is pinned, since each of its tasks points back at it: declare it where it stays,
-    /// often with `defer group.cancel().await`.
+    /// Pinned in place because tasks hold pointers back to the group (typically paired with
+    /// `defer group.cancel().await`).
     @[pinned] pub const ThreadedGroup = struct {
         core: ^Core,
         lock: std.sync.RawMutex,
-        /// The tasks that have been polled at least once and haven't finished
+        /// Intrusive list of unfinished tasks that have been polled at least once.
         mut members: ^mut Member,
-        /// The tasks that haven't finished, polled yet or not
+        /// Count of unfinished tasks, including those not yet polled.
         mut count: usize,
         mut cancelling: bool,
-        /// Who waits for the group to be empty
+        /// Waker notified when `count` reaches zero.
         mut waiter: Option(Waker),
 
-        /// Starts `future` as a task of the group
+        /// Spawns `future` into this group.
         pub const spawn = fn(&mut self, future: auto): std.Result(void, AllocError) where
             @TypeOf(future): std.Send {
             self.lock.lock();
@@ -896,24 +968,24 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             return .ok;
         };
 
-        /// How many of the group's tasks haven't finished
+        /// Returns the number of unfinished tasks in the group.
         pub const len = fn(&self): usize {
             self.lock.lock();
             defer self.lock.unlock();
             return self.count;
         };
 
-        /// A future that waits for every task, those spawned while it waits among them
+        /// Returns a future waiting for all tasks (including any spawned while waiting).
         pub const wait = fn(&mut self): ThreadedGroupWait {
             return .{ .group = ^*self, .cancelling = false };
         };
 
-        /// A future that cancels every task and waits for them to stop
+        /// Returns a future that cancels all tasks and waits for them to stop.
         pub const cancel = fn(&mut self): ThreadedGroupWait {
             return .{ .group = ^*self, .cancelling = true };
         };
 
-        /// Marks the group as cancelling and wakes each task, which polls its cancellation next
+        /// Marks the group as cancelling and wakes linked tasks so they poll cancellation next.
         const cancel_all = fn(&self): void {
             self.lock.lock();
             self.cancelling = true;
@@ -925,20 +997,20 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    /// Where a group is, for its tasks
+    /// `Send` pointer wrapper giving tasks access to their owning group.
     const GroupReach = struct { at: ^ThreadedGroup };
 
-    // The group is locked, and outlives its tasks
+    // Group fields are guarded by `group.lock`, and the group outlives its tasks.
     impl std.Send for GroupReach {}
 
-    /// A group's task: the future it was given, and its place in the group
+    /// Wrapper future linking a spawned task into its `ThreadedGroup`.
     const InGroup = fn(comptime F: type): type {
         return struct {
             group: GroupReach,
             inner: F,
             member: Member,
 
-            /// Notes who to wake for a cancel, and says whether one has come
+            /// Links this node on first poll, records its waker, and returns `group.cancelling`.
             const check_in = fn(&mut self, cx: &mut Context): bool {
                 let group = self.group.at;
                 group.lock.lock();
@@ -954,7 +1026,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 return group.cancelling;
             };
 
-            /// Leaves the group, and wakes whoever waits for it once it is empty
+            /// Unlinks this node, decrements `count`, and wakes `group.waiter` if now empty.
             const check_out = fn(&mut self): void {
                 let group = self.group.at;
                 group.lock.lock();
@@ -995,7 +1067,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 };
             };
 
-            /// Polls the future's cancellation, and leaves the group when it has stopped
+            /// Polls `inner.poll_cancel` and checks out once stopped.
             const stop = fn(&mut self, cx: &mut Context): Poll(void) {
                 match (self.inner.poll_cancel(cx)) {
                     .ready(|out|) => {
@@ -1010,18 +1082,18 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl(F: type) builtin.Future for InGroup(F) {
+    impl(F: type) std.async.Future for InGroup(F) {
         const Output = void;
     }
 
-    // Its place in the group is only touched under the group's lock
+    // Group list links are only accessed under `group.lock`.
     impl(F: type) std.Send for InGroup(F) where F: std.Send {}
 
     /// Future returned by `ThreadedGroup.wait` and `cancel`
     pub const ThreadedGroupWait = struct {
         group: ^ThreadedGroup,
         cancelling: bool,
-        /// Whether the cancel has been sent
+        /// Whether `cancel_all` has already been called.
         sent: bool = false,
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
@@ -1050,7 +1122,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for ThreadedGroupWait {
+    impl std.async.Future for ThreadedGroupWait {
         const Output = void;
     }
 
@@ -1063,8 +1135,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
     const Virtual = ThreadedCore(explorer.VirtualWorkers);
     const Real = ThreadedCore(std.thread.OsWorkers);
 
-    /// What an exploration's tasks record, with no protection of its own: only one thread of
-    /// an exploration runs at a time
+    /// Unsynchronized per-task trace recorded under the single-threaded concurrency explorer.
     const Seen = struct {
         inside: u32 = 0,
         polls: u32 = 0,
@@ -1072,15 +1143,15 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         overlapped: bool = false,
     };
 
-    /// A reference to what a test's tasks share, which the test outlives them with
+    /// `Send` pointer wrapper for test state that outlives spawned tasks.
     const Reach = fn(comptime T: type): type {
         return struct { at: ^mut T };
     };
 
     impl(T: type) std.Send for Reach(T) {}
 
-    /// Is pending `turns` times, waking itself each time, then gives `value`. Every poll
-    /// checks that no other worker is in a poll of the same future.
+    /// Returns `.pending` `turns` times (waking itself each time), then resolves to `value`.
+    /// Checks that concurrent polls of the same future never overlap.
     const Turns = struct {
         seen: Reach(Seen),
         turns: u32,
@@ -1101,7 +1172,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 return .ready(self.value);
             }
             self.turns -= 1;
-            // Woken first, so that a worker free to take it has the rest of this poll to do so
+            // Wake before pausing so another worker can race with the remainder of this poll.
             cx.waker.wake();
             self.enter();
             return .pending;
@@ -1114,11 +1185,11 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for Turns {
+    impl std.async.Future for Turns {
         const Output = u32;
     }
 
-    /// Never ready by itself: it waits for a cancel, having left its waker for the test
+    /// Never completes on its own; records its waker and waits to be cancelled.
     const Stuck = struct {
         seen: Reach(Seen),
         kept: Reach(Option(Waker)),
@@ -1136,12 +1207,12 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for Stuck {
+    impl std.async.Future for Stuck {
         const Output = u32;
     }
 
     test ThreadedCore "polls a task on one worker at a time and loses no wake, in every order" {
-        // One record for each task: two tasks may well be polled at once, on two workers
+        // Separate `Seen` per task since distinct tasks may be polled simultaneously.
         let mut seen: Seen = .{};
         let mut other: Seen = .{};
         let mut total: u32 = 0;
@@ -1157,7 +1228,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                     explorer.check(false, "no memory for the core");
                     return;
                 }
-                // Each wakes itself while it is being polled, which must bring it back
+                // Self-wakes during polling must cause the task to be re-queued.
                 let first =
                     core.spawn(Turns{ .seen = .{ .at = ^mut seen }, .turns = 1, .value = 1 });
                 let second =
@@ -1165,7 +1236,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 let .ok(|one|) = move first else return;
                 let .ok(|two|) = move second else return;
                 total = core.wait(move one) + core.wait(move two);
-                // Workers that never end leave this waiting, which fails the schedule
+                // Hangs if workers fail to exit, failing the explored schedule.
                 Virtual.destroy(core);
                 explorer.check(
                     !seen.overlapped and !other.overlapped,
@@ -1200,11 +1271,11 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                     .kept = .{ .at = ^mut kept },
                 });
                 let .ok(|task|) = move stuck else return;
-                // The cancel may come before the first poll, during it, or after
+                // Cancellation may arrive before, during, or after the first poll.
                 let out = core.wait((move task).cancel());
                 explorer.check(out.is_none(), "a task that never finishes gave a value");
                 explorer.check(seen.cancels == 1, "the cancellation ran twice, or never");
-                // Its waker is behind its slot by now, and wakes nothing
+                // Slot generation has advanced, so the stale waker must be a no-op.
                 if (kept) |stale| stale.wake();
                 Virtual.destroy(core);
             },
@@ -1230,7 +1301,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                     core.spawn(Turns{ .seen = .{ .at = ^mut seen }, .turns = 2, .value = 0 });
                 let .ok(|task|) = move loose else return;
                 (move task).detach();
-                // A second task that finishes after the first has started tells when to go on
+                // Wait on a second task so the detached task can run before shutdown.
                 let last = core.spawn(Turns{
                     .seen = .{ .at = ^mut waited_seen },
                     .turns = 3,
@@ -1238,7 +1309,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 });
                 let .ok(|waited|) = move last else return;
                 _ = core.wait(move waited);
-                // `destroy` lets the workers finish what is queued before they end
+                // `destroy` drains the ready queue before joining workers.
                 Virtual.destroy(core);
                 explorer.check(seen.polls == 3, "the detached task didn't run to its end");
                 explorer.check(
@@ -1277,7 +1348,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         testing.expect_equal(total, TASKS * 4950 + 100 * (TASKS * (TASKS - 1) / 2))?;
     }
 
-    /// A future that holds a pointer, which is not `Send`
+    /// Non-`Send` future holding a raw pointer.
     const Local = struct {
         at: ^u32,
 
@@ -1290,7 +1361,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for Local {
+    impl std.async.Future for Local {
         const Output = u32;
     }
 
@@ -1310,7 +1381,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
 @cfg (std.os.HAS_BACKEND and testing) {
     const Small: ThreadedConfig = .{ .threads = .some(4), .stack_size = 256 * 1024 };
 
-    /// Written against any executor: spawns, sleeps, times out, groups and blocks
+    /// Exercises spawning, sleeping, timeouts, groups, and blocking calls via `Executor`.
     const on_any = async fn(ev: &impl Executor): std.Result(u64, AllocError) {
         let double = ev.spawn(async fn(): u64 {
             return 21 * 2;
@@ -1340,7 +1411,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         testing.expect_equal(single.run(on_any(&single))??, 143)?;
     }
 
-    /// Records the order things happened in, from any worker
+    /// Thread-safe event log recording completion tags in order.
     const Order = struct {
         entries: std.Mutex([16]u32) = .new(@splat(0)),
         len: std.Atomic(usize) = .new(0),
@@ -1395,7 +1466,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
     const fan_out = async fn(ev: &ThreadedLoop, count: u64): std.Result(u64, AllocError) {
         let mut total: u64 = 0;
         let mut at: u64 = 0;
-        // Batches, so that a great many tasks don't all wait on one stack frame
+        // Spawn in fixed-size batches to bound stack usage.
         while (at < count) {
             let mut batch: [32]Option(Task(u64)) = @splat(.none);
             let size = @min(32, count - at);
@@ -1439,7 +1510,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         return .ok(started * 100 + tasks.len());
     };
 
-    /// Counts when it is let go, finished or cancelled
+    /// Increments `stopped` on exit via `defer` (normal completion or cancellation).
     const count_stops = async fn(ev: &ThreadedLoop, stopped: &std.Atomic(u32), ms: u64): void {
         defer _ = stopped.fetch_add(1, .seq_cst);
         ev.sleep(Duration.from_millis(ms)).await;
@@ -1468,7 +1539,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
 
         let stopped: std.Atomic(u32) = .new(0);
         let start = Instant.now();
-        // One had finished before the cancel, and the rest ran their cleanup because of it
+        // One task completed before cancellation; the remaining six ran cleanup on cancel.
         testing.expect_equal(ev.run(group_cancels(&ev, &stopped))??, 1)?;
         testing.expect_equal(stopped.load(.seq_cst), 7)?;
         testing.expect(
@@ -1477,7 +1548,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         )?;
     }
 
-    /// Spins on a worker until told to stop, so that a cancel finds it mid-poll
+    /// Yields continuously until `stop` is set so cancellation races with active polling.
     const busy = async fn(stop: &std.Atomic(bool), polls: &std.Atomic(u32)): u32 {
         while (!stop.load(.seq_cst)) {
             _ = polls.fetch_add(1, .relaxed);
@@ -1493,7 +1564,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         polls: &std.Atomic(u32),
     ): std.Result(Option(u32), AllocError) {
         let task = ev.spawn(busy(stop, polls))?;
-        // It is being polled over and over on a worker while this thread cancels it
+        // Wait until the worker is actively polling `busy` before cancelling.
         while (polls.load(.relaxed) < 50) {
             ev.sleep(Duration.from_millis(1)).await;
         }
@@ -1506,13 +1577,13 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         for (0..testing.scaled(20, 2000)) |_| {
             let stop: std.Atomic(bool) = .new(false);
             let polls: std.Atomic(u32) = .new(0);
-            // A task that never stops by itself gives nothing when it is cancelled
+            // Cancelling a non-terminating task returns `.none`.
             testing.expect_equal(ev.run(cancel_running(&ev, &stop, &polls))??, .none)?;
         }
         testing.expect_equal(ev.core.task_count(), 0)?;
     }
 
-    /// Waits for another thread to set `done` and call the waker it left
+    /// Cross-thread completion signal storing a `done` flag and an optional waiter `Waker`.
     const Handoff = struct {
         done: std.Atomic(bool) = .new(false),
         waker: std.Mutex(Option(Waker)) = .new(.none),
@@ -1554,7 +1625,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    impl builtin.Future for Awaited {
+    impl std.async.Future for Awaited {
         const Output = void;
     }
 
@@ -1564,7 +1635,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         on_root: &Handoff,
     ): std.Result(void, AllocError) {
         let task = ev.spawn(Awaited{ .ev = ev, .handoff = on_task })?;
-        // One wake reaches a task on a worker, and the other the future this thread polls
+        // Exercises waking both a worker-polled task and the `run`-thread root future.
         Awaited{ .ev = ev, .handoff = on_root }.await;
         (move task).await;
         return .ok;
@@ -1589,7 +1660,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         )?;
         ev.run(await_task_and_root(&ev, &on_task, &on_root))??;
         (move outside).join();
-        // With no timer and no descriptor, only those two wakes could have ended the wait
+        // With no timers or I/O registered, only these two wakes could finish the run.
         testing.expect(start.elapsed() >= Duration.from_millis(40))?;
         testing.expect_equal(ev.io.outside.load(.seq_cst), 0)?;
     }
@@ -1624,7 +1695,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             .init(testing.allocator, .{ .threads = .some(1), .stack_size = 256 * 1024 })?;
         defer ev.deinit();
         let ticks: std.Atomic(u32) = .new(0);
-        // With one worker, a call that took it would leave the ticker at nothing
+        // Blocking inline on the sole worker would have left `ticks` at zero.
         testing.expect_equal(ev.run(block_and_tick(&ev, &ticks))??, 42)?;
         testing.expect(ticks.load(.seq_cst) >= 2)?;
     }
@@ -1638,7 +1709,149 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         let late = ev.run(ev.timeout(Duration.from_millis(5), ev.sleep(Duration.from_secs(60))))?;
         testing.expect(late.is_none())?;
         testing.expect(start.elapsed() < Duration.from_secs(30))?;
-        // Nothing is left on the timer list for the loop to wait out
+        // Confirm the cancelled sleep left no pending timer in the list.
         ev.run(ev.sleep(Duration.ZERO))?;
+    }
+
+    const net = std.net;
+    const Listener = net.TcpListenerOn(ThreadedLoop);
+    const Stream = net.TcpStreamOn(ThreadedLoop);
+
+    const pipe_writer = async fn(
+        end: &mut std.async.fd.PipeEndOn(ThreadedLoop),
+        count: u32,
+    ): std.Result(void, std.io.Error) {
+        for (0..count) |i| {
+            let line: [4]u8 = .{ 'a' + @intCast(u8, i % 26), 'b', 'c', '\n' };
+            std.async.io.Writer.write_all(end, line[..]).await?;
+        }
+        end.close();
+        return .ok;
+    };
+
+    const pipe_reader = async fn(
+        end: &mut std.async.fd.PipeEndOn(ThreadedLoop),
+    ): std.Result(usize, std.io.Error) {
+        let mut total: usize = 0;
+        let mut buf: [64]u8 = @splat(0);
+        while (end.read(buf[..]).await?) |n| {
+            total += n;
+        }
+        return .ok(total);
+    };
+
+    const through_pipe = async fn(ev: &ThreadedLoop, count: u32): std.Result(usize, std.io.Error) {
+        let mut pipe = std.async.fd.pipe(ev)?;
+        defer pipe.reader.close();
+        // Concurrent writer and reader tasks may run on different workers.
+        let writing = ev.spawn(pipe_writer(
+            &mut pipe.writer,
+            count,
+        )).map_err(fn(_: AllocError): std.io.Error {
+            return .no_space;
+        })?;
+        let reading = ev.spawn(pipe_reader(
+            &mut pipe.reader,
+        )).map_err(fn(_: AllocError): std.io.Error {
+            return .no_space;
+        })?;
+        (move writing).await?;
+        return (move reading).await;
+    };
+
+    test ThreadedLoop "carries bytes through a pipe between tasks on its workers" {
+        comptime testing.expect(@implements(std.async.fd.PipeEndOn(ThreadedLoop), std.Send))?;
+        comptime testing.expect(!@implements(std.async.fd.PipeEnd, std.Send))?;
+        let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
+        defer ev.deinit();
+        const LINES = testing.scaled(200, 20000);
+        testing.expect_equal(ev.run(through_pipe(&ev, LINES))??, LINES * 4)?;
+    }
+
+    /// Echoes all received bytes until the peer closes its write half.
+    const echo = async fn(conn: Stream): std.Result(usize, std.io.Error) {
+        let mut stream = move conn;
+        defer stream.close();
+        let mut total: usize = 0;
+        let mut buf: [128]u8 = @splat(0);
+        while (stream.read(buf[..]).await?) |n| {
+            std.async.io.Writer.write_all(&mut stream, buf[..n]).await?;
+            total += n;
+        }
+        return .ok(total);
+    };
+
+    const serve = async fn(
+        ev: &ThreadedLoop,
+        listener: &mut Listener,
+        clients: usize,
+    ): std.Result(usize, std.io.Error) {
+        let mut total: usize = 0;
+        for (0..clients) |_| {
+            let conn = listener.accept().await?;
+            // Spawn each accepted connection as its own task on the worker pool.
+            let serving = ev.spawn(echo(move conn)).map_err(fn(_: AllocError): std.io.Error {
+                return .no_space;
+            })?;
+            total += (move serving).await?;
+        }
+        return .ok(total);
+    };
+
+    const call = async fn(
+        ev: &ThreadedLoop,
+        to: net.Address,
+        tag: u8,
+    ): std.Result(bool, std.io.Error) {
+        let mut stream = Stream.connect(ev, to).await?;
+        defer stream.close();
+        let sent: [5]u8 = .{ 'h', 'e', 'y', ' ', tag };
+        std.async.io.Writer.write_all(&mut stream, sent[..]).await?;
+        stream.shutdown_write()?;
+        let mut back: [5]u8 = @splat(0);
+        let mut got: usize = 0;
+        while (got < back.len) {
+            let .some(|n|) = stream.read(back[got..]).await? else break;
+            got += n;
+        }
+        return .ok(got == sent.len and std.mem.eql(u8, back[..], sent[..]));
+    };
+
+    const echo_round = async fn(
+        ev: &ThreadedLoop,
+        clients: usize,
+    ): std.Result(usize, std.io.Error) {
+        let mut listener = Listener.bind(ev, net.Address.localhost(0))?;
+        defer listener.close();
+        let at = listener.local_address()?;
+        let server = ev.spawn(serve(
+            ev,
+            &mut listener,
+            clients,
+        )).map_err(fn(_: AllocError): std.io.Error {
+            return .no_space;
+        })?;
+        let mut matched: usize = 0;
+        for (0..clients) |i| {
+            let calling = ev.spawn(call(
+                ev,
+                at,
+                'a' + @intCast(u8, i % 26),
+            )).map_err(fn(_: AllocError): std.io.Error {
+                return .no_space;
+            })?;
+            if ((move calling).await?) matched += 1;
+        }
+        let echoed = (move server).await?;
+        return .ok(matched * 1000 + echoed);
+    };
+
+    test ThreadedLoop "serves TCP connections on its workers, each echoed back whole" {
+        comptime testing.expect(@implements(Stream, std.Send))?;
+        comptime testing.expect(!@implements(net.TcpStream, std.Send))?;
+        let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
+        defer ev.deinit();
+        const CLIENTS = testing.scaled(6, 200);
+        testing.expect_equal(ev.run(echo_round(&ev, CLIENTS))??, CLIENTS * 1000 + CLIENTS * 5)?;
     }
 }

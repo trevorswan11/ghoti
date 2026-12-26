@@ -100,8 +100,8 @@ impl io.Seeker for File {
     };
 }
 
-// The OS takes a file's reads and writes from any thread, though two writers interleave
-// An error from closing is lost here, so a file whose writes matter is closed with `close`
+// Concurrent reads/writes on a file handle are OS-safe, though concurrent writes may interleave.
+// Errors from closing are ignored; call `close` explicitly when close errors must be handled.
 impl std.Deinit for File {
     pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
         self.close();

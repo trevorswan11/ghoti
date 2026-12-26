@@ -123,12 +123,12 @@ pub const Config = struct {
     /// Invoked by `deinit` once for each leaked allocation (requires `safety`).
     /// It runs with the allocator's lock held, so it may not allocate through it.
     pub on_leak: fn(leak: Leak): void = default_leak_handler,
-    /// Takes a lock around every call, so any number of threads may allocate and free at once.
-    /// A program that keeps the allocator to one thread can turn it off and save the lock.
+    /// Protects every allocator call with a mutex for concurrent multi-threaded use. Disable to
+    /// avoid locking overhead when used from a single thread.
     pub thread_safe: bool = true,
 };
 
-/// What stands in for the lock when `thread_safe` is off: every call is nothing.
+/// No-op mutex substitute used when `thread_safe` is `false`.
 const NoLock = struct {
     const new = fn(): NoLock {
         return .{};
@@ -231,9 +231,9 @@ const DebugLayout = struct {
 /// Because a request's class depends only on its length and alignment, `free`
 /// selects the correct path without a lookup.
 ///
-/// With `thread_safe = true` (the default) any number of threads may allocate, resize and free
-/// through it at once, and memory one thread allocated may be freed by another. `deinit` and the
-/// public fields are for one thread at a time, with no other using the allocator.
+/// With `thread_safe = true` (the default), concurrent calls to `alloc`, `resize`, `remap`, and
+/// `free` are synchronized, and allocations may be freed from any thread. `deinit` and direct
+/// access to public fields require exclusive access.
 pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
     return struct {
         /// Backing allocator used for slabs and large allocations.
@@ -947,8 +947,8 @@ test GeneralPurposeAllocator "takes no lock, and holds none, with `thread_safe` 
 
 @[testing] let mut shared_gpa: GeneralPurposeAllocator(.{ .safety = true }) = .{};
 
-/// Fills, checks and frees blocks of many sizes through `shared_gpa`, as every thread of the
-/// test below does at once. Says whether each block still held what was written to it.
+/// Repeatedly allocates, fills, verifies, and frees blocks of varying sizes through `shared_gpa`.
+/// Returns `true` if every block preserved its written byte pattern.
 @[testing] const churn = fn(): bool {
     const ROUNDS = 600;
     let a = shared_gpa.allocator();
@@ -963,7 +963,7 @@ test GeneralPurposeAllocator "takes no lock, and holds none, with `thread_safe` 
             }
             a.free(held[slot]);
         }
-        // Mostly small classes, with a block past the slabs now and then
+        // Mix mostly small slab classes with occasional large allocations.
         let len = if (round % 50 == 49) 40000uz else 1 + (round * 37) % 700;
         let .ok(|block|) = a.alloc(u8, len) else return false;
         @memset(block, mark);
@@ -985,7 +985,7 @@ test GeneralPurposeAllocator "many threads allocate and free at once" {
     for (0..THREADS) |i| {
         testing.expect((std.mem.replace(&mut running[i], .none).unwrap()).join())?;
     }
-    // The checks for a double free and a wrong size ran through all of it, and nothing is left
+    // Safety checks ran on every operation; verify no allocations leaked.
     testing.expect(!shared_gpa.deinit())?;
 }
 
@@ -1032,7 +1032,7 @@ test GeneralPurposeAllocator "fast layout reuses freed slots" {
 
 test GeneralPurposeAllocator "debug layout never reuses a freed slot" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = true, .poison_on_free = true }) = .{};
-    // A failed check in a `defer` still fails the test, with nothing to propagate to
+    // A failed check inside `defer` still marks the test as failed without error propagation.
     defer _ = testing.expect(!gpa.deinit(), "nothing leaked");
     let a = gpa.allocator();
     let keep = a.create(u64)?;

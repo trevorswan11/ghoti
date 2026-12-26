@@ -1,4 +1,4 @@
-//! What threads use to share state and to wait for each other.
+//! Synchronization primitives for sharing state and coordinating across threads.
 import std;
 
 import "arc.gh" as arc;

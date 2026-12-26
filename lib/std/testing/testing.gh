@@ -16,18 +16,18 @@ test {
 
 pub const Test = builtin.Test;
 
-/// What a failed check gives once it has reported why. A test or `@[testing]` helper
-/// propagates it with `?` which stops the test.
+/// Error sentinel returned by a failed test assertion after reporting diagnostics.
+/// Propagate it with `?` from a test or `@[testing]` helper to stop the test.
 pub const Failure = enum { failed };
 
-/// The outcome of a check
+/// Result type returned by test assertions.
 pub const Check = std.Result(void, Failure);
 
-/// Whether the stress tier is on, which `ghoti test --feature stress` turns on: the same tests,
-/// run with more threads, for longer and over more schedules than a default run has time for.
+/// Whether the stress test tier is enabled (`ghoti test --feature stress`), running tests
+/// with higher thread counts, longer durations, and more schedules.
 pub const STRESS: bool = @cfgValue(feature.stress);
 
-/// `small` in a default run, and `large` in the stress tier.
+/// Returns `small` in default test runs and `large` when `STRESS` is enabled.
 ///
 ///     const EACH = std.testing.scaled(20000, 2000000);
 pub const scaled = fn(comptime small: auto, comptime large: @TypeOf(small)): @TypeOf(small) {
@@ -40,7 +40,7 @@ test scaled "is the small size unless the stress tier is on" {
     expect_equal(scaled(2u8, 9), if (STRESS) 9 else 2)?;
 }
 
-/// Checks that `ok` holds.
+/// Asserts that `ok` is true.
 ///
 ///     std.testing.expect(list.is_empty(), "the list starts empty")?;
 @[track_caller, testing] pub const expect = fn(ok: bool, message: []u8 = ""): Check {
@@ -122,7 +122,7 @@ test expect_not_equal {
     expect_not_equal(s, "abd")?;
 }
 
-/// Checks that the float `actual` is within `tolerance` of `expected`.
+/// Asserts that floating-point `actual` is within absolute `tolerance` of `expected`.
 @[track_caller, testing] pub const expect_approx_eq_abs = fn(
     actual: auto,
     expected: @TypeOf(actual),
@@ -140,7 +140,8 @@ test expect_approx_eq_abs {
     expect_approx_eq_abs(@as(f64, 0.1 + 0.2), 0.3, 1e-9)?;
 }
 
-/// Checks that the float `actual` is within `tolerance` of `expected`, relative to the larger of the two.
+/// Asserts that floating-point `actual` is within relative `tolerance` of `expected` (scaled
+/// by the larger magnitude).
 @[track_caller, testing] pub const expect_approx_eq_rel = fn(
     actual: auto,
     expected: @TypeOf(actual),
@@ -158,7 +159,7 @@ test expect_approx_eq_rel {
     expect_approx_eq_rel(@as(f64, 1000.0), 1000.5, 1e-3)?;
 }
 
-/// Checks that `option` is `.some`, and gives what it holds.
+/// Asserts that `option` is `.some` and returns its inner value.
 ///
 ///     let first = std.testing.expect_some(list.first())?;
 @[track_caller, testing]
@@ -173,7 +174,7 @@ test expect_some "gives what the option holds" {
     expect_equal(expect_some(o)?, 4)?;
 }
 
-/// Checks that `option` is `.none`, printing what it holds otherwise.
+/// Asserts that `option` is `.none`, printing the held value otherwise.
 @[track_caller, testing] pub const expect_none = fn(option: auto): Check {
     let .some(|value|) = option else return .ok;
     if (opens_report("expect_none failed: found .some")) show("held:    ", value);
@@ -185,7 +186,7 @@ test expect_none {
     expect_none(n)?;
 }
 
-/// Checks that `result` is `.ok`, and gives its value. A `.err` is printed.
+/// Asserts that `result` is `.ok` and returns its value, printing `.err` otherwise.
 ///
 ///     let parsed = std.testing.expect_ok(parse_int(u8, "42", 10))?;
 @[track_caller, testing]
@@ -202,7 +203,7 @@ test expect_ok "gives the value" {
     expect_equal(expect_ok(r)?, 7)?;
 }
 
-/// Checks that `result` is `.err`, and gives its error. An `.ok` is printed.
+/// Asserts that `result` is `.err` and returns its error, printing `.ok` otherwise.
 ///
 ///     std.testing.expect_equal(std.testing.expect_err(open("missing"))?, .not_found)?;
 @[track_caller, testing]
@@ -235,7 +236,7 @@ test expect_err "hands over what a move-only result holds, as `expect_ok` and `e
     expect_equal(found.number, 5)?;
 }
 
-/// Checks that the slice `haystack` contains `needle` somewhere.
+/// Asserts that slice `haystack` contains `needle`.
 @[track_caller, testing]
 pub const expect_contains = fn(haystack: auto, needle: @TypeOf(haystack)): Check {
     if (std.mem.contains(std.meta.Elem(@TypeOf(haystack)), .sequence, haystack, needle)) {
@@ -253,7 +254,7 @@ test expect_contains {
     expect_contains(s, "st")?;
 }
 
-/// Fails the test with `message`, for a path it should never take.
+/// Unconditionally fails the test with `message`.
 ///
 ///     _ => return std.testing.fail("the parser accepted a bad header"),
 @[track_caller, testing] pub const fail = fn(message: []u8): Check {
@@ -261,7 +262,7 @@ test expect_contains {
     return .err(failed());
 };
 
-/// The type a check takes an expected value of `T` in
+/// Parameter type for the expected value compared against `T`.
 const Expected = fn(comptime T: type): type {
     const info = @typeInfo(T);
     if comptime (info == .slice) {
@@ -271,12 +272,12 @@ const Expected = fn(comptime T: type): type {
     return T;
 };
 
-/// What the `Option` or `Result` type `T` holds in its field `index`
+/// Payload type at field `index` of an `Option` or `Result` union.
 const Held = fn(comptime T: type, comptime index: usize): type {
     return @typeInfo(T).union.fields[index].type;
 };
 
-/// Where the slices or arrays `a` and `b` first differ
+/// Returns the first index where slices or arrays `a` and `b` differ.
 const first_difference = fn(a: auto, b: Expected(@TypeOf(a))): usize {
     let shared = @min(a.len, b.len);
     for (0uz..shared) |i| {
@@ -285,9 +286,8 @@ const first_difference = fn(a: auto, b: Expected(@TypeOf(a))): usize {
     return shared;
 };
 
-/// Starts the report of a failed check with its summary line. Gives `false`, printing nothing, when:
-/// - Running at compile time
-/// - Where there is no OS to print to
+/// Starts a failure report with its summary line. Returns `false` without printing at compile
+/// time or when no OS backend is available.
 const opens_report = fn(comptime summary: []u8, args...): bool {
     if comptime {
         return false;
@@ -301,7 +301,7 @@ const opens_report = fn(comptime summary: []u8, args...): bool {
     }
 };
 
-/// Ends the report of a failed check with where it was called, failing its test
+/// Closes the failure report with the caller's source location and fails the test.
 @[track_caller, testing] const failed = fn(): Failure {
     if comptime {
         return .failed;
@@ -315,14 +315,14 @@ const opens_report = fn(comptime summary: []u8, args...): bool {
     }
 };
 
-/// Prints one indented line of a failed check's details.
+/// Prints one indented detail line of a failure report.
 const detail = fn(comptime fmt: []u8, args...): void {
     @cfg (std.os.HAS_BACKEND) {
         report_line("    " ++ fmt, args...);
     }
 };
 
-/// Prints `label` and `value`, through `{:?}` when it can print one.
+/// Prints `label` and `value` using `{:?}` if `T` implements `std.fmt.Debug`.
 const show = fn(comptime label: []u8, value: auto): void {
     const T = @TypeOf(value);
     @cfg (std.os.HAS_BACKEND) {
@@ -337,8 +337,7 @@ const show = fn(comptime label: []u8, value: auto): void {
     }
 };
 
-/// Prints the first `pub` field the unequal structs `actual` and `expected` differ in, for a
-/// struct `{:?}` can't print.
+/// Prints the first differing `pub` field between unequal structs lacking `std.fmt.Debug`.
 const show_field_difference = fn(actual: auto, expected: Expected(@TypeOf(actual))): void {
     const info = @typeInfo(@TypeOf(actual));
     if comptime (info != .struct) return;
@@ -354,10 +353,10 @@ const show_field_difference = fn(actual: auto, expected: Expected(@TypeOf(actual
     }
 };
 
-/// How many elements of a long slice or array a report shows around where it differs.
+/// Number of elements displayed around the first difference in long slices or arrays.
 const SHOWN = 16uz;
 
-/// Prints `label` and the elements of the slice or array `value` around index `at`.
+/// Prints `label` and the slice or array elements surrounding index `at`.
 const show_around = fn(comptime label: []u8, value: auto, at: usize): void {
     if comptime (!std.fmt.supports_debug(@TypeOf(value))) {
         show(label, value);
@@ -489,8 +488,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         }
     };
 
-    /// Prints what the test left behind once it returns.
-    /// Returns whether anything leaked.
+    /// Prints post-test diagnostics when a test returns and returns whether any memory leaked.
     const finish_test = fn(): bool {
         flush_repeats();
         if (misuses > 0) {
@@ -628,7 +626,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         print_location(loc);
     };
 
-    /// Prints `    at file:line:column`, naming the function unless the compiler made it.
+    /// Prints `    at file:line:column`, omitting compiler-generated test function names.
     const print_location = fn(loc: std.SourceLocation): void {
         let named = match (loc.function) {
             .some(|function|) => !std.mem.starts_with(u8, function, "__ghoti_test_fn"),
@@ -647,25 +645,24 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         }
     };
 
-    /// Whether a check reported its own failure, so the `?` that stops the test after it
-    /// prints nothing more.
+    /// Set after a check prints its own diagnostics so the propagating `?` does not
+    /// double-report.
     let mut check_reported = false;
-    /// Set while a check fails its test through `@expect`, which then prints nothing.
+    /// Set while failing a check via `@expect` to suppress redundant default output.
     let mut failing_check = false;
 
-    /// Where failed checks write their reports instead of failing the test, while a test of
-    /// std.testing reads them back, and how much they wrote.
+    /// Optional buffer capturing failure reports during `std.testing` self-tests.
     let mut captured: std.Option([]mut u8) = .none;
     let mut captured_len: usize = 0;
 
-    /// Prints one line of a failed check's report, to stderr or to `captured`.
+    /// Writes one line of a failure report to stderr, or into `captured` when active.
     const report_line = fn(comptime fmt: []u8, args...): void {
         let .some(|buf|) = captured else {
             std.io.eprintln(fmt, args...)!;
             return;
         }
         let rest = buf[captured_len..];
-        // A report too long for the buffer keeps what fit
+        // Truncate reports that exceed the capture buffer.
         captured_len += match (std.fmt.buf_print(rest, fmt, args...)) {
             .ok(|text|) => text.len,
             .err => rest.len,
@@ -676,7 +673,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         }
     };
 
-    /// Runs `check`, giving the report it writes in place of failing the running test.
+    /// Executes `check` and returns its captured failure report without failing the running test.
     @[testing] const report_of = fn(buf: []mut u8, check: fn(): Check): []u8 {
         captured = .some(buf);
         captured_len = 0;
@@ -826,8 +823,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         expect_contains(printed, "  failed: never\n")?;
     }
 
-    /// Starts a failed check's report with its summary line. Its details follow, then
-    /// `close_report`.
+    /// Starts a failure report with its summary line; closed later by `close_report`.
     const open_report = fn(comptime summary: []u8, args...): void {
         if (captured.is_none()) {
             flush_repeats();
@@ -838,7 +834,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         report_line("  " ++ summary, args...);
     };
 
-    /// Ends a failed check's report with where it was made, and fails the running test.
+    /// Finishes a failure report with its source location and fails the running test.
     @[testing] const close_report = fn(loc: std.SourceLocation): void {
         print_location(loc);
         if (captured.is_some()) return;
