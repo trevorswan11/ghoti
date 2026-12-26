@@ -43,4 +43,8 @@ auto memory_loader::load(const std::filesystem::path& path)
     return it->second;
 }
 
+auto memory_loader::holds(const std::filesystem::path& path) -> bool {
+    return files_.contains(path);
+}
+
 } // namespace ghoti::mod

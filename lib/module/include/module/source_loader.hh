@@ -29,6 +29,9 @@ class source_loader {
     [[nodiscard]] virtual auto normalize(const std::filesystem::path& path)
         -> stdx::result<std::filesystem::path, error> = 0;
 
+    // Whether `load` would find a file at the normalized `path`
+    [[nodiscard]] virtual auto holds(const std::filesystem::path& path) -> bool = 0;
+
     // The stamp of the file on disk `load` would read for `path` to prevent re-reads from disk
     // None when its text doesn't come from disk, or the loader doesn't say
     [[nodiscard]] virtual auto stamp_of(const std::filesystem::path&) -> stdx::option<file_stamp> {

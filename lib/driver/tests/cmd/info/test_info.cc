@@ -136,7 +136,7 @@ TEST_CASE("env prints the compiler's configuration") {
         CHECK(text.contains(fmt::format("llvm_version={}\n", codegen::llvm_version())));
         CHECK(text.contains(fmt::format("host={}\n", target::host_triple())));
         CHECK(text.contains("std="));
-        CHECK(text.contains("std.gh\n"));
+        CHECK(text.contains("mod.gh\n"));
         CHECK(text.contains("compiler_rt="));
     }
 

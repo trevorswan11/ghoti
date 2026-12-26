@@ -1052,7 +1052,7 @@ auto compilation::setup_module_manager() -> stdx::result<void, clap::error> {
     } else {
         return clap::fatal(
             error_stream_,
-            fmt::format("could not locate the ghoti standard library; set {} to its std.gh "
+            fmt::format("could not locate the ghoti standard library; set {} to its mod.gh "
                         "path, or run from within a source checkout",
                         GHOTI_STDLIB_ENV),
             clap::error::COMPILATION_FAILED);

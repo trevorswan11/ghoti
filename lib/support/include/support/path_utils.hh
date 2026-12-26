@@ -27,6 +27,14 @@ namespace ghoti::path_utils {
 [[nodiscard]] auto is_within(const std::filesystem::path& path, const std::filesystem::path& dir)
     -> bool;
 
+// The file that makes its folder a module, which `import name;` finds in `name`
+inline constexpr std::string_view DIRECTORY_MODULE{"mod.gh"};
+
+// What the module at `path` is called: its stem, or its folder's name for a `mod.gh`
+[[nodiscard]] auto module_name(const std::filesystem::path& path) -> std::string;
+// The file name to show for `path`, with the folder of a `mod.gh`
+[[nodiscard]] auto module_file(const std::filesystem::path& path) -> std::string;
+
 [[nodiscard]] auto exists(const std::filesystem::path& path) -> bool;
 [[nodiscard]] auto is_file(const std::filesystem::path& path) -> bool;
 

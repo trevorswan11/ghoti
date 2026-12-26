@@ -212,29 +212,66 @@ auto module_manager::package_of(const std::filesystem::path& path) const
     return innermost;
 }
 
-auto module_manager::try_get_library_module(std::string_view             name,
-                                            const std::filesystem::path& importer_dir)
-    -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
-    PROFILE_FUNCTION();
+auto module_manager::named_library(std::string_view             name,
+                                   const std::filesystem::path& importer_dir) const
+    -> stdx::option<const std::filesystem::path&> {
     // What the importing package names a dependency comes first, so two packages may differ
     if (const auto scope{importer_dir.empty() ? stdx::none : package_of(importer_dir)}) {
         const auto named{std::ranges::find(
             scope->imports, name, &std::pair<std::string, std::filesystem::path>::first)};
-        if (named != scope->imports.end()) { return try_get(named->second); }
+        if (named != scope->imports.end()) { return named->second; }
     }
-    auto registered{library_path(name)};
+    return library_path(name);
+}
+
+auto module_manager::directory_module(std::string_view             name,
+                                      const std::filesystem::path& importer_dir) const
+    -> stdx::option<std::filesystem::path> {
+    auto path{loader_.normalize(importer_dir / name / path_utils::DIRECTORY_MODULE)};
+    if (!path || !loader_.holds(*path)) { return stdx::none; }
+    return std::move(*path);
+}
+
+auto module_manager::looks_beside_first(std::string_view             name,
+                                        const std::filesystem::path& importer_dir) const -> bool {
+    if (name == "std" || name == "core" || name == "build") { return false; }
+    const auto root{library_path("std")};
+    return root && path_utils::is_within(importer_dir, root->parent_path());
+}
+
+auto module_manager::hidden_module(std::string_view             name,
+                                   const std::filesystem::path& importer_dir) const
+    -> stdx::option<std::filesystem::path> {
+    const auto library{named_library(name, importer_dir)};
+    if (!library || looks_beside_first(name, importer_dir)) { return stdx::none; }
+    auto beside{directory_module(name, importer_dir)};
+    if (beside && *beside == *library) { return stdx::none; }
+    return beside;
+}
+
+auto module_manager::try_get_library_module(std::string_view             name,
+                                            const std::filesystem::path& importer_dir)
+    -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
+    PROFILE_FUNCTION();
+    const bool beside_first{looks_beside_first(name, importer_dir)};
+    if (beside_first) {
+        if (const auto beside{directory_module(name, importer_dir)}) { return try_get(*beside); }
+    }
+    if (const auto library{named_library(name, importer_dir)}) { return try_get(*library); }
 
     // `core` and `build` ship with the compiler, so every program can import them unregistered
-    if (!registered && (name == "core" || name == "build")) {
+    if (name == "core" || name == "build") {
         if (const auto shipped{name == "core" ? find_core() : find_build()}) {
             TRY(add_library_module(name, *shipped));
-            registered = library_path(name);
+            return try_get(*library_path(name));
         }
     }
-    if (!registered) {
-        return make_mod_err(fmt::format("Unknown module '{}'", name), error::MODULE_DOES_NOT_EXIST);
-    }
-    return try_get(*registered);
+    if (const auto beside{directory_module(name, importer_dir)}) { return try_get(*beside); }
+    return make_mod_err(fmt::format("Unknown module '{0}': there is no library of that name, and "
+                                    "no '{0}/{1}' beside the importing file",
+                                    name,
+                                    path_utils::DIRECTORY_MODULE),
+                        error::MODULE_DOES_NOT_EXIST);
 }
 
 auto module_manager::try_get_c_header_module(const std::filesystem::path& header,
@@ -337,11 +374,11 @@ auto module_manager::find_loaded_library_module(std::string_view name) const
 auto module_manager::find_loaded_library_module(std::string_view             name,
                                                 const std::filesystem::path& importer_dir) const
     -> stdx::option<const module_t&> {
-    if (const auto scope{importer_dir.empty() ? stdx::none : package_of(importer_dir)}) {
-        const auto named{std::ranges::find(
-            scope->imports, name, &std::pair<std::string, std::filesystem::path>::first)};
-        if (named != scope->imports.end()) { return find_loaded(named->second); }
+    const bool beside_first{looks_beside_first(name, importer_dir)};
+    if (const auto library{beside_first ? stdx::none : named_library(name, importer_dir)}) {
+        return find_loaded(*library);
     }
+    if (const auto beside{directory_module(name, importer_dir)}) { return find_loaded(*beside); }
     return find_loaded_library_module(name);
 }
 
@@ -551,9 +588,16 @@ auto module_manager::parse_ahead(gsl::span<const std::filesystem::path> roots) -
                         const auto                  named{loader_.normalize(
                             written.is_absolute() ? written : parsed->parent_path / written)};
                         if (named) { queue.add(*named); }
-                    } else if (const auto library{library_path(
-                                   parsed->ast.get_as<ast::identifier_expr>(payload).name)}) {
-                        queue.add(*library);
+                    } else {
+                        const auto name{parsed->ast.get_as<ast::identifier_expr>(payload).name};
+                        const auto library{looks_beside_first(name, parsed->parent_path)
+                                               ? stdx::none
+                                               : library_path(name)};
+                        if (library) {
+                            queue.add(*library);
+                        } else if (const auto beside{directory_module(name, parsed->parent_path)}) {
+                            queue.add(*beside);
+                        }
                     }
                 }
             }

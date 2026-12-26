@@ -37,6 +37,7 @@
 #include "sema/declaration.hh"
 #include "sema/std_names.hh"
 #include "support/diagnostic.hh"
+#include "support/path_utils.hh"
 #include "syntax/builtins.hh"
 #include "syntax/keyword_docs.hh"
 #include "syntax/keywords.hh"
@@ -1051,7 +1052,7 @@ class name_card_builder {
             out.emplace_back(fmt::format(
                 "Alias of `{}` in `{}`",
                 target->owner->ast.get_as<ast::identifier_expr>(target->decl->name).name,
-                target->owner->path.filename().string()));
+                path_utils::module_file(target->owner->path)));
         } else if (!type_ && declares_with_statement() && record_ && !record_->container.empty()) {
             out.emplace_back(fmt::format("No type yet: nothing has called or instantiated `{}`, so "
                                          "its body hasn't been analyzed",
@@ -1060,7 +1061,8 @@ class name_card_builder {
 
         // A name declared in another file says which
         if (symbol_ && symbol_->owner.get() != &module_) {
-            out.emplace_back(fmt::format("From `{}`", symbol_->owner->path.filename().string()));
+            out.emplace_back(
+                fmt::format("From `{}`", path_utils::module_file(symbol_->owner->path)));
         }
 
         // A `builtin` declaration shows the std path users write, and where it really lives

@@ -23,6 +23,7 @@
 #include "ast/id.hh"
 #include "ast/statement.hh"
 #include "driver/cmd/lsp/completion_context.hh"
+#include "driver/cmd/lsp/import_completion.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/signature_help.hh"
@@ -536,12 +537,7 @@ auto completion_items(const mod::module_t&             module,
         context.place == completion_place::IMPORT_PATH) {
         return json::array();
     }
-    // A library is imported by its name, and `std` is the one every build has
-    if (context.import_name) {
-        auto libraries = json::array();
-        libraries.push_back({{"label", "std"}, {"kind", completion_kind::MODULE}});
-        return libraries;
-    }
+    if (context.import_name) { return import_name_completions(module); }
     if (const auto attribute{attribute_context_at(std::string_view{module.source}, target)}) {
         return attribute_completions(*attribute);
     }

@@ -44,7 +44,7 @@ TEST_CASE("Stdlib discovery via directory hierarchy search") {
     const auto restore{scoped_env("GHOTI_STDLIB", "")};
     const auto found{UNWRAP(mod::find_stdlib())};
     CHECK(path_utils::exists(found));
-    CHECK(found.filename() == "std.gh");
+    CHECK(found.filename() == "mod.gh");
 }
 
 TEST_CASE("A path override that names no file is an error, not a fallback") {
@@ -80,9 +80,9 @@ TEST_CASE("Shipped lib resources resolve next to the stdlib") {
 
 TEST_CASE("Quoted GHOTI_STDLIB overrides the shipped lib for std and compiler_rt") {
     const tempdir checkout{"stdlib_quoted"};
-    checkout.write("lib/std/std.gh", "// Checkout stdlib");
+    checkout.write("lib/std/mod.gh", "// Checkout stdlib");
     checkout.write("lib/compiler_rt/compiler_rt.gh", "// Checkout compiler_rt");
-    const auto std_path{checkout.path / "lib" / "std" / "std.gh"};
+    const auto std_path{checkout.path / "lib" / "std" / "mod.gh"};
 
     const auto restore{scoped_env("GHOTI_STDLIB", fmt::format("\"{}\"", std_path.string()))};
 

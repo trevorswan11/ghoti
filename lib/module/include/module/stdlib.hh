@@ -19,7 +19,7 @@ inline constexpr std::array<std::string_view, 3> PATH_OVERRIDES{
 // Each path override that is set names a file, or the message saying which one doesn't
 [[nodiscard]] auto check_overrides() -> stdx::result<void, std::string>;
 
-// The GHOTI_STDLIB file when it is set, else "lib/std/std.gh" searched up to 5 levels up
+// The GHOTI_STDLIB file when it is set, else "lib/std/mod.gh" searched up to 5 levels up
 [[nodiscard]] auto find_stdlib() -> stdx::option<std::filesystem::path>;
 
 // Resolves a path inside the shipped `lib` directory, searched the same way

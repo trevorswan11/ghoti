@@ -142,7 +142,7 @@ struct fixture {
 };
 
 [[nodiscard]] auto plain_fixture() -> fixture {
-    const auto process{std_path("process/process.gh")};
+    const auto process{std_path("process/mod.gh")};
     return {.shapes          = std::string{SHAPES},
             .main            = replaced(PLAIN_MAIN, "PROCESS", process.generic_string()),
             .std_file        = process,
@@ -158,7 +158,7 @@ struct fixture {
         replaced(SHAPES, "pub const Square", "@[derive(std.cmp.Equatable)]\npub const Square")};
     return {.shapes          = "import std;\n" + derived,
             .main            = std::string{STD_MAIN},
-            .std_file        = std_path("sort/sort.gh"),
+            .std_file        = std_path("sort/mod.gh"),
             .use_of_addition = "pub const added: i32 = std.sort.added_by_edit;\n",
             .impl_elsewhere  = "impl Shape for std.ArrayList(Square) {\n"
                                "    pub const area = fn(&self): i32 { return 0; };\n}\n",
@@ -660,7 +660,7 @@ auto std_edits(std::string_view tag, fixture files) -> void {
 
     workspace.edit(file, saved + "\npub const added_by_edit: i32 = 7;\n");
     CHECK_FALSE(workspace.base_holds(file));
-    CHECK_FALSE(workspace.base_holds(std_path("std.gh")));
+    CHECK_FALSE(workspace.base_holds(std_path("mod.gh")));
     CHECK(layers().bases.builds() == built + 1);
 
     // The workspace reads the edit, and typing in the file doesn't build another base
@@ -692,7 +692,7 @@ auto std_body_edits(std::string_view tag, fixture files) -> void {
     // The compiler's own workspace holds the source of `builtin`
     workspace.add_root(std_path("../sema/builtin.gh"));
     const auto before{workspace.revisions()};
-    for (const std::string_view relative : {"sort/sort.gh", "fmt/fmt.gh", "mem/allocator.gh"}) {
+    for (const std::string_view relative : {"sort/mod.gh", "fmt/mod.gh", "mem/allocator.gh"}) {
         const auto file{std_path(relative)};
         INFO(file.generic_string());
         const auto saved{workspace.text_of(file)};

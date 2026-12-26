@@ -851,6 +851,8 @@ class compilation {
     auto finish_indexes() -> void;
     // Reports the unused names of each module this analysis owns, a library's left out
     auto report_unused() -> void;
+    // Warns of each library import that hides a folder beside its file
+    auto report_hidden_modules() -> void;
     // Whether every by-value part of `type` had its fields resolved, so it can be sized
     [[nodiscard]] auto layout_settled(const types::type& type) -> bool;
     auto               drain_queue() -> void;

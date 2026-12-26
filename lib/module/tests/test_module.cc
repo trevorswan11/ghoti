@@ -55,7 +55,8 @@ TEST_CASE("Fetching missing library modules") {
     const auto          actual{UNWRAP_ERR(manager.try_get_library_module("foo"))};
 
     const mod::diagnostic expected{
-        "Unknown module 'foo'",
+        "Unknown module 'foo': there is no library of that name, and no 'foo/mod.gh' beside the "
+        "importing file",
         mod::error::MODULE_DOES_NOT_EXIST,
     };
     CHECK(actual == expected);
@@ -93,6 +94,49 @@ const std::filesystem::path FAKE_ROOT{"/fake"};
 }
 
 } // namespace
+
+TEST_CASE("`import name;` finds a library, then the folder beside the importing file") {
+    mod::memory_loader  loader;
+    mod::module_manager manager{loader};
+    loader.add(FAKE_ROOT / "geo" / "mod.gh", "pub const a = 1;");
+    loader.add(FAKE_ROOT / "lib" / "geo.gh", "pub const a = 2;");
+    loader.add(FAKE_ROOT / "geo" / "deep" / "mod.gh", "pub const a = 3;");
+
+    const auto folder{UNWRAP(manager.try_get_library_module("geo", FAKE_ROOT))};
+    CHECK(folder->path == (FAKE_ROOT / "geo" / "mod.gh").lexically_normal());
+    CHECK(manager.find_loaded_library_module("geo", FAKE_ROOT).get() == folder.get());
+    CHECK_FALSE(manager.hidden_module("geo", FAKE_ROOT));
+
+    // Only beside the file that asks
+    CHECK(UNWRAP(manager.try_get_library_module("deep", FAKE_ROOT / "geo"))->path ==
+          (FAKE_ROOT / "geo" / "deep" / "mod.gh").lexically_normal());
+    CHECK(UNWRAP_ERR(manager.try_get_library_module("deep", FAKE_ROOT)).get_error() ==
+          mod::error::MODULE_DOES_NOT_EXIST);
+
+    REQUIRE(manager.add_library_module("geo", FAKE_ROOT / "lib" / "geo.gh"));
+    CHECK(UNWRAP(manager.try_get_library_module("geo", FAKE_ROOT))->path ==
+          (FAKE_ROOT / "lib" / "geo.gh").lexically_normal());
+    CHECK(UNWRAP(manager.hidden_module("geo", FAKE_ROOT)) == folder->path);
+}
+
+TEST_CASE("std's own folders are found before a program's library of the same name") {
+    mod::memory_loader  loader;
+    mod::module_manager manager{loader};
+    loader.add(FAKE_ROOT / "std" / "mod.gh", "pub import mem;");
+    loader.add(FAKE_ROOT / "std" / "mem" / "mod.gh", "");
+    loader.add(FAKE_ROOT / "app" / "mem.gh", "");
+    REQUIRE(manager.add_library_module("std", FAKE_ROOT / "std" / "mod.gh"));
+    REQUIRE(manager.add_library_module("mem", FAKE_ROOT / "app" / "mem.gh"));
+
+    const auto in_std{UNWRAP(manager.try_get_library_module("mem", FAKE_ROOT / "std"))};
+    CHECK(in_std->path == (FAKE_ROOT / "std" / "mem" / "mod.gh").lexically_normal());
+    CHECK(manager.find_loaded_library_module("mem", FAKE_ROOT / "std").get() == in_std.get());
+    CHECK_FALSE(manager.hidden_module("mem", FAKE_ROOT / "std"));
+    CHECK(UNWRAP(manager.try_get_library_module("mem", FAKE_ROOT / "app"))->path ==
+          (FAKE_ROOT / "app" / "mem.gh").lexically_normal());
+    CHECK(UNWRAP(manager.try_get_library_module("std", FAKE_ROOT / "std"))->path ==
+          (FAKE_ROOT / "std" / "mod.gh").lexically_normal());
+}
 
 TEST_CASE("Diagnostics print sorted by module path whatever the load order") {
     mod::memory_loader  loader;

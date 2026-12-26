@@ -87,10 +87,10 @@ auto carry_table(const Table&           from,
     }
 }
 
-// Whether `d` says a name is unused, which a use in any body of the file decides
-[[nodiscard]] auto reports_unused(const sema::diagnostic& d) -> bool {
+// Whether `d` is found again for a whole file, as an unused name or a hidden module is
+[[nodiscard]] auto reports_whole_file(const sema::diagnostic& d) -> bool {
     return d.get_error() == sema::error::UNUSED_DECLARATION ||
-           d.get_error() == sema::error::UNUSED_MUT;
+           d.get_error() == sema::error::UNUSED_MUT || d.get_error() == sema::error::HIDDEN_MODULE;
 }
 
 } // namespace
@@ -190,7 +190,7 @@ auto carry_results(const mod::module_t&       before,
     sema::diagnostics kept{};
     if (const auto old{before.diagnostics.as_opt<sema::diagnostics>()}) {
         for (const auto& d : *old) {
-            if (reports_unused(d)) { continue; }
+            if (reports_whole_file(d)) { continue; }
             if (auto moved{carried(d, before, after, shift, manager)}) {
                 kept.emplace_back(std::move(*moved));
             }
@@ -198,7 +198,7 @@ auto carry_results(const mod::module_t&       before,
     }
     after.absorb_sema_diagnostics(std::move(kept));
     for (const auto& w : before.warnings) {
-        if (reports_unused(w)) { continue; }
+        if (reports_whole_file(w)) { continue; }
         if (auto moved{carried(w, before, after, shift, manager)}) {
             after.warnings.emplace_back(std::move(*moved));
         }
