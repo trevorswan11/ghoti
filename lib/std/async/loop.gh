@@ -1853,6 +1853,8 @@ test Executor "is what code is written against, and `Loop` is one" {
     const block_meanwhile = async fn(ev: &Loop, ticks: &mut u32): std.Result(u64, AllocError) {
         let mut stop = false;
         let counting = ev.spawn(ticker(ev, ticks, &stop))?;
+        // It borrows `stop`, so it can't go on running once this function has returned
+        errdefer _ = counting.cancel().await;
         let slow = ev.blocking(fn(): u64 {
             std.time.sleep(.from_millis(40));
             return 42;
