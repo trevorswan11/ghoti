@@ -6,6 +6,18 @@
 import std;
 @[testing] const testing = std.testing;
 
+import "pool.gh" as pool;
+
+pub const PoolError = pool.PoolError;
+pub const PoolConfig = pool.PoolConfig;
+pub const PoolOver = pool.PoolOver;
+pub const TaskOver = pool.TaskOver;
+pub const Workers = pool.Workers;
+
+test {
+    import "pool.gh";
+}
+
 const Allocator = std.mem.Allocator;
 const Atomic = std.Atomic;
 const Duration = std.time.Duration;
@@ -1272,4 +1284,8 @@ pub const SpawnError = enum : u8 {
 
     /// Blocks the calling thread for at least `duration`.
     pub const sleep = std.time.sleep;
+
+    pub const OsWorkers = pool.OsWorkers;
+    pub const Pool = pool.Pool;
+    pub const Task = pool.Task;
 }
