@@ -527,14 +527,20 @@ pub const Poll = fn(comptime T: type): type {
 };
 
 /// Handle used by a pending future or stream to notify the executor that it can make progress.
+///
+/// It is a plain value: it may be copied, kept for any length of time and let go with nothing
+/// to release. An executor whose tasks come and go makes that safe with `token`, which says
+/// which task the waker was made for, so that a wake for one that has ended does nothing.
 pub const Waker = struct {
     pub ctx: ^mut opaque,
-    pub wake_fn: extern fn(ctx: ^mut opaque): void,
+    pub wake_fn: extern fn(ctx: ^mut opaque, token: usize): void,
+    /// What `wake_fn` is handed beside `ctx`. A waker that needs none leaves it at 0.
+    pub token: usize = 0,
 
     /// Schedules the associated task to be polled again.
     pub const wake = fn(&self): void {
         let wake_fn = self.wake_fn;
-        wake_fn(self.ctx);
+        wake_fn(self.ctx, self.token);
     };
 };
 

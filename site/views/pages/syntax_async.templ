@@ -28,6 +28,7 @@ pub const main = fn(): void {
 		<li><code>poll</code> runs until the future finishes, giving <code>{ ".ready(v)" }</code>, or has to wait, giving <code>{ ".pending" }</code> once it has arranged for <code>{ "cx.waker.wake()" }</code> to be called when polling again can help</li>
 		<li>Any type implementing <code>Future</code> can be awaited, so a hand-written future works where an <code>async fn</code>'s does. So does a reference to one, and a <code>{ "&mut dyn builtin.Future(Output = T)" }</code></li>
 		<li><code>{ "std.async" }</code> re-exports <code>Future</code>, <code>Poll</code>, <code>Context</code> and <code>Waker</code>. <code>{ "std.async.block_on(f)" }</code> polls <code>f</code> on this thread with no event loop, and panics if it's pending without having woken its waker, since nothing else could</li>
+		<li>A <code>Waker</code> is a plain value: it can be copied, kept for any length of time, and called after its task has ended, when it does nothing. It holds <code>ctx</code>, a <code>{ "wake_fn(ctx, token)" }</code>, and a <code>token</code> that says which task it was made for</li>
 		<li>An interface may declare <code>async fn</code> methods. Each impl writes its own <code>async fn</code>, a call through an <code>impl</code> bound is dispatched statically, and such an interface can't be used as a <code>dyn</code>, since each impl's future has a size of its own</li>
 		<li>Async closures keep what they capture for their futures, so the closure must outlive them</li>
 	</ul>

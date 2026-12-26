@@ -22,7 +22,7 @@ namespace {
 
 // An executor polling on the thread it runs on, and a future pending once before it's ready
 constexpr std::string_view EXECUTOR{R"(
-    const set_woken = fn(ctx: ^mut opaque) callconv(.c): void {
+    const set_woken = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
         let woken = @ptrCast(^mut bool, ctx);
         *woken = true;
     };
