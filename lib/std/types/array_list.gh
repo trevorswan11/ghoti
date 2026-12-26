@@ -119,10 +119,8 @@ const AllocError = mem.AllocError;
         /// Appends `item` to the end of the list in amortized O(1) time.
         /// Invalidates element pointers if reallocation is needed. On failure, `item` is released.
         pub const push = fn(&mut self, allocator: Allocator, item: T): Result(void) {
-            if (self.reserve(allocator, 1).is_err()) {
-                deinit_.discard(move item, allocator);
-                return .err(.out_of_memory);
-            }
+            errdefer deinit_.discard(move item, allocator);
+            self.reserve(allocator, 1)?;
             self.push_assume_capacity(move item);
             return .ok;
         };
@@ -145,10 +143,8 @@ const AllocError = mem.AllocError;
             item: T,
         ): Result(void) {
             @assert(index <= self.items.len);
-            if (self.reserve(allocator, 1).is_err()) {
-                deinit_.discard(move item, allocator);
-                return .err(.out_of_memory);
-            }
+            errdefer deinit_.discard(move item, allocator);
+            self.reserve(allocator, 1)?;
             self.insert_assume_capacity(index, move item);
             return .ok;
         };
