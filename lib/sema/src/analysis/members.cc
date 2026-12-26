@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <gsl/util>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -261,6 +262,10 @@ auto analyzer::receiver(modifier how, types::type& self_type, ref object_ref, co
     -> result<receiver_arg> {
     if (calling_) { receiver_uses_.insert_or_assign(*calling_, how); }
     if (how == modifier::VALUE) {
+        // A local, or a field of one, is handed on to the method
+        const bool outer{std::exchange(moving_, moving_ || !part_move_bar(object_ref))};
+        const auto restore{gsl::finally([&] { moving_ = outer; })};
+
         // A receiver named as a place or a mutable global is read from where it lives
         const auto object{TRY(resolve(object_ref, src))};
         const auto global{object.as_opt<global_ref>()};

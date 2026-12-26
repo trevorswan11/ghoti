@@ -938,4 +938,30 @@ pub const g = fn(c: bool): builtin.Option(i32) {{
     CHECK(diagnostics.errors.size() == 2);
 }
 
+TEST_CASE("Moving a local that was never written is a read of it") {
+    rejects_read(R"(
+const eat = fn(v: i32): void { _ = v; };
+pub const f = fn(): void {
+    let mut x: i32 = undefined;
+    eat(move x);
+};
+)",
+                 4,
+                 8);
+}
+
+TEST_CASE("What an `unroll for` writes is written after it") {
+    helpers::expect_accepted(R"(
+const P = struct { a: i32, b: i32 };
+const eat = fn(p: P): i32 { return p.a + p.b; };
+pub const f = fn(from: &P): i32 {
+    let mut p: P = undefined;
+    unroll for (@typeInfo(P).struct.fields) |field| {
+        @field(p, field.name) = @field(from, field.name);
+    }
+    return eat(move p);
+};
+)");
+}
+
 } // namespace ghoti::tests

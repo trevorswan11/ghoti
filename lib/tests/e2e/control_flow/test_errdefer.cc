@@ -409,4 +409,27 @@ TEST_CASE("errdefer releases what a later move hands on, once on either path") {
     )") == 42);
 }
 
+TEST_CASE("Fields moved out one at a time are each released once") {
+    CHECK(helpers::compile_and_run(R"(
+        let mut released: i32 = 0;
+        @[move_only] const Owner = struct {
+            id: i32,
+            pub const finish = fn(self): void { released += self.id; };
+        };
+        const Ends = struct { a: Owner, b: Owner, n: i32 };
+        const keep = fn(o: Owner): void { o.finish(); };
+        const VALUE = pick();
+        const pick = fn(): i32 {
+            let p = .{ 5, 6 };
+            return move p.0 + p.1;
+        };
+        pub const main = fn(): i32 {
+            let mut e: Ends = .{ .a = .{ .id = 1 }, .b = .{ .id = 20 }, .n = 3 };
+            keep(move e.a);
+            e.b.finish();
+            return released + e.n + VALUE;
+        };
+    )") == 35);
+}
+
 } // namespace ghoti::tests

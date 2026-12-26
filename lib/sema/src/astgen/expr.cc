@@ -398,11 +398,15 @@ auto generator::identifier_node(ast::node_id id, use u) -> place_result {
 
 auto generator::move_expr(ast::node_id id, const ast::move_expr& node) -> ref {
     const auto at{location_of(id)};
-    const auto named{ast_.get_as_opt<ast::identifier_expr>(node.rhs)};
+    // `move p.a.b` takes a field out of the local `p`
+    auto root{node.rhs};
+    while (const auto part{ast_.get_as_opt<ast::dot_expr>(root)}) { root = part->object; }
+    const bool whole{node.rhs.is<ast::identifier_expr>()};
+    const auto named{ast_.get_as_opt<ast::identifier_expr>(root)};
     if (!named) {
         report(at,
                sema::error::ILLEGAL_MOVE,
-               "`move` takes a whole local or parameter; take a field or an element with "
+               "`move` takes a local, a parameter or a field of one; take an element with "
                "`std.mem.replace`, which leaves a value in its place");
         DISCARD(expr(node.rhs));
         return add(tag::poison, {}, id);
@@ -429,6 +433,7 @@ auto generator::move_expr(ast::node_id id, const ast::move_expr& node) -> ref {
         return add(tag::poison, {}, id);
     }
 
+    if (!whole) { return add_un(tag::move, place(node.rhs, use::PLACE).value, 0, id); }
     note_name(source{ast::node_id{node.rhs}}, hit->found);
     note_closure_use(hit->found, at);
     if (out_.tag_of(*binding) == tag::param) { ++param_reads_; }

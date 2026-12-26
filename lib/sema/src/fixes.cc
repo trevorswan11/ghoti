@@ -38,11 +38,12 @@ auto add_capture_edit(const ast::AST& tree, const ast::function_expr& fn, std::s
 auto copy_capture_edit(const ast::AST&             tree,
                        const ast::closure_capture& capture,
                        std::string_view            entry) -> fix_edit {
-    // `&` is one column, and `&mut ` and `move ` are five
+    // `&` is one column, `&mut ` and `move ` are five, and `move mut ` is nine
     const auto  name_at{tree.location_of(ast::node_id{capture.name})};
     const usize prefix{capture.how == ast::closure_capture::mode::SHARED       ? 1U
                        : capture.how == ast::closure_capture::mode::SHARED_MUT ? 5U
                        : capture.how == ast::closure_capture::mode::MOVE       ? 5U
+                       : capture.how == ast::closure_capture::mode::MOVE_OWNED ? 9U
                                                                                : 0U};
     return {
         .span        = {{name_at.line, name_at.column - prefix},
