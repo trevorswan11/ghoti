@@ -281,9 +281,9 @@ test Arc "gives its value back to the last handle" {
 
     let first: Arc(std.ArrayList(u32)) = .new(alloc, move list)?;
     let second = first.clone();
-    testing.expect((move first).into_inner().is_none())?;
+    testing.expect(first.into_inner().is_none())?;
     // The last handle extracts the owned value so the caller can deinitialize it.
-    let mut back = (move second).into_inner().unwrap();
+    let mut back = second.into_inner().unwrap();
     defer back.deinit(alloc);
     testing.expect_equal(back.items, &.{ 3 })?;
 }
@@ -292,13 +292,13 @@ test Arc "unwraps only while it is the one owner" {
     let first: Arc(u32) = .new(testing.allocator, 9)?;
     let mut second = first.clone();
 
-    let mut still = (move first).try_unwrap().err_value().unwrap();
+    let mut still = first.try_unwrap().err_value().unwrap();
     testing.expect_equal(still.strong_count(), 2)?;
     second.deinit();
     // Weak handles do not prevent `try_unwrap`.
     let mut watcher = still.downgrade();
     defer watcher.deinit();
-    testing.expect_equal((move still).try_unwrap().ok_value(), .some(9))?;
+    testing.expect_equal(still.try_unwrap().ok_value(), .some(9))?;
     testing.expect(watcher.upgrade().is_none())?;
 }
 
@@ -412,7 +412,7 @@ test Arc "is shared between threads as far as its value allows" {
             )?);
         }
         let mut given: u32 = 0;
-        if ((move shared).into_inner()) |value| {
+        if (shared.into_inner()) |value| {
             testing.expect_equal(value, 77)?;
             given += 1;
         }

@@ -214,7 +214,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
 /// let sum = pool.spawn(fn(): u64 {
 ///     return heavy();
 /// })?;
-/// use((move sum).join());
+/// use(sum.join());
 /// ```
 ///
 /// - Workers spawn lazily up to `max_threads`; workers above `min_threads` exit after
@@ -652,11 +652,11 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
                 },
                 .{ .stack_size = stack_size, .name = name },
             );
-            return (move started).ok_value();
+            return started.ok_value();
         };
 
         pub const join = fn(handle: Handle): void {
-            (move handle).join();
+            handle.join();
         };
 
         pub const default_threads = fn(): usize {
@@ -775,7 +775,7 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
         testing.expect_equal(ran.load(.relaxed), TASKS)?;
         // Task handles remain valid after `deinit` once their task has finished.
         testing.expect(kept.is_finished())?;
-        testing.expect_equal((move kept).join(), 5)?;
+        testing.expect_equal(kept.join(), 5)?;
         pool.deinit();
     }
 
@@ -793,9 +793,9 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
             let again = place.get().spawn(fn(): u64 {
                 return 1;
             }).unwrap();
-            return (move inner).join() * 2 + (move again).join() * 2;
+            return inner.join() * 2 + again.join() * 2;
         })?;
-        testing.expect_equal((move outer).join(), 42)?;
+        testing.expect_equal(outer.join(), 42)?;
     }
 
     @[testing] let mut NESTED: Pool = .{ .core = nullptr };
@@ -822,7 +822,7 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
             let extra = s.spawn(fn(): u64 {
                 return 21;
             })?;
-            return .ok((move extra).join() * 2);
+            return .ok(extra.join() * 2);
         })?;
         testing.expect_equal(doubled, 42)?;
         testing.expect_equal(total.load(.relaxed), PARTS)?;
@@ -888,8 +888,8 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
                 let .ok(|one|) = move first else return;
                 let .ok(|two|) = move second else return;
                 most = @max(most, pool.workers());
-                runs[0] += (move one).join();
-                runs[1] += (move two).join();
+                runs[0] += one.join();
+                runs[1] += two.join();
                 // A leaked worker causes `deinit` to block forever and fail the schedule.
                 pool.deinit();
                 explorer.check(runs[0] == 1 and runs[1] == 2, "a task ran twice or not at all");
@@ -917,10 +917,10 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
                         return 20;
                     });
                     let .ok(|task|) = move inner else return 0;
-                    return (move task).join() + 1;
+                    return task.join() + 1;
                 });
                 let .ok(|task|) = move outer else return;
-                answer = (move task).join();
+                answer = task.join();
                 pool.deinit();
                 explorer.check(answer == 21, "the outer task didn't get the inner one's result");
             },
@@ -952,7 +952,7 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
                             explorer.pause();
                             slot = 1;
                         });
-                        if (move made_task) |task| (move task).detach();
+                        if (move made_task) |task| task.detach();
                     }
                 });
                 explorer.check(left[0] == 1 and left[1] == 1, "the scope returned too soon");

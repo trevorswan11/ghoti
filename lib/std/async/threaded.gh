@@ -964,7 +964,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 self.lock.unlock();
                 return .err(.out_of_memory);
             }
-            (move task).detach();
+            task.detach();
             return .ok;
         };
 
@@ -1272,7 +1272,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 });
                 let .ok(|task|) = move stuck else return;
                 // Cancellation may arrive before, during, or after the first poll.
-                let out = core.wait((move task).cancel());
+                let out = core.wait(task.cancel());
                 explorer.check(out.is_none(), "a task that never finishes gave a value");
                 explorer.check(seen.cancels == 1, "the cancellation ran twice, or never");
                 // Slot generation has advanced, so the stale waker must be a no-op.
@@ -1300,7 +1300,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 let loose =
                     core.spawn(Turns{ .seen = .{ .at = ^mut seen }, .turns = 2, .value = 0 });
                 let .ok(|task|) = move loose else return;
-                (move task).detach();
+                task.detach();
                 // Wait on a second task so the detached task can run before shutdown.
                 let last = core.spawn(Turns{
                     .seen = .{ .at = ^mut waited_seen },
@@ -1394,7 +1394,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         let hashed = ev.blocking(fn(): u64 {
             return 100;
         })?;
-        return .ok((move double).await + (move hashed).await + @intFromBool(late.is_none()));
+        return .ok(double.await + hashed.await + @intFromBool(late.is_none()));
     };
 
     test ThreadedLoop "runs what is written against `Executor`, as a `Loop` does" {
@@ -1440,7 +1440,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         let a = ev.spawn(nap(ev, 120, order, 3))?;
         let b = ev.spawn(nap(ev, 20, order, 1))?;
         let c = ev.spawn(nap(ev, 70, order, 2))?;
-        return .ok((move a).await + (move b).await * 10 + (move c).await * 100);
+        return .ok(a.await + b.await * 10 + c.await * 100);
     };
 
     test ThreadedLoop "fires timers set on its workers in the order of their deadlines" {
@@ -1568,7 +1568,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         while (polls.load(.relaxed) < 50) {
             ev.sleep(Duration.from_millis(1)).await;
         }
-        return .ok((move task).cancel().await);
+        return .ok(task.cancel().await);
     };
 
     test ThreadedLoop "cancels a task that another worker is polling at that moment" {
@@ -1637,7 +1637,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         let task = ev.spawn(Awaited{ .ev = ev, .handoff = on_task })?;
         // Exercises waking both a worker-polled task and the `run`-thread root future.
         Awaited{ .ev = ev, .handoff = on_root }.await;
-        (move task).await;
+        task.await;
         return .ok;
     };
 
@@ -1659,7 +1659,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             },
         )?;
         ev.run(await_task_and_root(&ev, &on_task, &on_root))??;
-        (move outside).join();
+        outside.join();
         // With no timers or I/O registered, only these two wakes could finish the run.
         testing.expect(start.elapsed() >= Duration.from_millis(40))?;
         testing.expect_equal(ev.io.outside.load(.seq_cst), 0)?;
@@ -1684,9 +1684,9 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             std.time.sleep(.from_millis(40));
             return 42;
         })?;
-        let out = (move slow).await;
+        let out = slow.await;
         stop.store(true, .seq_cst);
-        (move ticking).await;
+        ticking.await;
         return .ok(out);
     };
 
@@ -1755,8 +1755,8 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         )).map_err(fn(_: AllocError): std.io.Error {
             return .no_space;
         })?;
-        (move writing).await?;
-        return (move reading).await;
+        writing.await?;
+        return reading.await;
     };
 
     test ThreadedLoop "carries bytes through a pipe between tasks on its workers" {
@@ -1793,7 +1793,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             let serving = ev.spawn(echo(move conn)).map_err(fn(_: AllocError): std.io.Error {
                 return .no_space;
             })?;
-            total += (move serving).await?;
+            total += serving.await?;
         }
         return .ok(total);
     };
@@ -1840,9 +1840,9 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             )).map_err(fn(_: AllocError): std.io.Error {
                 return .no_space;
             })?;
-            if ((move calling).await?) matched += 1;
+            if (calling.await?) matched += 1;
         }
-        let echoed = (move server).await?;
+        let echoed = server.await?;
         return .ok(matched * 1000 + echoed);
     };
 

@@ -372,7 +372,7 @@ test SpinBackend "makes of the mutex a lock that spins" {
         std.time.sleep(.from_millis(10));
         held.store(2, .release);
         guarded.unlock();
-        testing.expect((move waiter).join())?;
+        testing.expect(waiter.join())?;
     }
 
     @[testing] const explorer = std.sync.testing;

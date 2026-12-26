@@ -162,7 +162,7 @@ test MutexOver "gives its value to one guard at a time" {
 test MutexOver "is opened without its lock by whoever owns it" {
     let mut counter: Spun = .new(1);
     counter.get_mut() += 1;
-    testing.expect_equal((move counter).into_inner(), 2)?;
+    testing.expect_equal(counter.into_inner(), 2)?;
 }
 
 test MutexOver "locks at compile time, where no one else wants it" {
@@ -171,7 +171,7 @@ test MutexOver "locks at compile time, where no one else wants it" {
         let mut guard = counter.lock();
         guard.get() *= 2;
         guard.unlock();
-        return (move counter).into_inner();
+        return counter.into_inner();
     }();
     testing.expect_equal(total, 10)?;
 }

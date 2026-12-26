@@ -551,7 +551,7 @@ test RwLockOver "is read through many guards, and written through one" {
 test RwLockOver "is opened without its lock by whoever owns it" {
     let mut table: Table = .new(1);
     table.get_mut() += 1;
-    testing.expect_equal((move table).into_inner(), 2)?;
+    testing.expect_equal(table.into_inner(), 2)?;
 }
 
 @[testing] const Borrowed = struct { at: ^u32 };

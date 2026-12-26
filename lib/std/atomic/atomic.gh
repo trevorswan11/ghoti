@@ -380,7 +380,7 @@ test Atomic "holds a float, compared by its bits" {
     testing.expect_equal(level.fetch_min(4.0, .seq_cst), 8.0)?;
     testing.expect(level.compare_exchange(4.0, 0.0, .seq_cst, .seq_cst).is_ok())?;
     testing.expect(level.compare_exchange(-0.0, 1.0, .seq_cst, .seq_cst).is_err())?;
-    testing.expect_equal((move level).into_inner(), 0.0)?;
+    testing.expect_equal(level.into_inner(), 0.0)?;
 }
 
 test Atomic "steps a pointer by elements" {
@@ -401,7 +401,7 @@ test Atomic "gives its value out exclusively and by value" {
     testing.expect_equal(count.load(.relaxed), 5)?;
     let mut light: Atomic(Light) = .new(.red);
     light.get_mut() = .green;
-    testing.expect_equal((move light).into_inner(), Light.green)?;
+    testing.expect_equal(light.into_inner(), Light.green)?;
 }
 
 /// Increments `a` through a shared reference and returns the previous value.

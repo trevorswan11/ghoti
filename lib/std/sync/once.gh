@@ -284,9 +284,9 @@ test OnceCellOver "is opened and emptied by whoever owns it" {
     testing.expect_equal(cell.take(), .some(2))?;
     testing.expect(cell.get().is_none())?;
     testing.expect(cell.set(8).is_ok(), "an emptied cell is set again")?;
-    testing.expect_equal((move cell).into_inner(), .some(8))?;
+    testing.expect_equal(cell.into_inner(), .some(8))?;
     let empty: Cell = .new();
-    testing.expect((move empty).into_inner().is_none())?;
+    testing.expect(empty.into_inner().is_none())?;
 }
 
 test OnceCellOver "is set at compile time" {

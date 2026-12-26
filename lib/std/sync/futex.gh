@@ -176,5 +176,5 @@ test wait "ends when another thread changes the word and wakes it" {
     while (ready.load(.acquire) == 0) {
         testing.expect_equal(wait(&ready, 0, .some(.from_secs(600))), WaitResult.woken)?;
     }
-    (move waker).join();
+    waker.join();
 }
