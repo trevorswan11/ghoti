@@ -80,7 +80,20 @@ std.thread.scope(allocator, fn(s: &mut std.thread.Scope): Result(void, std.threa
 		<li><code>{ "std.sync.futex" }</code> blocks a thread on an <code>{ "Atomic(u32)" }</code> until another thread wakes it: <code>{ "wait(word, expected, timeout)" }</code>, <code>{ "wake_one(word)" }</code> and <code>{ "wake_all(word)" }</code>. It is what locks are built on</li>
 		<li><code>{ "std.sync.RawMutex" }</code> is a lock with nothing inside it, for code that keeps what it guards somewhere else: <code>{ "lock()" }</code>, <code>{ "try_lock()" }</code> and <code>{ "unlock()" }</code>, all on a shared <code>{ "&self" }</code>. It is one word, taken and let go in one atomic step each when no other thread wants it. It isn't fair and isn't reentrant</li>
 		<li><code>{ "std.sync.Lock" }</code> is the interface those three calls make, and <code>{ "RawMutexOver(B)" }</code> is the same mutex over another <code>{ "std.sync.Backend" }</code>: an atomic word, a way to wait on it and a way to wake its waiters</li>
+		<li><code>{ "std.Mutex(T)" }</code> owns what it guards. <code>{ "lock()" }</code> waits its turn and gives a guard, <code>{ "try_lock()" }</code> gives one only if the lock is free, and <code>{ "guard.get()" }</code> is the value for as long as the guard holds the lock</li>
+		<li>A guard lets go with <code>{ "defer guard.unlock();" }</code>, written on the line after it is made. A second <code>unlock</code> does nothing, so an early one may come before the deferred one, and <code>get</code> after it panics where runtime safety is on. A guard stays on the thread that took the lock</li>
+		<li><code>{ "Mutex(T)" }</code> is <code>Send</code> and <code>Sync</code> when <code>T</code> is <code>Send</code>. A panic ends the process, so there is no poisoning</li>
+		<li><code>{ "std.sync.SpinLock" }</code> is a <code>Lock</code> with no OS under it, for a freestanding target and for sections of a few instructions. <code>{ "MutexOver(T, L)" }</code> is the mutex over any <code>Lock</code>, and <code>{ "SpinBackend" }</code> makes a spinning lock of anything written over a <code>Backend</code></li>
 	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `let counter: std.Mutex(u64) = .new(0);
+
+let mut guard = counter.lock();
+defer guard.unlock();
+guard.get() += 1;` }
+		</code>
+	</pre>
 	<h2>Testing a Lock</h2>
 	<p>A stress test that passes says little about a race that needs one rare order of steps. <code>{ "std.sync.testing.explore" }</code> runs a few threads one at a time and tries the orders their steps can come in. A lock is tested by giving it <code>ExplorerBackend</code>, whose every step on the word is a place where another thread may run first.</p>
 	<pre>

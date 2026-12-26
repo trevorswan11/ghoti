@@ -6,6 +6,8 @@ import std;
 ///
 /// Every call takes `&self`, since threads share the lock in order to take turns at it.
 pub const Lock = interface {
+    /// A lock that no thread holds.
+    pub const new = fn(): @This();
     /// Waits until the lock is free, and takes it.
     pub const lock = fn(&self): void;
     /// Takes the lock if it is free, and says whether it did.
@@ -55,6 +57,28 @@ pub const Backend = interface {
             std.atomic.spin_loop_hint();
         };
     }
+}
+
+/// A backend with no OS under it, for a freestanding target: a thread that waits spins.
+///
+/// `wait` returns after one spin hint, which a `Backend` may do, as a wait can end with no wake.
+/// So any lock over it is a spinning one that holds its processor until it gets in.
+pub const SpinBackend = struct {};
+
+impl Backend for SpinBackend {
+    const Word = std.Atomic(u32);
+
+    pub const wait = fn(word: &Word, expected: u32): void {
+        if (word.load(.relaxed) == expected) std.atomic.spin_loop_hint();
+    };
+
+    pub const wake_one = fn(_: &Word): void {};
+
+    pub const wake_all = fn(_: &Word): void {};
+
+    pub const spin_hint = fn(): void {
+        std.atomic.spin_loop_hint();
+    };
 }
 
 const UNLOCKED: u32 = 0; /// No thread holds the lock.
@@ -142,6 +166,101 @@ impl(B: type) std.Deinit for RawMutexOver(B) where B: Backend {
     pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
         _ = self;
     };
+}
+
+/// A lock that spins until it gets in, over the word and spin hint of the backend `B`, and
+/// never asks the OS to wait.
+///
+/// - It is for sections of a few instructions. A holder that is taken off its processor leaves
+///   every other thread spinning for as long as it is away
+/// - It isn't fair and isn't reentrant, and `unlock` is for the thread that holds it
+pub const SpinLockOver = fn(comptime B: type): type where B: Backend {
+    return struct {
+        word: B.Word,
+
+        const Self = @This();
+
+        /// A lock that no thread holds.
+        pub const new = fn(): Self {
+            return .{ .word = .new(UNLOCKED) };
+        };
+
+        /// Spins until the lock is free, and takes it.
+        pub const lock = fn(&self): void {
+            loop {
+                if (self.word.compare_exchange_weak(UNLOCKED, LOCKED, .acquire, .relaxed) == .ok) {
+                    return;
+                }
+                // Only reading while it is held leaves the word's cache line with its holder
+                while (self.word.load(.relaxed) != UNLOCKED) {
+                    B.spin_hint();
+                }
+            }
+        };
+
+        /// Takes the lock if it is free, and says whether it did.
+        pub const try_lock = fn(&self): bool {
+            return self.word.compare_exchange(UNLOCKED, LOCKED, .acquire, .relaxed) == .ok;
+        };
+
+        /// Lets go of the lock.
+        pub const unlock = fn(&self): void {
+            self.word.store(UNLOCKED, .release);
+        };
+
+        /// Whether some thread holds the lock right now, which may change before the caller looks.
+        pub const is_locked = fn(&self): bool {
+            return self.word.load(.relaxed) != UNLOCKED;
+        };
+    };
+};
+
+impl(B: type) Lock for SpinLockOver(B) where B: Backend {}
+
+impl(B: type) std.Deinit for SpinLockOver(B) where B: Backend {
+    const TRIVIAL: bool = true;
+
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        _ = self;
+    };
+}
+
+/// A lock with no OS underneath, for a freestanding target and for sections of a few instructions.
+pub const SpinLock = SpinLockOver(SpinBackend);
+
+test SpinLock "is taken by one holder at a time, at compile time too" {
+    let lock: SpinLock = .new();
+    testing.expect(!lock.is_locked())?;
+    lock.lock();
+    testing.expect(lock.is_locked())?;
+    testing.expect(!lock.try_lock())?;
+    lock.unlock();
+    testing.expect(lock.try_lock())?;
+    lock.unlock();
+
+    const taken = fn(): bool {
+        let made: SpinLock = .new();
+        made.lock();
+        let second = made.try_lock();
+        made.unlock();
+        return !second and made.try_lock();
+    }();
+    testing.expect(taken)?;
+}
+
+test SpinLock "is a `Lock`, shared between threads and never copied" {
+    comptime testing.expect(@implements(SpinLock, Lock))?;
+    comptime testing.expect(@implements(SpinLock, std.Sync))?;
+    comptime testing.expect(@implements(SpinLock, std.Send))?;
+    comptime testing.expect(!@implements(SpinLock, std.Copy))?;
+}
+
+test SpinBackend "makes of the mutex a lock that spins" {
+    let mutex: RawMutexOver(SpinBackend) = .new();
+    mutex.lock();
+    testing.expect(!mutex.try_lock())?;
+    mutex.unlock();
+    testing.expect(!mutex.is_locked())?;
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -329,5 +448,58 @@ impl(B: type) std.Deinit for RawMutexOver(B) where B: Backend {
             },
         )?;
         testing.expect(took > 0)?;
+    }
+
+    @[testing] let spun: SpinLock = .new();
+
+    test SpinLock "lets one thread at a time into what it guards" {
+        const THREADS = 4;
+        const EACH = 20000;
+        tally = 0;
+        let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
+        for (0..THREADS) |i| {
+            running[i] = .some(std.thread.spawn(
+                testing.allocator,
+                fn(): void {
+                    for (0..EACH) |_| {
+                        spun.lock();
+                        let seen = tally;
+                        tally = seen + 1;
+                        spun.unlock();
+                    }
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        for (0..THREADS) |i| {
+            (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        }
+        testing.expect_equal(tally, THREADS * EACH)?;
+    }
+
+    test SpinLockOver "lets one thread in, in every order of its steps" {
+        let lock: SpinLockOver(explorer.ExplorerBackend) = .new();
+        let mut inside: u32 = 0;
+        let mut total: u32 = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = 2 },
+            fn(run: &mut explorer.Run): void |&lock, &mut inside, &mut total| {
+                inside = 0;
+                total = 0;
+                for (0..3) |_| {
+                    _ = run.spawn(fn(): void |&lock, &mut inside, &mut total| {
+                        lock.lock();
+                        inside += 1;
+                        explorer.pause();
+                        explorer.check(inside == 1, "two threads hold the spin lock at once");
+                        total += 1;
+                        inside -= 1;
+                        lock.unlock();
+                    });
+                }
+            },
+        )?;
+        testing.expect_equal(total, 3)?;
     }
 }
