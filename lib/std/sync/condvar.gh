@@ -199,7 +199,7 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
     @[testing] let mut passed: u32 = 0;
 
     test CondVar "wakes every waiter on `notify_all`, with a bare lock" {
-        const WAITERS = 5;
+        const WAITERS = testing.scaled(5, 60);
         open = false;
         passed = 0;
         let mut waiting: [WAITERS]std.Option(std.Thread(void)) = @splat(.none);
@@ -305,7 +305,7 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
         let filled: CondVarOver(Explored) = .new();
         _ = explorer.explore(
             testing.allocator,
-            .{ .preemptions = 1 },
+            .{ .preemptions = testing.scaled(1, 3) },
             fn(run: &mut explorer.Run): void |&slot, &filled| {
                 put(&slot, 0);
                 takers(run, &slot, &filled);
@@ -315,7 +315,7 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
         )?;
         _ = explorer.explore(
             testing.allocator,
-            .{ .preemptions = 1 },
+            .{ .preemptions = testing.scaled(1, 3) },
             fn(run: &mut explorer.Run): void |&slot, &filled| {
                 put(&slot, 0);
                 takers(run, &slot, &filled);

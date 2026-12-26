@@ -586,9 +586,9 @@ test RwLockOver "is shared between threads only when its value can be" {
     @[testing] let torn: std.Atomic(u32) = .new(0);
 
     test RwLock "shows readers whole values while writers change them" {
-        const READERS = 4;
-        const WRITERS = 2;
-        const EACH = 5000;
+        const READERS = testing.scaled(4, 16);
+        const WRITERS = testing.scaled(2, 8);
+        const EACH = testing.scaled(5000, 125000);
         {
             let mut guard = pair.write();
             defer guard.unlock();
@@ -744,7 +744,11 @@ test RwLockOver "is shared between threads only when its value can be" {
         let mut seen: Seen = undefined;
         let explored = explorer.explore(
             testing.allocator,
-            .{ .mode = .random(.{ .seed = 0xbb67ae8584caa73b, .runs = 600 }), .preemptions = 12 },
+            .{
+                .mode =
+                    .random(.{ .seed = 0xbb67ae8584caa73b, .runs = testing.scaled(600, 30000) }),
+                .preemptions = 12,
+            },
             fn(run: &mut explorer.Run): void |&lock, &mut seen| {
                 seen.reset();
                 writer(run, &lock, &mut seen);
@@ -754,7 +758,7 @@ test RwLockOver "is shared between threads only when its value can be" {
                 reader(run, &lock, &mut seen);
             },
         )?;
-        testing.expect_equal(explored.schedules, 600)?;
+        testing.expect_equal(explored.schedules, testing.scaled(600, 30000))?;
         testing.expect_equal(seen.done, 5)?;
     }
 

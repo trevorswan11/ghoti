@@ -212,8 +212,8 @@ test MutexOver "releases what its value owns" {
     @[testing] let shared: Mutex(u64) = .new(0);
 
     test Mutex "loses no count between threads" {
-        const THREADS = 8;
-        const EACH = 10000;
+        const THREADS = testing.scaled(8, 32);
+        const EACH = testing.scaled(10000, 250000);
         {
             let mut guard = shared.lock();
             defer guard.unlock();
@@ -242,13 +242,14 @@ test MutexOver "releases what its value owns" {
     }
 
     test Mutex "is borrowed by the threads of a scope" {
+        const EACH = testing.scaled(500, 50000);
         let total: Mutex(u32) = .new(0);
         std.thread.scope(
             testing.allocator,
             fn(s: &mut std.thread.Scope): std.Result(void, std.thread.SpawnError) |&total| {
                 for (0..4) |_| {
                     _ = s.spawn(fn(): void |&total| {
-                        for (0..500) |_| {
+                        for (0..EACH) |_| {
                             let mut guard = total.lock();
                             defer guard.unlock();
                             guard.get() += 1;
@@ -260,7 +261,7 @@ test MutexOver "releases what its value owns" {
         )?;
         let mut guard = total.lock();
         defer guard.unlock();
-        testing.expect_equal(*guard.get(), 2000)?;
+        testing.expect_equal(*guard.get(), 4 * EACH)?;
     }
 
     @[testing] const explorer = std.sync.testing;

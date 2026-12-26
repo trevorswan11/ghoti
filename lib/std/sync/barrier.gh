@@ -100,7 +100,7 @@ test BarrierOver "holds no one back when it is for one thread or none" {
 
     test Barrier "lets its threads go together, one of them the leader, round after round" {
         const THREADS = 4;
-        const ROUNDS = 50;
+        const ROUNDS = testing.scaled(50, 5000);
         arrived.store(0, .relaxed);
         early.store(0, .relaxed);
         let mut running: [THREADS]std.Option(std.Thread(u32)) = @splat(.none);
@@ -148,7 +148,7 @@ test BarrierOver "holds no one back when it is for one thread or none" {
         let mut seen: Seen = undefined;
         _ = explorer.explore(
             testing.allocator,
-            .{ .preemptions = 3 },
+            .{ .preemptions = testing.scaled(3, 4) },
             fn(run: &mut explorer.Run): void |&mut line, &mut seen| {
                 line = .new(2);
                 seen = .{ .arrived = 0, .leaders = 0, .through = 0 };
@@ -168,7 +168,7 @@ test BarrierOver "holds no one back when it is for one thread or none" {
         let mut seen: Seen = undefined;
         _ = explorer.explore(
             testing.allocator,
-            .{ .preemptions = 1 },
+            .{ .preemptions = testing.scaled(1, 2) },
             fn(run: &mut explorer.Run): void |&mut line, &mut seen| {
                 line = .new(3);
                 seen = .{ .arrived = 0, .leaders = 0, .through = 0 };
@@ -187,7 +187,11 @@ test BarrierOver "holds no one back when it is for one thread or none" {
         let mut pairs: Explored = .new(2);
         let explored = explorer.explore(
             testing.allocator,
-            .{ .mode = .random(.{ .seed = 0x3c6ef372fe94f82b, .runs = 300 }), .preemptions = 10 },
+            .{
+                .mode =
+                    .random(.{ .seed = 0x3c6ef372fe94f82b, .runs = testing.scaled(300, 15000) }),
+                .preemptions = 10,
+            },
             fn(run: &mut explorer.Run): void |&mut pairs, &mut seen| {
                 pairs = .new(2);
                 seen = .{ .arrived = 0, .leaders = 0, .through = 0 };
@@ -201,7 +205,7 @@ test BarrierOver "holds no one back when it is for one thread or none" {
                 seen.through += 1;
             },
         )?;
-        testing.expect_equal(explored.schedules, 300)?;
+        testing.expect_equal(explored.schedules, testing.scaled(300, 15000))?;
         testing.expect_equal(seen.through, 4)?;
         testing.expect_equal(seen.leaders, 2)?;
     }

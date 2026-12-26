@@ -59,13 +59,14 @@ pub const SemaphoreOver = fn(comptime B: type): type where B: Backend {
         /// Takes a permit, waiting at most `limit` for one. Returns whether it took one.
         pub const acquire_timeout = fn(&self, limit: Duration): bool {
             if (self.try_acquire()) return true;
-            let deadline = Deadline.after(limit);
+            // The backend's clock is the one its `wait_for` counts by
+            let deadline = B.now().after(limit);
             _ = self.waiters.fetch_add(1, .seq_cst);
             let mut took = self.try_acquire_strictly();
             while (!took) {
-                let in_time = B.wait_for(&self.permits, 0, deadline.left());
+                let in_time = B.wait_for(&self.permits, 0, deadline.since(B.now()));
                 took = self.try_acquire_strictly();
-                if (!in_time or deadline.passed()) break;
+                if (!in_time or B.now() >= deadline) break;
             }
             _ = self.waiters.fetch_sub(1, .seq_cst);
             return took;
@@ -98,35 +99,6 @@ pub const SemaphoreOver = fn(comptime B: type): type where B: Backend {
             }
             return false;
         };
-    };
-};
-
-/// When a timed wait gives up. Where there is no clock it never does by itself, and the
-/// backend's own answer ends the wait.
-const Deadline = struct {
-    limit: Duration,
-    start: if (HAS_CLOCK) std.time.Instant else void,
-
-    const HAS_CLOCK = @cfgValue(std.os.HAS_BACKEND);
-
-    const after = fn(limit: Duration): Deadline {
-        if comptime {
-            return .{ .limit = limit, .start = undefined };
-        } else {
-            return .{ .limit = limit, .start = if (HAS_CLOCK) std.time.Instant.now() else {} };
-        }
-    };
-
-    /// How long is left to wait.
-    const left = fn(&self): Duration {
-        if comptime (!HAS_CLOCK) return self.limit;
-        let spent = self.start.elapsed();
-        return if (spent >= self.limit) .ZERO else .{ .nanos = self.limit.nanos - spent.nanos };
-    };
-
-    const passed = fn(&self): bool {
-        if comptime (!HAS_CLOCK) return false;
-        return self.start.elapsed() >= self.limit;
     };
 };
 
@@ -178,7 +150,7 @@ test SemaphoreOver "counts at compile time, and is shared between threads" {
     @[testing] let most: std.Atomic(u32) = .new(0);
 
     test Semaphore "lets in as many threads at once as it has permits" {
-        const THREADS = 8;
+        const THREADS = testing.scaled(8, 32);
         const PERMITS = 3;
         inside.store(0, .relaxed);
         most.store(0, .relaxed);
@@ -187,7 +159,7 @@ test SemaphoreOver "counts at compile time, and is shared between threads" {
             running[i] = .some(std.thread.spawn(
                 testing.allocator,
                 fn(): void {
-                    for (0..200) |_| {
+                    for (0..testing.scaled(200, 20000)) |_| {
                         doors.acquire();
                         let now = inside.fetch_add(1, .seq_cst) + 1;
                         _ = most.fetch_max(now, .seq_cst);
@@ -288,7 +260,7 @@ test SemaphoreOver "counts at compile time, and is shared between threads" {
             fn(run: &mut explorer.Run): void |&mut slots, &mut took, &mut gave_up| {
                 slots = .new(0);
                 let waiter = run.spawn(fn(): void |&slots, &mut took, &mut gave_up| {
-                    if (slots.acquire_timeout(.from_secs(3600))) {
+                    if (slots.acquire_timeout(.from_millis(1))) {
                         took += 1;
                         slots.release();
                     } else {

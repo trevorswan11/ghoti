@@ -31,6 +31,9 @@ pub const Backend = interface {
     pub const wait = fn(word: &Word, expected: u32): void;
     /// Like `wait`, for at most `limit`. Returns false when that long passed with no wake.
     pub const wait_for = fn(word: &Word, expected: u32, limit: std.time.Duration): bool;
+    /// The time on the clock `wait_for` counts its limit by, which code over a backend reads in
+    /// place of `std.time`.
+    pub const now = fn(): std.time.Instant;
     /// Wakes one thread that waits on `word`.
     pub const wake_one = fn(word: &Word): void;
     /// Wakes every thread that waits on `word`.
@@ -52,6 +55,10 @@ pub const Backend = interface {
 
         pub const wait_for = fn(word: &Word, expected: u32, limit: std.time.Duration): bool {
             return std.sync.futex.wait(word, expected, .some(limit)) == .woken;
+        };
+
+        pub const now = fn(): std.time.Instant {
+            return .now();
         };
 
         pub const wake_one = fn(word: &Word): void {
@@ -85,6 +92,11 @@ impl Backend for SpinBackend {
     pub const wait_for = fn(word: &Word, expected: u32, _: std.time.Duration): bool {
         if (word.load(.relaxed) == expected) std.atomic.spin_loop_hint();
         return true;
+    };
+
+    /// Always the same instant, so that no time is ever seen to pass.
+    pub const now = fn(): std.time.Instant {
+        return .{ .nanos = 0 };
     };
 
     pub const wake_one = fn(_: &Word): void {};
@@ -314,8 +326,8 @@ test SpinBackend "makes of the mutex a lock that spins" {
     @[testing] let mut tally: u64 = 0;
 
     test RawMutex "lets one thread at a time into what it guards" {
-        const THREADS = 8;
-        const EACH = 20000;
+        const THREADS = testing.scaled(8, 32);
+        const EACH = testing.scaled(20000, 500000);
         tally = 0;
         let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
         for (0..THREADS) |i| {
@@ -399,7 +411,7 @@ test SpinBackend "makes of the mutex a lock that spins" {
         // A thread left waiting for a wake that never comes is a failure of the exploration
         _ = explorer.explore(
             testing.allocator,
-            .{ .preemptions = 3 },
+            .{ .preemptions = testing.scaled(3, 5) },
             fn(run: &mut explorer.Run): void |&mutex, &mut inside, &mut total| {
                 take_turns(run, &mutex, 2, &mut inside, &mut total);
             },
@@ -407,7 +419,7 @@ test SpinBackend "makes of the mutex a lock that spins" {
         testing.expect_equal(total, 2)?;
         _ = explorer.explore(
             testing.allocator,
-            .{ .preemptions = 2 },
+            .{ .preemptions = testing.scaled(2, 3) },
             fn(run: &mut explorer.Run): void |&mutex, &mut inside, &mut total| {
                 take_turns(run, &mutex, 3, &mut inside, &mut total);
             },
@@ -422,12 +434,16 @@ test SpinBackend "makes of the mutex a lock that spins" {
         let mut total: u32 = 0;
         let explored = explorer.explore(
             testing.allocator,
-            .{ .mode = .random(.{ .seed = 0x6a09e667f3bcc908, .runs = 400 }), .preemptions = 12 },
+            .{
+                .mode =
+                    .random(.{ .seed = 0x6a09e667f3bcc908, .runs = testing.scaled(400, 20000) }),
+                .preemptions = 12,
+            },
             fn(run: &mut explorer.Run): void |&mutex, &mut inside, &mut total| {
                 take_turns(run, &mutex, 4, &mut inside, &mut total);
             },
         )?;
-        testing.expect_equal(explored.schedules, 400)?;
+        testing.expect_equal(explored.schedules, testing.scaled(400, 20000))?;
         testing.expect_equal(total, 4)?;
     }
 
@@ -437,7 +453,7 @@ test SpinBackend "makes of the mutex a lock that spins" {
         let mut took: u32 = 0;
         _ = explorer.explore(
             testing.allocator,
-            .{ .preemptions = 3 },
+            .{ .preemptions = testing.scaled(3, 5) },
             fn(run: &mut explorer.Run): void |&mutex, &mut inside, &mut took| {
                 inside = 0;
                 let holder = run.spawn(fn(): void |&mutex, &mut inside| {
@@ -465,8 +481,8 @@ test SpinBackend "makes of the mutex a lock that spins" {
     @[testing] let spun: SpinLock = .new();
 
     test SpinLock "lets one thread at a time into what it guards" {
-        const THREADS = 4;
-        const EACH = 20000;
+        const THREADS = testing.scaled(4, 16);
+        const EACH = testing.scaled(20000, 500000);
         tally = 0;
         let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
         for (0..THREADS) |i| {
@@ -495,7 +511,7 @@ test SpinBackend "makes of the mutex a lock that spins" {
         let mut total: u32 = 0;
         _ = explorer.explore(
             testing.allocator,
-            .{ .preemptions = 2 },
+            .{ .preemptions = testing.scaled(2, 3) },
             fn(run: &mut explorer.Run): void |&lock, &mut inside, &mut total| {
                 inside = 0;
                 total = 0;

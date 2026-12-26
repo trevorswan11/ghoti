@@ -2086,7 +2086,38 @@ namespace {
 
 } // namespace
 
+auto analyzer::read_only_capture(ref lhs) -> stdx::option<std::string> {
+    auto at{as_inst(lhs)};
+    while (at) {
+        const auto t{mod().tag_of(*at)};
+        if (t != tag::field_ptr && t != tag::elem_ptr) { break; }
+        record_reader rec{mod(), mod().data_of(*at).pl.extra};
+        at = as_inst(*rec.ref_field());
+    }
+    if (!at || mod().tag_of(*at) != tag::capture) { return stdx::none; }
+
+    // What a captured pointer, reference or slice reaches is its own to allow or refuse
+    const auto held{values_.find(*at)};
+    if (held == values_.end()) { return stdx::none; }
+    const auto kind{type_of(held->second).get_kind()};
+    if (kind == types::type_kind::POINTER || kind == types::type_kind::REFERENCE ||
+        kind == types::type_kind::SLICE) {
+        return stdx::none;
+    }
+
+    const auto node{src_of(*at).as_opt<ast::node_id>()};
+    const auto named{node ? u_.source->ast.get_as_opt<ast::identifier_expr>(*node) : stdx::none};
+    if (!named) { return stdx::none; }
+    return fmt::format("'{0}' is captured {1}, so the closure can't write a part of it; capture "
+                       "'mut {0}' to keep a copy the closure can change, or '&mut {0}' to change "
+                       "the original",
+                       named->name,
+                       held->second.is<gir::value>() ? "by copy" : "shared read-only");
+}
+
 auto analyzer::read_only_target(ref lhs, const operand& target) -> std::string {
+    if (auto captured{read_only_capture(lhs)}) { return std::move(*captured); }
+
     // Through a pointer or reference, the memory is read-only rather than the binding
     const auto inst{as_inst(lhs)};
     const auto t{inst ? stdx::option<tag>{mod().tag_of(*inst)} : stdx::none};

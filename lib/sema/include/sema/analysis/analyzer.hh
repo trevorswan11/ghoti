@@ -1289,6 +1289,8 @@ class analyzer {
     [[nodiscard]] auto builtin_float_type(gsl::span<const ref> args, const source& src)
         -> result<operand>;
 
+    // What to say of a write to a part of a capture the closure holds no writable copy of
+    [[nodiscard]] auto read_only_capture(ref lhs) -> stdx::option<std::string>;
     // Why a store into `lhs`, which resolved to `target`, can't write
     [[nodiscard]] auto read_only_target(ref lhs, const operand& target) -> std::string;
     // Reports a copy into a slice range whose lengths or element types don't match statically

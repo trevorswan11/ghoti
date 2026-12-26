@@ -326,7 +326,7 @@ test OnceCellOver "is shared between threads when its value can be, and releases
     @[testing] let TABLE: OnceCell(u64) = .new();
 
     test Once "runs once for many threads, each of which finds it finished" {
-        const THREADS = 8;
+        const THREADS = testing.scaled(8, 32);
         let mut running: [THREADS]std.Option(std.Thread(u64)) = @splat(.none);
         for (0..THREADS) |i| {
             running[i] = .some(std.thread.spawn(
@@ -368,7 +368,7 @@ test OnceCellOver "is shared between threads when its value can be, and releases
         let mut finished = false;
         _ = explorer.explore(
             testing.allocator,
-            .{ .preemptions = 3 },
+            .{ .preemptions = testing.scaled(3, 5) },
             fn(run: &mut explorer.Run): void |&mut once, &mut runs_here, &mut finished| {
                 once = .new();
                 runs_here = 0;
