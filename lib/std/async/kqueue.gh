@@ -34,7 +34,7 @@ pub const Poller = struct {
     pub const init = fn(): std.Result(Poller, Error) {
         let kq = darwin.kqueue().map_err(Error.from_os)?;
         errdefer _ = std.os.close(kq);
-        // An event of the program's own, which `nudge` triggers and a report clears
+        // User-defined event triggered by `nudge` and cleared when reported.
         let change: [1]darwin.Kevent = .{
             .{ .ident = 0, .filter = darwin.EVFILT_USER, .flags = darwin.EV_ADD | darwin.EV_CLEAR },
         };
@@ -43,7 +43,7 @@ pub const Poller = struct {
         return .ok(.{ .kq = .some(kq) });
     };
 
-    /// Has a `wait` in progress, or the next one, return. It is safe from any thread.
+    /// Wakes an in-progress (or subsequent) `wait` call. Safe to call from any thread.
     pub const nudge = fn(&self): void {
         let .some(|kq|) = self.kq else return;
         let change: [1]darwin.Kevent = .{

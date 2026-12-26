@@ -1,4 +1,4 @@
-//! Duplicating a value on purpose.
+//! Explicit deep cloning for values that own resources.
 import std;
 @[testing] const testing = std.testing;
 
@@ -6,26 +6,26 @@ const Allocator = std.mem.Allocator;
 const AllocError = std.mem.AllocError;
 const Result = std.Result;
 
-/// Interface for types that duplicate themselves on purpose, which is how a move-only value is
-/// copied.
+/// Interface for types that support explicit duplication (how move-only values are copied).
 ///
-/// `clone` takes an allocator whether or not a type needs one, so code bounded by `Clone` clones
-/// every type the same way. A type that needs none can keep a simpler `clone(&self)` of its own,
-/// as `std.Arc` does: a call on a value whose type is known reaches that one, and a call through
-/// the bound, or `Clone.clone(&x, allocator)`, reaches this one.
+/// `clone` always takes an allocator so generic code bounded by `Clone` uses a single signature.
+/// Types that do not need an allocator may also provide an inherent `clone(&self)` method (as
+/// `std.Arc` does): direct calls on the concrete type resolve to the inherent method, while calls
+/// through a `Clone` bound or `Clone.clone(&x, allocator)` resolve to this interface method.
 ///
-/// A type that is `Copy` and `Owned` has it already. One that holds a slice or a reference
-/// doesn't, since a copy still borrows the original's data. Its impl says which it wants: the
-/// data duplicated, as `allocator.dupe` does, or borrowed by both.
+/// Types implementing both `Copy` and `Owned` get a blanket bitwise `Clone` impl automatically.
+/// Types that borrow via slices or references do not, because a bitwise copy would alias the
+/// original's data; an explicit impl must choose whether to deep-copy (e.g., via `allocator.dupe`)
+/// or share the borrow.
 ///
-/// `@[derive(std.Clone)]` clones each field in turn, or the active variant's payload, and
-/// releases the ones made when one fails. A field that only borrows says so with
-/// `@[mark(std.Borrowed)]`, as its type doesn't, and is shared with the original.
+/// `@[derive(std.Clone)]` clones each field (or active union payload) in order and releases
+/// previously cloned fields if any clone fails. Mark non-owning fields with `@[mark(std.Borrowed)]`
+/// to copy them shallowly instead.
 pub const Clone = interface {
-    /// Whether `clone` only copies the value, so that a container can copy many at once.
+    /// Whether `clone` performs a bitwise copy, allowing containers to copy elements in bulk.
     const BITWISE: bool = false;
 
-    /// Returns a value equal to `self` that borrows nothing from it.
+    /// Returns a clone of `self` that does not borrow from it.
     pub const clone = fn(&self, allocator: Allocator): Result(@This(), AllocError) {
         const T = @This();
         const info = @typeInfo(T);
@@ -85,10 +85,10 @@ pub const Clone = interface {
     };
 };
 
-// A derive looks for this name beside its interface, which is `Deinit`'s here too
+// Derives look up `Skip` alongside the interface; alias `Deinit.Skip`.
 pub const Skip = std.Borrowed;
 
-/// Whether cloning each field or payload of a `T` would only copy it.
+/// Returns `true` if cloning every non-skipped field or variant payload of `T` is a bitwise copy.
 const only_copies = fn(comptime T: type): bool {
     const info = @typeInfo(T);
     if comptime (info == .struct) {
@@ -105,7 +105,7 @@ const only_copies = fn(comptime T: type): bool {
     return true;
 };
 
-/// Reports a field that a copy would leave with two owners.
+/// Emits a compile error if copying field `name` of type `F` would alias owned resources.
 const require_item = fn(comptime T: type, comptime name: []u8, comptime F: type): void {
     if comptime (!is_item(F)) {
         @compileError(
@@ -115,7 +115,7 @@ const require_item = fn(comptime T: type, comptime name: []u8, comptime F: type)
     }
 };
 
-// A copy that borrows nothing is a clone already. An impl written for one type wins over this one
+// Blanket impl for owned `Copy` types. Explicit type-specific impls take precedence.
 impl(T: type) Clone for T where T: std.Copy + std.Owned {
     const BITWISE: bool = true;
 
@@ -124,16 +124,16 @@ impl(T: type) Clone for T where T: std.Copy + std.Owned {
     };
 }
 
-/// Whether cloning a `T` is what makes a second owner of what it owns.
+/// Returns `true` if `T` requires invoking `Clone.clone` rather than a bitwise copy.
 const is_cloned = fn(comptime T: type): bool {
     if comptime (@implements(T, Clone) and @implements(T, std.Deinit)) return !T.BITWISE;
     return false;
 };
 
-/// Whether a container can clone its `T`s, each by its `Clone` or by a copy.
+/// Returns `true` if a container can clone elements of type `T` (via `Clone` or bitwise copy).
 ///
-/// A type with something to release needs a `Clone` of its own, since a copy would leave two
-/// owners. One that only borrows, such as `[]u8`, is copied and borrows the same data.
+/// Types that need cleanup require an explicit `Clone` impl to avoid aliasing owned resources.
+/// Borrowing `Copy` types such as `[]u8` are copied bitwise and continue to reference the same data.
 pub const is_item = fn(comptime T: type): bool {
     const info = @typeInfo(T);
     if comptime (is_cloned(T)) {
@@ -152,7 +152,7 @@ pub const is_item = fn(comptime T: type): bool {
     }
 };
 
-/// Whether `clone_item` only copies a `T`.
+/// Returns `true` if `clone_item` performs a bitwise copy for `T`.
 pub const copies_item = fn(comptime T: type): bool {
     const info = @typeInfo(T);
     if comptime (is_cloned(T)) {
@@ -169,9 +169,9 @@ pub const copies_item = fn(comptime T: type): bool {
     }
 };
 
-/// Clones one item of a container, a tuple or an array part by part.
+/// Clones a container element, recursing into tuples and non-`Copy` arrays.
 ///
-/// When a part fails, the ones already made are released.
+/// If cloning any sub-element fails, previously cloned sub-elements are released.
 pub const clone_item = fn(comptime T: type, item: &T, allocator: Allocator): Result(T, AllocError) {
     const info = @typeInfo(T);
     if comptime (copies_item(T)) {
@@ -208,14 +208,14 @@ pub const clone_item = fn(comptime T: type, item: &T, allocator: Allocator): Res
     }
 };
 
-/// Clones a value the way bounded code does.
+/// Clones `value` through the `Clone` interface bound.
 @[testing] const duplicate = fn(comptime T: type, value: &T): Result(T, AllocError) where T: Clone {
     return value.clone(testing.allocator);
 };
 
 @[testing] const Plain = struct { a: u32, b: bool };
 
-/// `Copy`, with a clone of its own that says it ran.
+/// `Copy` test type with a custom `Clone` impl that increments `clones` to verify it ran.
 @[testing] const Counted = struct { value: u32, clones: u32 = 0 };
 
 @[testing] impl Clone for Counted {
@@ -224,7 +224,7 @@ pub const clone_item = fn(comptime T: type, item: &T, allocator: Allocator): Res
     };
 }
 
-/// `Copy`, with a simpler method of the same name.
+/// `Copy` test type with an inherent `clone(&self)` method.
 @[testing] const Named = struct {
     id: u32,
 
@@ -233,7 +233,7 @@ pub const clone_item = fn(comptime T: type, item: &T, allocator: Allocator): Res
     };
 };
 
-/// `Copy`, but borrowing its name, so it says itself what a clone of it is.
+/// `Copy` test type that borrows a mutable slice and duplicates it in `Clone.clone`.
 @[testing] const Label = struct { name: []mut u8 };
 
 @[testing] impl Clone for Label {
@@ -307,7 +307,7 @@ test Clone "duplicates containers of copies" {
     testing.expect_equal(list.items, &.{ 4 })?;
 }
 
-/// Owns what its pointer reaches, but isn't marked move-only, so it is still copied by a use.
+/// Test type that owns a heap allocation without `@[move_only]`, so by-value use copies it.
 @[testing] const Unmarked = struct {
     ptr: ^mut u32,
 
@@ -359,7 +359,7 @@ test Clone "goes through a container's items, a pair's halves each their own way
     testing.expect_equal(copy.get(b).unwrap().items[1].items, "z")?;
     copy.verify()?;
 
-    // A clone written for an item is used, plain as the item is
+    // Verify a custom `Clone` impl is invoked even for `Copy` element types.
     let mut counted: std.ArrayList(Counted) = .new();
     defer counted.deinit(alloc);
     counted.push(alloc, .{ .value = 5 })?;
@@ -373,7 +373,7 @@ test Clone "releases what it made when an allocation fails, whichever it is" {
     let mut map = nested(alloc)?;
     defer map.deinit(alloc);
 
-    // The table, then for each entry its outer list and that list's two
+    // 1 allocation for the table, plus 3 per entry (outer list and 2 inner lists).
     const ALLOCATIONS = 1 + 3 * 3;
     unroll for (0..ALLOCATIONS + 1) |n| {
         let mut failing: testing.FailingAllocator(.{ .fail_index = .some(n) }) = .new(alloc);
@@ -402,7 +402,7 @@ test Clone "releases what it made when an allocation fails, whichever it is" {
     none: void,
 };
 
-/// Owns something its field doesn't show.
+/// Test type that owns a resource not represented by a move-only or `Deinit` field.
 @[testing, move_only, derive(Clone)] const Descriptor = fn(comptime Id: type): type {
     return struct {
         fd: Id,
@@ -449,7 +449,7 @@ test Clone "derived releases the fields it made when one fails" {
     let mut first = user(alloc)?;
     defer first.deinit(alloc);
 
-    // The name, then the tags and the one in them
+    // 3 allocations: `name`, `tags`, and the inner tag list.
     const ALLOCATIONS = 3;
     unroll for (0..ALLOCATIONS + 1) |n| {
         let mut failing: testing.FailingAllocator(.{ .fail_index = .some(n) }) = .new(alloc);

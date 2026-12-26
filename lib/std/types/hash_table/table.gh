@@ -68,7 +68,7 @@ pub const ExtractIf = raw.RawExtractIf;
 
         /// Releases every element and the table's memory, leaving it empty.
         ///
-        /// What the elements own must have come from `allocator` too.
+        /// Any resources owned by the elements must also have been allocated with `allocator`.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
             self.raw.deinit(allocator);
         };
@@ -182,12 +182,12 @@ pub const ExtractIf = raw.RawExtractIf;
 
         /// Removes every element, keeping the allocation.
         ///
-        /// Takes only elements with nothing to release. `clear_with` takes any.
+        /// Requires elements that do not need cleanup; use `clear_with` otherwise.
         pub const clear = fn(&mut self): void where (!std.needs_deinit(T)) {
             self.raw.clear();
         };
 
-        /// `clear`, releasing each of the elements.
+        /// Removes all elements without deallocating, releasing each element with `allocator`.
         pub const clear_with = fn(&mut self, allocator: Allocator): void {
             self.raw.clear_with(allocator);
         };
@@ -282,7 +282,7 @@ pub const ExtractIf = raw.RawExtractIf;
         ///
         /// In other words, remove all elements `e` such that `f(&e)` returns `false`.
         ///
-        /// Takes only elements with nothing to release. `retain_with` takes any.
+        /// Requires elements that do not need cleanup; use `retain_with` otherwise.
         pub const retain = fn(&mut self, f: impl Fn(item: &mut T): bool): void where
             (!std.needs_deinit(T)) {
             let mut it = self.raw.iter();
@@ -291,7 +291,8 @@ pub const ExtractIf = raw.RawExtractIf;
             }
         };
 
-        /// `retain`, releasing each element it removes.
+        /// Retains only elements for which `f` returns `true`, releasing removed elements with
+        /// `allocator`.
         pub const retain_with = fn(
             &mut self,
             allocator: Allocator,
@@ -335,8 +336,8 @@ pub const ExtractIf = raw.RawExtractIf;
 
         /// Returns a copy of the table in a new allocation.
         ///
-        /// Each element is cloned, or copied where it has nothing to release. When one fails, the
-        /// ones already made are released.
+        /// Each element is cloned (or copied bitwise if it requires no cleanup). If any clone
+        /// fails, elements already cloned are released.
         pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) where
             (clone_.is_item(T)) {
             return .ok(.{ .raw = self.raw.clone(allocator)? });
@@ -738,7 +739,7 @@ test HashTable "reserve, shrink_to, shrink_to_fit and clear" {
     testing.expect_equal(table.allocation_size(), 0)?;
 }
 
-/// Owns something, and has no way to be cloned
+/// Move-only test element with `Deinit` but no `Clone`.
 @[testing, move_only] const Ticket = struct { id: u32 };
 
 @[testing] impl std.Deinit for Ticket {

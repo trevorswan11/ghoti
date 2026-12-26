@@ -138,41 +138,50 @@ pub const Unwrappable = interface {
     pub const branch = fn(&mut? self): Flow(&mut? Output, Residual);
 };
 
-/// A value that may be moved to another thread.
+/// Interface for types that can safely be transferred to another thread.
 ///
-/// The compiler answers this from what a type is made of: plain data is `Send`, an aggregate is
-/// when every field is, and a raw pointer never is. A type that owns what it points to says so
-/// with `impl Send for T {}`, a promise the compiler doesn't check, and one bound to its thread
-/// opts out with `impl !Send for T {}`.
+/// Automatically derived from a type's structure:
+/// - Primitive data is `Send`
+/// - Aggregates are `Send` when all fields are `Send`
+/// - Raw pointers are not `Send`
+/// - Types that own pointed-to data can opt in with an unchecked `impl Send for T {}`
+/// - Thread-bound types can opt out with `impl !Send for T {}`.
 pub const Send = interface {};
 
-/// A type whose `&T` may be used from two threads at once.
+/// Interface for types whose shared references (`&T`) can safely be accessed concurrently
+/// from multiple threads.
 ///
-/// Answered like `Send`. A type that guards its own state, as a lock does, declares it with
-/// `impl Sync for T {}`.
+/// Automatically derived from a type's structure:
+/// - Primitive data is `Send`
+/// - Aggregates are `Send` when all fields are `Send`
+/// - Raw pointers are not `Send`
+/// - Types providing interior synchronization (such as locks) can opt in with an unchecked `impl Sync for T {}`.
 pub const Sync = interface {};
 
-/// A value that holds no reference or slice, so it can outlive what made it.
+/// Interface for types that contain no references or slices and can outlive the scope that created them.
 ///
-/// Answered like `Send`. A raw pointer is `Owned`, since nothing checks what it points to.
+/// Automatically derived from a type's structure like `Send`, except raw pointers are `Owned`
+/// because their pointee lifetimes are unchecked.
 pub const Owned = interface {};
 
-// The compiler points a location's text at the program's own data, which is never freed
+// Compiler-generated source locations reference static program data that is never freed.
 impl Owned for SourceLocation {}
 
 impl(T: type) !Send for ^T {}
 
 impl(T: type) !Sync for ^T {}
 
-/// A type whose values are copied by an assignment, an argument or a by-value read.
+/// Interface for types whose values are implicitly copied on assignment, argument passing,
+/// or by-value reads.
 ///
-/// The compiler answers it and no impl can: a type is `Copy` unless it is `@[move_only]` or
-/// `@[pinned]`, has a `mut` field, is a generator's or a future's frame, or holds one of those
-/// by value. `where T: !Copy` takes only the types that aren't.
+/// Determined solely by the compiler and cannot be implemented manually. A type is `Copy` unless it
+/// is marked `@[move_only]` or `@[pinned]`, contains a `mut` field, is a generator or future
+/// frame, or contains any such type by value. Use `where T: !Copy` to require a non-`Copy` type.
 pub const Copy = interface {};
 
-/// Puts `value` in `place` and returns what was there, so `place` is never left without a value.
-/// This is how a field or an element is taken, since `move` takes only a whole binding.
+/// Replaces the value at `place` with `value` and returns the previous value, ensuring `place`
+/// remains initialized. Useful for moving out of a field or element, since `move` only accepts a
+/// whole binding.
 pub const mem_replace = fn(
     place: &mut auto,
     value: @typeInfo(@TypeOf(place)).reference.child,
@@ -182,8 +191,8 @@ pub const mem_replace = fn(
     return old;
 };
 
-/// Reads the value out of `place` without putting one back.
-/// The caller must treat `place` as holding nothing until it is written again.
+/// Moves the value out of `place` without writing a replacement.
+/// The caller must treat `place` as uninitialized until a new value is written to it.
 pub const mem_read = fn(place: &auto): @typeInfo(@TypeOf(place)).reference.child {
     return *place;
 };
@@ -528,23 +537,25 @@ pub const Poll = fn(comptime T: type): type {
 
 /// Handle used by a pending future or stream to notify the executor that it can make progress.
 ///
-/// It is a plain value: it may be copied, kept for any length of time and let go with nothing
-/// to release. An executor whose tasks come and go makes that safe with `token`, which says
-/// which task the waker was made for, so that a wake for one that has ended does nothing.
+/// This is a plain value type and can be freely copied, stored indefinitely, and discarded with no
+/// cleanup. Executors with dynamic task lifetimes use `token` to identify the target task so stale wakes
+/// for completed tasks are ignored safely.
 pub const Waker = struct {
     pub ctx: ^mut opaque,
     pub wake_fn: extern fn(ctx: ^mut opaque, token: usize): void,
-    /// What `wake_fn` is handed beside `ctx`. A waker that needs none leaves it at 0.
+    /// Executor-defined token passed to `wake_fn` alongside `ctx` (`0` if unused).
     pub token: usize = 0,
 
     /// Schedules the associated task to be polled again.
+    ///
+    /// This is thread safe from any thread as `wake_fn` contains no data pointer.
     pub const wake = fn(&self): void {
         let wake_fn = self.wake_fn;
         wake_fn(self.ctx, self.token);
     };
 };
 
-// It is an address, the code to call with it and a number, and `wake` is safe from any thread
+// Contains only a context pointer, function pointer, and token.
 impl Send for Waker {}
 
 impl Sync for Waker {}
@@ -688,13 +699,13 @@ impl(F: type, T: type) Stream for AsyncGenerator(F, T) {
     const Item = T;
 }
 
-/// The item type of stream type `S`, a `dyn Stream` included.
+/// Extracts the yielded item type of stream type `S`
 pub const Item = fn(comptime S: type): type where S: Stream {
     return S.Item;
 };
 
 /// Future resolving to a stream's next item, or `.none` when it ends.
-/// Cancelling it only stops the wait: the stream stays paused, and its next poll continues it.
+/// Cancelling it only stops the wait, leaving the stream paused. Its next poll continues it.
 pub const Next = fn(comptime S: type): type where S: Stream {
     return struct {
         stream: &mut S,
@@ -750,7 +761,8 @@ pub const cancel_stream = fn(
     return .{ .stream = stream };
 };
 
-/// What a `for (...) |x| .await` takes items of a stream it borrows from, leaving the stream be.
+/// Cursor for iterating over a borrowed stream in `for (...) |x| .await` without cancelling it on
+/// exit.
 const StreamCursor = fn(comptime S: type): type where S: Stream {
     return struct {
         stream: &mut S,
@@ -769,7 +781,7 @@ const StreamCursor = fn(comptime S: type): type where S: Stream {
     };
 };
 
-/// What a `for (...) |x| .await` keeps a stream it made in, cancelling it on the way out.
+/// Cursor that owns a stream created for `for (...) |x| .await` and cancels it on exit.
 const OwnedStreamCursor = fn(comptime S: type): type where S: Stream {
     return struct {
         stream: S,
@@ -786,7 +798,7 @@ const OwnedStreamCursor = fn(comptime S: type): type where S: Stream {
     };
 };
 
-/// What a `for (...) |x| .await` takes the elements of a slice from, one per pass.
+/// Cursor that yields elements from a slice in `for (...) |x| .await`.
 const ElementCursor = fn(comptime T: type): type {
     return struct {
         items: []T,
@@ -810,7 +822,7 @@ const ElementCursor = fn(comptime T: type): type {
     };
 };
 
-/// What a `for (...) |x| .await` keeps an array value in, taking its elements one per pass.
+/// Cursor that owns an array value and yields its elements in `for (...) |x| .await`.
 const ArrayCursor = fn(comptime T: type, comptime n: usize): type {
     return struct {
         items: [n]T,
@@ -834,7 +846,7 @@ const ArrayCursor = fn(comptime T: type, comptime n: usize): type {
     };
 };
 
-/// What a `for (...) |x| .await` counts a range with, which never ends when it's open.
+/// Cursor that yields indices across a bounded or unbounded range in `for (...) |x| .await`.
 const RangeCursor = struct {
     at: usize,
     end: usize,
@@ -857,8 +869,7 @@ const RangeCursor = struct {
     };
 };
 
-/// The cursor a `for (...) |x| .await` keeps for an iterable it's given as `Given`: a reference
-/// to the place it walks, or a value it walks itself.
+/// Selects the cursor type used by `for (...) |x| .await` for an iterable of type `Given`.
 const ForCursor = fn(comptime Given: type): type {
     if (@typeInfo(Given) == .reference) {
         const info = @typeInfo(Given).reference;
@@ -889,7 +900,7 @@ const ForCursor = fn(comptime Given: type): type {
     );
 };
 
-/// The cursor over one iterable of a `for (...) |x| .await`.
+/// Wraps an iterable into its corresponding cursor for `for (...) |x| .await`.
 // NOLINTNEXTLINE(unused) used by sema
 const for_cursor = fn(given: auto): ForCursor(@TypeOf(given)) {
     const Given = @TypeOf(given);
@@ -908,25 +919,25 @@ const for_cursor = fn(given: auto): ForCursor(@TypeOf(given)) {
     }
 };
 
-/// The cursor over `start..end` in a `for (...) |x| .await`.
+/// Creates a cursor over the bounded range `start..end` for `for (...) |x| .await`.
 // NOLINTNEXTLINE(unused) used by sema
 const range_cursor = fn(start: usize, end: usize): RangeCursor {
     return .{ .at = start, .end = end, .open = false };
 };
 
-/// The cursor over `start..` in a `for (...) |x| .await`.
+/// Creates a cursor over the unbounded range `start..` for `for (...) |x| .await`.
 // NOLINTNEXTLINE(unused) used by sema
 const open_range_cursor = fn(start: usize): RangeCursor {
     return .{ .at = start, .end = 0, .open = true };
 };
 
-/// The cursors of a `for (...) |x| .await`, one per iterable, as a tuple.
+/// Bundles one or more `for (...) |x| .await` cursors into a tuple.
 // NOLINTNEXTLINE(unused) used by sema
 const for_cursors = fn(cursors...): @TypeOf(cursors) {
     return cursors;
 };
 
-/// The tuple of the items each cursor in `Cs` gives, each in an `Option` when `optional`.
+/// Tuple of item types produced by cursor tuple `Cs`, wrapped in `Option` when `optional` is `true`.
 const ForItems = fn(comptime Cs: type, comptime optional: bool): type {
     const fields = @typeInfo(Cs).struct.fields;
     comptime let mut types: [fields.len]type = undefined;
@@ -940,8 +951,8 @@ const ForItems = fn(comptime Cs: type, comptime optional: bool): type {
     return @Tuple(&types);
 };
 
-/// Future of one pass of a `for (...) |x| .await`: each cursor's next item, taken in written order.
-/// An iterable that ends stops the loop before any later one is asked.
+/// Future yielding the next tuple of items for `for (...) |x| .await`, polling cursors in order.
+/// Returns `.none` immediately when any cursor ends without polling subsequent cursors.
 const ForNext = fn(comptime Cs: type): type {
     return struct {
         cursors: &mut Cs,
@@ -983,7 +994,7 @@ impl(Cs: type) Future for ForNext(Cs) {
     const Output = Option(ForItems(Cs, false));
 }
 
-/// The next pass of a `for (...) |x| .await` over `cursors`.
+/// Creates a future that advances `cursors` by one iteration of `for (...) |x| .await`.
 // NOLINTNEXTLINE(unused) used by sema
 const for_next = fn(cursors: &mut auto): ForNext(@typeInfo(@TypeOf(cursors)).reference.child) {
     const Cs = @typeInfo(@TypeOf(cursors)).reference.child;
@@ -995,7 +1006,7 @@ const for_next = fn(cursors: &mut auto): ForNext(@typeInfo(@TypeOf(cursors)).ref
     return .{ .cursors = cursors, .got = got };
 };
 
-/// Future that ends a `for (...) |x| .await`'s cursors, cancelling the streams it made.
+/// Future that finalizes all cursors in a `for (...) |x| .await`, cancelling any owned streams.
 const ForEnd = fn(comptime Cs: type): type {
     return struct {
         cursors: &mut Cs,
@@ -1025,7 +1036,7 @@ impl(Cs: type) Future for ForEnd(Cs) {
     const Output = void;
 }
 
-/// Ends a `for (...) |x| .await`'s `cursors` on its way out.
+/// Creates a future that finalizes `cursors` when exiting a `for (...) |x| .await` loop.
 // NOLINTNEXTLINE(unused) used by sema
 const for_end = fn(cursors: &mut auto): ForEnd(@typeInfo(@TypeOf(cursors)).reference.child) {
     return .{ .cursors = cursors, .ended = @splat(false) };
@@ -1835,7 +1846,7 @@ impl ExitCode for AnyError {
     };
 }
 
-// `info` points at a table that is never written, so any thread may read through it
+// `info` points to immutable static metadata, so it is safe to send and share across threads.
 impl Send for AnyError {}
 
 impl Sync for AnyError {}
@@ -2032,7 +2043,7 @@ pub const StructFieldInfo = struct {
 /// Type descriptor for `@Struct(fields, layout, backing_bits)`.
 pub const StructInfo = struct {
     pub fields: []StructFieldInfo,
-    /// How the fields are placed in memory. A tuple msut be either `.auto` or `.extern`.
+    /// How the fields are placed in memory. Tuples must use either `.auto` or `.extern`.
     pub layout: StructLayout = .auto,
     /// Backing integer bit width for packed structs, or `.none` otherwise.
     pub backing_bits: Option(u32) = .none,

@@ -177,7 +177,7 @@ pub const Address = union(enum) {
 @cfg (std.os.HAS_BACKEND and (os == .linux or os == .macos)) {
     const Handle = sys.Handle;
     const fd_ops = std.async.fd;
-    /// What a socket asks of an executor: descriptor readiness, which every one has
+    /// Executor capability required by sockets (descriptor readiness).
     const Io = std.async.Executor;
 
     /// Creates a socket of `kind` with `SO_REUSEADDR` and binds it to `addr`
@@ -241,7 +241,7 @@ pub const Address = union(enum) {
         };
     };
 
-    /// `TcpListenerOn` a `Loop`
+    /// TCP listener bound to a `Loop`.
     pub const TcpListener = TcpListenerOn(Loop);
 
     /// A TCP connection
@@ -289,7 +289,7 @@ pub const Address = union(enum) {
         };
     };
 
-    /// `TcpStreamOn` a `Loop`
+    /// TCP stream bound to a `Loop`.
     pub const TcpStream = TcpStreamOn(Loop);
 
     impl(E: type) std.Deinit for TcpListenerOn(E) where E: Io {
@@ -377,12 +377,12 @@ pub const Address = union(enum) {
         };
     };
 
-    /// `UdpSocketOn` a `Loop`
+    /// UDP socket bound to a `Loop`.
     pub const UdpSocket = UdpSocketOn(Loop);
 }
 
 @cfg (std.os.HAS_BACKEND and os == .windows) {
-    /// What a socket asks of an executor: a completion port to wait on
+    /// Executor capability required by sockets on Windows (completion port).
     const Io = std.async.iocp.Completions;
     const iocp = std.async.iocp;
     const Socket = sys.Socket;
@@ -473,7 +473,7 @@ pub const Address = union(enum) {
         };
     };
 
-    /// `TcpListenerOn` a `Loop`
+    /// TCP listener bound to a `Loop`.
     pub const TcpListener = TcpListenerOn(Loop);
 
     /// A TCP connection
@@ -515,7 +515,7 @@ pub const Address = union(enum) {
         };
     };
 
-    /// `TcpStreamOn` a `Loop`
+    /// TCP stream bound to a `Loop`.
     pub const TcpStream = TcpStreamOn(Loop);
 
     impl(E: type) std.Deinit for TcpListenerOn(E) where E: Io {
@@ -605,7 +605,7 @@ pub const Address = union(enum) {
         };
     };
 
-    /// `UdpSocketOn` a `Loop`
+    /// UDP socket bound to a `Loop`.
     pub const UdpSocket = UdpSocketOn(Loop);
 }
 
@@ -692,7 +692,7 @@ pub const Address = union(enum) {
         testing.expect_equal(ev.run(lines_over_tcp(&mut ev))??, 3)?;
     }
 
-    /// Opens a socket on a virtual loop at compile time, where there is no network
+    /// Attempts to open a socket on a virtual loop at compile time (expected to fail).
     @[testing] const dial_at_compile_time = fn(): u32 {
         if comptime {
             let mut ev = std.async.Loop.init_virtual(std.heap.comptime_allocator);
@@ -750,7 +750,7 @@ pub const Address = union(enum) {
         testing.expect(timed_out.is_none())?;
         server.write_all("late").await?;
         std.async.sleep(ev, std.time.Duration.from_millis(5)).await;
-        // The cancelled read left the buffer alone
+        // Confirm the cancelled read did not modify `buf`.
         testing.expect_equal(buf[0], 0xaa)?;
         let .some(|n|) = client.read(buf[..]).await? else return .ok(false);
         return .ok(n == 4 and std.mem.eql(u8, buf[..4], "late"));

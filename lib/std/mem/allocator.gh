@@ -89,8 +89,8 @@ pub const AllocatorVTable = interface {
 /// Resizing or remapping to length 0 frees the allocation instead of passing
 /// a zero-length request to the vtable.
 ///
-/// A handle is `Send` and `Sync`, so it goes wherever its user does. Whether two threads may
-/// allocate through it at once is up to the allocator behind it, which says so in its own docs.
+/// `Allocator` handles are `Send` and `Sync`. Concurrent allocation through the same handle is
+/// only safe if the backing allocator implementation guarantees thread safety.
 pub const Allocator = struct {
     pub vtable: ^mut dyn AllocatorVTable,
 
@@ -423,7 +423,7 @@ pub const Allocator = struct {
     };
 };
 
-// The handle is only an address. What it points to keeps its own promise about threads
+// Safe to send/share the handle itself; thread safety of operations depends on the backing allocator.
 impl std.Send for Allocator {}
 
 impl std.Sync for Allocator {}

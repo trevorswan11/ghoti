@@ -1,4 +1,4 @@
-//! Threads on Windows: `CreateThread`, with the stack and the thread-locals left to the OS.
+//! Windows thread backend using `CreateThread` with OS-managed stacks and TLS.
 @cfg (os == .windows);
 
 import std;
@@ -6,16 +6,16 @@ import std;
 const win32 = std.os.backend;
 const SpawnError = std.thread.SpawnError;
 
-/// The smallest stack a thread is given, which a larger request replaces.
+/// Minimum stack size in bytes reserved for a spawned thread.
 pub const MIN_STACK_SIZE: usize = 64 * 1024;
 
-/// The longest name a thread keeps, in bytes.
+/// Maximum thread name length in bytes.
 pub const NAME_MAX: usize = win32.THREAD_NAME_MAX;
 
-/// A running thread, until it is joined or detached.
+/// Native handle to a running thread until joined or detached.
 pub const Native = win32.Handle;
 
-/// `Body.run` as Windows calls it
+/// Adapts `Body.run` to the Win32 thread entry signature.
 const start_of = fn(comptime Body: type): win32.ThreadStart {
     return fn(arg: ^mut opaque) callconv(.winapi): u32 {
         Body.run(arg);
@@ -23,8 +23,8 @@ const start_of = fn(comptime Body: type): win32.ThreadStart {
     };
 };
 
-/// Starts a thread that runs `Body.run(arg)` with `stack_size` bytes of stack reserved, which
-/// Windows rounds up to its own granularity and guards with a page of its own.
+/// Spawns a thread running `Body.run(arg)` with at least `stack_size` bytes of reserved stack
+/// (rounded up to OS granularity and protected by a guard page).
 pub const spawn = fn(comptime Body: type, arg: ^mut opaque, stack_size: usize): std.Result(
     Native,
     SpawnError,
@@ -38,36 +38,34 @@ pub const spawn = fn(comptime Body: type, arg: ^mut opaque, stack_size: usize): 
     };
 };
 
-/// Waits until `thread` has exited, then lets go of it.
+/// Blocks until `thread` exits, then closes its handle.
 pub const join = fn(thread: Native): void {
     win32.wait_for(thread);
     _ = win32.close(thread);
 };
 
-/// Lets `thread` run on with no one to join it.
+/// Closes the thread handle so it runs independently without being joined.
 pub const detach = fn(thread: Native): void {
     _ = win32.close(thread);
 };
 
-/// Whether a thread has been taken for the main thread yet.
+/// Tracks whether a thread has already been identified as the main thread.
 let main_taken: std.Atomic(bool) = .new(false);
 
-/// Whether the calling thread is taken for the one the process started with. Asked once for a
-/// thread.
+/// Returns whether the calling thread is treated as the main thread. Called once per thread.
 ///
-/// Windows doesn't say which thread that was, so the first thread to ask is taken for it. Only a
-/// thread that `spawn` didn't start asks, and in a program whose threads all come from `spawn`
-/// that is the main thread.
+/// Windows does not expose whether a thread is the original process thread, so the first
+/// non-`spawn`ed thread to call this is treated as the main thread.
 pub const is_main_thread = fn(): bool {
     return !main_taken.swap(true, .acquire);
 };
 
-/// Names the calling thread with the zero-terminated `name`, keeping its first `NAME_MAX` bytes.
+/// Sets the calling thread's name from the NUL-terminated `name` (truncated to `NAME_MAX`).
 pub const set_current_name = fn(name: ^u8): void {
     win32.set_thread_name(name);
 };
 
-/// Reads the calling thread's name into `buf`, of `NAME_MAX + 1` bytes or more, and returns it.
+/// Copies the calling thread's name into `buf` (at least `NAME_MAX + 1` bytes) and returns it.
 pub const current_name = fn(buf: []mut u8): []u8 {
     return win32.thread_name(buf);
 };

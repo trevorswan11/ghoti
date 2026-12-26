@@ -15,7 +15,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
 @cfg (std.os.HAS_BACKEND and (os == .linux or os == .macos)) {
     const sys = std.os.backend;
     const Handle = sys.Handle;
-    /// What the calls here ask of an executor: descriptor readiness, which every one has
+    /// Executor capability required by POSIX descriptor I/O (descriptor readiness).
     const Io = std.async.Executor;
 
     /// Reads available bytes from `fd` into `buf`, waiting until ready; returns `.none` at EOF
@@ -132,7 +132,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     /// A pipe on a `Loop`
     pub const Pipe = PipeOn(Loop);
 
-    /// Creates a non-blocking pipe attached to `ev`, a `Loop` or any other executor
+    /// Creates a non-blocking pipe bound to `ev`.
     pub const pipe = fn(ev: &impl Io): Result(PipeOn(std.meta.Child(@TypeOf(ev))), Error) {
         let ends = sys.pipe().map_err(Error.from_os)?;
         return .ok(.{
@@ -146,7 +146,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     const sys = std.os.backend;
     const iocp = std.async.iocp;
     const Handle = sys.Handle;
-    /// What the calls here ask of an executor: a completion port to wait on
+    /// Executor capability required by Windows overlapped I/O (completion port).
     const Io = iocp.Completions;
 
     /// Maps a completed read result into `Option`, treating `.broken_pipe` and EOF as `.none`
@@ -158,8 +158,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         };
     };
 
-    // A handle is a pointer to the compiler, which a frame can't carry to another thread, so
-    // the calls that wait keep it as the number it is
+    // `Handle` is a pointer type (not `Send`), so async frames store it as a `usize` integer.
     const number_of = fn(h: Handle): usize {
         return @intFromPtr(h);
     };
@@ -245,7 +244,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         };
     };
 
-    // A handle is the OS's, good on any thread, so the end goes where its executor may be shared
+    // OS handles are safe to transfer across threads when the executor reference is `Sync`.
     impl(E: type) std.Send for PipeEndOn(E) where E: Io + std.Sync {}
 
     impl(E: type) std.Deinit for PipeEndOn(E) where E: Io {

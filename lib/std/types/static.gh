@@ -1,18 +1,17 @@
-//! Data that lives for as long as the program does.
+//! Wrapper for values with static (program-long) lifetime.
 import std;
 @[testing] const testing = std.testing;
 
-/// A `T` that refers only to the program's own data, such as a string literal or a table built
-/// at compile time, and so may be kept for as long as the program runs.
+/// Wraps a value of type `T` whose referenced data is known at compile time and therefore lives
+/// for the duration of the program (e.g., string literals, comptime tables, or addresses of globals).
 ///
-/// A slice or a reference borrows what it refers to, and nothing in its type says for how long,
-/// so neither is `Owned` and a spawned thread may not take one. A `Static(T)` is `Owned` whatever
-/// `T` is, because the only way to make one is `new`, from a value known at compile time. What
-/// such a value refers to is part of the program and is never freed.
+/// Raw slices and references do not carry lifetime information, so they are not `Owned` and cannot
+/// be sent across threads. `Static(T)` is always `Owned` regardless of `T` because `new` only
+/// accepts compile-time values, whose backing storage is never freed.
 ///
-/// A literal, a call that can run at compile time and the address of a global go in as they
-/// are: `.new("worker")`, `.new(&TABLE)`. A `let mut` global's address is known at compile time
-/// too, though what it holds isn't.
+/// Accepts literals, comptime function calls, and addresses of globals (e.g., `.new("worker")`,
+/// `.new(&TABLE)`). The address of a `let mut` global is also compile-time-known, even though its
+/// contents may be mutated at runtime.
 ///
 /// ```ghoti
 /// let name: std.Static([]u8) = .new("worker");
@@ -26,19 +25,19 @@ pub const Static = fn(comptime T: type): type {
 
         const Self = @This();
 
-        /// Keeps `value`, which is known at compile time.
+        /// Wraps a compile-time-known `value`.
         pub const new = fn(comptime value: T): Self {
             return .{ .value = value };
         };
 
-        /// What it holds, good for as long as the program runs.
+        /// Returns the wrapped value, valid for the lifetime of the program.
         pub const get = fn(self): T {
             return self.value;
         };
     };
 };
 
-// Nothing reaches the field but `new`, so what it borrows is the program's own
+// Safe because `new` only accepts comptime values, whose referenced storage is never freed.
 impl(T: type) std.Owned for Static(T) {}
 
 @[testing] const PRIMES: [4]u32 = .{ 2, 3, 5, 7 };
@@ -53,7 +52,7 @@ test Static "holds a value known at compile time" {
     let literal: Static([]u8) = .new("worker");
     testing.expect_equal(literal.get(), "worker")?;
 
-    // A call is run at compile time when its result is asked for there
+    // Calling `label()` in a comptime parameter evaluates it at compile time.
     let called: Static([]u8) = .new(label());
     testing.expect_equal(called.get().len, 6)?;
 

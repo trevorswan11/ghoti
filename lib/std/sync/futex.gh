@@ -1,30 +1,29 @@
-//! Blocks a thread on a 32-bit word until another thread wakes it.
+//! Low-level wait/wake primitives on a 32-bit atomic word.
 //!
-//! This is the one call into the OS that every lock in `std.sync` is built on:
+//! This is the single OS primitive underlying all blocking locks in `std.sync`:
 //! - Linux: `futex`
 //! - Windows: `WaitOnAddress`
-//! - macOS: `os_sync_wait_on_address` from 14.4, and `__ulock_wait` before it
+//! - macOS: `os_sync_wait_on_address` (14.4+) or `__ulock_wait` (earlier)
 import std;
 @[testing] const testing = std.testing;
 
 const Atomic = std.Atomic;
 const Duration = std.time.Duration;
 
-/// How a `wait` ended.
+/// Outcome of a `wait` call.
 pub const WaitResult = enum {
-    /// A `wake` ended it, the word wasn't `expected`, or the OS ended it for no reason.
+    /// Returned on a `wake`, when `*word != expected`, or on a spurious wakeup.
     woken,
-    /// The timeout passed first.
+    /// Returned when the timeout expired.
     timed_out,
 };
 
-/// Blocks the calling thread while `word` holds `expected`, until a `wake` on `word`.
+/// Blocks the calling thread while `word` equals `expected`, until woken by `wake` on `word`.
 ///
-/// - A `wake` sees the check of `word` and the start of the wait as one step, so a wake that
-///   comes between them isn't lost
-/// - It may return `.woken` when nothing woke it, so a caller checks what it waits for in a loop
-/// - Given a `timeout` it returns `.timed_out` once that long has passed
-/// - At compile time no other thread exists, so a wait that would block panics
+/// - The value check and sleep are atomic with respect to `wake`, preventing missed wakeups.
+/// - May return `.woken` spuriously, so callers must re-check their condition in a loop.
+/// - If `timeout` is provided, returns `.timed_out` once that duration elapses.
+/// - At compile time no other threads exist, so a wait that would block panics.
 pub const wait = fn(
     word: &Atomic(u32),
     expected: u32,
@@ -38,7 +37,7 @@ pub const wait = fn(
             _ = std.os.futex_wait(word.as_ptr(), expected, .none);
             return .woken;
         }
-        // The OS calls disagree on a wait of no time, which is only the check
+        // OS backends disagree on zero timeouts, so handle them directly as a non-blocking check.
         if (limit.nanos == 0) {
             return if (word.load(.seq_cst) != expected) .woken else .timed_out;
         }
@@ -57,7 +56,7 @@ test wait "returns at once when the word isn't the expected value" {
 test wait "times out while the word stays the expected value" {
     let word: Atomic(u32) = .new(7);
     let start = std.time.Instant.now();
-    // A wait may end early for no reason, so only a timeout says the time has passed
+    // Loop to handle spurious wakeups until `.timed_out` is returned.
     while (wait(&word, 7, .some(.from_millis(20))) != .timed_out) {}
     testing.expect(start.elapsed() >= Duration.from_millis(20))?;
     testing.expect_equal(wait(&word, 7, .some(.ZERO)), WaitResult.timed_out)?;
@@ -78,24 +77,24 @@ test wait "checks the word at compile time, where nothing blocks" {
     }))?;
 }
 
-/// Wakes threads blocked in `wait` on `word`: one for a `count` of 1, and none for 0.
+/// Wakes threads blocked in `wait` on `word`: 1 thread for `count == 1`, none for `count == 0`.
 ///
-/// For a larger `count` Linux wakes up to that many, and Windows and macOS wake every waiter,
-/// since they wake one or all. A woken thread checks what it waits for again either way.
+/// For larger counts, Linux wakes up to `count` threads while Windows and macOS wake all waiters
+/// (their APIs only support waking one or all). Callers must re-check their condition regardless.
 pub const wake = fn(word: &Atomic(u32), count: u32): void {
     if comptime {
-        // Nothing waits at compile time
+        // No threads can block at compile time.
     } else {
         std.os.futex_wake(word.as_ptr(), count);
     }
 };
 
-/// Wakes one thread blocked in `wait` on `word`, if any is.
+/// Wakes one thread blocked in `wait` on `word`, if any.
 pub const wake_one = fn(word: &Atomic(u32)): void {
     wake(word, 1);
 };
 
-/// Wakes every thread blocked in `wait` on `word`.
+/// Wakes all threads blocked in `wait` on `word`.
 pub const wake_all = fn(word: &Atomic(u32)): void {
     wake(word, std.math.max_int(u32));
 };
@@ -108,11 +107,11 @@ test wake "is harmless with no thread waiting" {
     testing.expect_equal(word.load(.relaxed), 0)?;
 }
 
-/// Passes that waiters take one each, and how many got one
+/// Available permits and count of threads that acquired one.
 @[testing] let passes: Atomic(u32) = .new(0);
 @[testing] let through: Atomic(u32) = .new(0);
 
-/// Waits for a pass, takes it, and counts itself through
+/// Waits for a permit, claims it atomically, and increments `through`.
 @[testing] const take_pass = fn(): void {
     loop {
         let left = passes.load(.acquire);
@@ -125,7 +124,7 @@ test wake "is harmless with no thread waiting" {
     _ = through.fetch_add(1, .seq_cst);
 };
 
-/// Waits until `through` reaches `count`, or a generous while passes
+/// Polls until `through` equals `count` or a 20-second deadline expires.
 @[testing] const settles_at = fn(count: u32): bool {
     let deadline = std.time.Instant.now().after(.from_secs(20));
     while (through.load(.seq_cst) != count) {
@@ -148,7 +147,7 @@ test wake "lets through one waiter for one pass, and the rest when all are woken
     passes.store(1, .release);
     wake_one(&passes);
     testing.expect(settles_at(1), "one pass let one waiter through")?;
-    // The others find no pass, however they came to look
+    // Waiters woken spuriously must find no remaining permit.
     std.time.sleep(.from_millis(20));
     testing.expect_equal(through.load(.seq_cst), 1)?;
 
@@ -173,7 +172,7 @@ test wait "ends when another thread changes the word and wakes it" {
             wake_all(&ready);
         },
     )?;
-    // With a timeout far past any test run, only the wake ends this
+    // Timeout is far longer than the test duration, so only `wake_all` should return here.
     while (ready.load(.acquire) == 0) {
         testing.expect_equal(wait(&ready, 0, .some(.from_secs(600))), WaitResult.woken)?;
     }

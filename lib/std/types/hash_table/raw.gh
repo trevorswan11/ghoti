@@ -58,7 +58,7 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
 
         /// Releases every element, deallocates the table and leaves it empty.
         ///
-        /// What the elements own must have come from `allocator` too.
+        /// Any resources owned by the elements must also have been allocated with `allocator`.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
             self.release_all(allocator);
             if (!self.table.is_empty_singleton()) self.table.free_buckets(allocator, LAYOUT);
@@ -105,7 +105,7 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
 
         /// Erases an element from the table.
         ///
-        /// The caller frees anything the element owns.
+        /// The caller is responsible for releasing any resources owned by the element.
         @[inline(.always)] pub const erase = fn(&mut self, item: &Bucket(T)): void {
             let index = self.bucket_index(item);
             self.table.erase(index);
@@ -145,23 +145,24 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
 
         /// Marks all table buckets as empty.
         ///
-        /// Takes only elements with nothing to release. `clear_with` takes any.
+        /// Requires elements that do not need cleanup; use `clear_with` otherwise.
         pub const clear = fn(&mut self): void where (!std.needs_deinit(T)) {
             self.table.clear();
         };
 
-        /// `clear`, releasing each of the elements.
+        /// Marks all table buckets as empty, releasing each element with `allocator`.
         pub const clear_with = fn(&mut self, allocator: Allocator): void {
             self.release_all(allocator);
             self.table.clear();
         };
 
-        /// Marks every bucket as empty, for elements that have been moved out or released.
+        /// Marks every bucket as empty without releasing elements (for elements already moved out
+        /// or released).
         pub const forget_all = fn(&mut self): void {
             self.table.clear();
         };
 
-        /// Releases each element, which leaves the table to be cleared or freed.
+        /// Releases all live elements in preparation for clearing or freeing the table.
         const release_all = fn(&self, allocator: Allocator): void {
             if comptime (std.needs_deinit(T)) {
                 let mut full = self.iter();
@@ -507,8 +508,8 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
 
         /// Returns a copy of the table in a new allocation.
         ///
-        /// Each element is cloned, or copied where it has nothing to release. When one fails, the
-        /// ones already made are released.
+        /// Each element is cloned (or copied bitwise if it requires no cleanup). If any clone
+        /// fails, elements already cloned are released.
         pub const clone = fn(&self, allocator: Allocator): Result(Self, AllocError) where
             (clone_.is_item(T)) {
             if (self.table.is_empty_singleton()) return .ok(.new());
@@ -516,7 +517,7 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
             let mut result: Self = .{
                 .table = .new(allocator, LAYOUT, self.num_buckets())?,
             };
-            // The control bytes come last, so until then no bucket counts as full
+            // Control bytes are copied last so no bucket is marked full until cloning finishes.
             let mut made = 0uz;
             errdefer {
                 let mut full = self.full_buckets_indices();
@@ -552,14 +553,14 @@ impl(T: type) std.Deinit for RawTable(T) {}
 
 impl(T: type) std.Clone for RawTable(T) where T: std.Clone + std.Deinit, (clone_.is_item(T)) {}
 
-// The table owns its elements behind `ctrl`, so it is whatever they are
+// The table owns its elements via `ctrl`, so it inherits `Send`, `Sync`, and `Owned` from `T`.
 impl(T: type) std.Send for RawTable(T) where T: std.Send {}
 
 impl(T: type) std.Sync for RawTable(T) where T: std.Sync {}
 
 impl(T: type) std.Owned for RawTable(T) where T: std.Owned {}
 
-/// An element that borrows
+/// Test element type containing a reference.
 @[testing] const Borrower = struct { at: &u8 };
 
 test RawTable "crosses threads and outlives its maker as its elements do" {
@@ -693,7 +694,7 @@ test RawTable "insert_assume_capacity after reserve" {
     testing.expect(table.len() == 50 and table.capacity() == cap)?;
     table.verify(Entry.hash)?;
 
-    // Reserving what's already there doesn't reallocate
+    // Reserving within existing capacity does not reallocate.
     let ctrl = table.table.ctrl;
     table.reserve(testing.allocator, table.capacity() - table.len(), Entry.hash)?;
     testing.expect_equal(table.table.ctrl, ctrl)?;
@@ -913,7 +914,7 @@ test RawTable "clone is independent" {
     copy.verify(Entry.hash)?;
 }
 
-/// Owns something, and has no way to be cloned
+/// Move-only test element with `Deinit` but no `Clone`.
 @[testing, move_only] const Owned = struct { id: u32 };
 
 @[testing] impl std.Deinit for Owned {
@@ -941,7 +942,7 @@ test RawTable "zero-sized elements" {
 
     let mut table: RawTable(Unit) = .new();
     defer table.deinit(testing.allocator);
-    // A unit value can't carry its hash, so everything lives under one.
+    // Zero-sized values carry no data, so all entries share hash 0.
     let hasher = fn(_: &Unit): u64 {
         return 0;
     };
@@ -1500,7 +1501,7 @@ const RawTableInner = struct {
 
         // Inserting and searching in the map is performed by two key functions:
         //
-        // - The `find_insert_index` function that looks up the index of any `Tag::EMPTY` or `Tag::DELETED`
+        // - The `find_insert_index` function that looks up the index of a `Tag::EMPTY` or `Tag::DELETED`
         //   slot in a group to be able to insert. If it doesn't find an `Tag::EMPTY` or `Tag::DELETED`
         //   slot immediately in the first group, it jumps to the next `Group` looking for it,
         //   and so on until it has gone through all the groups in the control bytes.
@@ -1511,14 +1512,14 @@ const RawTableInner = struct {
         //   function may have found a suitable slot in the next group. Therefore, `find_inner`
         //   jumps further, and if it does not find the desired element and again there is no `Tag::EMPTY`
         //   byte, then it jumps further, and so on. The search stops only if `find_inner` function
-        //   finds the desired element or hits an `Tag::EMPTY` slot/byte.
+        //   finds the desired element or hits a `Tag::EMPTY` slot/byte.
         //
         // Accordingly, this leads to two consequences:
         //
         // - The map must have `Tag::EMPTY` slots (bytes);
         //
         // - You can't just mark the byte to be erased as `Tag::EMPTY`, because otherwise the `find_inner`
-        //   function may stumble upon an `Tag::EMPTY` byte before finding the desired element and stop
+        //   function may stumble upon a `Tag::EMPTY` byte before finding the desired element and stop
         //   searching.
         //
         // Thus it is necessary to check all bytes after and before the erased element. If we are in
@@ -1526,7 +1527,7 @@ const RawTableInner = struct {
         // before and after is greater than or equal to `Group::WIDTH`), then we must mark our byte as
         // `Tag::DELETED` in order for the `find_inner` function to go further. On the other hand, if there
         // is at least one `Tag::EMPTY` slot in the `Group`, then the `find_inner` function will still stumble
-        // upon an `Tag::EMPTY` byte, so we can safely mark our erased byte as `Tag::EMPTY` as well.
+        // upon a `Tag::EMPTY` byte, so we can safely mark our erased byte as `Tag::EMPTY` as well.
         //
         // Finally, since `index_before == (index.wrapping_sub(Group::WIDTH) & self.bucket_mask) == index`
         // and given all of the above, tables smaller than the group width (self.num_buckets() < Group::WIDTH)
@@ -2099,7 +2100,7 @@ const RawTableInner = struct {
         new_table.growth_left -= self.items;
         new_table.items = self.items;
 
-        // Every element has been moved so the old allocation can go
+        // All elements have been moved; free the old backing allocation.
         let old = *self;
         self = new_table;
         if (!old.is_empty_singleton()) {
@@ -2204,7 +2205,7 @@ const RawTableInner = struct {
         for ([_]usize{ 3, 28, 112 }) |capacity| {
             let mut table = with_keys(capacity, capacity);
             defer free_test_table(&mut table);
-            // Erase every other key so tombstones and moved elements mix
+            // Erase every other key to mix tombstones with live elements.
             let mut key: usize = 0;
             while (key < capacity) : (key += 2) {
                 table.erase(find_key(table, @intCast(u64, key)).unwrap());
@@ -2333,7 +2334,7 @@ pub const FrozenTable = fn(comptime T: type): type {
     };
 };
 
-// A frozen table is only read, so handing it over is no more than sharing what it holds
+// `FrozenTable` is read-only, so it is `Send` and `Sync` whenever `T` is `Sync`.
 impl(T: type) std.Send for FrozenTable(T) where T: std.Sync {}
 
 impl(T: type) std.Sync for FrozenTable(T) where T: std.Sync {}

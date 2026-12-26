@@ -125,7 +125,7 @@ test block_on "runs futures at compile time too" {
     testing.expect_equal(COMPUTED, 42)?;
 }
 
-/// Counts down to `n`, each level awaiting the next through a frame `alloc` holds
+/// Counts down from `n` to 0, awaiting each recursive step through a heap-allocated `dyn Future` frame.
 @[testing] const depth = async fn(alloc: std.mem.Allocator, n: u32): u32 {
     if (n == 0) return 0;
     yield_now().await;

@@ -1,8 +1,9 @@
-//! Runs a few threads one at a time, and tries the orders their steps can come in.
+//! Deterministic cooperative scheduler for exhaustively or randomly testing concurrent
+//! interleavings.
 //!
-//! A lock written over `std.sync.Backend` is tested here by giving it `ExplorerBackend`. Every
-//! step it takes on its word is then a place where another thread may run first, and `explore`
-//! runs the test once for each way of choosing.
+//! Pass `ExplorerBackend` to synchronization primitives built on `std.sync.Backend`. Every
+//! operation on `ExplorerWord` becomes a scheduling point where `explore` may interleave
+//! another thread.
 import std;
 @[testing] const testing = std.testing;
 
@@ -11,94 +12,92 @@ const Atomic = std.Atomic;
 const MemoryOrder = std.atomic.MemoryOrder;
 const futex = std.sync.futex;
 
-/// The most threads one exploration runs, its body's own among them.
+/// Maximum concurrent threads in a single exploration (including the test body thread).
 pub const MAX_THREADS: usize = 8;
 
-/// How many schedules `Mode.random` runs, and what its choices start from.
+/// Seed and iteration count for `Mode.random`.
 pub const Random = struct {
     pub seed: u64,
     pub runs: u64,
 };
 
-/// Which schedules `explore` runs.
+/// Scheduling strategy used by `explore`.
 pub const Mode = union(enum) {
-    /// Every schedule within the bounds of `Options`, depth first.
+    /// Explore every schedule depth-first within the configured `Options` bounds.
     exhaustive: void,
-    /// A number of schedules whose choices come from a seeded generator, for a test too large
-    /// to run every one of.
+    /// Sample schedules using a seeded PRNG for tests too large to explore exhaustively.
     random: Random,
-    /// The one schedule a `Failure` named, to see it again.
+    /// Replay a single schedule string reported in a previous `Failure`.
     replay: []u8,
 };
 
-/// How `explore` runs.
+/// Configuration options for `explore`.
 pub const Options = struct {
     pub mode: Mode = .exhaustive,
-    /// How many times one schedule takes a thread off while it could go on. Most ordering bugs
-    /// show at 2, and each one more multiplies the schedules.
+    /// Maximum preemptions per schedule (switching away from a runnable thread).
+    /// Most ordering bugs appear at 2; higher values multiply the search space.
     pub preemptions: u32 = 2,
-    /// How many times one schedule lets a `wait` return with no wake, or a weak compare-exchange
-    /// fail with the value as expected.
+    /// Maximum spurious events per schedule (unwoken `wait` returns or spurious
+    /// `compare_exchange_weak` failures).
     pub spurious: u32 = 1,
-    /// Steps one schedule may take before it counts as threads that never get anywhere.
+    /// Maximum scheduling steps per schedule before failing with `step_limit`.
     pub max_steps: u32 = 10000,
-    /// Schedules an exhaustive run may take before it gives up.
+    /// Maximum schedules to explore exhaustively before failing with `schedule_limit`.
     pub max_schedules: u64 = 1000000,
-    /// Bytes of stack for each thread.
+    /// Stack size in bytes for each spawned exploration thread.
     pub stack_size: usize = 256 * 1024,
-    /// Whether a failure is printed, with the schedule that replays it.
+    /// Whether to print failure diagnostics and a replay string to stderr.
     pub report: bool = true,
 };
 
-/// What went wrong in a schedule.
+/// Reason an exploration schedule failed.
 pub const FailureKind = enum {
-    /// A `check` was given `false`.
+    /// A `check` assertion evaluated to `false`.
     check,
-    /// Threads were left blocked with none able to run, as after a wake that was lost.
+    /// All remaining threads are blocked with no runnable thread to wake them.
     deadlock,
-    /// One schedule took more than `Options.max_steps`.
+    /// A schedule exceeded `Options.max_steps`.
     step_limit,
-    /// There were more than `Options.max_schedules`, none of which failed.
+    /// Exhaustive exploration exceeded `Options.max_schedules` without finding a failure.
     schedule_limit,
-    /// A replayed schedule isn't one the body can take, or the body differs from run to run.
+    /// A replay string is malformed/incompatible or test behavior is non-deterministic.
     bad_schedule,
-    /// The OS gave no thread to run on.
+    /// The OS failed to spawn a thread.
     spawn_failed,
-    /// No memory for the explorer's own records.
+    /// Allocation failed for the explorer's internal buffers.
     out_of_memory,
 };
 
-/// The longest schedule a `Failure` keeps, in bytes of its text.
+/// Maximum byte length of a replay schedule stored inside a `Failure`.
 pub const SCHEDULE_MAX: usize = 240;
 
-/// A schedule that failed, and how.
+/// Diagnostics returned when an exploration fails.
 pub const Failure = struct {
     pub kind: FailureKind,
-    /// What the failed `check` said, or what the kind means.
+    /// Assertion message or description of `kind`.
     pub message: []u8,
-    /// How many schedules ran, this one included.
+    /// Total schedules executed, including the failing schedule.
     pub schedules: u64,
-    /// Threads that could not be brought to an end, and are left blocked with what they hold
-    /// for as long as the process runs.
+    /// Number of threads that could not be drained and remain blocked for the process lifetime.
     pub abandoned: usize,
     text: [SCHEDULE_MAX]u8,
     len: usize,
     fits: bool,
 
-    /// The choices that led here, to give back as `Mode.replay`. `.none` for one longer than
-    /// `SCHEDULE_MAX`, as a seeded run may make, which is printed whole all the same.
+    /// Returns the replay schedule string for `Mode.replay`, or `.none` if it exceeded
+    /// `SCHEDULE_MAX` (the full schedule is still printed when `Options.report` is true).
     pub const schedule = fn(&self): std.Option([]u8) {
         return if (self.fits) .some(self.text[..self.len]) else .none;
     };
 };
 
-/// What an exploration that found nothing covered.
+/// Summary returned when exploration completes without failure.
 @[derive(std.fmt.Debug)] pub const Explored = struct {
-    /// How many schedules ran.
+    /// Total number of schedules executed.
     pub schedules: u64,
 };
 
-/// What a thread was about to do when the scheduler chose who runs.
+/// Operation performed at a scheduling point.
 const Op = enum : u8 {
     load,
     store,
@@ -116,33 +115,33 @@ const Op = enum : u8 {
 
 const Status = enum : u8 {
     runnable,
-    /// In a `wait` on the word at `Virtual.word`.
+    /// Blocked in `wait` on `Virtual.word`.
     waiting,
-    /// In a `join` of the thread `Virtual.target`.
+    /// Blocked in `join` waiting for `Virtual.target`.
     joining,
     finished,
 };
 
-/// One of the threads of a schedule.
+/// Per-thread scheduler state.
 const Virtual = struct {
     status: Status,
     word: usize,
     target: usize,
-    /// It said it is spinning, so another thread goes first where one can.
+    /// True after a spin hint, deprioritizing this thread behind non-spinning threads.
     yielded: bool,
-    /// Its `wait` has a time limit, so the schedule may end it with no wake.
+    /// True while blocked in a timed `wait` that the scheduler may expire.
     timed: bool,
-    /// Its last timed `wait` ended that way.
+    /// True if the last timed `wait` expired without being woken.
     timed_out: bool,
-    /// When on the exploration's clock a timed `wait` gives up.
+    /// Virtual clock timestamp (nanoseconds) when a timed `wait` expires.
     deadline: u64,
     real: std.Option(std.Thread(void)),
 };
 
-/// One place where a schedule could have gone more than one way, and the way it went.
+/// Recorded nondeterministic decision point and the branch taken.
 const Choice = struct {
     taken: u8,
-    /// How many ways there were, or 0 for a replayed choice not yet reached.
+    /// Total branches available, or 0 for an unreached replay entry.
     count: u8,
 };
 
@@ -151,23 +150,23 @@ const Step = struct {
     op: Op,
 };
 
-/// The baton when no thread of the schedule holds it, and the caller of `explore` goes on.
+/// Baton value granting execution to the `explore` controller thread.
 const CONTROLLER: u32 = std.math.max_int(u32);
-/// A baton no thread ever takes, which is what an abandoned thread waits for.
+/// Unassignable baton value used to park abandoned threads permanently.
 const NOBODY: u32 = CONTROLLER - 1;
 
-/// Steps the threads get to reach their ends after a failure, before they are abandoned.
+/// Maximum steps allowed while draining threads after a failure before abandoning them.
 const DRAIN_STEPS: u32 = 4096;
-/// How many of a failed schedule's last steps are printed.
+/// Number of trailing trace steps printed in failure reports.
 const SHOWN_STEPS: usize = 24;
 
-/// Gives the baton to `next`, the only thread that runs from here on.
+/// Hands execution to thread `next`.
 const pass = fn(baton: &Atomic(u32), next: u32): void {
     baton.store(next, .seq_cst);
     futex.wake_all(baton);
 };
 
-/// Waits until the baton is `mine`.
+/// Blocks until the baton equals `mine`.
 const take = fn(baton: &Atomic(u32), mine: u32): void {
     loop {
         let held = baton.load(.seq_cst);
@@ -176,8 +175,7 @@ const take = fn(baton: &Atomic(u32), mine: u32): void {
     }
 };
 
-/// Everything one `explore` call keeps. Only the thread that holds the baton reads or writes
-/// anything here but the baton.
+/// Shared explorer state. Only the current baton holder may access fields other than `baton`.
 const Shared = struct {
     baton: Atomic(u32),
     allocator: Allocator,
@@ -185,8 +183,7 @@ const Shared = struct {
     threads: [MAX_THREADS]Virtual,
     count: usize,
 
-    /// The choices of this schedule so far, of which the first `known` were decided before it
-    /// started.
+    /// Decision log for the current schedule; the first `known` entries are fixed.
     path: []mut Choice,
     at: usize,
     known: usize,
@@ -195,17 +192,17 @@ const Shared = struct {
     preemptions: u32,
     spurious: u32,
     random: std.random.Xorshift64,
-    /// The schedule's own time, in nanoseconds. Only a wait that ends by its limit moves it.
+    /// Virtual clock in nanoseconds; advances only when a timed wait expires.
     clock: u64,
 
     failed: std.Option(FailureKind),
     message: []u8,
-    /// Set once a schedule has failed: no more is chosen, and the threads are run to their ends.
+    /// True after a failure; disables choices and drives threads toward exit.
     draining: bool,
     drain_steps: u32,
     abandoned: bool,
 
-    /// Starts a schedule over, keeping the choices decided for it.
+    /// Resets per-schedule state while preserving pre-decided replay choices.
     const reset = fn(&mut self): void {
         self.count = 0;
         self.at = 0;
@@ -219,7 +216,7 @@ const Shared = struct {
         self.drain_steps = 0;
     };
 
-    /// Records the first thing to go wrong, after which the schedule only winds down.
+    /// Records the first failure in the schedule and enters draining mode.
     const fail = fn(&mut self, kind: FailureKind, message: []u8): void {
         if (self.failed.is_some()) return;
         self.failed = .some(kind);
@@ -227,7 +224,7 @@ const Shared = struct {
         self.draining = true;
     };
 
-    /// Which of `count` ways the schedule goes here.
+    /// Selects one branch in `0..count` according to the current mode.
     const choose = fn(&mut self, count: usize): usize {
         if (count <= 1 or self.draining) return 0;
         let mut taken: usize = 0;
@@ -246,8 +243,7 @@ const Shared = struct {
         return taken;
     };
 
-    /// Moves to the next schedule depth first: the last choice with a way left untried takes
-    /// it, and everything after it is chosen afresh. Says whether there was one.
+    /// Advances depth-first to the next unexplored schedule. Returns false when exhausted.
     const advance = fn(&mut self): bool {
         let mut len = self.at;
         while (len > 0 and self.path[len - 1].taken + 1 == self.path[len - 1].count) {
@@ -266,8 +262,8 @@ const Shared = struct {
         return true;
     };
 
-    /// Who runs next while the schedule is still being chosen, where thread `id` is at a step.
-    /// `.none` when every thread has finished.
+    /// Selects the next runnable thread (or timed waiter to expire). Returns `.none` when all
+    /// threads have finished.
     const pick = fn(&mut self, id: usize): std.Option(usize) {
         let mut candidates: [MAX_THREADS]usize = @splat(0);
         let mut n: usize = 0;
@@ -277,10 +273,9 @@ const Shared = struct {
             candidates[0] = id;
             n = 1;
         }
-        // Taking a thread off while it could go on is what the bound counts
+        // Preempting a runnable thread counts against the preemption bound.
         if (!stays or self.preemptions < self.options.preemptions) {
-            // A thread that spins makes way for the ones that don't, who can change what it
-            // spins on
+            // Yielding/spinning threads defer to non-spinning threads that can make progress.
             let spinning = able and !stays;
             for (0..self.count) |i| {
                 if (i == id or self.threads[i].status != .runnable) continue;
@@ -289,8 +284,7 @@ const Shared = struct {
                 n += 1;
             }
         }
-        // Where every other thread spins too they take turns, which is no choice: none of them
-        // gets anywhere until a thread that doesn't spin runs
+        // If all runnable threads are spinning, round-robin deterministically to avoid blowup.
         if (n == 0 and able) {
             for (1..self.count + 1) |offset| {
                 let i = (id + offset) % self.count;
@@ -301,8 +295,8 @@ const Shared = struct {
                 }
             }
         }
-        // A wait with a time limit may end with no wake. Where nothing else can run it has to,
-        // and elsewhere it is one of the unprompted things a schedule has a bound on
+        // Timed waits may expire spuriously within bounds, or necessarily when nothing else can
+        // run.
         let within = self.spurious < self.options.spurious and
             (!stays or self.preemptions < self.options.preemptions);
         let must = n == 0;
@@ -337,8 +331,8 @@ const Shared = struct {
         return .some(next);
     };
 
-    /// Whether thread `i` can take a step while the schedule winds down, where a `wait` returns
-    /// at once and only a `join` still blocks.
+    /// Returns whether thread `i` can advance while draining (waits return immediately;
+    /// only `join` still blocks).
     const drains = fn(&self, i: usize): bool {
         let thread = &self.threads[i];
         return match (thread.status) {
@@ -348,8 +342,7 @@ const Shared = struct {
         };
     };
 
-    /// Who runs next after a failure: each thread that can step takes turns, until they have all
-    /// finished or have used up the steps they get.
+    /// Round-robins remaining runnable threads after a failure until exit or `DRAIN_STEPS`.
     const drain_next = fn(&mut self, id: usize): std.Option(usize) {
         self.drain_steps += 1;
         if (self.drain_steps > DRAIN_STEPS) self.abandon();
@@ -364,15 +357,14 @@ const Shared = struct {
         return .none;
     };
 
-    /// Gives up on threads that can't end. The caller of `explore` goes on, and the calling
-    /// thread waits for a baton that never comes, as the others already do.
+    /// Abandons non-terminating threads, returning control to `explore` and parking forever.
     const abandon = fn(&mut self): void {
         self.abandoned = true;
         pass(&self.baton, CONTROLLER);
         take(&self.baton, NOBODY);
     };
 
-    /// Lets the scheduler choose who runs, and returns once it is thread `id` again.
+    /// Yields to the scheduler and returns when thread `id` is scheduled again.
     const turn = fn(&mut self, id: usize): void {
         self.steps += 1;
         if (self.steps > self.options.max_steps) {
@@ -385,7 +377,7 @@ const Shared = struct {
         take(&self.baton, @intCast(u32, id));
     };
 
-    /// A step of thread `id`: another thread may run before it does `op`.
+    /// Records `op` and gives the scheduler a chance to switch threads before executing it.
     const point = fn(&mut self, id: usize, op: Op): void {
         self.record(id, op);
         self.turn(id);
@@ -397,11 +389,8 @@ const Shared = struct {
         }
     };
 
-    /// Blocks thread `id` on the word at `address`, unless the schedule has the wait return
-    /// with no wake.
-    ///
-    /// A `timed` wait may also end because its time passed, which the schedule chooses as well,
-    /// and returns false then.
+    /// Blocks thread `id` on `address` unless the scheduler injects a spurious wake.
+    /// Timed waits may also expire, returning `false`.
     const wait_on = fn(
         &mut self,
         id: usize,
@@ -409,7 +398,7 @@ const Shared = struct {
         limit: std.Option(std.time.Duration),
     ): bool {
         if (self.draining) return true;
-        // A wait of no time only looks
+        // Zero-duration waits only poll and never block.
         if (limit) |length| {
             if (length.nanos == 0) return false;
         }
@@ -428,7 +417,7 @@ const Shared = struct {
         return !self.threads[id].timed_out;
     };
 
-    /// Whether a weak compare-exchange that could succeed fails in this schedule.
+    /// Returns whether to inject a spurious failure for `compare_exchange_weak`.
     const fails_weakly = fn(&mut self): bool {
         if (self.draining or self.spurious >= self.options.spurious) return false;
         if (self.choose(2) == 0) return false;
@@ -436,8 +425,7 @@ const Shared = struct {
         return true;
     };
 
-    /// Makes runnable every thread that waits on the word at `address`, or one of them, which
-    /// the schedule chooses.
+    /// Marks all waiters on `address` runnable, or a scheduler-chosen single waiter.
     const wake = fn(&mut self, address: usize, every: bool): void {
         let mut waiters: [MAX_THREADS]usize = @splat(0);
         let mut n: usize = 0;
@@ -457,7 +445,7 @@ const Shared = struct {
         }
     };
 
-    /// Blocks thread `id` until thread `target` has finished.
+    /// Blocks thread `id` until `target` finishes.
     const join = fn(&mut self, id: usize, target: usize): void {
         self.record(id, .join);
         if (self.threads[target].status == .finished) return;
@@ -466,7 +454,7 @@ const Shared = struct {
         self.turn(id);
     };
 
-    /// Ends thread `id`, and gives the baton to whoever is next.
+    /// Marks thread `id` finished, wakes joiners, and hands off the baton.
     const finish = fn(&mut self, id: usize): void {
         self.record(id, .finish);
         self.steps += 1;
@@ -483,8 +471,7 @@ const Shared = struct {
         }
     };
 
-    /// Adds a thread that runs `f`, and returns its number. `.none` when the OS gave no thread,
-    /// which fails the schedule.
+    /// Spawns an explorer thread running `f` and returns its ID, or `.none` on spawn failure.
     const add = fn(&mut self, f: impl Fn(): void): std.Option(usize) {
         if (self.count == MAX_THREADS) @panic("an exploration runs at most `MAX_THREADS` threads");
         let id = self.count;
@@ -520,8 +507,8 @@ const Shared = struct {
         return .some(id);
     };
 
-    /// Writes the choices of the schedule that weren't the first way, as `index.way` pairs, and
-    /// returns how many bytes that took. `.none` when `text` is too short.
+    /// Formats non-zero branch choices as comma-separated `index.way` pairs.
+    /// Returns `.none` if `text` is too small.
     const describe = fn(&self, text: []mut u8): std.Option(usize) {
         let mut scratch: [32]u8 = @splat(0);
         let mut filled: usize = 0;
@@ -543,8 +530,7 @@ const Shared = struct {
         return std.fmt.buf_print(scratch[..], "{}.{}", i, self.path[i].taken).unwrap_or("");
     };
 
-    /// Reads what `describe` wrote into the choices the next schedule starts with. Says whether
-    /// it could.
+    /// Parses a schedule string from `describe` into `self.path`. Returns false if malformed.
     const decide = fn(&mut self, schedule: []u8): bool {
         self.known = 0;
         let mut rest = schedule;
@@ -565,7 +551,7 @@ const Shared = struct {
         return true;
     };
 
-    /// Prints the failure, the schedule that replays it and the steps that led to it.
+    /// Prints the failure summary, replay command, and trailing execution trace.
     const report = fn(&self, failure: &Failure): void {
         _ = std.io.eprintln(
             "explore: {} on schedule {}: {}",
@@ -598,8 +584,8 @@ const Shared = struct {
     };
 };
 
-/// Carries a `T` to a thread of the explorer's, whatever it borrows: `explore` returns only
-/// when its threads have ended, or are blocked for good.
+/// Wrapper bypassing `Send`/`Owned` bounds for explorer threads because `explore` joins
+/// (or abandons) all threads before returning.
 const Carried = fn(comptime T: type): type {
     return struct { value: T };
 };
@@ -608,21 +594,21 @@ impl(T: type) std.Send for Carried(T) {}
 
 impl(T: type) std.Owned for Carried(T) {}
 
-/// The exploration the calling thread is one of the threads of, if it is.
+/// Active exploration state for the calling thread, or null outside `explore`.
 threadlocal let mut active: ^mut Shared = nullptr;
-/// Which of its threads.
+/// Explorer thread ID of the calling thread.
 threadlocal let mut me: usize = 0;
 
-/// A step on a word: another thread of the exploration may run before the calling one does `op`.
+/// Marks a scheduling point before executing `op` on an `ExplorerWord`.
 const step = fn(op: Op): void {
     if (active != nullptr) active.point(me, op);
 };
 
-/// The word of `ExplorerBackend`, with the operations of `std.Atomic(u32)`.
+/// Atomic word for `ExplorerBackend`, implementing the `std.Atomic(u32)` API.
 ///
-/// Each one is a step of its thread, before which the schedule may run another. Outside
-/// `explore` they are the plain operations. The orderings are taken and not used: one thread
-/// runs at a time, so every step sees all the steps before it.
+/// Each operation is a scheduling point inside `explore`; outside `explore`, operations
+/// execute directly. Memory orderings are accepted but ignored because execution is
+/// single-threaded and sequentially consistent.
 pub const ExplorerWord = struct {
     value: Atomic(u32),
 
@@ -658,7 +644,7 @@ pub const ExplorerWord = struct {
         return self.value.compare_exchange(expected, desired, .seq_cst, .seq_cst);
     };
 
-    /// Like `compare_exchange`, but the schedule may have it fail where it could have written.
+    /// Like `compare_exchange`, but may fail spuriously when `Options.spurious` allows.
     pub const compare_exchange_weak = fn(
         &self,
         expected: u32,
@@ -698,7 +684,7 @@ pub const ExplorerWord = struct {
         return self.value.fetch_xor(value, .seq_cst);
     };
 
-    /// What `wait` and `wake` know the word by.
+    /// Unique key identifying this word for `wait` and `wake`.
     const address = fn(&self): usize {
         return @intFromPtr(self.value.as_ptr());
     };
@@ -708,18 +694,17 @@ impl std.Sync for ExplorerWord {}
 
 impl std.Send for ExplorerWord {}
 
-/// The backend a lock is given to run under `explore`.
+/// Synchronization backend used to test locks under `explore`.
 pub const ExplorerBackend = struct {};
 
 impl std.sync.Backend for ExplorerBackend {
     const Word = ExplorerWord;
 
-    /// A lock doesn't look again here before it waits: nothing changes until another thread
-    /// runs, and the steps of a spin would use up the schedule's bounds.
+    /// Disable pre-wait spinning: state only changes when another thread runs, and spinning
+    /// would waste step budget.
     const SPINS: u32 = 0;
 
-    /// Blocks the calling thread of the exploration until a wake on `word`. The schedule may
-    /// have it return with none.
+    /// Blocks until woken on `word`, or returns spuriously.
     pub const wait = fn(word: &Word, expected: u32): void {
         if (active == nullptr) {
             if (word.value.load(.seq_cst) != expected) return;
@@ -730,9 +715,8 @@ impl std.sync.Backend for ExplorerBackend {
         _ = active.wait_on(me, word.address(), .none);
     };
 
-    /// Like `wait`, where the schedule may also have the time pass: before any wake where the
-    /// bounds allow, and always where no other thread can run. The exploration's clock is then
-    /// at least `limit` past where the wait began. A `limit` of no time never blocks.
+    /// Like `wait`, but may also expire after advancing the virtual clock to `limit`.
+    /// A zero duration never blocks.
     pub const wait_for = fn(word: &Word, expected: u32, limit: std.time.Duration): bool {
         if (active == nullptr) return word.value.load(.seq_cst) != expected;
         active.point(me, .wait);
@@ -740,13 +724,12 @@ impl std.sync.Backend for ExplorerBackend {
         return active.wait_on(me, word.address(), .some(limit));
     };
 
-    /// The exploration's own time, which starts each schedule at nothing and moves only when a
-    /// timed wait ends by its limit. So what a thread does never depends on how fast it ran.
+    /// Returns the virtual clock (starts at 0 and advances only when timed waits expire).
     pub const now = fn(): std.time.Instant {
         return .{ .nanos = if (active == nullptr) 0 else active.clock };
     };
 
-    /// Wakes one thread that waits on `word`, which the schedule chooses.
+    /// Wakes a single thread waiting on `word`, chosen by the scheduler.
     pub const wake_one = fn(word: &Word): void {
         if (active == nullptr) return;
         active.point(me, .wake);
@@ -759,7 +742,7 @@ impl std.sync.Backend for ExplorerBackend {
         active.wake(word.address(), true);
     };
 
-    /// Has another thread run first, where one can: a thread that spins waits for one of them.
+    /// Yields to a non-spinning runnable thread when one exists.
     pub const spin_hint = fn(): void {
         if (active == nullptr) return;
         active.threads[me].yielded = true;
@@ -767,42 +750,39 @@ impl std.sync.Backend for ExplorerBackend {
     };
 }
 
-/// A place where another thread of the exploration may run first, for code that takes no step
-/// of its own, such as what a lock guards. It does nothing outside `explore`.
+/// Inserts a scheduling point for non-atomic shared state (such as data inside a lock).
+/// No-op outside `explore`.
 pub const pause = fn(): void {
     step(.pause);
 };
 
-/// Fails the schedule when `ok` is false, with `message`, which must be the program's own text.
-///
-/// The calling thread goes on afterwards, as nothing can stop it part way: the threads are run
-/// to their ends, and `explore` returns the failure. Only the first one of a schedule is kept.
+/// Fails the current schedule with `message` if `ok` is false.
+/// Execution continues to drain threads; only the first failure per schedule is recorded.
 pub const check = fn(ok: bool, message: []u8): void {
     if (active == nullptr) @panic("`check` is for the threads of an `explore` call");
     if (!ok) active.fail(.check, message);
 };
 
-/// A thread of an exploration, from `Run.spawn`.
+/// Handle to a thread spawned via `Run.spawn`.
 pub const VirtualThread = struct {
-    /// Which thread, or `.none` for one the OS gave no thread for.
+    /// Explorer thread ID, or `.none` if thread creation failed.
     id: std.Option(usize),
 
-    /// Waits for the thread to finish. The exploration joins the ones that weren't.
+    /// Waits for the thread to finish. Unjoined threads are joined automatically by `explore`.
     pub const join = fn(&self): void {
         if (self.id) |target| active.join(me, target);
     };
 };
 
-/// The threads of one schedule, which `explore` hands its body.
+/// Handle passed to the `explore` body for spawning concurrent threads.
 pub const Run = struct {
     shared: ^mut Shared,
 
-    /// Starts a thread of the exploration, which runs `f`.
+    /// Spawns a thread running `f` under the explorer's scheduler.
     ///
-    /// - As on a `std.thread.Scope`, `f` may capture by reference what is declared outside the
-    ///   `explore` call, and not the body's own locals
-    /// - It runs when the schedule first chooses it, which may be at once or after everything
-    ///   else
+    /// - As with `std.thread.Scope`, `f` may borrow values declared outside `explore`, but not
+    ///   locals of the `explore` body.
+    /// - The thread runs only when chosen by the scheduler.
     pub const spawn = fn(&mut self, @[escaping] f: impl Fn(): void): VirtualThread where
         @TypeOf(f): std.Send {
         self.shared.record(me, .spawn);
@@ -810,14 +790,13 @@ pub const Run = struct {
     };
 };
 
-/// The exploration whose threads `VirtualWorkers` starts its workers as
+/// Exploration run currently attached to `VirtualWorkers`.
 let mut workers_run: ^mut Run = nullptr;
 
-/// Workers that are threads of an exploration, for testing what is written over
-/// `std.thread.Workers`, such as a pool. The body of the exploration calls `attach` with its
-/// `Run` before anything starts a worker.
+/// `std.thread.Workers` implementation backed by explorer threads for testing thread pools.
+/// Call `attach` inside the `explore` body before spawning workers.
 pub const VirtualWorkers = struct {
-    /// Says which exploration the workers started from here on belong to
+    /// Binds `VirtualWorkers` to `run` for subsequent worker spawns.
     pub const attach = fn(run: &mut Run): void {
         workers_run = ^mut *run;
     };
@@ -848,20 +827,20 @@ impl std.thread.Workers for VirtualWorkers {
     };
 }
 
-/// Runs `body` once for each schedule of the threads it spawns, and returns how many there
-/// were, or the first one that failed.
+/// Executes `body` across schedules of the threads it spawns, returning the schedule count
+/// or the first failing `Failure`.
 ///
-/// - `body` is the first thread. It spawns the others on its `Run`, and every thread is joined
-///   before its schedule ends
-/// - A schedule fails when a `check` does, when its threads are all blocked, or when it takes
-///   too many steps. The failure is printed with a schedule that `Mode.replay` runs again
-/// - `body` starts each schedule from the same state, which it sets up itself, and what the
-///   threads do depends only on the order they run in
-/// - What the threads share is declared outside the call, and uses `ExplorerBackend`: a thread
-///   is only taken off at a step on an `ExplorerWord`, a `wait`, a wake, a spin hint or a `pause`
-/// - `allocator` holds the explorer's records and each thread's closure, and a `Failure` keeps
-///   none of it. Threads that can't end after a failure keep theirs, so a leak check reports them
-/// - Memory orderings aren't modelled: a bug that needs a weaker one than `seq_cst` isn't found
+/// - `body` runs as thread 0 and spawns additional threads through `Run`. All threads are
+///   joined before each schedule ends.
+/// - Fails on a false `check`, deadlock, or step limit exceeded, printing a replay string.
+/// - `body` must initialize shared state deterministically on every run so execution depends
+///   only on scheduling choices.
+/// - Shared synchronization must use `ExplorerBackend`; scheduling switches occur only at
+///   `ExplorerWord` operations, waits, wakes, spin hints, and `pause`.
+/// - `allocator` backs internal buffers and thread packets. Abandoned threads retain their
+///   allocations so leak checks can report them.
+/// - Memory orderings are not modeled; bugs requiring weaker-than-`seq_cst` ordering will
+///   not be detected.
 pub const explore = fn(
     allocator: Allocator,
     options: Options,
@@ -928,7 +907,7 @@ pub const explore = fn(
         let started = shared.add(fn(): void |first, shared| {
             let mut run: Run = .{ .shared = shared };
             (*first.value)(&mut run);
-            // The threads borrow what the body's caller holds, so each one ends first
+            // Ensure spawned threads finish before `body`'s borrowed locals go out of scope.
             let mut i: usize = 1;
             while (i < shared.count) : (i += 1) {
                 shared.join(0, i);
@@ -990,7 +969,7 @@ pub const explore = fn(
         failure.fits = true;
     }
     if (options.report) shared.report(&failure);
-    // Threads left blocked still point at the records, which stay for them
+    // Keep internal records allocated while abandoned threads still reference them.
     if (abandoned == 0) {
         allocator.free(trace);
         allocator.free(path);
@@ -1002,7 +981,7 @@ pub const explore = fn(
 @[testing] const Backend = ExplorerBackend;
 @[testing] const Mutex = std.sync.RawMutexOver(Backend);
 
-/// A lock that looks and then takes, in two steps another thread fits between
+/// Buggy check-then-set lock (non-atomic test and set).
 @[testing] const TornLock = struct {
     word: ExplorerWord,
 
@@ -1018,7 +997,7 @@ pub const explore = fn(
     };
 };
 
-/// A lock that waits for its holder, who lets go without a wake
+/// Buggy lock that waits without sending a wake on unlock.
 @[testing] const SilentLock = struct {
     word: ExplorerWord,
 
@@ -1033,7 +1012,7 @@ pub const explore = fn(
     };
 };
 
-/// Two threads that each take `lock`, count themselves in and out, and let go
+/// Spawns two threads that contend on `lock` and assert mutual exclusion.
 @[testing] const contend = fn(run: &mut Run, lock: &auto, inside: &mut u32, total: &mut u32): void {
     inside = 0;
     total = 0;
@@ -1084,7 +1063,7 @@ test explore "finds the order in which a lock that looks, then takes, lets two t
         "the first schedule runs one thread after the other",
     )?;
 
-    // The schedule it names is the same failure again, in one run
+    // Replaying the reported schedule reproduces the failure in one run.
     let again = testing.expect_err(explore(
         testing.allocator,
         .{ .mode = .replay(failure.schedule().unwrap()), .report = false },
@@ -1108,7 +1087,7 @@ test explore "finds the wake a lock never sends, as threads left blocked" {
         },
     ))?;
     testing.expect_equal(failure.kind, FailureKind.deadlock)?;
-    // Once it has failed every wait returns, so the thread that was stuck finds the lock free
+    // Draining unblocks all waits, so the stuck thread observes the free lock and exits.
     testing.expect_equal(failure.abandoned, 0)?;
     testing.expect_equal(total, 2)?;
 }
@@ -1116,7 +1095,7 @@ test explore "finds the wake a lock never sends, as threads left blocked" {
 test explore "gives up on threads that wait for each other, which stay blocked" {
     let first: Mutex = .new();
     let second: Mutex = .new();
-    // What the abandoned threads hold is never freed, which a leak check would report
+    // Abandoned threads retain their allocations, which would trigger a leak check.
     let failure = testing.expect_err(explore(
         std.heap.page_allocator,
         .{ .report = false },
@@ -1136,7 +1115,7 @@ test explore "gives up on threads that wait for each other, which stay blocked" 
         },
     ))?;
     testing.expect_equal(failure.kind, FailureKind.deadlock)?;
-    // Each of the two holds what the other wants, and the body waits for both
+    // Both threads deadlock holding one lock each; thread 0 waits for both.
     testing.expect_equal(failure.abandoned, 3)?;
 }
 
@@ -1214,7 +1193,7 @@ test explore "ends a wait that has a time limit, before a wake or with none comi
     )?;
     testing.expect(timed_out > 0 and woken > 0)?;
 
-    // With no one to wake it the time passes, where a wait with no limit would be a deadlock
+    // With no waker, a timed wait must expire (unlike an untimed deadlock).
     timed_out = 0;
     _ = explore(
         testing.allocator,
@@ -1344,7 +1323,7 @@ test explore "refuses a schedule its body can't take" {
         ))?;
         testing.expect_equal(failure.kind, FailureKind.bad_schedule)?;
     }
-    // No choice but the first is the schedule that runs each thread to its end in turn
+    // An empty replay string runs the default non-preempting schedule.
     let explored = explore(testing.allocator, .{ .mode = .replay("") }, body)?;
     testing.expect_equal(explored.schedules, 1)?;
 }
@@ -1377,7 +1356,7 @@ test ExplorerWord "is a plain word outside an exploration" {
     word.store(8, .relaxed);
     testing.expect_equal(word.load(.relaxed), 8)?;
 
-    // With no schedule to block in, a wait only checks, and a wake finds no one
+    // Outside an exploration, wait only checks and wake is a no-op.
     Backend.wait(&word, 0);
     Backend.wake_one(&word);
     Backend.wake_all(&word);

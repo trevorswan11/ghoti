@@ -64,7 +64,7 @@ test AnyError "equal when of the same enum and value" {
     let c: AnyError = IoError.not_found;
     testing.expect(a == b and a != c)?;
 
-    // The same tag value in another enum is another error
+    // Identical discriminant values in distinct error enums are not equal.
     let d: AnyError = ParseError.bad_digit;
     let e: AnyError = Signed.high;
     testing.expect(a != d and d != e)?;

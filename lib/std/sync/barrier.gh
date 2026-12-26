@@ -1,19 +1,20 @@
-//! Holds threads back until enough of them have arrived, and lets them go together.
+//! Synchronization barrier that blocks threads until a configured count arrives, then releases
+//! them together.
 import std;
 @[testing] const testing = std.testing;
 
 const Backend = std.sync.Backend;
 
-/// How far the round a barrier is on has got
+/// Tracks progress within the current barrier generation.
 const Round = struct {
-    /// Threads that wait in this round.
+    /// Number of threads that have arrived in the current generation.
     arrived: u32,
-    /// Which round it is, which a waiter sees change when it is let go.
+    /// Generation counter incremented each time a full group is released.
     number: u32,
 };
 
-/// A point that `size` threads pass together, over the backend `B`: each `wait` blocks until
-/// that many have called it, and then all of them go on.
+/// Reusable synchronization barrier over backend `B` that blocks until `size` threads call `wait`,
+/// then releases all of them together.
 ///
 /// ```ghoti
 /// let start: std.Barrier = .new(4);
@@ -22,9 +23,9 @@ const Round = struct {
 /// if (start.wait()) announce();
 /// ```
 ///
-/// - One thread of each round is told it was the leader, by `wait` returning true
-/// - It is used again for the next round as it is: the next `size` callers pass together
-/// - A barrier of 0 or 1 holds no one back, and every caller is a leader
+/// - Exactly one thread per generation is elected leader (`wait` returns `true`).
+/// - Automatically resets for the next generation of `size` threads.
+/// - A barrier with `size` 0 or 1 never blocks, and every caller is a leader.
 pub const BarrierOver = fn(comptime B: type): type where B: Backend {
     return struct {
         round: std.sync.MutexOver(Round, std.sync.RawMutexOver(B)),
@@ -33,7 +34,7 @@ pub const BarrierOver = fn(comptime B: type): type where B: Backend {
 
         const Self = @This();
 
-        /// A barrier that `size` threads pass together.
+        /// Creates a barrier that releases threads in groups of `size`.
         pub const new = fn(size: u32): Self {
             return .{
                 .round = .new(.{ .arrived = 0, .number = 0 }),
@@ -42,8 +43,8 @@ pub const BarrierOver = fn(comptime B: type): type where B: Backend {
             };
         };
 
-        /// Blocks until `size` threads wait here, this one included, then returns in each of
-        /// them. Returns true in the one that made up the number, the round's leader.
+        /// Blocks until `size` threads (including the caller) have reached this barrier, then
+        /// releases all of them. Returns `true` for the single thread that completed the group.
         pub const wait = fn(&self): bool {
             let mut guard = self.round.lock();
             defer guard.unlock();
@@ -91,7 +92,7 @@ test BarrierOver "holds no one back when it is for one thread or none" {
 }
 
 @cfg (std.os.HAS_BACKEND) {
-    /// A point that a number of threads pass together.
+    /// Reusable synchronization barrier backed by the OS.
     pub const Barrier = BarrierOver(std.sync.OsBackend);
 
     @[testing] let gate: Barrier = .new(4);
@@ -112,7 +113,7 @@ test BarrierOver "holds no one back when it is for one thread or none" {
                     for (0..ROUNDS) |round| {
                         _ = arrived.fetch_add(1, .seq_cst);
                         if (gate.wait()) led += 1;
-                        // No one is past a round's barrier before all four reached it
+                        // No thread may pass generation `round` before all threads have arrived.
                         if (arrived.load(.seq_cst) < (round + 1) * THREADS) {
                             _ = early.fetch_add(1, .relaxed);
                         }
@@ -133,7 +134,7 @@ test BarrierOver "holds no one back when it is for one thread or none" {
     @[testing] const explorer = std.sync.testing;
     @[testing] const Explored = BarrierOver(explorer.ExplorerBackend);
 
-    /// What the threads of an exploration saw at the barrier
+    /// Shared state recorded during barrier exploration tests.
     @[testing] const Seen = struct { arrived: u32, leaders: u32, through: u32 };
 
     @[testing] const pass = fn(line: &Explored, seen: &mut Seen, size: u32): void {
@@ -183,7 +184,7 @@ test BarrierOver "holds no one back when it is for one thread or none" {
         testing.expect_equal(seen.through, 3)?;
         testing.expect_equal(seen.leaders, 1)?;
 
-        // Two rounds of two, by four threads in orders a seed picks
+        // Two generations of size 2 across four threads under randomized schedules.
         let mut pairs: Explored = .new(2);
         let explored = explorer.explore(
             testing.allocator,

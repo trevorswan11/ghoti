@@ -19,15 +19,15 @@ pub const Interest = enum { read, write };
 /// NTSTATUS indicating the overlapped call was cancelled before completion
 pub const STATUS_CANCELLED: u32 = 0xc0000120;
 
-/// An executor that waits on a completion port, which overlapped I/O is written against
+/// Executor backed by a Windows I/O completion port for overlapped I/O.
 pub const Completions = interface : std.async.Executor {
-    /// What `completed` gives: a future of the call's byte count or error
+    /// Future returned by `completed`, resolving to the transferred byte count or error.
     Completed: type;
 
     /// Associates the handle `h` with the executor's completion port
     pub const associate = fn(&self, h: Handle): std.Result(void, Error);
 
-    /// A future that waits for the overlapped call for `op`, which was already started
+    /// Returns a future that waits for the already-started overlapped operation `op`.
     pub const completed = fn(&self, op: &mut Completion): Completed;
 };
 
@@ -39,14 +39,14 @@ pub const Completion = struct {
     pub overlapped: win32.Overlapped = .{},
     /// Handle passed to `CancelIoEx` when cancelling
     pub handle: Handle,
-    /// Set by the loop once the call has completed, with `bytes` and `status`
+    /// Set by the loop upon completion, along with `bytes` and `status`.
     pub done: bool = false,
     pub bytes: u32 = 0,
     pub status: u32 = 0,
-    /// Who the loop wakes when it completes
+    /// Waker notified when the operation completes.
     pub waker: Option(Waker) = .none,
     pub cancel_asked: bool = false,
-    /// Whether a loop counts it among the calls it waits for, which it does from `completed`
+    /// Whether the loop's in-flight `waiting` counter includes this operation (set by `completed`).
     pub counted: bool = false,
 
     /// Returns the completed byte count or error
@@ -56,7 +56,7 @@ pub const Completion = struct {
     };
 };
 
-// Its handle is the OS's, good on any thread, and the rest is what its loop guards
+// OS handles are thread-safe; the remaining fields are synchronized by the owning loop.
 impl std.Send for Completion {}
 
 /// Future that completes when the overlapped call for `op` finishes.
@@ -131,7 +131,7 @@ pub const Poller = struct {
         }
     };
 
-    /// Has a `wait` in progress, or the next one, return. It is safe from any thread.
+    /// Wakes an in-progress (or subsequent) `wait` call. Safe to call from any thread.
     pub const nudge = fn(&self): void {
         if (self.port) |port| win32.post(port);
     };
@@ -182,13 +182,13 @@ pub const Poller = struct {
         let mut entries: [64]win32.OverlappedEntry = undefined;
         let count = win32.dequeue(port, entries[..], timeout_ms).map_err(std.io.Error.from_os)?;
         for (entries[..count]) |entry| {
-            // A nudge is a completion of no call
+            // A null `OVERLAPPED` pointer indicates a wakeup posted by `nudge`.
             if (entry.overlapped == nullptr) continue;
             let op = @fieldParentPtr(Completion, "overlapped", entry.overlapped);
             op.done = true;
             op.bytes = entry.bytes;
             op.status = @truncate(op.overlapped.internal);
-            // A call may complete before its loop was told to wait for it
+            // An operation may complete before `completed` increments `self.waiting`.
             if (op.counted) self.waiting -= 1;
             if (op.waker) |waker| waker.wake();
         }

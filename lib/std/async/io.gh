@@ -94,7 +94,7 @@ test Writer "write_all writes everything, however little each write takes" {
     testing.expect(std.async.block_on(write_everything())?)?;
 }
 
-/// An in-memory stream over a byte slice: reads give its bytes, writes fill it, and neither waits
+/// In-memory async stream backed by a byte slice. Neither reads nor writes suspend.
 pub const FixedBufferStream = struct {
     pub buf: []mut u8,
     pub pos: usize = 0,
@@ -143,14 +143,15 @@ test FixedBufferStream "writes, then reads its lines back, at runtime and at com
     testing.expect(IN_MEMORY)?;
 }
 
-/// A sync `std.io` reader or writer used as an async one, whose reads and writes never wait
+/// Wraps a synchronous `std.io` reader or writer to satisfy the async interfaces without
+/// suspending.
 pub const Blocking = fn(comptime T: type): type {
     return struct {
         inner: &mut T,
     };
 };
 
-/// Borrows the sync reader or writer `inner` as an async one
+/// Wraps a mutable borrow of a synchronous reader or writer as an async stream.
 pub const blocking = fn(inner: &mut auto): Blocking(@typeInfo(@TypeOf(inner)).reference.child) {
     return .{ .inner = inner };
 };

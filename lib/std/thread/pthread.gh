@@ -1,7 +1,7 @@
-//! Threads through the C library's `pthread`, on macOS and on Linux when libc is linked.
+//! POSIX `pthread` thread backend (used on macOS and on Linux when libc is linked).
 //!
-//! The C library makes the stack and the thread-local block, so its own per-thread state, such
-//! as `errno`, is right on every thread.
+//! Lets libc allocate the stack and TLS block so per-thread libc state such as `errno` is
+//! initialized properly.
 @cfg (os == .linux or os == .macos);
 
 import std;
@@ -9,13 +9,13 @@ import std;
 const SpawnError = std.thread.SpawnError;
 const Errno = std.os.Errno;
 
-/// What `pthread_create` starts, returning the thread's exit value.
+/// Thread entry callback passed to `pthread_create`.
 const Start = extern fn(arg: ^mut opaque) callconv(.c): ^mut opaque;
 
-/// A `pthread_t`, which is an integer on Linux and a pointer on macOS.
+/// Opaque `pthread_t` representation (integer on Linux, pointer on macOS).
 const pthread_t = usize;
 
-/// A `pthread_attr_t`, sized for the largest any supported C library has.
+/// `pthread_attr_t` buffer sized to fit the largest supported libc.
 const pthread_attr_t = extern struct {
     words: [8]u64,
 };
@@ -46,7 +46,7 @@ const pthread_attr_t = extern struct {
         len: usize,
     ): c_int;
 
-    /// The longest name a thread keeps, in bytes.
+    /// Maximum thread name length in bytes.
     pub const NAME_MAX: usize = 63;
 } else {
     extern("c") const pthread_attr_init: extern fn(attr: ^mut pthread_attr_t): c_int;
@@ -64,17 +64,17 @@ const pthread_attr_t = extern struct {
     extern("c") const pthread_join: extern fn(thread: pthread_t, value: ^mut ^mut opaque): c_int;
     extern("c") const pthread_detach: extern fn(thread: pthread_t): c_int;
 
-    /// The longest name a thread keeps, in bytes.
+    /// Maximum thread name length in bytes.
     pub const NAME_MAX: usize = std.os.backend.THREAD_NAME_MAX;
 }
 
-/// The smallest stack a thread is given, which a larger request replaces.
+/// Minimum stack size in bytes for a spawned thread.
 pub const MIN_STACK_SIZE: usize = 64 * 1024;
 
-/// A running thread, until it is joined or detached.
+/// Native handle to a running thread until joined or detached.
 pub const Native = pthread_t;
 
-/// `Body.run` as the C library calls it
+/// Adapts `Body.run` to the C-ABI entry signature required by `pthread_create`.
 const start_of = fn(comptime Body: type): Start {
     return fn(arg: ^mut opaque) callconv(.c): ^mut opaque {
         Body.run(arg);
@@ -82,8 +82,8 @@ const start_of = fn(comptime Body: type): Start {
     };
 };
 
-/// Starts a thread that runs `Body.run(arg)` on a stack of `stack_size` bytes, rounded up to
-/// whole pages.
+/// Spawns a thread running `Body.run(arg)` with at least `stack_size` bytes of stack (rounded
+/// up to whole pages).
 pub const spawn = fn(comptime Body: type, arg: ^mut opaque, stack_size: usize): std.Result(
     Native,
     SpawnError,
@@ -102,12 +102,12 @@ pub const spawn = fn(comptime Body: type, arg: ^mut opaque, stack_size: usize): 
     let mut thread: pthread_t = undefined;
     let failed = pthread_create(^mut thread, ^attr, start_of(Body), arg);
     if (failed == 0) return .ok(thread);
-    // The C library answers `EAGAIN` for a stack it couldn't map as well as for a limit
+    // `pthread_create` may return `EAGAIN` for either a thread limit or stack allocation failure.
     if (failed == @backingInt(Errno.EAGAIN)) return .err(.limit_reached);
     return .err(if (failed == @backingInt(Errno.ENOMEM)) .out_of_memory else .unexpected);
 };
 
-/// Waits until `thread` has exited, and lets the C library free its stack.
+/// Blocks until `thread` exits and reclaims its libc-allocated resources.
 pub const join = fn(thread: Native): void {
     let mut value: ^mut opaque = nullptr;
     if (pthread_join(thread, ^mut value) != 0) {
@@ -115,17 +115,17 @@ pub const join = fn(thread: Native): void {
     }
 };
 
-/// Lets `thread` run on with no one to join it. The C library frees its stack when it exits.
+/// Detaches `thread` so libc reclaims its resources when it exits.
 pub const detach = fn(thread: Native): void {
     if (pthread_detach(thread) != 0) {
         @panic("pthread_detach failed on a thread that was never joined or detached");
     }
 };
 
-/// Whether the calling thread is the one the process started with. Asked once for a thread.
+/// Returns whether the calling thread is the main thread. Called once per thread.
 pub const is_main_thread = std.os.backend.is_main_thread;
 
-/// Names the calling thread with the zero-terminated `name`, keeping its first `NAME_MAX` bytes.
+/// Sets the calling thread's name from the NUL-terminated `name` (truncated to `NAME_MAX`).
 pub const set_current_name = fn(name: ^u8): void {
     @cfg (os == .macos) {
         _ = pthread_setname_np(name);
@@ -134,7 +134,7 @@ pub const set_current_name = fn(name: ^u8): void {
     }
 };
 
-/// Reads the calling thread's name into `buf`, of `NAME_MAX + 1` bytes or more, and returns it.
+/// Copies the calling thread's name into `buf` (at least `NAME_MAX + 1` bytes) and returns it.
 pub const current_name = fn(buf: []mut u8): []u8 {
     @cfg (os == .macos) {
         @assert(buf.len > NAME_MAX, "buf must hold a full name and its terminator");
