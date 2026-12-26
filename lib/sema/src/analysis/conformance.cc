@@ -522,7 +522,10 @@ auto comp::conformance::check_interface(nominal& iface) -> void {
                 if (body.empty() || names_this(body)) { return stdx::none; }
                 const auto type{sig.signature_type(body, at)};
                 if (!type) { return stdx::none; }
-                DISCARD(type_checks{sig}.check_storable(**type, at));
+                // A `Ctor(auto)` pattern is matched against what each call gives, as in a function
+                if (!(*type)->get_data().is<types::ctor_pattern>()) {
+                    DISCARD(type_checks{sig}.check_storable(**type, at));
+                }
                 return stdx::option<types::type&>{**type};
             }};
         // A generic method's types depend on what each call binds
