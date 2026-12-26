@@ -1403,8 +1403,14 @@ auto analyzer::global_part(const ip::address_value& address, types::type& type) 
 }
 
 auto analyzer::stored_pointee(const ip::address_value& address, types::type& type) -> gir::value {
-    const auto pointee_type{types::pointee_of(type)};
+    auto pointee_type{types::pointee_of(type)};
     ASSERT(pointee_type && !address.pointee.empty(), "a known address reaches what it points at");
+
+    // Behind a `^opaque` the value keeps its own type, which is what the hidden global holds
+    if (pointee_type->get_kind() == types::type_kind::OPAQUE) {
+        pointee_type =
+            stdx::option<types::type&>{*comp_.constants().value_at(address.pointee.front()).type};
+    }
 
     // An address of several elements, like a known slice's `.ptr`, points into a hidden array
     if (address.pointee.size() > 1) {

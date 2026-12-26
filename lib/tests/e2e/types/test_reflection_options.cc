@@ -63,4 +63,63 @@ TEST_CASE("a field whose default is a null pointer keeps it") {
     )") == 42);
 }
 
+TEST_CASE("a reflected default is read where the program runs, behind its erased pointer") {
+    CHECK(helpers::compile_and_run(R"(
+        const P = struct { x: i32, y: i64 };
+        const S = struct {
+            a: i32,
+            b: i32 = 7,
+            c: []u8 = "hello",
+            d: P = .{ .x = 3, .y = 40 },
+            n: [3]u8 = .{ 1, 2, 3 },
+        };
+        const default_of = fn(comptime T: type, comptime i: usize): T {
+            const f = @typeInfo(S).@"struct".fields[i];
+            if comptime (f.default_value) |p| {
+                let q: ^f.type = @ptrCast(p);
+                return *q;
+            }
+            @panic("no default");
+        };
+        pub const main = fn(): i32 {
+            const fields = @typeInfo(S).@"struct".fields;
+            let b = @ptrCast(^i32, fields[1].default_value!);
+            let c = @ptrCast(^[]u8, fields[2].default_value!);
+            let d = @ptrCast(^P, fields[3].default_value!);
+            let n = @ptrCast(^[3]u8, fields[4].default_value!);
+            if (*b != 7 or c.len != 5 or (*c)[4] != 'o') return 1;
+            if (d.x != 3 or d.y != 40 or (*n)[2] != 3) return 2;
+            if (default_of(i32, 1) != 7 or default_of([]u8, 2)[0] != 'h') return 3;
+            if (default_of(P, 3).y != 40 or default_of([3]u8, 4)[1] != 2) return 4;
+            // The same pointer read while compiling gives the same value
+            const f = fields[1];
+            const folded = *@ptrCast(^i32, f.default_value!);
+            if (folded != 7) return 5;
+            return 42;
+        };
+    )") == 42);
+}
+
+TEST_CASE("an address erased to `^opaque` in a constant still reaches its value at run time") {
+    CHECK(helpers::compile_and_run(R"(
+        const X: i64 = 55;
+        const ERASED: ^opaque = @ptrCast(^opaque, ^X);
+        const Holder = struct { at: ^opaque, tag: u8 };
+        const HELD: Holder = .{ .at = @ptrCast(^opaque, ^X), .tag = 3 };
+        const erase = fn(comptime v: i32): ^opaque {
+            const kept = v;
+            return @ptrCast(^opaque, ^kept);
+        };
+        pub const main = fn(): i32 {
+            let p = ERASED;
+            let h = HELD;
+            if (*@ptrCast(^i64, p) != 55) return 1;
+            if (*@ptrCast(^i64, h.at) + h.tag != 58) return 2;
+            let local = comptime erase(9);
+            if (*@ptrCast(^i32, local) != 9) return 3;
+            return 42;
+        };
+    )") == 42);
+}
+
 } // namespace ghoti::tests
