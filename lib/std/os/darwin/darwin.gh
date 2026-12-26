@@ -418,9 +418,12 @@ const FD_CLOEXEC: i32 = 1;
 // <sys/event.h>
 pub const EVFILT_READ: i16 = -1; /// readable, or a connection to accept
 pub const EVFILT_WRITE: i16 = -2; /// writable, or a completed `connect`
+pub const EVFILT_USER: i16 = -10; /// an event the program triggers itself
 pub const EV_ADD: u16 = 0x1;
 pub const EV_DELETE: u16 = 0x2;
 pub const EV_ONESHOT: u16 = 0x10; /// reports once, then removes itself
+pub const EV_CLEAR: u16 = 0x20; /// its state is reset once it is reported
+pub const NOTE_TRIGGER: u32 = 0x01000000; /// in `fflags`: fires an `EVFILT_USER` event
 pub const EV_ERROR: u16 = 0x4000; /// the change failed, with the error in `data`
 pub const EV_EOF: u16 = 0x8000; /// the peer hung up
 

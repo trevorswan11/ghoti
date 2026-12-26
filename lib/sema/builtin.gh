@@ -544,6 +544,11 @@ pub const Waker = struct {
     };
 };
 
+// It is an address, the code to call with it and a number, and `wake` is safe from any thread
+impl Send for Waker {}
+
+impl Sync for Waker {}
+
 /// Execution context passed to `poll`, carrying the task's `Waker`.
 pub const Context = struct {
     pub waker: Waker,

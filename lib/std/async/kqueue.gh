@@ -32,7 +32,30 @@ pub const Poller = struct {
     pub waiting: usize = 0,
 
     pub const init = fn(): std.Result(Poller, Error) {
-        return .ok(.{ .kq = .some(darwin.kqueue().map_err(Error.from_os)?) });
+        let kq = darwin.kqueue().map_err(Error.from_os)?;
+        errdefer _ = std.os.close(kq);
+        // An event of the program's own, which `nudge` triggers and a report clears
+        let change: [1]darwin.Kevent = .{
+            .{ .ident = 0, .filter = darwin.EVFILT_USER, .flags = darwin.EV_ADD | darwin.EV_CLEAR },
+        };
+        let mut no_reports: [0]darwin.Kevent = undefined;
+        _ = darwin.kevent(kq, change[..], no_reports[..], 0).map_err(Error.from_os)?;
+        return .ok(.{ .kq = .some(kq) });
+    };
+
+    /// Has a `wait` in progress, or the next one, return. It is safe from any thread.
+    pub const nudge = fn(&self): void {
+        let .some(|kq|) = self.kq else return;
+        let change: [1]darwin.Kevent = .{
+            .{
+                .ident = 0,
+                .filter = darwin.EVFILT_USER,
+                .flags = 0,
+                .fflags = darwin.NOTE_TRIGGER,
+            },
+        };
+        let mut no_reports: [0]darwin.Kevent = undefined;
+        _ = darwin.kevent(kq, change[..], no_reports[..], 0);
     };
 
     /// Returns an inactive poller for a loop with a virtual clock
@@ -132,6 +155,7 @@ pub const Poller = struct {
             std.io.Error.from_os,
         )?;
         for (events[..count]) |event| {
+            if (event.filter == darwin.EVFILT_USER) continue;
             let slot = &mut self.table.items[event.udata];
             let held =
                 if (event.filter == darwin.EVFILT_READ) &mut slot.reader else &mut slot.writer;

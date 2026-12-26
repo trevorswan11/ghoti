@@ -96,6 +96,7 @@ const NS_PER_S: u64 = 1000000000;
     let NR_EPOLL_PWAIT: usize = 281uz;
     let NR_ACCEPT4: usize = 288uz;
     let NR_EPOLL_CREATE1: usize = 291uz;
+    let NR_EVENTFD2: usize = 290uz;
     let NR_PIPE2: usize = 293uz;
     let NR_SCHED_YIELD: usize = 24uz;
     let NR_GETTID: usize = 186uz;
@@ -244,6 +245,7 @@ const NS_PER_S: u64 = 1000000000;
     let NR_SHUTDOWN: usize = 210uz;
     let NR_ACCEPT4: usize = 242uz;
     let NR_EPOLL_CREATE1: usize = 20uz;
+    let NR_EVENTFD2: usize = 19uz;
     let NR_EPOLL_CTL: usize = 21uz;
     let NR_EPOLL_PWAIT: usize = 22uz;
     let NR_PIPE2: usize = 59uz;
@@ -993,6 +995,13 @@ pub const pipe = fn(): R([2]Handle) {
     let mut ends: [2]Handle = .{ -1, -1 };
     let ret = syscall2(NR_PIPE2, @intFromPtr(^mut ends), SOCK_NONBLOCK | SOCK_CLOEXEC);
     return if (failed(ret)) .err(to_errno(ret)) else .ok(ends);
+};
+
+/// Makes a non-blocking, close-on-exec eventfd: a counter that a write adds to and a read
+/// takes, and that is readable while it isn't zero
+pub const eventfd = fn(): R(Handle) {
+    let ret = syscall2(NR_EVENTFD2, 0, SOCK_NONBLOCK | SOCK_CLOEXEC);
+    return if (failed(ret)) .err(to_errno(ret)) else .ok(@intCast(Handle, ret));
 };
 
 pub const epoll_create = fn(): R(Handle) {
