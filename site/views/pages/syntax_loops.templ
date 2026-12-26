@@ -47,6 +47,17 @@ templ SyntaxLoopsPage() {
 				<li>When both bounds are known at compile time, the counter also converts implicitly to any integer type that holds every value it takes, like an integer literal does</li>
 			</ul>
 		</li>
+		<li>
+			Iterators:
+			<ul>
+				<li>Any value whose type implements <code>std.Iterator</code> can be iterated, a generator and a channel's <code>Receiver</code> included. The loop calls <code>next</code> once a turn and ends when it gives <code>.none</code></li>
+				<li>The loop owns the iterator, or borrows it: <code>{ "for (evens(10))" }</code> and <code>{ "for (move it)" }</code> hand it over, and <code>{ "for (&mut it)" }</code> leaves it usable afterwards. A bare <code>{ "for (it)" }</code> is <code>COPIED_ITERATOR</code>, unless <code>it</code> is already a <code>&mut</code></li>
+				<li>The capture owns the item, so a move-only item is the body's to release. <code>{ "|&x|" }</code> borrows it for the turn</li>
+				<li>Beside other iterables, the loop ends when any of them does. An iterator is asked last, so it doesn't lose an item to an array or a range that has run out</li>
+				<li>A container isn't an iterator: write <code>{ "for (map.iter())" }</code>, which the error for <code>{ "for (map)" }</code> offers</li>
+				<li><code>{ "unroll for" }</code> takes an iterator whose value is known at compile time</li>
+			</ul>
+		</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">
@@ -55,6 +66,8 @@ for (0..4) |i| { ... } else return b; // The return statement only runs if the l
 for (arr, 0..) |x, i| { ... } // Counts alongside arr; with [3]T and [5]T iterables, the body runs 3 times
 for (0..3) |i| { total += i; take_u8(i); xs[i + 1] = 0; } // i is usize, but every value it takes fits an i32 and a u8
 for (10..0) |i| { ... } // Counts down from 10 to 1
+for (map.iter(), 0..) |.{ |key|, |value| }, i| { ... } // Each entry of a map, and its position
+for (&mut receiver) |message| { ... } // Until the channel closes, then receiver is still usable
 for (0..4) |i, j| { ... } else { return b; } // Illegal, the number of captures and iterables must match` }
 		</code>
 	</pre>
