@@ -43,6 +43,12 @@ pub import "node.gh" as node; // Public file import with alias` }
 		<li>A library's root file path must be provided to the compiler through the command line</li>
 		<li>These imports can be aliased to avoid name collisions, though this is not required</li>
 	</ul>
+	<h2>Directory Modules</h2>
+	<ul>
+		<li>A folder that holds a <code>mod.gh</code> is a module, and a file beside the folder imports it by name: <code>import geo;</code> is <code>{ "import \"geo/mod.gh\" as geo;" }</code></li>
+		<li>A library of the same name is found first. The <code>hidden-module</code> warning points out a folder that one hides, which is still importable through its path</li>
+		<li>Only the folder of the importing file is looked in, never one above it</li>
+	</ul>
 	<h2>File Import Declaration</h2>
 	<ul>
 		<li>A file in ghoti is importable through its path (relative or absolute) to the importing file</li>
@@ -50,18 +56,18 @@ pub import "node.gh" as node; // Public file import with alias` }
 	</ul>
 	<h3>Example</h3>
 	<ul>
-		<li><code>std.gh</code> declares</li>
+		<li><code>std/mod.gh</code> declares</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">
 			{ `import "types/option.gh" as option;
-pub import "io/io.gh" as io;
+pub import io;
 pub const Option = option.Option;
 ...` }
 		</code>
 	</pre>
 	<ul>
-		<li><code>io/io.gh</code> declares a public function <code>println</code> which can be accessed through the member access operator (<code>.</code>):</li>
+		<li><code>io/mod.gh</code> declares a public function <code>println</code> which can be accessed through the member access operator (<code>.</code>):</li>
 	</ul>
 	<pre><code class="language-ghoti">{ `_ = std.io.println(...);` }</code></pre>
 	<ul>
@@ -70,7 +76,7 @@ pub const Option = option.Option;
 	<pre><code class="language-ghoti">{ `pub const Option = fn(comptime T: type): type {...};` }</code></pre>
 	<ul>
 		<li>This can be used just like any other function through the same <code>.</code> operator; there is no separate module access operator</li>
-		<li><code>option</code> is a private import of <code>std.gh</code>, so the type constructor is only reachable through its public alias:</li>
+		<li><code>option</code> is a private import of <code>std/mod.gh</code>, so the type constructor is only reachable through its public alias:</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">
