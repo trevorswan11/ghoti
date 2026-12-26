@@ -42,8 +42,7 @@ pub const take = async gen fn(stream: impl std.async.Stream, n: usize): Item(@Ty
 
 /// Adapts a synchronous `Iterator` into a stream that never suspends.
 pub const from_iter = async gen fn(it: impl std.Iterator): @TypeOf(it).Item {
-    let mut items = move it;
-    while (items.next()) |x| {
+    for (move it) |x| {
         yield x;
     }
 };

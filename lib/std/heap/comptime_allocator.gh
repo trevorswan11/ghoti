@@ -151,8 +151,7 @@ const squares_kept = fn(allocator: std.mem.Allocator, n: u32): std.Result(u64, s
     }
 
     let mut total: u64 = 0;
-    let mut entries = map.iter();
-    while (entries.next()) |pair| {
+    for (map.iter()) |pair| {
         total += pair.1;
     }
     let seven: u32 = 7;
@@ -202,8 +201,7 @@ test ComptimeAllocator "a value in a HashMap's table is kept in a const" {
 @[testing] const count_empty = fn(): usize {
     let mut map: std.HashMap(u32, u64) = .new();
     let mut n: usize = 0;
-    let mut entries = map.iter();
-    while (entries.next()) |_| {
+    for (map.iter()) |_| {
         n += 1;
     }
     return n;
