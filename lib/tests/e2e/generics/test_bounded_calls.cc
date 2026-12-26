@@ -113,7 +113,7 @@ pub const main = fn(): i32 {
 
     SECTION("an async function's body") {
         CHECK(run(TWO, R"(
-const wake = fn(_: ^mut opaque) callconv(.c): void {};
+const wake = fn(_: ^mut opaque, _: usize) callconv(.c): void {};
 const g = async fn(comptime T: type, x: ^T): i32 where T: I1 { return x.f(); };
 pub const main = fn(): i32 {
     let a = A{ .a = 7 };
@@ -234,7 +234,7 @@ pub const main = fn(): i32 {
     SECTION("an awaited future") {
         CHECK(helpers::compile_and_run(R"(
 const Other = interface { pub const poll = fn(&mut self): i32; };
-const wake = fn(_: ^mut opaque) callconv(.c): void {};
+const wake = fn(_: ^mut opaque, _: usize) callconv(.c): void {};
 const F = struct { n: i32 };
 impl builtin.Future for F {
     const Output = i32;

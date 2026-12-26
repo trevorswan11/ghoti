@@ -44,13 +44,35 @@ const Timer = struct {
     linked: bool = false,
 };
 
+/// How many slots the loop asks its allocator for at a time.
+const SLOT_BLOCK: usize = 64;
+
+/// What a task's `Waker` points at, which outlives the task: the loop keeps every slot until
+/// `deinit`, and hands one that a finished task gave back to a later task.
+const Slot = struct {
+    /// Which task of the many that have had this slot it belongs to now. A waker carries the
+    /// number it was made with, and a wake with an older one is for a task that has ended.
+    generation: usize,
+    /// The task that has the slot. It is only read by a wake whose generation matches.
+    header: ^mut TaskHeader,
+    /// The next slot no task has, for one that has none itself.
+    next_free: ^mut Slot,
+};
+
+const SlotBlock = struct {
+    next: ^mut SlotBlock,
+    slots: [SLOT_BLOCK]Slot,
+};
+
 /// Common type-erased header at the start of every task allocation
 const TaskHeader = struct {
     ev: &mut Loop,
+    /// Where the task's wakers point, for as long as the task has it
+    slot: ^mut Slot,
     /// Polls the task (or polls cancellation once cancelling); returns `true` when finished
-    step: fn(header: ^mut TaskHeader, cx: &mut Context): bool,
-    /// Frees the task using the loop's allocator
-    destroy: fn(header: ^mut TaskHeader): void,
+    step: extern fn(header: ^mut TaskHeader, cx: ^mut Context): bool,
+    /// Frees the task using the loop's allocator, and gives its slot back
+    destroy: extern fn(header: ^mut TaskHeader): void,
     next_ready: Option(^mut TaskHeader) = .none,
     queued: bool = false,
     finished: bool = false,
@@ -73,10 +95,10 @@ const TaskBox = fn(comptime F: type): type {
 
         const Self = @This();
 
-        const step = fn(header: ^mut TaskHeader, cx: &mut Context): bool {
+        const step = fn(header: ^mut TaskHeader, cx: ^mut Context) callconv(.c): bool {
             let task = @fieldParentPtr(Self, "header", header);
             if (!header.cancelling) {
-                return match (task.future.poll(cx)) {
+                return match (task.future.poll(&mut *cx)) {
                     .ready(|out|) => {
                         task.output = .some(out);
                         return true;
@@ -84,7 +106,7 @@ const TaskBox = fn(comptime F: type): type {
                     .pending => false,
                 };
             }
-            return match (task.future.poll_cancel(cx)) {
+            return match (task.future.poll_cancel(&mut *cx)) {
                 .ready(|out|) => {
                     task.output = out;
                     return true;
@@ -93,22 +115,26 @@ const TaskBox = fn(comptime F: type): type {
             };
         };
 
-        const destroy = fn(header: ^mut TaskHeader): void {
+        const destroy = fn(header: ^mut TaskHeader) callconv(.c): void {
             let task = @fieldParentPtr(Self, "header", header);
             header.ev.tasks -= 1;
+            header.ev.give_back(header.slot);
             header.ev.alloc.destroy(task);
         };
     };
 };
 
-/// Schedules the woken task back onto the loop's ready queue
-const wake_task = fn(ctx: ^mut opaque) callconv(.c): void {
-    let header = @ptrCast(^mut TaskHeader, ctx);
+/// Schedules the woken task back onto the loop's ready queue, if it is still the task the
+/// waker was made for
+const wake_task = fn(ctx: ^mut opaque, token: usize) callconv(.c): void {
+    let slot = @ptrCast(^mut Slot, ctx);
+    if (slot.generation != token) return;
+    let header = slot.header;
     header.ev.schedule(header);
 };
 
 /// Marks the root future passed to `run` as ready to be polled again
-const wake_main = fn(ctx: ^mut opaque) callconv(.c): void {
+const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
     let woken = @ptrCast(^mut bool, ctx);
     *woken = true;
 };
@@ -127,6 +153,10 @@ const wake_main = fn(ctx: ^mut opaque) callconv(.c): void {
     /// Number of live task allocations owned by `alloc`
     tasks: usize = 0,
     main_woken: bool = false,
+    /// Every block of slots made so far, newest first, freed at `deinit`
+    blocks: ^mut SlotBlock = nullptr,
+    /// The slots no task has, each linked to the next
+    free_slots: ^mut Slot = nullptr,
 
     @cfg (std.os.HAS_BACKEND) {
         /// Creates an event loop using the OS clock and `alloc` for task storage
@@ -148,6 +178,14 @@ const wake_main = fn(ctx: ^mut opaque) callconv(.c): void {
             if (self.tasks != 0) @panic("the loop ended with tasks no handle or group finished");
         }
         self.poller.deinit(self.alloc);
+        // No task is left to wake, so nothing points at a slot any more
+        let mut block = std.mem.replace(&mut self.blocks, nullptr);
+        self.free_slots = nullptr;
+        while (block != nullptr) {
+            let next = block.next;
+            self.alloc.destroy(block);
+            block = next;
+        }
     };
 
     /// Returns the current time on the loop's clock
@@ -210,19 +248,55 @@ const wake_main = fn(ctx: ^mut opaque) callconv(.c): void {
         future: F,
         group: Option(^mut Group),
     ): std.Result(^mut TaskBox(F), AllocError) {
-        let task = self.alloc.create(TaskBox(F))?;
+        let slot = self.take_slot()?;
+        let task = match (self.alloc.create(TaskBox(F))) {
+            .ok(|made|) => made,
+            .err(|e|) => {
+                self.give_back(slot);
+                return .err(e);
+            },
+        };
         *task = .{
             .header = .{
                 .ev = self,
+                .slot = slot,
                 .step = TaskBox(F).step,
                 .destroy = TaskBox(F).destroy,
                 .group = group,
             },
             .future = move future,
         };
+        slot.header = ^mut task.header;
         self.tasks += 1;
         self.schedule(^mut task.header);
         return .ok(task);
+    };
+
+    /// A slot for a new task: one a finished task gave back, or the first of a new block
+    const take_slot = fn(&mut self): std.Result(^mut Slot, AllocError) {
+        if (self.free_slots == nullptr) {
+            let block = self.alloc.create(SlotBlock)?;
+            block.next = self.blocks;
+            self.blocks = block;
+            for (0..SLOT_BLOCK) |i| {
+                block.slots[i] =
+                    .{ .generation = 0, .header = nullptr, .next_free = self.free_slots };
+                self.free_slots = ^mut block.slots[i];
+            }
+        }
+        let slot = self.free_slots;
+        self.free_slots = slot.next_free;
+        slot.next_free = nullptr;
+        return .ok(slot);
+    };
+
+    /// Takes a slot back from a task that is being freed. Every waker made for that task is
+    /// one generation behind from here on, and wakes nothing.
+    const give_back = fn(&mut self, slot: ^mut Slot): void {
+        slot.generation +%= 1;
+        slot.header = nullptr;
+        slot.next_free = self.free_slots;
+        self.free_slots = slot;
     };
 
     /// Adds `header` to the ready queue unless it is already queued or finished
@@ -245,10 +319,16 @@ const wake_main = fn(ctx: ^mut opaque) callconv(.c): void {
         while (batch) |header| {
             batch = header.next_ready;
             header.queued = false;
+            let slot = header.slot;
             let mut cx: Context = .{
-                .waker = .{ .ctx = @ptrCast(^mut opaque, header), .wake_fn = wake_task },
+                .waker = .{
+                    .ctx = @ptrCast(^mut opaque, slot),
+                    .wake_fn = wake_task,
+                    .token = slot.generation,
+                },
             };
-            if (header.step(header, &mut cx)) self.finish(header);
+            let step = header.step;
+            if (step(header, ^mut cx)) self.finish(header);
         }
     };
 
@@ -626,6 +706,108 @@ test Task "a detached task runs on and frees itself" {
     ev.run(detach_one(&mut ev, &mut log))??;
     testing.expect(log.is(&.{ 4 }))?;
     testing.expect_equal(ev.tasks, 0)?;
+}
+
+@cfg (testing) {
+    /// Finishes at once, having put the waker it was polled with where the test can reach it
+    const KeepWaker = struct {
+        kept: &mut Option(Waker),
+
+        pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
+            self.kept = .some(cx.waker);
+            return .ready;
+        };
+
+        pub const poll_cancel = fn(&mut self, _: &mut Context): Poll(Option(void)) {
+            return .ready(.none);
+        };
+    };
+
+    impl builtin.Future for KeepWaker {
+        const Output = void;
+    }
+}
+
+/// Runs a task that gives up its waker, then a second task, and wakes the first one's waker
+/// while the second sleeps. Returns what the second task logged by then.
+@[testing] const wake_after_the_end = async fn(
+    ev: &mut Loop,
+    log: &mut Log,
+    kept: &mut Option(Waker),
+): std.Result(usize, AllocError) {
+    let first = ev.spawn(KeepWaker{ .kept = kept })?;
+    (move first).await;
+    let second = ev.spawn(nap(ev, 10, log, 9))?;
+    sleep(ev, Duration.from_millis(1)).await;
+    // The second task has the first one's slot, and would run early if this reached it
+    if (*kept) |stale| stale.wake();
+    sleep(ev, Duration.from_millis(1)).await;
+    let early = log.len;
+    _ = (move second).await;
+    return .ok(early);
+};
+
+test Task "a waker kept past its task wakes nothing, though a later task has its slot" {
+    let mut ev = Loop.init_virtual(std.testing.allocator);
+    defer ev.deinit();
+    let mut log: Log = .{};
+    let mut kept: Option(Waker) = .none;
+    testing.expect_equal(ev.run(wake_after_the_end(&mut ev, &mut log, &mut kept))??, 0)?;
+    testing.expect(log.is(&.{ 9 }))?;
+    let stale = testing.expect_some(kept)?;
+    testing.expect(stale.token != @ptrCast(^Slot, stale.ctx).generation, "the slot moved on")?;
+    // Long after, with no task left, it is still safe to call
+    stale.wake();
+    testing.expect_equal(ev.tasks, 0)?;
+}
+
+/// Sleeps a moment and leaves no record
+@[testing] const tick = async fn(ev: &mut Loop): void {
+    sleep(ev, Duration.from_millis(1)).await;
+};
+
+@[testing] const spawn_many = async fn(ev: &mut Loop, count: usize): std.Result(void, AllocError) {
+    for (0..count) |_| {
+        let task = ev.spawn(tick(ev))?;
+        (move task).await;
+    }
+    return .ok;
+};
+
+test Loop "hands a finished task's slot to the next, and asks for more only when all are taken" {
+    let mut ev = Loop.init_virtual(std.testing.allocator);
+    defer ev.deinit();
+    ev.run(spawn_many(&mut ev, SLOT_BLOCK * 3))??;
+    testing.expect(ev.blocks != nullptr and ev.blocks.next == nullptr, "one block served them")?;
+
+    // More tasks alive at once than a block holds take a second one
+    let mut tasks: Group = .init(&mut ev);
+    for (0..SLOT_BLOCK + 1) |_| {
+        tasks.spawn(tick(&mut ev))?;
+    }
+    testing.expect(ev.blocks.next != nullptr)?;
+    ev.run(tasks.wait())?;
+    testing.expect_equal(ev.tasks, 0)?;
+}
+
+/// Runs `wake_after_the_end` on a virtual loop at compile time
+@[testing] const stale_at_compile_time = fn(): usize {
+    if comptime {
+        let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
+        defer ev.deinit();
+        let mut log: Log = .{};
+        let mut kept: Option(Waker) = .none;
+        let early = ev.run(wake_after_the_end(&mut ev, &mut log, &mut kept)).unwrap().unwrap();
+        return early * 10 + log.len;
+    } else {
+        return 99;
+    }
+};
+
+@[testing] const STALE: usize = stale_at_compile_time();
+
+test Task "a stale waker is ignored at compile time too" {
+    testing.expect_equal(STALE, 1)?;
 }
 
 /// Future returned by `Task.cancel`
