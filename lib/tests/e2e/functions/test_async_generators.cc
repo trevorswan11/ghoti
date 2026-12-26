@@ -17,7 +17,7 @@ namespace {
 
 // An executor polling on the thread it runs on, a future pending once, and a stream's next item
 constexpr std::string_view RUNTIME{R"(
-    const set_woken = fn(ctx: ^mut opaque) callconv(.c): void {
+    const set_woken = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
         let woken = @ptrCast(^mut bool, ctx);
         *woken = true;
     };
