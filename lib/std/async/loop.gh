@@ -490,21 +490,22 @@ pub const Executor = interface {
         ): std.Result(Blocking(@This(), std.meta.return_type(@TypeOf(f))), AllocError) where
             @TypeOf(f): std.Send + std.Owned,
             std.meta.return_type(@TypeOf(f)): std.Send + std.Owned {
-                const R = std.meta.return_type(@TypeOf(f));
-                let pool = self.blocking_pool()?;
-                let shared = BlockingShared(R).create(pool.allocator())?;
-                let reach: BlockingReach(R) = .{ .shared = shared };
-                let started = pool.spawn(fn(): void |f, reach| {
-                    BlockingShared(R).finish(reach.shared, f());
-                });
-                let .ok(|task|) = move started else {
-                    BlockingShared(R).destroy(shared);
-                    return .err(.out_of_memory);
-                }
-                task.detach();
-                return .ok(.{ .ev = self, .shared = shared });
+            const R = std.meta.return_type(@TypeOf(f));
+            let pool = self.blocking_pool()?;
+            let shared = BlockingShared(R).create(pool.allocator())?;
+            let reach: BlockingReach(R) = .{ .shared = shared };
+            let started = pool.spawn(fn(): void |f, reach| {
+                BlockingShared(R).finish(reach.shared, f());
+            });
+            let .ok(|task|) = move started else {
+                BlockingShared(R).destroy(shared);
+                return .err(.out_of_memory);
+            }
+            task.detach();
+            return .ok(.{ .ev = self, .shared = shared });
         };
     }
+
 
     /// Runs `future` until it finishes or `duration` elapses. On expiry, cancels `future` and
     /// waits for it to stop. Returns `.some(value)` if it produced a value (even during
