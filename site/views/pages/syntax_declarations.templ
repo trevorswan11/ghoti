@@ -26,6 +26,7 @@ templ SyntaxDeclarationsPage() {
 			There is no shadowing in ghoti
 			<ul>
 				<li>You cannot declare the same variable name in the same scope or enclosing scope</li>
+				<li>Inside a type, a local or a parameter may share a name with a field, or with a method that takes <code>self</code>, since both are reached through a value: <code>self.size()</code>. Constants, nested types and functions without <code>self</code> are used by their bare name, so they can't be hidden</li>
 			</ul>
 		</li>
 	</ul>
