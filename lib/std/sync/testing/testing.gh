@@ -492,7 +492,7 @@ const Shared = struct {
         let place: Carried(^mut Shared) = .{ .value = ^mut *self };
         let started = std.thread.spawn(
             self.allocator,
-            fn(): void |carried, place, id| {
+            fn(): void |move carried, place, id| {
                 let shared = place.value;
                 active = shared;
                 me = id;
