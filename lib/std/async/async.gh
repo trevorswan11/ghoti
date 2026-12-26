@@ -33,6 +33,8 @@ pub const cancel_stream = stream.cancel_stream;
 import "loop.gh" as event_loop;
 
 pub const Loop = event_loop.Loop;
+pub const Executor = event_loop.Executor;
+pub const TaskCore = event_loop.TaskCore;
 pub const Task = event_loop.Task;
 pub const CancelTask = event_loop.CancelTask;
 pub const Group = event_loop.Group;
