@@ -35,14 +35,11 @@ pub const PoolConfig = struct {
 /// What a worker is started with: where its pool is, and what to run there.
 pub const Entry = struct {
     pub at: ^mut opaque,
-    pub run: fn(at: ^mut opaque): void,
+    pub run: extern fn(at: ^mut opaque): void,
 };
 
 // It is an address and the code to run there, which a new thread is handed
 impl std.Send for Entry {}
-
-// `run` is a plain function with nothing behind it
-impl std.Owned for Entry {}
 
 /// What a pool runs its workers on: the backend its locks are over, and a way to start a
 /// worker and to wait for one that has ended. The OS's own is `OsWorkers`.
@@ -69,7 +66,7 @@ pub const Workers = interface {
 const Helper = struct {
     pool: ^opaque,
     /// Runs one queued task, and says whether there was one.
-    run_one: fn(pool: ^opaque): bool,
+    run_one: extern fn(pool: ^opaque): bool,
 };
 
 /// Set on a pool's workers, for as long as they are that.
@@ -88,8 +85,8 @@ const Job = fn(comptime B: type): type where B: Backend {
         pending: ^B.Word,
         allocator: Allocator,
         whole: ^mut opaque,
-        run_whole: fn(whole: ^mut opaque): void,
-        free_whole: fn(allocator: Allocator, whole: ^mut opaque): void,
+        run_whole: extern fn(whole: ^mut opaque): void,
+        free_whole: extern fn(whole: ^mut opaque): void,
 
         const Self = @This();
 
@@ -97,7 +94,8 @@ const Job = fn(comptime B: type): type where B: Backend {
         const release = fn(&self): void {
             if (self.holders.fetch_sub(1, .release) != 1) return;
             @fence(.acquire);
-            self.free_whole(self.allocator, self.whole);
+            let free_whole = self.free_whole;
+            free_whole(self.whole);
         };
 
         /// Runs the closure, then tells whoever waits for it.
@@ -145,7 +143,7 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
 
         const Self = @This();
 
-        const run = fn(whole: ^mut opaque): void {
+        const run = fn(whole: ^mut opaque) callconv(.c): void {
             let packet = @ptrCast(^mut Self, whole);
             if comptime (R == void) {
                 packet.f();
@@ -154,8 +152,9 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
             }
         };
 
-        const free = fn(allocator: Allocator, whole: ^mut opaque): void {
-            allocator.destroy(@ptrCast(^mut Self, whole));
+        const free = fn(whole: ^mut opaque) callconv(.c): void {
+            let packet = @ptrCast(^mut Self, whole);
+            packet.shared.job.allocator.destroy(packet);
         };
     };
 };
@@ -309,7 +308,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
             stack_size: usize,
 
             /// What a worker's thread runs, from start to end.
-            const work_loop = fn(at: ^mut opaque): void {
+            const work_loop = fn(at: ^mut opaque) callconv(.c): void {
                 let worker = @ptrCast(^mut Worker, at);
                 let core = worker.core;
                 helper = .some(.{ .pool = @ptrCast(^opaque, core), .run_one = run_one });
@@ -322,7 +321,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
             };
 
             /// Runs one queued task on the calling thread, and says whether there was one.
-            const run_one = fn(at: ^opaque): bool {
+            const run_one = fn(at: ^opaque) callconv(.c): bool {
                 let core = @ptrCast(^Core, at);
                 let job = core.try_pop();
                 if (job == nullptr) return false;
@@ -836,6 +835,8 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
         comptime testing.expect(@implements(Task(u32), std.Send))?;
         comptime testing.expect(!@implements(Task(^u32), std.Send))?;
         comptime testing.expect(@implements(OsWorkers, Workers))?;
+        // What a worker is started with holds bare code, so it is `Owned` with no impl to say so
+        comptime testing.expect(@implements(Entry, std.Owned))?;
         // A closure that borrows goes to a scope, and is refused by `spawn`
         testing.expect(!@compiles({
             let mut pool: Pool = .new(testing.allocator, .{}).unwrap();
