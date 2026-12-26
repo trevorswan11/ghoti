@@ -738,7 +738,7 @@ auto iteration::bind_item(inst_id inst, usize at, inst_id bind, const walked_ite
 }
 
 auto iteration::not_iterable(types::type& type, usize at, const source& src) -> stop {
-    auto& ctx{a_.comp_.ctx()};
+    const auto& ctx{a_.comp_.ctx()};
     auto& held{type.get_kind() == types::type_kind::REFERENCE ? *types::pointee_of(type) : type};
     std::string why;
 
@@ -908,7 +908,7 @@ auto iteration::run_for(inst_id                  inst,
                                                      .descending = false,
                                                      .elem       = walked->type,
                                                      .elements   = {},
-                                                     .walked     = std::move(*walked)});
+                                                     .walked     = std::move(walked)});
                 continue;
             }
         }
