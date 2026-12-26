@@ -854,38 +854,8 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
 
     @[testing] const explorer = std.sync.testing;
 
-    /// Where a virtual pool starts its workers: the exploration it runs in
-    @[testing] let mut exploring: ^mut explorer.Run = nullptr;
-
     @cfg (testing) {
-        /// Workers that are threads of an exploration
-        const VirtualWorkers = struct {};
-
-        impl Workers for VirtualWorkers {
-            const Backend = explorer.ExplorerBackend;
-            const Handle = explorer.VirtualThread;
-
-            pub const start = fn(
-                _: Allocator,
-                entry: Entry,
-                _: std.Option([]u8),
-                _: usize,
-            ): std.Option(Handle) {
-                return .some(exploring.spawn(fn(): void |entry| {
-                    let run = entry.run;
-                    run(entry.at);
-                }));
-            };
-
-            pub const join = fn(handle: Handle): void {
-                handle.join();
-            };
-
-            pub const default_threads = fn(): usize {
-                return 2;
-            };
-        }
-
+        const VirtualWorkers = explorer.VirtualWorkers;
         const Virtual = PoolOver(VirtualWorkers);
 
         /// A reference to a pool of the test's, for a task that hands in more
@@ -903,7 +873,7 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
             testing.allocator,
             .{ .preemptions = testing.scaled(1, 2) },
             fn(run: &mut explorer.Run): void |&mut runs, &mut most| {
-                exploring = ^mut *run;
+                VirtualWorkers.attach(run);
                 runs = .{ 0, 0 };
                 let made = Virtual.new(testing.allocator, .{ .max_threads = .some(2) });
                 let .ok(|mut pool|) = move made else {
@@ -936,7 +906,7 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
             testing.allocator,
             .{ .preemptions = testing.scaled(2, 3) },
             fn(run: &mut explorer.Run): void |&mut answer| {
-                exploring = ^mut *run;
+                VirtualWorkers.attach(run);
                 answer = 0;
                 let made = Virtual.new(testing.allocator, .{ .max_threads = .some(1) });
                 let .ok(|mut pool|) = move made else {
@@ -967,7 +937,7 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
             testing.allocator,
             .{ .preemptions = testing.scaled(1, 2) },
             fn(run: &mut explorer.Run): void |&mut left, &mut ended_early| {
-                exploring = ^mut *run;
+                VirtualWorkers.attach(run);
                 left = .{ 0, 0 };
                 let made = Virtual.new(
                     testing.allocator,

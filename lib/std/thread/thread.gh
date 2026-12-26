@@ -13,6 +13,7 @@ pub const PoolConfig = pool.PoolConfig;
 pub const PoolOver = pool.PoolOver;
 pub const TaskOver = pool.TaskOver;
 pub const Workers = pool.Workers;
+pub const WorkerEntry = pool.Entry;
 
 test {
     import "pool.gh";

@@ -31,10 +31,13 @@ pub const CancelStream = stream.CancelStream;
 pub const cancel_stream = stream.cancel_stream;
 
 import "loop.gh" as event_loop;
+import "threaded.gh" as threaded;
 
 pub const Loop = event_loop.Loop;
 pub const Executor = event_loop.Executor;
 pub const TaskCore = event_loop.TaskCore;
+pub const ThreadedCore = threaded.ThreadedCore;
+pub const CoreConfig = threaded.CoreConfig;
 pub const Task = event_loop.Task;
 pub const CancelTask = event_loop.CancelTask;
 pub const Group = event_loop.Group;
@@ -64,6 +67,7 @@ test {
     import "combinators.gh";
     import "stream.gh";
     import "loop.gh";
+    import "threaded.gh";
     import "fd.gh";
     import "io.gh";
 }
