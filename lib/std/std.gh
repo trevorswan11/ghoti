@@ -106,6 +106,7 @@ test {
 
 @cfg (os.HAS_BACKEND) {
     pub const Mutex = sync.Mutex;
+    pub const CondVar = sync.CondVar;
 }
 
 @cfg (os.HAS_BACKEND) {

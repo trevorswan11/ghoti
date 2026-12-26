@@ -26,6 +26,8 @@ pub const Backend = interface {
 
     /// Blocks while `word` holds `expected`, until a wake. It may return with none.
     pub const wait = fn(word: &Word, expected: u32): void;
+    /// Like `wait`, for at most `limit`. Returns false when that long passed with no wake.
+    pub const wait_for = fn(word: &Word, expected: u32, limit: std.time.Duration): bool;
     /// Wakes one thread that waits on `word`.
     pub const wake_one = fn(word: &Word): void;
     /// Wakes every thread that waits on `word`.
@@ -43,6 +45,10 @@ pub const Backend = interface {
 
         pub const wait = fn(word: &Word, expected: u32): void {
             _ = std.sync.futex.wait(word, expected);
+        };
+
+        pub const wait_for = fn(word: &Word, expected: u32, limit: std.time.Duration): bool {
+            return std.sync.futex.wait(word, expected, .some(limit)) == .woken;
         };
 
         pub const wake_one = fn(word: &Word): void {
@@ -70,6 +76,12 @@ impl Backend for SpinBackend {
 
     pub const wait = fn(word: &Word, expected: u32): void {
         if (word.load(.relaxed) == expected) std.atomic.spin_loop_hint();
+    };
+
+    /// Returns as `wait` does, and never says the time passed: it has no clock to know by.
+    pub const wait_for = fn(word: &Word, expected: u32, _: std.time.Duration): bool {
+        if (word.load(.relaxed) == expected) std.atomic.spin_loop_hint();
+        return true;
     };
 
     pub const wake_one = fn(_: &Word): void {};
