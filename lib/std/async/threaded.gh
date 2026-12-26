@@ -1,0 +1,734 @@
+//! Runs tasks on several worker threads, from one queue.
+import std;
+@[testing] const testing = std.testing;
+
+import "combinators.gh" as combinators;
+import "loop.gh" as event_loop;
+
+const Allocator = std.mem.Allocator;
+const AllocError = std.mem.AllocError;
+const Context = builtin.Context;
+const Option = builtin.Option;
+const Poll = builtin.Poll;
+const Waker = builtin.Waker;
+const OutputOf = combinators.Output;
+const Task = event_loop.Task;
+const TaskCore = event_loop.TaskCore;
+const Workers = std.thread.Workers;
+
+/// How many slots the core asks its allocator for at a time.
+const SLOT_BLOCK: usize = 64;
+
+/// Where a task stands with the workers. Only a thread that holds the core's lock reads or
+/// changes it.
+const State = enum : u8 {
+    /// Waiting to be woken
+    idle,
+    /// On the ready list, for a worker to take
+    queued,
+    /// Being polled by a worker, which alone touches its future
+    running,
+    /// Being polled, and woken meanwhile: it goes back on the list when the poll returns
+    notified,
+    /// Finished, or not a task at all
+    done,
+};
+
+/// How a config sets up a `ThreadedCore`.
+pub const CoreConfig = struct {
+    /// How many workers poll tasks. `.none` is one for each processor.
+    pub threads: std.Option(usize) = .none,
+    /// What the workers are named, each with its number after it
+    pub name: std.Option([]u8) = .none,
+    /// Bytes of stack for each worker
+    pub stack_size: usize = 16 * 1024 * 1024,
+};
+
+/// What a thread that isn't a worker waits on for a future it polls itself
+const Parked = fn(comptime B: type): type where B: std.sync.Backend {
+    return struct {
+        woken: B.Word,
+
+        const wake = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
+            let parked = @ptrCast(^mut @This(), ctx);
+            parked.woken.store(1, .seq_cst);
+            B.wake_all(&parked.woken);
+        };
+    };
+};
+
+/// The part of a multithreaded loop that decides which worker polls which task: the ready
+/// list, the workers that take from it, and every task's state, all behind one lock.
+///
+/// - A task is polled by one worker at a time. A wake that comes while it is being polled puts
+///   it back on the list when that poll returns
+/// - A waker holds its task's slot and the slot's generation, as on a `Loop`, so a wake for a
+///   task that has ended does nothing
+/// - Cancelling marks the task and wakes it, and the worker that takes it next polls its
+///   cancellation
+/// - `W` is what starts the workers, so that a test can make them threads of an exploration
+pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
+    return struct {
+        lock: std.sync.RawMutexOver(B),
+        /// Where workers wait for a task
+        work: std.sync.CondVarOver(B),
+        allocator: Allocator,
+        mut ready_head: ^mut Slot,
+        mut ready_tail: ^mut Slot,
+        mut blocks: ^mut SlotBlock,
+        mut free_slots: ^mut Slot,
+        /// How many tasks are allocated
+        mut tasks: usize,
+        mut closed: bool,
+        /// What joins each worker, in the order they were started
+        mut handles: []mut std.Option(W.Handle),
+        mut started: usize,
+        name: std.Option([]u8),
+        stack_size: usize,
+
+        const Self = @This();
+        const B = W.Backend;
+
+        /// What a task's waker points at, kept until the core is let go
+        const Slot = struct {
+            /// Which of the tasks that have had this slot it belongs to now
+            generation: usize,
+            state: State,
+            core: ^Self,
+            /// The task, while one has the slot
+            header: ^mut Header,
+            /// The next slot on the ready list, or the next free one
+            next: ^mut Slot,
+        };
+
+        const SlotBlock = struct {
+            next: ^mut SlotBlock,
+            slots: [SLOT_BLOCK]Slot,
+        };
+
+        /// The part of a task that doesn't depend on its future's type
+        const Header = struct {
+            core: TaskCore,
+            owner: ^Self,
+            slot: ^mut Slot,
+            /// Polls the task, or its cancellation, and says whether it finished
+            step: extern fn(header: ^mut Header, cx: ^mut Context, cancelling: bool): bool,
+            /// Frees the task's memory
+            destroy: extern fn(header: ^mut Header): void,
+            finished: bool,
+            cancelling: bool,
+            detached: bool,
+            joiner: Option(Waker),
+        };
+
+        /// A task's header, future and output, as one allocation
+        const Box = fn(comptime F: type): type {
+            return struct {
+                header: Header,
+                future: F,
+                output: Option(OutputOf(F)),
+
+                const step = fn(
+                    header: ^mut Header,
+                    cx: ^mut Context,
+                    cancelling: bool,
+                ) callconv(.c): bool {
+                    let task = @fieldParentPtr(@This(), "header", header);
+                    if (!cancelling) {
+                        return match (task.future.poll(&mut *cx)) {
+                            .ready(|out|) => {
+                                task.output = .some(move out);
+                                return true;
+                            },
+                            .pending => false,
+                        };
+                    }
+                    return match (task.future.poll_cancel(&mut *cx)) {
+                        .ready(|out|) => {
+                            task.output = move out;
+                            return true;
+                        },
+                        .pending => false,
+                    };
+                };
+
+                const destroy = fn(header: ^mut Header) callconv(.c): void {
+                    let task = @fieldParentPtr(@This(), "header", header);
+                    header.owner.allocator.destroy(task);
+                };
+            };
+        };
+
+        /// A core with `config`'s workers, which start as soon as it is made. It is made in
+        /// place, on the heap, since its workers and every waker point at it.
+        pub const create = fn(allocator: Allocator, config: CoreConfig): std.Result(
+            ^mut Self,
+            AllocError
+        ) {
+            let count = @max(config.threads.unwrap_or(W.default_threads()), 1);
+            let core = allocator.create(Self)?;
+            errdefer allocator.destroy(core);
+            let handles = allocator.alloc(std.Option(W.Handle), count)?;
+            for (0..count) |i| {
+                handles[i] = .none;
+            }
+            *core = .{
+                .lock = .new(),
+                .work = .new(),
+                .allocator = allocator,
+                .ready_head = nullptr,
+                .ready_tail = nullptr,
+                .blocks = nullptr,
+                .free_slots = nullptr,
+                .tasks = 0,
+                .closed = false,
+                .handles = handles,
+                .started = 0,
+                .name = config.name,
+                .stack_size = config.stack_size,
+            };
+            for (0..count) |i| {
+                let mut buffer: [64]u8 = @splat(0);
+                let mut name: std.Option([]u8) = .none;
+                if (core.name) |base| {
+                    name = std.fmt.buf_print(buffer[..], "{}-{}", base, i).ok_value();
+                }
+                let entry: std.thread.WorkerEntry =
+                    .{ .at = @ptrCast(^mut opaque, core), .run = work_loop };
+                let worker = W.start(allocator, entry, name, core.stack_size);
+                let .some(|handle|) = move worker else {
+                    // With at least one worker the core does its job, more slowly
+                    if (i == 0) {
+                        allocator.free(handles);
+                        return .err(.out_of_memory);
+                    }
+                    break;
+                }
+                core.handles[i] = .some(move handle);
+                core.started += 1;
+            }
+            return .ok(core);
+        };
+
+        /// Stops the workers once the ready list is empty, joins them, and frees the core.
+        /// Every task has been awaited, cancelled or detached and has finished by then.
+        pub const destroy = fn(core: ^mut Self): void {
+            core.lock.lock();
+            core.closed = true;
+            core.lock.unlock();
+            core.work.notify_all();
+            for (0..core.started) |i| {
+                if (std.mem.replace(&mut core.handles[i], .none)) |handle| W.join(move handle);
+            }
+            if (@runtimeSafety() and core.tasks != 0) {
+                @panic("a threaded loop ended with tasks no handle finished");
+            }
+            let mut block = core.blocks;
+            while (block != nullptr) {
+                let next = block.next;
+                core.allocator.destroy(block);
+                block = next;
+            }
+            let allocator = core.allocator;
+            allocator.free(core.handles);
+            allocator.destroy(core);
+        };
+
+        /// How many workers poll tasks
+        pub const workers = fn(&self): usize {
+            return self.started;
+        };
+
+        /// Starts `future` as a task, which a worker polls first as soon as one is free
+        pub const spawn = fn(&self, future: auto): std.Result(
+            Task(OutputOf(@TypeOf(future))),
+            AllocError
+        ) where @TypeOf(future): std.Send + std.Owned, OutputOf(@TypeOf(future)): std.Send {
+            const F = @TypeOf(future);
+            let task = self.allocator.create(Box(F))?;
+            self.lock.lock();
+            let taken = self.take_slot();
+            let .ok(|slot|) = taken else {
+                self.lock.unlock();
+                self.allocator.destroy(task);
+                return .err(.out_of_memory);
+            }
+            task.header = .{
+                .core = .{
+                    .join = task_join,
+                    .cancel = task_cancel,
+                    .release = task_release,
+                    .detach = task_detach,
+                },
+                .owner = ^*self,
+                .slot = slot,
+                .step = Box(F).step,
+                .destroy = Box(F).destroy,
+                .finished = false,
+                .cancelling = false,
+                .detached = false,
+                .joiner = .none,
+            };
+            task.future = move future;
+            task.output = .none;
+            slot.header = ^mut task.header;
+            slot.state = .queued;
+            self.push(slot);
+            self.tasks += 1;
+            self.lock.unlock();
+            self.work.notify_one();
+            return .ok(.from_core(^mut task.header.core, ^mut task.output));
+        };
+
+        /// Polls `future` on the calling thread until it is ready, blocking between polls.
+        /// It is for a thread that isn't one of the workers, to wait for what they do.
+        pub const wait = fn(&self, future: auto): OutputOf(@TypeOf(future)) {
+            let mut running = move future;
+            let mut parked: Parked(B) = .{ .woken = .new(1) };
+            let mut cx: Context = .{
+                .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut parked), .wake_fn = Parked(B).wake },
+            };
+            loop {
+                parked.woken.store(0, .seq_cst);
+                match (running.poll(&mut cx)) {
+                    .ready(|out|) => return move out,
+                    .pending => {},
+                }
+                while (parked.woken.load(.seq_cst) == 0) {
+                    B.wait(&parked.woken, 0);
+                }
+            }
+        };
+
+        /// A slot for a new task, for a caller that holds the lock
+        const take_slot = fn(&self): std.Result(^mut Slot, AllocError) {
+            if (self.free_slots == nullptr) {
+                let block = self.allocator.create(SlotBlock)?;
+                block.next = self.blocks;
+                self.blocks = block;
+                for (0..SLOT_BLOCK) |i| {
+                    block.slots[i] = .{
+                        .generation = 0,
+                        .state = .done,
+                        .core = ^*self,
+                        .header = nullptr,
+                        .next = self.free_slots,
+                    };
+                    self.free_slots = ^mut block.slots[i];
+                }
+            }
+            let slot = self.free_slots;
+            self.free_slots = slot.next;
+            slot.next = nullptr;
+            return .ok(slot);
+        };
+
+        /// Puts a queued slot at the back of the ready list, for a caller that holds the lock
+        const push = fn(&self, slot: ^mut Slot): void {
+            slot.next = nullptr;
+            if (self.ready_tail == nullptr) self.ready_head = slot else self.ready_tail.next = slot;
+            self.ready_tail = slot;
+        };
+
+        /// What a task's waker calls, from any thread
+        const wake_slot = fn(ctx: ^mut opaque, token: usize) callconv(.c): void {
+            let slot = @ptrCast(^mut Slot, ctx);
+            let core = slot.core;
+            let mut queued = false;
+            core.lock.lock();
+            if (slot.generation == token) {
+                if (slot.state == .idle) {
+                    slot.state = .queued;
+                    core.push(slot);
+                    queued = true;
+                } else if (slot.state == .running) {
+                    slot.state = .notified;
+                }
+            }
+            core.lock.unlock();
+            if (queued) core.work.notify_one();
+        };
+
+        /// What each worker runs until the core closes
+        const work_loop = fn(at: ^mut opaque) callconv(.c): void {
+            let core = @ptrCast(^Self, at);
+            loop {
+                core.lock.lock();
+                while (core.ready_head == nullptr and !core.closed) {
+                    core.work.wait_raw(&core.lock);
+                }
+                let slot = core.ready_head;
+                if (slot == nullptr) {
+                    core.lock.unlock();
+                    return;
+                }
+                core.ready_head = slot.next;
+                if (core.ready_head == nullptr) core.ready_tail = nullptr;
+                slot.state = .running;
+                let header = slot.header;
+                let cancelling = header.cancelling;
+                let token = slot.generation;
+                core.lock.unlock();
+
+                let mut cx: Context = .{
+                    .waker = .{
+                        .ctx = @ptrCast(^mut opaque, slot),
+                        .wake_fn = wake_slot,
+                        .token = token,
+                    },
+                };
+                let step = header.step;
+                let finished = step(header, ^mut cx, cancelling);
+                core.settle(slot, header, finished);
+            }
+        };
+
+        /// What a worker does with a task once its poll has returned
+        const settle = fn(&self, slot: ^mut Slot, header: ^mut Header, finished: bool): void {
+            let mut requeued = false;
+            let mut joiner: Option(Waker) = .none;
+            let mut freed = false;
+            self.lock.lock();
+            if (finished) {
+                header.finished = true;
+                slot.state = .done;
+                joiner = std.mem.replace(&mut header.joiner, .none);
+                // No handle is left to free a detached task
+                if (header.detached) {
+                    self.give_back(slot);
+                    freed = true;
+                }
+            } else if (slot.state == .notified) {
+                slot.state = .queued;
+                self.push(slot);
+                requeued = true;
+            } else {
+                slot.state = .idle;
+            }
+            self.lock.unlock();
+            if (requeued) self.work.notify_one();
+            if (joiner) |waker| waker.wake();
+            if (freed) {
+                let destroy_box = header.destroy;
+                destroy_box(header);
+            }
+        };
+
+        /// Takes a slot back from a task that is being freed, for a caller that holds the lock
+        const give_back = fn(&self, slot: ^mut Slot): void {
+            slot.generation +%= 1;
+            slot.state = .done;
+            slot.header = nullptr;
+            slot.next = self.free_slots;
+            self.free_slots = slot;
+            self.tasks -= 1;
+        };
+
+        const task_join = fn(core: ^mut TaskCore, waker: ^Waker) callconv(.c): bool {
+            let header = @fieldParentPtr(Header, "core", core);
+            let owner = header.owner;
+            owner.lock.lock();
+            defer owner.lock.unlock();
+            if (header.finished) return true;
+            header.joiner = .some(*waker);
+            return false;
+        };
+
+        const task_cancel = fn(core: ^mut TaskCore) callconv(.c): void {
+            let header = @fieldParentPtr(Header, "core", core);
+            let owner = header.owner;
+            let slot = header.slot;
+            let mut queued = false;
+            owner.lock.lock();
+            if (!header.cancelling and !header.finished) {
+                header.cancelling = true;
+                // The mark alone reaches a task that is being polled, at its next poll
+                if (slot.state == .idle) {
+                    slot.state = .queued;
+                    owner.push(slot);
+                    queued = true;
+                } else if (slot.state == .running) {
+                    slot.state = .notified;
+                }
+            }
+            owner.lock.unlock();
+            if (queued) owner.work.notify_one();
+        };
+
+        const task_release = fn(core: ^mut TaskCore) callconv(.c): void {
+            let header = @fieldParentPtr(Header, "core", core);
+            let owner = header.owner;
+            owner.lock.lock();
+            owner.give_back(header.slot);
+            owner.lock.unlock();
+            let destroy_box = header.destroy;
+            destroy_box(header);
+        };
+
+        const task_detach = fn(core: ^mut TaskCore) callconv(.c): void {
+            let header = @fieldParentPtr(Header, "core", core);
+            let owner = header.owner;
+            owner.lock.lock();
+            if (!header.finished) {
+                header.detached = true;
+                header.joiner = .none;
+                owner.lock.unlock();
+                return;
+            }
+            owner.give_back(header.slot);
+            owner.lock.unlock();
+            let destroy_box = header.destroy;
+            destroy_box(header);
+        };
+    };
+};
+
+@cfg (std.os.HAS_BACKEND and testing) {
+    const explorer = std.sync.testing;
+    const Backend = explorer.ExplorerBackend;
+    const Virtual = ThreadedCore(explorer.VirtualWorkers);
+    const Real = ThreadedCore(std.thread.OsWorkers);
+
+    /// What an exploration's tasks record, with no protection of its own: only one thread of
+    /// an exploration runs at a time
+    const Seen = struct {
+        inside: u32 = 0,
+        polls: u32 = 0,
+        cancels: u32 = 0,
+        overlapped: bool = false,
+    };
+
+    /// A reference to what a test's tasks share, which the test outlives them with
+    const Reach = fn(comptime T: type): type {
+        return struct { at: ^mut T };
+    };
+
+    impl(T: type) std.Send for Reach(T) {}
+
+    /// Is pending `turns` times, waking itself each time, then gives `value`. Every poll
+    /// checks that no other worker is in a poll of the same future.
+    const Turns = struct {
+        seen: Reach(Seen),
+        turns: u32,
+        value: u32,
+
+        const enter = fn(&mut self): void {
+            let seen = self.seen.at;
+            seen.inside += 1;
+            explorer.pause();
+            if (seen.inside != 1) seen.overlapped = true;
+            seen.inside -= 1;
+        };
+
+        pub const poll = fn(&mut self, cx: &mut Context): Poll(u32) {
+            self.seen.at.polls += 1;
+            if (self.turns == 0) {
+                self.enter();
+                return .ready(self.value);
+            }
+            self.turns -= 1;
+            // Woken first, so that a worker free to take it has the rest of this poll to do so
+            cx.waker.wake();
+            self.enter();
+            return .pending;
+        };
+
+        pub const poll_cancel = fn(&mut self, _: &mut Context): Poll(Option(u32)) {
+            self.enter();
+            self.seen.at.cancels += 1;
+            return .ready(.none);
+        };
+    };
+
+    impl builtin.Future for Turns {
+        const Output = u32;
+    }
+
+    /// Never ready by itself: it waits for a cancel, having left its waker for the test
+    const Stuck = struct {
+        seen: Reach(Seen),
+        kept: Reach(Option(Waker)),
+
+        pub const poll = fn(&mut self, cx: &mut Context): Poll(u32) {
+            self.seen.at.polls += 1;
+            *self.kept.at = .some(cx.waker);
+            explorer.pause();
+            return .pending;
+        };
+
+        pub const poll_cancel = fn(&mut self, _: &mut Context): Poll(Option(u32)) {
+            self.seen.at.cancels += 1;
+            return .ready(.none);
+        };
+    };
+
+    impl builtin.Future for Stuck {
+        const Output = u32;
+    }
+
+    test ThreadedCore "polls a task on one worker at a time and loses no wake, in every order" {
+        // One record for each task: two tasks may well be polled at once, on two workers
+        let mut seen: Seen = .{};
+        let mut other: Seen = .{};
+        let mut total: u32 = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = testing.scaled(1, 2) },
+            fn(run: &mut explorer.Run): void |&mut seen, &mut other, &mut total| {
+                explorer.VirtualWorkers.attach(run);
+                seen = .{};
+                other = .{};
+                let made = Virtual.create(testing.allocator, .{ .threads = .some(2) });
+                let .ok(|core|) = made else {
+                    explorer.check(false, "no memory for the core");
+                    return;
+                }
+                // Each wakes itself while it is being polled, which must bring it back
+                let first =
+                    core.spawn(Turns{ .seen = .{ .at = ^mut seen }, .turns = 1, .value = 1 });
+                let second =
+                    core.spawn(Turns{ .seen = .{ .at = ^mut other }, .turns = 1, .value = 2 });
+                let .ok(|one|) = move first else return;
+                let .ok(|two|) = move second else return;
+                total = core.wait(move one) + core.wait(move two);
+                // Workers that never end leave this waiting, which fails the schedule
+                Virtual.destroy(core);
+                explorer.check(
+                    !seen.overlapped and !other.overlapped,
+                    "two workers polled one task at once",
+                );
+                explorer.check(
+                    total == 3 and seen.polls == 2 and other.polls == 2,
+                    "a wake was lost, or came twice",
+                );
+            },
+        )?;
+        testing.expect_equal(total, 3)?;
+    }
+
+    test ThreadedCore "runs a cancelled task's cancellation once, whenever the cancel comes" {
+        let mut seen: Seen = .{};
+        let mut kept: Option(Waker) = .none;
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = testing.scaled(2, 3) },
+            fn(run: &mut explorer.Run): void |&mut seen, &mut kept| {
+                explorer.VirtualWorkers.attach(run);
+                seen = .{};
+                kept = .none;
+                let made = Virtual.create(testing.allocator, .{ .threads = .some(1) });
+                let .ok(|core|) = made else {
+                    explorer.check(false, "no memory for the core");
+                    return;
+                }
+                let stuck = core.spawn(Stuck{
+                    .seen = .{ .at = ^mut seen },
+                    .kept = .{ .at = ^mut kept },
+                });
+                let .ok(|task|) = move stuck else return;
+                // The cancel may come before the first poll, during it, or after
+                let out = core.wait((move task).cancel());
+                explorer.check(out.is_none(), "a task that never finishes gave a value");
+                explorer.check(seen.cancels == 1, "the cancellation ran twice, or never");
+                // Its waker is behind its slot by now, and wakes nothing
+                if (kept) |stale| stale.wake();
+                Virtual.destroy(core);
+            },
+        )?;
+        testing.expect_equal(seen.cancels, 1)?;
+    }
+
+    test ThreadedCore "frees a detached task when it ends, with no handle to do it" {
+        let mut seen: Seen = .{};
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = testing.scaled(1, 2) },
+            fn(run: &mut explorer.Run): void |&mut seen| {
+                explorer.VirtualWorkers.attach(run);
+                seen = .{};
+                let made = Virtual.create(testing.allocator, .{ .threads = .some(2) });
+                let .ok(|core|) = made else {
+                    explorer.check(false, "no memory for the core");
+                    return;
+                }
+                let mut waited_seen: Seen = .{};
+                let loose =
+                    core.spawn(Turns{ .seen = .{ .at = ^mut seen }, .turns = 2, .value = 0 });
+                let .ok(|task|) = move loose else return;
+                (move task).detach();
+                // A second task that finishes after the first has started tells when to go on
+                let last = core.spawn(Turns{
+                    .seen = .{ .at = ^mut waited_seen },
+                    .turns = 3,
+                    .value = 9,
+                });
+                let .ok(|waited|) = move last else return;
+                _ = core.wait(move waited);
+                // `destroy` lets the workers finish what is queued before they end
+                Virtual.destroy(core);
+                explorer.check(seen.polls == 3, "the detached task didn't run to its end");
+                explorer.check(
+                    waited_seen.polls == 4,
+                    "the awaited task wasn't polled as it asked",
+                );
+            },
+        )?;
+        testing.expect_equal(seen.polls, 3)?;
+    }
+
+    const add_up = async fn(from: u64, count: u64): u64 {
+        let mut total: u64 = 0;
+        for (from..from + count) |i| {
+            total += i;
+            if (i % 16 == 0) std.async.yield_now().await;
+        }
+        return total;
+    };
+
+    test ThreadedCore "runs tasks on real threads and gives each handle its output" {
+        const TASKS = testing.scaled(64, 2000);
+        let core =
+            Real.create(testing.allocator, .{ .threads = .some(4), .stack_size = 256 * 1024 })?;
+        defer Real.destroy(core);
+        testing.expect_equal(core.workers(), 4)?;
+        let mut tasks: [TASKS]Option(Task(u64)) = @splat(.none);
+        for (0..TASKS) |i| {
+            tasks[i] = .some(core.spawn(add_up(i, 100))?);
+        }
+        let mut total: u64 = 0;
+        for (0..TASKS) |i| {
+            total += core.wait(std.mem.replace(&mut tasks[i], .none).unwrap());
+        }
+        // Each task adds up `i .. i + 100`
+        testing.expect_equal(total, TASKS * 4950 + 100 * (TASKS * (TASKS - 1) / 2))?;
+    }
+
+    /// A future that holds a pointer, which is not `Send`
+    const Local = struct {
+        at: ^u32,
+
+        pub const poll = fn(&mut self, _: &mut Context): Poll(u32) {
+            return .ready(*self.at);
+        };
+
+        pub const poll_cancel = fn(&mut self, _: &mut Context): Poll(Option(u32)) {
+            return .ready(.none);
+        };
+    };
+
+    impl builtin.Future for Local {
+        const Output = u32;
+    }
+
+    test ThreadedCore "takes only a future that may cross to another thread" {
+        comptime testing.expect(@implements(Turns, std.Send))?;
+        comptime testing.expect(!@implements(Local, std.Send))?;
+        let core =
+            Real.create(testing.allocator, .{ .threads = .some(1), .stack_size = 256 * 1024 })?;
+        defer Real.destroy(core);
+        testing.expect(!@compiles({
+            let n: u32 = 1;
+            _ = core.spawn(Local{ .at = ^n });
+        }))?;
+    }
+}

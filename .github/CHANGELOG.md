@@ -2507,3 +2507,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `std.async.Timeout` carries an output that is move-only
 - Fixed: a program with debug info crashed the compiler when a generic type's instance was only ever pointed at, as `^mut Job(u32)` in a field nothing reads, since its fields were never laid out
 - Fixed: the language server reported `ILLEGAL_AUTO_USAGE` on an interface requirement whose return type is built from an `auto` parameter, as `fn(&self, x: auto): Wrap(@TypeOf(x))`, though the compiler took it
+- `std.async.ThreadedCore(W)` (#1613): the part of a multithreaded loop that decides which worker polls which task. `create(allocator, config)` starts its workers, `spawn(future)` gives the same `Task(T)` a `Loop` does for a future that is `Send` and `Owned`, `wait(future)` polls one on a thread that isn't a worker, and `destroy` joins the workers
+    - A task is polled by one worker at a time, and a wake that comes during a poll brings it back afterwards. Cancelling marks it and wakes it, and its next poll is its cancellation. The ready list and every task's state are behind one lock
+    - `std.sync.testing.VirtualWorkers` is a `std.thread.Workers` whose workers are threads of an exploration, for testing a pool or a loop over every order of their steps. `std.thread.WorkerEntry` names what a worker is started with
+    - `Task(T).from_core` makes the handle for a task an executor has started
