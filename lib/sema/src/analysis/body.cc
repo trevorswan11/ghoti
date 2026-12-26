@@ -538,6 +538,14 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             lsp_index{*this}.note_type(inst, *value);
         }
         values_.insert_or_assign(inst, std::move(*value));
+        // A local declared again or assigned holds a value again
+        if (!moved_.empty()) {
+            moved_.erase(inst);
+            const auto target{mod().tag_of(inst) == tag::store
+                                  ? as_inst(mod().data_of(inst).bin.lhs)
+                                  : stdx::none};
+            if (target) { moved_.erase(*target); }
+        }
         if (jump_) { return flow{}; }
         if (!is_comptime() && terminated()) {
             path_ends_.insert(inst);
@@ -643,6 +651,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::block_comptime:   return analyze_block_comptime(inst);
     case tag::condbr_comptime:  return analyze_condbr_comptime(inst);
     case tag::eval_branch:      return analyze_eval_branch(inst);
+    case tag::release:          return analyze_release(inst);
     case tag::unreachable:      return analyze_unreachable(inst);
     // The parser reported what it could not read
     case tag::poison:           comp_.note_unreadable(); return stdx::err{stop::POISON};

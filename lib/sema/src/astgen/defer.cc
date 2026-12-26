@@ -113,7 +113,27 @@ auto generator::emit_defer(const defer_entry& entry, stdx::option<ref> residual)
                             {.kind = binding_kind::VALUE, .value = value}));
         }
     }
-    DISCARD(stmt(errdefer.deferred));
+
+    // Which exits skip it is settled once the body's moves are known
+    if (!errdefer.deferred.any<ast::expr_stmt, ast::discard_stmt>()) {
+        DISCARD(stmt(errdefer.deferred));
+        return;
+    }
+    std::vector<inst_id> body;
+    {
+        const body_guard guard{*this, body};
+        DISCARD(stmt(errdefer.deferred));
+    }
+    // One that can't take a value is never skipped, so it stays as it is
+    const bool may_release{std::ranges::any_of(body, [&](inst_id inst) {
+        const auto t{out_.tag_of(inst)};
+        return t == tag::move || t == tag::field_call || t == tag::await_future;
+    })};
+    if (!may_release) {
+        body_->insert(body_->end(), body.begin(), body.end());
+        return;
+    }
+    DISCARD(add_pl(tag::release, writer().body_field(body), entry.stmt));
 }
 
 auto generator::captured_residual(ref residual, ast::node_id at) -> ref {

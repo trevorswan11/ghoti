@@ -2520,6 +2520,7 @@ auto analyzer::analyze_move(inst_id inst) -> result<operand> {
 
     if (mod().tag_of(*as_inst(from)) == tag::field_ptr) { return analyze_part_move(inst, from); }
 
+    note_moved(from);
     // An immutable binding is its value, which has no storage of its own to leave undefined
     if (mod().tag_of(*as_inst(from)) != tag::alloc_mut) { return resolve_value(from, src); }
     const auto target{TRY(resolve(from, src))};
@@ -2532,6 +2533,11 @@ auto analyzer::analyze_move(inst_id inst) -> result<operand> {
         poison_storage(*slot);
     }
     return taken;
+}
+
+auto analyzer::note_moved(ref binding) -> void {
+    const auto inst{as_inst(binding)};
+    if (inst && is_comptime()) { moved_.insert(*inst); }
 }
 
 auto analyzer::part_move_bar(ref part) -> stdx::option<std::string> {

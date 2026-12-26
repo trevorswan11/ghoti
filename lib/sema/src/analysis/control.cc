@@ -1418,6 +1418,46 @@ auto analyzer::analyze_eval_branch(inst_id inst) -> result<operand> {
     return out.yielded.value_or(void_value());
 }
 
+auto analyzer::analyze_release(inst_id inst) -> result<operand> {
+    auto       rec{record(inst)};
+    const auto body{rec.body_field()};
+    if (is_comptime()) {
+        const bool gone{std::ranges::any_of(body, [&](inst_id i) {
+            const auto t{mod().tag_of(i)};
+            const bool hands_on{t == tag::field_call || t == tag::await_future};
+            const auto taken{t == tag::move ? as_inst(mod().data_of(i).un.operand)
+                             : hands_on     ? as_inst(*record(i).ref_field())
+                                            : stdx::none};
+            return taken && moved_.contains(*taken);
+        })};
+        if (!gone) { TRY(analyze_body(body)); }
+        return void_value();
+    }
+
+    const auto release{new_segment()};
+    const auto after{new_segment()};
+    auto&      bool_type{builtin(types::type_kind::BOOL)};
+    releases_[inst].emplace_back(&builder_.emit_cond_goto(
+        constant(comp_.constants().intern(true, bool_type), bool_type), release, after));
+    switch_to(release);
+    {
+        const auto branch{runtime_branch()};
+        TRY(analyze_body(body));
+    }
+    if (!terminated()) { emit_goto(after); }
+    switch_to(after);
+    return void_value();
+}
+
+auto analyzer::skip_release(inst_id inst) -> void {
+    const auto found{releases_.find(inst)};
+    if (found == releases_.end()) { return; }
+    auto& bool_type{builtin(types::type_kind::BOOL)};
+    for (const auto branch : found->second) {
+        branch->operands.front() = constant(comp_.constants().intern(false, bool_type), bool_type);
+    }
+}
+
 auto analyzer::analyze_unreachable(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     if (is_comptime()) {

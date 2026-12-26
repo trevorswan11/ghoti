@@ -2,6 +2,7 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
@@ -430,6 +431,50 @@ TEST_CASE("Fields moved out one at a time are each released once") {
             return released + e.n + VALUE;
         };
     )") == 35);
+}
+
+TEST_CASE("A skipped errdefer releases a value exactly once, at runtime and compile time") {
+    constexpr std::string_view source{R"(
+        const E = enum {{ bad }};
+        const R = builtin.Result(i32, E);
+        @[move_only] const Owner = struct {{ log: ^mut i32, by: i32 }};
+        const release = fn(o: Owner): void {{ *o.log += o.by; }};
+        const keep = fn(o: Owner): void {{ *o.log += o.by * 100; }};
+        const may = fn(fails: bool): R {{ if (fails) return .err(.bad); return .ok(1); }};
+        const run = fn(first: bool, second: bool, twice: bool, log: ^mut i32): R {{
+            let mut o: Owner = .{{ .log = log, .by = 1 }};
+            errdefer release(move o);
+            _ = may(first)?;
+            keep(move o);
+            if (twice) {{
+                o = .{{ .log = log, .by = 10 }};
+                _ = may(second)?;
+                keep(move o);
+            }}
+            _ = may(second)?;
+            return .ok(0);
+        }};
+        const total = fn(): i32 {{
+            let mut a: i32 = 0;
+            _ = run(true, false, false, ^mut a);
+            if (a != 1) return 1;
+            a = 0;
+            _ = run(false, true, false, ^mut a);
+            if (a != 100) return 2;
+            a = 0;
+            _ = run(false, true, true, ^mut a);
+            if (a != 110) return 3;
+            a = 0;
+            _ = run(false, false, true, ^mut a);
+            if (a != 1100) return 4;
+            return 0;
+        }};
+        {}
+    )"};
+    CHECK(helpers::compile_and_run(
+              fmt::format(source, "pub const main = fn(): i32 { return total(); };")) == 0);
+    CHECK(helpers::compile_and_run(fmt::format(
+              source, "const T = total(); pub const main = fn(): i32 { return T; };")) == 0);
 }
 
 } // namespace ghoti::tests
