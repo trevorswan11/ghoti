@@ -79,11 +79,20 @@ for (0..4) |i| { squares[i] = @intCast(i * i); }` }
 			</ul>
 		</li>
 		<li>
-			<code>move</code> takes a whole local or by-value parameter of the function it is in
+			<code>move</code> takes a local or by-value parameter of the function it is in, or a field of one
 			<ul>
+				<li><code>move pair.a</code> leaves only that field undefined. The other fields stay usable, using <code>pair</code> whole is an error, and assigning the field makes it whole again</li>
+				<li>A field can't be moved out through a reference, from a union, or from a type that is <code>{ "@[move_only]" }</code> itself, which is released whole</li>
 				<li>It binds tighter than what follows the name: <code>move x?</code>, <code>move x.await</code> and <code>move x.method()</code> move <code>x</code> first</li>
-				<li><code>move x.field</code> and <code>move x[i]</code> are errors. A field or an element is taken with <code>std.mem.replace</code>, which leaves a value in its place, or exchanged with <code>std.mem.swap</code></li>
+				<li><code>move x[i]</code> is an error. An element, or a field <code>move</code> can't take, is taken with <code>std.mem.replace</code>, which leaves a value in its place, or exchanged with <code>std.mem.swap</code></li>
 				<li><code>move rest...</code> moves a whole pack</li>
+			</ul>
+		</li>
+		<li>
+			<code>x.await</code> and a method that takes <code>self</code> by value move <code>x</code> with no <code>move</code> written, a field of a local included
+			<ul>
+				<li>Behind a reference or in an element there is nothing to move, so on a move-only value it is <code>MOVE_ONLY_COPY</code></li>
+				<li>Arguments, assignments, <code>match</code> subjects and captures still say <code>move</code></li>
 			</ul>
 		</li>
 		<li><code>move</code> is a keyword only right before a name. <code>move(x)</code> and <code>let move = 1;</code> are as they were</li>
