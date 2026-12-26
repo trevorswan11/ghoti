@@ -1129,8 +1129,34 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
                                   "an inherent `impl {}` block",
                                   name,
                                   iface_name,
-                                  target_name)));
+                                  target_name),
+                      gated_member_note(*iface, name)));
     }
+}
+
+auto comp::conformance::gated_member_note(const nominal& iface, std::string_view name) const
+    -> stdx::option<diagnostic_note> {
+    const auto& tree{iface.owner->source->ast};
+    const auto  node{iface.owner->uir->src_of(iface.inst).as_opt<ast::node_id>()};
+    const auto  written{node ? tree.get_as_opt<ast::interface_expr>(*node) : stdx::none};
+    if (!written) { return stdx::none; }
+
+    // A member the source has and the interface doesn't was left out by a `@cfg`
+    stdx::option<ast::node_id> found;
+    const auto                 look{[&](const auto& members) {
+        for (const auto& member : members) {
+            if (tree.get_as<ast::identifier_expr>(member.name).name == name) {
+                found = ast::node_id{member.name};
+            }
+        }
+    }};
+    look(written->assoc_types);
+    look(written->assoc_consts);
+    look(written->methods);
+    if (!found) { return stdx::none; }
+    return c_.located_note(*iface.owner,
+                           source{*found},
+                           fmt::format("a `@cfg` leaves `{}` out of the interface here", name));
 }
 
 } // namespace ghoti::sema::analysis

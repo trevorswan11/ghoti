@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <stdx/assert.hh>
@@ -738,11 +739,14 @@ auto formatter::format_aggregate_cfg_group(const Group&         group,
     });
 }
 
-auto formatter::format_member_cfg_group(const cfg_item_group<member_handle>& group,
-                                        stdx::option<usize>& previous_end) -> syntax::doc_id {
+template <typename Group, typename ItemFmt, typename ItemStart, typename ItemEnd>
+auto formatter::format_cfg_members(const Group&         group,
+                                   stdx::option<usize>& previous_end,
+                                   const ItemFmt&       item_fmt,
+                                   const ItemStart&     item_start,
+                                   const ItemEnd&       item_end) -> syntax::doc_id {
     const auto& last{group.arms.back()};
-    const auto  end_line{last.close ? last.close->line
-                                    : ast_.end_location_of(last.items.back()).line};
+    const auto  end_line{last.close ? last.close->line : item_end(last.items.back())};
     const auto  above{std::exchange(previous_end, end_line)};
     return with_cfg_group_comments(group, end_line, above, [&] {
         std::vector<syntax::doc_id> parts;
@@ -754,16 +758,16 @@ auto formatter::format_member_cfg_group(const cfg_item_group<member_handle>& gro
             bool                        has_comments{false};
             for (usize i{0}; i < arm.items.size(); ++i) {
                 const auto& item{arm.items[i]};
-                const auto  leading{consume_leading_comments(ast_.location_of(item).line, i != 0)};
-                auto        item_doc{format(item)};
-                const auto  trailing{consume_trailing_comment(ast_.end_location_of(item).line)};
+                const auto  leading{consume_leading_comments(item_start(item), i != 0)};
+                auto        item_doc{item_fmt(item)};
+                const auto  trailing{consume_trailing_comment(item_end(item))};
                 if (trailing != doc_manager_.nil()) {
                     item_doc = doc_manager_.concat({item_doc, trailing});
                 }
                 if (leading != doc_manager_.nil()) {
                     item_doc = doc_manager_.concat({leading, item_doc});
-                } else if (i != 0 && blank_line_within(ast_.end_location_of(arm.items[i - 1]).line,
-                                                       ast_.location_of(item).line)) {
+                } else if (i != 0 &&
+                           blank_line_within(item_end(arm.items[i - 1]), item_start(item))) {
                     item_doc     = doc_manager_.concat({doc_manager_.hard_line(), item_doc});
                     has_comments = true;
                 }
@@ -793,6 +797,16 @@ auto formatter::format_member_cfg_group(const cfg_item_group<member_handle>& gro
         }
         return doc_manager_.concat(std::move(parts));
     });
+}
+
+auto formatter::format_member_cfg_group(const cfg_item_group<member_handle>& group,
+                                        stdx::option<usize>& previous_end) -> syntax::doc_id {
+    return format_cfg_members(
+        group,
+        previous_end,
+        [&](const auto& item) { return format(item); },
+        [&](const auto& item) { return ast_.location_of(item).line; },
+        [&](const auto& item) { return ast_.end_location_of(item).line; });
 }
 
 auto formatter::format_members(std::vector<syntax::doc_id>&                      entries,
@@ -1162,85 +1176,160 @@ auto formatter::format_enum(const enum_expr& node) -> syntax::doc_id {
 auto formatter::format_interface(const interface_expr& node, usize close_line) -> syntax::doc_id {
     std::vector<syntax::doc_id> entries;
     bool                        commented{false};
+    bool                        after_cfg{false};
     usize                       previous_end{0};
 
-    // `make_body` must run between the leading- and trailing-comment consumption: formatting a
+    // Where a member is written, and what formats it once its leading comments are consumed
+    struct entry {
+        ast::node_id                    name;
+        usize                           start;
+        usize                           end;
+        std::function<syntax::doc_id()> make;
+    };
+
+    // `make` must run between the leading- and trailing-comment consumption: formatting a
     // default-method body advances the shared comment cursor past interior comments, so a body
     // built before `consume_leading_comments` would swallow this member's own leading comment.
-    const auto add_member{
-        [&](usize start_line, usize end_line, bool starts_group, const auto& make_body) {
-            const auto     leading{consume_leading_comments(start_line, !starts_group)};
-            syntax::doc_id body{make_body()};
-            // A comment on the closing brace's line follows the brace, not this member
-            const auto trailing{end_line < close_line ? consume_trailing_comment(end_line)
-                                                      : doc_manager_.nil()};
-            if (trailing != doc_manager_.nil()) { body = doc_manager_.concat({body, trailing}); }
-            if (leading != doc_manager_.nil()) { body = doc_manager_.concat({leading, body}); }
-            commented |= leading != doc_manager_.nil() || trailing != doc_manager_.nil();
-            if (starts_group && !entries.empty()) {
-                body = doc_manager_.concat({doc_manager_.hard_line(), body});
-            } else if (!starts_group && leading == doc_manager_.nil() &&
-                       blank_line_within(previous_end, start_line)) {
-                body      = doc_manager_.concat({doc_manager_.hard_line(), body});
-                commented = true;
-            }
-            previous_end = end_line;
-            entries.emplace_back(body);
-        }};
+    const auto add_member{[&](const entry& member, bool starts_group) {
+        const auto     leading{consume_leading_comments(member.start, !starts_group)};
+        syntax::doc_id body{member.make()};
+        // A comment on the closing brace's line follows the brace, not this member
+        const auto trailing{member.end < close_line ? consume_trailing_comment(member.end)
+                                                    : doc_manager_.nil()};
+        if (trailing != doc_manager_.nil()) { body = doc_manager_.concat({body, trailing}); }
+        if (leading != doc_manager_.nil()) { body = doc_manager_.concat({leading, body}); }
+        commented |= leading != doc_manager_.nil() || trailing != doc_manager_.nil();
+        if ((starts_group || after_cfg) && !entries.empty()) {
+            body = doc_manager_.concat({doc_manager_.hard_line(), body});
+        } else if (!starts_group && leading == doc_manager_.nil() &&
+                   blank_line_within(previous_end, member.start)) {
+            body      = doc_manager_.concat({doc_manager_.hard_line(), body});
+            commented = true;
+        }
+        after_cfg    = false;
+        previous_end = member.end;
+        entries.emplace_back(body);
+    }};
 
-    for (usize i{0}; const auto& at : node.assoc_types) {
-        add_member(ast_.location_of(at.name).line,
-                   ast_.end_location_of(at.default_type.value_or(at.annotation)).line,
-                   i == 0,
-                   [&] {
-                       std::vector<syntax::doc_id> parts{
-                           format(at.name), doc_manager_.text(": "), format(at.annotation)};
-                       if (at.default_type) {
-                           parts.emplace_back(doc_manager_.text(" = "));
-                           parts.emplace_back(format(*at.default_type));
-                       }
-                       parts.emplace_back(doc_manager_.text(";"));
-                       return doc_manager_.concat(std::move(parts));
-                   });
-        ++i;
-    }
-
-    for (usize i{0}; const auto& ac : node.assoc_consts) {
-        const auto end_line{ac.default_value ? ast_.end_location_of(*ac.default_value).line
-                                             : ast_.end_location_of(ac.explicit_type).line};
-        add_member(ast_.location_of(ac.name).line, end_line, i == 0, [&] {
-            std::vector<syntax::doc_id> parts{doc_manager_.text("const "),
-                                              format(ac.name),
-                                              doc_manager_.text(": "),
-                                              format(ac.explicit_type)};
-            if (ac.default_value) {
-                parts.emplace_back(doc_manager_.text(" = "));
-                parts.emplace_back(format_before_semicolon(
-                    *ac.default_value, [&] { return format(*ac.default_value); }));
-            }
-            parts.emplace_back(doc_manager_.text(";"));
-            return doc_manager_.concat(std::move(parts));
+    std::vector<entry> types;
+    for (const auto& at : node.assoc_types) {
+        types.emplace_back<entry>({
+            .name  = at.name,
+            .start = ast_.location_of(at.name).line,
+            .end   = ast_.end_location_of(at.default_type.value_or(at.annotation)).line,
+            .make =
+                [this, &at] {
+                    std::vector<syntax::doc_id> parts{
+                        format(at.name), doc_manager_.text(": "), format(at.annotation)};
+                    if (at.default_type) {
+                        parts.emplace_back(doc_manager_.text(" = "));
+                        parts.emplace_back(format(*at.default_type));
+                    }
+                    parts.emplace_back(doc_manager_.text(";"));
+                    return with_attributes(at.attributes, doc_manager_.concat(std::move(parts)));
+                },
         });
-        ++i;
     }
 
-    for (usize i{0}; const auto& m : node.methods) {
-        add_member(
-            ast_.location_of(m.name).line, ast_.end_location_of(*m.signature).line, i == 0, [&] {
-                std::vector<syntax::doc_id> parts;
-                parts.emplace_back(
-                    with_attributes(m.attributes,
-                                    doc_manager_.concat({m.is_public() ? doc_manager_.text("pub ")
-                                                                       : doc_manager_.nil(),
-                                                         doc_manager_.text("const "),
-                                                         format(m.name)})));
-                parts.emplace_back(doc_manager_.text(" = "));
-                parts.emplace_back(format(*m.signature));
-                parts.emplace_back(doc_manager_.text(";"));
-                return doc_manager_.concat(std::move(parts));
-            });
-        ++i;
+    std::vector<entry> consts;
+    for (const auto& ac : node.assoc_consts) {
+        consts.emplace_back<entry>({
+            .name  = ac.name,
+            .start = ast_.location_of(ac.name).line,
+            .end   = ac.default_value ? ast_.end_location_of(*ac.default_value).line
+                                      : ast_.end_location_of(ac.explicit_type).line,
+            .make =
+                [this, &ac] {
+                    std::vector<syntax::doc_id> parts{doc_manager_.text("const "),
+                                                      format(ac.name),
+                                                      doc_manager_.text(": "),
+                                                      format(ac.explicit_type)};
+                    if (ac.default_value) {
+                        parts.emplace_back(doc_manager_.text(" = "));
+                        parts.emplace_back(format_before_semicolon(
+                            *ac.default_value, [&] { return format(*ac.default_value); }));
+                    }
+                    parts.emplace_back(doc_manager_.text(";"));
+                    return with_attributes(ac.attributes, doc_manager_.concat(std::move(parts)));
+                },
+        });
     }
+
+    std::vector<entry> methods;
+    for (const auto& m : node.methods) {
+        methods.emplace_back<entry>({
+            .name  = m.name,
+            .start = ast_.location_of(m.name).line,
+            .end   = ast_.end_location_of(*m.signature).line,
+            .make =
+                [this, &m] {
+                    std::vector<syntax::doc_id> parts;
+                    parts.emplace_back(with_attributes(
+                        m.attributes,
+                        doc_manager_.concat(
+                            {m.is_public() ? doc_manager_.text("pub ") : doc_manager_.nil(),
+                             doc_manager_.text("const "),
+                             format(m.name)})));
+                    parts.emplace_back(doc_manager_.text(" = "));
+                    parts.emplace_back(format(*m.signature));
+                    parts.emplace_back(doc_manager_.text(";"));
+                    return doc_manager_.concat(std::move(parts));
+                },
+        });
+    }
+
+    // A member of a `@cfg` arm is written in its group, which stands among the methods
+    ankerl::unordered_dense::map<usize, gsl::not_null<const entry*>> by_name;
+    for (const auto* list : {&types, &consts, &methods}) {
+        for (const auto& member : *list) { by_name.emplace(member.name.get_index(), &member); }
+    }
+    ankerl::unordered_dense::set<usize> gated;
+    for (const auto& group : node.cfg_groups) {
+        for (const auto& arm : group.arms) {
+            for (const auto name : arm.items) { gated.insert(ast::node_id{name}.get_index()); }
+        }
+    }
+    const auto add_groups{[&](usize position, bool starts_group) {
+        for (const auto& group : node.cfg_groups) {
+            if (group.position != position) { continue; }
+            const auto at{[&](identifier_handle name) -> const entry& {
+                return *by_name.at(ast::node_id{name}.get_index());
+            }};
+            auto above{entries.empty() ? stdx::option<usize>{} : stdx::option<usize>{previous_end}};
+            auto doc{format_cfg_members(
+                group,
+                above,
+                [&](const auto& name) { return at(name).make(); },
+                [&](const auto& name) { return at(name).start; },
+                [&](const auto& name) { return at(name).end; })};
+            if (starts_group && !entries.empty() &&
+                !blank_line_within(previous_end,
+                                   ast_.location_of(*group.arms.front().predicate).line)) {
+                doc = doc_manager_.concat({doc_manager_.hard_line(), doc});
+            }
+            entries.emplace_back(doc);
+            previous_end = *above;
+            commented    = true;
+            after_cfg    = true;
+            starts_group = false;
+        }
+        return starts_group;
+    }};
+
+    for (const auto* list : {&types, &consts}) {
+        bool starts_group{true};
+        for (const auto& member : *list) {
+            if (gated.contains(member.name.get_index())) { continue; }
+            add_member(member, std::exchange(starts_group, false));
+        }
+    }
+    bool starts_group{true};
+    for (usize i{0}; i < methods.size(); ++i) {
+        starts_group = add_groups(i, starts_group);
+        if (gated.contains(methods[i].name.get_index())) { continue; }
+        add_member(methods[i], std::exchange(starts_group, false));
+    }
+    DISCARD(add_groups(methods.size(), starts_group));
 
     std::vector<syntax::doc_id> head{doc_manager_.text("interface ")};
     if (!node.requirements.empty()) {
@@ -2821,9 +2910,8 @@ auto formatter::visit(node_id, const impl_stmt& node) -> syntax::doc_id {
     head.emplace_back(where_doc(node.where_clause));
     head.emplace_back(doc_manager_.text(" "));
 
-    std::vector<syntax::doc_id>                      entries;
-    const std::vector<cfg_item_group<member_handle>> no_cfg;
-    format_members(entries, node.members, no_cfg, {});
+    std::vector<syntax::doc_id> entries;
+    format_members(entries, node.members, node.member_cfg_groups, {});
     // The body always breaks, so only the head is measured beside an attribute list
     return doc_manager_.concat({
         with_attributes(node.attributes, doc_manager_.concat(std::move(head))),

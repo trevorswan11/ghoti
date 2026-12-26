@@ -34,6 +34,9 @@ class conformance {
                      gsl::span<const gsl::not_null<impl_instance*>> applied) -> void;
     // Compares the methods whose types weren't known yet when their impls were checked
     auto check_deferred_twins() -> void;
+    // Points at the member `name` of `iface` that a `@cfg` left out, none when it has no such one
+    [[nodiscard]] auto gated_member_note(const nominal& iface, std::string_view name) const
+        -> stdx::option<diagnostic_note>;
     // Reports a method signature of an interface whose types can't hold their values
     auto check_interface(nominal& iface) -> void;
     // The interfaces `interface : A + B` requires, each reported once if it isn't an interface

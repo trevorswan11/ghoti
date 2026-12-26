@@ -235,6 +235,9 @@ class dumper {
                     fmt::print(out_, "{}Item: ", indent_.current_branch());
                     if constexpr (std::same_as<std::decay_t<decltype(item)>, member_handle>) {
                         dump(*item);
+                    } else if constexpr (std::same_as<std::decay_t<decltype(item)>,
+                                                      identifier_handle>) {
+                        dump(item);
                     } else {
                         dump(item.name);
                     }

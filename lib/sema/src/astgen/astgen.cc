@@ -729,7 +729,8 @@ auto generator::lower_impl(decl_id id, const ast::impl_stmt& impl) -> void {
         // A name the impl doesn't declare may be its target's member or its interface's item
         ++impl_depth_;
         const auto leave{gsl::finally([&] { --impl_depth_; })};
-        const auto decls{namespace_members(inst, impl.members)};
+        const auto decls{
+            namespace_members(inst, spliced_group(impl.members, impl.member_cfg_groups))};
 
         auto record{writer()};
         record.body_field(params).body_field(iface).body_field(target).count(decls.size());

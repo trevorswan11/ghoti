@@ -1021,7 +1021,7 @@ auto dumper::visit(stdx::option<node_id>, const interface_expr& node) -> void {
     }
 
     if (has_methods) {
-        const indent::guard g{indent_, true};
+        const indent::guard g{indent_, node.cfg_groups.empty()};
         fmt::println(out_, "{}Methods:", indent_.current_branch());
         dump_container(node.methods, [this](const interface_expr::method& m) -> void {
             const auto& fn{ast_.get_as<function_expr>(*m.signature)};
@@ -1042,6 +1042,11 @@ auto dumper::visit(stdx::option<node_id>, const interface_expr& node) -> void {
                 dump(*m.signature);
             }
         });
+    }
+
+    if (!node.cfg_groups.empty()) {
+        const indent::guard g{indent_, true};
+        dump_cfg_groups(node.cfg_groups);
     }
 }
 
@@ -1256,16 +1261,21 @@ auto dumper::visit(node_id, const impl_stmt& node) -> void {
     }
 
     dump_where(node.where_clause);
+    const auto has_cfg{!node.member_cfg_groups.empty()};
     {
-        const indent::guard g{indent_, !has_members};
+        const indent::guard g{indent_, !has_members && !has_cfg};
         fmt::print(out_, "{}Target: ", indent_.current_branch());
         dump(node.target_type);
     }
 
     if (has_members) {
-        const indent::guard g{indent_, true};
+        const indent::guard g{indent_, !has_cfg};
         fmt::println(out_, "{}Members:", indent_.current_branch());
         dump_node_list(node.members);
+    }
+    if (has_cfg) {
+        const indent::guard g{indent_, true};
+        dump_cfg_groups(node.member_cfg_groups);
     }
 }
 

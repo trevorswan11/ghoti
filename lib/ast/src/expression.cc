@@ -581,11 +581,9 @@ namespace {
         [](const auto&) -> stdx::option<std::string_view> { return stdx::none; });
 }
 
-template <typename Item>
+template <typename Item, typename ParseOne>
 [[nodiscard]] auto
-parse_aggregate_cfg_group(ast::parser& parser,
-                          usize        position,
-                          stdx::result<Item, syntax::diagnostic> (*parse_one)(ast::parser&))
+parse_aggregate_cfg_group(ast::parser& parser, usize position, const ParseOne& parse_one)
     -> stdx::result<cfg_item_group<Item>, syntax::diagnostic> {
     using tt    = syntax::token_type_t;
     using group = cfg_item_group<Item>;
@@ -3813,21 +3811,15 @@ auto while_loop_expr::parse(ast::parser& parser, bool is_unrolled)
                                             non_break.capture);
 }
 
-auto parse_member_block(ast::parser& parser) -> stdx::result<member_list, syntax::diagnostic> {
+auto parse_member_block(ast::parser& parser, std::vector<member_cfg_group>& cfg_groups)
+    -> stdx::result<member_list, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     using tt = syntax::token_type_t;
     TRY(parser.expect_peek(tt::LBRACE));
     const auto opener{parser.get_current_token()};
 
-    std::vector<member_cfg_group> member_cfg_groups;
-    auto members{TRY(parse_members(parser, opener, member_cfg_groups, nullptr))};
+    auto members{TRY(parse_members(parser, opener, cfg_groups, nullptr))};
     TRY(parser.expect_body_end(opener));
-
-    if (!member_cfg_groups.empty()) {
-        return make_syntax_err("`@cfg` member groups are not supported inside `impl` blocks",
-                               syntax::error::ILLEGAL_INTERFACE_MEMBER,
-                               parser.get_current_token());
-    }
     return members;
 }
 
@@ -3849,8 +3841,10 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
     std::vector<assoc_type>  assoc_types;
     std::vector<assoc_const> assoc_consts;
     std::vector<method>      methods;
+    std::vector<cfg_group>   cfg_groups;
 
-    while (!parser.peek_token_is(tt::RBRACE) && !parser.peek_token_is(tt::END)) {
+    // One member, which joins the list of its kind and is named to the `@cfg` arm it may be in
+    const auto parse_item{[&](ast::parser&) -> stdx::result<identifier_handle, syntax::diagnostic> {
         const auto                   doc_floor{parser.get_current_token().line};
         stdx::option<attribute_list> attributes;
         if (parser.peek_token_is(tt::AT_LBRACKET)) {
@@ -3865,8 +3859,12 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
         }
 
         const auto is_method{parser.peek_token_is(tt::CONSTANT)};
-        if (attributes && !is_method) {
-            return make_syntax_err("Attributes may only be applied to interface methods",
+        const bool only_gates{attributes &&
+                              std::ranges::all_of(attributes->items, [](const auto& item) {
+                                  return item.kind == attribute_kind::CFG;
+                              })};
+        if (attributes && !is_method && !only_gates) {
+            return make_syntax_err("Only `@[cfg(...)]` may be applied to an associated type",
                                    syntax::error::MISPLACED_ATTRIBUTES,
                                    parser.get_peek_token());
         }
@@ -3903,8 +3901,8 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
                     if (is_pub) { wrapper.name->set_token_type(tt::PUBLIC); }
                     methods.emplace_back(method{wrapper.name, wrapper.fn, stdx::none});
                 }
-            } else if (attributes) {
-                return make_syntax_err("Attributes may only be applied to interface methods",
+            } else if (attributes && !only_gates) {
+                return make_syntax_err("Only `@[cfg(...)]` may be applied to an associated `const`",
                                        syntax::error::MISPLACED_ATTRIBUTES,
                                        parser.get_current_token());
             } else if (parser.peek_token_is(tt::COLON)) {
@@ -3920,7 +3918,8 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
                     parser.advance(2);
                     default_value.emplace(TRY(parser.parse_expression()));
                 }
-                assoc_consts.emplace_back(assoc_const{name, annotation, default_value});
+                assoc_consts.emplace_back<assoc_const>(
+                    {name, annotation, default_value, std::move(attributes)});
             } else {
                 return make_syntax_err(
                     "Interface members must be `const name = fn(...)` or `const N: T`",
@@ -3929,7 +3928,9 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
             }
             TRY(parser.expect_semicolon());
             parser.attach_member_doc(name, doc_floor); // a trailing `///` is siphoned only now
-        } else if (!is_pub && parser.peek_token_is(tt::IDENT)) {
+            return name;
+        }
+        if (!is_pub && parser.peek_token_is(tt::IDENT)) {
             parser.advance(); // current == Name
             const identifier_handle name{TRY(identifier_expr::parse(parser))};
             parser.attach_member_doc(name, doc_floor);
@@ -3941,14 +3942,26 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
                 parser.advance();
                 default_type.emplace(TRY(explicit_type::parse(parser)));
             }
-            assoc_types.emplace_back(assoc_type{name, annotation, default_type});
+            assoc_types.emplace_back<assoc_type>(
+                {name, annotation, default_type, std::move(attributes)});
             TRY(parser.expect_semicolon());
             parser.attach_member_doc(name, doc_floor);
-        } else {
-            return make_syntax_err("Illegal interface member",
-                                   syntax::error::ILLEGAL_INTERFACE_MEMBER,
-                                   parser.get_peek_token());
+            return name;
         }
+        return make_syntax_err("Illegal interface member",
+                               syntax::error::ILLEGAL_INTERFACE_MEMBER,
+                               parser.get_peek_token());
+    }};
+
+    while (!parser.peek_token_is(tt::RBRACE) && !parser.peek_token_is(tt::END)) {
+        if (parser.peek_token_is(tt::BUILTIN_CFG)) {
+            parser.advance(); // current == @cfg
+            const auto position{methods.size()};
+            cfg_groups.emplace_back(
+                TRY(parse_aggregate_cfg_group<identifier_handle>(parser, position, parse_item)));
+            continue;
+        }
+        TRY(parse_item(parser));
     }
 
     TRY(parser.expect_peek(tt::RBRACE));
@@ -3956,7 +3969,8 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
                                            std::move(assoc_types),
                                            std::move(assoc_consts),
                                            std::move(methods),
-                                           std::move(requirements));
+                                           std::move(requirements),
+                                           std::move(cfg_groups));
 }
 
 auto type_expr::parse_dyn(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
