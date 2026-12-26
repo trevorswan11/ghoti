@@ -52,9 +52,9 @@ auto generator::shadowed(std::string_view name) const -> stdx::option<source_loc
         const auto found{s->index.find(name)};
         if (found == s->index.end()) { continue; }
 
-        // A field is only reached through an instance, so a bare name never meant it
+        // A field or a method is reached through an instance, so a bare name seldom means one
         const auto& b{s->bindings[found->second]};
-        if (b.kind == binding_kind::FIELD) { continue; }
+        if (b.kind == binding_kind::FIELD || b.takes_self) { continue; }
 
         // A defer copy can't see what was declared after its defer, so that can't be shadowed
         if (visible(b)) { return b.at; }

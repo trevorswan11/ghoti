@@ -557,12 +557,15 @@ auto generator::namespace_members(inst_id                           inst,
             const auto index{add_value_decl(*decl, id, inst)};
             decls.emplace_back(index);
             bodies.emplace_back(index, decl.get());
+            const auto fn{decl->value ? ast_.get_as_opt<ast::function_expr>(*decl->value)
+                                      : stdx::none};
             DISCARD(declare_member(name_of(decl->name),
                                    location_of(decl->name),
                                    {
                                        .kind         = binding_kind::DECL,
                                        .decl         = index,
                                        .mutable_decl = decl->has_modifier(ast::decl_modifiers::MUT),
+                                       .takes_self   = fn && fn->self,
                                    }));
             continue;
         }

@@ -2,7 +2,10 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
@@ -386,6 +389,48 @@ TEST_CASE("A parameter named like a field still shadows an outer name") {
         };
         pub const main = fn(): i32 { return (P{ .x = 1 }).plus(2); };
     )") == error::SHADOWING_DECLARATION);
+}
+
+TEST_CASE("A local may share a name with a method that takes `self`, and with no other member") {
+    constexpr std::string_view source{R"(
+const S = struct {{
+    v: i32,
+    const LIMIT: i32 = 3;
+    const Inner = struct {{ a: i32 }};
+    pub const make = fn(): i32 {{ return 1; }};
+    pub const size = fn(&self): i32 {{ return self.v; }};
+    pub const take = fn(self): i32 {{ return self.v; }};
+    pub const grow = fn(&mut self): void {{ self.v += 1; }};
+    pub const f = {};
+}};
+impl S {{ pub const g = {}; }}
+)"};
+    const auto                 body{[&](std::string_view form, std::string_view name) {
+        const auto fn{fmt::format(fmt::runtime(form), name)};
+        return fmt::format(source, fn, fn);
+    }};
+    const auto*                form{
+        GENERATE("fn({0}: i32): i32 {{ return {0}; }}",
+                 "fn(&self): i32 {{ let {0} = self.v; return {0}; }}",
+                 "fn(x: builtin.Option(i32)): i32 {{ if (x) |{0}| return {0}; return 0; }}",
+                 "fn(): i32 {{ let c = fn({0}: i32): i32 {{ return {0}; }}; return c(1); }}")};
+    CAPTURE(form);
+    const auto* hidden{GENERATE("size", "take", "grow")};
+    helpers::expect_accepted(body(form, hidden));
+    const auto* kept{GENERATE("LIMIT", "Inner", "make", "S")};
+    CAPTURE(kept);
+    CHECK(helpers::raised(body(form, kept), sema::error::SHADOWING_DECLARATION));
+}
+
+TEST_CASE("A hidden method is still reached through `self`") {
+    helpers::expect_accepted(R"(
+const S = struct {
+    v: i32,
+    pub const size = fn(&self): i32 { return self.v; };
+    pub const more = fn(&self, size: i32): i32 { return self.size() + size; };
+};
+pub const main = fn(): i32 { let s: S = .{ .v = 1 }; return s.more(2); };
+)");
 }
 
 } // namespace ghoti::tests
