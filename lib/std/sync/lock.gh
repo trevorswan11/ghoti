@@ -24,6 +24,9 @@ pub const Backend = interface {
     /// The word a lock keeps its state in, with `Atomic(u32)`'s operations.
     Word: type;
 
+    /// How many times a lock looks again before it waits, for a holder that is about to let go.
+    const SPINS: u32 = 100;
+
     /// Blocks while `word` holds `expected`, until a wake. It may return with none.
     pub const wait = fn(word: &Word, expected: u32): void;
     /// Like `wait`, for at most `limit`. Returns false when that long passed with no wake.
@@ -97,9 +100,6 @@ const UNLOCKED: u32 = 0; /// No thread holds the lock.
 const LOCKED: u32 = 1; /// A thread holds it, and none waits.
 const CONTENDED: u32 = 2; /// A thread holds it, and others may be waiting.
 
-/// How many times a thread looks again before it waits, for a holder that is about to let go.
-const SPINS: u32 = 100;
-
 /// A mutex over the backend `B`: one word, where taking and letting go of a lock no one else
 /// wants is one atomic step each.
 ///
@@ -141,7 +141,7 @@ pub const RawMutexOver = fn(comptime B: type): type where B: Backend {
         /// Looks again a few times while the lock is held with no one waiting, and returns what
         /// it last saw.
         const spin = fn(&self): u32 {
-            let mut left = SPINS;
+            let mut left = B.SPINS;
             loop {
                 let state = self.word.load(.relaxed);
                 if (state != LOCKED or left == 0) return state;

@@ -94,6 +94,23 @@ defer guard.unlock();
 guard.get() += 1;` }
 		</code>
 	</pre>
+	<h2>Readers and Writers</h2>
+	<p><code>{ "std.RwLock(T)" }</code> lets any number of threads read its value at once, or one write it.</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `let config: std.RwLock(Config) = .new(defaults());
+
+let mut reading = config.read();
+defer reading.unlock();
+use(reading.get().limit);` }
+		</code>
+	</pre>
+	<ul>
+		<li><code>{ "read()" }</code> and <code>{ "try_read()" }</code> give a guard whose <code>{ "get()" }</code> is a <code>{ "&T" }</code>. <code>{ "write()" }</code> and <code>{ "try_write()" }</code> give one whose <code>{ "get()" }</code> is a <code>{ "&mut T" }</code>. Both guards let go as a mutex's does</li>
+		<li>Writers come first: once one waits, new readers wait behind it, so a steady stream of readers can't keep a writer out. A thread that reads again while it still holds a read guard may therefore wait for ever</li>
+		<li><code>{ "RwLock(T)" }</code> is <code>Send</code> when <code>T</code> is, and <code>Sync</code> when <code>T</code> is <code>Send</code> and <code>Sync</code>, since readers share the value</li>
+		<li><code>{ "std.sync.RawRwLock" }</code> is the lock with nothing inside it, and <code>{ "std.sync.SharedLock" }</code> the interface it adds to <code>Lock</code>: <code>{ "lock_shared()" }</code>, <code>{ "try_lock_shared()" }</code> and <code>{ "unlock_shared()" }</code></li>
+	</ul>
 	<h2>Waiting for a Condition</h2>
 	<p><code>{ "std.CondVar" }</code> lets a thread that holds a lock wait for something another thread changes under it. <code>wait</code> lets go of the lock, blocks, and takes the lock again before it returns.</p>
 	<pre>

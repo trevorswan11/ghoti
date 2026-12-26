@@ -5,6 +5,7 @@ import "arc.gh" as arc;
 import "lock.gh" as lock;
 import "mutex.gh" as mutex;
 import "condvar.gh" as condvar;
+import "rwlock.gh" as rwlock;
 
 pub const Arc = arc.Arc;
 pub const Weak = arc.Weak;
@@ -18,12 +19,18 @@ pub const MutexOver = mutex.MutexOver;
 pub const MutexGuard = mutex.MutexGuard;
 pub const Relock = mutex.Relock;
 pub const CondVarOver = condvar.CondVarOver;
+pub const SharedLock = rwlock.SharedLock;
+pub const RawRwLockOver = rwlock.RawRwLockOver;
+pub const RwLockOver = rwlock.RwLockOver;
+pub const RwLockReadGuard = rwlock.RwLockReadGuard;
+pub const RwLockWriteGuard = rwlock.RwLockWriteGuard;
 
 test {
     import "arc.gh";
     import "lock.gh";
     import "mutex.gh";
     import "condvar.gh";
+    import "rwlock.gh";
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -34,6 +41,8 @@ test {
     pub const RawMutex = lock.RawMutex;
     pub const Mutex = mutex.Mutex;
     pub const CondVar = condvar.CondVar;
+    pub const RawRwLock = rwlock.RawRwLock;
+    pub const RwLock = rwlock.RwLock;
 
     test {
         import "futex.gh";
