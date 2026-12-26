@@ -1,0 +1,992 @@
+//! A set of worker threads that run closures handed to them.
+import std;
+@[testing] const testing = std.testing;
+
+const Allocator = std.mem.Allocator;
+const AllocError = std.mem.AllocError;
+const Atomic = std.Atomic;
+const Backend = std.sync.Backend;
+const Duration = std.time.Duration;
+
+/// Why a pool didn't take a closure.
+pub const PoolError = enum {
+    /// No memory for the closure and its result, or for a first worker to run it.
+    out_of_memory,
+    /// The pool is being let go, and takes no more work.
+    closed,
+};
+
+/// How a pool is set up.
+pub const PoolConfig = struct {
+    /// The most workers at once, of which there is at least one. `.none` is one for each
+    /// processor.
+    pub max_threads: std.Option(usize) = .none,
+    /// How many workers stay when there is nothing to do. `.none` is `max_threads`, a pool
+    /// that only grows. Workers are started as work needs them, never ahead of it.
+    pub min_threads: std.Option(usize) = .none,
+    /// How long a worker above `min_threads` waits for work before it ends.
+    pub idle_timeout: Duration = .from_secs(10),
+    /// What the workers are named, each with its number after it: `name-0`, `name-1`.
+    pub name: std.Option([]u8) = .none,
+    /// Bytes of stack for each worker.
+    pub stack_size: usize = 16 * 1024 * 1024,
+};
+
+/// What a worker is started with: where its pool is, and what to run there.
+pub const Entry = struct {
+    pub at: ^mut opaque,
+    pub run: extern fn(at: ^mut opaque): void,
+};
+
+// It is an address and the code to run there, which a new thread is handed
+impl std.Send for Entry {}
+
+/// What a pool runs its workers on: the backend its locks are over, and a way to start a
+/// worker and to wait for one that has ended. The OS's own is `OsWorkers`.
+pub const Workers = interface {
+    /// What the pool's locks and waits are over.
+    Backend: type;
+    /// What joins a worker.
+    Handle: type;
+
+    /// Starts a thread that runs `entry`, or gives `.none` where none could be started.
+    pub const start = fn(
+        allocator: Allocator,
+        entry: Entry,
+        name: std.Option([]u8),
+        stack_size: usize,
+    ): std.Option(Handle);
+    /// Waits for a worker whose `entry` has returned, or is about to.
+    pub const join = fn(handle: Handle): void;
+    /// How many workers a pool has at most when its config doesn't say.
+    pub const default_threads = fn(): usize;
+};
+
+/// A way for the calling thread to run one of its pool's queued tasks, which a worker has.
+const Helper = struct {
+    pool: ^opaque,
+    /// Runs one queued task, and says whether there was one.
+    run_one: extern fn(pool: ^opaque): bool,
+};
+
+/// Set on a pool's workers, for as long as they are that.
+threadlocal let mut helper: std.Option(Helper) = .none;
+
+/// One task as the queue sees it, whatever its closure is and returns.
+const Job = fn(comptime B: type): type where B: Backend {
+    return struct {
+        /// The task queued after this one.
+        next: ^mut @This(),
+        /// How many hold this: whoever runs it, and its `Task` handle.
+        holders: Atomic(u32),
+        /// 0 until the closure has returned and its result is in place.
+        done: B.Word,
+        /// The count of a scope's unfinished tasks, for a task of one.
+        pending: ^B.Word,
+        allocator: Allocator,
+        whole: ^mut opaque,
+        run_whole: extern fn(whole: ^mut opaque): void,
+        free_whole: extern fn(whole: ^mut opaque): void,
+
+        const Self = @This();
+
+        /// Lets go of one hold, and frees the task with the last.
+        const release = fn(&self): void {
+            if (self.holders.fetch_sub(1, .release) != 1) return;
+            @fence(.acquire);
+            let free_whole = self.free_whole;
+            free_whole(self.whole);
+        };
+
+        /// Runs the closure, then tells whoever waits for it.
+        const execute = fn(job: ^mut Self): void {
+            let run = job.run_whole;
+            run(job.whole);
+            let pending = job.pending;
+            job.done.store(1, .release);
+            B.wake_all(&job.done);
+            // The scope may return the moment its count is nothing, so the count is only an
+            // address after that
+            if (pending != nullptr and pending.fetch_sub(1, .acq_rel) == 1) B.wake_all(&*pending);
+            job.release();
+        };
+
+        /// Blocks until the closure has returned. A worker runs queued tasks meanwhile, so
+        /// that workers waiting on each other's tasks still get them done.
+        const wait = fn(&self): void {
+            if (helper) |mine| {
+                while (self.done.load(.acquire) == 0) {
+                    let run_one = mine.run_one;
+                    if (!run_one(mine.pool)) break;
+                }
+            }
+            while (self.done.load(.acquire) == 0) {
+                B.wait(&self.done, 0);
+            }
+        };
+    };
+};
+
+/// What a task and its handle share: its place in the queue, and where the result goes.
+const Shared = fn(comptime R: type, comptime B: type): type where B: Backend {
+    return struct {
+        job: Job(B),
+        result: R,
+    };
+};
+
+/// A task's closure beside what it shares with its handle, as one allocation.
+const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type where B: Backend {
+    return struct {
+        shared: Shared(R, B),
+        f: F,
+
+        const Self = @This();
+
+        const run = fn(whole: ^mut opaque) callconv(.c): void {
+            let packet = @ptrCast(^mut Self, whole);
+            if comptime (R == void) {
+                packet.f();
+            } else {
+                packet.shared.result = packet.f();
+            }
+        };
+
+        const free = fn(whole: ^mut opaque) callconv(.c): void {
+            let packet = @ptrCast(^mut Self, whole);
+            packet.shared.job.allocator.destroy(packet);
+        };
+    };
+};
+
+/// A closure handed to a pool, which returns an `R`, over the backend `B`.
+///
+/// - `join` waits for it and gives what it returned. `detach` lets it go, and it runs all the same
+/// - A `join` made on one of a pool's workers runs other queued tasks while it waits
+/// - A panic in the closure ends the process, as on any thread
+@[move_only] pub const TaskOver = fn(comptime R: type, comptime B: type): type where B: Backend {
+    return struct {
+        shared: ^mut Shared(R, B),
+
+        /// Waits for the closure to return, and gives what it returned.
+        pub const join = fn(self): R {
+            let shared = self.shared;
+            shared.job.wait();
+            if comptime (R == void) {
+                shared.job.release();
+            } else {
+                let result = std.mem.read(&shared.result);
+                shared.job.release();
+                return result;
+            }
+        };
+
+        /// Lets go of the task, which runs to its end with no one waiting for it.
+        pub const detach = fn(self): void {
+            self.shared.job.release();
+        };
+
+        /// Whether the closure has returned, so that `join` wouldn't wait.
+        pub const is_finished = fn(&self): bool {
+            return self.shared.job.done.load(.acquire) != 0;
+        };
+    };
+};
+
+// The handle only reaches the result, which is the task's to give
+impl(R: type, B: type) std.Send for TaskOver(R, B) where R: std.Send, B: Backend {}
+
+impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend {}
+
+// Detaching is what `deinit` comes to, as nothing else is owned
+impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
+    pub const deinit = fn(&mut self, _: Allocator): void {
+        std.mem.read(self).detach();
+    };
+}
+
+/// A pool of workers that `W` starts.
+///
+/// ```ghoti
+/// let mut pool: std.thread.Pool = .new(allocator, .{})?;
+/// defer pool.deinit();
+///
+/// let sum = pool.spawn(fn(): u64 {
+///     return heavy();
+/// })?;
+/// use((move sum).join());
+/// ```
+///
+/// - Workers are started as tasks need them, up to `max_threads`, and those above
+///   `min_threads` end after `idle_timeout` with nothing to do
+/// - Tasks are taken in the order they were handed in, by whichever worker is free
+/// - `deinit` runs everything already handed in before it returns
+/// - `allocator` holds the pool, each worker's thread and each task until its handle is let
+///   go, so it must outlive them all and be safe to use from every thread
+@[move_only] pub const PoolOver = fn(comptime W: type): type where W: Workers {
+    return struct {
+        core: ^mut Core,
+
+        const Self = @This();
+        const B = W.Backend;
+
+        /// What `spawn` gives for a closure that returns an `R`.
+        pub const Task = fn(comptime R: type): type {
+            return TaskOver(R, B);
+        };
+
+        /// A worker, from when it is started until it has been joined.
+        const Worker = struct {
+            next: ^mut Worker,
+            core: ^Core,
+            handle: std.Option(W.Handle),
+        };
+
+        /// What the pool's lock guards.
+        const State = struct {
+            first: ^mut Job(B),
+            last: ^mut Job(B),
+            queued: usize,
+            /// Workers started and not yet ended, whatever they are doing.
+            workers: usize,
+            /// Those of them that wait for work.
+            idle: usize,
+            /// How many workers were ever started, which numbers the next one.
+            started: usize,
+            closed: bool,
+            /// Workers that have ended and wait to be joined.
+            retired: ^mut Worker,
+
+            const pop = fn(&mut self): ^mut Job(B) {
+                let job = self.first;
+                if (job == nullptr) return nullptr;
+                self.first = job.next;
+                if (self.first == nullptr) self.last = nullptr;
+                self.queued -= 1;
+                return job;
+            };
+
+            const push = fn(&mut self, job: ^mut Job(B)): void {
+                job.next = nullptr;
+                if (self.last == nullptr) self.first = job else self.last.next = job;
+                self.last = job;
+                self.queued += 1;
+            };
+
+            /// Takes back the task queued last, which is `job`.
+            const unpush = fn(&mut self, job: ^mut Job(B)): void {
+                if (self.first == job) {
+                    self.first = nullptr;
+                    self.last = nullptr;
+                } else {
+                    let mut at = self.first;
+                    while (at.next != job) : (at = at.next) {}
+                    at.next = nullptr;
+                    self.last = at;
+                }
+                self.queued -= 1;
+            };
+
+            /// Whether nothing is queued and no worker is running anything.
+            const is_idle = fn(&self): bool {
+                return self.queued == 0 and self.idle == self.workers;
+            };
+        };
+
+        /// What the pool's handle, its workers and its scopes share.
+        const Core = struct {
+            state: std.sync.MutexOver(State, std.sync.RawMutexOver(B)),
+            /// Where workers wait for a task.
+            work: std.sync.CondVarOver(B),
+            /// Where `wait_idle` and `deinit` wait for the workers.
+            settled: std.sync.CondVarOver(B),
+            allocator: Allocator,
+            max: usize,
+            min: usize,
+            idle_timeout: Duration,
+            name: std.Option([]u8),
+            stack_size: usize,
+
+            /// What a worker's thread runs, from start to end.
+            const work_loop = fn(at: ^mut opaque) callconv(.c): void {
+                let worker = @ptrCast(^mut Worker, at);
+                let core = worker.core;
+                helper = .some(.{ .pool = @ptrCast(^opaque, core), .run_one = run_one });
+                loop {
+                    let job = core.next_job(worker);
+                    if (job == nullptr) break;
+                    Job(B).execute(job);
+                }
+                helper = .none;
+            };
+
+            /// Runs one queued task on the calling thread, and says whether there was one.
+            const run_one = fn(at: ^opaque) callconv(.c): bool {
+                let core = @ptrCast(^Core, at);
+                let job = core.try_pop();
+                if (job == nullptr) return false;
+                Job(B).execute(job);
+                return true;
+            };
+
+            const try_pop = fn(&self): ^mut Job(B) {
+                let mut guard = self.state.lock();
+                defer guard.unlock();
+                return guard.get().pop();
+            };
+
+            /// The next task for `worker`, which waits for one. Null when the worker is to end:
+            /// the pool is closed and empty, or it waited too long as one of more than `min`.
+            const next_job = fn(&self, worker: ^mut Worker): ^mut Job(B) {
+                let mut guard = self.state.lock();
+                defer guard.unlock();
+                loop {
+                    let job = guard.get().pop();
+                    if (job != nullptr) return job;
+                    if (guard.get().closed) break;
+
+                    guard.get().idle += 1;
+                    if (guard.get().is_idle()) self.settled.notify_all();
+                    let spare = guard.get().workers > self.min;
+                    let mut woken = true;
+                    if (spare) {
+                        woken = self.work.wait_timeout(&mut guard, self.idle_timeout);
+                    } else {
+                        self.work.wait(&mut guard);
+                    }
+                    guard.get().idle -= 1;
+                    let state = guard.get();
+                    if (!woken and state.first == nullptr and state.workers > self.min) break;
+                }
+                let state = guard.get();
+                state.workers -= 1;
+                worker.next = state.retired;
+                state.retired = worker;
+                if (state.workers == 0 or state.is_idle()) self.settled.notify_all();
+                return nullptr;
+            };
+
+            /// Queues `job`, and sees that a worker will take it.
+            const submit = fn(&self, job: ^mut Job(B)): std.Result(void, PoolError) {
+                let mut retired: ^mut Worker = nullptr;
+                {
+                    let mut guard = self.state.lock();
+                    defer guard.unlock();
+                    let state = guard.get();
+                    if (state.closed) return .err(.closed);
+                    state.push(job);
+                    // A waiting worker is woken for it. With more queued than workers waiting,
+                    // one more is started
+                    if (state.queued > state.idle and state.workers < self.max) {
+                        if (!self.start_worker(state) and state.workers == 0) {
+                            state.unpush(job);
+                            return .err(.out_of_memory);
+                        }
+                    }
+                    retired = std.mem.replace(&mut state.retired, nullptr);
+                }
+                self.work.notify_one();
+                self.reap(retired);
+                return .ok;
+            };
+
+            /// Starts one more worker, and says whether it could.
+            const start_worker = fn(&self, state: &mut State): bool {
+                let .ok(|worker|) = self.allocator.create(Worker) else return false;
+                *worker = .{ .next = nullptr, .core = ^*self, .handle = .none };
+                let mut buffer: [64]u8 = @splat(0);
+                let mut name: std.Option([]u8) = .none;
+                if (self.name) |base| {
+                    name = std.fmt.buf_print(buffer[..], "{}-{}", base, state.started).ok_value();
+                }
+                let entry: Entry = .{ .at = @ptrCast(^mut opaque, worker), .run = work_loop };
+                let started = W.start(self.allocator, entry, name, self.stack_size);
+                let .some(|handle|) = move started else {
+                    self.allocator.destroy(worker);
+                    return false;
+                }
+                // The worker itself reads this only once it is joined, after it has ended
+                worker.handle = .some(move handle);
+                state.workers += 1;
+                state.started += 1;
+                return true;
+            };
+
+            /// Joins each worker of a list of ended ones, and frees what it was started with.
+            const reap = fn(&self, list: ^mut Worker): void {
+                let mut at = list;
+                while (at != nullptr) {
+                    let next = at.next;
+                    if (std.mem.replace(&mut at.handle, .none)) |handle| W.join(move handle);
+                    self.allocator.destroy(at);
+                    at = next;
+                }
+            };
+
+            /// Makes the task for `f` and queues it, counted in `pending` for a task of a scope.
+            const spawn = fn(
+                &self,
+                f: impl Fn(): auto,
+                pending: ^B.Word,
+            ): std.Result(TaskOver(std.meta.return_type(@TypeOf(f)), B), PoolError) {
+                const F = @TypeOf(f);
+                const R = std.meta.return_type(F);
+                let packet = match (self.allocator.create(Packet(F, R, B))) {
+                    .ok(|made|) => made,
+                    .err => return .err(.out_of_memory),
+                };
+                packet.shared.job = .{
+                    .next = nullptr,
+                    .holders = .new(2),
+                    .done = .new(0),
+                    .pending = pending,
+                    .allocator = self.allocator,
+                    .whole = @ptrCast(^mut opaque, packet),
+                    .run_whole = Packet(F, R, B).run,
+                    .free_whole = Packet(F, R, B).free,
+                };
+                packet.f = move f;
+                if (pending != nullptr) {
+                    _ = pending.fetch_add(1, .acq_rel);
+                }
+                match (self.submit(^mut packet.shared.job)) {
+                    .ok => {},
+                    .err(|refused|) => {
+                        if (pending != nullptr) {
+                            _ = pending.fetch_sub(1, .acq_rel);
+                        }
+                        self.allocator.destroy(packet);
+                        return .err(refused);
+                    },
+                }
+                return .ok(.{ .shared = ^mut packet.shared });
+            };
+        };
+
+        /// The tasks of one `scope` call, which may borrow from the function that calls `scope`.
+        pub const Scope = struct {
+            core: ^Core,
+            /// How many of its tasks haven't finished.
+            pending: B.Word,
+
+            /// Hands `f` to the pool as a task the scope waits for before it returns.
+            ///
+            /// - `f` must be `Send`. It need not be `Owned`: it may capture by reference
+            ///   anything declared outside the `scope` call, as on a `std.thread.Scope`
+            /// - What it returns is `Send` and `Owned`, since the handle may outlive the scope
+            pub const spawn = fn(
+                &mut self,
+                @[escaping] f: impl Fn(): auto,
+            ): std.Result(TaskOver(std.meta.return_type(@TypeOf(f)), B), PoolError) where
+                @TypeOf(f): std.Send,
+                std.meta.return_type(@TypeOf(f)): std.Send + std.Owned {
+                return self.core.spawn(move f, ^self.pending);
+            };
+
+            /// Waits until every task of the scope has finished. A worker runs queued tasks
+            /// meanwhile, its own scope's among them.
+            const finish = fn(&mut self): void {
+                loop {
+                    let left = self.pending.load(.acquire);
+                    if (left == 0) return;
+                    if (helper) |mine| {
+                        let run_one = mine.run_one;
+                        if (run_one(mine.pool)) continue;
+                    }
+                    B.wait(&self.pending, left);
+                }
+            };
+        };
+
+        /// A pool with no workers yet, set up as `config` says.
+        pub const new = fn(allocator: Allocator, config: PoolConfig): std.Result(Self, AllocError) {
+            let max = @max(config.max_threads.unwrap_or(W.default_threads()), 1);
+            let core = allocator.create(Core)?;
+            *core = .{
+                .state = .new(.{
+                    .first = nullptr,
+                    .last = nullptr,
+                    .queued = 0,
+                    .workers = 0,
+                    .idle = 0,
+                    .started = 0,
+                    .closed = false,
+                    .retired = nullptr,
+                }),
+                .work = .new(),
+                .settled = .new(),
+                .allocator = allocator,
+                .max = max,
+                .min = @min(config.min_threads.unwrap_or(max), max),
+                .idle_timeout = config.idle_timeout,
+                .name = config.name,
+                .stack_size = config.stack_size,
+            };
+            return .ok(.{ .core = core });
+        };
+
+        /// Hands `f` to the pool, and returns the handle that waits for it.
+        ///
+        /// - `f` and what it returns must be `Send` and `Owned`, as for `std.thread.spawn`
+        /// - It never waits: it fails with `.out_of_memory`, or with `.closed` on a pool that is
+        ///   being let go
+        pub const spawn = fn(
+            &self,
+            f: impl Fn(): auto,
+        ): std.Result(Task(std.meta.return_type(@TypeOf(f))), PoolError) where
+            @TypeOf(f): std.Send + std.Owned,
+            std.meta.return_type(@TypeOf(f)): std.Send + std.Owned {
+            return self.core.spawn(move f, nullptr);
+        };
+
+        /// Runs `body` with a `Scope` to hand tasks to the pool on, waits for every one of
+        /// them, then returns what `body` returned.
+        ///
+        /// The tasks are waited for on every way out of `body`, so they may borrow what the
+        /// function calling `scope` holds. On one of the pool's own workers the wait runs
+        /// queued tasks, so a task may open a scope of its own.
+        pub const scope = fn(
+            &self,
+            body: impl Fn(s: &mut Scope): auto,
+        ): std.meta.return_type(@TypeOf(body)) {
+            let mut tasks: Scope = .{ .core = self.core, .pending = .new(0) };
+            defer tasks.finish();
+            return body(&mut tasks);
+        };
+
+        /// Blocks until nothing is queued and no worker is running anything, which more work
+        /// handed in may change at once. It is not for a task of this pool to call.
+        pub const wait_idle = fn(&self): void {
+            let mut guard = self.core.state.lock();
+            defer guard.unlock();
+            while (!guard.get().is_idle()) {
+                self.core.settled.wait(&mut guard);
+            }
+        };
+
+        /// How many workers there are right now.
+        pub const workers = fn(&self): usize {
+            let mut guard = self.core.state.lock();
+            defer guard.unlock();
+            return guard.get().workers;
+        };
+
+        /// How many of the workers wait for work right now.
+        pub const idle = fn(&self): usize {
+            let mut guard = self.core.state.lock();
+            defer guard.unlock();
+            return guard.get().idle;
+        };
+
+        /// How many tasks wait for a worker right now.
+        pub const queued = fn(&self): usize {
+            let mut guard = self.core.state.lock();
+            defer guard.unlock();
+            return guard.get().queued;
+        };
+
+        /// Stops taking work, runs everything already handed in, and joins the workers. The
+        /// pool holds nothing afterwards, so a second call is harmless.
+        ///
+        /// It is not for a task of this pool to call, which would wait for itself.
+        pub const deinit = fn(&mut self): void {
+            let core = std.mem.replace(&mut self.core, nullptr);
+            if (core == nullptr) return;
+            if (helper) |mine| {
+                if (mine.pool == @ptrCast(^opaque, core)) {
+                    @panic(
+                        "a pool was let go from one of its own tasks, which would wait for itself",
+                    );
+                }
+            }
+            let mut retired: ^mut Worker = nullptr;
+            {
+                let mut guard = core.state.lock();
+                defer guard.unlock();
+                guard.get().closed = true;
+                core.work.notify_all();
+                while (guard.get().workers > 0) {
+                    core.settled.wait(&mut guard);
+                }
+                retired = std.mem.replace(&mut guard.get().retired, nullptr);
+            }
+            core.reap(retired);
+            core.allocator.destroy(core);
+        };
+    };
+};
+
+// Tasks are handed in through `&self`, under the pool's own lock
+impl(W: type) std.Send for PoolOver(W) where W: Workers {}
+
+impl(W: type) std.Sync for PoolOver(W) where W: Workers {}
+
+impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
+    pub const deinit = fn(&mut self, _: Allocator): void {
+        self.deinit();
+    };
+}
+
+@cfg (std.thread.SUPPORTED) {
+    /// Workers that are threads of the OS, started by `std.thread.spawn`.
+    pub const OsWorkers = struct {};
+
+    impl Workers for OsWorkers {
+        const Backend = std.sync.OsBackend;
+        const Handle = std.Thread(void);
+
+        pub const start = fn(
+            allocator: Allocator,
+            entry: Entry,
+            name: std.Option([]u8),
+            stack_size: usize,
+        ): std.Option(Handle) {
+            let started = std.thread.spawn(
+                allocator,
+                fn(): void |entry| {
+                    let run = entry.run;
+                    run(entry.at);
+                },
+                .{ .stack_size = stack_size, .name = name },
+            );
+            return (move started).ok_value();
+        };
+
+        pub const join = fn(handle: Handle): void {
+            (move handle).join();
+        };
+
+        pub const default_threads = fn(): usize {
+            return std.thread.cpu_count();
+        };
+    }
+
+    /// A pool of worker threads that run the closures handed to it.
+    pub const Pool = PoolOver(OsWorkers);
+
+    /// A closure handed to a `Pool`, which returns an `R`.
+    pub const Task = fn(comptime R: type): type {
+        return TaskOver(R, std.sync.OsBackend);
+    };
+
+    test Pool "runs what it is handed and gives each result to its handle" {
+        let mut pool: Pool = .new(testing.allocator, .{ .max_threads = .some(4) })?;
+        defer pool.deinit();
+        const TASKS = testing.scaled(64, 4096);
+        let mut tasks: [TASKS]std.Option(Task(usize)) = @splat(.none);
+        for (0..TASKS) |i| {
+            tasks[i] = .some(pool.spawn(fn(): usize |i| {
+                return i * 2;
+            })?);
+        }
+        let mut total: usize = 0;
+        for (0..TASKS) |i| {
+            total += (std.mem.replace(&mut tasks[i], .none).unwrap()).join();
+        }
+        testing.expect_equal(total, TASKS * (TASKS - 1))?;
+        testing.expect(pool.workers() >= 1 and pool.workers() <= 4)?;
+    }
+
+    @[testing] let ran: Atomic(u32) = .new(0);
+    @[testing] let hold: std.sync.Semaphore = .new(0);
+
+    test Pool "starts workers as work needs them, up to its most, and names them" {
+        let mut pool: Pool = .new(
+            testing.allocator,
+            .{ .max_threads = .some(3), .name = .some("crew"), .stack_size = 256 * 1024 },
+        )?;
+        defer pool.deinit();
+        testing.expect_equal(pool.workers(), 0)?;
+        ran.store(0, .relaxed);
+        // Each task holds its worker until the test lets it go
+        for (0..5) |_| {
+            (pool.spawn(fn(): void {
+                _ = ran.fetch_add(1, .seq_cst);
+                hold.acquire();
+            })?).detach();
+        }
+        while (ran.load(.seq_cst) < 3) {
+            std.thread.yield_now();
+        }
+        testing.expect_equal(pool.workers(), 3)?;
+        testing.expect_equal(pool.queued(), 2)?;
+        testing.expect_equal(pool.idle(), 0)?;
+        hold.release(5);
+        pool.wait_idle();
+        testing.expect_equal(ran.load(.seq_cst), 5)?;
+        testing.expect_equal(pool.queued(), 0)?;
+        testing.expect_equal(pool.idle(), pool.workers())?;
+    }
+
+    test Pool "lets workers above its least go once they have waited with nothing to do" {
+        let mut pool: Pool = .new(
+            testing.allocator,
+            .{
+                .max_threads = .some(4),
+                .min_threads = .some(1),
+                .idle_timeout = .from_millis(20),
+                .stack_size = 256 * 1024,
+            },
+        )?;
+        defer pool.deinit();
+        ran.store(0, .relaxed);
+        for (0..4) |_| {
+            (pool.spawn(fn(): void {
+                _ = ran.fetch_add(1, .seq_cst);
+                hold.acquire();
+            })?).detach();
+        }
+        while (ran.load(.seq_cst) < 4) {
+            std.thread.yield_now();
+        }
+        testing.expect_equal(pool.workers(), 4)?;
+        hold.release(4);
+        let deadline = std.time.Instant.now().after(.from_secs(20));
+        while (pool.workers() > 1) {
+            testing.expect(std.time.Instant.now() < deadline, "the spare workers never ended")?;
+            std.time.sleep(.from_millis(5));
+        }
+        // The ones that ended are joined as the next task comes in, and one stays
+        testing.expect_equal(
+            (pool.spawn(fn(): u32 {
+                return 7;
+            })?).join(),
+            7,
+        )?;
+        testing.expect_equal(pool.workers(), 1)?;
+    }
+
+    test Pool "runs everything it was handed before `deinit` returns, and nothing after" {
+        ran.store(0, .relaxed);
+        let mut pool: Pool = .new(testing.allocator, .{ .max_threads = .some(2) })?;
+        const TASKS = testing.scaled(200, 20000);
+        for (0..TASKS) |_| {
+            (pool.spawn(fn(): void {
+                _ = ran.fetch_add(1, .relaxed);
+            })?).detach();
+        }
+        let kept = pool.spawn(fn(): u32 {
+            return 5;
+        })?;
+        pool.deinit();
+        testing.expect_equal(ran.load(.relaxed), TASKS)?;
+        // A handle outlives its pool, with the result it was left
+        testing.expect(kept.is_finished())?;
+        testing.expect_equal((move kept).join(), 5)?;
+        pool.deinit();
+    }
+
+    test Pool "has a worker run other tasks while it waits for one of them" {
+        // One worker: the outer task could never join the inner one if it only waited
+        let mut pool: Pool = .new(testing.allocator, .{ .max_threads = .some(1) })?;
+        defer pool.deinit();
+        let place: std.Static(&Pool) = .new(&NESTED);
+        NESTED = move pool;
+        defer pool = std.mem.replace(&mut NESTED, .{ .core = nullptr });
+        let outer = NESTED.spawn(fn(): u64 |place| {
+            let inner = place.get().spawn(fn(): u64 {
+                return 20;
+            }).unwrap();
+            let again = place.get().spawn(fn(): u64 {
+                return 1;
+            }).unwrap();
+            return (move inner).join() * 2 + (move again).join() * 2;
+        })?;
+        testing.expect_equal((move outer).join(), 42)?;
+    }
+
+    @[testing] let mut NESTED: Pool = .{ .core = nullptr };
+
+    test Pool "waits at the end of a scope for tasks that borrow from its caller" {
+        let mut pool: Pool = .new(testing.allocator, .{ .max_threads = .some(4) })?;
+        defer pool.deinit();
+        const PARTS = 8;
+        const EACH: usize = testing.scaled(1000, 200000);
+        let mut sums: [PARTS]usize = @splat(0);
+        let total: Atomic(u64) = .new(0);
+        let doubled = pool.scope(fn(
+            s: &mut Pool.Scope,
+        ): std.Result(u64, PoolError) |&mut sums, &total| {
+            for (0..PARTS) |part| {
+                let slot = &mut sums[part];
+                (s.spawn(fn(): void |mut slot, &total, part| {
+                    for (0..EACH) |i| {
+                        slot += i + part;
+                    }
+                    _ = total.fetch_add(1, .relaxed);
+                })?).detach();
+            }
+            let extra = s.spawn(fn(): u64 {
+                return 21;
+            })?;
+            return .ok((move extra).join() * 2);
+        })?;
+        testing.expect_equal(doubled, 42)?;
+        testing.expect_equal(total.load(.relaxed), PARTS)?;
+        for (0..PARTS) |part| {
+            testing.expect_equal(sums[part], EACH * (EACH - 1) / 2 + part * EACH)?;
+        }
+    }
+
+    test Pool "is shared between threads, and its handles cross them with their results" {
+        comptime testing.expect(@implements(Pool, std.Send))?;
+        comptime testing.expect(@implements(Pool, std.Sync))?;
+        comptime testing.expect(!@implements(Pool, std.Copy))?;
+        comptime testing.expect(@implements(Task(u32), std.Send))?;
+        comptime testing.expect(!@implements(Task(^u32), std.Send))?;
+        comptime testing.expect(@implements(OsWorkers, Workers))?;
+        // What a worker is started with holds bare code, so it is `Owned` with no impl to say so
+        comptime testing.expect(@implements(Entry, std.Owned))?;
+        // A closure that borrows goes to a scope, and is refused by `spawn`
+        testing.expect(!@compiles({
+            let mut pool: Pool = .new(testing.allocator, .{}).unwrap();
+            let n: u32 = 1;
+            _ = pool.spawn(fn(): u32 |&n| {
+                return n;
+            });
+        }))?;
+    }
+
+    @[testing] const explorer = std.sync.testing;
+
+    /// Where a virtual pool starts its workers: the exploration it runs in
+    @[testing] let mut exploring: ^mut explorer.Run = nullptr;
+
+    @cfg (testing) {
+        /// Workers that are threads of an exploration
+        const VirtualWorkers = struct {};
+
+        impl Workers for VirtualWorkers {
+            const Backend = explorer.ExplorerBackend;
+            const Handle = explorer.VirtualThread;
+
+            pub const start = fn(
+                _: Allocator,
+                entry: Entry,
+                _: std.Option([]u8),
+                _: usize,
+            ): std.Option(Handle) {
+                return .some(exploring.spawn(fn(): void |entry| {
+                    let run = entry.run;
+                    run(entry.at);
+                }));
+            };
+
+            pub const join = fn(handle: Handle): void {
+                handle.join();
+            };
+
+            pub const default_threads = fn(): usize {
+                return 2;
+            };
+        }
+
+        const Virtual = PoolOver(VirtualWorkers);
+
+        /// A reference to a pool of the test's, for a task that hands in more
+        const Reach = struct { pool: &Virtual };
+
+        impl std.Send for Reach {}
+
+        impl std.Owned for Reach {}
+    }
+
+    test PoolOver "runs each task once and ends its workers, in every order of their steps" {
+        let mut runs: [2]u32 = .{ 0, 0 };
+        let mut most: usize = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = testing.scaled(1, 2) },
+            fn(run: &mut explorer.Run): void |&mut runs, &mut most| {
+                exploring = ^mut *run;
+                runs = .{ 0, 0 };
+                let made = Virtual.new(testing.allocator, .{ .max_threads = .some(2) });
+                let .ok(|mut pool|) = move made else {
+                    explorer.check(false, "no memory for the pool");
+                    return;
+                }
+                let first = pool.spawn(fn(): u32 {
+                    explorer.pause();
+                    return 1;
+                });
+                let second = pool.spawn(fn(): u32 {
+                    return 2;
+                });
+                let .ok(|one|) = move first else return;
+                let .ok(|two|) = move second else return;
+                most = @max(most, pool.workers());
+                runs[0] += (move one).join();
+                runs[1] += (move two).join();
+                // A worker that never ends would leave this waiting, which fails the schedule
+                pool.deinit();
+                explorer.check(runs[0] == 1 and runs[1] == 2, "a task ran twice or not at all");
+            },
+        )?;
+        testing.expect_equal(most, 2)?;
+    }
+
+    test PoolOver "has one worker finish tasks that wait on each other, in every order" {
+        let mut answer: u32 = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = testing.scaled(2, 3) },
+            fn(run: &mut explorer.Run): void |&mut answer| {
+                exploring = ^mut *run;
+                answer = 0;
+                let made = Virtual.new(testing.allocator, .{ .max_threads = .some(1) });
+                let .ok(|mut pool|) = move made else {
+                    explorer.check(false, "no memory for the pool");
+                    return;
+                }
+                let place: Reach = .{ .pool = &pool };
+                let outer = pool.spawn(fn(): u32 |place| {
+                    let inner = place.pool.spawn(fn(): u32 {
+                        return 20;
+                    });
+                    let .ok(|task|) = move inner else return 0;
+                    return (move task).join() + 1;
+                });
+                let .ok(|task|) = move outer else return;
+                answer = (move task).join();
+                pool.deinit();
+                explorer.check(answer == 21, "the outer task didn't get the inner one's result");
+            },
+        )?;
+        testing.expect_equal(answer, 21)?;
+    }
+
+    test PoolOver "waits for a scope's tasks, and a spare worker ends when its wait times out" {
+        let mut left: [2]u32 = .{ 0, 0 };
+        let mut ended_early: u32 = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{ .preemptions = testing.scaled(1, 2) },
+            fn(run: &mut explorer.Run): void |&mut left, &mut ended_early| {
+                exploring = ^mut *run;
+                left = .{ 0, 0 };
+                let made = Virtual.new(
+                    testing.allocator,
+                    .{ .max_threads = .some(2), .min_threads = .some(0) },
+                );
+                let .ok(|mut pool|) = move made else {
+                    explorer.check(false, "no memory for the pool");
+                    return;
+                }
+                pool.scope(fn(s: &mut Virtual.Scope): void |&mut left| {
+                    for (0..2) |i| {
+                        let slot = &mut left[i];
+                        let made_task = s.spawn(fn(): void |mut slot| {
+                            explorer.pause();
+                            slot = 1;
+                        });
+                        if (move made_task) |task| (move task).detach();
+                    }
+                });
+                explorer.check(left[0] == 1 and left[1] == 1, "the scope returned too soon");
+                if (pool.workers() < 2) ended_early += 1;
+                pool.deinit();
+            },
+        )?;
+        testing.expect(ended_early > 0, "no schedule had a worker's idle wait run out")?;
+    }
+}

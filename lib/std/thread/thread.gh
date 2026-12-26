@@ -6,6 +6,18 @@
 import std;
 @[testing] const testing = std.testing;
 
+import "pool.gh" as pool;
+
+pub const PoolError = pool.PoolError;
+pub const PoolConfig = pool.PoolConfig;
+pub const PoolOver = pool.PoolOver;
+pub const TaskOver = pool.TaskOver;
+pub const Workers = pool.Workers;
+
+test {
+    import "pool.gh";
+}
+
 const Allocator = std.mem.Allocator;
 const Atomic = std.Atomic;
 const Duration = std.time.Duration;
@@ -66,7 +78,7 @@ pub const SpawnError = enum : u8 {
         /// holds the thread's closure and its result. The main thread's header has neither.
         allocator: std.Option(Allocator),
         whole: ^mut opaque,
-        free_whole: fn(allocator: Allocator, whole: ^mut opaque): void,
+        free_whole: extern fn(whole: ^mut opaque): void,
         /// For a thread of a `Scope`: the one spawned before it, what joins it, and whether that was done.
         next: ^mut Header,
         os_thread: native.Native,
@@ -84,7 +96,9 @@ pub const SpawnError = enum : u8 {
             if (self.holders.fetch_sub(1, .release) != 1) return;
             // Whatever another holder wrote is seen before the memory goes
             @fence(.acquire);
-            if (self.allocator) |allocator| self.free_whole(allocator, self.whole);
+            if (self.allocator.is_none()) return;
+            let free_whole = self.free_whole;
+            free_whole(self.whole);
         };
 
         /// Wakes the thread if it is parked, and saves the wake for its next `park` if not.
@@ -93,7 +107,7 @@ pub const SpawnError = enum : u8 {
         };
 
         /// What the main thread's header is freed with, which is never called.
-        const keep = fn(_: Allocator, _: ^mut opaque): void {};
+        const keep = fn(_: ^mut opaque) callconv(.c): void {};
     };
 
     /// The main thread's header, which is part of the program: the one thread `spawn` didn't
@@ -175,8 +189,10 @@ pub const SpawnError = enum : u8 {
                 shared.header.release();
             };
 
-            const free = fn(allocator: Allocator, whole: ^mut opaque): void {
-                allocator.destroy(@ptrCast(^mut Self, whole));
+            const free = fn(whole: ^mut opaque) callconv(.c): void {
+                let packet = @ptrCast(^mut Self, whole);
+                // A thread that was spawned has the allocator its packet came from
+                packet.shared.header.allocator.unwrap().destroy(packet);
             };
         };
     };
@@ -1272,4 +1288,8 @@ pub const SpawnError = enum : u8 {
 
     /// Blocks the calling thread for at least `duration`.
     pub const sleep = std.time.sleep;
+
+    pub const OsWorkers = pool.OsWorkers;
+    pub const Pool = pool.Pool;
+    pub const Task = pool.Task;
 }

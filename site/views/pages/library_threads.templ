@@ -63,6 +63,39 @@ std.thread.scope(allocator, fn(s: &mut std.thread.Scope): Result(void, std.threa
 		<li>What a scoped thread borrows has to be declared outside the <code>scope</code> call. A local of the body is gone when the body returns, which is before the scope joins, so a closure written there that captures one by reference is <code>{ "ILLEGAL_CLOSURE_ESCAPE" }</code></li>
 	</ul>
 	<p>That last rule is the <code>{ "@[escaping]" }</code> attribute, which any function can put on a parameter it keeps after its caller has returned. A closure written in the calling function and passed there may not capture that function's own locals or parameters by reference. What the calling function captured itself, from further out, is fine. A function that hands its own parameter on to an escaping one marks it too, so the rule holds through wrappers.</p>
+	<h2>A Pool of Workers</h2>
+	<p><code>{ "std.thread.Pool" }</code> keeps worker threads that run the closures handed to it, so that work doesn't pay for a thread each time.</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `let mut pool: std.thread.Pool = .new(allocator, .{})?;
+defer pool.deinit();
+
+let sum = pool.spawn(fn(): u64 {
+    return heavy();
+})?;
+use((move sum).join());
+
+// Work that borrows from the caller
+let mut halves: [2]u64 = .{ 0, 0 };
+pool.scope(fn(s: &mut std.thread.Pool.Scope): std.Result(void, std.thread.PoolError) |&mut halves| {
+    for (0..2) |i| {
+        let half = &mut halves[i];
+        (s.spawn(fn(): void |mut half, i| {
+            half = count(i);
+        })?).detach();
+    }
+    return .ok;
+})?;` }
+		</code>
+	</pre>
+	<ul>
+		<li><code>{ "spawn(f)" }</code> gives a <code>{ "Task(R)" }</code>. Its <code>{ "join()" }</code> waits and returns what <code>f</code> returned, <code>{ "detach()" }</code> lets it go, and <code>{ "is_finished()" }</code> looks. It never waits: it fails with <code>{ ".out_of_memory" }</code>, or with <code>{ ".closed" }</code> once the pool is being let go</li>
+		<li><code>{ "scope(body)" }</code> waits for every task spawned on its <code>Scope</code> before it returns, so they may capture by reference what is declared outside the call. What such a task returns is still <code>Owned</code></li>
+		<li>Workers are started as tasks need them, up to <code>{ "max_threads" }</code>, which is one for each processor unless the config says. Those above <code>{ "min_threads" }</code> end after <code>{ "idle_timeout" }</code> with nothing to do. By default the two are the same, and the pool only grows</li>
+		<li>A worker that joins a task, or reaches the end of a scope, runs other queued tasks while it waits. So tasks may wait on each other's results whatever the size of the pool</li>
+		<li><code>{ "deinit()" }</code> stops taking work, runs everything already handed in and joins the workers. <code>{ "wait_idle()" }</code> waits for the same without closing the pool</li>
+		<li><code>{ "workers()" }</code>, <code>{ "idle()" }</code> and <code>{ "queued()" }</code> are counts as of now. The config also takes a <code>name</code>, which numbers the workers, and their <code>{ "stack_size" }</code></li>
+	</ul>
 	<h2>Parking</h2>
 	<ul>
 		<li><code>{ "std.thread.park()" }</code> blocks the calling thread until its <code>Unparker</code> is used. <code>{ "park_timeout(d)" }</code> also gives up after <code>d</code></li>

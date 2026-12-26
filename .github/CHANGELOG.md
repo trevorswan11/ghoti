@@ -2483,3 +2483,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A `Receiver` is an `Iterator`, and both handles are `Clone`, `Deinit`, and `Send` and `Sync` when `T: Send`. `len()`, `capacity()` and `is_closed()` say how things stand
     - It is a queue behind a `Mutex` and two `CondVar`s. `bounded_over` and `unbounded_over` make one over any backend, which is how the explorer tests it
     - The explorer's `Run.spawn` takes a closure that is move-only, such as one that holds a channel's handle
+- `std.thread.Pool` (#1602): worker threads that run the closures handed to them. `pool.spawn(f)` gives a `std.thread.Task(R)`, whose `join()` waits and returns what `f` returned, with `detach()` and `is_finished()` beside it
+    - `pool.scope(body)` waits for every task spawned on its `Scope` before it returns, so those tasks may borrow from the caller, as the threads of `std.thread.scope` do
+    - Workers start as tasks need them, up to `PoolConfig.max_threads` (one for each processor by default), and those above `min_threads` end after `idle_timeout` with nothing to do. The config also names the workers and sets their stack size
+    - A worker that joins a task or reaches the end of a scope runs other queued tasks meanwhile, so tasks that wait on each other finish whatever the size of the pool
+    - `deinit()` runs everything already handed in and joins the workers, after which `spawn` fails with `.closed`. `wait_idle()` waits for the same and leaves the pool open, and `workers()`, `idle()` and `queued()` count
+    - `PoolOver(W)` is the pool over any `std.thread.Workers`, a way to start and join a worker over a sync backend, which is how the explorer runs its workers as threads of a schedule
