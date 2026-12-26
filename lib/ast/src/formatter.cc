@@ -1212,6 +1212,7 @@ auto formatter::format_interface(const interface_expr& node, usize close_line) -
     }};
 
     std::vector<entry> types;
+    types.reserve(node.assoc_types.size());
     for (const auto& at : node.assoc_types) {
         types.emplace_back<entry>({
             .name  = at.name,
@@ -1232,6 +1233,7 @@ auto formatter::format_interface(const interface_expr& node, usize close_line) -
     }
 
     std::vector<entry> consts;
+    consts.reserve(node.assoc_consts.size());
     for (const auto& ac : node.assoc_consts) {
         consts.emplace_back<entry>({
             .name  = ac.name,
@@ -1256,6 +1258,7 @@ auto formatter::format_interface(const interface_expr& node, usize close_line) -
     }
 
     std::vector<entry> methods;
+    methods.reserve(node.methods.size());
     for (const auto& m : node.methods) {
         methods.emplace_back<entry>({
             .name  = m.name,
