@@ -5,6 +5,15 @@ templ SyntaxFunctionsPage() {
 	<ul>
 		<li>Functions are defined using the standard declaration syntax</li>
 		<li>Function types can be aliased with a <code>const</code> declaration, e.g. <code>const Callback = fn(status: i32): void;</code></li>
+		<li>
+			There are three function types
+			<ul>
+				<li><code>fn(x: T): R</code> is the address of code: one word, called by ghoti's own convention, taking any type as a parameter. It is <code>Copy</code>, <code>Send</code> and <code>Owned</code>. A closure that captured something is an error for it (<code>CLOSURE_IN_THIN_FN</code>)</li>
+				<li><code>dyn Fn(x: T): R</code> is that address with a context beside it, so it also holds a closure. A <code>fn</code> converts to it, and it never converts back</li>
+				<li><code>extern fn(x: T): R</code> is a function pointer C can hold and call</li>
+			</ul>
+		</li>
+		<li>A <code>fn</code> is never null. <code>{ "^fn(x: T): R" }</code> is its nullable form, and <code>{ "^dyn Fn(x: T): R" }</code> that of a <code>dyn Fn</code></li>
 		<li>A by-value parameter is a local copy the function may reassign or write fields of, which the caller never sees</li>
 	</ul>
 	<pre>
@@ -128,13 +137,13 @@ _ = baz(&mut b);    // Illegal, cannot mutate const` }
 				<li>An <code>extern</code> or <code>export</code> declaration</li>
 				<li>A <code>{ "@[naked]" }</code> function, whose body assumes C's registers</li>
 				<li>A C-variadic function (<code>{ "..." }</code>)</li>
-				<li>A thin <code>{ "extern fn(...)" }</code> pointer type</li>
+				<li>An <code>{ "extern fn(...)" }</code> pointer type</li>
 			</ul>
 		</li>
 		<li>
 			The convention is part of a function's type, so an <code>.auto</code> function doesn't fit an <code>{ "extern fn(...)" }</code> pointer, and <code>{ "@export" }</code> rejects one. Declare a function C calls back, or one you export, with <code>{ "callconv(.c)" }</code>
 		</li>
-		<li>An erased <code>{ "fn(...)" }</code> callable takes a function of any convention, since the call goes through a trampoline</li>
+		<li>A <code>{ "dyn Fn(...)" }</code> takes a function of any convention, since the call goes through a trampoline. A <code>{ "fn(...)" }</code> takes only <code>.auto</code> ones</li>
 		<li>A library's <code>pub</code> functions keep <code>.auto</code>, so only code built by the same compiler should call them. Its C interface is its <code>export</code> declarations, which <code>{ "--emit-h" }</code> writes out as a C header</li>
 		<li><code>{ "@typeInfo(f).function.callconv" }</code> reports the convention, and <code>{ "@Fn" }</code> builds a type with one (<code>.auto</code> unless given)</li>
 	</ul>
@@ -265,7 +274,7 @@ let state = new(); // new writes state directly` }
 			</ul>
 		</li>
 		<li>
-			<code>impl Fn(...): R</code> is an <code>auto</code> parameter that only accepts a callable with exactly that signature: a function, a closure, an erased <code>fn</code> value, or a <code>^fn</code>
+			<code>impl Fn(...): R</code> is an <code>auto</code> parameter that only accepts a callable with exactly that signature: a function, a closure, a <code>dyn Fn</code> value, or a <code>^fn</code>
 			<ul>
 				<li>Parameter and return types must match exactly; the parameter names are only documentation</li>
 				<li><code>auto</code> in the signature deduces from the callable instead (<code>{ "impl Fn(v: T): auto" }</code>, <code>{ "impl Fn(x: auto): bool" }</code>)</li>
@@ -338,7 +347,7 @@ const make_adder = fn(off: i32): auto {
 
 let mut calls: i32 = 0;
 let scale = fn(x: auto): i32 { calls += 1; return @as(i32, @intCast(x)) * 2; };
-let as_fn: fn(n: i32): i32 = scale;     // the monomorph for i32
+let as_fn: dyn Fn(n: i32): i32 = scale; // the monomorph for i32
 let total = apply(scale, 4) + scale(@as(u8, 1)) + as_fn(5) + make_adder(10)(@as(i64, 1));` }
 		</code>
 	</pre>
