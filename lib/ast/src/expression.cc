@@ -1123,10 +1123,16 @@ namespace {
            token.slice == "move" && parser.get_peek_token().type == syntax::token_type_t::IDENT;
 }
 
-// Whether a field or an element of the name just read follows, not a method call or `.await`
-[[nodiscard]] auto takes_part(ast::parser& parser) -> bool {
+// Whether the current token starts a `move mut x` capture
+[[nodiscard]] auto move_mut_at(const ast::parser& parser) -> bool {
+    const auto& token{parser.get_current_token()};
+    return token.type == syntax::token_type_t::IDENT && !token.is_raw_identifier() &&
+           token.slice == "move" && parser.get_peek_token().type == syntax::token_type_t::MUT;
+}
+
+// Whether a field of what was just read follows, not a method call or `.await`
+[[nodiscard]] auto field_follows(ast::parser& parser) -> bool {
     using tt = syntax::token_type_t;
-    if (parser.peek_token_is(tt::LBRACKET)) { return true; }
     if (!parser.peek_token_is(tt::DOT)) { return false; }
     const ast::parser::transaction tx{parser};
     parser.advance();
@@ -1438,6 +1444,10 @@ struct capture_clause {
         case syntax::token_type_t::AND_MUT: how = closure_capture::mode::SHARED_MUT; break;
         default:
             if (move_at(parser)) { how = closure_capture::mode::MOVE; }
+            if (move_mut_at(parser)) {
+                how = closure_capture::mode::MOVE_OWNED;
+                parser.advance();
+            }
             break;
         }
         if (how != closure_capture::mode::COPY) { parser.advance(); }
@@ -1445,9 +1455,10 @@ struct capture_clause {
 
         // An init capture copies a value it computes, which has no place to share
         if (parser.peek_token_is(syntax::token_type_t::ASSIGN)) {
-            if (entry.how == closure_capture::mode::MOVE) {
+            if (entry.how == closure_capture::mode::MOVE ||
+                entry.how == closure_capture::mode::MOVE_OWNED) {
                 return make_syntax_err("A capture given a value already owns it, so it needs no "
-                                       "`move`; write `name = value`",
+                                       "`move`; write `name = value` or `mut name = value`",
                                        syntax::error::ILLEGAL_CLOSURE_CAPTURE,
                                        parser.get_peek_token());
             }
@@ -2873,11 +2884,15 @@ auto move_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::
     parser.advance();
 
     // `move` binds tighter than what follows the name, so `move x?` unwraps the moved value
-    const auto operand{TRY(identifier_expr::parse(parser))};
+    auto operand{TRY(identifier_expr::parse(parser))};
     parser.note_identifier_reference(parser.get_ast().get_as<identifier_expr>(operand).name,
                                      operand);
-    if (takes_part(parser)) {
-        return make_syntax_err("`move` takes a whole local or parameter; take a field or an "
+    while (field_follows(parser)) {
+        parser.advance();
+        operand = TRY(dot_expr::parse(parser, operand));
+    }
+    if (parser.peek_token_is(syntax::token_type_t::LBRACKET)) {
+        return make_syntax_err("`move` takes a local, a parameter or a field of one; take an "
                                "element with `std.mem.replace`, which leaves a value in its place",
                                syntax::error::ILLEGAL_MOVE_OPERAND,
                                start_token);

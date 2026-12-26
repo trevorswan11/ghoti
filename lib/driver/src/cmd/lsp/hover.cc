@@ -1114,7 +1114,10 @@ class name_card_builder {
         }
         for (const auto id : tree.nodes_of<ast::function_expr>()) {
             for (const auto& entry : tree.get_as<ast::function_expr>(id).captures) {
-                if (entry.how != ast::closure_capture::mode::MOVE) { continue; }
+                if (entry.how != ast::closure_capture::mode::MOVE &&
+                    entry.how != ast::closure_capture::mode::MOVE_OWNED) {
+                    continue;
+                }
                 const ast::node_id name{entry.name};
                 note(name, tree.location_of(name));
             }

@@ -221,7 +221,7 @@ namespace ghoti::ast {
 [[nodiscard]] auto try_parse_callconv(ast::parser& parser)
     -> stdx::result<calling_convention, syntax::diagnostic>;
 
-// One entry of a closure's capture clause, `|x, mut y, &z, &mut w, n = e|`
+// One entry of a closure's capture clause, `|x, mut y, &z, &mut w, move v, n = e|`
 struct closure_capture {
     enum class mode : u8 {
         COPY,       // `x`: the value when the closure is made
@@ -229,6 +229,7 @@ struct closure_capture {
         SHARED,     // `&x`: the original, read-only
         SHARED_MUT, // `&mut x`: the original, writable
         MOVE,       // `move x`: the value itself, which leaves `x` undefined outside
+        MOVE_OWNED, // `move mut x`: the value itself, which the body can change
     };
 
     mode              how{mode::COPY};
