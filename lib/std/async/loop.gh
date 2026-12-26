@@ -158,7 +158,7 @@ const TaskHeader = struct {
     /// Where the task's wakers point, for as long as the task has it
     slot: ^mut Slot,
     /// Polls the task (or polls cancellation once cancelling); returns `true` when finished
-    step: extern fn(header: ^mut TaskHeader, cx: ^mut Context): bool,
+    step: extern fn(header: ^mut TaskHeader, cx: ^mut Context, cancelling: bool): bool,
     /// Frees the task using the loop's allocator, and gives its slot back
     destroy: extern fn(header: ^mut TaskHeader): void,
     next_ready: Option(^mut TaskHeader) = .none,
@@ -183,9 +183,13 @@ const TaskBox = fn(comptime F: type): type {
 
         const Self = @This();
 
-        const step = fn(header: ^mut TaskHeader, cx: ^mut Context) callconv(.c): bool {
+        const step = fn(
+            header: ^mut TaskHeader,
+            cx: ^mut Context,
+            cancelling: bool,
+        ) callconv(.c): bool {
             let task = @fieldParentPtr(Self, "header", header);
-            if (!header.cancelling) {
+            if (!cancelling) {
                 return match (task.future.poll(&mut *cx)) {
                     .ready(|out|) => {
                         task.output = .some(out);
@@ -205,7 +209,6 @@ const TaskBox = fn(comptime F: type): type {
 
         const destroy = fn(header: ^mut TaskHeader) callconv(.c): void {
             let task = @fieldParentPtr(Self, "header", header);
-            header.ev.tasks -= 1;
             header.ev.give_back(header.slot);
             header.ev.alloc.destroy(task);
         };
@@ -716,14 +719,18 @@ pub const Executor = interface {
             },
             .future = move future,
         };
+        self.inbox.lock();
         slot.header = ^mut task.header;
-        self.tasks += 1;
-        self.schedule(^mut task.header);
+        self.enqueue(^mut task.header);
+        self.inbox.unlock();
         return .ok(task);
     };
 
     /// A slot for a new task: one a finished task gave back, or the first of a new block
     const take_slot = fn(&self): std.Result(^mut Slot, AllocError) {
+        // A handle let go on another thread gives its slot back there, so the list is locked
+        self.inbox.lock();
+        defer self.inbox.unlock();
         if (self.free_slots == nullptr) {
             let block = self.alloc.create(SlotBlock)?;
             block.next = self.blocks;
@@ -741,6 +748,8 @@ pub const Executor = interface {
         let slot = self.free_slots;
         self.free_slots = slot.next_free;
         slot.next_free = nullptr;
+        // Counted with its slot, so that giving the slot back is always what takes it off
+        self.tasks += 1;
         return .ok(slot);
     };
 
@@ -750,9 +759,10 @@ pub const Executor = interface {
         self.inbox.lock();
         slot.generation +%= 1;
         slot.header = nullptr;
-        self.inbox.unlock();
         slot.next_free = self.free_slots;
         self.free_slots = slot;
+        self.tasks -= 1;
+        self.inbox.unlock();
     };
 
     /// Adds `header` to the ready queue unless it is already queued or finished
@@ -786,6 +796,7 @@ pub const Executor = interface {
             self.inbox.lock();
             batch = header.next_ready;
             header.queued = false;
+            let cancelling = header.cancelling;
             self.inbox.unlock();
             let slot = header.slot;
             let mut cx: Context = .{
@@ -796,25 +807,28 @@ pub const Executor = interface {
                 },
             };
             let step = header.step;
-            if (step(header, ^mut cx)) self.finish(header);
+            if (step(header, ^mut cx, cancelling)) self.finish(header);
         }
     };
 
     /// Marks a task finished; frees it immediately if grouped or detached, else wakes its joiner
     const finish = fn(&self, header: ^mut TaskHeader): void {
+        // A handle on another thread may be joining or detaching it at this moment
         self.inbox.lock();
         header.finished = true;
+        let joiner = std.mem.replace(&mut header.joiner, .none);
+        let detached = header.detached;
         self.inbox.unlock();
         if (header.group) |owner| {
             owner.remove(header);
             header.destroy(header);
             return;
         }
-        if (header.detached) {
+        if (detached) {
             header.destroy(header);
             return;
         }
-        if (header.joiner) |joiner| joiner.wake();
+        if (joiner) |waker| waker.wake();
     };
 
     /// Unlinks and wakes every timer whose deadline has passed, earliest first
@@ -855,9 +869,10 @@ pub const Executor = interface {
         /// Returns a future that waits for the in-flight overlapped call for `op`.
         /// Increments the loop's pending I/O count; the call must already be started.
         pub const completed = fn(
-            &mut self,
+            &self,
             op: &mut poller_impl.Completion,
         ): poller_impl.Completed {
+            op.counted = true;
             self.poller.waiting += 1;
             return poller_impl.waiting_for(self, op);
         };
@@ -1106,6 +1121,9 @@ impl builtin.Future for ReadyFor {
 /// `TaskCore.join` for a task of a `Loop`
 const task_join = fn(core: ^mut TaskCore, waker: ^Waker) callconv(.c): bool {
     let header = @fieldParentPtr(TaskHeader, "core", core);
+    let ev = header.ev;
+    ev.inbox.lock();
+    defer ev.inbox.unlock();
     if (header.finished) return true;
     header.joiner = .some(*waker);
     return false;
@@ -1114,9 +1132,14 @@ const task_join = fn(core: ^mut TaskCore, waker: ^Waker) callconv(.c): bool {
 /// `TaskCore.cancel` for a task of a `Loop`
 const task_cancel = fn(core: ^mut TaskCore) callconv(.c): void {
     let header = @fieldParentPtr(TaskHeader, "core", core);
-    if (header.cancelling or header.finished) return;
-    header.cancelling = true;
-    header.ev.schedule(header);
+    let ev = header.ev;
+    ev.inbox.lock();
+    if (!header.cancelling and !header.finished) {
+        header.cancelling = true;
+        ev.enqueue(header);
+    }
+    ev.inbox.unlock();
+    ev.rouse();
 };
 
 /// `TaskCore.release` for a task of a `Loop`
@@ -1129,14 +1152,24 @@ const task_release = fn(core: ^mut TaskCore) callconv(.c): void {
 /// `TaskCore.detach` for a task of a `Loop`
 const task_detach = fn(core: ^mut TaskCore) callconv(.c): void {
     let header = @fieldParentPtr(TaskHeader, "core", core);
-    if (header.finished) {
-        let destroy = header.destroy;
-        destroy(header);
+    let ev = header.ev;
+    ev.inbox.lock();
+    if (!header.finished) {
+        header.detached = true;
+        header.joiner = .none;
+        ev.inbox.unlock();
         return;
     }
-    header.detached = true;
-    header.joiner = .none;
+    ev.inbox.unlock();
+    let destroy = header.destroy;
+    destroy(header);
 };
+
+// Its executor's record of the task is locked, so the handle goes where its output may
+impl(T: type) std.Send for Task(T) where T: std.Send {}
+
+// Nothing is done through a shared handle: awaiting and cancelling need it whole
+impl(T: type) std.Sync for Task(T) where T: std.Send {}
 
 // As with a task nobody awaits, it runs on by itself
 impl(T: type) std.Deinit for Task(T) {
@@ -1388,10 +1421,12 @@ impl(T: type) builtin.Future for CancelTask(T) {
         let mut at = self.head;
         while (at) |header| {
             at = header.group_next;
+            self.ev.inbox.lock();
             if (!header.cancelling) {
                 header.cancelling = true;
-                self.ev.schedule(header);
+                self.ev.enqueue(header);
             }
+            self.ev.inbox.unlock();
         }
     };
 };
