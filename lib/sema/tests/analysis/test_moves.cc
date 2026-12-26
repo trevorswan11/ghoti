@@ -2,6 +2,7 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
@@ -343,6 +344,109 @@ pub const f = fn(): i32 {{
                     "match (make(i)) { .ok(|h|) => sum += take(move h) + take(move h), "
                     ".err => {}, }"),
         sema::error::READ_OF_UNDEFINED));
+}
+
+TEST_CASE("An `errdefer` counts against a move only where the function may still fail") {
+    // `{0}` is what follows the move, on the line after it
+    constexpr std::string_view source{R"(
+const E = enum {{ bad }};
+const R = builtin.Result(i32, E);
+const take = fn(v: i32): i32 {{ return v; }};
+const may = fn(c: bool): R {{ if (c) return .err(.bad); return .ok(1); }};
+const Checked = union(enum) {{ good: i32, poor: E }};
+impl builtin.Unwrappable for Checked {{
+    const Output = i32;
+    const Residual = E;
+    pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, E) {{
+        return match (self) {{
+            .good(|&mut? v|) => .{{ .continue = v }},
+            .poor(|e|) => .{{ .break = e }},
+        }};
+    }};
+}}
+impl builtin.Rewrappable for Checked {{
+    const From = E;
+    pub const from_residual = fn(e: E): Checked {{ return .{{ .poor = e }}; }};
+}}
+pub const f = fn(c: bool, x: i32): {0} {{
+    errdefer _ = take(x);
+    let n = may(c)?;
+    let m = take(move x);
+    {1}
+}};
+)"};
+
+    SECTION("A return that can't fail never runs it") {
+        const auto [type, exit]{GENERATE(table<std::string_view, std::string_view>({
+            {"R", "return .ok(1);"},
+            {"R", "return .ok(n + m);"},
+            {"R", "return .{ .ok = n + m };"},
+            {"R", "return n + m;"},
+            {"R", "return 3;"},
+            {"R", "if (n == m) return .ok(1); return .ok(2);"},
+            {"Checked", "return .{ .good = n + m };"},
+        }))};
+        CAPTURE(type, exit);
+        helpers::expect_accepted(fmt::format(fmt::runtime(source), type, exit));
+    }
+
+    SECTION("A return that does or may, and a later `?`, run it") {
+        const auto [type, exit]{GENERATE(table<std::string_view, std::string_view>({
+            {"R", "return .err(.bad);"},
+            {"R", "return may(n == m);"},
+            {"R", "let r = may(n == m); return r;"},
+            {"R", "let k = may(n == m)?; return .ok(k);"},
+            {"R", "if (n == m) return .err(.bad); return .ok(2);"},
+            {"Checked", "return .{ .poor = .bad };"},
+        }))};
+        CAPTURE(type, exit);
+        rejects(fmt::format(fmt::runtime(source), type, exit), error::MOVE_UNDER_DEFER, 23, 17);
+    }
+}
+
+TEST_CASE("A compile-time call follows the same `errdefer` rule as a runtime one, on every path") {
+    constexpr std::string_view source{R"(
+const E = enum {{ bad }};
+const R = builtin.Result(i32, E);
+const take = fn(v: i32): i32 {{ return v; }};
+const may = fn(c: bool): R {{ if (c) return .err(.bad); return .ok(1); }};
+const f = fn(c: bool, x: i32): R {{
+    errdefer _ = take(x);
+    let n = may(c)?;
+    let m = take(move x);
+    {}
+}};
+const VALUE = f(false, 1);
+pub const main = fn(): i32 {{ return match (VALUE) {{ .ok(|v|) => v, .err => 0 }}; }};
+)"};
+    const auto*                accepted{GENERATE("return .ok(m);",
+                                                 "return m;",
+                                                 "if (n == 2) return .ok(m); return .ok(n);",
+                                                 "if (n == 2) return m; return .ok(n);")};
+    helpers::expect_accepted(fmt::format(fmt::runtime(source), accepted));
+    const auto* refused{GENERATE("return may(n == 2);",
+                                 "let r = may(n == 2); return r;",
+                                 "if (n == 2) return .err(.bad); return .ok(m);")};
+    CAPTURE(accepted, refused);
+    CHECK(helpers::raised(fmt::format(fmt::runtime(source), refused), error::MOVE_UNDER_DEFER));
+}
+
+TEST_CASE("Cancelling an `async fn` after a move runs an `errdefer`, so the move is an error") {
+    constexpr std::string_view source{R"(
+const R = builtin.Result(i32, i32);
+const take = fn(v: i32): i32 {{ return v; }};
+const wait = async fn(): i32 {{ return 1; }};
+pub const f = async fn(x: i32): R {{
+    errdefer _ = take(x);
+    let first = wait().await;
+    let m = take(move x);
+    {}
+    return .ok(first + m);
+}};
+pub const main = fn(): void {{ let g = f(1); _ = move g; }};
+)"};
+    helpers::expect_accepted(fmt::format(source, ""));
+    rejects(fmt::format(source, "_ = wait().await;"), error::MOVE_UNDER_DEFER, 7, 17);
 }
 
 } // namespace ghoti::tests

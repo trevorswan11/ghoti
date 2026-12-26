@@ -11,6 +11,7 @@
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/span>
+#include <gsl/util>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
@@ -34,6 +35,7 @@
 #include "types/ip/pool.hh"
 #include "types/ownership.hh"
 #include "types/type.hh"
+#include "unwrap.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -361,6 +363,9 @@ class definedness {
         if (cond == to_ref(well_known::bool_true)) { return true; }
         if (cond == to_ref(well_known::bool_false)) { return false; }
         const auto inst{as_inst(cond)};
+        if (evaluated_ && inst && mod_.tag_of(*inst) == tag::failure_is_set) {
+            return unwrap{a_}.known_failure(*as_inst(mod_.data_of(*inst).un.operand));
+        }
         const auto held{inst ? a_.values_.find(*inst) : a_.values_.end()};
         if (held == a_.values_.end() || (evaluated_ && !forced)) { return stdx::none; }
         const auto known{a_.comptime_value(held->second)};
@@ -480,6 +485,8 @@ class definedness {
     }
 
     [[nodiscard]] auto walk(gsl::span<const inst_id> body, flow_state state) -> flow_state {
+        const auto outer{std::exchange(exit_, exit_of(body))};
+        const auto restore{gsl::finally([&] { exit_ = outer; })};
         for (usize i{0}; i < body.size() && state; ++i) {
             const auto inst{body[i]};
             const auto t{mod_.tag_of(inst)};
@@ -1081,6 +1088,25 @@ class definedness {
         return a_.record(order_[binding]).str_field();
     }
 
+    // The `return`, `?` or cancelled `.await` that `body` leaves by, or that of the body it is in
+    [[nodiscard]] auto exit_of(gsl::span<const inst_id> body) const -> stdx::option<inst_id> {
+        if (body.empty()) { return exit_; }
+        if (mod_.tag_of(body.front()) == tag::cancel_residual) { return body.front(); }
+        const auto t{mod_.tag_of(body.back())};
+        return t == tag::ret || t == tag::ret_residual ? stdx::option<inst_id>{body.back()} : exit_;
+    }
+
+    // Where the failing path being walked leaves the function, to name in an error
+    [[nodiscard]] auto failing_exit() const -> std::string {
+        if (!exit_) { return {}; }
+        const auto t{mod_.tag_of(*exit_)};
+        return fmt::format(" at the `{}` on line {}",
+                           t == tag::ret            ? "return"
+                           : t == tag::ret_residual ? "?"
+                                                    : ".await",
+                           a_.comp_.location_of(a_.u_, mod_.src_of(*exit_)).one_based().line);
+    }
+
     auto use_after_move(usize binding, inst_id at, bindings& state) -> void {
         const auto held{state[binding]};
         state[binding] = {};
@@ -1101,9 +1127,15 @@ class definedness {
                 a_.u_,
                 move_src,
                 sema::error::MOVE_UNDER_DEFER,
-                fmt::format("'{0}' is moved while a `defer` that uses it is pending; move '{0}' "
-                            "before the `defer`, or drop the `defer`",
-                            name),
+                on_failure
+                    ? fmt::format("'{0}' is moved while an `errdefer` that uses it is pending, and "
+                                  "the function may still fail{1}; move '{0}' after everything "
+                                  "that can fail, or drop the `errdefer`",
+                                  name,
+                                  failing_exit())
+                    : fmt::format("'{0}' is moved while a `defer` that uses it is pending; move "
+                                  "'{0}' before the `defer`, or drop the `defer`",
+                                  name),
                 a_.comp_.located_note(a_.u_, source{*deferred}, note)));
             return;
         }
@@ -1715,6 +1747,8 @@ class definedness {
     // A by-value read of a move-only part and the binding it reads, until its use is seen
     stdx::option<std::pair<inst_id, ref>> pending_part_;
     u32                                   comptime_depth_;
+    // What ends the innermost body being walked that leaves the function
+    stdx::option<inst_id> exit_;
 };
 
 auto analyzer::check_definedness(gsl::span<const inst_id> body, bool evaluated) -> void {
