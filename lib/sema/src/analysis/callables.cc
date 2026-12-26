@@ -1269,7 +1269,7 @@ auto callables::reject_thin_closure(types::type& given, types::type& target, con
     const auto closure{(env ? *env->type : from).get_data().as_opt<types::closure_t>()};
     if (!signature || signature->erased || !closure || closure->captures.empty()) { return {}; }
 
-    auto& erased{a_.comp_.ctx().get_function(
+    const auto& erased{a_.comp_.ctx().get_function(
         signature->params, signature->return_type, false, signature->conv, true)};
     return a_.comp_.report(
         a_.u_,
