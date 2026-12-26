@@ -516,6 +516,27 @@ TEST_CASE("A vector's lanes are described at the width they are packed at") {
     REQUIRE(helpers::emit_object(*ctx, context, object, {}, {.debug_info = true}));
 }
 
+TEST_CASE("A type that is only ever pointed at is described by its name alone") {
+    const codegen::llvm_scope   scope;
+    const stdx::untracked_scope untracked_guard;
+
+    // Nothing reads a `Job(u32)`, so its fields are never laid out
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(R"(
+        const Job = fn(comptime B: type): type {
+            return struct { next: ^mut @This(), tag: B };
+        };
+        const Queue = struct { first: ^mut Job(u32), last: ^mut Job(u32), n: i32 };
+        const Pool = struct { queue: ^mut Queue };
+        const Holder = struct { pool: Pool, n: i32 };
+        export("take") const take = fn(h: &Holder): i32 {
+            return h.n;
+        };
+    )")};
+    const tempfile    object{"test_debug_pointed_at.o"};
+    REQUIRE(helpers::emit_object(*ctx, context, object, {}, {.debug_info = true}));
+}
+
 TEST_CASE("Debug info survives closures and the C ABI's rewrites, unoptimized and optimized") {
     const codegen::llvm_scope   scope;
     const stdx::untracked_scope untracked_guard;
