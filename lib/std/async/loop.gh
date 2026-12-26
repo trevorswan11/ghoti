@@ -143,13 +143,13 @@ const SlotBlock = struct {
 /// Executor-agnostic task vtable embedded as the first field of each executor's task record.
 pub const TaskCore = struct {
     /// Registers `waker` to be notified on completion; returns `true` if already finished.
-    pub join: extern fn(core: ^mut TaskCore, waker: ^Waker): bool,
+    pub join: fn(core: ^mut TaskCore, waker: ^Waker): bool,
     /// Requests cancellation on the task's next poll. Idempotent.
-    pub cancel: extern fn(core: ^mut TaskCore): void,
+    pub cancel: fn(core: ^mut TaskCore): void,
     /// Frees a finished task after its output has been taken.
-    pub release: extern fn(core: ^mut TaskCore): void,
+    pub release: fn(core: ^mut TaskCore): void,
     /// Detaches the task: frees it immediately if finished, or marks it to self-free on completion.
-    pub detach: extern fn(core: ^mut TaskCore): void,
+    pub detach: fn(core: ^mut TaskCore): void,
 };
 
 /// Common type-erased header at the start of every task allocation
@@ -159,9 +159,9 @@ const TaskHeader = struct {
     /// Slot referenced by this task's wakers while the task is alive.
     slot: ^mut Slot,
     /// Polls the task (or polls cancellation once cancelling); returns `true` when finished
-    step: extern fn(header: ^mut TaskHeader, cx: ^mut Context, cancelling: bool): bool,
+    step: fn(header: ^mut TaskHeader, cx: ^mut Context, cancelling: bool): bool,
     /// Frees the task using the loop's allocator, and gives its slot back
-    destroy: extern fn(header: ^mut TaskHeader): void,
+    destroy: fn(header: ^mut TaskHeader): void,
     next_ready: Option(^mut TaskHeader) = .none,
     queued: bool = false,
     finished: bool = false,
@@ -188,7 +188,7 @@ const TaskBox = fn(comptime F: type): type {
             header: ^mut TaskHeader,
             cx: ^mut Context,
             cancelling: bool,
-        ) callconv(.c): bool {
+        ): bool {
             let task = @fieldParentPtr(Self, "header", header);
             if (!cancelling) {
                 return match (task.future.poll(&mut *cx)) {
@@ -208,7 +208,7 @@ const TaskBox = fn(comptime F: type): type {
             };
         };
 
-        const destroy = fn(header: ^mut TaskHeader) callconv(.c): void {
+        const destroy = fn(header: ^mut TaskHeader): void {
             let task = @fieldParentPtr(Self, "header", header);
             header.ev.give_back(header.slot);
             header.ev.alloc.destroy(task);
@@ -220,7 +220,7 @@ const TaskBox = fn(comptime F: type): type {
 ///
 /// Thread-safe: slots persist until `Loop.deinit`, and `generation` and the ready queue are
 /// guarded by `ev.inbox`.
-const wake_task = fn(ctx: ^mut opaque, token: usize) callconv(.c): void {
+const wake_task = fn(ctx: ^mut opaque, token: usize): void {
     let slot = @ptrCast(^mut Slot, ctx);
     let ev = slot.ev;
     ev.inbox.lock();
@@ -230,7 +230,7 @@ const wake_task = fn(ctx: ^mut opaque, token: usize) callconv(.c): void {
 };
 
 /// Marks the root future passed to `run` as ready to be polled again
-const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
+const wake_main = fn(ctx: ^mut opaque, _: usize): void {
     let ev = @ptrCast(^Loop, ctx);
     ev.main_woken.store(true, .seq_cst);
     ev.rouse();
@@ -1105,7 +1105,7 @@ impl std.async.Future for ReadyFor {
 };
 
 /// `TaskCore.join` implementation for `Loop` tasks.
-const task_join = fn(core: ^mut TaskCore, waker: ^Waker) callconv(.c): bool {
+const task_join = fn(core: ^mut TaskCore, waker: ^Waker): bool {
     let header = @fieldParentPtr(TaskHeader, "core", core);
     let ev = header.ev;
     ev.inbox.lock();
@@ -1116,7 +1116,7 @@ const task_join = fn(core: ^mut TaskCore, waker: ^Waker) callconv(.c): bool {
 };
 
 /// `TaskCore.cancel` implementation for `Loop` tasks.
-const task_cancel = fn(core: ^mut TaskCore) callconv(.c): void {
+const task_cancel = fn(core: ^mut TaskCore): void {
     let header = @fieldParentPtr(TaskHeader, "core", core);
     let ev = header.ev;
     ev.inbox.lock();
@@ -1129,14 +1129,14 @@ const task_cancel = fn(core: ^mut TaskCore) callconv(.c): void {
 };
 
 /// `TaskCore.release` implementation for `Loop` tasks.
-const task_release = fn(core: ^mut TaskCore) callconv(.c): void {
+const task_release = fn(core: ^mut TaskCore): void {
     let header = @fieldParentPtr(TaskHeader, "core", core);
     let destroy = header.destroy;
     destroy(header);
 };
 
 /// `TaskCore.detach` implementation for `Loop` tasks.
-const task_detach = fn(core: ^mut TaskCore) callconv(.c): void {
+const task_detach = fn(core: ^mut TaskCore): void {
     let header = @fieldParentPtr(TaskHeader, "core", core);
     let ev = header.ev;
     ev.inbox.lock();
