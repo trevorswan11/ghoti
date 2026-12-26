@@ -500,9 +500,9 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
         };
 
         /// Creates an empty pool configured by `config`. Workers start lazily on demand.
-        pub const new = fn(alloc: Allocator, config: PoolConfig): std.Result(Self, AllocError) {
+        pub const new = fn(allocator: Allocator, config: PoolConfig): std.Result(Self, AllocError) {
             let max = @max(config.max_threads.unwrap_or(W.default_threads()), 1);
-            let core = alloc.create(Core)?;
+            let core = allocator.create(Core)?;
             *core = .{
                 .state = .new(.{
                     .first = nullptr,
@@ -516,7 +516,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
                 }),
                 .work = .new(),
                 .settled = .new(),
-                .allocator = alloc,
+                .allocator = allocator,
                 .max = max,
                 .min = @min(config.min_threads.unwrap_or(max), max),
                 .idle_timeout = config.idle_timeout,
