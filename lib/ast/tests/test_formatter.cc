@@ -2524,4 +2524,17 @@ TEST_CASE("formatter keeps `@cfg` groups in interface and impl bodies") {
 )");
 }
 
+TEST_CASE("`pub(mod)` and `pub(package)` go wherever `pub` does") {
+    CHECK(format_source("pub (mod)  const x = 1;") == "pub(mod) const x = 1;\n");
+    CHECK(format_source("pub( package ) import std;") == "pub(package) import std;\n");
+    CHECK(format_source("pub(mod) extern const f: extern fn(): void;") ==
+          "pub(mod) extern const f: extern fn(): void;\n");
+    CHECK(format_source("const S = struct {\n    pub(mod) mut a: i32,\n    pub(package) mod: i32,\n"
+                        "    pub(package) const f = 1;\n};") ==
+          "const S = struct {\n    pub(mod) mut a: i32,\n    pub(package) mod: i32,\n\n"
+          "    pub(package) const f = 1;\n};\n");
+    CHECK(format_source("const I = interface { pub(mod) const f = fn(&self): void; };") ==
+          "const I = interface { pub(mod) const f = fn(&self): void; };\n");
+}
+
 } // namespace ghoti::tests

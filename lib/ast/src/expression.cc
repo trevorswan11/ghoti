@@ -661,6 +661,18 @@ parse_aggregate_cfg_group(ast::parser& parser, usize position, const ParseOne& p
     }
     return member;
 }
+// The level a `pub` at the peek token gives, and the file's own where there is none
+[[nodiscard]] auto try_parse_access(ast::parser& parser)
+    -> stdx::result<access_level, syntax::diagnostic> {
+    if (!parser.peek_token_is(syntax::token_type_t::PUBLIC)) { return access_level::FILE; }
+    parser.advance();
+    return parser.parse_access();
+}
+
+// Moves past a `pub` at the peek token while looking ahead, false when it is malformed
+[[nodiscard]] auto skip_access(ast::parser& parser) -> bool {
+    return try_parse_access(parser).has_value();
+}
 
 using member_cfg_group = cfg_item_group<member_handle>;
 
@@ -685,7 +697,7 @@ using member_cfg_group = cfg_item_group<member_handle>;
         parser.advance();
         if (!parse_attribute_list(parser)) { return false; }
     }
-    if (parser.peek_token_is(tt::PUBLIC)) { parser.advance(); }
+    if (!skip_access(parser)) { return false; }
     return parser.get_peek_token().is_member_token();
 }
 
@@ -726,7 +738,7 @@ using member_cfg_group = cfg_item_group<member_handle>;
     const ast::parser::transaction tx{parser};
     parser.advance(); // current == @[
     if (!parse_attribute_list(parser)) { return false; }
-    if (parser.peek_token_is(syntax::token_type_t::PUBLIC)) { parser.advance(); }
+    if (!skip_access(parser)) { return false; }
     return parser.get_peek_token().is_member_token();
 }
 
@@ -743,11 +755,7 @@ using member_cfg_group = cfg_item_group<member_handle>;
     using tt = syntax::token_type_t;
     const auto doc_floor{parser.get_current_token().line};
     auto       attributes{TRY(try_parse_field_attributes(parser))};
-    bool       is_public{false};
-    if (parser.peek_token_is(tt::PUBLIC)) {
-        parser.advance();
-        is_public = true;
-    }
+    const auto access{TRY(try_parse_access(parser))};
     // `mut` lets the field be written through a shared reference to the struct
     const bool is_mutable{parser.peek_token_is(tt::MUT)};
     if (is_mutable) { parser.advance(); }
@@ -762,7 +770,7 @@ using member_cfg_group = cfg_item_group<member_handle>;
         parser.advance(2);
         value.emplace(TRY(parser.parse_expression()));
     }
-    if (is_public) { ident->set_token_type(tt::PUBLIC); }
+    if (access != access_level::FILE) { ident->set_token_type(mark_of(access)); }
     return struct_expr::field{ident, type, value, std::move(attributes), is_mutable};
 }
 
@@ -2078,7 +2086,7 @@ auto parse_destructure(ast::parser&           parser,
         add_statement(parser.add_stmt<expr_stmt>(pattern_tok, check, true));
     }
 
-    const auto carried{modifiers & decl_modifiers::PUBLIC};
+    const auto carried{modifiers & ACCESS_MODIFIERS};
     for (const auto& name : names) {
         const auto              loc{parser.get_location_of(*name.capture.payload)};
         const auto&             ident{ast.get_as<identifier_expr>(*name.capture.payload)};
@@ -3451,7 +3459,7 @@ auto struct_expr::parse(ast::parser& parser, bool is_extern, bool is_packed)
         }
 
         const auto doc_floor{parser.get_current_token().line};
-        bool       is_public{false};
+        auto       access{access_level::FILE};
         bool       is_mutable{false};
         const auto take_mut{[&] {
             is_mutable = parser.peek_token_is(syntax::token_type_t::MUT);
@@ -3467,12 +3475,12 @@ auto struct_expr::parse(ast::parser& parser, bool is_extern, bool is_packed)
             // Use a transaction to preserve the public modifier
             ast::parser::transaction transaction{parser};
             parser.advance();
+            access = TRY(parser.parse_access());
 
             // With two modifiers a decl is required
             if (parser.get_peek_token().is_member_token()) { break; }
 
             // There must an ident here since pub is the only modifier
-            is_public = true;
             transaction.commit();
             take_mut();
             TRY(parser.expect_peek(syntax::token_type_t::IDENT));
@@ -3496,7 +3504,7 @@ auto struct_expr::parse(ast::parser& parser, bool is_extern, bool is_packed)
         }
 
         // The identifier holds public information to save space in the field
-        if (is_public) { ident->set_token_type(syntax::token_type_t::PUBLIC); }
+        if (access != access_level::FILE) { ident->set_token_type(mark_of(access)); }
         fields.emplace_back(ident, type, value, std::move(attributes), is_mutable);
 
         // No comma means that its the end or that there is a decl list starting
@@ -3852,11 +3860,8 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
             attributes.emplace(TRY(parse_attribute_list(parser)));
         }
 
-        bool is_pub{false};
-        if (parser.peek_token_is(tt::PUBLIC)) {
-            parser.advance();
-            is_pub = true;
-        }
+        const auto access{TRY(try_parse_access(parser))};
+        const bool is_pub{access != access_level::FILE};
 
         const auto is_method{parser.peek_token_is(tt::CONSTANT)};
         const bool only_gates{attributes &&
@@ -3888,7 +3893,7 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
                 parser.arm_signature_defaults();
                 const auto signature{TRY(function_expr::parse(parser))};
                 if (kind) { parser.get_ast().get_as_mut<function_expr>(*signature).kind = *kind; }
-                if (is_pub) { name->set_token_type(tt::PUBLIC); }
+                if (is_pub) { name->set_token_type(mark_of(access)); }
                 methods.emplace_back(method{name, signature, std::move(attributes)});
 
                 // A call leaving defaults off reaches a default method every implementor shares
@@ -3898,7 +3903,7 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
                                                 name_token,
                                                 parser.get_ast().get_as<identifier_expr>(name).name,
                                                 true))) {
-                    if (is_pub) { wrapper.name->set_token_type(tt::PUBLIC); }
+                    if (is_pub) { wrapper.name->set_token_type(mark_of(access)); }
                     methods.emplace_back(method{wrapper.name, wrapper.fn, stdx::none});
                 }
             } else if (attributes && !only_gates) {

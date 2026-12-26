@@ -126,6 +126,12 @@ auto folding_ranges(std::string_view text) -> json {
         }
         comments.close(folds);
 
+        // `pub(mod)` and `pub(package)` lead a line as `pub` does
+        const bool in_level{token.type == token_type_t::LPAREN ||
+                            token.type == token_type_t::RPAREN || token.slice == "mod" ||
+                            token.slice == "package"};
+        if (pub_heads_line && in_level) { continue; }
+
         // An import statement, `pub` or not, heading its line, and anything else heading one
         const bool after_pub{
             std::exchange(pub_heads_line, first && token.type == token_type_t::PUBLIC)};

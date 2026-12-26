@@ -15,6 +15,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "ast/access_level.hh"
 #include "ast/ast.hh"
 #include "ast/handle.hh"
 #include "ast/id.hh"
@@ -344,6 +345,11 @@ class parser {
     [[nodiscard]] auto peek_is_with() -> bool;
     [[nodiscard]] auto get_peek_precedence() const noexcept
         -> std::pair<syntax::bind_precedence, stdx::option<syntax::binding>>;
+
+    // The level the `pub` at the current token gives, its last token current afterwards
+    [[nodiscard]] auto parse_access() -> stdx::result<access_level, syntax::diagnostic>;
+    // Whether the `pub` at the current token leads an `import`
+    [[nodiscard]] auto at_public_import() -> bool;
 
     [[nodiscard]] auto
     parse_statement(syntax::semicolon_behavior behavior = syntax::semicolon_behavior::REQUIRE)

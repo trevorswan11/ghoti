@@ -329,6 +329,21 @@ auto analyzer::through_pointer(const place& base, const source& src, bool checke
     return base;
 }
 
+auto analyzer::private_field_error(const types::type&     type,
+                                   const types::struct_t& st,
+                                   usize                  idx) const -> out_of_reach {
+    return comp::modules{comp_}.out_of_reach_of(
+        *u_.source,
+        st.enclosing,
+        st.field_access(idx),
+        idx < st.ast_fields.size()
+            ? stdx::option<ast::node_id>{ast::node_id{st.ast_fields[idx].name}}
+            : stdx::none,
+        st.field_names[idx],
+        fmt::format(
+            "Field '{}' of '{}'", st.field_names[idx], comp_.ctx().type_display_name(type)));
+}
+
 auto analyzer::field_index(types::type& type, std::string_view name, const source& src)
     -> result<usize> {
     TRY(comp_.require_fields(u_, src, type));
@@ -341,22 +356,14 @@ auto analyzer::field_index(types::type& type, std::string_view name, const sourc
     if (const auto found{index_of(names, name)}) {
         // A field without `pub` is only reached from the module that declares its type
         const auto st{type.get_data().as_opt<types::struct_t>()};
-        if (st && !may_read_private(st->enclosing) && !st->is_field_public(*found)) {
-            std::vector<diagnostic_fix> fixes;
-            if (*found < st->ast_fields.size()) {
-                if (auto fix{sema::public_fix(
-                        st->enclosing, ast::node_id{st->ast_fields[*found].name}, name)}) {
-                    fixes.emplace_back(std::move(*fix));
-                }
-            }
+        if (st && !may_use_field(*st, *found)) {
+            auto hidden{private_field_error(type, *st, *found)};
             return comp_.report(u_,
                                 src,
                                 sema::error::ILLEGAL_PRIVATE_ACCESS,
-                                fmt::format("Field '{}' of '{}' is private",
-                                            name,
-                                            comp_.ctx().type_display_name(type)),
+                                std::move(hidden.message),
                                 stdx::none,
-                                std::move(fixes));
+                                std::move(hidden.fixes));
         }
 
         attributes{*this}.warn_deprecated_field(type, *found, src);

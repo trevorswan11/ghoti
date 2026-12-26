@@ -123,6 +123,12 @@ class unwrap;
 class vectors;
 class where;
 
+// Why a name can't be used from another file, and the edit that would let it
+struct out_of_reach {
+    std::string                 message;
+    std::vector<diagnostic_fix> fixes{};
+};
+
 // Analyzes one body: a function's runtime body, or a comptime body such as a declaration's value
 class analyzer {
   public:
@@ -1082,13 +1088,17 @@ class analyzer {
     // What a compile-time reference refers to, none for any other operand
     [[nodiscard]] auto comptime_referent(const operand& op, const source& src)
         -> result<stdx::option<ip::index>>;
-    // Whether this analysis may reach the private fields of a type declared in `enclosing`: in
-    // that module, or in an interface's default method for an impl that module writes
-    [[nodiscard]] auto may_read_private(const mod::module_t& enclosing) const -> bool {
+    // Whether field `idx` can be named here, or by the module whose impl a default method runs for
+    [[nodiscard]] auto may_use_field(const types::struct_t& st, usize idx) const -> bool {
         const auto& modules{comp_.ctx().modules};
-        if (modules.is_same_module(enclosing, *u_.source)) { return true; }
-        return impl_ && modules.is_same_module(enclosing, *impl_->entry->owner->source);
+        const auto  level{st.field_access(idx)};
+        if (modules.reaches(level, st.enclosing, *u_.source)) { return true; }
+        return impl_ && modules.reaches(level, st.enclosing, *impl_->entry->owner->source);
     }
+    // Reports field `idx` of `type` as out of reach, with the narrowest level that reaches here
+    [[nodiscard]] auto private_field_error(const types::type&     type,
+                                           const types::struct_t& st,
+                                           usize                  idx) const -> out_of_reach;
     // What a reference refers to, loaded, and any other operand as it is
     [[nodiscard]] auto read_through_reference(const operand& op, const source& src)
         -> result<operand>;

@@ -716,13 +716,37 @@ auto parser::next_hidden_name() -> std::string_view {
     return ast_->intern(fmt::format("__ghoti_destructure@{}", hidden_name_count_++));
 }
 
+auto parser::parse_access() -> stdx::result<access_level, syntax::diagnostic> {
+    ASSERT(current_token_is(syntax::token_type_t::PUBLIC), "a level is written after `pub`");
+    if (!peek_token_is(syntax::token_type_t::LPAREN)) { return access_level::EVERYWHERE; }
+    advance();
+    advance();
+    const auto written{get_current_token()};
+    const auto level{written.slice == "mod"       ? access_level::MODULE
+                     : written.slice == "package" ? access_level::PACKAGE
+                                                  : access_level::FILE};
+    if (level == access_level::FILE) {
+        return make_syntax_err("`pub(...)` takes 'mod', for the folder of the nearest 'mod.gh', or "
+                               "'package'",
+                               syntax::error::UNEXPECTED_TOKEN,
+                               written);
+    }
+    TRY(expect_peek(syntax::token_type_t::RPAREN));
+    return level;
+}
+
+auto parser::at_public_import() -> bool {
+    const transaction tx{*this};
+    return parse_access() && peek_token_is(syntax::token_type_t::IMPORT);
+}
+
 auto parser::parse_statement(syntax::semicolon_behavior behavior)
     -> stdx::result<stmt_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto nesting{TRY(enter_nesting())};
     // Not all decls are public so the condition needs to be rechecked
     if (current_token_is(syntax::token_type_t::PUBLIC)) {
-        if (peek_token_is(syntax::token_type_t::IMPORT)) { return import_stmt::parse(*this); }
+        if (at_public_import()) { return import_stmt::parse(*this); }
         return decl_stmt::parse(*this);
     }
     if (current_token_is(syntax::token_type_t::COMPTIME)) {

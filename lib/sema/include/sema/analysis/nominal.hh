@@ -10,6 +10,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "ast/access_level.hh"
 #include "sema/analysis/instance.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/uir/uir.hh"
@@ -214,7 +215,7 @@ struct interface_method {
     stdx::option<inst_id>    closure{};
     gsl::span<const inst_id> attrs{};
     // A method without `pub` is sealed, callable only in its interface's module
-    bool is_public{true};
+    ast::access_level access{ast::access_level::EVERYWHERE};
 };
 
 // A function an impl's target declares in its own body, which meets the interface's method

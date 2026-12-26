@@ -26,6 +26,7 @@
 #include <stdx/utility.hh>
 #include <stdx/variant.hh>
 
+#include "ast/access_level.hh"
 #include "ast/ast.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
@@ -245,6 +246,8 @@ struct package_scope {
     // The features that are on in it, and every feature it declares
     std::vector<std::string> features{};
     std::vector<std::string> declared_features{};
+    // The root file of everything it builds, whose folder is a module without a `mod.gh`
+    std::vector<std::filesystem::path> root_files{};
 
     [[nodiscard]] auto operator==(const package_scope&) const -> bool = default;
 };
@@ -300,6 +303,15 @@ class module_manager {
     [[nodiscard]] auto hidden_module(std::string_view             name,
                                      const std::filesystem::path& importer_dir) const
         -> stdx::option<std::filesystem::path>;
+
+    // The nearest folder at or above `path` with a `mod.gh`, or a library's or package's root file
+    [[nodiscard]] auto module_folder(const std::filesystem::path& path) const
+        -> stdx::option<std::filesystem::path>;
+    // Whether `a` and `b` are of one package, or of one library when no manifest names either
+    [[nodiscard]] auto is_same_package(const module_t& a, const module_t& b) const -> bool;
+    // Whether `from` can use a name `owner` declares at `level`
+    [[nodiscard]] auto
+    reaches(ast::access_level level, const module_t& owner, const module_t& from) const -> bool;
 
     // The packages of the build, each of whose modules resolves imports and features through it
     auto set_packages(std::vector<package_scope> packages) -> void;
@@ -469,6 +481,11 @@ class module_manager {
     // The `name/mod.gh` in `importer_dir`, if there is one
     [[nodiscard]] auto directory_module(std::string_view             name,
                                         const std::filesystem::path& importer_dir) const
+        -> stdx::option<std::filesystem::path>;
+    // Whether a library's root file is in `folder`
+    [[nodiscard]] auto holds_library(const std::filesystem::path& folder) const -> bool;
+    // The innermost folder with a library's root file that `path` is under
+    [[nodiscard]] auto library_folder(const std::filesystem::path& path) const
         -> stdx::option<std::filesystem::path>;
     // Whether std's own folders are looked in first, which a program's library can't replace
     [[nodiscard]] auto looks_beside_first(std::string_view             name,

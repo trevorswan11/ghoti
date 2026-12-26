@@ -39,6 +39,13 @@ class modules {
     [[nodiscard]] auto
     module_member(const module_ref& m, std::string_view name, const unit& user, const source& src)
         -> result<operand>;
+    // Says that `what`, which `owner` declares `name` as, is out of reach of `from`
+    [[nodiscard]] auto out_of_reach_of(const mod::module_t&       from,
+                                       const mod::module_t&       owner,
+                                       ast::access_level          level,
+                                       stdx::option<ast::node_id> declared,
+                                       std::string_view           name,
+                                       const std::string&         what) const -> out_of_reach;
     [[nodiscard]] auto prelude_module() -> stdx::option<module_ref>;
 
   private:

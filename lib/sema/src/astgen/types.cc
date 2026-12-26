@@ -269,9 +269,9 @@ auto generator::struct_decl(const source& src, const ast::struct_expr& node) -> 
     for (const auto& field : fields) {
         field_record record{
             .name = name_of(field.name),
-            .bits = (field.is_public() ? flags::PUBLIC : 0U) |
-                    (field.is_mutable ? flags::FIELD_MUT : 0U),
+            .bits = access_bits(field.access()) | (field.is_mutable ? flags::FIELD_MUT : 0U),
         };
+        check_access(field.access(), ast::node_id{field.name});
         functions_.emplace_back();
         record.type = type_body(field.explicit_type);
         if (field.default_value) { record.default_value = value_body(*field.default_value); }
@@ -501,10 +501,11 @@ auto generator::interface_decl(const source& src, const ast::interface_expr& wri
         }
         named.emplace_back(name, location_of(method.name));
         note_declared(ast::node_id{method.name});
+        check_access(method.access(), ast::node_id{method.name});
 
         method_record record{
             .name = name_of(method.name),
-            .bits = method.is_public() ? flags::PUBLIC : 0U,
+            .bits = access_bits(method.access()),
         };
         {
             const body_guard guard{*this, record.signature};

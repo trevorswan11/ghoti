@@ -60,7 +60,8 @@ namespace ghoti::sema::analysis {
 namespace {
 
 // The declaration flags Sema gives a meaning to
-constexpr auto HANDLED_FLAGS{decl_flags::PUBLIC | decl_flags::CONSTANT | decl_flags::LET |
+constexpr auto HANDLED_FLAGS{decl_flags::PUBLIC | decl_flags::PUBLIC_MODULE |
+                             decl_flags::PUBLIC_PACKAGE | decl_flags::CONSTANT | decl_flags::LET |
                              decl_flags::MUT | decl_flags::COMPTIME | decl_flags::WEAK |
                              decl_flags::SYNTHESIZED | decl_flags::QUIET_DEPRECATION};
 
@@ -579,7 +580,7 @@ auto holds_types(const types::type& type) -> bool {
 
 auto comp::decls::linkage_of(const decl& d) noexcept -> gir::linkage {
     if (d.has(decl_flags::EXPORT)) { return gir::linkage::EXPORT; }
-    if (d.has(decl_flags::PUBLIC)) { return gir::linkage::PUBLIC; }
+    if (d.access() != ast::access_level::FILE) { return gir::linkage::PUBLIC; }
     if (d.has(decl_flags::EXTERN)) { return gir::linkage::EXTERN; }
     return gir::linkage::INTERNAL;
 }

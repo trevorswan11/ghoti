@@ -130,7 +130,10 @@ TEST_CASE("a long completion list is cut to what the word can match, the nearest
 
 TEST_CASE("a folder with a `mod.gh` is imported by its name") {
     const tempdir dir{"lsp_directory_modules"};
-    dir.write("geo/mod.gh", "pub const reach_folder = 1;\n");
+    dir.write("geo/mod.gh",
+              "pub const reach_folder = 1;\n"
+              "pub(mod) const reach_inner = 2;\n"
+              "pub(package) const reach_shared = 3;\n");
     dir.write("notes/other.gh", "pub const reach_other = 1;\n");
     dir.write("near.gh", "import geo;\npub const reach_near = geo.reach_folder;\n");
     dir.write("main.gh", "import \"near.gh\" as near;\npub const v = near.rea + rea;\n");
@@ -151,6 +154,9 @@ TEST_CASE("a folder with a `mod.gh` is imported by its name") {
     const auto folder = UNWRAP(labeled(offered, "reach_folder"));
     CHECK(folder.value("insertText", "") == "geo.reach_folder");
     CHECK(folder.member("additionalTextEdits")[0].value("newText", "") == "import geo;\n");
+    // Only what this file can use
+    CHECK(labeled(offered, "reach_shared"));
+    CHECK_FALSE(labeled(offered, "reach_inner"));
 }
 
 } // namespace ghoti::tests

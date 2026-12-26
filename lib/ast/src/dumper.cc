@@ -31,6 +31,20 @@
 
 namespace ghoti::ast {
 
+namespace {
+
+[[nodiscard]] auto access_name(access_level level) noexcept -> std::string_view {
+    switch (level) {
+    case access_level::FILE:       return "false";
+    case access_level::MODULE:     return "mod";
+    case access_level::PACKAGE:    return "package";
+    case access_level::EVERYWHERE: return "true";
+    }
+    return {};
+}
+
+} // namespace
+
 auto dumper::compare_source_asts(std::string_view s1, std::string_view s2) -> bool {
     ast::parser  p1{s1};
     ghoti::arena arena;
@@ -867,7 +881,8 @@ auto dumper::visit(stdx::option<node_id>, const struct_expr& node) -> void {
 
             {
                 const indent::guard g_ident{indent_, false};
-                fmt::println(out_, "{}Public: {}", indent_.current_branch(), field.is_public());
+                fmt::println(
+                    out_, "{}Public: {}", indent_.current_branch(), access_name(field.access()));
             }
             if (field.is_mutable) {
                 const indent::guard g_ident{indent_, false};
@@ -1029,7 +1044,9 @@ auto dumper::visit(stdx::option<node_id>, const interface_expr& node) -> void {
                          "{}Method (kind: {}, visibility: {})",
                          indent_.current_branch(),
                          fn.is_type_expr ? "required" : "default",
-                         m.is_public() ? "pub" : "sealed");
+                         m.access() == access_level::FILE         ? "sealed"
+                         : m.access() == access_level::EVERYWHERE ? "pub"
+                                                                  : access_name(m.access()));
             dump_attributes(m.attributes);
             {
                 const indent::guard g_name{indent_, false};
@@ -1284,7 +1301,8 @@ auto dumper::visit(node_id id, const import_stmt& import_stmt) -> void {
     fmt::println(out_, "ImportStatement");
     {
         const indent::guard g{indent_, false};
-        fmt::println(out_, "{}Public: {}", indent_.current_branch(), import_stmt::is_public(id));
+        fmt::println(
+            out_, "{}Public: {}", indent_.current_branch(), access_name(import_stmt::access(id)));
         if (import_stmt.is_c_header) {
             fmt::println(out_, "{}C header: true", indent_.current_branch());
         }

@@ -328,7 +328,10 @@ class finder {
         }
         if (const auto import_node{tree_.get_as_opt<ast::import_stmt>(id)}) {
             const auto named{import_node->get_name(tree_)};
-            if (!named || exempt(named->second) || ast::import_stmt::is_public(id)) { return; }
+            if (!named || exempt(named->second) ||
+                ast::import_stmt::access(id) != ast::access_level::FILE) {
+                return;
+            }
 
             // Loading std alone brings its panic handlers and test runner
             const auto library{tree_.get_as_opt<ast::identifier_expr>(import_node->payload)};
@@ -345,7 +348,7 @@ class finder {
         const auto decl{tree_.get_as_opt<ast::decl_stmt>(id)};
         if (!decl || decl->is_synthesized || decl->destructure) { return; }
         using enum ast::decl_modifiers;
-        if (decl->has_modifier(PUBLIC) || decl->has_modifier(EXTERN) ||
+        if (decl->access() != ast::access_level::FILE || decl->has_modifier(EXTERN) ||
             decl->has_modifier(EXPORT) || decl->has_modifier(WEAK)) {
             return;
         }

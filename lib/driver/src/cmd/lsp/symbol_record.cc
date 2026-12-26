@@ -48,12 +48,12 @@ auto record_of(const sema::index::symbol_ref& symbol) -> stdx::option<symbol_rec
         .doc       = m.ast.doc_for(span),
         .container = holder ? table.path_of(m, *holder) : std::string{},
         // A field's or an interface method's publicity is its name's token
-        .is_public = symbol.name.get_token_type() == syntax::token_type_t::PUBLIC,
+        .is_public = ast::access_of(symbol.name.get_token_type()) != ast::access_level::FILE,
     };
     if (const auto decl{declared->decl ? m.ast.get_as_opt<ast::decl_stmt>(*declared->decl)
                                        : stdx::none}) {
         record.deprecation = deprecation_of(m, *decl);
-        record.is_public   = decl->has_modifier(ast::decl_modifiers::PUBLIC);
+        record.is_public   = decl->access() != ast::access_level::FILE;
     }
     return record;
 }

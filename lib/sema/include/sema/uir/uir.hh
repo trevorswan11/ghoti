@@ -16,6 +16,7 @@
 #include <stdx/utility.hh>
 #include <stdx/variant.hh>
 
+#include "ast/access_level.hh"
 #include "ast/handle.hh"
 #include "ast/id.hh"
 #include "ast/kind.hh"
@@ -310,6 +311,9 @@ enum : u32 {
     PUBLIC = 1U << 0,
     // a struct field declared `mut`
     FIELD_MUT = 1U << 1,
+    // `pub(mod)` and `pub(package)`, each in place of `PUBLIC`
+    PUBLIC_MODULE  = 1U << 2,
+    PUBLIC_PACKAGE = 1U << 3,
 
     // deref's aux: the pointee as a place to store through, not a value read from it
     DEREF_PLACE = 1U << 0,
@@ -374,8 +378,38 @@ enum class decl_flags : u32 {
     SYNTHESIZED = 1U << 9,
     // The declaration or one enclosing it is `@[deprecated]`
     QUIET_DEPRECATION = 1U << 10,
+    // `pub(mod)` and `pub(package)`, each in place of `PUBLIC`
+    PUBLIC_MODULE  = 1U << 11,
+    PUBLIC_PACKAGE = 1U << 12,
 };
 MAKE_ENUM_OPERATORS(decl_flags)
+
+[[nodiscard]] constexpr auto access_flag(ast::access_level level) noexcept -> decl_flags {
+    switch (level) {
+    case ast::access_level::MODULE:     return decl_flags::PUBLIC_MODULE;
+    case ast::access_level::PACKAGE:    return decl_flags::PUBLIC_PACKAGE;
+    case ast::access_level::EVERYWHERE: return decl_flags::PUBLIC;
+    case ast::access_level::FILE:       break;
+    }
+    return decl_flags::NONE;
+}
+
+// The level of a field's or an interface method's `bits`, and the bits of a level
+[[nodiscard]] constexpr auto access_bits(ast::access_level level) noexcept -> u32 {
+    switch (level) {
+    case ast::access_level::MODULE:     return flags::PUBLIC_MODULE;
+    case ast::access_level::PACKAGE:    return flags::PUBLIC_PACKAGE;
+    case ast::access_level::EVERYWHERE: return flags::PUBLIC;
+    case ast::access_level::FILE:       break;
+    }
+    return 0;
+}
+[[nodiscard]] constexpr auto access_in(u32 bits) noexcept -> ast::access_level {
+    if ((bits & flags::PUBLIC) != 0) { return ast::access_level::EVERYWHERE; }
+    if ((bits & flags::PUBLIC_PACKAGE) != 0) { return ast::access_level::PACKAGE; }
+    if ((bits & flags::PUBLIC_MODULE) != 0) { return ast::access_level::MODULE; }
+    return ast::access_level::FILE;
+}
 
 struct decl {
     decl_kind                  kind{decl_kind::VALUE};
@@ -390,6 +424,12 @@ struct decl {
     stdx::option<import_id>    import{};
     stdx::option<inst_id>      owner{}; // the namespace's instruction, none for the module
 
+    [[nodiscard]] constexpr auto access() const noexcept -> ast::access_level {
+        if (has(decl_flags::PUBLIC)) { return ast::access_level::EVERYWHERE; }
+        if (has(decl_flags::PUBLIC_PACKAGE)) { return ast::access_level::PACKAGE; }
+        if (has(decl_flags::PUBLIC_MODULE)) { return ast::access_level::MODULE; }
+        return ast::access_level::FILE;
+    }
     [[nodiscard]] auto has(decl_flags flag) const noexcept -> bool {
         return static_cast<bool>(flags & flag);
     }

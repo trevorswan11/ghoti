@@ -11,6 +11,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "ast/access_level.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/handle.hh"
@@ -79,9 +80,16 @@ enum class decl_modifiers : u16 {
     EXPORT      = 1 << 5,
     THREADLOCAL = 1 << 6,
     WEAK        = 1 << 7,
+    // `pub(mod)` and `pub(package)`, each in place of `PUBLIC`
+    PUBLIC_MODULE  = 1 << 8,
+    PUBLIC_PACKAGE = 1 << 9,
 };
 
 MAKE_ENUM_OPERATORS(decl_modifiers)
+
+// The modifiers that say how far a declaration reaches, of which it has at most one
+inline constexpr decl_modifiers ACCESS_MODIFIERS{
+    decl_modifiers::PUBLIC | decl_modifiers::PUBLIC_MODULE | decl_modifiers::PUBLIC_PACKAGE};
 
 struct decl_stmt {
     // `let pattern = v else |e| { ... }` as written, for passes that only read the source
@@ -107,6 +115,12 @@ struct decl_stmt {
     [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 
+    [[nodiscard]] auto access() const noexcept -> access_level {
+        if (has_modifier(decl_modifiers::PUBLIC)) { return access_level::EVERYWHERE; }
+        if (has_modifier(decl_modifiers::PUBLIC_PACKAGE)) { return access_level::PACKAGE; }
+        if (has_modifier(decl_modifiers::PUBLIC_MODULE)) { return access_level::MODULE; }
+        return access_level::FILE;
+    }
     [[nodiscard]] auto has_modifier(decl_modifiers flag) const noexcept -> bool {
         return modifiers_has(modifiers, flag);
     }
@@ -163,8 +177,8 @@ struct import_stmt {
     bool                         is_c_header{false};
     stdx::option<attribute_list> attributes{};
 
-    [[nodiscard]] static constexpr auto is_public(ast::node_id id) noexcept -> bool {
-        return id.get_token_type() == syntax::token_type_t::PUBLIC;
+    [[nodiscard]] static constexpr auto access(ast::node_id id) noexcept -> access_level {
+        return access_of(id.get_token_type());
     }
 
     // `attributes` is the list already read ahead of the statement, starting at `span_start`

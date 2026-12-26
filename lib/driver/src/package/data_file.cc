@@ -266,7 +266,8 @@ auto data_file::check_shape(sema::diagnostics& found) const -> stdx::option<shap
         if (const auto import{ast.get_as_opt<ast::import_stmt>(root)}) {
             const auto library{ast.get_as_opt<ast::identifier_expr>(ast::node_id{import->payload})};
             if (!library || library->name != SCHEMA_MODULE || import->alias ||
-                import->is_c_header || import->attributes || ast::import_stmt::is_public(root)) {
+                import->is_c_header || import->attributes ||
+                ast::import_stmt::access(root) != ast::access_level::FILE) {
                 refuse_at(root,
                           fmt::format("{} imports only 'build' via 'import build;'", kind_.file));
             }

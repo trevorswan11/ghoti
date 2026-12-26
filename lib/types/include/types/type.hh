@@ -409,8 +409,14 @@ struct struct_t {
     }
 
     [[nodiscard]] constexpr auto is_field_public(usize idx) const noexcept -> bool {
-        if (idx < ast_fields.size()) { return ast_fields[idx].is_public(); }
-        return idx < field_public.size() && field_public[idx];
+        return field_access(idx) == ast::access_level::EVERYWHERE;
+    }
+
+    // How far field `idx` can be used from
+    [[nodiscard]] constexpr auto field_access(usize idx) const noexcept -> ast::access_level {
+        if (idx < ast_fields.size()) { return ast_fields[idx].access(); }
+        return idx < field_public.size() && field_public[idx] ? ast::access_level::EVERYWHERE
+                                                              : ast::access_level::FILE;
     }
 
     // Whether field `idx` is `mut`, written through a shared reference to the struct

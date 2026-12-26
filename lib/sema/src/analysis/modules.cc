@@ -42,32 +42,63 @@ auto comp::modules::prelude_module() -> stdx::option<module_ref> {
     return module_ref{c_.units_[*c_.prelude_unit_], "builtin"};
 }
 
+auto comp::modules::out_of_reach_of(const mod::module_t&       from,
+                                    const mod::module_t&       owner,
+                                    ast::access_level          level,
+                                    stdx::option<ast::node_id> declared,
+                                    std::string_view           name,
+                                    const std::string&         what) const -> out_of_reach {
+    const auto&  modules{c_.ctx_.modules};
+    out_of_reach out;
+    if (level == ast::access_level::MODULE) {
+        const auto folder{modules.module_folder(owner.path)};
+        out.message = fmt::format("{} is only usable in the module '{}'",
+                                  what,
+                                  folder ? folder->filename().string() : std::string{});
+    } else if (level == ast::access_level::PACKAGE) {
+        out.message = fmt::format("{} is only usable in its own package", what);
+    } else {
+        out.message = fmt::format("{} is private to its file", what);
+    }
+
+    // The declaration is in another file, which is where the narrowest level that reaches goes
+    using enum ast::access_level;
+    const auto wanted{modules.module_folder(owner.path) && modules.reaches(MODULE, owner, from)
+                          ? MODULE
+                      : modules.reaches(PACKAGE, owner, from) ? PACKAGE
+                                                              : EVERYWHERE};
+    if (!declared) { return out; }
+    if (auto fix{sema::public_fix(owner, *declared, name, wanted)}) {
+        out.fixes.emplace_back(std::move(*fix));
+    }
+    return out;
+}
+
 auto comp::modules::module_member(const module_ref& m,
                                   std::string_view  name,
                                   const unit&       user,
                                   const source&     src) -> result<operand> {
     const auto& target{*m.target};
     const auto& uir{*target.uir};
-    const bool  own{c_.ctx_.modules.is_same_module(*target.source, *user.source)};
     for (const auto decl : uir.root_namespace().decls) {
         const auto& d{uir.decl_at(decl)};
         if (uir.string(d.name) != name) { continue; }
-        if (!own && !d.has(decl_flags::PUBLIC)) {
-            // The declaration is in another file, which is where `pub` goes
-            std::vector<diagnostic_fix> fixes;
+        if (!c_.ctx_.modules.reaches(d.access(), *target.source, *user.source)) {
             const auto written{d.node ? target.source->ast.get_as_opt<ast::decl_stmt>(*d.node)
                                       : stdx::none};
-            if (auto fix{written
-                             ? sema::public_fix(*target.source, ast::node_id{written->name}, name)
-                             : stdx::none}) {
-                fixes.emplace_back(std::move(*fix));
-            }
+            auto       hidden{out_of_reach_of(
+                *user.source,
+                *target.source,
+                d.access(),
+                written ? stdx::option<ast::node_id>{ast::node_id{written->name}} : stdx::none,
+                name,
+                fmt::format("Symbol '{}' of module '{}'", name, m.name))};
             return c_.report(user,
                              src,
                              sema::error::ILLEGAL_PRIVATE_ACCESS,
-                             fmt::format("Symbol '{}' is private to module '{}'", name, m.name),
+                             std::move(hidden.message),
                              stdx::none,
-                             std::move(fixes));
+                             std::move(hidden.fixes));
         }
 
         // A use from another module is located at the declaration it reaches
@@ -79,7 +110,9 @@ auto comp::modules::module_member(const module_ref& m,
     std::vector<std::string_view> candidates;
     for (const auto decl : uir.root_namespace().decls) {
         const auto& d{uir.decl_at(decl)};
-        if (own || d.has(decl_flags::PUBLIC)) { candidates.emplace_back(uir.string(d.name)); }
+        if (c_.ctx_.modules.reaches(d.access(), *target.source, *user.source)) {
+            candidates.emplace_back(uir.string(d.name));
+        }
     }
     const auto node{src.as_opt<ast::node_id>()};
     auto       help{node ? sema::spelling_help_for(

@@ -10,6 +10,7 @@
 #include <stdx/types.hh>
 #include <stdx/variant.hh>
 
+#include "ast/access_level.hh"
 #include "ast/attributes.hh"
 #include "ast/handle.hh"
 #include "ast/id.hh"
@@ -607,8 +608,11 @@ struct struct_expr {
         // Declared `mut`: writable through a shared reference to the struct
         bool is_mutable{false};
 
+        [[nodiscard]] constexpr auto access() const noexcept -> access_level {
+            return access_of(name->get_token_type());
+        }
         [[nodiscard]] constexpr auto is_public() const noexcept -> bool {
-            return name->get_token_type() == syntax::token_type_t::PUBLIC;
+            return access() == access_level::EVERYWHERE;
         }
         [[nodiscard]] auto explicit_alignment() const noexcept -> stdx::option<expr_handle> {
             return attribute_arg(attributes, attribute_kind::ALIGN);
@@ -722,8 +726,11 @@ struct interface_expr {
         function_handle              signature;
         stdx::option<attribute_list> attributes{};
 
+        [[nodiscard]] constexpr auto access() const noexcept -> access_level {
+            return access_of(name->get_token_type());
+        }
         [[nodiscard]] constexpr auto is_public() const noexcept -> bool {
-            return name->get_token_type() == syntax::token_type_t::PUBLIC;
+            return access() == access_level::EVERYWHERE;
         }
     };
 

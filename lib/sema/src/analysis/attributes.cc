@@ -394,8 +394,8 @@ auto attributes::check_visibility_linkage(gsl::span<const attribute_item> items,
                                           const attribute_site&           site) -> void {
     const auto item{std::ranges::find(items, attribute_kind::VISIBILITY, &attribute_item::kind)};
     if (item == items.end()) { return; }
-    const auto linked{decl_flags::PUBLIC | decl_flags::EXPORT | decl_flags::EXTERN |
-                      decl_flags::WEAK};
+    const auto linked{decl_flags::PUBLIC | decl_flags::PUBLIC_MODULE | decl_flags::PUBLIC_PACKAGE |
+                      decl_flags::EXPORT | decl_flags::EXTERN | decl_flags::WEAK};
     if (site.declared_by && (site.declared_by->flags & linked) != decl_flags::NONE) { return; }
     DISCARD(a_.comp_.report(a_.u_,
                             item->src,

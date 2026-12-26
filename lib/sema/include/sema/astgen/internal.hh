@@ -322,6 +322,8 @@ class generator {
     auto lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> void;
     auto add_root_decl(decl_info d, ast::node_id node, std::vector<pending_decl>& pending)
         -> decl_id;
+    // Reports a `pub(mod)` name at `at` in a file no module holds
+    auto check_access(ast::access_level level, ast::node_id at) -> void;
     // `owner` is the namespace's instruction, none for the module
     auto add_value_decl(const ast::decl_stmt& decl, ast::node_id node, stdx::option<inst_id> owner)
         -> decl_id;

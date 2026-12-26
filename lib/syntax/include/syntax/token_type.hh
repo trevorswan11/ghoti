@@ -172,6 +172,9 @@ enum class token_type_t : u8 {
     VOID_TYPE,
 
     PUBLIC,
+    // Never lexed: what a `pub(mod)` or `pub(package)` name is marked with
+    PUBLIC_MODULE,
+    PUBLIC_PACKAGE,
     EXTERN,
     EXPORT,
     THREADLOCAL,
