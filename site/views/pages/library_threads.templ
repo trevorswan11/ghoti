@@ -153,6 +153,20 @@ pub const config = fn(): &Config {
 		<li>A call from inside its own call would wait for itself. It panics where runtime safety is on, and is a deadlock elsewhere</li>
 		<li><code>{ "OnceCell(T)" }</code> is <code>Sync</code> when <code>T</code> is <code>Send</code> and <code>Sync</code></li>
 	</ul>
+	<h2>Permits and Barriers</h2>
+	<ul>
+		<li><code>{ "std.Semaphore" }</code> counts permits. <code>{ "new(permits)" }</code> starts it with some, <code>{ "acquire()" }</code> takes one and waits while there are none, <code>{ "try_acquire()" }</code> takes one only when it can at once, and <code>{ "release(n)" }</code> gives back <code>n</code>, one by default, from any thread</li>
+		<li><code>{ "acquire_timeout(limit)" }</code> returns whether it took a permit before the time passed. <code>{ "available()" }</code> is the count right now</li>
+		<li><code>{ "std.Barrier" }</code> holds threads back until enough have arrived: <code>{ "new(n)" }</code>, then <code>{ "wait()" }</code> on each of <code>n</code> threads blocks until all of them wait, and lets them go together. It returns <code>true</code> in one of them, the leader, and the barrier serves the next <code>n</code> the same way</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `let slots: std.Semaphore = .new(4);
+
+slots.acquire();
+defer slots.release();` }
+		</code>
+	</pre>
 	<h2>Testing a Lock</h2>
 	<p>A stress test that passes says little about a race that needs one rare order of steps. <code>{ "std.sync.testing.explore" }</code> runs a few threads one at a time and tries the orders their steps can come in. A lock is tested by giving it <code>ExplorerBackend</code>, whose every step on the word is a place where another thread may run first.</p>
 	<pre>

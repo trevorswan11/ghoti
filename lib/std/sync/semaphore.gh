@@ -1,0 +1,308 @@
+//! Counts permits that threads take and give back, and makes a thread wait while there are none.
+import std;
+@[testing] const testing = std.testing;
+
+const Backend = std.sync.Backend;
+const Duration = std.time.Duration;
+
+/// A count of permits over the backend `B`. `acquire` takes one and waits while there are none,
+/// and `release` gives some back, from any thread.
+///
+/// ```ghoti
+/// let slots: std.Semaphore = .new(4);
+///
+/// slots.acquire();
+/// defer slots.release();
+/// ```
+///
+/// - It isn't fair: a thread that asks as a permit comes back may get it ahead of one that waits
+/// - Nothing ties a permit to the thread that took it, so a `release` with no `acquire` before it
+///   just adds a permit
+pub const SemaphoreOver = fn(comptime B: type): type where B: Backend {
+    return struct {
+        permits: B.Word,
+        /// How many threads are in the slow way through `acquire`, for `release` to know
+        /// whether anyone needs a wake.
+        waiters: B.Word,
+
+        const Self = @This();
+
+        /// A semaphore with `permits` to give.
+        pub const new = fn(permits: u32): Self {
+            return .{ .permits = .new(permits), .waiters = .new(0) };
+        };
+
+        /// Takes a permit if there is one, and says whether it did.
+        pub const try_acquire = fn(&self): bool {
+            let mut left = self.permits.load(.relaxed);
+            while (left > 0) {
+                match (self.permits.compare_exchange_weak(left, left - 1, .acquire, .relaxed)) {
+                    .ok => return true,
+                    .err(|seen|) => left = seen,
+                }
+            }
+            return false;
+        };
+
+        /// Takes a permit, waiting for one while there are none.
+        pub const acquire = fn(&self): void {
+            if (self.try_acquire()) return;
+            // The count goes up before the permits are looked at again, and `release` adds its
+            // permits before it reads the count, so one of the two sees the other
+            _ = self.waiters.fetch_add(1, .seq_cst);
+            while (!self.try_acquire_strictly()) {
+                B.wait(&self.permits, 0);
+            }
+            _ = self.waiters.fetch_sub(1, .seq_cst);
+        };
+
+        /// Takes a permit, waiting at most `limit` for one. Returns whether it took one.
+        pub const acquire_timeout = fn(&self, limit: Duration): bool {
+            if (self.try_acquire()) return true;
+            let deadline = Deadline.after(limit);
+            _ = self.waiters.fetch_add(1, .seq_cst);
+            let mut took = self.try_acquire_strictly();
+            while (!took) {
+                let in_time = B.wait_for(&self.permits, 0, deadline.left());
+                took = self.try_acquire_strictly();
+                if (!in_time or deadline.passed()) break;
+            }
+            _ = self.waiters.fetch_sub(1, .seq_cst);
+            return took;
+        };
+
+        /// Gives back `count` permits, and wakes threads that wait for one.
+        pub const release = fn(&self, count: u32 = 1): void {
+            if (count == 0) return;
+            let before = self.permits.fetch_add(count, .seq_cst);
+            if (@runtimeSafety() and before > std.math.max_int(u32) - count) {
+                @panic("a semaphore was given more permits than it can count");
+            }
+            if (self.waiters.load(.seq_cst) == 0) return;
+            if (count == 1) B.wake_one(&self.permits) else B.wake_all(&self.permits);
+        };
+
+        /// How many permits there are right now, which may change before the caller looks.
+        pub const available = fn(&self): u32 {
+            return self.permits.load(.relaxed);
+        };
+
+        /// `try_acquire` with the ordering the handshake with `release` needs.
+        const try_acquire_strictly = fn(&self): bool {
+            let mut left = self.permits.load(.seq_cst);
+            while (left > 0) {
+                match (self.permits.compare_exchange_weak(left, left - 1, .seq_cst, .seq_cst)) {
+                    .ok => return true,
+                    .err(|seen|) => left = seen,
+                }
+            }
+            return false;
+        };
+    };
+};
+
+/// When a timed wait gives up. Where there is no clock it never does by itself, and the
+/// backend's own answer ends the wait.
+const Deadline = struct {
+    limit: Duration,
+    start: if (HAS_CLOCK) std.time.Instant else void,
+
+    const HAS_CLOCK = @cfgValue(std.os.HAS_BACKEND);
+
+    const after = fn(limit: Duration): Deadline {
+        if comptime {
+            return .{ .limit = limit, .start = undefined };
+        } else {
+            return .{ .limit = limit, .start = if (HAS_CLOCK) std.time.Instant.now() else {} };
+        }
+    };
+
+    /// How long is left to wait.
+    const left = fn(&self): Duration {
+        if comptime (!HAS_CLOCK) return self.limit;
+        let spent = self.start.elapsed();
+        return if (spent >= self.limit) .ZERO else .{ .nanos = self.limit.nanos - spent.nanos };
+    };
+
+    const passed = fn(&self): bool {
+        if comptime (!HAS_CLOCK) return false;
+        return self.start.elapsed() >= self.limit;
+    };
+};
+
+impl(B: type) std.Deinit for SemaphoreOver(B) where B: Backend {
+    const TRIVIAL: bool = true;
+
+    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        _ = self;
+    };
+}
+
+@[testing] const Spun = SemaphoreOver(std.sync.SpinBackend);
+
+test SemaphoreOver "gives out the permits it has, and the ones it gets back" {
+    let slots: Spun = .new(2);
+    testing.expect_equal(slots.available(), 2)?;
+    slots.acquire();
+    testing.expect(slots.try_acquire())?;
+    testing.expect(!slots.try_acquire(), "both are out")?;
+    slots.release();
+    testing.expect_equal(slots.available(), 1)?;
+    slots.release(3);
+    slots.release(0);
+    testing.expect_equal(slots.available(), 4)?;
+    slots.acquire();
+    testing.expect_equal(slots.available(), 3)?;
+}
+
+test SemaphoreOver "counts at compile time, and is shared between threads" {
+    const left = fn(): u32 {
+        let slots: Spun = .new(1);
+        slots.acquire();
+        let refused = !slots.try_acquire();
+        slots.release(2);
+        return slots.available() + @intFromBool(refused);
+    }();
+    testing.expect_equal(left, 3)?;
+    comptime testing.expect(@implements(Spun, std.Sync))?;
+    comptime testing.expect(@implements(Spun, std.Send))?;
+    comptime testing.expect(!@implements(Spun, std.Copy))?;
+}
+
+@cfg (std.os.HAS_BACKEND) {
+    /// A count of permits that threads take and give back.
+    pub const Semaphore = SemaphoreOver(std.sync.OsBackend);
+
+    @[testing] let doors: Semaphore = .new(0);
+    @[testing] let inside: std.Atomic(u32) = .new(0);
+    @[testing] let most: std.Atomic(u32) = .new(0);
+
+    test Semaphore "lets in as many threads at once as it has permits" {
+        const THREADS = 8;
+        const PERMITS = 3;
+        inside.store(0, .relaxed);
+        most.store(0, .relaxed);
+        let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
+        for (0..THREADS) |i| {
+            running[i] = .some(std.thread.spawn(
+                testing.allocator,
+                fn(): void {
+                    for (0..200) |_| {
+                        doors.acquire();
+                        let now = inside.fetch_add(1, .seq_cst) + 1;
+                        _ = most.fetch_max(now, .seq_cst);
+                        std.thread.yield_now();
+                        _ = inside.fetch_sub(1, .seq_cst);
+                        doors.release();
+                    }
+                },
+                .{ .stack_size = 64 * 1024 },
+            )?);
+        }
+        // The threads wait until the permits are given, all at once
+        doors.release(PERMITS);
+        for (0..THREADS) |i| {
+            (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        }
+        testing.expect(most.load(.relaxed) <= PERMITS)?;
+        testing.expect(most.load(.relaxed) > 0)?;
+        testing.expect_equal(doors.available(), PERMITS)?;
+        for (0..PERMITS) |_| {
+            doors.acquire();
+        }
+    }
+
+    test Semaphore "gives up a timed wait for a permit that doesn't come" {
+        let none: Semaphore = .new(0);
+        let start = std.time.Instant.now();
+        testing.expect(!none.acquire_timeout(.from_millis(20)))?;
+        testing.expect(start.elapsed() >= Duration.from_millis(20))?;
+        testing.expect(!none.acquire_timeout(.ZERO))?;
+        none.release();
+        testing.expect(none.acquire_timeout(.from_secs(60)))?;
+        testing.expect_equal(none.available(), 0)?;
+    }
+
+    @[testing] const explorer = std.sync.testing;
+    @[testing] const Explored = SemaphoreOver(explorer.ExplorerBackend);
+
+    test SemaphoreOver "never gives a permit twice and loses no waiter, in every order" {
+        let mut slots: Explored = .new(0);
+        let mut holding: u32 = 0;
+        let mut done: u32 = 0;
+        // Three threads and one permit, which the body gives once they may already wait
+        _ = explorer.explore(
+            testing.allocator,
+            .{},
+            fn(run: &mut explorer.Run): void |&mut slots, &mut holding, &mut done| {
+                slots = .new(0);
+                holding = 0;
+                done = 0;
+                for (0..2) |_| {
+                    _ = run.spawn(fn(): void |&slots, &mut holding, &mut done| {
+                        slots.acquire();
+                        holding += 1;
+                        explorer.pause();
+                        explorer.check(holding == 1, "one permit was given to two threads");
+                        holding -= 1;
+                        done += 1;
+                        slots.release();
+                    });
+                }
+                slots.release();
+            },
+        )?;
+        testing.expect_equal(done, 2)?;
+        testing.expect_equal(slots.available(), 1)?;
+    }
+
+    test SemaphoreOver "wakes every waiter that a release of several permits can serve" {
+        let mut slots: Explored = .new(0);
+        let mut done: u32 = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{},
+            fn(run: &mut explorer.Run): void |&mut slots, &mut done| {
+                slots = .new(0);
+                done = 0;
+                for (0..2) |_| {
+                    _ = run.spawn(fn(): void |&slots, &mut done| {
+                        slots.acquire();
+                        done += 1;
+                    });
+                }
+                slots.release(2);
+            },
+        )?;
+        testing.expect_equal(done, 2)?;
+        testing.expect_equal(slots.available(), 0)?;
+    }
+
+    test SemaphoreOver "ends a timed wait with a permit or without, and never with half of one" {
+        let mut slots: Explored = .new(0);
+        let mut took: u32 = 0;
+        let mut gave_up: u32 = 0;
+        _ = explorer.explore(
+            testing.allocator,
+            .{},
+            fn(run: &mut explorer.Run): void |&mut slots, &mut took, &mut gave_up| {
+                slots = .new(0);
+                let waiter = run.spawn(fn(): void |&slots, &mut took, &mut gave_up| {
+                    if (slots.acquire_timeout(.from_secs(3600))) {
+                        took += 1;
+                        slots.release();
+                    } else {
+                        gave_up += 1;
+                    }
+                });
+                // A step for the waiter to reach its wait in, before the permit is on its way
+                explorer.pause();
+                slots.release();
+                waiter.join();
+                explorer.check(slots.available() == 1, "a permit was lost or made");
+                explorer.check(slots.waiters.load(.relaxed) == 0, "a waiter is still counted");
+            },
+        )?;
+        testing.expect(took > 0 and gave_up > 0)?;
+    }
+}

@@ -110,6 +110,8 @@ test {
     pub const RwLock = sync.RwLock;
     pub const Once = sync.Once;
     pub const OnceCell = sync.OnceCell;
+    pub const Semaphore = sync.Semaphore;
+    pub const Barrier = sync.Barrier;
 }
 
 @cfg (os.HAS_BACKEND) {
