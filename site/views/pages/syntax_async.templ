@@ -62,7 +62,7 @@ pub const main = fn(): void {
 	</ul>
 	<pre>
 		<code class="language-ghoti">
-			{ `const countdown = async gen fn(ev: &mut Loop, from: u32): u32 {
+			{ `const countdown = async gen fn(ev: &Loop, from: u32): u32 {
     let mut n = from;
     while (n > 0) {
         std.async.sleep(ev, .millis(100)).await;
@@ -71,7 +71,7 @@ pub const main = fn(): void {
     }
 };
 
-const launch = async fn(ev: &mut Loop): u32 {
+const launch = async fn(ev: &Loop): u32 {
     let mut ticks: u32 = 0;
     for (countdown(ev, 3)) |n| .await {
         _ = std.io.print("{}\n", n);

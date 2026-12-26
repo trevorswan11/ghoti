@@ -196,11 +196,11 @@ pub const Address = union(enum) {
 
     /// A listening TCP socket that accepts incoming connections
     @[move_only] pub const TcpListener = struct {
-        ev: &mut Loop,
+        ev: &Loop,
         fd: Handle,
 
         /// Binds to `addr` and begins listening immediately
-        pub const bind = fn(ev: &mut Loop, addr: Address): Result(TcpListener, Error) {
+        pub const bind = fn(ev: &Loop, addr: Address): Result(TcpListener, Error) {
             let fd = bound(addr, sys.SOCK_STREAM)?;
             errdefer _ = sys.close(fd);
             sys.listen(fd, 128).map_err(Error.from_os)?;
@@ -239,11 +239,11 @@ pub const Address = union(enum) {
 
     /// A TCP connection
     @[move_only] pub const TcpStream = struct {
-        ev: &mut Loop,
+        ev: &Loop,
         fd: Handle,
 
         /// Connects to `addr`
-        pub const connect = async fn(ev: &mut Loop, addr: Address): Result(TcpStream, Error) {
+        pub const connect = async fn(ev: &Loop, addr: Address): Result(TcpStream, Error) {
             let fd = sys.socket(family_of(addr), sys.SOCK_STREAM).map_err(Error.from_os)?;
             errdefer fd_ops.close(ev, fd);
             let sa = Sockaddr.of(addr);
@@ -318,10 +318,10 @@ pub const Address = union(enum) {
 
     /// A UDP socket for sending and receiving datagrams
     @[move_only] pub const UdpSocket = struct {
-        ev: &mut Loop,
+        ev: &Loop,
         fd: Handle,
 
-        pub const bind = fn(ev: &mut Loop, addr: Address): Result(UdpSocket, Error) {
+        pub const bind = fn(ev: &Loop, addr: Address): Result(UdpSocket, Error) {
             return .ok(.{ .ev = ev, .fd = bound(addr, sys.SOCK_DGRAM)? });
         };
 
@@ -365,7 +365,7 @@ pub const Address = union(enum) {
     const Socket = sys.Socket;
 
     /// Creates an overlapped socket associated with `ev`, closing it if association fails
-    const loop_socket = fn(ev: &mut Loop, family: u16, kind: u32): Result(Socket, Error) {
+    const loop_socket = fn(ev: &Loop, family: u16, kind: u32): Result(Socket, Error) {
         let s = sys.socket(family, kind).map_err(Error.from_os)?;
         errdefer sys.close_socket(s);
         ev.associate(sys.socket_handle(s))?;
@@ -373,7 +373,7 @@ pub const Address = union(enum) {
     };
 
     /// Creates an overlapped socket associated with `ev` and bound to `addr`
-    const bound_socket = fn(ev: &mut Loop, addr: Address, kind: u32): Result(Socket, Error) {
+    const bound_socket = fn(ev: &Loop, addr: Address, kind: u32): Result(Socket, Error) {
         let s = loop_socket(ev, family_of(addr), kind)?;
         errdefer sys.close_socket(s);
         let sa = Sockaddr.of(addr);
@@ -388,14 +388,14 @@ pub const Address = union(enum) {
     };
 
     /// Waits for incoming data on `s` and receives it into `buf`
-    const receive = async fn(ev: &mut Loop, s: Socket, buf: []mut u8): Result(usize, Error) {
+    const receive = async fn(ev: &Loop, s: Socket, buf: []mut u8): Result(usize, Error) {
         let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
         sys.start_recv(s, buf, ^mut op.overlapped).map_err(Error.from_os)?;
         return ev.completed(&mut op).await;
     };
 
     /// Sends up to `buf.len` bytes on `s` and returns the count sent
-    const send_some = async fn(ev: &mut Loop, s: Socket, buf: []u8): Result(usize, Error) {
+    const send_some = async fn(ev: &Loop, s: Socket, buf: []u8): Result(usize, Error) {
         let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
         sys.start_send(s, buf, ^mut op.overlapped).map_err(Error.from_os)?;
         return ev.completed(&mut op).await;
@@ -403,12 +403,12 @@ pub const Address = union(enum) {
 
     /// A listening TCP socket that accepts incoming connections
     @[move_only] pub const TcpListener = struct {
-        ev: &mut Loop,
+        ev: &Loop,
         s: Socket,
         family: u16,
 
         /// Binds to `addr` and begins listening immediately
-        pub const bind = fn(ev: &mut Loop, addr: Address): Result(TcpListener, Error) {
+        pub const bind = fn(ev: &Loop, addr: Address): Result(TcpListener, Error) {
             let s = bound_socket(ev, addr, sys.SOCK_STREAM)?;
             errdefer sys.close_socket(s);
             sys.listen(s, 128).map_err(Error.from_os)?;
@@ -450,11 +450,11 @@ pub const Address = union(enum) {
 
     /// A TCP connection
     @[move_only] pub const TcpStream = struct {
-        ev: &mut Loop,
+        ev: &Loop,
         s: Socket,
 
         /// Connects to `addr`
-        pub const connect = async fn(ev: &mut Loop, addr: Address): Result(TcpStream, Error) {
+        pub const connect = async fn(ev: &Loop, addr: Address): Result(TcpStream, Error) {
             // `ConnectEx` requires the socket to be bound first, so bind to an ephemeral port.
             let here = match (addr) {
                 .ipv4 => Address.any(0),
@@ -527,10 +527,10 @@ pub const Address = union(enum) {
 
     /// A UDP socket for sending and receiving datagrams
     @[move_only] pub const UdpSocket = struct {
-        ev: &mut Loop,
+        ev: &Loop,
         s: Socket,
 
-        pub const bind = fn(ev: &mut Loop, addr: Address): Result(UdpSocket, Error) {
+        pub const bind = fn(ev: &Loop, addr: Address): Result(UdpSocket, Error) {
             return .ok(.{ .ev = ev, .s = bound_socket(ev, addr, sys.SOCK_DGRAM)? });
         };
 
@@ -588,7 +588,7 @@ pub const Address = union(enum) {
     /// Error set for the echo test, including task allocation failures and failed checks
     @[testing] const EchoError = Error || std.mem.AllocError || testing.Failure;
 
-    @[testing] const echo_client = async fn(ev: &mut Loop): Result(bool, EchoError) {
+    @[testing] const echo_client = async fn(ev: &Loop): Result(bool, EchoError) {
         let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
         defer listener.close();
         let addr = listener.local_address()?;
@@ -624,7 +624,7 @@ pub const Address = union(enum) {
     };
 
     @[testing]
-    const send_lines = async fn(ev: &mut Loop, addr: Address, text: []u8): Result(void, Error) {
+    const send_lines = async fn(ev: &Loop, addr: Address, text: []u8): Result(void, Error) {
         let mut client = TcpStream.connect(ev, addr).await?;
         defer client.close();
         client.write_all(text).await?;
@@ -632,7 +632,7 @@ pub const Address = union(enum) {
         return .ok;
     };
 
-    @[testing] const lines_over_tcp = async fn(ev: &mut Loop): Result(usize, EchoError) {
+    @[testing] const lines_over_tcp = async fn(ev: &Loop): Result(usize, EchoError) {
         let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
         defer listener.close();
         let addr = listener.local_address()?;
@@ -681,7 +681,7 @@ pub const Address = union(enum) {
         testing.expect(ev.run(echo_client(&mut ev))??)?;
     }
 
-    @[testing] const refused = async fn(ev: &mut Loop): Result(void, Error) {
+    @[testing] const refused = async fn(ev: &Loop): Result(void, Error) {
         let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
         let addr = listener.local_address()?;
         listener.close();
@@ -697,8 +697,7 @@ pub const Address = union(enum) {
     }
 
     /// Verifies that a timed-out read leaves `buf` intact and a later read receives late data
-    @[testing]
-    const cancelled_read = async fn(ev: &mut Loop): Result(bool, Error || testing.Failure) {
+    @[testing] const cancelled_read = async fn(ev: &Loop): Result(bool, Error || testing.Failure) {
         let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
         defer listener.close();
         let addr = listener.local_address()?;
@@ -725,7 +724,7 @@ pub const Address = union(enum) {
         testing.expect(ev.run(cancelled_read(&mut ev))??)?;
     }
 
-    @[testing] const udp_round = async fn(ev: &mut Loop): Result(bool, Error) {
+    @[testing] const udp_round = async fn(ev: &Loop): Result(bool, Error) {
         let mut a = UdpSocket.bind(ev, Address.localhost(0))?;
         defer a.close();
         let mut b = UdpSocket.bind(ev, Address.localhost(0))?;

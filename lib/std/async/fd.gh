@@ -18,7 +18,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
 
     /// Reads available bytes from `fd` into `buf`, waiting until ready; returns `.none` at EOF
     pub const read = async fn(
-        ev: &mut Loop,
+        ev: &Loop,
         fd: Handle,
         buf: []mut u8,
     ): Result(Option(usize), Error) {
@@ -32,7 +32,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     };
 
     /// Writes part of `buf` to `fd`, waiting until writable, and returns the byte count written
-    pub const write = async fn(ev: &mut Loop, fd: Handle, buf: []u8): Result(usize, Error) {
+    pub const write = async fn(ev: &Loop, fd: Handle, buf: []u8): Result(usize, Error) {
         loop {
             match (sys.write(fd, buf)) {
                 .ok(|n|) => return .ok(n),
@@ -44,7 +44,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
 
     /// Sends part of `buf` on the connected socket `fd`, waiting until writable.
     /// Returns `.broken_pipe` instead of raising a signal if the peer closed the connection.
-    pub const send = async fn(ev: &mut Loop, fd: Handle, buf: []u8): Result(usize, Error) {
+    pub const send = async fn(ev: &Loop, fd: Handle, buf: []u8): Result(usize, Error) {
         loop {
             match (sys.send(fd, buf)) {
                 .ok(|n|) => return .ok(n),
@@ -55,7 +55,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     };
 
     /// Sends all of `buf` on the connected socket `fd`
-    pub const send_all = async fn(ev: &mut Loop, fd: Handle, buf: []u8): Result(void, Error) {
+    pub const send_all = async fn(ev: &Loop, fd: Handle, buf: []u8): Result(void, Error) {
         let mut done: usize = 0;
         while (done < buf.len) {
             done += send(ev, fd, buf[done..]).await?;
@@ -64,7 +64,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     };
 
     /// Writes all of `buf` to `fd`
-    pub const write_all = async fn(ev: &mut Loop, fd: Handle, buf: []u8): Result(void, Error) {
+    pub const write_all = async fn(ev: &Loop, fd: Handle, buf: []u8): Result(void, Error) {
         let mut done: usize = 0;
         while (done < buf.len) {
             done += write(ev, fd, buf[done..]).await?;
@@ -73,7 +73,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     };
 
     /// Closes `fd`; no task may be waiting on it.
-    pub const close = fn(ev: &mut Loop, fd: Handle): void {
+    pub const close = fn(ev: &Loop, fd: Handle): void {
         ev.forget(fd);
         _ = sys.close(fd);
     };
@@ -85,7 +85,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
 
     /// One end of a pipe
     @[move_only] pub const PipeEnd = struct {
-        ev: &mut Loop,
+        ev: &Loop,
         fd: Handle,
 
         /// Closes this pipe end. No read or write may be in progress.
@@ -122,7 +122,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     };
 
     /// Creates a non-blocking pipe attached to `ev`
-    pub const pipe = fn(ev: &mut Loop): Result(Pipe, Error) {
+    pub const pipe = fn(ev: &Loop): Result(Pipe, Error) {
         let ends = sys.pipe().map_err(Error.from_os)?;
         return .ok(.{
             .reader = .{ .ev = ev, .fd = ends[0] },
@@ -147,7 +147,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
 
     /// Reads from overlapped handle `h` into `buf`, waiting for completion; returns `.none` at EOF
     pub const read = async fn(
-        ev: &mut Loop,
+        ev: &Loop,
         h: Handle,
         buf: []mut u8,
     ): Result(Option(usize), Error) {
@@ -159,14 +159,14 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     };
 
     /// Writes part of `buf` to overlapped handle `h` and returns the byte count written
-    pub const write = async fn(ev: &mut Loop, h: Handle, buf: []u8): Result(usize, Error) {
+    pub const write = async fn(ev: &Loop, h: Handle, buf: []u8): Result(usize, Error) {
         let mut op: iocp.Completion = .{ .handle = h };
         sys.start_write(h, buf, ^mut op.overlapped).map_err(Error.from_os)?;
         return ev.completed(&mut op).await;
     };
 
     /// Writes all of `buf` to `h`
-    pub const write_all = async fn(ev: &mut Loop, h: Handle, buf: []u8): Result(void, Error) {
+    pub const write_all = async fn(ev: &Loop, h: Handle, buf: []u8): Result(void, Error) {
         let mut done: usize = 0;
         while (done < buf.len) {
             done += write(ev, h, buf[done..]).await?;
@@ -175,7 +175,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     };
 
     /// Closes `h`; no read or write may be in progress.
-    pub const close = fn(ev: &mut Loop, h: Handle): void {
+    pub const close = fn(ev: &Loop, h: Handle): void {
         _ = ev;
         _ = sys.close(h);
     };
@@ -187,7 +187,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
 
     /// One end of a pipe
     @[move_only] pub const PipeEnd = struct {
-        ev: &mut Loop,
+        ev: &Loop,
         h: Handle,
 
         /// Closes this pipe end. No read or write may be in progress.
@@ -224,7 +224,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     };
 
     /// Creates an overlapped pipe associated with `ev`
-    pub const pipe = fn(ev: &mut Loop): Result(Pipe, Error) {
+    pub const pipe = fn(ev: &Loop): Result(Pipe, Error) {
         let ends = sys.pipe().map_err(Error.from_os)?;
         errdefer {
             _ = sys.close(ends[0]);
@@ -240,7 +240,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
 }
 
 @cfg (std.os.HAS_BACKEND) {
-    @[testing] const through_pipe = async fn(ev: &mut Loop): Result(bool, Error) {
+    @[testing] const through_pipe = async fn(ev: &Loop): Result(bool, Error) {
         let mut ends = pipe(ev)?;
         defer ends.reader.close();
         ends.writer.write_all("piped").await?;
@@ -260,7 +260,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         testing.expect(ev.run(through_pipe(&mut ev))??)?;
     }
 
-    @[testing] const piped_lines = async fn(ev: &mut Loop): Result(bool, Error) {
+    @[testing] const piped_lines = async fn(ev: &Loop): Result(bool, Error) {
         let mut ends = pipe(ev)?;
         defer ends.reader.close();
         ends.writer.write_all("one\ntwo\nthree\n").await?;
