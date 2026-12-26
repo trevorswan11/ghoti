@@ -1028,6 +1028,12 @@ impl builtin.Future for ReadyFor {
 
         const Self = @This();
 
+        /// The handle for a task an executor has started: `core` is the first thing in its
+        /// record of the task, and `output` is where the task's output goes
+        pub const from_core = fn(core: ^mut TaskCore, output: ^mut Option(T)): Self {
+            return .{ .core = core, .output = output };
+        };
+
         /// Waits for the task to finish and returns its output
         pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
             let join = self.core.join;

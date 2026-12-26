@@ -810,6 +810,44 @@ pub const Run = struct {
     };
 };
 
+/// The exploration whose threads `VirtualWorkers` starts its workers as
+let mut workers_run: ^mut Run = nullptr;
+
+/// Workers that are threads of an exploration, for testing what is written over
+/// `std.thread.Workers`, such as a pool. The body of the exploration calls `attach` with its
+/// `Run` before anything starts a worker.
+pub const VirtualWorkers = struct {
+    /// Says which exploration the workers started from here on belong to
+    pub const attach = fn(run: &mut Run): void {
+        workers_run = ^mut *run;
+    };
+};
+
+impl std.thread.Workers for VirtualWorkers {
+    const Backend = ExplorerBackend;
+    const Handle = VirtualThread;
+
+    pub const start = fn(
+        _: Allocator,
+        entry: std.thread.WorkerEntry,
+        _: std.Option([]u8),
+        _: usize,
+    ): std.Option(Handle) {
+        return .some(workers_run.spawn(fn(): void |entry| {
+            let run = entry.run;
+            run(entry.at);
+        }));
+    };
+
+    pub const join = fn(handle: Handle): void {
+        handle.join();
+    };
+
+    pub const default_threads = fn(): usize {
+        return 2;
+    };
+}
+
 /// Runs `body` once for each schedule of the threads it spawns, and returns how many there
 /// were, or the first one that failed.
 ///
