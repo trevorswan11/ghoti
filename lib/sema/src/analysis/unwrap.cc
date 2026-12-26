@@ -541,9 +541,33 @@ auto unwrap::analyze_unwrap_branch(inst_id inst) -> result<operand> {
     const auto& node{a_.u_.source->ast.get_as<ast::if_expr>(*src.as_opt<ast::node_id>())};
     const auto  cond_src{as_inst(cond_ref).transform([&](inst_id i) { return a_.src_of(i); })};
 
-    const auto op{TRY(a_.resolve_value(cond_ref, src))};
+    // `if comptime (x) |v|` branches while compiling, so what it unwraps is known there too
+    const auto not_known{[&] {
+        return a_.comp_.report_runtime_need(
+            a_.u_,
+            cond_src.value_or(src),
+            sema::error::COMPTIME_EVALUATION_FAILED,
+            "Comptime if condition could not be evaluated at compile time");
+    }};
+    const auto op{TRY([&] -> result<operand> {
+        if (!node.comptime_condition) { return a_.resolve_value(cond_ref, src); }
+        auto known{[&] {
+            const auto scope{a_.comptime_scope()};
+            return a_.reevaluate(cond_ref, cond_src.value_or(src));
+        }()};
+        if (!known && known.error() == stop::RUNTIME) { return not_known(); }
+        return known;
+    }())};
     const auto shape{TRY(capture_shape(op, node.else_capture, "if", cond_src.value_or(src), src))};
-    const auto flow{TRY(emit_flow(cond_ref, op, shape, src))};
+    const auto flow{TRY([&] -> result<flow_result> {
+        if (!node.comptime_condition) { return emit_flow(cond_ref, op, shape, src); }
+        auto known{[&] {
+            const auto scope{a_.comptime_scope()};
+            return comptime_flow(cond_ref, op, shape, src);
+        }()};
+        if (!known && known.error() == stop::RUNTIME) { return not_known(); }
+        return known;
+    }())};
 
     // At compile time only the arm `branch` picks is analyzed
     if (flow.known) {

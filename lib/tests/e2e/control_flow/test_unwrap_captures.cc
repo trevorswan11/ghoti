@@ -152,6 +152,28 @@ TEST_CASE("captures fold in constants, `if comptime`, and `unroll while`") {
     )")) == 13 + 14 + 3 + 7 + 60);
 }
 
+TEST_CASE("what `if comptime` unwraps is a compile-time value in its arm") {
+    CHECK(helpers::compile_and_run(fmt::format("{}{}", PRELUDE, R"(
+        const twice = fn(comptime n: i32): i32 {
+            if comptime (mk(n)) |v| {
+                const doubled = v * 2;
+                const Sized = [@intCast(usize, v)]u8;
+                return doubled + comptime (v + 1) + @intCast(i32, @sizeOf(Sized));
+            }
+            return 0;
+        };
+        pub const main = fn(): i32 { return twice(3); };
+    )")) == 6 + 4 + 3);
+
+    // A parameter unwrapped while compiling is a compile-time one, so it takes no runtime value
+    expect_error("const f = fn(o: O): i32 { if comptime (o) |v| { return v; } return 0; };"
+                 "pub const main = fn(): i32 { let mut o: O = mk(1); o = mk(2); return f(o); };",
+                 sema::error::COMPTIME_EVALUATION_FAILED);
+    expect_error("pub const main = fn(): i32 { let mut o: O = mk(1); o = mk(2); "
+                 "if comptime (o) |v| { return v; } return 0; };",
+                 sema::error::COMPTIME_EVALUATION_FAILED);
+}
+
 TEST_CASE("misused `if` / `while` captures are errors") {
     expect_error("const f = fn(o: O): void { if (o) { } };", sema::error::ILLEGAL_UNWRAP_CAPTURE);
     expect_error("const f = fn(o: O): void { while (o) { break; } };",
