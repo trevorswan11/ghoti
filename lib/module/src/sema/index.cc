@@ -485,6 +485,21 @@ auto module_index::future_of(ast::node_id name) const -> stdx::option<const show
     return found->second;
 }
 
+auto keep_fuller(std::string& held, std::string shown) -> void {
+    const auto rank{[](const std::string& text) { return std::pair{text.size(), text}; }};
+    if (rank(held) < rank(shown)) { held = std::move(shown); }
+}
+
+auto module_index::set_borrows(ast::node_id name, std::string shown) -> void {
+    keep_fuller(borrows_[name.get_index()], std::move(shown));
+}
+
+auto module_index::borrows_of(ast::node_id name) const -> stdx::option<std::string_view> {
+    const auto found{borrows_.find(name.get_index())};
+    if (found == borrows_.end()) { return stdx::none; }
+    return found->second;
+}
+
 auto module_index::adopt_values(const module_index&                               older,
                                 const ankerl::unordered_dense::map<usize, usize>& now_at) -> void {
     for (const auto& [node, shown] : older.values_) {
@@ -498,6 +513,10 @@ auto module_index::adopt_values(const module_index&                             
     for (const auto& [node, future] : older.futures_) {
         const auto moved{now_at.find(node)};
         if (moved != now_at.end()) { futures_.try_emplace(moved->second, future); }
+    }
+    for (const auto& [node, shown] : older.borrows_) {
+        const auto moved{now_at.find(node)};
+        if (moved != now_at.end()) { keep_fuller(borrows_[moved->second], shown); }
     }
 }
 

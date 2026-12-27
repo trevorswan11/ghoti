@@ -480,6 +480,7 @@ struct region_decl {
     std::string             name; // without its `'`
     source_span             at{};
     std::vector<region_ref> bounds{}; // what it outlives
+    bool                    used{false};
 };
 
 // `where 'f: 'ev`, on a region a scope further out declares
@@ -578,6 +579,7 @@ class module_t {
     // What a reference, a slice or a `self` borrows from, or a type's name is given
     [[nodiscard]] auto regions_named_by(inst_id inst) const -> gsl::span<const region_ref>;
     auto               set_named_regions(inst_id inst, std::vector<region_ref> regions) -> void;
+    [[nodiscard]] auto names_regions() const noexcept -> bool { return !named_regions_.empty(); }
     // `'r` as the source spells it
     [[nodiscard]] auto region_name(const region_ref& region) const -> std::string;
 

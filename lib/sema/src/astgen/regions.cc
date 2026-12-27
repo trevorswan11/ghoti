@@ -68,8 +68,9 @@ auto generator::open_regions(const std::vector<ast::region_param>& params)
                               fmt::format("'{}", region.name),
                               previous->start);
         }
+        // One already reported isn't also unused
         list.declared.emplace_back<region_decl>(
-            {.name = std::string{region.name}, .at = region.span()});
+            {.name = std::string{region.name}, .at = region.span(), .used = previous.has_value()});
     }
     const auto scope{out_.add_region_scope(std::move(list))};
     region_scopes_.emplace_back(scope);
@@ -87,6 +88,32 @@ auto generator::open_regions(const std::vector<ast::region_param>& params)
     return scope;
 }
 
+auto generator::report_unused_regions(stdx::option<region_scope_id> scope) -> void {
+    if (!scope) { return; }
+    for (const auto& region : out_.region_scope_at(*scope).declared) {
+        if (region.used || region.name == "static" || region.name == "self") { continue; }
+        report(region.at.start,
+               sema::error::UNUSED_REGION,
+               "Region `'{0}` is declared and nothing borrows from it; remove it, or name it where "
+               "something does, as in `&'{0} T`",
+               region.name);
+    }
+}
+
+auto generator::may_hold_pointer(gsl::span<const inst_id> type) const -> bool {
+    return std::ranges::any_of(type, [&](inst_id inst) {
+        switch (out_.tag_of(inst)) {
+        case tag::ref_type:
+        case tag::slice_type:
+        case tag::array_type:
+        case tag::int_type:
+        case tag::int_value:
+        case tag::yield:      return false;
+        default:              return true;
+        }
+    });
+}
+
 auto generator::resolve_region(const ast::region_name& region, region_use use)
     -> stdx::option<region_ref> {
     if (region.is_static()) { return region_ref{.kind = region_kind::STATIC, .at = region.span()}; }
@@ -102,6 +129,7 @@ auto generator::resolve_region(const ast::region_name& region, region_use use)
     }
     if (auto found{find_region(region.name)}) {
         found->at = region.span();
+        out_.region_scope_at_mut(found->scope).declared[found->index].used = true;
         return found;
     }
     report(region.at,
@@ -165,6 +193,10 @@ auto generator::lower_region_bounds(const std::vector<ast::where_item>&   items,
                 d.with_fix(std::move(fix->title), std::move(fix->edits), fix->applicability);
             }
             diags_.emplace_back(std::move(d));
+            DISCARD(find_region(item.region->name).transform([&](const region_ref& region) {
+                out_.region_scope_at_mut(region.scope).declared[region.index].used = true;
+                return true;
+            }));
             continue;
         }
 

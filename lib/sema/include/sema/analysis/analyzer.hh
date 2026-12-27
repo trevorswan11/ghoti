@@ -559,6 +559,10 @@ class analyzer {
     }
     // Reports by-value reads of locals that hold no value on some path to the read
     auto check_definedness(gsl::span<const inst_id> body, bool evaluated = false) -> void;
+    // Notes what the function's result borrows from, for hover
+    auto note_borrows() -> void;
+    // Checks that `named` is a type declaring as many regions as `inst` gives it
+    [[nodiscard]] auto check_region_arity(inst_id inst, const operand& named) -> result<void>;
     // Why an evaluation of `body` that needed runtime failed: a read of a local holding no value
     [[nodiscard]] auto explain_failed_eval(gsl::span<const inst_id> body, stop why) -> stop;
     // A `mut?` call's result, its `mut?` views resolved to `mut`'s

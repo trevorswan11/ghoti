@@ -128,6 +128,9 @@ struct shown_future {
 };
 
 // What analysis found out about the names in one module
+// Keeps the longer of two descriptions, so the order they come in never matters
+auto keep_fuller(std::string& held, std::string shown) -> void;
+
 class module_index {
   public:
     // Records a name, replacing what an earlier record said of the same text
@@ -161,6 +164,9 @@ class module_index {
     // Records what a call of the `async fn` or `gen fn` declared at the name node `name` gives
     auto               set_future(ast::node_id name, shown_future future) -> void;
     [[nodiscard]] auto future_of(ast::node_id name) const -> stdx::option<const shown_future&>;
+    // Records what the result of the function named at `name` borrows from, by any of its instances
+    auto               set_borrows(ast::node_id name, std::string shown) -> void;
+    [[nodiscard]] auto borrows_of(ast::node_id name) const -> stdx::option<std::string_view>;
     // Takes each value, layout and future of `older` this index lacks, at the node `now_at` says
     auto adopt_values(const module_index&                               older,
                       const ankerl::unordered_dense::map<usize, usize>& now_at) -> void;
@@ -188,6 +194,8 @@ class module_index {
     ankerl::unordered_dense::map<usize, shown_layout> layouts_;
     // Per `async fn` or `gen fn` declaration's name node, what a call gives
     ankerl::unordered_dense::map<usize, shown_future> futures_;
+    // Per function declaration's name node, what its result borrows from
+    ankerl::unordered_dense::map<usize, std::string> borrows_;
 };
 
 // The span a written name's own identifier covers: a `m.T` type's is its member's

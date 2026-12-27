@@ -40,6 +40,7 @@
 #include "module/sema/error.hh"
 #include "module/sema/side_tables.hh"
 #include "modules.hh"
+#include "region_slots.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
@@ -61,6 +62,12 @@
 namespace ghoti::sema::analysis {
 
 namespace {
+
+// Whether the region an instruction names is its own borrow's, not given to a named type
+[[nodiscard]] constexpr auto is_borrowing_type(tag t) noexcept -> bool {
+    return t == tag::ref_type || t == tag::slice_type || t == tag::slice_type_aligned ||
+           t == tag::param;
+}
 
 // The type a well-known type operand denotes, none for one Sema doesn't implement yet
 [[nodiscard]] auto well_known_type(sema::context& ctx, well_known w) -> stdx::option<types::type&> {
@@ -339,7 +346,10 @@ auto analyzer::analyze_function() -> result<void> {
 
     const auto reported{comp_.report_count()};
     const auto out{analyze_body(body)};
-    if (out && comp_.report_count() == reported && failed_.empty()) { check_definedness(body); }
+    if (out && comp_.report_count() == reported && failed_.empty()) {
+        check_definedness(body);
+        if (comp_.indexes()) { note_borrows(); }
+    }
     if (terminated()) { return {}; }
 
     // An inferred return type with no `return` to fix it is `void`, unless the body failed first
@@ -391,6 +401,26 @@ auto analyzer::analyze_function() -> result<void> {
     }
 
     return {};
+}
+
+auto analyzer::note_borrows() -> void {
+    const auto& d{mod().decl_at(fn_->decl)};
+    if (!d.node) { return; }
+    // A type constructor's member reads its parameters through a closure
+    const auto value{mod().body(d.value_body)};
+    const auto yielded{!value.empty() && mod().tag_of(value.back()) == tag::yield
+                           ? as_inst(mod().data_of(value.back()).un.operand)
+                           : stdx::none};
+    const bool closed{yielded && mod().tag_of(*yielded) == tag::closure};
+    if (!yielded ||
+        (closed ? *record(*yielded).ref_field() : inst_ref(*yielded)) != inst_ref(fn_->func)) {
+        return;
+    }
+    const auto decl{u_.source->ast.get_as_opt<ast::decl_stmt>(*d.node)};
+    if (!decl) { return; }
+    if (auto shown{comp::region_slots{comp_}.describe_borrows(*fn_)}) {
+        comp_.note_borrows(u_, ast::node_id{decl->name}, std::move(*shown));
+    }
 }
 
 auto analyzer::forget_untyped_target(inst_id failed) -> void {
@@ -513,6 +543,14 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
                 return stdx::err{value.error()};
             }
 
+            continue;
+        }
+
+        const bool takes_regions{mod().names_regions() && !mod().regions_named_by(inst).empty() &&
+                                 !is_borrowing_type(mod().tag_of(inst))};
+        if (takes_regions && !check_region_arity(inst, *value)) {
+            failed_.insert(inst);
+            if (is_comptime()) { return stdx::err{stop::POISON}; }
             continue;
         }
 

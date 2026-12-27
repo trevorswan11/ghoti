@@ -752,6 +752,18 @@ TEST_CASE("hover on an async fn says what a call gives and how large it is") {
     CHECK(generator.contains("A call gives a generator of `u8`, "));
 }
 
+TEST_CASE("hover on a function says what its result borrows from, named or not") {
+    constexpr std::string_view source{
+        "const pick = fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = y; return x; };\n"
+        "const first = fn(xs: []u8, n: usize): &u8 { return &xs[n]; };\n"
+        "const count = fn(xs: []u8): usize { return xs.len; };\n"
+        "pub const main = fn(): void { _ = pick(&1, &2); _ = first(\"a\", 0); _ = count(\"a\"); "
+        "};\n"};
+    CHECK(hover_text(source, {0, 7}).contains("The result borrows from `x`"));
+    CHECK(hover_text(source, {1, 7}).contains("The result borrows from `xs`"));
+    CHECK_FALSE(hover_text(source, {2, 7}).contains("borrows"));
+}
+
 TEST_CASE("hover on an async gen fn says a call gives a stream") {
     constexpr std::string_view source{"const items = async gen fn(n: u8): u8 { yield n; };\n"
                                       "pub const main = fn(): void { _ = items(1); };\n"};

@@ -715,4 +715,12 @@ pub const main = fn(): void {{ let g = f(); _ = move g; }};
     CHECK(helpers::raised(fmt::format(source, binding, " + a.await"), error::READ_OF_UNDEFINED));
 }
 
+TEST_CASE("Moving a value whose type has an error in it reports only that error") {
+    CHECK(helpers::raised(R"(
+const List = fn(comptime T: type): type { return struct { at: Missing(T), n: T }; };
+pub const main = fn(): void { let mut b: List(i32) = undefined; b.n = 1; let y = move b; _ = y; };
+)",
+                          error::UNDECLARED_IDENTIFIER));
+}
+
 } // namespace ghoti::tests

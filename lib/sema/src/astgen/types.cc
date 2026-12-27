@@ -297,6 +297,9 @@ auto generator::struct_decl(const source& src, const ast::struct_expr& node) -> 
         functions_.pop_back();
         lowered_fields.emplace_back(std::move(record));
     }
+    const bool points{std::ranges::any_of(
+        lowered_fields, [&](const field_record& field) { return may_hold_pointer(field.type); })};
+    if (!points) { report_unused_regions(regions.scope); }
     const auto [captures, outer]{finish_aggregate(src)};
 
     u32 bits{0};
@@ -358,6 +361,9 @@ auto generator::union_decl(const source& src, const ast::union_expr& node) -> re
         functions_.pop_back();
         lowered_fields.emplace_back(std::move(record));
     }
+    const bool points{std::ranges::any_of(
+        lowered_fields, [&](const field_record& field) { return may_hold_pointer(field.type); })};
+    if (!points) { report_unused_regions(regions.scope); }
     const auto [captures, outer]{finish_aggregate(src)};
 
     u32 bits{0};
@@ -926,7 +932,13 @@ auto generator::lower_function(ast::node_id                        id,
     record.count(return_bound.size());
     for (const auto& bound : return_bound) { record.body_field(bound); }
     const auto func{add_pl(tag::func, record, id)};
-    if (regions.scope) { out_.set_declared_regions(*as_inst(func), *regions.scope); }
+    if (regions.scope) {
+        out_.set_declared_regions(*as_inst(func), *regions.scope);
+        // A type constructor's regions belong to the type it makes, which may only hold pointers
+        const bool makes_type{fn.explicit_return_type.get_token_type() ==
+                              syntax::token_type_t::TYPE_TYPE};
+        if (!makes_type) { report_unused_regions(regions.scope); }
+    }
     in_field_type_ = outer_field;
 
     // A listed name the body never uses captures nothing

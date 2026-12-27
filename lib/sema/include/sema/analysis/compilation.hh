@@ -66,6 +66,7 @@ class generics;
 class impls;
 class members;
 class modules;
+class region_slots;
 class revisions;
 class synthesized;
 
@@ -409,12 +410,17 @@ class compilation {
     auto note_future(mod::module_t& m, ast::node_id name, const generator_info& gen) -> void {
         pending_futures_.emplace_back(&m, name, &gen);
     }
+    // Whether every by-value part of `type` had its fields resolved, so it can be sized
+    [[nodiscard]] auto layout_settled(const types::type& type) -> bool;
     // A number no other body's analysis has, which says who typed an expression in the index
     [[nodiscard]] auto next_index_pass() noexcept -> u32 { return ++index_passes_; }
     // Whether names in `u` are recorded: a parent's module already holds its own
     [[nodiscard]] auto indexing(const unit& u) const noexcept -> bool {
         return opts_.index && owns(u);
     }
+    [[nodiscard]] auto indexes() const noexcept -> bool { return opts_.index; }
+    // Notes what the function named at `name` in `u` borrows from, which `u`'s index holds if ours
+    auto note_borrows(const unit& u, ast::node_id name, std::string shown) -> void;
     // Whether `analyze_options::cancel` was set, which stops the analysis at its next declaration
     [[nodiscard]] auto cancelled() noexcept -> bool {
         if (!cancelled_ && opts_.cancel) {
@@ -854,9 +860,7 @@ class compilation {
     auto report_unused() -> void;
     // Warns of each library import that hides a folder beside its file
     auto report_hidden_modules() -> void;
-    // Whether every by-value part of `type` had its fields resolved, so it can be sized
-    [[nodiscard]] auto layout_settled(const types::type& type) -> bool;
-    auto               drain_queue() -> void;
+    auto drain_queue() -> void;
     // A module-level declaration a lazy build analyzes whether or not anything uses it
     [[nodiscard]] auto is_lazy_root(const unit& u, const decl& d) const -> bool;
     // The root module's `main`, or a test build's `test_runner`, which entry code errors point at
@@ -1057,6 +1061,8 @@ class compilation {
     ankerl::unordered_dense::set<gsl::not_null<const generic_fn*>> bounded_seen_;
     std::vector<gsl::not_null<const impl_entry*>>                  bounded_impls_;
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
+    // Whether each struct or union met so far borrows in a field that names no region
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, bool> unnamed_borrows_;
     // The methods whose comparison waits for the end of the analysis
     std::vector<method_twin> twins_;
     // The targets each written derive matched, whether or not their fields could take it
@@ -1117,6 +1123,7 @@ class compilation {
     friend class comp::generics;
     friend class comp::impls;
     friend class comp::members;
+    friend class comp::region_slots;
     friend class comp::modules;
     friend class comp::revisions;
     friend class comp::synthesized;
