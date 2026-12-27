@@ -67,7 +67,7 @@ pub const BarrierOver = fn(comptime B: type): type where B: Backend {
 impl(B: type) std.Deinit for BarrierOver(B) where B: Backend {
     const TRIVIAL: bool = true;
 
-    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+    pub const deinit = fn(&mut self): void {
         _ = self;
     };
 }

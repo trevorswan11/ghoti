@@ -58,9 +58,9 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
 
         /// Releases every element, deallocates the table and leaves it empty.
         ///
-        /// Any resources owned by the elements must also have been allocated with `allocator`.
+        /// `allocator` must be the one the table was allocated with.
         pub const deinit = fn(&mut self, allocator: Allocator): void {
-            self.release_all(allocator);
+            self.release_all();
             if (!self.table.is_empty_singleton()) self.table.free_buckets(allocator, LAYOUT);
             self = .new();
         };
@@ -143,16 +143,9 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
             return .some(self.remove(found).0);
         };
 
-        /// Marks all table buckets as empty.
-        ///
-        /// Requires elements that do not need cleanup; use `clear_with` otherwise.
-        pub const clear = fn(&mut self): void where (!std.needs_deinit(T)) {
-            self.table.clear();
-        };
-
-        /// Marks all table buckets as empty, releasing each element with `allocator`.
-        pub const clear_with = fn(&mut self, allocator: Allocator): void {
-            self.release_all(allocator);
+        /// Marks all table buckets as empty, releasing each element.
+        pub const clear = fn(&mut self): void {
+            self.release_all();
             self.table.clear();
         };
 
@@ -163,10 +156,10 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
         };
 
         /// Releases all live elements in preparation for clearing or freeing the table.
-        const release_all = fn(&self, allocator: Allocator): void {
+        const release_all = fn(&self): void {
             if comptime (std.needs_deinit(T)) {
                 for (self.iter()) |slot| {
-                    std.release(slot.as_ref(), allocator);
+                    std.release(slot.as_ref());
                 }
             }
         };
@@ -521,13 +514,13 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
             errdefer {
                 let mut full = self.full_buckets_indices();
                 for (0..made) |_| {
-                    std.release(result.bucket(full.next().unwrap()).as_ref(), allocator);
+                    std.release(result.bucket(full.next().unwrap()).as_ref());
                 }
                 result.table.free_buckets(allocator, LAYOUT);
             }
             if comptime (!clone_.copies_item(T)) {
                 for (self.full_buckets_indices()) |at| {
-                    let item = clone_.clone_item(T, self.bucket(at).as_ref(), allocator)?;
+                    let item = clone_.clone_item(T, self.bucket(at).as_ref())?;
                     result.bucket(at).write(move item);
                     made += 1;
                 }
@@ -546,10 +539,6 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
         };
     };
 };
-
-impl(T: type) std.Deinit for RawTable(T) {}
-
-impl(T: type) std.Clone for RawTable(T) where T: std.Clone + std.Deinit, (clone_.is_item(T)) {}
 
 // The table owns its elements via `ctrl`, so it inherits `Send`, `Sync`, and `Owned` from `T`.
 impl(T: type) std.Send for RawTable(T) where T: std.Send {}
@@ -916,7 +905,7 @@ test RawTable "clone is independent" {
 @[testing, move_only] const Owned = struct { id: u32 };
 
 @[testing] impl std.Deinit for Owned {
-    pub const deinit = fn(&mut self, _: Allocator): void {
+    pub const deinit = fn(&mut self): void {
         self.id = 0;
     };
 }

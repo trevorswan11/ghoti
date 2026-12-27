@@ -294,7 +294,7 @@ impl(B: type) SharedLock for RawRwLockOver(B) where B: Backend {}
 impl(B: type) std.Deinit for RawRwLockOver(B) where B: Backend {
     const TRIVIAL: bool = true;
 
-    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+    pub const deinit = fn(&mut self): void {
         _ = self;
     };
 }
@@ -421,8 +421,8 @@ impl(
 impl(T: type, L: type) std.Send for RwLockOver(T, L) where T: std.Send, L: SharedLock + std.Send {}
 
 impl(T: type, L: type) std.Deinit for RwLockOver(T, L) where T: std.Deinit, L: SharedLock {
-    pub const deinit = fn(&mut self, allocator: std.mem.Allocator): void {
-        self.value.deinit(allocator);
+    pub const deinit = fn(&mut self): void {
+        self.value.deinit();
     };
 }
 
@@ -513,13 +513,13 @@ impl(T: type, L: type) !std.Owned for RwLockReadGuard(T, L) where L: SharedLock 
 impl(T: type, L: type) !std.Owned for RwLockWriteGuard(T, L) where L: SharedLock {}
 
 impl(T: type, L: type) std.Deinit for RwLockReadGuard(T, L) where L: SharedLock {
-    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+    pub const deinit = fn(&mut self): void {
         self.unlock();
     };
 }
 
 impl(T: type, L: type) std.Deinit for RwLockWriteGuard(T, L) where L: SharedLock {
-    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+    pub const deinit = fn(&mut self): void {
         self.unlock();
     };
 }

@@ -106,7 +106,7 @@ pub const SemaphoreOver = fn(comptime B: type): type where B: Backend {
 impl(B: type) std.Deinit for SemaphoreOver(B) where B: Backend {
     const TRIVIAL: bool = true;
 
-    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+    pub const deinit = fn(&mut self): void {
         _ = self;
     };
 }

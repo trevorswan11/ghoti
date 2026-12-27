@@ -111,7 +111,7 @@ pub(mod) const Poller = struct {
     /// Number of overlapped calls currently in flight
     pub waiting: usize = 0,
 
-    pub const init = fn(): std.Result(Poller, Error) {
+    pub const init = fn(_: Allocator): std.Result(Poller, Error) {
         win32.winsock_start().map_err(Error.from_os)?;
         errdefer win32.winsock_end();
         let port = win32.completion_port().map_err(Error.from_os)?;
@@ -119,12 +119,11 @@ pub(mod) const Poller = struct {
     };
 
     /// Returns an inactive poller for a loop with a virtual clock
-    pub const none = fn(): Poller {
+    pub const none = fn(_: Allocator): Poller {
         return .{ .port = .none };
     };
 
-    pub const deinit = fn(&mut self, alloc: Allocator): void {
-        _ = alloc;
+    pub const deinit = fn(&mut self): void {
         if (self.port) |port| {
             _ = win32.close(port);
             win32.winsock_end();
@@ -144,13 +143,11 @@ pub(mod) const Poller = struct {
 
     pub const arm = fn(
         &mut self,
-        alloc: Allocator,
         fd: i32,
         interest: Interest,
         waker: Waker,
     ): std.Result(void, Error) {
         _ = self;
-        _ = alloc;
         _ = fd;
         _ = interest;
         _ = waker;

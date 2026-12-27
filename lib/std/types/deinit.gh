@@ -7,7 +7,7 @@ const Allocator = std.mem.Allocator;
 /// Interface for types that own resources requiring explicit cleanup (e.g., memory or file handles).
 ///
 /// Destructors are not invoked implicitly; callers still release values with
-/// `defer x.deinit(allocator)`. `Deinit` provides a uniform signature used by generic code and
+/// `defer x.deinit()`. `Deinit` provides a uniform signature used by generic code and
 /// standard containers. Types that do not need an allocator may keep an inherent `deinit(&mut self)`
 /// method (as `std.Arc` does).
 ///
@@ -21,10 +21,10 @@ pub const Deinit = interface {
     /// Whether `deinit` is a no-op, allowing containers to skip per-element cleanup.
     const TRIVIAL: bool = false;
 
-    /// Releases resources owned by `self`, which must have been allocated with `allocator`.
+    /// Releases the resources `self` owns.
     /// Called once; `self` must not be used afterward unless the type guarantees a valid
     /// post-deinit state (std containers reset to empty).
-    pub const deinit = fn(&mut self, allocator: Allocator): void {
+    pub const deinit = fn(&mut self): void {
         const T = @This();
         const info = @typeInfo(T);
         if comptime (owns_unseen(T)) {
@@ -35,7 +35,7 @@ pub const Deinit = interface {
         } else if comptime (info == .struct) {
             unroll for (info.struct.fields) |field| {
                 if comptime (!std.meta.has_marker(field, Skip)) {
-                    release(&mut @field(self, field.name), allocator);
+                    release(&mut @field(self, field.name));
                 }
             }
         } else if comptime (info == .union) {
@@ -44,13 +44,11 @@ pub const Deinit = interface {
             unroll for (info.union.fields) |field| {
                 if comptime (field.type != void and !std.meta.has_marker(field, Skip)) {
                     if (tag == field.name) {
-                        release(&mut @field(self, field.name), allocator);
+                        release(&mut @field(self, field.name));
                         return;
                     }
                 }
             }
-        } else {
-            _ = allocator;
         }
     };
 };
@@ -85,7 +83,7 @@ const owns_unseen = fn(comptime T: type): bool {
 impl(T: type) Deinit for T where T: std.Copy + std.Owned {
     const TRIVIAL: bool = true;
 
-    pub const deinit = fn(&mut self, _: Allocator): void {
+    pub const deinit = fn(&mut self): void {
         _ = self;
     };
 }
@@ -94,8 +92,8 @@ impl(T: type) Deinit for T where T: std.Copy + std.Owned {
 impl(T: type) Deinit for std.Option(T) where T: Deinit {
     const TRIVIAL: bool = T.TRIVIAL;
 
-    pub const deinit = fn(&mut self, allocator: Allocator): void {
-        if (self) |&mut value| Deinit.deinit(value, allocator);
+    pub const deinit = fn(&mut self): void {
+        if (self) |&mut value| Deinit.deinit(value);
     };
 }
 
@@ -126,28 +124,28 @@ pub const needs_deinit = fn(comptime T: type): bool {
 };
 
 /// Calls `deinit` on `value` if it requires cleanup, recursing into tuples and arrays.
-pub const release = fn(value: &mut auto, allocator: Allocator): void {
+pub const release = fn(value: &mut auto): void {
     const T = @typeInfo(@TypeOf(value)).reference.child;
     const info = @typeInfo(T);
     if comptime (!needs_deinit(T)) {
-        _ = allocator;
+        return;
     } else if comptime (@implements(T, Deinit)) {
-        Deinit.deinit(value, allocator);
+        Deinit.deinit(value);
     } else if comptime (info == .array) {
         for (0..info.array.len) |i| {
-            release(&mut value[i], allocator);
+            release(&mut value[i]);
         }
     } else {
         unroll for (info.struct.fields) |field| {
-            release(&mut @field(value, field.name), allocator);
+            release(&mut @field(value, field.name));
         }
     }
 };
 
 /// Takes ownership of `value` and releases it (e.g., when a container insertion fails).
-pub const discard = fn(value: auto, allocator: Allocator): void {
+pub const discard = fn(value: auto): void {
     let mut last = move value;
-    release(&mut last, allocator);
+    release(&mut last);
 };
 
 /// Accumulates the sum of IDs passed to `Owner.deinit` in tests.
@@ -156,7 +154,7 @@ pub const discard = fn(value: auto, allocator: Allocator): void {
 @[testing, move_only] const Owner = struct {
     id: u32,
 
-    pub const deinit = fn(&mut self, _: Allocator): void {
+    pub const deinit = fn(&mut self): void {
         released += self.id;
     };
 };
@@ -165,24 +163,20 @@ pub const discard = fn(value: auto, allocator: Allocator): void {
 
 @[testing, move_only] const Forgotten = struct { id: u32 };
 
-@[testing] const release_through = fn(
-    comptime T: type,
-    value: &mut T,
-    allocator: Allocator,
-): void where T: Deinit {
-    value.deinit(allocator);
+@[testing] const release_through = fn(comptime T: type, value: &mut T): void where T: Deinit {
+    value.deinit();
 };
 
 test Deinit "takes plain values, containers and handles alike" {
     let alloc = testing.allocator;
     let mut number: u32 = 7;
-    release_through(u32, &mut number, alloc);
-    let mut list: std.ArrayList(u8) = .new();
-    list.extend_from_slice(alloc, "abc")?;
-    release_through(std.ArrayList(u8), &mut list, alloc);
+    release_through(u32, &mut number);
+    let mut list: std.ArrayList(u8) = .new(alloc);
+    list.extend_from_slice("abc")?;
+    release_through(std.ArrayList(u8), &mut list);
     testing.expect_equal(list.items.len, 0)?;
     let mut shared: std.Arc(u32) = .new(alloc, 4)?;
-    release_through(std.Arc(u32), &mut shared, alloc);
+    release_through(std.Arc(u32), &mut shared);
 }
 
 test needs_deinit "is what a type owns, not what it borrows" {
@@ -208,42 +202,42 @@ test release "reaches each part that owns something" {
     released = 0;
     let mut pair: struct { []u8, Owner } = .{ "key", .{ .id = 1 } };
 
-    release(&mut pair, alloc);
+    release(&mut pair);
     testing.expect_equal(released, 1)?;
     let mut both: [2]Owner = .{ .{ .id = 10 }, .{ .id = 20 } };
-    release(&mut both, alloc);
+    release(&mut both);
     testing.expect_equal(released, 31)?;
     let mut maybe: std.Option(Owner) = .some(.{ .id = 100 });
-    release(&mut maybe, alloc);
+    release(&mut maybe);
     testing.expect_equal(released, 131)?;
     let mut none: std.Option(Owner) = .none;
-    release(&mut none, alloc);
+    release(&mut none);
     testing.expect_equal(released, 131)?;
 }
 
 test Deinit "is each container's, and releases what it holds" {
     let alloc = testing.allocator;
-    let mut lists: std.ArrayList(std.ArrayList(u8)) = .new();
+    let mut lists: std.ArrayList(std.ArrayList(u8)) = .new(alloc);
     for (0..3) |_| {
-        let mut inner: std.ArrayList(u8) = .new();
-        inner.extend_from_slice(alloc, "abc")?;
-        lists.push(alloc, move inner)?;
+        let mut inner: std.ArrayList(u8) = .new(alloc);
+        inner.extend_from_slice("abc")?;
+        lists.push(move inner)?;
     }
-    lists.deinit(alloc);
+    lists.deinit();
     // Double deinit is safe because `deinit` resets the list to empty.
-    lists.deinit(alloc);
+    lists.deinit();
 
-    let mut map: std.HashMap([]u8, std.ArrayList(u8)) = .new();
+    let mut map: std.HashMap([]u8, std.ArrayList(u8)) = .new(alloc);
     for (0..40) |i| {
-        let mut inner: std.ArrayList(u8) = .new();
-        inner.push(alloc, @intCast(u8, i))?;
+        let mut inner: std.ArrayList(u8) = .new(alloc);
+        inner.push(@intCast(u8, i))?;
         const KEYS = "0123456789abcdefghijklmnopqrstuvwxyzABCD";
-        _ = map.insert(alloc, KEYS[i..i + 1], move inner)?;
+        _ = map.insert(KEYS[i..i + 1], move inner)?;
     }
-    map.deinit(alloc);
+    map.deinit();
 
-    let mut inner: std.ArrayList(u8) = .new();
-    inner.push(alloc, 1)?;
+    let mut inner: std.ArrayList(u8) = .new(alloc);
+    inner.push(1)?;
     let mut shared: std.Arc(std.ArrayList(u8)) = .new(alloc, move inner)?;
     let mut again = shared.clone();
     shared.deinit();
@@ -256,56 +250,40 @@ test Deinit "is each container's, and releases what it holds" {
     allocator: Allocator,
     count: u32,
 ): std.Result(std.ArrayList(Owner), std.mem.AllocError) {
-    let mut list: std.ArrayList(Owner) = .new();
+    let mut list: std.ArrayList(Owner) = .new(allocator);
     for (0..count) |_| {
-        list.push(allocator, .{ .id = 1 })?;
+        list.push(.{ .id = 1 })?;
     }
     return .ok(list);
 };
 
-test Deinit "is asked for by the methods that drop items" {
+test Deinit "is called by the methods that drop items" {
     let alloc = testing.allocator;
     let mut list = owners(alloc, 6)?;
-    let mut map: std.HashMap(u32, Owner) = .new();
-    testing.expect_equal(
-        @compileErrors({
-            list.clear();
-        }),
-        &.{ .unmet_bound },
-    )?;
-    testing.expect_equal(
-        @compileErrors({
-            map.clear();
-        }),
-        &.{ .unmet_bound },
-    )?;
-
+    let mut map: std.HashMap(u32, Owner) = .new(alloc);
     released = 0;
-    list.truncate_with(alloc, 4);
+    list.truncate(4);
     testing.expect_equal(released, 2)?;
     testing.expect_equal(list.items.len, 4)?;
-    list.clear_with(alloc);
+    list.clear();
     testing.expect_equal(released, 6)?;
-    list.push(alloc, .{ .id = 1 })?;
-    list.clear_and_free(alloc);
+    list.push(.{ .id = 1 })?;
+    list.clear_and_free();
     testing.expect_equal(released, 7)?;
 
     for (0..10) |i| {
-        _ = map.insert(alloc, @intCast(u32, i), .{ .id = 1 })?;
+        _ = map.insert(@intCast(u32, i), .{ .id = 1 })?;
     }
     released = 0;
-    map.retain_with(
-        alloc,
-        fn(key: &u32, _: &mut Owner): bool {
-            return key % 2 == 0;
-        },
-    );
+    map.retain(fn(key: &u32, _: &mut Owner): bool {
+        return key % 2 == 0;
+    });
     testing.expect_equal(released, 5)?;
     testing.expect_equal(map.len(), 5)?;
-    map.clear_with(alloc);
+    map.clear();
     testing.expect_equal(released, 10)?;
     testing.expect(map.is_empty())?;
-    map.deinit(alloc);
+    map.deinit();
     testing.expect_equal(released, 10)?;
 }
 
@@ -315,11 +293,11 @@ test Deinit "reaches an item that couldn't be stored" {
     );
     let alloc = failing.allocator();
     released = 0;
-    let mut list: std.ArrayList(Owner) = .new();
-    testing.expect(list.push(alloc, .{ .id = 1 }).is_err())?;
-    testing.expect(list.insert(alloc, 0, .{ .id = 10 }).is_err())?;
-    let mut map: std.HashMap(u32, Owner) = .new();
-    testing.expect(map.insert(alloc, 1, .{ .id = 100 }).is_err())?;
+    let mut list: std.ArrayList(Owner) = .new(alloc);
+    testing.expect(list.push(.{ .id = 1 }).is_err())?;
+    testing.expect(list.insert(0, .{ .id = 10 }).is_err())?;
+    let mut map: std.HashMap(u32, Owner) = .new(alloc);
+    testing.expect(map.insert(1, .{ .id = 100 }).is_err())?;
     testing.expect_equal(released, 111)?;
 }
 
@@ -339,11 +317,11 @@ test Deinit "reaches an item that couldn't be stored" {
 
 test Deinit "derived releases each field that owns something" {
     let alloc = testing.allocator;
-    let mut name: std.ArrayList(u8) = .new();
-    name.extend_from_slice(alloc, "abc")?;
+    let mut name: std.ArrayList(u8) = .new(alloc);
+    name.extend_from_slice("abc")?;
     released = 0;
     let mut user: User = .{ .name = move name, .id = 7, .owner = .{ .id = 5 }, .team = "core" };
-    user.deinit(alloc);
+    user.deinit();
     testing.expect_equal(released, 5)?;
     testing.expect_equal(user.team, "core")?;
 }
@@ -352,14 +330,14 @@ test Deinit "derived for a union releases the active variant" {
     let alloc = testing.allocator;
     released = 0;
     let mut owner: Shape = .{ .owner = .{ .id = 3 } };
-    owner.deinit(alloc);
+    owner.deinit();
     testing.expect_equal(released, 3)?;
-    let mut text: std.ArrayList(u8) = .new();
-    text.extend_from_slice(alloc, "abc")?;
+    let mut text: std.ArrayList(u8) = .new(alloc);
+    text.extend_from_slice("abc")?;
     let mut label: Shape = .{ .label = move text };
-    label.deinit(alloc);
+    label.deinit();
     let mut none: Shape = .none;
-    none.deinit(alloc);
+    none.deinit();
     testing.expect_equal(released, 3)?;
 }
 
@@ -370,7 +348,7 @@ test Deinit "derived is refused where the fields don't show what is owned" {
             @[move_only, derive(Deinit)] const Descriptor = struct { fd: i32 };
 
             let mut file: Descriptor = .{ .fd = 3 };
-            file.deinit(testing.allocator);
+            file.deinit();
         }),
         &.{ .compile_error_reached },
     )?;

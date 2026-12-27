@@ -281,7 +281,7 @@ impl(T: type) std.Sync for Atomic(T) {}
 impl(T: type) std.Deinit for Atomic(T) {
     const TRIVIAL: bool = true;
 
-    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+    pub const deinit = fn(&mut self): void {
         _ = self;
     };
 }

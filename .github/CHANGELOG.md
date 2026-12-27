@@ -2122,7 +2122,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@cfg(predicate);` as a file's first statement gates the whole file. Where the predicate is false the file declares nothing and reports nothing, and the language server fades it, so a file for one system shows no errors on another. Anywhere else it is a `MISPLACED_FILE_CFG` error
     - std's pollers (`epoll.gh`, `kqueue.gh`, `iocp.gh`), OS backends (`linux.gh`, `darwin.gh`, `win32.gh`) and SIMD intrinsics (`x86.gh`, `aarch64.gh`) gate themselves
 - **Breaking:** std's value constants are SCREAMING_SNAKE_CASE, at file level and in types: `std.VERSION`, `std.cpu.CACHE_LINE_SIZE`, `std.time.Duration.ZERO` and `.FOREVER`, `std.mem.NATIVE_ENDIAN`, `std.heap.HAS_C_ALLOCATOR` and the like. Types, functions, modules and the allocator instances (`std.heap.page_allocator`, `std.heap.comptime_allocator`), which are passed around like variables, keep their names
-- **Breaking:** `ArrayList`, `HashMap`, `HashSet` and `HashTable` start empty with `new()` instead of an `empty` constant: `let mut list: std.ArrayList(u8) = .new();`
+- **Breaking:** `ArrayList`, `HashMap`, `HashSet` and `HashTable` start empty with `new(allocator)` instead of an `empty` constant: `let mut list: std.ArrayList(u8) = .new(alloc);`
 - **Breaking:** `std.async.io.BufferedReader(R)` and `BufferedWriter(W)` borrow their stream and a buffer the caller gives, `BufferedReader(TcpStream).init(&mut stream, space[..])`, so the stream stays the caller's to write to and close. Both bound `R` and `W` by `Reader` and `Writer`, and take no size parameter
 - **Breaking:** a `Reader`'s `read` gives `.none` at the end of the input rather than 0, and so do `std.async.fd.read`, `TcpStream` and `PipeEnd`. `read_until` and `read_line` give `.none` at the end, or a `Delimited` holding the bytes read and whether they end at the delimiter
 - **Breaking:** `std.async.fd`'s functions, `ReadyFor`, `Sleep`, `GroupWait` and the Windows `Completed` take and hold the loop, group and completion by reference rather than by pointer
@@ -2179,7 +2179,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A started generator or future that is moved still panics in a safe build the next time it is resumed
 - **Breaking:** std's owning types are `@[move_only]` (#1415): `ArrayList`, `HashMap`, `HashSet`, `std.io.File`, `TcpStream`, `TcpListener`, `UdpSocket`, `PipeEnd`, `Loop` and `Task`, beside `Group` and every generator, future and stream. A copy of one was two owners of one allocation or one socket, and is now `MOVE_ONLY_COPY`: hand it on with `move`, or pass a reference
     - `std.mem.replace(&mut place, value)` puts a value in a place and gives back what was there, which is how a field or an element is taken. `std.mem.swap(&mut a, &mut b)` exchanges two. `std.mem.read(&place)` reads a value out and leaves the place to its caller, for a container giving up a slot
-    - `std.Clone` is how a move-only type is duplicated on purpose: `clone(&self, allocator: Allocator): Result(@This(), AllocError)`. `ArrayList`, `HashMap` and `HashSet` implement it, and `ArrayList.clone` is new
+    - `std.Clone` is how a move-only type is duplicated on purpose: `clone(&self): Result(@This(), AllocError)`. `ArrayList`, `HashMap` and `HashSet` implement it, and `ArrayList.clone` is new
     - `ArrayList` hands its items on rather than copying them, so it can hold move-only items
     - **Breaking:** `std.async.take` is removed. `move f` takes a future that was never polled
 - **Breaking:** `move` binds tighter than what follows the name it takes (#1415), so `move x?`, `move x!`, `move x.await` and `move x.method()` move `x` first. `move x[i]` is the syntax error `ILLEGAL_MOVE_OPERAND`
@@ -2418,23 +2418,23 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: checking a file could make the language server use memory without end where an `impl(T: type)` had a method that captured `T` and returned a type the impl also applied to (#1559). Such a method's body is now analyzed only once something calls it, as other methods of a parameterized impl are
 - **Breaking:** `HashTable` is move-only, as `HashMap` and `HashSet` are (#1559). It owns its memory, so freeing a copy and the original freed it twice. `move` hands one over and `clone` duplicates it
 - Completion after a value's `.` lists what an impl gives it without naming its type, such as `hash`, after the type's own members (#1559)
-- **Breaking:** `std.Clone` takes an allocator for every type, and its associated `Context` and `Error` are gone, as is `builtin.Clone` (#1559). An impl drops the two and takes an `Allocator`, and code bounded by `T: std.Clone` calls `x.clone(allocator)` whatever `T` is
+- **Breaking:** `std.Clone` is one method for every type, `clone(&self): Result(@This(), AllocError)`, and its associated `Context` and `Error` are gone, as is `builtin.Clone` (#1559). Code bounded by `T: std.Clone` calls `x.clone()` whatever `T` is
     - Every type that is `Copy` and `Owned` is `Clone`, so that code takes a `u32` or an array too. An impl written for one type is used over it
-    - A slice, a reference or a type that holds one isn't, since a copy still borrows the same data. Such a type implements `Clone` itself, duplicating the data or sharing it. A container of them keeps its own `clone(allocator)`
-    - `HashTable` implements it as `HashMap` does. `std.Arc`, `std.sync.Weak` and `std.thread.Unparker` implement it without allocating. `shared.clone()`, with no argument, still makes another handle
+    - A slice, a reference or a type that holds one isn't, since a copy still borrows the same data. Such a type implements `Clone` itself, duplicating the data or sharing it. A container of them keeps its own `clone()`
+    - `HashTable` implements it as `HashMap` does. `std.Arc`, `std.sync.Weak` and `std.thread.Unparker` implement it without allocating. Called on the handle itself, `shared.clone()` still gives another handle and can't fail
 - A type's own methods meet an interface ahead of a blanket impl's (#1578). Where a type declares every method `I` requires, with `I`'s signatures, `impl(T: type) I for T` gives way to them as it does to an `impl I for T {}`. It was `DUPLICATE_MEMBER`, in code that never named the interface
     - It applies only to types the blanket impl covers. Any other type still says `impl I for T {}` to use its own methods
     - The interface's associated constants take their defaults, not the blanket impl's values
 - Fixed: in the language server, a method called on a `@field(x, name)` went to the field instead of the method (#1579)
-- `std.Deinit` (#1580): one way to release a value, `deinit(&mut self, allocator)`, for containers and code bounded by it. Nothing calls it by itself, so `defer list.deinit(allocator)` stays as it is
-    - **Breaking:** `deinit` on `ArrayList`, `HashMap`, `HashSet` and `HashTable` releases the items too, and the last `std.Arc` releases its value. What the items own must come from the same allocator. A loop that released them first is no longer needed, and releases twice where an item's `deinit` doesn't leave it empty
+- `std.Deinit` (#1580): one way to release a value, `deinit(&mut self)`, for containers and code bounded by it. Nothing calls it by itself, so a value is still released with `defer list.deinit()`
+    - **Breaking:** `deinit` on `ArrayList`, `HashMap`, `HashSet` and `HashTable` releases the items too, and the last `std.Arc` releases its value. A loop that released them first is no longer needed, and releases twice where an item's `deinit` doesn't leave it empty
     - **Breaking:** a container of a move-only type that isn't `Deinit` no longer compiles its `deinit`, since what the items own would leak. `impl std.Deinit for T {}` is enough where `T` has a `deinit` of this shape
     - Every type that is `Copy` and `Owned` has it by an impl that does nothing. A type whose own body has a `deinit` of this shape has it through that one
     - `std.io.File`, the sockets and pipe ends close themselves, without the error `File.close` gives. A `std.thread.Thread` or `std.async.Task` is detached
-    - `std.release(&mut x, allocator)` releases what a container would, a tuple's elements each, and `std.needs_deinit(T)` says whether there is anything to
-- **Breaking:** container methods that drop items take only items with nothing to release: `clear`, `truncate` and `retain`, and a map's or set's `remove`, which drops the key (#1581). They leaked what other items owned
-    - `clear_with(allocator)`, `truncate_with(allocator, n)` and `retain_with(allocator, f)` release what they remove. `remove_entry` and `take` give the key back
-    - Methods that already took an allocator release what they don't keep: `clear_and_free`, the key of an insert that is already there, and an item that couldn't be stored for lack of memory
+    - `std.release(&mut x)` releases what a container would, a tuple's elements each, and `std.needs_deinit(T)` says whether there is anything to
+- **Breaking:** container methods that drop items release them (#1581): `clear`, `truncate` and `retain`, and a map's or set's `remove`, which drops the key. They leaked what the items owned
+    - `remove_entry` and `take` give the key back
+    - So do the methods that don't keep what they are given: `clear_and_free`, the key of an insert that is already there, and an item that couldn't be stored for lack of memory
     - `ArrayList.extend_from_slice` takes only `Copy` items, as the slice would own them too
 - Containers clone their items one by one (#1582). `clone` on `ArrayList`, `HashMap`, `HashSet` and `HashTable` takes items that own something and are both `std.Clone` and `std.Deinit`, such as an `ArrayList(ArrayList(u8))`. When one fails, the ones already made are released
     - Items with nothing to release are copied as before, and those that borrow, such as `[]u8`, still share their data
@@ -2556,3 +2556,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `^fn(...)` is the nullable form. `extern fn(...)` is for C's conventions only, so `callconv(.auto)` on one is `EXTERN_FN_AUTO_CALLCONV`, and an `extern` type can't hold a `fn` or a `dyn Fn`
     - `builtin.FnInfo.erased` defaults to false. `builtin.Test.func`, `Waker.wake_fn`, `std.async.TaskCore` and `std.thread.WorkerEntry` hold a `fn`, so a hand-written waker drops its `callconv(.c)`. `GeneralPurposeAllocator`'s `on_leak` and `on_safety_error` are `dyn Fn`
 - Fixed: a method's types weren't compared with a requirement that names `@This()`, so `fn(&self): i32` met `fn(&self): @This()`. It is `IMPL_SIGNATURE_MISMATCH` (#1690). A type's own method that returns another type than the interface asks can now stand beside the impl's, where it was `DUPLICATE_MEMBER`
+- **Breaking:** `ArrayList`, `HashMap`, `HashSet` and `HashTable` keep the allocator they are made with (#1677): `let mut list: std.ArrayList(u8) = .new(alloc); defer list.deinit(); list.push(1)?;`. Freeing with another allocator than the memory came from compiled, and corrupted the heap
+    - `new`, `with_seed`, `with_capacity` and `from_owned_slice` take it first, and no other method does. It is the `allocator` field, which a list whose slice was taken by `into_owned_slice` still has
+    - A type that implements `std.Deinit` or `std.Clone` and allocates keeps its own allocator, since neither method is given one
+    - Each is 16 bytes larger on a 64-bit target, so an `ArrayList(u8)` is 40 bytes
+    - `clear_with`, `truncate_with` and `retain_with` are gone, as `clear`, `truncate` and `retain` do the same

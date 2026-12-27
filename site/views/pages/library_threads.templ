@@ -148,7 +148,7 @@ use(reading.get().limit);` }
 	<p><code>{ "std.CondVar" }</code> lets a thread that holds a lock wait for something another thread changes under it. <code>wait</code> lets go of the lock, blocks, and takes the lock again before it returns.</p>
 	<pre>
 		<code class="language-ghoti">
-			{ `let queue: std.Mutex(std.ArrayList(u32)) = .new(.new());
+			{ `let queue: std.Mutex(std.ArrayList(u32)) = .new(.new(alloc));
 let ready: std.CondVar = .new();
 
 // The thread that takes

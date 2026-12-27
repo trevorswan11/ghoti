@@ -113,7 +113,10 @@ test Duration "saturates instead of wrapping" {
 test Duration "compares by length" {
     testing.expect(Duration.from_millis(1) < Duration.from_secs(1))?;
     testing.expect_equal(Duration.from_micros(1000), Duration.from_millis(1))?;
-    testing.expect_equal(Duration.from_millis(2).max(Duration.from_micros(5)), Duration.from_millis(2))?;
+    testing.expect_equal(
+        Duration.from_millis(2).max(Duration.from_micros(5)),
+        Duration.from_millis(2),
+    )?;
 }
 
 /// Point on a monotonic clock. Meaningful only relative to another `Instant`.

@@ -64,8 +64,8 @@ impl(T: type, L: type) std.Sync for MutexOver(T, L) where T: std.Send, L: Lock +
 impl(T: type, L: type) std.Send for MutexOver(T, L) where T: std.Send, L: Lock + std.Send {}
 
 impl(T: type, L: type) std.Deinit for MutexOver(T, L) where T: std.Deinit, L: Lock {
-    pub const deinit = fn(&mut self, allocator: std.mem.Allocator): void {
-        self.value.deinit(allocator);
+    pub const deinit = fn(&mut self): void {
+        self.value.deinit();
     };
 }
 
@@ -114,7 +114,7 @@ impl(T: type, L: type) std.Sync for MutexGuard(T, L) where T: std.Sync, L: Lock 
 impl(T: type, L: type) !std.Owned for MutexGuard(T, L) where L: Lock {}
 
 impl(T: type, L: type) std.Deinit for MutexGuard(T, L) where L: Lock {
-    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+    pub const deinit = fn(&mut self): void {
         self.unlock();
     };
 }
@@ -169,13 +169,13 @@ test MutexOver "crosses threads when its value does, and its guard never" {
 }
 
 test MutexOver "releases what its value owns" {
-    let mut names: MutexOver(std.ArrayList(u32), std.sync.SpinLock) = .new(.new());
+    let mut names: MutexOver(std.ArrayList(u32), std.sync.SpinLock) = .new(.new(testing.allocator));
     {
         let mut guard = names.lock();
         defer guard.unlock();
-        guard.get().push(testing.allocator, 7)?;
+        guard.get().push(7)?;
     }
-    names.deinit(testing.allocator);
+    names.deinit();
 }
 
 @cfg (std.os.HAS_BACKEND) {

@@ -200,7 +200,7 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
 
 // Dropping a task handle detaches it.
 impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
-    pub const deinit = fn(&mut self, _: Allocator): void {
+    pub const deinit = fn(&mut self): void {
         std.mem.read(self).detach();
     };
 }
@@ -624,11 +624,7 @@ impl(W: type) std.Send for PoolOver(W) where W: Workers {}
 
 impl(W: type) std.Sync for PoolOver(W) where W: Workers {}
 
-impl(W: type) std.Deinit for PoolOver(W) where W: Workers {
-    pub const deinit = fn(&mut self, _: Allocator): void {
-        self.deinit();
-    };
-}
+impl(W: type) std.Deinit for PoolOver(W) where W: Workers {}
 
 @cfg (std.thread.SUPPORTED) {
     /// Default `Workers` implementation backed by OS threads via `std.thread.spawn`.

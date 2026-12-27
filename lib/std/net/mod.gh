@@ -293,19 +293,19 @@ pub const Address = union(enum) {
     pub const TcpStream = TcpStreamOn(Loop);
 
     impl(E: type) std.Deinit for TcpListenerOn(E) where E: Io {
-        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        pub const deinit = fn(&mut self): void {
             self.close();
         };
     }
 
     impl(E: type) std.Deinit for TcpStreamOn(E) where E: Io {
-        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        pub const deinit = fn(&mut self): void {
             self.close();
         };
     }
 
     impl(E: type) std.Deinit for UdpSocketOn(E) where E: Io {
-        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        pub const deinit = fn(&mut self): void {
             self.close();
         };
     }
@@ -519,19 +519,19 @@ pub const Address = union(enum) {
     pub const TcpStream = TcpStreamOn(Loop);
 
     impl(E: type) std.Deinit for TcpListenerOn(E) where E: Io {
-        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        pub const deinit = fn(&mut self): void {
             self.close();
         };
     }
 
     impl(E: type) std.Deinit for TcpStreamOn(E) where E: Io {
-        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        pub const deinit = fn(&mut self): void {
             self.close();
         };
     }
 
     impl(E: type) std.Deinit for UdpSocketOn(E) where E: Io {
-        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        pub const deinit = fn(&mut self): void {
             self.close();
         };
     }

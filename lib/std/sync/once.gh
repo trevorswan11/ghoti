@@ -118,7 +118,7 @@ pub const OnceOver = fn(comptime B: type): type where B: Backend {
 impl(B: type) std.Deinit for OnceOver(B) where B: Backend {
     const TRIVIAL: bool = true;
 
-    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+    pub const deinit = fn(&mut self): void {
         _ = self;
     };
 }
@@ -244,8 +244,8 @@ impl(T: type, B: type) std.Sync for OnceCellOver(T, B) where T: std.Send + std.S
 impl(T: type, B: type) std.Send for OnceCellOver(T, B) where T: std.Send, B: Backend {}
 
 impl(T: type, B: type) std.Deinit for OnceCellOver(T, B) where T: std.Deinit, B: Backend {
-    pub const deinit = fn(&mut self, allocator: std.mem.Allocator): void {
-        if (self.get_mut()) |value| value.deinit(allocator);
+    pub const deinit = fn(&mut self): void {
+        if (self.get_mut()) |value| value.deinit();
     };
 }
 
@@ -307,11 +307,11 @@ test OnceCellOver "is shared between threads when its value can be, and releases
     comptime testing.expect(!@implements(OnceCellOver(Borrowed, std.sync.SpinBackend), std.Sync))?;
 
     let mut names: OnceCellOver(std.ArrayList(u32), std.sync.SpinBackend) = .new();
-    names.deinit(testing.allocator);
-    let mut list: std.ArrayList(u32) = .new();
-    list.push(testing.allocator, 1)?;
+    names.deinit();
+    let mut list: std.ArrayList(u32) = .new(testing.allocator);
+    list.push(1)?;
     testing.expect(names.set(move list).is_ok())?;
-    names.deinit(testing.allocator);
+    names.deinit();
 }
 
 @cfg (std.os.HAS_BACKEND) {

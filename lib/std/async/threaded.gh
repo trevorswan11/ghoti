@@ -577,8 +577,8 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             let io = allocator.create(Io)?;
             errdefer allocator.destroy(io);
             // Initialize fields in place so `errdefer` tears down already-created resources on err.
-            io.poller = event_loop.Poller.init()?;
-            errdefer io.poller.deinit(allocator);
+            io.poller = event_loop.Poller.init(allocator)?;
+            errdefer io.poller.deinit();
             io.blocking = std.thread.Pool.new(
                 allocator,
                 .{
@@ -614,7 +614,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             // Drain blocking calls before destroying workers since they may wake tasks on finish.
             io.blocking.deinit();
             Core.destroy(std.mem.replace(&mut self.core, nullptr));
-            io.poller.deinit(io.allocator);
+            io.poller.deinit();
             io.allocator.destroy(io);
         };
 
@@ -814,7 +814,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             io.enter();
             defer io.leave();
             if (!self.armed) {
-                if (io.poller.arm(io.allocator, self.fd, self.interest, cx.waker).err_value()) |e| {
+                if (io.poller.arm(self.fd, self.interest, cx.waker).err_value()) |e| {
                     return .ready(.err(e));
                 }
                 self.armed = true;
@@ -1051,7 +1051,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 match (self.inner.poll(cx)) {
                     .ready(|out|) => {
                         let mut left = move out;
-                        std.release(&mut left, self.group.at.core.allocator);
+                        std.release(&mut left);
                         self.check_out();
                         return .ready;
                     },
@@ -1072,7 +1072,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 match (self.inner.poll_cancel(cx)) {
                     .ready(|out|) => {
                         let mut left = move out;
-                        std.release(&mut left, self.group.at.core.allocator);
+                        std.release(&mut left);
                         self.check_out();
                         return .ready;
                     },
