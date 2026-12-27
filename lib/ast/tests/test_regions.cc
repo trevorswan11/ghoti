@@ -47,6 +47,11 @@ TEST_CASE("Regions are written the same way wherever one goes") {
                  "const f = fn<'a>(x: auto): void where T: I + 'a, 'f: 'ev + 'a, "
                  "@TypeOf(x): 'static {};",
                  "let x: Words<'static> = y;",
+                 "const H = struct<'r> { run: dyn (Fn(n: i32): i32 + 'r), w: &'r mut dyn (geo.I + "
+                 "'static) };",
+                 "const f = fn<'a, 's>(it: &'a dyn (I(u8)(Item = i32) + 's), g: &dyn (Fn<'b>(x: "
+                 "&'b T): void + 'a)): void {};",
+                 "const F = dyn (Fn(): void + 'static);",
                  "let f = async fn<'a>(x: &'a i32): i32 {\n    return x;\n};")};
     CAPTURE(source);
     helpers::round_trips(source);
@@ -97,6 +102,9 @@ TEST_CASE("What can't be a region is refused where it is written") {
         {"const f = fn(x: ^'a T): void {};", error::MISPLACED_REGION, 17},
         {"const f = fn(x: &mut 'a T): void {};", error::MISPLACED_REGION, 21},
         {"const f = fn(x: [4]'a T): void {};", error::MISPLACED_REGION, 19},
+        {"const T = dyn (I);", error::EXPECTED_REGION, 16},
+        {"const T = dyn (I + J);", error::EXPECTED_REGION, 19},
+        {"const T = dyn (Fn(): i32 + 'a + 'b);", error::UNEXPECTED_TOKEN, 30},
         {"const c = 'ab;", error::INVALID_CHARACTER_LITERAL, 10},
         {"const c = take('a);", error::INVALID_CHARACTER_LITERAL, 15},
     }))};

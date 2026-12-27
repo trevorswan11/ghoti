@@ -95,7 +95,8 @@ struct region_site {
     enum class kind : u8 {
         BORROW, // a `&T`, or a `&self`
         SLICE,
-        NAMED, // a type's own name, `Words` in `Words(T)`
+        NAMED,  // a type's own name, `Words` in `Words(T)`
+        OBJECT, // a `dyn I` or a `dyn Fn(...)`, any `&` before it included
     };
 
     kind        what;

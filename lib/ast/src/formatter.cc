@@ -3046,6 +3046,11 @@ auto formatter::visit(explicit_type_id id, const call_expr& node) -> syntax::doc
 }
 
 auto formatter::visit(explicit_type_id id, const explicit_function_type& node) -> syntax::doc_id {
+    if (const auto region{ast_.region_args_of(id)}; !region.empty()) {
+        return doc_manager_.concat(
+            {callable_doc(id, node, "dyn (Fn"),
+             doc_manager_.owned(fmt::format(" + '{})", region.front().name))});
+    }
     return callable_doc(id,
                         node,
                         node.is_dyn_fn    ? "dyn Fn"
@@ -3151,9 +3156,11 @@ auto formatter::visit(explicit_type_id id, const explicit_expr_type& node) -> sy
 }
 
 auto formatter::visit(explicit_type_id id, const explicit_dyn_type& node) -> syntax::doc_id {
-    std::vector<syntax::doc_id> parts{doc_manager_.text(node.negated ? "!"
-                                                        : node.bare  ? ""
-                                                                     : "dyn "),
+    const auto                  region{ast_.region_args_of(id)};
+    std::vector<syntax::doc_id> parts{doc_manager_.text(node.negated     ? "!"
+                                                        : node.bare      ? ""
+                                                        : region.empty() ? "dyn "
+                                                                         : "dyn ("),
                                       format(node.interface_type)};
     if (!node.assoc_bindings.empty()) {
         std::vector<syntax::doc_id> binds;
@@ -3164,6 +3171,9 @@ auto formatter::visit(explicit_type_id id, const explicit_dyn_type& node) -> syn
         }
         parts.emplace_back(doc_manager_.delimited(
             "(", ")", std::move(binds), false, false, written(node.assoc_bindings_force_break)));
+    }
+    if (!region.empty()) {
+        parts.emplace_back(doc_manager_.owned(fmt::format(" + '{})", region.front().name)));
     }
     return with_modifier(id, doc_manager_.concat(std::move(parts)));
 }

@@ -285,6 +285,46 @@ namespace {
 
 } // namespace
 
+auto parse_dyn_type(ast::parser&           parser,
+                    const syntax::token_t& start,
+                    type_modifier          modifier,
+                    bool                   allow_trailing_brace)
+    -> stdx::result<explicit_type_id, syntax::diagnostic> {
+    using tt = syntax::token_type_t;
+    const bool grouped{parser.peek_token_is(tt::LPAREN)};
+    if (grouped) { parser.advance(); } // current == (
+
+    auto fn_type{TRY(try_parse_dyn_fn(parser, allow_trailing_brace))};
+    if (fn_type) { TRY(check_function_type_modifier(modifier, start)); }
+    stdx::option<explicit_dyn_type> dyn;
+    if (!fn_type) { dyn.emplace(TRY(explicit_dyn_type::parse(parser, allow_trailing_brace))); }
+
+    std::vector<region_name> regions;
+    if (grouped) {
+        if (parser.peek_token_is(tt::RPAREN)) {
+            return make_syntax_err("Only a region goes in these parentheses with the interface, as "
+                                   "in `dyn (I + 'r)`; write `dyn I` for one without",
+                                   syntax::error::EXPECTED_REGION,
+                                   parser.get_peek_token());
+        }
+        TRY(parser.expect_peek(tt::PLUS));
+        if (!parser.peek_token_is(tt::REGION)) {
+            return make_syntax_err("A `dyn` type has one interface, and what follows it is the "
+                                   "region its value borrows from, as in `dyn (I + 'r)`",
+                                   syntax::error::EXPECTED_REGION,
+                                   parser.get_peek_token());
+        }
+        regions.emplace_back(TRY(parse_region(parser)));
+        TRY(parser.expect_peek(tt::RPAREN));
+    }
+
+    const auto type{
+        fn_type ? parser.add_type<explicit_function_type>(start, modifier, std::move(*fn_type))
+                : parser.add_type<explicit_dyn_type>(start, modifier, std::move(*dyn))};
+    if (!regions.empty()) { parser.get_ast().set_region_args(type, std::move(regions)); }
+    return type;
+}
+
 auto parse_interface_bound(ast::parser& parser, bool allow_trailing_brace)
     -> stdx::result<explicit_type_id, syntax::diagnostic> {
     // `!I` asks for a type a negative impl says never implements `I`
@@ -522,13 +562,7 @@ auto explicit_type::parse_modified(ast::parser&           parser,
     // `dyn I` is an unsized interface object; the modifier (`&` / `^`) wraps it as a fat pointer.
     if (parser.peek_token_is(syntax::token_type_t::DYN)) {
         parser.advance(); // current == dyn
-        if (auto fn_type{TRY(try_parse_dyn_fn(parser, allow_trailing_brace))}) {
-            TRY(check_function_type_modifier(modifier, modifier_token));
-            return parser.add_type<explicit_function_type>(
-                modifier_token, modifier, std::move(*fn_type));
-        }
-        auto dyn{TRY(explicit_dyn_type::parse(parser, allow_trailing_brace))};
-        return parser.add_type<explicit_dyn_type>(modifier_token, modifier, std::move(dyn));
+        return parse_dyn_type(parser, modifier_token, modifier, allow_trailing_brace);
     }
 
     // The array dimension of a type are only present conditionally

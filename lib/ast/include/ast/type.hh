@@ -86,6 +86,13 @@ struct explicit_dyn_type {
         -> stdx::result<explicit_dyn_type, syntax::diagnostic>;
 };
 
+// With `current == dyn`, parses `dyn I`, `dyn Fn(...): R`, or either as `dyn (I + 'r)`
+[[nodiscard]] auto parse_dyn_type(ast::parser&           parser,
+                                  const syntax::token_t& start,
+                                  type_modifier          modifier,
+                                  bool                   allow_trailing_brace = false)
+    -> stdx::result<explicit_type_id, syntax::diagnostic>;
+
 // An interface an `impl` or `where` bound names, `I(Name = T, ...)` pinning associated types
 [[nodiscard]] auto parse_interface_bound(ast::parser& parser, bool allow_trailing_brace = false)
     -> stdx::result<explicit_type_id, syntax::diagnostic>;

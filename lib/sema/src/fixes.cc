@@ -434,6 +434,19 @@ auto name_region_fix(const mod::module_t&         m,
             {.span = just_at(after), .replacement = fmt::format("<'{}>", name)});
     }
     for (const auto& site : sites) {
+        if (site.what == region_site::kind::OBJECT) {
+            // `dyn I` becomes `dyn (I + 'r)`
+            constexpr std::string_view KEYWORD{"dyn "};
+            const auto& [start, end]{site.span};
+            const auto at{m.source_between(start, end).find(KEYWORD)};
+            if (start.line != end.line || at == std::string_view::npos) { return stdx::none; }
+            edits.emplace_back<fix_edit>(
+                {.span        = just_at({start.line, start.column + at + KEYWORD.size()}),
+                 .replacement = "("});
+            edits.emplace_back<fix_edit>(
+                {.span = just_at(end), .replacement = fmt::format(" + '{})", name)});
+            continue;
+        }
         const auto at{region_goes_at(m, site)};
         if (!at) { return stdx::none; }
         const bool named{site.what == region_site::kind::NAMED};

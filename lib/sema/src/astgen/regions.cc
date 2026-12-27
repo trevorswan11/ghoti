@@ -24,7 +24,7 @@ namespace {
 // Whether each use of a name lowers to a `t` of its own
 [[nodiscard]] constexpr auto made_per_use(tag t) noexcept -> bool {
     return t == tag::decl_val || t == tag::field_val || t == tag::call || t == tag::field_call ||
-           t == tag::capture;
+           t == tag::capture || t == tag::fn_type || t == tag::dyn_type;
 }
 
 } // namespace
@@ -128,7 +128,7 @@ auto generator::resolve_region(const ast::region_name& region, region_use use)
         return stdx::none;
     }
     if (auto found{find_region(region.name)}) {
-        found->at = region.span();
+        found->at                                                          = region.span();
         out_.region_scope_at_mut(found->scope).declared[found->index].used = true;
         return found;
     }

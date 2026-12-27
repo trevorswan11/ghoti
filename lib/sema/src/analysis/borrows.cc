@@ -600,6 +600,20 @@ class borrow_check {
         return out;
     }
 
+    // The same for `type`, whose trait object holds all that the value it was made of did
+    [[nodiscard]] auto adapt_to(slot_loans from, const types::type& type) -> slot_loans {
+        const auto borrow{type.get_data().as_opt<types::reference>()};
+        const auto count{slot_count(type)};
+        const bool object{borrow && borrow->underlying.get_kind() == types::type_kind::DYN};
+        if (!object || from.empty() || from.size() == count) {
+            return adapt(std::move(from), count);
+        }
+        slot_loans out(count);
+        for (usize i{1}; i < from.size(); ++i) { add_loans(out.back(), from[i]); }
+        out.front() = std::move(from.front());
+        return out;
+    }
+
     // Writes `loans` where `p` is, in place of what was there when that is known to be all of it
     auto write(const lent_place& p, const slot_loans& loans) -> void {
         const bool elements{std::ranges::any_of(p.bases, [](const place_base& base) {
@@ -673,12 +687,12 @@ class borrow_check {
     auto make(inst_id inst, slot_loans loans) -> void {
         const auto type{type_of(inst_ref(inst))};
         // What gets its type from where it goes is laid out there
-        made_.insert_or_assign(inst, type ? adapt(std::move(loans), slot_count(*type)) : loans);
+        made_.insert_or_assign(inst, type ? adapt_to(std::move(loans), *type) : loans);
     }
     auto hold(inst_id local, slot_loans loans) -> void {
         const auto type{type_of(inst_ref(local))};
         if (!type) { return; }
-        state_.held.insert_or_assign(local, adapt(std::move(loans), slot_count(*type)));
+        state_.held.insert_or_assign(local, adapt_to(std::move(loans), *type));
     }
 
     // Whether anything goes on after `inst`
@@ -933,7 +947,7 @@ class borrow_check {
                 if (to[s] && *to[s] < out.size()) { add_loans(out[*to[s]], laid[s]); }
             }
         }
-        merge(adapt(given.loans, out.size()));
+        merge(adapt_to(given.loans, type));
         return out;
     }
 
@@ -1395,7 +1409,8 @@ class borrow_check {
         std::vector<loan_set> by_region(sig.regions.size());
         for (usize i{0}; i < args.size(); ++i) {
             const auto& param{sig.params[i]};
-            const auto  laid{lay_argument(args[i].loans, param.slots.size())};
+            const auto  laid{param.type ? lay_argument(args[i].loans, *param.type)
+                                        : lay_argument(args[i].loans, param.slots.size())};
             for (usize s{0}; s < param.regions.size(); ++s) {
                 add_loans(by_region[param.regions[s]], laid[s]);
             }
@@ -1412,6 +1427,8 @@ class borrow_check {
         for (usize i{0}; i < args.size(); ++i) {
             const auto& param{sig.params[i]};
             if (!args[i].at || param.slots.size() < 2 || !is_writable(param)) { continue; }
+            // Nothing is written to what a trait object holds
+            if (param.slots[1].what == comp::region_slot::kind::OBJECT) { continue; }
             auto p{*args[i].at};
             if (p.type->get_kind() == types::type_kind::REFERENCE) { deref(p); }
             slot_loans kept;
@@ -1463,6 +1480,15 @@ class borrow_check {
             const auto at{args.begin() + static_cast<isize>(held)};
             args.insert(args.erase(at, at + static_cast<isize>(last - held)), std::move(all));
         }
+    }
+
+    [[nodiscard]] auto lay_argument(const slot_loans& loans, const types::type& type)
+        -> slot_loans {
+        const auto borrow{type.get_data().as_opt<types::reference>()};
+        if (borrow && borrow->underlying.get_kind() == types::type_kind::DYN) {
+            return adapt_to(loans, type);
+        }
+        return lay_argument(loans, slot_count(type));
     }
 
     // An argument's loans for a parameter of `count` slots, those it has no slot for on the last

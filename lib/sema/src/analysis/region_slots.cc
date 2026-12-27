@@ -288,6 +288,7 @@ auto region_slots::borrows_unnamed(const nominal& n) -> hidden_borrow {
         for (usize s{0}; s < terms.size(); ++s) {
             const auto what{terms[s].what};
             if (what != term_kind::UNWRITTEN && what != term_kind::LOST) { continue; }
+            if (terms[s].follows) { continue; }
             const bool writes{s < slots.size() && slots[s].is_mutable};
             unnamed = std::max(unnamed, writes ? hidden_borrow::MUTABLE : hidden_borrow::ANY);
         }
@@ -325,6 +326,7 @@ auto region_slots::add_slots(const types::type& t, std::vector<region_slot>& out
             out.emplace_back<region_slot>({.what = slot_kind::ERASED});
         }
         return;
+    case type_kind::DYN:      out.emplace_back<region_slot>({.what = slot_kind::OBJECT}); return;
     case type_kind::FRAME:
     case type_kind::STAND_IN:
     case type_kind::AUTO:     out.emplace_back<region_slot>({.what = slot_kind::ERASED}); return;
@@ -562,9 +564,34 @@ auto region_slots::read(const reading&            in,
     // `&T` given as an argument is lowered as a borrow of the type
     case tag::ref_of:
     case tag::ref_type:
+        if (kind == type_kind::FUNCTION) {
+            // `&dyn Fn(...)` is `dyn Fn(...)`, so either may name what the function captured
+            const auto callable{as_inst(part())};
+            const bool inner{!callable || !m.regions_named_by(*callable).empty()};
+            if (!inner && !m.regions_named_by(*inst).empty()) { return borrow(); }
+            return read(in, part(), t, out);
+        }
         if (kind != type_kind::REFERENCE) { break; }
         borrow();
-        return read(in, part(), data.as<types::reference>().underlying, out);
+        {
+            const auto& reached{data.as<types::reference>().underlying};
+            const auto  own{out.size()};
+            read(in, part(), reached, out);
+            const bool object{reached.get_kind() == type_kind::DYN && out.size() == own + 1};
+            // `&'r dyn I` holds nothing that ends before `'r`
+            if (object &&
+                (out[own].what == term_kind::UNWRITTEN || out[own].what == term_kind::LOST)) {
+                out[own]         = out[own - 1];
+                out[own].follows = true;
+            }
+        }
+        return;
+    case tag::dyn_type:
+        if (kind != type_kind::DYN) { break; }
+        return borrow();
+    case tag::fn_type:
+        if (kind != type_kind::FUNCTION) { break; }
+        return borrow();
     case tag::slice_type:
     case tag::slice_type_aligned:
         if (kind != type_kind::SLICE) { break; }
@@ -680,6 +707,15 @@ class region_numbering {
   public:
     explicit region_numbering(signature_regions& out) noexcept : out_{out} {}
 
+    // The number of each of `terms`, the slots of one type
+    [[nodiscard]] auto number(gsl::span<const region_term> terms) -> std::vector<u32> {
+        std::vector<u32> out;
+        for (const auto& term : terms) {
+            out.emplace_back(term.follows && !out.empty() ? out.back() : number(term));
+        }
+        return out;
+    }
+
     [[nodiscard]] auto number(const region_term& term) -> u32 {
         const auto found{std::ranges::find_if(
             out_.regions, [&](const region_term& known) { return known.same_region(term); })};
@@ -742,7 +778,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                 read_body(in, param.type, type, terms);
                 terms.resize(added.slots.size(), region_term{.what = term_kind::LOST});
             }
-            for (const auto& term : terms) { added.regions.emplace_back(numbering.number(term)); }
+            added.regions = numbering.number(gsl::span{std::as_const(terms)});
             continue;
         }
         const auto& type{*fn.params[gir++]};
@@ -762,7 +798,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             read_body(in, param.type, type, terms);
         }
         terms.resize(added.slots.size(), region_term{.what = term_kind::LOST});
-        for (const auto& term : terms) { added.regions.emplace_back(numbering.number(term)); }
+        added.regions = numbering.number(gsl::span{std::as_const(terms)});
     }
 
     std::vector<region_term> result;
@@ -789,6 +825,11 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             for (usize i{0}; i < param.slots.size(); ++i) {
                 const auto region{param.regions[i]};
                 if (out.regions[region].what == term_kind::HELD) { continue; }
+                // A trait object that names no region is borrowed from as its reference is
+                if (param.slots[i].what == slot_kind::OBJECT && i > 0 &&
+                    region == param.regions[i - 1]) {
+                    continue;
+                }
                 // Nothing written through is reached through what can only be read
                 const bool read_only{param.slots[i].what == slot_kind::BORROW &&
                                      !param.slots[i].is_mutable};
@@ -866,13 +907,18 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     }};
     for (usize i{0}; i < result.size(); ++i) {
         const auto& slot{out.result_slots[i]};
-        out.result.emplace_back(result[i].what == term_kind::LOST ? computed(result[i], slot)
-                                : result[i].what == term_kind::HELD && !taken(result[i]) &&
-                                        (fn.required || (has_self && result[i].outer))
-                                    ? held_by_arguments()
-                                : result[i].what == term_kind::UNWRITTEN
-                                    ? borrowed_from(slot.is_mutable)
-                                    : std::vector{numbering.number(result[i])});
+        if (result[i].follows && i > 0) {
+            out.result.emplace_back(out.result.back());
+            continue;
+        }
+        out.result.emplace_back(
+            result[i].what == term_kind::LOST ? computed(result[i], slot)
+            : result[i].what == term_kind::HELD && !taken(result[i]) &&
+                    (fn.required || (has_self && result[i].outer))
+                ? held_by_arguments()
+            : result[i].what == term_kind::UNWRITTEN
+                ? slot.what == slot_kind::ERASED ? everything() : borrowed_from(slot.is_mutable)
+                : std::vector{numbering.number(result[i])});
     }
 
     out.result_terms = std::move(result);
@@ -1005,6 +1051,8 @@ auto region_slots::site_of(const unit& u, const region_term& term)
     case tag::ref_type:           return sema::region_site{site::BORROW, span};
     case tag::slice_type:
     case tag::slice_type_aligned: return sema::region_site{site::SLICE, span};
+    case tag::fn_type:
+    case tag::dyn_type:           return sema::region_site{site::OBJECT, span};
     case tag::call:
     case tag::field_call:         {
         const auto call{src.visit([&](const auto& id) -> stdx::option<const ast::call_expr&> {
@@ -1056,6 +1104,7 @@ auto region_slots::check_fields(const nominal& n) -> void {
     const auto un{n.type->get_data().as_opt<types::union_t>()};
     if (!st && !un) { return; }
     const auto names{st ? st->field_names : un->field_names};
+    const auto fields{st ? st->fields : un->fields};
 
     // A constructor's own list holds the regions of the type it makes
     const auto list_of{[&](inst_id inst) {
@@ -1092,10 +1141,14 @@ auto region_slots::check_fields(const nominal& n) -> void {
             const auto                  known{list && !list->declared.empty()};
             const auto name{known ? std::string{list->declared.front().region.name}
                                   : fresh_region(u, made ? n.creator->func : n.inst, "r")};
+            // A callback is more often a plain function than one whose context the value owns
+            const bool        callback{u.uir->tag_of(*term.at) == tag::fn_type ||
+                                       fields[i]->get_kind() == types::type_kind::FUNCTION};
+            const std::string other{callback ? "static" : "self"};
             for (const auto& [region, declared_in] :
                  {std::pair{name, known ? stdx::none : list},
-                  std::pair{std::string{"self"}, stdx::option<sema::region_list>{}}}) {
-                if (sites.empty() || (!known && region != "self" && !list)) { continue; }
+                  std::pair{other, stdx::option<sema::region_list>{}}}) {
+                if (sites.empty() || (!known && region != other && !list)) { continue; }
                 if (auto fix{sema::name_region_fix(*u.source, sites, region, declared_in)}) {
                     fixes.emplace_back(std::move(*fix));
                 }
@@ -1104,10 +1157,15 @@ auto region_slots::check_fields(const nominal& n) -> void {
                 u,
                 u.uir->src_of(*term.at),
                 sema::error::MISSING_REGION,
-                fmt::format("Field `{0}` borrows, and doesn't say from what; declare "
-                            "a region for it, as in `struct<'r> {{ {0}: &'r T }}`, or "
-                            "name `'self` for memory the value owns",
-                            names[i]),
+                callback ? fmt::format("Field `{0}` holds what its function captured, and doesn't "
+                                       "say what that borrows from; declare a region for it, as in "
+                                       "`struct<'r> {{ {0}: dyn (Fn(): T + 'r) }}`, or name "
+                                       "`'static` for one that borrows nothing",
+                                       names[i])
+                         : fmt::format("Field `{0}` borrows, and doesn't say from what; declare "
+                                       "a region for it, as in `struct<'r> {{ {0}: &'r T }}`, or "
+                                       "name `'self` for memory the value owns",
+                                       names[i]),
                 {},
                 std::move(fixes));
         }

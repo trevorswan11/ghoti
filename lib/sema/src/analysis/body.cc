@@ -66,7 +66,7 @@ namespace {
 // Whether the region an instruction names is its own borrow's, not given to a named type
 [[nodiscard]] constexpr auto is_borrowing_type(tag t) noexcept -> bool {
     return t == tag::ref_type || t == tag::slice_type || t == tag::slice_type_aligned ||
-           t == tag::param;
+           t == tag::dyn_type || t == tag::fn_type || t == tag::param;
 }
 
 // The type a well-known type operand denotes, none for one Sema doesn't implement yet

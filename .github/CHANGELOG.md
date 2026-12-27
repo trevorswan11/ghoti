@@ -2584,6 +2584,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An impl's method may not borrow for longer than its interface says, and a call through `dyn` or a bound goes by the interface
     - A closure's result may borrow from what it captured, unless its signature names a region
     - A field that borrows and names no region is `MISSING_REGION` (#1659), with fixes that declare `'r` or mark it `'self`. One of a type parameter, `T`, needs none, since what `T` borrows comes with it
+    - `dyn (Fn(n: i32): i32 + 'r)` and `dyn (I + 'r)` say what the value behind them borrows (#1703). A field holding a `dyn Fn` needs one, `'static` for a function that captures nothing, and `&'r dyn I` holds nothing that ends before `'r`
     - `'self` marks memory the value owns, as `ArrayList.items` is. Reading it borrows the value, so `list.items` can't outlive a local `list`, and taking it out of a by-value `self` borrows nothing. It may not be given a local's memory, which is `UNDECLARED_OUTLIVES`
 - `Owned` holds for a type whose `'self` fields have `Owned` elements (#1659), so `struct { items: []'self mut u8 }` needs no impl
 - Fixed: a type whose fields hold one smaller type several times, nested many levels deep, took twice as long to size with each level

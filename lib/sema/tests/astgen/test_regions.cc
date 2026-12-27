@@ -20,6 +20,7 @@ TEST_CASE("A region has to be declared, once, and not by a built-in name") {
     const auto [source, code, column]{GENERATE(table<std::string_view, error, usize>({
         {"const f = fn(x: &'r i32): void { _ = x; };", error::UNKNOWN_REGION, 17},
         {"const f = fn(x: []'b u8): void { _ = x; };", error::UNKNOWN_REGION, 18},
+        {"const f = fn(x: dyn (Fn(): i32 + 'b)): void { _ = x; };", error::UNKNOWN_REGION, 33},
         {"const f = fn<'a: 'b>(x: &'a i32): void { _ = x; };", error::UNKNOWN_REGION, 17},
         {"const S = struct { p: &'r i32 };", error::UNKNOWN_REGION, 23},
         {"const f = fn<'a, 'a>(x: &'a i32): void { _ = x; };", error::DUPLICATE_REGION, 17},
