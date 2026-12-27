@@ -401,8 +401,7 @@ auto compilation::note_borrows(const unit& u, ast::node_id name, std::string sho
         u.source->index.set_borrows(name, std::move(shown));
         return;
     }
-    sema::index::keep_fuller(ctx_.shown_borrows[u.source.get()][name.get_index()],
-                             std::move(shown));
+    sema::index::keep_fuller(ctx_.shown_borrows[u.source][name.get_index()], std::move(shown));
 }
 
 auto compilation::finish_indexes() -> void {

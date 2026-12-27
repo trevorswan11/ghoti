@@ -1062,7 +1062,7 @@ class compilation {
     std::vector<gsl::not_null<const impl_entry*>>                  bounded_impls_;
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
     // Whether each struct or union met so far borrows in a field that names no region
-    ankerl::unordered_dense::map<const types::type*, bool> unnamed_borrows_;
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, bool> unnamed_borrows_;
     // The methods whose comparison waits for the end of the analysis
     std::vector<method_twin> twins_;
     // The targets each written derive matched, whether or not their fields could take it

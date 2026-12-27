@@ -1105,7 +1105,7 @@ class name_card_builder {
     [[nodiscard]] auto result_borrows() const -> std::string {
         std::string shown{symbol_->owner->index.borrows_of(symbol_->name).value_or("")};
         const auto& over{context_.ctx->shown_borrows};
-        const auto  held{over.find(symbol_->owner.get())};
+        const auto  held{over.find(symbol_->owner)};
         if (held == over.end()) { return shown; }
         const auto found{held->second.find(symbol_->name.get_index())};
         if (found != held->second.end()) { sema::index::keep_fuller(shown, found->second); }
