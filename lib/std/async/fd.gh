@@ -99,7 +99,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     };
 
     impl(E: type) std.Deinit for PipeEndOn(E) where E: Io {
-        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        pub const deinit = fn(&mut self): void {
             self.close();
         };
     }
@@ -248,7 +248,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     impl(E: type) std.Send for PipeEndOn(E) where E: Io + std.Sync {}
 
     impl(E: type) std.Deinit for PipeEndOn(E) where E: Io {
-        pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+        pub const deinit = fn(&mut self): void {
             self.close();
         };
     }

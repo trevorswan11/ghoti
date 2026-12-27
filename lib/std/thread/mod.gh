@@ -237,7 +237,7 @@ pub const SpawnError = enum : u8 {
 
     // Detaching on drop lets the thread finish and self-clean.
     impl(R: type) std.Deinit for Thread(R) {
-        pub const deinit = fn(&mut self, _: Allocator): void {
+        pub const deinit = fn(&mut self): void {
             std.mem.read(self).detach();
         };
     }
@@ -359,9 +359,9 @@ pub const SpawnError = enum : u8 {
 
     test spawn "moves a container to the thread and one back" {
         let alloc = testing.allocator;
-        let mut sent: std.ArrayList(u32) = .new();
-        sent.push(alloc, 4)?;
-        sent.push(alloc, 5)?;
+        let mut sent: std.ArrayList(u32) = .new(alloc);
+        sent.push(4)?;
+        sent.push(5)?;
 
         // The closure owns the moved list and is responsible for freeing it.
         let squares = spawn(
@@ -370,17 +370,17 @@ pub const SpawnError = enum : u8 {
                 alloc,
                 move mut sent,
             | {
-                defer sent.deinit(alloc);
-                let mut made: std.ArrayList(u32) = .new();
-                errdefer made.deinit(alloc);
+                defer sent.deinit();
+                let mut made: std.ArrayList(u32) = .new(alloc);
+                errdefer made.deinit();
                 for (sent.items) |n| {
-                    made.push(alloc, n * n)?;
+                    made.push(n * n)?;
                 }
                 return .ok(made);
             },
         )?;
         let mut back = squares.join()?;
-        defer back.deinit(alloc);
+        defer back.deinit();
         testing.expect_equal(back.items, &.{ 16, 25 })?;
     }
 
@@ -443,9 +443,9 @@ pub const SpawnError = enum : u8 {
         let alloc = testing.allocator;
         tally.store(0, .relaxed);
 
-        let mut running: std.ArrayList(Thread(void)) = .new();
-        defer running.deinit(alloc);
-        running.reserve(alloc, THREADS)?;
+        let mut running: std.ArrayList(Thread(void)) = .new(alloc);
+        defer running.deinit();
+        running.reserve(THREADS)?;
         for (0..THREADS) |_| {
             running.push_assume_capacity(spawn(
                 alloc,
@@ -797,7 +797,7 @@ pub const SpawnError = enum : u8 {
     impl(R: type) std.Deinit for ScopedThread(R) {
         const TRIVIAL: bool = true;
 
-        pub const deinit = fn(&mut self, _: Allocator): void {
+        pub const deinit = fn(&mut self): void {
             _ = self;
         };
     }
@@ -1101,16 +1101,12 @@ pub const SpawnError = enum : u8 {
 
     // Cloning only increments a reference count, so no allocation is performed.
     impl std.Clone for Unparker {
-        pub const clone = fn(&self, _: Allocator): std.Result(Unparker, std.mem.AllocError) {
+        pub const clone = fn(&self): std.Result(Unparker, std.mem.AllocError) {
             return .ok(self.clone());
         };
     }
 
-    impl std.Deinit for Unparker {
-        pub const deinit = fn(&mut self, _: Allocator): void {
-            self.deinit();
-        };
-    }
+    impl std.Deinit for Unparker {}
 
     // Unparking performs a single atomic swap and optional futex wake.
     impl std.Send for Unparker {}
@@ -1210,7 +1206,7 @@ pub const SpawnError = enum : u8 {
         theirs.deinit();
         copy.unpark();
         // Generic code bounded by `Clone` can duplicate the handle too.
-        let mut bounded = std.Clone.clone(&copy, testing.allocator)?;
+        let mut bounded = std.Clone.clone(&copy)?;
         testing.expect(bounded.header == copy.header)?;
         bounded.deinit();
         copy.deinit();

@@ -92,7 +92,7 @@ const Inner = fn(comptime T: type): type {
             if (!inner) return;
             if (inner.strong.fetch_sub(1, .release) != 1) return;
             @fence(.acquire);
-            std.release(&mut inner.value, inner.allocator);
+            std.release(&mut inner.value);
             Inner(T).drop_weak(inner);
         };
 
@@ -146,16 +146,12 @@ const Inner = fn(comptime T: type): type {
 
 // Cloning an `Arc` never allocates, so delegate directly to the inherent `clone`.
 impl(T: type) std.Clone for Arc(T) {
-    pub const clone = fn(&self, _: Allocator): std.Result(Arc(T), AllocError) {
+    pub const clone = fn(&self): std.Result(Arc(T), AllocError) {
         return .ok(self.clone());
     };
 }
 
-impl(T: type) std.Deinit for Arc(T) {
-    pub const deinit = fn(&mut self, _: Allocator): void {
-        self.deinit();
-    };
-}
+impl(T: type) std.Deinit for Arc(T) {}
 
 // Any handle may drop the value on its own thread, and all handles expose `&T` concurrently.
 impl(T: type) std.Send for Arc(T) where T: std.Send + std.Sync {}
@@ -219,16 +215,12 @@ impl(T: type) std.Owned for Arc(T) where T: std.Owned {}
 };
 
 impl(T: type) std.Clone for Weak(T) {
-    pub const clone = fn(&self, _: Allocator): std.Result(Weak(T), AllocError) {
+    pub const clone = fn(&self): std.Result(Weak(T), AllocError) {
         return .ok(self.clone());
     };
 }
 
-impl(T: type) std.Deinit for Weak(T) {
-    pub const deinit = fn(&mut self, _: Allocator): void {
-        self.deinit();
-    };
-}
+impl(T: type) std.Deinit for Weak(T) {}
 
 impl(T: type) std.Send for Weak(T) where T: std.Send + std.Sync {}
 
@@ -276,15 +268,15 @@ test Arc "counts its handles as they come and go" {
 
 test Arc "gives its value back to the last handle" {
     let alloc = testing.allocator;
-    let mut list: std.ArrayList(u32) = .new();
-    list.push(alloc, 3)?;
+    let mut list: std.ArrayList(u32) = .new(alloc);
+    list.push(3)?;
 
     let first: Arc(std.ArrayList(u32)) = .new(alloc, move list)?;
     let second = first.clone();
     testing.expect(first.into_inner().is_none())?;
     // The last handle extracts the owned value so the caller can deinitialize it.
     let mut back = second.into_inner().unwrap();
-    defer back.deinit(alloc);
+    defer back.deinit();
     testing.expect_equal(back.items, &.{ 3 })?;
 }
 
@@ -326,7 +318,7 @@ test Weak "upgrades while an owner is left, and not after" {
     @typeInfo(@TypeOf(value)).reference.child,
     AllocError,
 ) where @typeInfo(@TypeOf(value)).reference.child: std.Clone {
-    return value.clone(testing.allocator);
+    return value.clone();
 };
 
 test Arc "gives bounded code another handle to the same value" {

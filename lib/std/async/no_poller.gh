@@ -11,11 +11,11 @@ pub(mod) const Poller = struct {
     /// Always zero since no I/O operations can wait on this target
     pub waiting: usize = 0,
 
-    pub const init = fn(): std.Result(Poller, Error) {
+    pub const init = fn(_: Allocator): std.Result(Poller, Error) {
         return .ok(.{});
     };
 
-    pub const none = fn(): Poller {
+    pub const none = fn(_: Allocator): Poller {
         return .{};
     };
 
@@ -24,20 +24,17 @@ pub(mod) const Poller = struct {
         _ = self;
     };
 
-    pub const deinit = fn(&mut self, alloc: Allocator): void {
+    pub const deinit = fn(&mut self): void {
         _ = self;
-        _ = alloc;
     };
 
     pub const arm = fn(
         &mut self,
-        alloc: Allocator,
         fd: i32,
         interest: Interest,
         waker: Waker,
     ): std.Result(void, Error) {
         _ = self;
-        _ = alloc;
         _ = fd;
         _ = interest;
         _ = waker;

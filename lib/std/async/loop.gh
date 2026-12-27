@@ -312,7 +312,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
                 shared.result = move result;
                 if (shared.abandoned) {
                     shared.lock.unlock();
-                    std.release(&mut shared.result, shared.allocator);
+                    std.release(&mut shared.result);
                     destroy(shared);
                     return;
                 }
@@ -401,7 +401,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
 
     // Same as cancellation: an in-flight job continues and frees its own result on completion.
     impl(E: type, R: type) std.Deinit for Blocking(E, R) {
-        pub const deinit = fn(&mut self, allocator: Allocator): void {
+        pub const deinit = fn(&mut self): void {
             if (self.shared == nullptr) return;
             self.shared.lock.lock();
             if (!self.shared.done) {
@@ -413,7 +413,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
             }
             self.shared.lock.unlock();
             let shared = self.settle();
-            std.release(&mut shared.result, allocator);
+            std.release(&mut shared.result);
             BlockingShared(R).destroy(shared);
         };
     }
@@ -550,14 +550,14 @@ pub const Executor = interface {
     @cfg (std.os.HAS_BACKEND) {
         /// Creates an event loop using the OS clock and `alloc` for task storage
         pub const init = fn(alloc: Allocator): std.Result(Loop, std.io.Error) {
-            return .ok(.{ .alloc = alloc, .clock = .system, .poller = Poller.init()? });
+            return .ok(.{ .alloc = alloc, .clock = .system, .poller = Poller.init(alloc)? });
         };
     }
 
     /// Creates an event loop with a virtual clock for testing.
     /// When idle, time jumps directly to the next deadline so timers fire immediately in order.
     pub const init_virtual = fn(alloc: Allocator): Loop {
-        return .{ .alloc = alloc, .clock = .{ .virtual = 0 }, .poller = Poller.none() };
+        return .{ .alloc = alloc, .clock = .{ .virtual = 0 }, .poller = Poller.none(alloc) };
     };
 
     /// Destroys the loop.
@@ -568,7 +568,7 @@ pub const Executor = interface {
         }
         // Join blocking jobs first because they hold wakers referencing this loop's slots.
         self.blocking_threads.deinit();
-        self.poller.deinit(self.alloc);
+        self.poller.deinit();
         // No live tasks or blocking jobs remain, so slot blocks can be freed safely.
         let mut block = std.mem.replace(&mut self.blocks, nullptr);
         self.free_slots = nullptr;
@@ -1014,12 +1014,9 @@ pub const ReadyFor = struct {
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(void, std.io.Error)) {
         if (!self.armed) {
-            if (self.ev.poller.arm(
-                self.ev.alloc,
-                self.fd,
-                self.interest,
-                cx.waker,
-            ).err_value()) |e| return .ready(.err(e));
+            if (self.ev.poller.arm(self.fd, self.interest, cx.waker).err_value()) |e| return .ready(
+                .err(e),
+            );
             self.armed = true;
             return .pending;
         }
@@ -1159,7 +1156,7 @@ impl(T: type) std.Sync for Task(T) where T: std.Send {}
 
 // Dropping a `Task` detaches it so it continues running and frees itself on completion.
 impl(T: type) std.Deinit for Task(T) {
-    pub const deinit = fn(&mut self, _: Allocator): void {
+    pub const deinit = fn(&mut self): void {
         std.mem.read(self).detach();
     };
 }
@@ -1936,8 +1933,8 @@ test Executor "is what code is written against, and `Loop` is one" {
         let reach: Reach(std.sync.Semaphore) = .{ .at = gate };
         let held = ev.blocking(fn(): std.ArrayList(u32) |reach| {
             reach.at.acquire();
-            let mut list: std.ArrayList(u32) = .new();
-            list.push(std.testing.allocator, 7).unwrap();
+            let mut list: std.ArrayList(u32) = .new(std.testing.allocator);
+            list.push(7).unwrap();
             return list;
         })?;
         // Timeout expires while the worker is still blocked on `gate`.

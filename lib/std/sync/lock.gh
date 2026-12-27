@@ -185,7 +185,7 @@ impl(B: type) Lock for RawMutexOver(B) where B: Backend {}
 impl(B: type) std.Deinit for RawMutexOver(B) where B: Backend {
     const TRIVIAL: bool = true;
 
-    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+    pub const deinit = fn(&mut self): void {
         _ = self;
     };
 }
@@ -241,7 +241,7 @@ impl(B: type) Lock for SpinLockOver(B) where B: Backend {}
 impl(B: type) std.Deinit for SpinLockOver(B) where B: Backend {
     const TRIVIAL: bool = true;
 
-    pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
+    pub const deinit = fn(&mut self): void {
         _ = self;
     };
 }

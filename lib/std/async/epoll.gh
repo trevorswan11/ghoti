@@ -34,11 +34,11 @@ pub(mod) const Poller = struct {
     /// `eventfd` registered with `epoll` that `nudge` writes to from any thread.
     wakeup: Option(Handle) = .none,
     /// Indexed by descriptor since descriptors are small and reused
-    table: std.ArrayList(Waiters) = .new(),
+    table: std.ArrayList(Waiters),
     /// Number of wakers currently waiting on descriptors
     pub waiting: usize = 0,
 
-    pub const init = fn(): std.Result(Poller, Error) {
+    pub const init = fn(allocator: Allocator): std.Result(Poller, Error) {
         let epoll = linux.epoll_create().map_err(Error.from_os)?;
         errdefer _ = linux.close(epoll);
         let wakeup = linux.eventfd().map_err(Error.from_os)?;
@@ -47,7 +47,7 @@ pub(mod) const Poller = struct {
         linux.epoll_ctl(epoll, linux.EPOLL_CTL_ADD, wakeup, linux.EPOLLIN, NUDGE).map_err(
             Error.from_os,
         )?;
-        return .ok(.{ .epoll = .some(epoll), .wakeup = .some(wakeup) });
+        return .ok(.{ .epoll = .some(epoll), .wakeup = .some(wakeup), .table = .new(allocator) });
     };
 
     /// Wakes an in-progress (or subsequent) `wait` call. Safe to call from any thread.
@@ -58,8 +58,8 @@ pub(mod) const Poller = struct {
     };
 
     /// Returns an inactive poller for a loop with a virtual clock
-    pub const none = fn(): Poller {
-        return .{ .epoll = .none };
+    pub const none = fn(allocator: Allocator): Poller {
+        return .{ .epoll = .none, .table = .new(allocator) };
     };
 
     /// Returns the `epoll` instance; panics on a loop with a virtual clock
@@ -67,8 +67,8 @@ pub(mod) const Poller = struct {
         return self.epoll.expect("a loop with a virtual clock can't wait for I/O");
     };
 
-    pub const deinit = fn(&mut self, alloc: Allocator): void {
-        self.table.deinit(alloc);
+    pub const deinit = fn(&mut self): void {
+        self.table.deinit();
         if (self.wakeup) |wakeup| {
             _ = linux.close(wakeup);
         }
@@ -81,14 +81,13 @@ pub(mod) const Poller = struct {
     /// Panics if another waiter is already registered for that interest on `fd`.
     pub const arm = fn(
         &mut self,
-        alloc: Allocator,
         fd: Handle,
         interest: Interest,
         waker: Waker,
     ): std.Result(void, Error) {
         let at = @intCast(usize, fd);
         if (at >= self.table.items.len) {
-            if (self.table.resize(alloc, at + 1, .{}) == .err) return .err(.no_space);
+            if (self.table.resize(at + 1, .{}) == .err) return .err(.no_space);
         }
         let slot = &mut self.table.items[at];
         let held = if (interest == .read) &mut slot.reader else &mut slot.writer;

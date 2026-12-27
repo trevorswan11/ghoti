@@ -142,7 +142,7 @@ const Queue = fn(comptime T: type): type {
         const deinit = fn(&mut self, allocator: Allocator): void {
             while (self.count > 0) {
                 let mut left = self.pop(allocator);
-                std.release(&mut left, allocator);
+                std.release(&mut left);
             }
             if (self.bounded) allocator.free(self.ring);
         };
@@ -448,28 +448,20 @@ impl(T: type, B: type) std.Iterator for ReceiverOver(T, B) where B: Backend {
 
 // Cloning a handle never allocates, so delegate directly to the inherent `clone`.
 impl(T: type, B: type) std.Clone for SenderOver(T, B) where B: Backend {
-    pub const clone = fn(&self, _: Allocator): std.Result(SenderOver(T, B), AllocError) {
+    pub const clone = fn(&self): std.Result(SenderOver(T, B), AllocError) {
         return .ok(self.clone());
     };
 }
 
 impl(T: type, B: type) std.Clone for ReceiverOver(T, B) where B: Backend {
-    pub const clone = fn(&self, _: Allocator): std.Result(ReceiverOver(T, B), AllocError) {
+    pub const clone = fn(&self): std.Result(ReceiverOver(T, B), AllocError) {
         return .ok(self.clone());
     };
 }
 
-impl(T: type, B: type) std.Deinit for SenderOver(T, B) where B: Backend {
-    pub const deinit = fn(&mut self, _: Allocator): void {
-        self.deinit();
-    };
-}
+impl(T: type, B: type) std.Deinit for SenderOver(T, B) where B: Backend {}
 
-impl(T: type, B: type) std.Deinit for ReceiverOver(T, B) where B: Backend {
-    pub const deinit = fn(&mut self, _: Allocator): void {
-        self.deinit();
-    };
-}
+impl(T: type, B: type) std.Deinit for ReceiverOver(T, B) where B: Backend {}
 
 // Values transfer ownership from sender to receiver and are never shared concurrently.
 impl(T: type, B: type) std.Send for SenderOver(T, B) where T: std.Send, B: Backend {}
@@ -611,25 +603,25 @@ test ReceiverOver "is an iterator over what is sent until the channel closes" {
 test EndsOver "releases what was sent and never taken, with the channel" {
     let mut ends = unbounded_over(std.ArrayList(u32), Spin, testing.allocator)?;
     for (0..BLOCK_ITEMS + 2) |i| {
-        let mut list: std.ArrayList(u32) = .new();
-        list.push(testing.allocator, @intCast(u32, i))?;
+        let mut list: std.ArrayList(u32) = .new(testing.allocator);
+        list.push(@intCast(u32, i))?;
         testing.expect(ends.sender.send(move list).is_ok())?;
     }
     let mut first = ends.receiver.recv().unwrap();
     testing.expect_equal(first.items[0], 0)?;
-    first.deinit(testing.allocator);
+    first.deinit();
 
     ends.receiver.deinit();
     // Failed sends return the value so the caller can release it.
-    let mut late: std.ArrayList(u32) = .new();
-    late.push(testing.allocator, 99)?;
+    let mut late: std.ArrayList(u32) = .new(testing.allocator);
+    late.push(99)?;
     let mut refused = testing.expect_err(ends.sender.send(move late))?;
-    refused.value.deinit(testing.allocator);
+    refused.value.deinit();
     ends.sender.deinit();
 
     let mut ring = bounded_over(std.ArrayList(u32), Spin, testing.allocator, 2)?;
-    let mut kept: std.ArrayList(u32) = .new();
-    kept.push(testing.allocator, 1)?;
+    let mut kept: std.ArrayList(u32) = .new(testing.allocator);
+    kept.push(1)?;
     testing.expect(ring.sender.send(move kept).is_ok())?;
     ring.sender.deinit();
     ring.receiver.deinit();
@@ -650,9 +642,9 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
     comptime testing.expect(!@implements(SenderOver(Borrowed, Spin), std.Send))?;
 
     let mut ends = bounded_over(u32, Spin, testing.allocator, 1)?;
-    let mut again = std.Clone.clone(&ends.sender, testing.allocator)?;
+    let mut again = std.Clone.clone(&ends.sender)?;
     testing.expect(again.send(5).is_ok())?;
-    std.Deinit.deinit(&mut again, testing.allocator);
+    std.Deinit.deinit(&mut again);
     testing.expect_equal(ends.receiver.recv(), .some(5))?;
     ends.sender.deinit();
     ends.receiver.deinit();

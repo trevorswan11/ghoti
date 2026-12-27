@@ -784,6 +784,7 @@ pub const replace = builtin.mem_replace;
 
 test replace {
     const Pair = struct { a: i32, b: i32 };
+
     let mut pair: Pair = .{ .a = 1, .b = 2 };
     std.testing.expect_equal(replace(&mut pair.a, 5), 1)?;
     std.testing.expect_equal(pair.a, 5)?;
@@ -795,7 +796,9 @@ test replace {
 
 test replace "takes a move-only field and leaves another in its place" {
     @[move_only] const Handle = struct { id: i32 };
+
     const Owner = struct { handle: Handle };
+
     let mut owner: Owner = .{ .handle = .{ .id = 1 } };
     let taken = replace(&mut owner.handle, .{ .id = 2 });
     std.testing.expect_equal(taken.id, 1)?;

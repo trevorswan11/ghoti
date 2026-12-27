@@ -105,10 +105,10 @@ pub const limit: i32 = table.limit();
 const Error = std.mem.AllocError;
 
 pub const run = fn(allocator: std.mem.Allocator): std.Result(i32, Error) {
-    let mut all: std.ArrayList(shapes.Square) = .new();
-    defer all.deinit(allocator);
-    all.push(allocator, .{ .side = 2 })?;
-    all.push(allocator, .{ .side = limit })?;
+    let mut all: std.ArrayList(shapes.Square) = .new(allocator);
+    defer all.deinit();
+    all.push(.{ .side = 2 })?;
+    all.push(.{ .side = limit })?;
     let same = all.items[0] == all.items[1];
     let through: &dyn shapes.Shape = &all.items[0];
     return .ok(shapes.largest(all.items) + through.doubled() + @intFromBool(same));

@@ -27,11 +27,11 @@ pub(mod) const Poller = struct {
     /// The `kqueue` handle, or `.none` on a loop with a virtual clock
     kq: Option(Handle),
     /// Indexed by descriptor since descriptors are small and reused
-    table: std.ArrayList(Waiters) = .new(),
+    table: std.ArrayList(Waiters),
     /// Number of wakers currently waiting on descriptors
     pub waiting: usize = 0,
 
-    pub const init = fn(): std.Result(Poller, Error) {
+    pub const init = fn(allocator: Allocator): std.Result(Poller, Error) {
         let kq = darwin.kqueue().map_err(Error.from_os)?;
         errdefer _ = std.os.close(kq);
         // User-defined event triggered by `nudge` and cleared when reported.
@@ -40,7 +40,7 @@ pub(mod) const Poller = struct {
         };
         let mut no_reports: [0]darwin.Kevent = undefined;
         _ = darwin.kevent(kq, change[..], no_reports[..], 0).map_err(Error.from_os)?;
-        return .ok(.{ .kq = .some(kq) });
+        return .ok(.{ .kq = .some(kq), .table = .new(allocator) });
     };
 
     /// Wakes an in-progress (or subsequent) `wait` call. Safe to call from any thread.
@@ -59,8 +59,8 @@ pub(mod) const Poller = struct {
     };
 
     /// Returns an inactive poller for a loop with a virtual clock
-    pub const none = fn(): Poller {
-        return .{ .kq = .none };
+    pub const none = fn(allocator: Allocator): Poller {
+        return .{ .kq = .none, .table = .new(allocator) };
     };
 
     /// Returns the `kqueue` handle; panics on a loop with a virtual clock
@@ -68,8 +68,8 @@ pub(mod) const Poller = struct {
         return self.kq.expect("a loop with a virtual clock can't wait for I/O");
     };
 
-    pub const deinit = fn(&mut self, alloc: Allocator): void {
-        self.table.deinit(alloc);
+    pub const deinit = fn(&mut self): void {
+        self.table.deinit();
         if (self.kq) |kq| {
             _ = std.os.close(kq);
         }
@@ -79,14 +79,13 @@ pub(mod) const Poller = struct {
     /// Panics if another waiter is already registered for that interest on `fd`.
     pub const arm = fn(
         &mut self,
-        alloc: Allocator,
         fd: Handle,
         interest: Interest,
         waker: Waker,
     ): std.Result(void, Error) {
         let at = @intCast(usize, fd);
         if (at >= self.table.items.len) {
-            if (self.table.resize(alloc, at + 1, .{}) == .err) return .err(.no_space);
+            if (self.table.resize(at + 1, .{}) == .err) return .err(.no_space);
         }
         let slot = &mut self.table.items[at];
         let held = if (interest == .read) &mut slot.reader else &mut slot.writer;
