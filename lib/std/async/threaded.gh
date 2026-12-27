@@ -853,9 +853,9 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         const iocp = std.async.iocp;
 
         /// Future returned by `ThreadedLoop.completed` for an in-flight overlapped operation.
-        pub const ThreadedCompleted = struct {
+        pub const ThreadedCompleted = struct<'op> {
             io: ^Io,
-            op: &mut iocp.Completion,
+            op: &'op mut iocp.Completion,
 
             pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(
                 usize,
@@ -910,7 +910,10 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             };
 
             /// Returns a future waiting for the already-started overlapped operation `op`.
-            pub const completed = fn(&self, op: &mut iocp.Completion): ThreadedCompleted {
+            pub const completed = fn<'op>(
+                &self,
+                op: &'op mut iocp.Completion,
+            ): ThreadedCompleted<'op> {
                 self.io.enter();
                 // The operation may already have completed on the `run` thread.
                 if (!op.done) {

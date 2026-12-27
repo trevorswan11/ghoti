@@ -61,9 +61,9 @@ impl std.Send for Completion {}
 
 /// Future that completes when the overlapped call for `op` finishes.
 /// The call must already be started so a completion notification is guaranteed.
-pub const Completed = struct {
-    ev: &Loop,
-    op: &mut Completion,
+pub const Completed = struct<'op> {
+    ev: &'op Loop,
+    op: &'op mut Completion,
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(usize, Error)) {
         if (self.op.done) return .ready(self.op.result());
@@ -91,7 +91,7 @@ pub const Completed = struct {
 };
 
 /// Returns a future that waits for the overlapped call for `op` on `ev`
-pub(mod) const waiting_for = fn(ev: &Loop, op: &mut Completion): Completed {
+pub(mod) const waiting_for = fn<'op>(ev: &'op Loop, op: &'op mut Completion): Completed<'op> {
     return .{ .ev = ev, .op = op };
 };
 

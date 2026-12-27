@@ -526,7 +526,7 @@ const Shared = struct {
         return .some(filled);
     };
 
-    const pair = fn(&self, scratch: &mut [32]u8, i: usize): []u8 {
+    const pair = fn<'a>(&self, scratch: &'a mut [32]u8, i: usize): []'a u8 {
         return std.fmt.buf_print(scratch[..], "{}.{}", i, self.path[i].taken).unwrap_or("");
     };
 
