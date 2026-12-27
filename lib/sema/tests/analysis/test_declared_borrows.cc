@@ -5,6 +5,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 #include <stdx/types.hh>
 
 #include "helpers/analysis.hh"
@@ -179,6 +180,24 @@ TEST_CASE("A fix picks a region that nothing around the type or inside it declar
                  "pub const O = struct { p: []u8, pub const I = struct<'r> { q: []'r u8 }; }; "
                  "pub let s: O = undefined;")};
     CAPTURE(source);
+    const auto found{analyzed(source)};
+    helpers::check_errors<sema::diagnostic>(found.errors);
+    REQUIRE(found.warnings.size() == 1);
+    CHECK(warned(helpers::edited(source, found.warnings.begin()->get_fixes()[0].edits)).empty());
+}
+
+TEST_CASE("A fix finds a free region when every letter is taken") {
+    std::string list;
+    std::string fields;
+    for (char letter{'a'}; letter <= 'z'; ++letter) {
+        list += fmt::format("{}'{}", list.empty() ? "" : ", ", letter);
+        fields += fmt::format("at_{0}: &'{0} i32, ", letter);
+    }
+    const auto source{
+        fmt::format("pub const O = struct<{}> {{ {}pub const I = struct {{ q: []u8 }}; "
+                    "}}; pub let s: O.I = undefined;",
+                    list,
+                    fields)};
     const auto found{analyzed(source)};
     helpers::check_errors<sema::diagnostic>(found.errors);
     REQUIRE(found.warnings.size() == 1);

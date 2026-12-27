@@ -1051,8 +1051,15 @@ auto region_slots::fresh_region(const unit& u, inst_id inst, std::string_view fi
         }
     }
     if (!std::ranges::contains(used, first)) { return std::string{first}; }
-    std::string name{"a"};
-    while (std::ranges::contains(used, name) && name.back() != 'z') { ++name.back(); }
+    for (char letter{'a'}; letter <= 'z'; ++letter) {
+        const std::string_view name{&letter, 1};
+        if (!std::ranges::contains(used, name)) { return std::string{name}; }
+    }
+    // Numbers never run out, as letters may
+    std::string name;
+    for (usize i{0}; name.empty() || std::ranges::contains(used, name); ++i) {
+        name = fmt::format("{}{}", first, i);
+    }
     return name;
 }
 
