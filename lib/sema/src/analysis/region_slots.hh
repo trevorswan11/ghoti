@@ -137,6 +137,9 @@ class region_slots {
     // Where in `u` the type that left `term` unwritten may name its region
     [[nodiscard]] static auto site_of(const unit& u, const region_term& term)
         -> stdx::option<sema::region_site>;
+    // A name for `inst`'s list that no list around it or inside it has, `first` when it is free
+    [[nodiscard]] static auto fresh_region(const unit& u, inst_id inst, std::string_view first)
+        -> std::string;
     // Warns of each field of `n` that borrows and doesn't say from what
     auto check_fields(const nominal& n) -> void;
     // How many regions `n` declares, before what its type arguments hold

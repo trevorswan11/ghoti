@@ -91,6 +91,15 @@ struct func_record {
     return m.string(m.decl_at(n.creator->decl).name) == name;
 }
 
+// Points what an alias leaves unwritten at its name, as a region there would change every use
+auto note_alias(gsl::span<region_term> terms, inst_id name) -> void {
+    for (auto& term : terms) {
+        if (!term.at) { continue; }
+        term.at      = name;
+        term.partial = true;
+    }
+}
+
 // Whether `a.b.c` starts from what a builtin gives, as `@typeInfo(T).slice.child` does
 [[nodiscard]] auto is_computed(const module_t& m, inst_id inst) -> bool {
     while (m.tag_of(inst) == tag::field_val) {
@@ -622,7 +631,7 @@ auto region_slots::read(const reading&            in,
         if (aliased) {
             const auto start{out.size()};
             read(in, *aliased, t, out);
-            for (auto& term : gsl::span{out}.subspan(start)) { term.at.reset(); }
+            note_alias(gsl::span{out}.subspan(start), *inst);
             return;
         }
         // An alias such as `const Text = []'static u8` says what its own type does
@@ -632,8 +641,7 @@ auto region_slots::read(const reading&            in,
         if (!value || !as_inst(*value) || *value == written) { break; }
         const auto start{out.size()};
         read({.u = in.u}, *value, t, out);
-        // Naming a region there would change every use of the alias
-        for (auto& term : gsl::span{out}.subspan(start)) { term.at.reset(); }
+        note_alias(gsl::span{out}.subspan(start), *inst);
         return;
     }
     case tag::field_val:
@@ -1027,6 +1035,27 @@ auto region_slots::site_of(const unit& u, const region_term& term)
     }
 }
 
+auto region_slots::fresh_region(const unit& u, inst_id inst, std::string_view first)
+    -> std::string {
+    const auto& m{*u.uir};
+    const auto  span_of{[&](inst_id at) { return compilation::span_of(u, m.src_of(at)); }};
+    const auto  own{span_of(inst)};
+
+    // Nested lists see each other's names, so only those apart from this one don't matter
+    std::vector<std::string_view> used;
+    for (const auto& [owner, scope] : m.declared_regions()) {
+        const auto other{span_of(owner)};
+        if (other.end < own.start || own.end < other.start) { continue; }
+        for (const auto& region : m.region_scope_at(scope).declared) {
+            used.emplace_back(region.name);
+        }
+    }
+    if (!std::ranges::contains(used, first)) { return std::string{first}; }
+    std::string name{"a"};
+    while (std::ranges::contains(used, name) && name.back() != 'z') { ++name.back(); }
+    return name;
+}
+
 auto region_slots::check_fields(const nominal& n) -> void {
     const auto t{n.synthesized ? tag::poison : n.owner->uir->tag_of(n.inst)};
     if (t != tag::struct_decl && t != tag::union_decl) { return; }
@@ -1071,10 +1100,11 @@ auto region_slots::check_fields(const nominal& n) -> void {
             // A region the type has already is the likely one
             std::vector<diagnostic_fix> fixes;
             const auto                  known{list && !list->declared.empty()};
-            const auto name{known ? list->declared.front().region.name : std::string_view{"r"}};
+            const auto name{known ? std::string{list->declared.front().region.name}
+                                  : fresh_region(u, made ? n.creator->func : n.inst, "r")};
             for (const auto& [region, declared_in] :
                  {std::pair{name, known ? stdx::none : list},
-                  std::pair{std::string_view{"self"}, stdx::option<sema::region_list>{}}}) {
+                  std::pair{std::string{"self"}, stdx::option<sema::region_list>{}}}) {
                 if (sites.empty() || (!known && region != "self" && !list)) { continue; }
                 if (auto fix{sema::name_region_fix(*u.source, sites, region, declared_in)}) {
                     fixes.emplace_back(std::move(*fix));

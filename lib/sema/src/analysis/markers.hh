@@ -4,9 +4,11 @@
 #include <vector>
 
 #include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "region_slots.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/result.hh"
@@ -65,8 +67,11 @@ class markers {
     // The same from what `target` is made of, when no impl of its own answers
     [[nodiscard]] auto shape_obstacle(types::type& target, marker what, inquiry& q)
         -> result<stdx::option<std::string>>;
-    // What of a field whose memory `n` owns has to be owned too: its elements
-    [[nodiscard]] auto owned_part(const nominal& n, usize field, types::type& type) -> types::type&;
+    // The same of a field whose type says `terms`, where memory the value owns is as its elements
+    [[nodiscard]] auto owned_obstacle(std::string_view             part,
+                                      types::type&                 type,
+                                      gsl::span<const region_term> terms,
+                                      inquiry& q) -> result<stdx::option<std::string>>;
     // A part's obstacle, told as the part: "`name` is a 'T', which ..."
     [[nodiscard]] auto
     part_obstacle(std::string_view part, types::type& type, marker what, inquiry& q)

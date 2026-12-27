@@ -219,18 +219,36 @@ auto comp::markers::borrow_obstacle(types::type& pointee, bool is_mut, marker wh
         fmt::format("refers to a '{}', which {}", c_.ctx().type_display_name(pointee), *inner)};
 }
 
-auto comp::markers::owned_part(const nominal& n, usize field, types::type& type) -> types::type& {
-    const auto                  terms{comp::region_slots{c_}.field_terms(n, field)};
-    gsl::not_null<types::type*> held{&type};
-    for (const auto& term : terms) {
-        if (term.what != comp::region_term::kind::SELF) { break; }
-        const auto& data{held->get_data()};
-        const auto  borrow{data.as_opt<types::reference>()};
-        const auto  view{data.as_opt<types::slice>()};
-        if (!borrow && !view) { break; }
-        held = borrow ? &borrow->underlying : &view->underlying;
+auto comp::markers::owned_obstacle(std::string_view                   part,
+                                   types::type&                       type,
+                                   gsl::span<const comp::region_term> terms,
+                                   inquiry& q) -> result<stdx::option<std::string>> {
+    const bool owns{
+        std::ranges::contains(terms, comp::region_term::kind::SELF, &comp::region_term::what)};
+    if (!owns) { return part_obstacle(part, type, marker::OWNED, q); }
+    const auto& data{type.get_data()};
+    if (const auto array{data.as_opt<types::array>()}) {
+        return owned_obstacle(part, array->underlying, terms, q);
     }
-    return *held;
+    if (const auto st{data.as_opt<types::struct_t>()}; st && st->is_anonymous) {
+        for (const auto field : st->fields) {
+            if (!field) { continue; }
+            const auto count{comp::region_slots{c_}.slots_of(*field).size()};
+            if (auto found{TRY(owned_obstacle(part, *field, terms.first(count), q))}) {
+                return found;
+            }
+            terms = terms.subspan(count);
+        }
+        return stdx::option<std::string>{};
+    }
+
+    const auto borrow{data.as_opt<types::reference>()};
+    const auto view{data.as_opt<types::slice>()};
+    if ((!borrow && !view) || terms.front().what != comp::region_term::kind::SELF) {
+        return part_obstacle(part, type, marker::OWNED, q);
+    }
+    return owned_obstacle(
+        part, borrow ? borrow->underlying : view->underlying, terms.subspan(1), q);
 }
 
 auto comp::markers::shape_obstacle(types::type& target, marker what, inquiry& q)
@@ -269,8 +287,12 @@ auto comp::markers::shape_obstacle(types::type& target, marker what, inquiry& q)
                 return stdx::option<std::string>{
                     fmt::format("{} is `mut`, written through a shared reference", part)};
             }
-            auto& held{what == marker::OWNED && n ? owned_part(*n, i, *fields[i]) : *fields[i]};
-            if (auto found{TRY(part_obstacle(part, held, what, q))}) { return found; }
+            const auto terms{what == marker::OWNED && n ? comp::region_slots{c_}.field_terms(*n, i)
+                                                        : std::vector<comp::region_term>{}};
+            if (auto found{terms.empty() ? TRY(part_obstacle(part, *fields[i], what, q))
+                                         : TRY(owned_obstacle(part, *fields[i], terms, q))}) {
+                return found;
+            }
         }
         return nothing;
     }

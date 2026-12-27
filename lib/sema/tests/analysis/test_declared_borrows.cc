@@ -89,6 +89,7 @@ TEST_CASE("A field that borrows and names no region warns, and either fix settle
     CAPTURE(source);
     CHECK(warned(source) == std::vector{error::MISSING_REGION});
     const auto found{analyzed(source)};
+    helpers::check_errors<sema::diagnostic>(found.errors);
     REQUIRE(found.warnings.size() == 1);
     const auto& fixes{found.warnings.begin()->get_fixes()};
     REQUIRE(fixes.size() == 2);
@@ -141,7 +142,53 @@ TEST_CASE("Reading memory a value owns borrows the value") {
     CHECK(with_list(source) == expected);
 }
 
+TEST_CASE("A `'static` field takes only what lives as long as the program") {
+    constexpr std::string_view held{"const Name = struct { text: []'static u8 };\n"};
+    const auto                 with{
+        [&](std::string_view source) { return warned(std::string{held} + std::string{source}); }};
+    CHECK(with("pub const f = fn(): []u8 { let b: [2]u8 = .{ 1, 2 }; "
+               "let n: Name = .{ .text = b[..] }; return n.text; };") ==
+          std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(with("pub const f = fn(n: &mut Name): void { let b: [2]u8 = .{ 1, 2 }; "
+               "n.text = b[..]; };") == std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(with("pub const f = fn(s: []u8): Name { return .{ .text = s }; };") ==
+          std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(with("pub const f = fn(s: []'static u8): Name { return .{ .text = s }; };").empty());
+    CHECK(with("pub const f = fn(): Name { return .{ .text = \"ab\" }; };").empty());
+    CHECK(with("pub const f = fn(n: Name): []'static u8 { return n.text; };").empty());
+}
+
+TEST_CASE("A field whose type is an alias warns, with no fix that would change the alias") {
+    const std::string_view source{
+        GENERATE("const T = []u8; pub const S = struct { p: T }; pub let s: S = undefined;",
+                 "const T = &i32; pub const S = struct { p: T }; pub let s: S = undefined;",
+                 "const L = fn<'a>(comptime T: type): type { return struct { t: []'a T }; };\n"
+                 "const B = L(u8); pub const S = struct { p: B }; pub let s: S = undefined;")};
+    CAPTURE(source);
+    const auto found{analyzed(source)};
+    helpers::check_errors<sema::diagnostic>(found.errors);
+    REQUIRE(found.warnings.size() == 1);
+    CHECK(found.warnings.begin()->get_error() == error::MISSING_REGION);
+    CHECK(found.warnings.begin()->get_fixes().empty());
+}
+
+TEST_CASE("A fix picks a region that nothing around the type or inside it declares") {
+    const std::string_view source{
+        GENERATE("pub const O = struct<'r> { p: []'r u8, pub const I = struct { q: []u8 }; }; "
+                 "pub let s: O.I = undefined;",
+                 "pub const O = struct { p: []u8, pub const I = struct<'r> { q: []'r u8 }; }; "
+                 "pub let s: O = undefined;")};
+    CAPTURE(source);
+    const auto found{analyzed(source)};
+    helpers::check_errors<sema::diagnostic>(found.errors);
+    REQUIRE(found.warnings.size() == 1);
+    CHECK(warned(helpers::edited(source, found.warnings.begin()->get_fixes()[0].edits)).empty());
+}
+
 TEST_CASE("Memory a value owns can't be a local's") {
+    CHECK(with_list("pub const f = fn(b: []mut u8): void { let mut l = made(b); "
+                    "let mut c: [2]u8 = .{ 1, 2 }; let at = &mut l.items; at = c[..]; };") ==
+          std::vector{error::UNDECLARED_OUTLIVES});
     CHECK(with_list("pub const f = fn(): void { let mut b: [2]u8 = .{ 1, 2 }; "
                     "let l: List = .{ .items = b[..] }; _ = l; };") ==
           std::vector{error::UNDECLARED_OUTLIVES});
@@ -163,6 +210,10 @@ comptime {
     @assert(!@implements(List([]u8), Owned));
     @assert(!@implements(List(Word), Owned));
     @assert(!@implements(Mixed, Owned));
+    @assert(@implements(struct { p: [2][]'self u8 }, Owned));
+    @assert(@implements(struct { p: struct { []'self u8, i32 } }, Owned));
+    @assert(!@implements(struct { p: [2][]'self []u8 }, Owned));
+    @assert(!@implements(struct { p: struct { []'self u8, []u8 } }, Owned));
 }
 )");
 }

@@ -577,6 +577,11 @@ class module_t {
     // The list `inst`, a function, function type, aggregate or impl, declares
     [[nodiscard]] auto regions_declared_by(inst_id inst) const -> stdx::option<region_scope_id>;
     auto               set_declared_regions(inst_id inst, region_scope_id scope) -> void;
+    // Every instruction that declares regions, and its list
+    [[nodiscard]] auto declared_regions() const noexcept
+        -> const ankerl::unordered_dense::map<inst_id, region_scope_id>& {
+        return declared_regions_;
+    }
     // What a reference, a slice or a `self` borrows from, or a type's name is given
     [[nodiscard]] auto regions_named_by(inst_id inst) const -> gsl::span<const region_ref>;
     auto               set_named_regions(inst_id inst, std::vector<region_ref> regions) -> void;
