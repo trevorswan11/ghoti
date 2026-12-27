@@ -311,7 +311,7 @@ auto region_slots::self_terms(const reading& in, const types::type& self)
             read_body({.u = in.impl->entry->owner}, rec.body_field(), self, out);
         }
     }
-    const auto own{n ? own_terms(*n) : std::vector<region_term>{}};
+    auto own{n ? own_terms(*n) : std::vector<region_term>{}};
     if (out.empty() && n) { return own; }
     if (out.empty()) { hold(self, out); }
     for (usize i{0}; i < out.size(); ++i) {
