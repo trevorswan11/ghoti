@@ -171,4 +171,40 @@ pub const run = fn(c: &Cell, x: &i32): i32 { return pick(yes, x) + c.at(yes, x);
     CHECK(borrows(source, "at") == "`self`");
 }
 
+TEST_CASE("A region written among a constructor's other arguments is kept") {
+    constexpr std::string_view source{R"(
+const Row = fn(comptime n: usize, comptime T: type, comptime m: usize): type {
+    return struct { v: T, pub const size = n + m; };
+};
+const first = fn<'a>(r: Row(1, &'a i32, 2), y: &i32): &'a i32 { _ = y; return r.v; };
+const second = fn<'a>(y: &i32, r: Row(1, &'a i32, 2)): Row(3, &'a i32, 4) { _ = y; return .{ .v = r.v }; };
+pub const run = fn(r: Row(1, &i32, 2), y: &i32): i32 { return first(r, y) + *second(y, r).v; };
+)"};
+    CHECK(borrows(source, "first") == "`r`");
+    CHECK(borrows(source, "second") == "`r`");
+}
+
+TEST_CASE("A result may borrow from any value of a pack") {
+    constexpr std::string_view source{R"(
+const only = fn(xs: auto...): &i32 { return xs[0]; };
+const last = fn(n: i32, xs: auto...): &i32 { _ = n; return xs[1]; };
+const beside = fn<'a>(x: &'a i32, xs: auto...): &'a i32 { _ = xs; return x; };
+pub const run = fn(x: &i32, y: &i32): i32 { return only(x) + last(1, 2, y) + beside(x, y); };
+)"};
+    CHECK(borrows(source, "only") == "`xs`");
+    CHECK(borrows(source, "last") == "`xs`");
+    CHECK(borrows(source, "beside") == "`x`");
+}
+
+TEST_CASE("`@TypeOf` of a parameter says what that parameter's type does") {
+    constexpr std::string_view source{R"(
+const f = fn<'a>(x: &'a i32, a: i32, y: @TypeOf(x), b: i32, z: @TypeOf(y), w: &i32): &'a i32 {
+    _ = a; _ = y; _ = b; _ = z; _ = w;
+    return x;
+};
+pub const run = fn(x: &i32): i32 { return *f(x, 1, x, 2, x, x); };
+)"};
+    CHECK(borrows(source, "f") == "`x` or `y` or `z`");
+}
+
 } // namespace ghoti::tests

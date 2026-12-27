@@ -111,13 +111,14 @@ auto region_slots::declared_count(const nominal& n) -> usize {
     return scope ? n.owner->uir->region_scope_at(*scope).declared.size() : 0;
 }
 
-auto region_slots::type_arguments(const nominal& n)
-    -> std::vector<gsl::not_null<const types::type*>> {
-    std::vector<gsl::not_null<const types::type*>> out;
+auto region_slots::argument_types(const nominal& n)
+    -> std::vector<stdx::option<const types::type&>> {
+    std::vector<stdx::option<const types::type&>> out;
     if (!n.creator) { return out; }
     const auto& pool{c_.constants()};
     const auto  add{[&](ip::index value) {
-        if (pool.is_type(value)) { out.emplace_back(&pool.type_at(value)); }
+        auto& type{out.emplace_back()};
+        if (pool.is_type(value)) { type.emplace(pool.type_at(value)); }
     }};
     for (const auto& binding : n.creator->bindings) {
         if (binding.value) { add(*binding.value); }
@@ -126,11 +127,20 @@ auto region_slots::type_arguments(const nominal& n)
     return out;
 }
 
+auto region_slots::type_arguments(const nominal& n)
+    -> std::vector<gsl::not_null<const types::type*>> {
+    std::vector<gsl::not_null<const types::type*>> out;
+    for (const auto& type : argument_types(n)) {
+        if (type) { out.emplace_back(type.raw()); }
+    }
+    return out;
+}
+
 auto region_slots::borrows_unnamed(const nominal& n) -> bool {
     const auto& known{c_.unnamed_borrows_};
-    if (const auto found{known.find(n.type.get())}; found != known.end()) { return found->second; }
+    if (const auto found{known.find(n.type)}; found != known.end()) { return found->second; }
     // A type reached again through its own fields adds nothing to what it is known by
-    c_.unnamed_borrows_.insert_or_assign(n.type.get(), false);
+    c_.unnamed_borrows_.insert_or_assign(n.type, false);
 
     const auto& data{n.type->get_data()};
     const auto  fields{data.visit(
@@ -155,9 +165,9 @@ auto region_slots::borrows_unnamed(const nominal& n) -> bool {
         });
     }
     if (n.state == nominal_state::RESOLVED) {
-        c_.unnamed_borrows_.insert_or_assign(n.type.get(), unnamed);
+        c_.unnamed_borrows_.insert_or_assign(n.type, unnamed);
     } else {
-        c_.unnamed_borrows_.erase(n.type.get());
+        c_.unnamed_borrows_.erase(n.type);
     }
     return unnamed;
 }
@@ -344,9 +354,11 @@ auto region_slots::read_nominal(const reading&            in,
     }
     if (borrows_unnamed(n)) { out.emplace_back(region_term{}); }
 
-    const auto held{type_arguments(n)};
-    if (!args.empty() && held.size() == args.size()) {
-        for (usize i{0}; i < held.size(); ++i) { read(in, args[i], *held[i], out); }
+    // A type argument is written at its own place among those that are values
+    if (const auto given{argument_types(n)}; !args.empty() && given.size() == args.size()) {
+        for (usize i{0}; i < given.size(); ++i) {
+            if (given[i]) { read(in, args[i], *given[i], out); }
+        }
         return;
     }
     out.resize(start + slots_of(*n.type).size());
@@ -493,8 +505,9 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
     out.result_slots = slots_of(ret);
 
     const auto self{fn.self_type ? c_.nominal_of(*fn.self_type) : stdx::option<nominal&>{fn.scope}};
-    std::vector<std::vector<region_term>> param_terms;
-    reading in{.u = fn.owner, .impl = fn.impl, .params = written.params};
+    std::vector<std::vector<region_term>> param_terms(written.params.size());
+    reading                               in{
+        .u = fn.owner, .impl = fn.impl, .params = written.params, .param_terms = param_terms};
     if (self) { in.self = *self; }
 
     // A closure takes its environment first, and a compile-time parameter takes no slot at all
@@ -502,11 +515,20 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
     for (usize i{0}; i < written.params.size(); ++i) {
         const bool runtime{i >= fn.bindings.size() || fn.bindings[i].has_slot};
         const auto param{param_of(m, written.params[i])};
-        auto&      terms{param_terms.emplace_back()};
+        auto&      terms{param_terms[i]};
         auto&      added{out.params.emplace_back()};
         if (!runtime || gir >= fn.params.size()) { continue; }
         if (i < fn.bindings.size() && fn.bindings[i].pack_size) {
-            gir += *fn.bindings[i].pack_size;
+            // A pack borrows wherever any of its values does
+            for (usize left{*fn.bindings[i].pack_size}; left > 0 && gir < fn.params.size();
+                 --left) {
+                const auto& type{*fn.params[gir++]};
+                const auto  slots{slots_of(type)};
+                added.slots.insert(added.slots.end(), slots.begin(), slots.end());
+                read_body(in, param.type, type, terms);
+                terms.resize(added.slots.size(), region_term{.what = term_kind::LOST});
+            }
+            for (const auto& term : terms) { added.regions.emplace_back(numbering.number(term)); }
             continue;
         }
         const auto& type{*fn.params[gir++]};
@@ -526,7 +548,6 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
         }
         terms.resize(added.slots.size(), region_term{.what = term_kind::LOST});
         for (const auto& term : terms) { added.regions.emplace_back(numbering.number(term)); }
-        in.param_terms = param_terms;
     }
 
     std::vector<region_term> result;

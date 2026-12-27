@@ -110,7 +110,10 @@ class region_slots {
     auto add_slots(const types::type& t, std::vector<region_slot>& out) -> void;
     // Whether `n` has a field whose borrow names no region
     [[nodiscard]] auto borrows_unnamed(const nominal& n) -> bool;
-    // The types given to the constructor that made `n`, in order
+    // What the constructor that made `n` was given, in order, none for one that is no type
+    [[nodiscard]] auto argument_types(const nominal& n)
+        -> std::vector<stdx::option<const types::type&>>;
+    // The types among them
     [[nodiscard]] auto type_arguments(const nominal& n)
         -> std::vector<gsl::not_null<const types::type*>>;
 
