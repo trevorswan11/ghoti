@@ -524,6 +524,41 @@ auto module_t::add_defer_copy(inst_id first, ast::node_id stmt) -> void {
     if (first != end) { defer_copies_.emplace_back<defer_copy>({first, end, stmt}); }
 }
 
+auto module_t::add_region_scope(region_scope scope) -> region_scope_id {
+    region_scopes_.emplace_back(std::move(scope));
+    return region_scope_id{static_cast<u32>(region_scopes_.size() - 1)};
+}
+
+auto module_t::regions_declared_by(inst_id inst) const -> stdx::option<region_scope_id> {
+    const auto found{declared_regions_.find(inst)};
+    if (found == declared_regions_.end()) { return stdx::none; }
+    return found->second;
+}
+
+auto module_t::set_declared_regions(inst_id inst, region_scope_id scope) -> void {
+    declared_regions_.insert_or_assign(inst, scope);
+}
+
+auto module_t::regions_named_by(inst_id inst) const -> gsl::span<const region_ref> {
+    const auto found{named_regions_.find(inst)};
+    if (found == named_regions_.end()) { return {}; }
+    return found->second;
+}
+
+auto module_t::set_named_regions(inst_id inst, std::vector<region_ref> regions) -> void {
+    named_regions_.insert_or_assign(inst, std::move(regions));
+}
+
+auto module_t::region_name(const region_ref& region) const -> std::string {
+    switch (region.kind) {
+    case region_kind::STATIC: return "'static";
+    case region_kind::SELF:   return "'self";
+    case region_kind::DECLARED:
+        return fmt::format("'{}", region_scope_at(region.scope).declared[region.index].name);
+    }
+    UNREACHABLE("every region kind has a name");
+}
+
 auto module_t::add_receiver_write(inst_id call, sema::diagnostic d) -> void {
     receiver_writes_[call].emplace_back(std::move(d));
 }

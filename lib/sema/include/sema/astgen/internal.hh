@@ -162,6 +162,12 @@ struct jump_target {
     usize                          defer_height{0};
 };
 
+// A region list in scope, and what takes it out again
+template <typename Leave> struct region_list {
+    stdx::option<region_scope_id> scope;
+    Leave                         leave;
+};
+
 // What a function body tracks while it's lowered
 struct function_state {
     bool                     allows_return{false}; // a function body, not a test or comptime decl
@@ -313,6 +319,41 @@ class generator {
     };
 
   private:
+    // regions.cc: region lists, and the regions types name
+    // Puts `params` in scope while alive, checking their names and then their bounds
+    [[nodiscard]] auto declare_regions(const std::vector<ast::region_param>& params) -> auto {
+        const auto scope{open_regions(params)};
+        return region_list{scope, gsl::finally([this, scope] {
+                               if (scope) { region_scopes_.pop_back(); }
+                           })};
+    }
+    [[nodiscard]] auto open_regions(const std::vector<ast::region_param>& params)
+        -> stdx::option<region_scope_id>;
+    [[nodiscard]] auto find_region(std::string_view name) const -> stdx::option<region_ref>;
+    // Whether a region bounds another rather than saying where a borrow lives
+    enum class region_use : u8 {
+        BORROW,
+        BOUND,
+    };
+    [[nodiscard]] auto resolve_region(const ast::region_name& region,
+                                      region_use              use = region_use::BORROW)
+        -> stdx::option<region_ref>;
+    // Marks what `made` names, leaving out a region that is reported instead
+    auto name_regions(ref made, gsl::span<const ast::region_name> regions) -> void;
+    auto name_region(ref made, const ast::region_name& region) -> void {
+        name_regions(made, gsl::span{&region, 1});
+    }
+    // `Words<'a>`: `named` with the regions written after it, or as it is when none are
+    template <typename ID> [[nodiscard]] auto with_regions(ref named, ID id) -> ref {
+        return given_regions(named, ast_.region_args_of(id), id);
+    }
+    [[nodiscard]] auto given_regions(ref named, gsl::span<const ast::region_name> args, source src)
+        -> ref;
+    // Checks the regions a `where` clause names, keeping its bounds on an outer list's
+    auto lower_region_bounds(const std::vector<ast::where_item>&   items,
+                             const std::vector<ast::region_param>& own,
+                             stdx::option<region_scope_id>         scope) -> void;
+
     // astgen.cc: modules, declarations, namespaces
     auto lower_roots() -> void;
     auto declare_module_items(const std::vector<ast::stmt_handle>& items,
@@ -416,6 +457,8 @@ class generator {
     auto               note_name(const source& use, const binding& b) -> void;
     auto               note_declared(ast::node_id name) -> void;
     [[nodiscard]] auto expr(ast::expr_handle h) -> ref;
+    // `expr` without the regions written after a type's name
+    [[nodiscard]] auto unregioned_expr(ast::expr_handle h) -> ref;
     // None when the operand is absent
     [[nodiscard]] auto optional_expr(stdx::option<ast::expr_handle> h) -> stdx::option<ref>;
     [[nodiscard]] auto place(ast::expr_handle h, use u, bool assigned = false) -> place_result;
@@ -431,6 +474,7 @@ class generator {
     [[nodiscard]] auto int_literal(ast::node_id id) -> ref;
     [[nodiscard]] auto call(const source& src, source_location at, const ast::call_expr& node)
         -> ref;
+    [[nodiscard]] auto unregioned_call(const source& src, const ast::call_expr& node) -> ref;
     // The local `__ghoti_f@default<n>` a call of local `f` with `n` arguments goes to
     [[nodiscard]] auto local_default_wrapper(const ast::call_expr& node)
         -> stdx::option<std::string_view>;
@@ -535,7 +579,11 @@ class generator {
     [[nodiscard]] auto type(ast::explicit_type_id id) -> ref;
     [[nodiscard]] auto optional_type(stdx::option<ast::explicit_type_id> id) -> stdx::option<ref>;
     [[nodiscard]] auto type_inner(ast::explicit_type_id id) -> ref;
+    // `type_inner` without the regions written after the name
+    [[nodiscard]] auto unregioned_type(ast::explicit_type_id id) -> ref;
     [[nodiscard]] auto type_body(ast::explicit_type_id id) -> std::vector<inst_id>;
+    // The type of a field, which may borrow from `'self`
+    [[nodiscard]] auto field_type_body(ast::explicit_type_id id) -> std::vector<inst_id>;
     // The impls a module-level declaration's `@[derive(...)]` writes, queued after it
     auto declare_derives(ast::node_id               id,
                          const ast::decl_stmt&      decl,
@@ -709,6 +757,10 @@ class generator {
     bool  statement_arms_{false};
     usize prunable_depth_{0};  // inside arms `comptime` may prune
     usize impl_depth_{0};      // inside an `impl`
+    // The region lists around what is being lowered, innermost last
+    std::vector<region_scope_id> region_scopes_;
+    // Whether a field's type is being lowered, the one place that may borrow from `'self`
+    bool  in_field_type_{false};
     bool  reading_len_{false}; // lowering the object of a `.len`
     // The scope depth a `@TypeOf` operand starts at, whose names outside it are only typed
     stdx::option<usize> typing_depth_;

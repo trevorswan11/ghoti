@@ -107,6 +107,7 @@ auto lexer::scan_token() noexcept -> token_t {
     } else if (current_byte_ == '"') {
         return read_string();
     } else if (current_byte_ == '\'') {
+        if (const auto region{read_region()}) { return *region; }
         return read_char_literal();
     } else {
         token.slice = stdx::string::substr(input_, pos_, 1);
@@ -608,6 +609,24 @@ auto lexer::read_multiline_string() noexcept -> token_t {
         start_line,
         start_col,
     };
+}
+
+// Reads `'r`, a name that no closing quote follows, or nothing where a character literal starts
+auto lexer::read_region() noexcept -> stdx::option<token_t> {
+    const auto start{pos_};
+    auto       end{start + 1};
+    if (end >= input_.size() || (!string_utils::is_alpha(input_[end]) && input_[end] != '_')) {
+        return stdx::none;
+    }
+    while (end < input_.size() && (string_utils::is_alnum(input_[end]) || input_[end] == '_')) {
+        ++end;
+    }
+    if (end < input_.size() && input_[end] == '\'') { return stdx::none; }
+
+    const token_t region{
+        token_type_t::REGION, stdx::string::substr(input_, start, end - start), line_no_, col_no_};
+    while (pos_ < end) { read_character(); }
+    return region;
 }
 
 // Reads a character literal, returning an illegal token for an unterminated one.

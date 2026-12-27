@@ -169,9 +169,37 @@ class dumper {
             break;
         }
         }
+        regions(inst);
         out_ += location_text(inst);
         out_ += '\n';
         for (const auto& [name, body] : bodies) { named_body(name, body, depth + 1); }
+    }
+
+    // The regions `inst` declares, `declares=<'a, 'b: 'a>`, and those it names, `regions=<'a>`
+    auto regions(inst_id inst) -> void {
+        if (const auto scope{mod_.regions_declared_by(inst)}) {
+            const auto& list{mod_.region_scope_at(*scope)};
+            std::string declared;
+            for (const auto& region : list.declared) {
+                declared += fmt::format("{}'{}", declared.empty() ? "" : ", ", region.name);
+                for (usize i{0}; i < region.bounds.size(); ++i) {
+                    declared += (i == 0 ? ": " : " + ") + mod_.region_name(region.bounds[i]);
+                }
+            }
+            fmt::format_to(std::back_inserter(out_), " declares=<{}>", declared);
+            for (const auto& bound : list.bounds) {
+                fmt::format_to(std::back_inserter(out_),
+                               " where {}: {}",
+                               mod_.region_name(bound.subject),
+                               mod_.region_name(bound.outlives));
+            }
+        }
+
+        std::string named;
+        for (const auto& region : mod_.regions_named_by(inst)) {
+            named += (named.empty() ? "" : ", ") + mod_.region_name(region);
+        }
+        if (!named.empty()) { fmt::format_to(std::back_inserter(out_), " regions=<{}>", named); }
     }
 
     auto unary(tag t, const data& d) -> void {

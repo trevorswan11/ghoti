@@ -139,6 +139,15 @@ class formatter {
     }
 
     [[nodiscard]] auto with_modifier(explicit_type_id id, syntax::doc_id base) -> syntax::doc_id;
+    // `<'a, 'b>` after a type's name, or `<'a, 'b: 'a>` after a keyword, nil for none
+    [[nodiscard]] auto region_args_doc(gsl::span<const region_name> args) -> syntax::doc_id;
+    [[nodiscard]] auto region_params_doc(gsl::span<const region_param> params) -> syntax::doc_id;
+    [[nodiscard]] auto with_region_args(syntax::doc_id name, gsl::span<const region_name> args)
+        -> syntax::doc_id;
+    // `keyword` with the list that may follow it, then `tail`
+    [[nodiscard]] auto keyword_doc(std::string_view              keyword,
+                                   gsl::span<const region_param> params,
+                                   std::string_view              tail = {}) -> syntax::doc_id;
     [[nodiscard]] auto format_callconv(calling_convention conv, bool is_explicit) -> syntax::doc_id;
     [[nodiscard]] auto blank_line_between(node_id before, node_id after) const -> bool;
     // As `blank_line_between`, but measured from the end of an off region when `previous` closed
@@ -381,6 +390,10 @@ class formatter {
                         list_break      force_break) -> syntax::doc_id;
     // A parameter's type, with an `impl` bound in place of the `auto` it desugared to
     auto format_param_type(explicit_type_id type, syntax::doc_id bound) -> syntax::doc_id;
+    // A function type spelled with `keyword`, as `Fn` is among an `impl`'s bounds
+    auto callable_doc(explicit_type_id              id,
+                      const explicit_function_type& node,
+                      std::string_view              keyword) -> syntax::doc_id;
 
   private:
     std::ostream&       out_;

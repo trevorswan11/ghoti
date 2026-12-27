@@ -23,6 +23,7 @@
 #include "ast/kind.hh"
 #include "ast/parser.hh"
 #include "ast/primitive.hh"
+#include "ast/region.hh"
 #include "ast/statement.hh"
 #include "ast/type.hh"
 #include "support/counter.hh"
@@ -68,8 +69,9 @@ auto array_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax:
 
     TRY(parser.expect_peek(syntax::token_type_t::RBRACKET));
 
-    // `[]align(n) T` as a value is the slice type, as `^align(n) T` is the pointer type
-    if (slice_shape && explicit_type::alignment_ahead(parser)) {
+    // `[]align(n) T` and `[]'r T` as values are slice types, as `^align(n) T` is the pointer type
+    if (slice_shape && (explicit_type::alignment_ahead(parser) ||
+                        parser.peek_token_is(syntax::token_type_t::REGION))) {
         const auto type{
             TRY(explicit_type::parse_aligned_slice(parser, start_token, null_terminated))};
         return parser.add_expr<type_expr>(start_token, type);
@@ -1248,12 +1250,27 @@ auto parse_function_header(ast::parser& parser)
         // The 'self' parameter can be a value type, ref, or mutable ref
         parser.advance();
         const auto modifier_start{parser.get_current_token()};
-        const auto self_modifier{TRY(type_modifier::parse(parser, modifier_start))};
+        auto       self_modifier{TRY(type_modifier::parse(parser, modifier_start))};
         if (self_modifier.is_volatile()) {
             return make_syntax_err(
                 "Self parameters cannot be marked volatile; they must be values, refs, or pointers",
                 syntax::error::ILLEGAL_SELF_PARAMETER_MODIFIER,
                 modifier_start);
+        }
+
+        // `&'a self`, `&'a mut self`
+        stdx::option<region_name> self_region;
+        if (modifier_start.type == syntax::token_type_t::BW_AND &&
+            parser.peek_token_is(syntax::token_type_t::REGION)) {
+            self_region = TRY(parse_region(parser));
+            if (parser.peek_token_is(syntax::token_type_t::MUT)) {
+                parser.advance();
+                self_modifier = type_modifier{type_modifier::modifier::MUT_REF};
+                if (parser.peek_token_is(syntax::token_type_t::QUESTION)) {
+                    parser.advance();
+                    self_modifier = type_modifier{type_modifier::modifier::POLY_REF};
+                }
+            }
         }
 
         if (self_modifier.is_value() && (parser.peek_token_is(syntax::token_type_t::COMMA) ||
@@ -1269,7 +1286,7 @@ auto parse_function_header(ast::parser& parser)
             // Move up to the ident before parsing it
             parser.advance();
             const identifier_handle ident{TRY(identifier_expr::parse(parser))};
-            self.emplace(self_modifier, ident);
+            self.emplace(self_modifier, ident, self_region);
 
             // Move to the comma if present
             if (!parser.peek_token_is(syntax::token_type_t::RPAREN)) {
@@ -1372,7 +1389,8 @@ auto parse_function_header(ast::parser& parser)
                 if (auto bound{parser.take_pending_impl_bound()}) {
                     impl_bounds.emplace_back(function_expr::impl_bound{
                         .param_index = static_cast<u32>(parameters.size()),
-                        .interfaces  = std::move(*bound),
+                        .interfaces  = std::move(bound->interfaces),
+                        .regions     = std::move(bound->regions),
                     });
                 }
 
@@ -1507,6 +1525,7 @@ auto function_expr::parse(ast::parser& parser, bool is_extern)
     const bool                        signature_defaults{parser.take_signature_defaults()};
     const ast::parser::checkpoint     fn_start{parser};
     const ast::parser::function_scope fn_scope{parser};
+    auto                              region_params{TRY(try_parse_region_params(parser))};
     auto [self, parameters, impl_bounds, variadic, params_force_break]{
         TRY(parse_function_header(parser))};
 
@@ -1519,7 +1538,7 @@ auto function_expr::parse(ast::parser& parser, bool is_extern)
         return explicit_type::parse(parser, true);
     }())};
     // An `impl` return is `auto` with a bound, which next fn mustn't take for a parameter's
-    auto return_bound{parser.take_pending_impl_bound().value_or(std::vector<explicit_type_id>{})};
+    auto return_bound{parser.take_pending_impl_bound().value_or(ast::parser::impl_requirement{})};
 
     if (is_extern && parser.peek_token_is(syntax::token_type_t::LBRACE)) {
         return make_syntax_err("`extern fn(...)` names a function pointer type and cannot have a "
@@ -1588,8 +1607,10 @@ auto function_expr::parse(ast::parser& parser, bool is_extern)
                                                             has_explicit_conv,
                                                             is_extern,
                                                             std::move(impl_bounds))};
-        parser.get_ast().get_as_mut<function_expr>(*signature).return_bound =
-            std::move(return_bound);
+        auto&      written{parser.get_ast().get_as_mut<function_expr>(*signature)};
+        written.return_bound   = std::move(return_bound.interfaces);
+        written.return_regions = std::move(return_bound.regions);
+        written.region_params  = std::move(region_params);
         if (has_defaults) { parser.note_defaulted_function(*signature, fn_start); }
         return signature;
     }
@@ -1617,7 +1638,9 @@ auto function_expr::parse(ast::parser& parser, bool is_extern)
     }
     auto& literal{parser.get_ast().get_as_mut<function_expr>(*fn)};
     literal.where_clause = std::move(where_clause);
-    literal.return_bound = std::move(return_bound);
+    literal.return_bound   = std::move(return_bound.interfaces);
+    literal.return_regions = std::move(return_bound.regions);
+    literal.region_params  = std::move(region_params);
     if (has_defaults) { parser.note_defaulted_function(*fn, fn_start); }
     return fn;
 }
@@ -1640,6 +1663,18 @@ auto parse_where_clause(ast::parser& parser)
             continue;
         }
 
+        // `'f: 'ev`, a region of the enclosing type and what it outlives
+        if (parser.peek_token_is(tt::REGION)) {
+            where_item item{.region = TRY(parse_region(parser))};
+            TRY(parser.expect_peek(tt::COLON));
+            do {
+                if (!item.regions.empty()) { parser.advance(); } // current == +
+                item.regions.emplace_back(TRY(parse_region(parser)));
+            } while (parser.peek_token_is(tt::PLUS));
+            items.emplace_back(std::move(item));
+            continue;
+        }
+
         // `Type: A + B`, where a type written as an expression, like `@TypeOf(x)`, ends at the `:`
         where_item item{.subject = TRY([&] {
                             const ast::parser::colon_ends_scope colon_ends{parser};
@@ -1652,8 +1687,14 @@ auto parse_where_clause(ast::parser& parser)
         }
         TRY(parser.expect_peek(tt::COLON));
         do {
-            if (!item.interfaces.empty()) { parser.advance(); } // current == +
-            item.interfaces.emplace_back(TRY(parse_interface_bound(parser)));
+            if (!item.interfaces.empty() || !item.regions.empty()) {
+                parser.advance(); // current == +
+            }
+            if (parser.peek_token_is(tt::REGION)) {
+                item.regions.emplace_back(TRY(parse_region(parser)));
+            } else {
+                item.interfaces.emplace_back(TRY(parse_interface_bound(parser)));
+            }
         } while (parser.peek_token_is(tt::PLUS));
         items.emplace_back(std::move(item));
     } while (parser.peek_token_is(tt::COMMA));
@@ -3250,6 +3291,15 @@ template <NodeData Expr>
             return parser.add_expr<type_expr>(prefix_token, type);
         }
     }
+    // `&'r T` is the reference type, since a region is never a value
+    if constexpr (std::same_as<Expr, reference_expr>) {
+        if (prefix_token.type == syntax::token_type_t::BW_AND &&
+            parser.peek_token_is(syntax::token_type_t::REGION)) {
+            const auto type{
+                TRY(explicit_type::parse_region_reference(parser, prefix_token, false))};
+            return parser.add_expr<type_expr>(prefix_token, type);
+        }
+    }
     parser.advance();
 
     const auto operand{TRY(parser.parse_expression(syntax::bind_precedence::PREFIX))};
@@ -3429,6 +3479,7 @@ auto struct_expr::parse(ast::parser& parser, bool is_extern, bool is_packed)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
+    auto       region_params{TRY(try_parse_region_params(parser))};
     const auto backing_type{TRY(parse_backing_type(parser, "struct", is_extern, is_packed))};
     TRY(parser.expect_peek(syntax::token_type_t::LBRACE));
     std::vector<field>     fields;
@@ -3532,7 +3583,9 @@ auto struct_expr::parse(ast::parser& parser, bool is_extern, bool is_packed)
                                         std::move(tests),
                                         backing_type,
                                         std::move(elements.types),
-                                        elements.spreads_pack);
+                                        elements.spreads_pack,
+                                        false,
+                                        std::move(region_params));
 }
 
 auto parse_opaque(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
@@ -3573,6 +3626,7 @@ auto union_expr::parse(ast::parser& parser, bool is_extern, bool is_packed)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
+    auto       region_params{TRY(try_parse_region_params(parser))};
 
     // A Ghoti union names its tag; `extern` and `packed` ones have none to name
     auto                           tag{tag_kind::NONE};
@@ -3687,7 +3741,8 @@ auto union_expr::parse(ast::parser& parser, bool is_extern, bool is_packed)
                                        tag,
                                        tag_type,
                                        std::move(tests),
-                                       backing_type);
+                                       backing_type,
+                                       std::move(region_params));
 }
 
 auto parse_modified_struct_or_union(ast::parser& parser)
@@ -4012,7 +4067,8 @@ namespace {
 [[nodiscard]] auto parse_signature_again(ast::parser& parser)
     -> stdx::result<std::pair<function_header, explicit_type_id>, syntax::diagnostic> {
     const ast::parser::function_scope fn_scope{parser};
-    auto                              header{TRY(parse_function_header(parser))};
+    DISCARD(TRY(try_parse_region_params(parser)));
+    auto header{TRY(parse_function_header(parser))};
     DISCARD(TRY(try_parse_callconv(parser)));
     TRY(parser.expect_peek(syntax::token_type_t::COLON));
     const auto return_type{TRY([&] {
@@ -4129,6 +4185,7 @@ auto build_default_wrappers(ast::parser&           parser,
             false,
             false,
             std::move(header.impl_bounds))};
+        ast.get_as_mut<function_expr>(*wrapper).region_params = fn.region_params;
         wrappers.emplace_back<default_wrapper>({
             .kept = kept,
             .name = ident(default_wrapper_name(fn_name, kept)),

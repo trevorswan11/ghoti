@@ -120,6 +120,9 @@ enum class error : u8 {
     ILLEGAL_OPAQUE_BODY,
     MISPLACED_FILE_CFG,
     PROBE_WITHOUT_BLOCK,
+    EXPECTED_REGION,
+    EMPTY_REGION_LIST,
+    MISPLACED_REGION,
 };
 
 using diagnostic  = diagnostic<error>;

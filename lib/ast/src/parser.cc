@@ -561,6 +561,22 @@ auto parser::expect_peek(syntax::token_type_t expected) -> stdx::result<void, sy
     return stdx::err{peek_error(expected)};
 }
 
+auto parser::expect_closing_angle() -> stdx::result<void, syntax::diagnostic> {
+    if (!peek_token_is(syntax::token_type_t::GT_EQ)) {
+        return expect_peek(syntax::token_type_t::GT);
+    }
+    const auto both{peek_token_};
+    current_token_ = {syntax::token_type_t::GT, both.slice.substr(0, 1), both.line, both.column};
+    peek_token_ = {syntax::token_type_t::ASSIGN, both.slice.substr(1), both.line, both.column + 1};
+    return {};
+}
+
+auto parser::take_region_args(expr_handle named) -> stdx::result<void, syntax::diagnostic> {
+    if (!named.any<identifier_expr, dot_expr>() || !region_args_ahead(*this)) { return {}; }
+    ast_->set_region_args(*named, TRY(parse_region_args(*this)));
+    return {};
+}
+
 auto parser::ends_arguments() -> bool {
     // An argument that ends its line with no `,` is the last one written of a call left open
     if (!recovers_ || speculation_depth_ > 0 || peek_token_.line <= current_token_.line ||
@@ -804,6 +820,14 @@ auto parser::parse_expression(syntax::bind_precedence precedence)
         if (auto lexer_failure{describe_illegal_token(current_token_)}) {
             return stdx::err{std::move(*lexer_failure)};
         }
+        if (current_token_is(syntax::token_type_t::REGION)) {
+            return syntax::make_syntax_err(
+                fmt::format("Unterminated character literal; `{}` is a region, which only a type "
+                            "or a list of regions names",
+                            current_token_.slice),
+                syntax::error::INVALID_CHARACTER_LITERAL,
+                current_token_);
+        }
         if (current_token_is(syntax::token_type_t::SLASH) &&
             peek_token_is(syntax::token_type_t::STAR)) {
             return syntax::make_syntax_err(
@@ -818,6 +842,7 @@ auto parser::parse_expression(syntax::bind_precedence precedence)
             current_token_);
     }
     auto lhs_expression{TRY((*prefix)(*this))};
+    TRY(take_region_args(lhs_expression));
 
     // Each chained operator deepens the (left-leaning) tree the later passes recurse through
     usize chain_length{0};
@@ -859,6 +884,7 @@ auto parser::parse_expression(syntax::bind_precedence precedence)
             return stdx::err{std::move(extended.error())};
         }
         lhs_expression = *extended;
+        TRY(take_region_args(lhs_expression));
     }
 
     if (in_pattern_ && precedence == syntax::bind_precedence::LOWEST &&

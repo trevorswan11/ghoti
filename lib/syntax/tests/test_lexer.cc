@@ -437,6 +437,20 @@ TEST_CASE("Lexing character literals") {
                });
 }
 
+TEST_CASE("A quote and a name that no quote closes are a region") {
+    test_lexer("&'r T<'a_1>'r' 'static",
+               {
+                   {token_type_t::BW_AND, "&"},
+                   {token_type_t::REGION, "'r"},
+                   {token_type_t::IDENT, "T"},
+                   {token_type_t::LT, "<"},
+                   {token_type_t::REGION, "'a_1"},
+                   {token_type_t::GT, ">"},
+                   {token_type_t::CHAR, "'r'"},
+                   {token_type_t::REGION, "'static"},
+               });
+}
+
 TEST_CASE("A string literal ends on its own line") {
     // The line after an open string is lexed as code, so one missing quote costs one line
     test_lexer("let a = \"open;\nlet b = \"closed\";",

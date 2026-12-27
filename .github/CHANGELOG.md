@@ -2568,3 +2568,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - **Breaking:** `join`, `dupe` and `dupeZ` take only `Copy` items, since they copied what other items owned
 - `Allocator.alloc_uninit(T, n)` gives a `^mut T` to `n` items that hold nothing yet, for writing items that own something (#1674)
 - Fixed: `ArrayList.into_owned_slice` copied a list that was exactly full when the allocator couldn't remap it
+- A borrow can say what it lives in with a region, `'r` (#1655): `fn<'a>(text: []'a u8): Words<'a>`, `struct<'r> { rest: []'r u8 }`. Regions are declared in a `<...>` list after `fn`, `struct`, `union` or `impl`, bounds included, as in `<'a, 'b: 'a>`. They are erased, and nothing is checked against them yet
+    - One goes after a `&` or a `[]`, after a type's name, and among bounds, as in `where T: 'a` and `impl (I + 'a)`
+    - `'static` is where globals and literals live, and `'self` in a field's type is the memory the value owns. Neither can be declared
+    - An undeclared region is `UNKNOWN_REGION`, one declared twice `DUPLICATE_REGION`, and a `where` bounding a region of its own signature `MISPLACED_REGION_BOUND`, with a fix that moves it into the list

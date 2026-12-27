@@ -22,6 +22,7 @@
 #include "ast/kind.hh"
 #include "ast/parser.hh"
 #include "ast/primitive.hh"
+#include "ast/region.hh"
 #include "ast/type.hh"
 #include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
@@ -901,6 +902,7 @@ auto impl_stmt::parse(ast::parser&                  parser,
         }
     }
 
+    auto region_params{TRY(try_parse_region_params(parser))};
     bool impl_params_force_break{false};
     auto impl_params{TRY(parse_impl_params(parser, impl_params_force_break))};
 
@@ -979,7 +981,8 @@ auto impl_stmt::parse(ast::parser&                  parser,
         negative,
         std::move(where_clause),
         std::move(attributes),
-        std::move(cfg_groups));
+        std::move(cfg_groups),
+        std::move(region_params));
 }
 
 auto gating_attributes(const AST& ast, node_id id) noexcept -> const stdx::option<attribute_list>& {

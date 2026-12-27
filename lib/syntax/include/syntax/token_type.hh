@@ -112,6 +112,7 @@ enum class token_type_t : u8 {
     AT_LBRACKET, // `@[` opening an attribute list
 
     SINGLE_QUOTE,
+    REGION, // `'r`, a region's name
     UNDERSCORE,
     AND_MUT,
     CARET_MUT,

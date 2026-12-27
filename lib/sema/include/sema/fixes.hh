@@ -84,6 +84,12 @@ missing_arms_fix(const mod::module_t& m, ast::node_id node, gsl::span<const std:
 [[nodiscard]] auto bound_fix(const mod::module_t& m, source_span bound, std::string_view needed)
     -> stdx::option<diagnostic_fix>;
 
+// The fix moving a `where` item into the list declaring `param`, none for one on its own line
+[[nodiscard]] auto region_bound_fix(const mod::module_t&                m,
+                                    const std::vector<ast::where_item>& items,
+                                    const ast::where_item&              item,
+                                    const ast::region_param& param) -> stdx::option<diagnostic_fix>;
+
 // The fixes for a value written over `value` and left unused: discard it, or unwrap it
 [[nodiscard]] auto unused_result_fixes(const mod::module_t& m, source_span value, bool unwrappable)
     -> std::vector<diagnostic_fix>;

@@ -38,11 +38,22 @@ class dumper {
 
   private:
     template <IndexableNodeID ID> auto dump(ID id) -> void {
+        dump_region_args(ast_.region_args_of(node_id{id}));
         ast_[id].visit([&](const auto& data) -> void { this->visit(node_id{id}, data); });
     }
 
     auto dump(explicit_type_id id) -> void {
-        fmt::println(out_, "ExplicitType (modifier: {})", id.get_modifier());
+        const auto region_of{[](const stdx::option<const region_name&>& region) {
+            return region ? fmt::format(" '{}", region->name) : std::string{};
+        }};
+        dump_region_args(ast_.region_args_of(id));
+        fmt::println(out_,
+                     "ExplicitType (modifier: {}{}{})",
+                     id.get_modifier(),
+                     region_of(ast_.borrow_region_of(id)),
+                     ast_.slice_region_of(id)
+                         ? fmt::format(", slice{}", region_of(ast_.slice_region_of(id)))
+                         : std::string{});
         const indent::guard g{indent_, true};
         ast_[id].visit([&](const auto& data) -> void { visit(id, data); });
     }
@@ -146,6 +157,27 @@ class dumper {
         }
     }
 
+    auto dump_region_args(gsl::span<const region_name> args) -> void {
+        for (const auto& arg : args) { fmt::print(out_, "<'{}> ", arg.name); }
+    }
+
+    auto dump_region_params(const std::vector<region_param>& params) -> void {
+        if (params.empty()) { return; }
+        const indent::guard g{indent_, false};
+        fmt::println(out_, "{}Regions:", indent_.current_branch());
+        dump_container(params, [this](const region_param& param) -> void {
+            fmt::print(out_, "{}'{}", indent_.current_branch(), param.region.name);
+            for (const auto& bound : param.bounds) { fmt::print(out_, " : '{}", bound.name); }
+            fmt::println(out_, "");
+        });
+    }
+
+    auto dump_region_bounds(const std::vector<region_name>& regions) -> void {
+        for (const auto& region : regions) {
+            fmt::println(out_, "{}Outlives: '{}", indent_.current_branch(), region.name);
+        }
+    }
+
     auto dump_where(const std::vector<where_item>& items) -> void {
         if (items.empty()) { return; }
         const indent::guard g{indent_, false};
@@ -157,8 +189,13 @@ class dumper {
                 return;
             }
             fmt::print(out_, "{}Requires: ", indent_.current_branch());
-            dump(*item.subject);
+            if (item.region) {
+                fmt::println(out_, "'{}", item.region->name);
+            } else {
+                dump(*item.subject);
+            }
             const indent::guard g_ifaces{indent_, true};
+            dump_region_bounds(item.regions);
             fmt::println(out_, "{}Interfaces:", indent_.current_branch());
             dump_container(item.interfaces, [this](const explicit_type_id& iface) -> void {
                 fmt::print(out_, "{}Interface: ", indent_.current_branch());

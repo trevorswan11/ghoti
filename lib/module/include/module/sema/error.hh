@@ -196,6 +196,10 @@ enum class error : u8 {
     CONST_HOLDS_MUTABLE_FIELD,
     ILLEGAL_MUTABLE_FIELD,
     ILLEGAL_COPY_IMPL,
+    UNKNOWN_REGION,
+    DUPLICATE_REGION,
+    RESERVED_REGION,
+    MISPLACED_REGION_BOUND,
 };
 
 using diagnostic  = diagnostic<error>;

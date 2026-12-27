@@ -455,6 +455,45 @@ struct defer_copy {
     ast::node_id stmt;
 };
 
+enum class region_kind : u8 {
+    STATIC,   // `'static`, where globals and literals live
+    SELF,     // `'self`, what a value's own memory came from
+    DECLARED, // one of an enclosing list's
+};
+
+enum class region_scope_id : u32 {};
+
+// A region as a type or a bound names it
+struct region_ref {
+    region_kind     kind{region_kind::STATIC};
+    region_scope_id scope{}; // whose list a declared one is in, and where
+    u32             index{0};
+    source_span     at{};
+
+    [[nodiscard]] auto same_region(const region_ref& other) const noexcept -> bool {
+        return kind == other.kind &&
+               (kind != region_kind::DECLARED || (scope == other.scope && index == other.index));
+    }
+};
+
+struct region_decl {
+    std::string             name; // without its `'`
+    source_span             at{};
+    std::vector<region_ref> bounds{}; // what it outlives
+};
+
+// `where 'f: 'ev`, on a region a scope further out declares
+struct region_bound {
+    region_ref subject;
+    region_ref outlives;
+};
+
+// The regions a function, an aggregate or an impl declares
+struct region_scope {
+    std::vector<region_decl>  declared{};
+    std::vector<region_bound> bounds{};
+};
+
 class module_t {
   public:
     module_t();
@@ -526,6 +565,22 @@ class module_t {
     [[nodiscard]] auto receiver_writes_of(inst_id call) const -> gsl::span<const sema::diagnostic>;
     auto               add_receiver_write(inst_id call, sema::diagnostic d) -> void;
 
+    auto               add_region_scope(region_scope scope) -> region_scope_id;
+    [[nodiscard]] auto region_scope_at(region_scope_id id) const noexcept -> const region_scope& {
+        return region_scopes_[std::to_underlying(id)];
+    }
+    [[nodiscard]] auto region_scope_at_mut(region_scope_id id) noexcept -> region_scope& {
+        return region_scopes_[std::to_underlying(id)];
+    }
+    // The list `inst`, a function, function type, aggregate or impl, declares
+    [[nodiscard]] auto regions_declared_by(inst_id inst) const -> stdx::option<region_scope_id>;
+    auto               set_declared_regions(inst_id inst, region_scope_id scope) -> void;
+    // What a reference, a slice or a `self` borrows from, or a type's name is given
+    [[nodiscard]] auto regions_named_by(inst_id inst) const -> gsl::span<const region_ref>;
+    auto               set_named_regions(inst_id inst, std::vector<region_ref> regions) -> void;
+    // `'r` as the source spells it
+    [[nodiscard]] auto region_name(const region_ref& region) const -> std::string;
+
   private:
     std::vector<tag>    tags_;
     std::vector<data>   datas_;
@@ -542,6 +597,9 @@ class module_t {
     ankerl::unordered_dense::map<inst_id, std::vector<stdx::option<u32>>> field_arms_;
     ankerl::unordered_dense::map<inst_id, std::vector<sema::diagnostic>>  receiver_writes_;
     std::vector<defer_copy>                                               defer_copies_;
+    std::vector<region_scope>                                             region_scopes_;
+    ankerl::unordered_dense::map<inst_id, region_scope_id>                declared_regions_;
+    ankerl::unordered_dense::map<inst_id, std::vector<region_ref>>        named_regions_;
 };
 
 // Reads an `extra` record field by field, in schema order

@@ -77,6 +77,7 @@ auto describe(token_type_t tt) -> std::string {
     case token_type_t::STRING:
     case token_type_t::MULTILINE_STRING:   return "a string literal";
     case token_type_t::CHAR:               return "a character literal";
+    case token_type_t::REGION:             return "a region";
     case token_type_t::INT_TYPE:           return "an integer type";
     case token_type_t::C_TYPE:             return "a C type";
     case token_type_t::ILLEGAL:            return "an invalid token";
