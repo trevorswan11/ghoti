@@ -207,6 +207,7 @@ comptime {
 	<ul>
 		<li>A <a href="/doc/syntax/functions">capture clause</a> takes <code>move x</code>: the closure owns the value, and <code>x</code> is undefined outside it from the closure literal on</li>
 		<li>A plain <code>x</code> capture of a move-only value is <code>MOVE_ONLY_COPY</code>, with fixes that write <code>move x</code> or <code>&amp;x</code></li>
+		<li>A closure may be called again, so its body can't give away a move-only value it captured: <code>return x;</code>, <code>take(x)</code>, a method that takes <code>self</code> by value and a capture by an inner closure are all <code>MOVE_ONLY_COPY</code>. Lend it with <code>&amp;x</code> or <code>&amp;mut x</code>, or capture an <code>Option</code> and take the value with <code>std.mem.replace</code></li>
 		<li><code>{ "for (move s) |x| .await" }</code> gives a binding's stream to the loop, which then cancels it on every way out</li>
 	</ul>
 	<pre>

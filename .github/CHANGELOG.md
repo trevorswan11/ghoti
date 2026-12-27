@@ -2174,6 +2174,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A generic is checked at each instance, with a note at the call that made it
     - `PINNED_COPY` now says a pinned value can be handed over with `move`
 - A capture clause takes `move x` (#1414): the closure owns the value of `x`, and `x` is undefined outside it from the closure literal on. A plain `x` capture of a move-only value is `MOVE_ONLY_COPY`, with fixes that write `move x` or `&x`
+    - The closure may be called again, so its body can't give the value away (#1683). `return x`, `take(x)`, a by-value method and an inner closure's capture are `MOVE_ONLY_COPY`, and `move x` is `ILLEGAL_MOVE`. Lend it, or capture an `Option` and take the value with `std.mem.replace`
 - **Breaking:** a generator, a future and a stream are move-only, as any `@[pinned]` struct now is (#1414). Handing one on takes `move`, unless it is a temporary: `block_on(move fut)`, `let mut running = move future;`, and `for (move s) |x| .await` to give a binding's stream to the loop
     - A started generator or future that is moved still panics in a safe build the next time it is resumed
 - **Breaking:** std's owning types are `@[move_only]` (#1415): `ArrayList`, `HashMap`, `HashSet`, `std.io.File`, `TcpStream`, `TcpListener`, `UdpSocket`, `PipeEnd`, `Loop` and `Task`, beside `Group` and every generator, future and stream. A copy of one was two owners of one allocation or one socket, and is now `MOVE_ONLY_COPY`: hand it on with `move`, or pass a reference

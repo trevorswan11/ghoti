@@ -423,6 +423,22 @@ auto generator::move_expr(ast::node_id id, const ast::move_expr& node) -> ref {
                         out_.tag_of(*binding) == tag::param || out_.tag_of(*binding) == tag::bind)};
     if (!movable) {
         const bool captured{is_local && !hit->crossed.empty()};
+        if (captured) {
+            const auto& listed{hit->crossed.front()->listed};
+            const auto  entry{listed.find(named->name)};
+            using enum ast::closure_capture::mode;
+            if (entry != listed.end() &&
+                (entry->second.how == MOVE || entry->second.how == MOVE_OWNED)) {
+                report(at,
+                       sema::error::ILLEGAL_MOVE,
+                       "'{0}' can't be moved out of the closure that captured it, which may be "
+                       "called again; lend it as `&{0}` or `&mut {0}`, or capture an `Option` and "
+                       "take the value with `std.mem.replace`",
+                       named->name);
+                DISCARD(expr(node.rhs));
+                return add(tag::poison, {}, id);
+            }
+        }
         report(at,
                sema::error::ILLEGAL_MOVE,
                "`move` takes a local or a parameter of the function it is in, and '{}' {}",

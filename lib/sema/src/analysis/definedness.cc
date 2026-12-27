@@ -430,6 +430,12 @@ class definedness {
         return t == tag::let_value || t == tag::param || t == tag::bind;
     }
 
+    // A value the closure being walked captured, which stays in it for the next call
+    [[nodiscard]] auto names_capture(ref r) const -> bool {
+        const auto inst{as_inst(r)};
+        return inst && mod_.tag_of(*inst) == tag::capture;
+    }
+
     [[nodiscard]] auto declared_undefined(inst_id let) const -> bool {
         auto rec{a_.record(let)};
         rec.skip_str().skip_ref();
@@ -476,6 +482,7 @@ class definedness {
                 inst,
                 [&](ref r) {
                     if (names_value(r) && move_only(r)) { track(*as_inst(r)); }
+                    if (names_capture(r)) { DISCARD(move_only(r)); }
                 },
                 [&](gsl::span<const inst_id> nested) { collect(nested); });
         }
@@ -940,7 +947,14 @@ class definedness {
         each_operand(
             inst,
             [&](ref r) {
-                if (!names_value(r) || r == assigned || r == callee || !move_only(r)) { return; }
+                if (r == assigned || r == callee || !move_only(r)) { return; }
+                if (names_capture(r)) {
+                    const bool lent{r == receiver || t == tag::await_future ||
+                                    a_.borrowed_args_.contains(analyzer::borrowed_key(inst, r))};
+                    if (!lent) { copy(inst, r, r); }
+                    return;
+                }
+                if (!names_value(r)) { return; }
                 // A hidden binding a destructuring made is taken apart once, piece by piece
                 if (is_hidden(a_.record(*as_inst(r)).str_field())) { return; }
                 if (r == receiver || t == tag::await_future) { return; }
@@ -975,6 +989,8 @@ class definedness {
             if (t != tag::field_val && t != tag::elem_val && t != tag::field_ptr) { break; }
             from = object_of(*part);
         }
+        if (names_capture(from)) { return copy(inst, from, inst_ref(inst)); }
+
         // A hidden binding a destructuring made is taken apart once, piece by piece
         const bool written{as_inst(from) && !is_hidden(a_.record(*as_inst(from)).str_field())};
         if (written && (names_value(from) || tracks_alloc(from))) {
@@ -1010,7 +1026,7 @@ class definedness {
             const bool borrows{by == REF || by == MUT_REF || by == PTR || by == MUT_PTR};
             if (borrows || slot >= iterables.size()) { continue; }
             const auto walked{iterables[slot]};
-            if (names_value(walked) && move_only(walked)) {
+            if ((names_value(walked) || names_capture(walked)) && move_only(walked)) {
                 copy(inst, walked, walked);
                 continue;
             }
@@ -1033,6 +1049,9 @@ class definedness {
             const auto how{rec.u32_field()};
             rec.skip_str();
             const bool borrows{(how & (flags::CAPTURE_BY_REF | flags::CAPTURE_SHARED)) != 0};
+            if (!borrows && names_capture(captured) && move_only(captured)) {
+                copy(inst, captured, captured);
+            }
             if (!borrows && names_value(captured) && move_only(captured)) {
                 copy(inst, captured, captured, capture_fixes(inst, captured));
             }
@@ -1062,6 +1081,23 @@ class definedness {
             {.title = fmt::format("Borrow '{0}' with '&{0}'", name),
              .edits = {edit(fmt::format("&{}", name))}},
         };
+    }
+
+    // The name `from` has when it is a `move x` capture, which the closure owns
+    [[nodiscard]] auto taken_capture(ref from) const -> stdx::option<std::string_view> {
+        if (!names_capture(from) || !a_.fn_) { return stdx::none; }
+        const auto& tree{a_.u_.source->ast};
+        const auto  used{mod_.src_of(*as_inst(from)).as_opt<ast::node_id>()};
+        const auto  node{mod_.src_of(a_.fn_->func).as_opt<ast::node_id>()};
+        const auto  name{used ? tree.get_as_opt<ast::identifier_expr>(*used) : stdx::none};
+        const auto  fn{node ? tree.get_as_opt<ast::function_expr>(*node) : stdx::none};
+        if (!name || !fn) { return stdx::none; }
+        const bool taken{std::ranges::any_of(fn->captures, [&](const auto& entry) {
+            using enum ast::closure_capture::mode;
+            return (entry.how == MOVE || entry.how == MOVE_OWNED) &&
+                   tree.get_as<ast::identifier_expr>(entry.name).name == name->name;
+        })};
+        return taken ? stdx::option<std::string_view>{name->name} : stdx::none;
     }
 
     [[nodiscard]] static auto is_hidden(std::string_view name) -> bool {
@@ -1133,16 +1169,23 @@ class definedness {
                 std::string{"builtin.Copy"}));
             return;
         }
+        const auto kept{taken_capture(from)};
         const auto message{
-            whole ? fmt::format("'{0}' is copied here, but '{1}' is move-only{2}; hand it over "
-                                "with `move {0}`, or pass a reference to it",
-                                a_.record(*source_inst).str_field(),
-                                shown,
-                                why)
-                  : fmt::format("This copies a '{}' out of where it is, but it is move-only{}; "
-                                "take it with `std.mem.replace`, or use it through a reference",
-                                shown,
-                                why)};
+            kept    ? fmt::format("This takes a '{0}' out of '{1}', which the closure captured and "
+                                  "may be called again to use; lend it as `&{1}` or `&mut {1}`, "
+                                  "or capture an `Option` and take the value with "
+                                  "`std.mem.replace`",
+                                  shown,
+                                  *kept)
+            : whole ? fmt::format("'{0}' is copied here, but '{1}' is move-only{2}; hand it over "
+                                  "with `move {0}`, or pass a reference to it",
+                                  a_.record(*source_inst).str_field(),
+                                  shown,
+                                  why)
+                    : fmt::format("This copies a '{}' out of where it is, but it is move-only{}; "
+                                  "take it with `std.mem.replace`, or use it through a reference",
+                                  shown,
+                                  why)};
 
         // A copy inside a generic is the mistake of whoever made the instance with this type
         const auto made{first_use()};
@@ -1681,11 +1724,13 @@ class definedness {
         }
 
         const bool part{t == tag::field_ptr || t == tag::field_val};
-        const bool stays{t == tag::elem_ptr || t == tag::elem_val || t == tag::deref ||
-                         t == tag::capture};
+        if (t == tag::capture) { return copy_of(at, taken, *type); }
+        const bool stays{t == tag::elem_ptr || t == tag::elem_val || t == tag::deref};
         if (stays || (part && a_.part_move_bar(taken))) { return copy_of(at, ref{}, *type); }
         const auto root{part ? root_of(taken) : stdx::none};
-        if (root && mod_.tag_of(*root) == tag::capture) { return copy_of(at, ref{}, *type); }
+        if (root && mod_.tag_of(*root) == tag::capture) {
+            return copy_of(at, inst_ref(*root), *type);
+        }
         if (part && root && tracked(inst_ref(*root))) { take_out(at, taken, state); }
     }
 
