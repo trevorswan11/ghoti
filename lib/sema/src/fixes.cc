@@ -260,8 +260,10 @@ auto impl_stub_fix(const mod::module_t& m,
                           .edits = {appended_edit(*into, lines)}};
 }
 
-auto public_fix(const mod::module_t& owner, ast::node_id name, std::string_view spelled)
-    -> stdx::option<diagnostic_fix> {
+auto public_fix(const mod::module_t& owner,
+                ast::node_id         name,
+                std::string_view     spelled,
+                ast::access_level    level) -> stdx::option<diagnostic_fix> {
     // `pub` leads the line's declaration, which starts at its first word
     const auto at{owner.ast.location_of(name)};
     const auto line{owner.source.line_text(at.line)};
@@ -271,9 +273,16 @@ auto public_fix(const mod::module_t& owner, ast::node_id name, std::string_view 
         return stdx::none;
     }
     const source_location start{at.line, first};
+    // A `pub(mod)` that isn't enough is written over
+    const auto  head{line->substr(first)};
+    const auto  closed{head.starts_with("pub(") ? head.find(") ") : std::string_view::npos};
+    const usize taken{closed == std::string_view::npos ? 0 : closed + 2};
+    const auto  prefix{ast::access_prefix(level)};
     return diagnostic_fix{
-        .title = fmt::format("Make '{}' pub", spelled),
-        .edits = {{.span = {start, start}, .replacement = "pub ", .file = owner.path}},
+        .title = fmt::format("Make '{}' {}", spelled, prefix.substr(0, prefix.size() - 1)),
+        .edits = {{.span        = {start, {at.line, first + taken}},
+                   .replacement = std::string{prefix},
+                   .file        = owner.path}},
     };
 }
 

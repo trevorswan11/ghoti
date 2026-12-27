@@ -187,17 +187,15 @@ auto initializers::init_struct(inst_id inst, types::type& type, const source& sr
         }
     }
 
-    // A field without `pub` is only written from the module declaring its type, as it is read
-    if (!a_.may_read_private(st.enclosing)) {
-        for (const auto at : indices) {
-            if (st.is_field_public(at)) { continue; }
-            return a_.comp_.report(a_.u_,
-                                   src,
-                                   sema::error::ILLEGAL_PRIVATE_ACCESS,
-                                   fmt::format("Field '{}' of '{}' is private",
-                                               st.field_names[at],
-                                               a_.comp_.ctx().type_display_name(type)));
-        }
+    for (const auto at : indices) {
+        if (a_.may_use_field(st, at)) { continue; }
+        auto hidden{a_.private_field_error(type, st, at)};
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::ILLEGAL_PRIVATE_ACCESS,
+                               std::move(hidden.message),
+                               stdx::none,
+                               std::move(hidden.fixes));
     }
 
     if (!duplicates.empty()) {
@@ -531,16 +529,15 @@ auto initializers::analyze_with_init(inst_id inst) -> result<operand> {
         attributes{a_}.warn_deprecated_field(type, indices.back(), src);
         lsp_index{a_}.note_init_field(inst, entry.name, type, indices.back());
     }
-    if (!a_.may_read_private(st->enclosing)) {
-        for (const auto at : indices) {
-            if (st->is_field_public(at)) { continue; }
-            return a_.comp_.report(a_.u_,
-                                   src,
-                                   sema::error::ILLEGAL_PRIVATE_ACCESS,
-                                   fmt::format("Field '{}' of '{}' is private",
-                                               st->field_names[at],
-                                               a_.comp_.ctx().type_display_name(type)));
-        }
+    for (const auto at : indices) {
+        if (a_.may_use_field(*st, at)) { continue; }
+        auto hidden{a_.private_field_error(type, *st, at)};
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::ILLEGAL_PRIVATE_ACCESS,
+                               std::move(hidden.message),
+                               stdx::none,
+                               std::move(hidden.fixes));
     }
 
     const auto replacement{[&](usize i) -> result<operand> {

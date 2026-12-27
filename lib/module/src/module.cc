@@ -187,6 +187,9 @@ auto module_manager::set_packages(std::vector<package_scope> packages) -> void {
         for (auto& [name, path] : each.imports) {
             if (auto normalized{loader_.normalize(path)}) { path = std::move(*normalized); }
         }
+        for (auto& path : each.root_files) {
+            if (auto normalized{loader_.normalize(path)}) { path = std::move(*normalized); }
+        }
     }
 }
 
@@ -230,6 +233,57 @@ auto module_manager::directory_module(std::string_view             name,
     auto path{loader_.normalize(importer_dir / name / path_utils::DIRECTORY_MODULE)};
     if (!path || !loader_.holds(*path)) { return stdx::none; }
     return std::move(*path);
+}
+
+auto module_manager::holds_library(const std::filesystem::path& folder) const -> bool {
+    const auto in_folder{[&](const auto& named) { return named.second.parent_path() == folder; }};
+    if (std::ranges::any_of(module_lut_, in_folder)) { return true; }
+    return parent_ && std::as_const(*parent_).holds_library(folder);
+}
+
+auto module_manager::library_folder(const std::filesystem::path& path) const
+    -> stdx::option<std::filesystem::path> {
+    auto folder{path.parent_path()};
+    while (!holds_library(folder)) {
+        auto above{folder.parent_path()};
+        if (above == folder) { return stdx::none; }
+        folder = std::move(above);
+    }
+    return folder;
+}
+
+auto module_manager::module_folder(const std::filesystem::path& path) const
+    -> stdx::option<std::filesystem::path> {
+    const auto package{package_of(path)};
+    auto       folder{path.parent_path()};
+    while (true) {
+        const auto roots_here{
+            [&](const std::filesystem::path& root) { return root.parent_path() == folder; }};
+        if (loader_.holds(folder / path_utils::DIRECTORY_MODULE) || holds_library(folder) ||
+            (package && std::ranges::any_of(package->root_files, roots_here))) {
+            return folder;
+        }
+        auto above{folder.parent_path()};
+        if (above == folder || (package && folder == package->root)) { return stdx::none; }
+        folder = std::move(above);
+    }
+}
+
+auto module_manager::is_same_package(const module_t& a, const module_t& b) const -> bool {
+    const auto of_a{package_of(a.path)};
+    const auto of_b{package_of(b.path)};
+    if (of_a || of_b) { return of_a && of_b && of_a->root == of_b->root; }
+    return library_folder(a.path) == library_folder(b.path);
+}
+
+auto module_manager::reaches(ast::access_level level,
+                             const module_t&   owner,
+                             const module_t&   from) const -> bool {
+    if (level == ast::access_level::EVERYWHERE || is_same_module(owner, from)) { return true; }
+    if (level == ast::access_level::PACKAGE) { return is_same_package(owner, from); }
+    if (level == ast::access_level::FILE) { return false; }
+    const auto folder{module_folder(owner.path)};
+    return folder && (folder->empty() || path_utils::is_within(from.path, *folder));
 }
 
 auto module_manager::looks_beside_first(std::string_view             name,

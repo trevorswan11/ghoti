@@ -216,6 +216,16 @@ constexpr auto LEGAL_MODIFIERS{
         modifier_mapping{syntax::token_type_t::THREADLOCAL, decl_modifiers::THREADLOCAL},
         modifier_mapping{syntax::token_type_t::WEAK, decl_modifiers::WEAK})};
 
+[[nodiscard]] constexpr auto modifier_of(access_level level) noexcept -> decl_modifiers {
+    switch (level) {
+    case access_level::MODULE:     return decl_modifiers::PUBLIC_MODULE;
+    case access_level::PACKAGE:    return decl_modifiers::PUBLIC_PACKAGE;
+    case access_level::EVERYWHERE: return decl_modifiers::PUBLIC;
+    case access_level::FILE:       break;
+    }
+    return {};
+}
+
 [[nodiscard]] constexpr auto validate_modifiers(decl_modifiers modifiers) noexcept
     -> stdx::option<std::string> {
     const auto binding_bits{modifiers &
@@ -296,8 +306,7 @@ auto decl_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::
                                    parser.get_peek_token());
         }
         parser.advance();
-        if (parser.current_token_is(syntax::token_type_t::PUBLIC) &&
-            parser.peek_token_is(syntax::token_type_t::IMPORT)) {
+        if (parser.current_token_is(syntax::token_type_t::PUBLIC) && parser.at_public_import()) {
             return import_stmt::parse(parser, std::move(attributes), attributes_start);
         }
     }
@@ -336,6 +345,8 @@ auto decl_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::
             }
             parser.advance();
             m = decl_modifiers::COMPTIME | decl_modifiers::MUT;
+        } else if (parser.current_token_is(syntax::token_type_t::PUBLIC)) {
+            m = modifier_of(TRY(parser.parse_access()));
         }
         return {};
     }};
@@ -358,7 +369,9 @@ auto decl_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::
                 syntax::error::ILLEGAL_DECL_MODIFIERS,
                 modifier_token);
         }
-        if ((modifiers & *current_modifier) != decl_modifiers{}) {
+        const bool second_level{(modifiers & ACCESS_MODIFIERS) != decl_modifiers{} &&
+                                (*current_modifier & ACCESS_MODIFIERS) != decl_modifiers{}};
+        if (second_level || (modifiers & *current_modifier) != decl_modifiers{}) {
             return make_syntax_err("Declaration modifiers may only be used once in any order",
                                    syntax::error::DUPLICATE_DECL_MODIFIER,
                                    parser.get_current_token());
@@ -498,7 +511,7 @@ auto decl_stmt::parse(ast::parser& parser) -> stdx::result<stmt_handle, syntax::
                 wrapper.name,
                 stdx::none,
                 stdx::option<expr_handle>{expr_handle{wrapper.fn}},
-                decl_modifiers::COMPTIME | (modifiers & decl_modifiers::PUBLIC),
+                decl_modifiers::COMPTIME | (modifiers & ACCESS_MODIFIERS),
                 stdx::none,
                 stdx::none,
                 stdx::none)};
@@ -657,8 +670,11 @@ auto import_stmt::parse(ast::parser&                  parser,
     -> stdx::result<stmt_handle, syntax::diagnostic> {
     // A start token of public is guaranteed to be followed by an import
     PROFILE_FINE_FUNCTION();
-    const auto start_token{parser.get_current_token()};
-    if (parser.current_token_is(syntax::token_type_t::PUBLIC)) { parser.advance(); }
+    auto start_token{parser.get_current_token()};
+    if (parser.current_token_is(syntax::token_type_t::PUBLIC)) {
+        start_token.type = mark_of(TRY(parser.parse_access()));
+        parser.advance();
+    }
 
     // `c` before a file's name marks it a C header, where `import c;` is a module named `c`
     const bool is_c_header{[&] {

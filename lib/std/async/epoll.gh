@@ -28,7 +28,7 @@ const WRITE_EVENTS: u32 = linux.EPOLLOUT | linux.EPOLLERR | linux.EPOLLHUP;
 /// Sentinel `epoll` user data for the wakeup `eventfd` (cannot collide with any fd).
 const NUDGE: u64 = std.math.max_int(u64);
 
-pub const Poller = struct {
+pub(mod) const Poller = struct {
     /// The `epoll` instance, or `.none` on a loop with a virtual clock
     epoll: Option(Handle),
     /// `eventfd` registered with `epoll` that `nudge` writes to from any thread.

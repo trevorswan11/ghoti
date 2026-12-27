@@ -1012,7 +1012,7 @@ auto formatter::format_struct(const struct_expr& node, usize close_line) -> synt
             parts.emplace_back(with_attributes(
                 field.attributes,
                 doc_manager_.concat(
-                    {field.is_public() ? doc_manager_.text("pub ") : doc_manager_.nil(),
+                    {doc_manager_.text(access_prefix(field.access())),
                      field.is_mutable ? doc_manager_.text("mut ") : doc_manager_.nil(),
                      format(field.name)})));
             parts.emplace_back(doc_manager_.text(": "));
@@ -1269,10 +1269,9 @@ auto formatter::format_interface(const interface_expr& node, usize close_line) -
                     std::vector<syntax::doc_id> parts;
                     parts.emplace_back(with_attributes(
                         m.attributes,
-                        doc_manager_.concat(
-                            {m.is_public() ? doc_manager_.text("pub ") : doc_manager_.nil(),
-                             doc_manager_.text("const "),
-                             format(m.name)})));
+                        doc_manager_.concat({doc_manager_.text(access_prefix(m.access())),
+                                             doc_manager_.text("const "),
+                                             format(m.name)})));
                     parts.emplace_back(doc_manager_.text(" = "));
                     parts.emplace_back(format(*m.signature));
                     parts.emplace_back(doc_manager_.text(";"));
@@ -1409,8 +1408,8 @@ auto formatter::with_attributes(const stdx::option<attribute_list>& attributes, 
 
 auto formatter::decl_prefix(const decl_stmt& node) -> syntax::doc_id {
     std::vector<syntax::doc_id> parts;
-    if (node.has_modifier(decl_modifiers::PUBLIC)) {
-        parts.emplace_back(doc_manager_.text("pub "));
+    if (const auto prefix{access_prefix(node.access())}; !prefix.empty()) {
+        parts.emplace_back(doc_manager_.text(prefix));
     }
     if (node.has_modifier(decl_modifiers::EXPORT)) {
         if (node.link_name) {
@@ -1988,9 +1987,9 @@ auto formatter::visit(node_id id, const identifier_expr& node) -> syntax::doc_id
     if (id.get_token_type() == syntax::token_type_t::BUILTIN && !node.name.starts_with('@')) {
         return doc_manager_.owned(fmt::format("@{}", node.name));
     }
-    // A `pub` member's name carries `PUBLIC` in place of `IDENT`
+    // A `pub` member's name carries its level in place of `IDENT`
     const auto tt{id.get_token_type()};
-    if ((tt == syntax::token_type_t::IDENT || tt == syntax::token_type_t::PUBLIC) &&
+    if ((tt == syntax::token_type_t::IDENT || access_of(tt) != access_level::FILE) &&
         syntax::identifier_needs_raw(node.name)) {
         return doc_manager_.owned(raw_identifier(node.name));
     }
@@ -2821,7 +2820,7 @@ auto formatter::visit(node_id id, const import_stmt& node) -> syntax::doc_id {
     return with_attributes(
         node.attributes,
         doc_manager_.concat({
-            import_stmt::is_public(id) ? doc_manager_.text("pub ") : doc_manager_.nil(),
+            doc_manager_.text(access_prefix(import_stmt::access(id))),
             doc_manager_.text(node.is_c_header ? "import c " : "import "),
             format(node.payload),
             node.alias ? doc_manager_.concat({doc_manager_.text(" as "), format(*node.alias)})

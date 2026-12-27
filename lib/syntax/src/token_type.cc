@@ -83,6 +83,8 @@ auto describe(token_type_t tt) -> std::string {
     case token_type_t::UNDERSCORE:         return "'_'";
     case token_type_t::AT_LBRACKET:        return "'@['";
     case token_type_t::SINGLE_QUOTE:       return "'\''";
+    case token_type_t::PUBLIC_MODULE:      return "'pub(mod)'";
+    case token_type_t::PUBLIC_PACKAGE:     return "'pub(package)'";
     case token_type_t::DOC_COMMENT:        return "a doc comment";
     case token_type_t::MODULE_DOC_COMMENT: return "a module doc comment";
     default:                               break;

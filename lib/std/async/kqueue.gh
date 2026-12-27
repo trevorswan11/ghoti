@@ -23,7 +23,7 @@ const filter_of = fn(interest: Interest): i16 {
     return if (interest == .read) darwin.EVFILT_READ else darwin.EVFILT_WRITE;
 };
 
-pub const Poller = struct {
+pub(mod) const Poller = struct {
     /// The `kqueue` handle, or `.none` on a loop with a virtual clock
     kq: Option(Handle),
     /// Indexed by descriptor since descriptors are small and reused

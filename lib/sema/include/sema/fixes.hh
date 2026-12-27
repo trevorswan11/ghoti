@@ -7,6 +7,7 @@
 #include <gsl/span>
 #include <stdx/option.hh>
 
+#include "ast/access_level.hh"
 #include "ast/ast.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
@@ -68,10 +69,11 @@ missing_arms_fix(const mod::module_t& m, ast::node_id node, gsl::span<const std:
                                  const mod::module_t& declared,
                                  std::string_view     method) -> stdx::option<diagnostic_fix>;
 
-// The fix making the declaration or field whose name is written at `name` in `owner` `pub`
+// Writes the `pub` of `level` before the declaration of `name`, over a narrower one there
 [[nodiscard]] auto public_fix(const mod::module_t& owner,
                               ast::node_id         name,
-                              std::string_view     spelled) -> stdx::option<diagnostic_fix>;
+                              std::string_view     spelled,
+                              ast::access_level    level) -> stdx::option<diagnostic_fix>;
 
 // The fix deriving `spelled` for the declaration `decl` of `owner` added to its `@[derive(...)]`s
 [[nodiscard]] auto derive_fix(const mod::module_t& owner,

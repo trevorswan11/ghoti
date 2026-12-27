@@ -95,7 +95,7 @@ auto comp::dyn::interface_methods(const nominal& iface) -> std::vector<interface
     std::vector<interface_method> methods;
     for (u32 i{0}, count{rec.count()}; i < count; ++i) {
         const auto name{rec.str_field()};
-        const bool is_public{(rec.u32_field() & flags::PUBLIC) != 0};
+        const auto access{access_in(rec.u32_field())};
         const auto signature{rec.body_field()};
         const auto attrs{rec.body_field()};
         const auto yielded{signature.empty() || m.tag_of(signature.back()) != tag::yield
@@ -108,16 +108,16 @@ auto comp::dyn::interface_methods(const nominal& iface) -> std::vector<interface
             record_reader closure{m, m.data_of(*yielded).pl.extra};
             const auto    func{as_inst(*closure.ref_field())};
             if (!func) { continue; }
-            methods.emplace_back<interface_method>({.name      = name,
-                                                    .func      = *func,
-                                                    .closure   = *yielded,
-                                                    .attrs     = attrs,
-                                                    .is_public = is_public});
+            methods.emplace_back<interface_method>({.name    = name,
+                                                    .func    = *func,
+                                                    .closure = *yielded,
+                                                    .attrs   = attrs,
+                                                    .access  = access});
             continue;
         }
 
         methods.emplace_back<interface_method>(
-            {.name = name, .func = *yielded, .attrs = attrs, .is_public = is_public});
+            {.name = name, .func = *yielded, .attrs = attrs, .access = access});
     }
 
     return methods;
@@ -851,9 +851,8 @@ auto dyn_objects::call_dyn(inst_id              call,
                                            name));
     }
 
-    // A sealed method is only called from its interface's module
-    if (!slot->is_public &&
-        !a_.comp_.ctx().modules.is_same_module(*iface->owner->source, *a_.u_.source)) {
+    // A sealed method is only called from where its interface lets it be
+    if (!a_.comp_.ctx().modules.reaches(slot->access, *iface->owner->source, *a_.u_.source)) {
         return a_.comp_.report(
             a_.u_,
             src,

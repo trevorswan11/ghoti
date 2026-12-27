@@ -376,7 +376,7 @@ auto generator::decl_flags_of(const ast::decl_stmt& decl) -> decl_flags {
     const auto set{[&](decl_modifiers modifier, decl_flags flag) {
         if (decl.has_modifier(modifier)) { flags |= flag; }
     }};
-    set(decl_modifiers::PUBLIC, decl_flags::PUBLIC);
+    flags |= access_flag(decl.access());
     set(decl_modifiers::EXTERN, decl_flags::EXTERN);
     set(decl_modifiers::EXPORT, decl_flags::EXPORT);
     set(decl_modifiers::THREADLOCAL, decl_flags::THREADLOCAL);
@@ -389,6 +389,15 @@ auto generator::decl_flags_of(const ast::decl_stmt& decl) -> decl_flags {
     }
     if (decl.is_synthesized) { flags |= decl_flags::SYNTHESIZED; }
     return flags;
+}
+
+auto generator::check_access(ast::access_level level, ast::node_id at) -> void {
+    if (level != ast::access_level::MODULE || cx_.modules.module_folder(mod_.path)) { return; }
+    report(location_of(at),
+           sema::error::NO_ENCLOSING_MODULE,
+           "`pub(mod)` reaches the folder of the nearest '{0}', and no folder this file is in has "
+           "one; add a '{0}', or write `pub(package)`",
+           path_utils::DIRECTORY_MODULE);
 }
 
 auto generator::add_value_decl(const ast::decl_stmt& decl,
@@ -406,6 +415,7 @@ auto generator::add_value_decl(const ast::decl_stmt& decl,
         d.flags |= decl_flags::QUIET_DEPRECATION;
     }
     if (!synthesized_location(decl)) { note_declared(decl.name); }
+    if (!decl.is_synthesized) { check_access(decl.access(), ast::node_id{decl.name}); }
     if (decl.extern_target) {
         d.extern_target = out_.intern(ast_.get_as<ast::string_expr>(*decl.extern_target).value);
     }
@@ -418,12 +428,13 @@ auto generator::add_value_decl(const ast::decl_stmt& decl,
 auto generator::add_import_decl(ast::node_id            node,
                                 const ast::import_stmt& import,
                                 stdx::option<inst_id>   owner) -> decl_id {
+    check_access(ast::import_stmt::access(node), node);
     const auto      named{import.get_name(ast_)};
     const decl_info d{
         .kind   = decl_kind::IMPORT,
         .name   = out_.intern(named ? named->second : std::string_view{}),
         .node   = node,
-        .flags  = ast::import_stmt::is_public(node) ? decl_flags::PUBLIC : decl_flags::NONE,
+        .flags  = access_flag(ast::import_stmt::access(node)),
         .import = add_import(node, import),
         .owner  = owner,
     };

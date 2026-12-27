@@ -305,7 +305,7 @@ class refactoring {
                 out.emplace_back<field>(
                     {.name      = home.ast.get_as<ast::identifier_expr>(declared.name).name,
                      .defaulted = declared.default_value.has_value(),
-                     .reachable = &home == &module_ || declared.is_public()});
+                     .reachable = manager_.reaches(declared.access(), home, module_)});
             }
             return out;
         }
@@ -313,11 +313,11 @@ class refactoring {
         const auto type{module_.get_sema_type_opt(node)};
         const auto st{type ? type->get_data().as_opt<types::struct_t>() : stdx::none};
         for (usize i{0}; st && i < st->field_names.size(); ++i) {
-            out.emplace_back<field>({.name      = st->field_names[i],
-                                     .defaulted = i < st->ast_fields.size() &&
-                                                  st->ast_fields[i].default_value.has_value(),
-                                     .reachable = manager_.is_same_module(st->enclosing, module_) ||
-                                                  st->is_field_public(i)});
+            out.emplace_back<field>(
+                {.name = st->field_names[i],
+                 .defaulted =
+                     i < st->ast_fields.size() && st->ast_fields[i].default_value.has_value(),
+                 .reachable = manager_.reaches(st->field_access(i), st->enclosing, module_)});
         }
         return out;
     }

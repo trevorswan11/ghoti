@@ -214,14 +214,14 @@ TEST_CASE("an impl block is given the method its interface requires") {
     CHECK_FALSE(fixed.reports("MISSING_IMPL_METHOD"));
 }
 
-TEST_CASE("a private declaration or field of another file is made pub there") {
+TEST_CASE("a private declaration or field of another file gets the level that reaches here") {
     const program hidden{
         .main  = "import \"quick_other.gh\" as other;\npub const a = other.secret + 1;\n",
         .other = "/// Kept to the file\nconst secret = 1;\n",
     };
     REQUIRE(hidden.reports("ILLEGAL_PRIVATE_ACCESS"));
-    const auto fixed{hidden.fixed_by("Make 'secret' pub")};
-    CHECK(fixed.other == "/// Kept to the file\npub const secret = 1;\n");
+    const auto fixed{hidden.fixed_by("Make 'secret' pub(package)")};
+    CHECK(fixed.other == "/// Kept to the file\npub(package) const secret = 1;\n");
     CHECK(fixed.main == hidden.main);
     CHECK_FALSE(fixed.reports("ILLEGAL_PRIVATE_ACCESS"));
 
@@ -231,8 +231,8 @@ TEST_CASE("a private declaration or field of another file is made pub there") {
         .other = "pub const Box = struct {\n    w: i32,\n};\n",
     };
     REQUIRE(field.reports("ILLEGAL_PRIVATE_ACCESS"));
-    const auto shown{field.fixed_by("Make 'w' pub")};
-    CHECK(shown.other.contains("    pub w: i32,\n"));
+    const auto shown{field.fixed_by("Make 'w' pub(package)")};
+    CHECK(shown.other.contains("    pub(package) w: i32,\n"));
     CHECK_FALSE(shown.reports("ILLEGAL_PRIVATE_ACCESS"));
 }
 

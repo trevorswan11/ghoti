@@ -49,6 +49,24 @@ pub import "node.gh" as node; // Public file import with alias` }
 		<li>A library of the same name is found first. The <code>hidden-module</code> warning points out a folder that one hides, which is still importable through its path</li>
 		<li>Only the folder of the importing file is looked in, never one above it</li>
 	</ul>
+	<h2>Visibility</h2>
+	<table>
+		<thead>
+			<tr><th>Written</th><th>Usable from</th></tr>
+		</thead>
+		<tbody>
+			<tr><td>nothing</td><td>The file</td></tr>
+			<tr><td><code>pub(mod)</code></td><td>The folder of the nearest <code>mod.gh</code>, and everything below it</td></tr>
+			<tr><td><code>pub(package)</code></td><td>Every file of the package</td></tr>
+			<tr><td><code>pub</code></td><td>Everywhere</td></tr>
+		</tbody>
+	</table>
+	<ul>
+		<li>Each goes wherever <code>pub</code> does: declarations, fields, methods, imports and interface members</li>
+		<li>The folder of a library's or a package's root file is a module whatever that file is called. <code>pub(mod)</code> in a file no module holds is <code>NO_ENCLOSING_MODULE</code></li>
+		<li>With no manifest, the package is every file that isn't in std or another library</li>
+		<li><code>{ "@typeInfo" }</code>'s <code>is_pub</code> is true only for a plain <code>pub</code></li>
+	</ul>
 	<h2>File Import Declaration</h2>
 	<ul>
 		<li>A file in ghoti is importable through its path (relative or absolute) to the importing file</li>

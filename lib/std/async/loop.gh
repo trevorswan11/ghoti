@@ -24,7 +24,7 @@ const OutputOf = combinators.Output;
 }
 
 /// Platform I/O poller backend (epoll, kqueue, or IOCP).
-pub const Poller = poller_impl.Poller;
+pub(mod) const Poller = poller_impl.Poller;
 
 // Lock protecting state touched by cross-thread wakes (no OS backend implies single-threaded).
 @cfg (std.os.HAS_BACKEND) {
@@ -45,7 +45,7 @@ const Clock = union(enum) {
 };
 
 /// Intrusive timer node linked in deadline order, stored inside the waiting future
-pub const Timer = struct {
+pub(mod) const Timer = struct {
     pub deadline: Instant,
     pub waker: Waker,
     next: Option(^mut Timer) = .none,
@@ -56,7 +56,7 @@ pub const Timer = struct {
 
 /// Intrusive doubly-linked list of loop timers sorted by deadline (earliest first).
 /// Not thread-safe; callers must synchronize access (single-threaded ownership).
-pub const TimerList = struct {
+pub(mod) const TimerList = struct {
     head: Option(^mut Timer) = .none,
 
     pub const is_empty = fn(&self): bool {
@@ -244,7 +244,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
     pub const BLOCKING_THREADS: usize = 512;
 
     /// Lazily initialized thread pool for `Executor.blocking` calls.
-    pub const BlockingPool = struct {
+    pub(mod) const BlockingPool = struct {
         mut pool: Option(std.thread.Pool) = .none,
 
         /// Returns the pool, initializing it with `alloc` on first call.
@@ -421,7 +421,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
     // Executor is accessed via `&E` (`Sync`); `shared` is lock-protected and `R` is `Send`.
     impl(E: type, R: type) std.Send for Blocking(E, R) where E: std.Sync, R: std.Send {}
 } else {
-    pub const BlockingPool = struct {
+    pub(mod) const BlockingPool = struct {
         pub const deinit = fn(&mut self): void {
             _ = self;
         };
@@ -1059,7 +1059,7 @@ impl std.async.Future for ReadyFor {
 
         /// Wraps a spawned task. `core` must be the first field of the executor's task record;
         /// `output` stores the task result.
-        pub const from_core = fn(core: ^mut TaskCore, output: ^mut Option(T)): Self {
+        pub(mod) const from_core = fn(core: ^mut TaskCore, output: ^mut Option(T)): Self {
             return .{ .core = core, .output = output };
         };
 

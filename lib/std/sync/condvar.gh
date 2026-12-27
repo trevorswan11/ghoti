@@ -5,7 +5,29 @@ import std;
 const Backend = std.sync.Backend;
 const Duration = std.time.Duration;
 const Lock = std.sync.Lock;
-const Relock = std.sync.Relock;
+const MutexGuard = std.sync.MutexGuard;
+
+/// Interface for lock guards that can be temporarily released and re-acquired by a `CondVar`.
+/// Implemented by `MutexGuard`.
+pub const Relock = interface {
+    /// Temporarily releases the underlying lock while keeping the guard marked held.
+    pub const release = fn(&mut self): void;
+    /// Re-acquires the underlying lock.
+    pub const retake = fn(&mut self): void;
+};
+
+impl(T: type, L: type) Relock for MutexGuard(T, L) where L: Lock {
+    pub const release = fn(&mut self): void {
+        if (@runtimeSafety() and !self.held) {
+            @panic("a guard was given to a wait after it let go of the lock");
+        }
+        self.raw.unlock();
+    };
+
+    pub const retake = fn(&mut self): void {
+        self.raw.lock();
+    };
+}
 
 /// Condition variable over backend `B` for waiting on state guarded by a lock.
 ///

@@ -76,9 +76,9 @@ impl(T: type, L: type) std.Deinit for MutexOver(T, L) where T: std.Deinit, L: Lo
 /// - Must remain on the thread that acquired the lock (`!Send`).
 @[move_only] pub const MutexGuard = fn(comptime T: type, comptime L: type): type where L: Lock {
     return struct {
-        raw: ^L,
+        pub(mod) raw: ^L,
         value: ^mut T,
-        held: bool,
+        pub(mod) held: bool,
 
         /// Type of the protected value.
         pub const Value = T;
@@ -116,28 +116,6 @@ impl(T: type, L: type) !std.Owned for MutexGuard(T, L) where L: Lock {}
 impl(T: type, L: type) std.Deinit for MutexGuard(T, L) where L: Lock {
     pub const deinit = fn(&mut self, _: std.mem.Allocator): void {
         self.unlock();
-    };
-}
-
-/// Interface for lock guards that can be temporarily released and re-acquired by a `CondVar`.
-/// Implemented by `MutexGuard`.
-pub const Relock = interface {
-    /// Temporarily releases the underlying lock while keeping the guard marked held.
-    pub const release = fn(&mut self): void;
-    /// Re-acquires the underlying lock.
-    pub const retake = fn(&mut self): void;
-};
-
-impl(T: type, L: type) Relock for MutexGuard(T, L) where L: Lock {
-    pub const release = fn(&mut self): void {
-        if (@runtimeSafety() and !self.held) {
-            @panic("a guard was given to a wait after it let go of the lock");
-        }
-        self.raw.unlock();
-    };
-
-    pub const retake = fn(&mut self): void {
-        self.raw.lock();
     };
 }
 

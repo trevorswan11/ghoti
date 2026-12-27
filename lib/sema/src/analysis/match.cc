@@ -981,13 +981,10 @@ auto match::aggregate_pattern(inst_id pat, types::type& type, bool place_is_cons
                                         name));
         }
 
-        if (!a_.comp_.ctx().modules.is_same_module(st->enclosing, *a_.u_.source) &&
-            !st->is_field_public(*index)) {
+        if (!a_.may_use_field(*st, *index)) {
             return mismatch(at,
                             sema::error::ILLEGAL_PRIVATE_ACCESS,
-                            fmt::format("Field '{}' of '{}' is private",
-                                        name,
-                                        a_.comp_.ctx().type_display_name(type)));
+                            a_.private_field_error(type, *st, *index).message);
         }
 
         // The name is a use of the field, which references and rename find

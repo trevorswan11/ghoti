@@ -250,6 +250,9 @@ auto graph::scopes() const -> std::vector<mod::package_scope> {
         for (const auto& declared : each.declared.features) {
             scope.declared_features.emplace_back(declared.name);
         }
+        for (const auto& built : each.declared.artifacts) {
+            scope.root_files.emplace_back(built.root);
+        }
         for (const auto& [name, at] : each.imports) {
             scope.imports.emplace_back(name, packages[at].declared.library(target)->root);
         }

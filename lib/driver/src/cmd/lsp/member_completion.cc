@@ -261,7 +261,7 @@ class member_list {
                 (reach_ == member_reach::IMPLICIT && takes_self)) {
                 continue;
             }
-            if (!is_own(owner) && !decl->has_modifier(ast::decl_modifiers::PUBLIC)) { continue; }
+            if (!manager_.reaches(decl->access(), owner, from_)) { continue; }
             const sema::index::symbol_ref declared{.owner = &owner,
                                                    .name  = ast::node_id{decl->name}};
             if (!fn) {
@@ -280,12 +280,11 @@ class member_list {
 
     // A module's top-level declarations, the ones another module can't name left out
     auto add_module(const mod::module_t& imported) -> void {
-        const bool foreign{!is_own(imported)};
         for (const auto root : imported.ast.get_roots()) {
             // A module it imports under a name is reached through it when the import is `pub`
             if (const auto import_node{imported.ast.get_as_opt<ast::import_stmt>(root)}) {
                 const auto named{import_node->get_name(imported.ast)};
-                if (named && (!foreign || ast::import_stmt::is_public(root))) {
+                if (named && manager_.reaches(ast::import_stmt::access(root), imported, from_)) {
                     add(named->second, completion_kind::MODULE, {});
                 }
                 continue;
@@ -294,7 +293,7 @@ class member_list {
             if (!decl || decl->is_synthesized) { continue; }
             const auto name{imported.ast.get_as_opt<ast::identifier_expr>(decl->name)};
             if (!name) { continue; }
-            if (foreign && !decl->has_modifier(ast::decl_modifiers::PUBLIC)) { continue; }
+            if (!manager_.reaches(decl->access(), imported, from_)) { continue; }
             const auto fn{decl->value ? imported.ast.get_as_opt<ast::function_expr>(*decl->value)
                                       : stdx::none};
             add(name->name,
@@ -324,6 +323,11 @@ class member_list {
     // Whether what `owner` declares without `pub` can be named here
     [[nodiscard]] auto is_own(const mod::module_t& owner) const -> bool {
         return manager_.is_same_module(owner, from_);
+    }
+
+    // Whether what `owner` declares at `level` can be named here
+    [[nodiscard]] auto reaches(ast::access_level level, const mod::module_t& owner) const -> bool {
+        return manager_.reaches(level, owner, from_);
     }
 
     // The methods of `block`, then what it leaves to its interface's defaults
@@ -426,9 +430,8 @@ class member_list {
     }};
 
     if (const auto st{data.as_opt<types::struct_t>()}) {
-        const bool foreign{!members.is_own(st->enclosing)};
         for (usize i{0}; i < st->field_names.size(); ++i) {
-            if (foreign && !st->is_field_public(i)) { continue; }
+            if (!members.reaches(st->field_access(i), st->enclosing)) { continue; }
             members.add_field(st->field_names[i], st->fields[i]);
         }
         promoted(type);
@@ -625,7 +628,7 @@ auto field_name_completions(const mod::module_manager& manager,
     }};
     if (const auto st{tree.get_as_opt<ast::struct_expr>(*found->decl->value)}) {
         for (const auto& field : st->fields) {
-            if (&owner == &module || field.is_public()) { add(field); }
+            if (manager.reaches(field.access(), owner, module)) { add(field); }
         }
     } else if (const auto un{tree.get_as_opt<ast::union_expr>(*found->decl->value)}) {
         for (const auto& field : un->fields) { add(field); }
@@ -663,12 +666,11 @@ auto struct_field_completions(const mod::module_manager& manager,
     }
     if (!found) { return nullptr; }
 
-    const bool foreign{!manager.is_same_module(found->enclosing, module)};
-    auto       out = json::array();
+    auto out = json::array();
     for (usize i{0}; i < found->field_names.size(); ++i) {
         const auto name{found->field_names[i]};
         if (std::ranges::contains(context.written, name)) { continue; }
-        if (foreign && !found->is_field_public(i)) { continue; }
+        if (!manager.reaches(found->field_access(i), found->enclosing, module)) { continue; }
         json item = {
             {"label", std::string{name}},
             {"kind", std::to_underlying(completion_kind::FIELD)},

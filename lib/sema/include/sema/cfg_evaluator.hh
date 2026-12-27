@@ -159,12 +159,13 @@ class cfg_evaluator {
     [[nodiscard]] auto cpu_has(ast::node_id at, const ast::call_expr& call)
         -> stdx::option<cfg_value>;
     [[nodiscard]] static auto to_operand(const cfg_value& value) -> operand;
-    [[nodiscard]] auto        find_import(std::string_view name, bool public_only)
+    [[nodiscard]] auto find_import(std::string_view name, stdx::option<const mod::module_t&> from)
         -> stdx::option<mod::module_t&>;
     [[nodiscard]] auto taken_arm(ast::node_id id, const ast::cfg_stmt& cfg) -> stdx::opt_size;
     [[nodiscard]] auto find_import_in(const std::vector<ast::stmt_handle>& items,
                                       std::string_view                     name,
-                                      bool public_only) -> stdx::option<mod::module_t&>;
+                                      stdx::option<const mod::module_t&>   from)
+        -> stdx::option<mod::module_t&>;
     [[nodiscard]] auto resolve_foreign_value(ast::node_id dot) -> stdx::option<cfg_value>;
     // Whether `dot` is `feature.<name>`, which no import's name stands in for
     [[nodiscard]] auto is_feature(ast::node_id dot) const -> bool;

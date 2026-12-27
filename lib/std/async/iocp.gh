@@ -91,7 +91,7 @@ pub const Completed = struct {
 };
 
 /// Returns a future that waits for the overlapped call for `op` on `ev`
-pub const waiting_for = fn(ev: &Loop, op: &mut Completion): Completed {
+pub(mod) const waiting_for = fn(ev: &Loop, op: &mut Completion): Completed {
     return .{ .ev = ev, .op = op };
 };
 
@@ -105,7 +105,7 @@ impl Completions for Loop {
     const Completed = LoopCompleted;
 }
 
-pub const Poller = struct {
+pub(mod) const Poller = struct {
     /// The completion port, or `.none` on a loop with a virtual clock
     port: Option(Handle),
     /// Number of overlapped calls currently in flight

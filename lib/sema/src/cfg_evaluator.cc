@@ -227,11 +227,11 @@ auto cfg_evaluator::to_operand(const cfg_value& value) -> operand {
 }
 
 // The module a module-scope import binds to `name`, looking through `@cfg` arms that are taken
-auto cfg_evaluator::find_import(std::string_view name, bool public_only)
+auto cfg_evaluator::find_import(std::string_view name, stdx::option<const mod::module_t&> from)
     -> stdx::option<mod::module_t&> {
     std::vector<ast::stmt_handle> roots;
     for (const auto id : module_.ast.get_roots()) { roots.emplace_back(ast::stmt_handle{id}); }
-    return find_import_in(roots, name, public_only);
+    return find_import_in(roots, name, from);
 }
 
 // A predicate can't use an import its own gate guards
@@ -251,22 +251,23 @@ auto cfg_evaluator::taken_arm(ast::node_id id, const ast::cfg_stmt& cfg) -> stdx
 
 auto cfg_evaluator::find_import_in(const std::vector<ast::stmt_handle>& items,
                                    std::string_view                     name,
-                                   bool public_only) -> stdx::option<mod::module_t&> {
+                                   stdx::option<const mod::module_t&>   from)
+    -> stdx::option<mod::module_t&> {
     for (const auto item : items) {
         const ast::node_id id{item};
         if (const auto cfg{module_.ast.get_as_opt<ast::cfg_stmt>(id)}) {
             const auto arm{taken_arm(id, *cfg)};
             if (!arm) { continue; }
-            if (auto found{find_import_in(cfg->arms[*arm].items, name, public_only)}) {
-                return found;
-            }
+            if (auto found{find_import_in(cfg->arms[*arm].items, name, from)}) { return found; }
             continue;
         }
         const auto import_node{module_.ast.get_as_opt<ast::import_stmt>(id)};
         if (!import_node) { continue; }
         const auto named{import_node->get_name(module_.ast)};
         if (!named || named->second != name) { continue; }
-        if (public_only && !ast::import_stmt::is_public(id)) { return stdx::none; }
+        if (from && !cx_.modules.reaches(ast::import_stmt::access(id), module_, *from)) {
+            return stdx::none;
+        }
 
         const auto loaded{
             cx_.modules.try_get_import(module_.ast, *import_node, module_.parent_path)};
@@ -303,7 +304,8 @@ auto cfg_evaluator::resolve_foreign_value(ast::node_id dot) -> stdx::option<cfg_
     for (usize i{0}; i + 1 < path.size(); ++i) {
         const bool    is_foreign{current != &module_};
         cfg_evaluator step{*current, cx_, scratch_diags, *shared_};
-        const auto    next{step.find_import(path[i], is_foreign)};
+        const auto    next{step.find_import(
+            path[i], is_foreign ? stdx::option<const mod::module_t&>{module_} : stdx::none)};
         if (!next) {
             fail(dot,
                  error::CFG_ILLEGAL_CFG_VALUE_REFERENCE,
@@ -320,8 +322,8 @@ auto cfg_evaluator::resolve_foreign_value(ast::node_id dot) -> stdx::option<cfg_
     owner.gather_cfg_values(current->ast.get_roots());
     const auto decl{owner.cfg_value_decls_.find(path.back())};
     if (decl == owner.cfg_value_decls_.end() ||
-        !current->ast.get_as<ast::decl_stmt>(decl->second.decl)
-             .has_modifier(ast::decl_modifiers::PUBLIC)) {
+        !cx_.modules.reaches(
+            current->ast.get_as<ast::decl_stmt>(decl->second.decl).access(), *current, module_)) {
         fail(dot,
              error::CFG_ILLEGAL_CFG_VALUE_REFERENCE,
              "'{}' isn't a public `@cfgValue` constant, which is all a cfg predicate can read "

@@ -565,7 +565,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
         };
 
         /// Returns the allocator backing the pool, its workers, and its tasks.
-        pub const allocator = fn(&self): Allocator {
+        pub(package) const allocator = fn(&self): Allocator {
             return self.core.allocator;
         };
 

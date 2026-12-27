@@ -19,6 +19,7 @@
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "ast/statement.hh"
 #include "attributes.hh"
 #include "callables.hh"
 #include "decls.hh"
@@ -30,6 +31,7 @@
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "module/sema/side_tables.hh"
+#include "modules.hh"
 #include "packed.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -1180,16 +1182,30 @@ auto analyzer::member_of(types::type& owner, std::string_view name, const source
             if (owner_mod.string(owner_mod.decl_at(decl).name) == name) {
                 const bool here{n->owner.get() == &u_};
                 // A member without `pub` is only reached from the module declaring its type
-                if (!here && !owner_mod.decl_at(decl).has(decl_flags::PUBLIC) &&
-                    !comp_.ctx().modules.is_same_module(*n->owner->source, *u_.source)) {
-                    const auto kind{default_name(owner.get_kind())};
+                const auto& member_decl{owner_mod.decl_at(decl)};
+                if (!here && !comp_.ctx().modules.reaches(
+                                 member_decl.access(), *n->owner->source, *u_.source)) {
+                    const auto written{
+                        member_decl.node
+                            ? n->owner->source->ast.get_as_opt<ast::decl_stmt>(*member_decl.node)
+                            : stdx::none};
+                    auto hidden{comp::modules{comp_}.out_of_reach_of(
+                        *u_.source,
+                        *n->owner->source,
+                        member_decl.access(),
+                        written ? stdx::option<ast::node_id>{ast::node_id{written->name}}
+                                : stdx::none,
+                        name,
+                        fmt::format("Member '{}' of {} '{}'",
+                                    name,
+                                    default_name(owner.get_kind()),
+                                    comp_.ctx().type_display_name(owner)))};
                     return comp_.report(u_,
                                         src,
                                         sema::error::ILLEGAL_PRIVATE_ACCESS,
-                                        fmt::format("Member '{}' of {} '{}' is private",
-                                                    name,
-                                                    kind,
-                                                    comp_.ctx().type_display_name(owner)));
+                                        std::move(hidden.message),
+                                        stdx::none,
+                                        std::move(hidden.fixes));
                 }
                 attributes{*this}.warn_deprecated_decl(*n->owner, decl, src);
                 lsp_index{*this}.note_member_decl(src, *n->owner, decl);

@@ -359,7 +359,7 @@ auto statement_of(const stdx::option<sema::declaration_ref>& declaration)
 auto keyword_of(const ast::decl_stmt& decl) -> std::string {
     using enum ast::decl_modifiers;
     std::string out;
-    if (decl.has_modifier(PUBLIC)) { out += "pub "; }
+    out += ast::access_prefix(decl.access());
     if (decl.has_modifier(EXTERN)) { out += "extern "; }
     if (decl.has_modifier(EXPORT)) { out += "export "; }
     if (decl.has_modifier(THREADLOCAL)) { out += "threadlocal "; }
@@ -440,7 +440,7 @@ auto type_body_of(const found_declaration& found) -> stdx::option<std::string> {
     if (st) {
         for (const auto& field : st->fields) {
             lines.emplace_back(fmt::format("{}{}{}: {},",
-                                           field.is_public() ? "pub " : "",
+                                           ast::access_prefix(field.access()),
                                            field.is_mutable ? "mut " : "",
                                            name_of(field.name),
                                            written(field.explicit_type)));
@@ -473,7 +473,7 @@ auto type_body_of(const found_declaration& found) -> stdx::option<std::string> {
                 owner.source_between(tree.location_of(method.signature),
                                      tree.end_location_of(fn->explicit_return_type)))};
             lines.emplace_back(fmt::format("{}const {} = {};",
-                                           method.is_public() ? "pub " : "",
+                                           ast::access_prefix(method.access()),
                                            name_of(method.name),
                                            header));
         }
@@ -626,7 +626,7 @@ auto interface_member_line(const mod::module_t& owner, const sema::index::symbol
         const auto header{collapse_whitespace(owner.source_between(
             tree.location_of(method.signature), tree.end_location_of(fn->explicit_return_type)))};
         return fmt::format(
-            "{}const {} = {}", method.is_public() ? "pub " : "", name_of(method.name), header);
+            "{}const {} = {}", ast::access_prefix(method.access()), name_of(method.name), header);
     }
     for (const auto& assoc : iface->assoc_types) {
         if (is_member(assoc.name)) {

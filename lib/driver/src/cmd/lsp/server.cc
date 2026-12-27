@@ -1368,7 +1368,7 @@ auto lsp_server::handle_code_lens(lsp::json_view message, lsp::analysis_snapshot
     for (const auto& declared : module->index.symbols().all()) {
         const auto decl{declared.decl ? module->ast.get_as_opt<ast::decl_stmt>(*declared.decl)
                                       : stdx::none};
-        if (!decl || !decl->has_modifier(ast::decl_modifiers::PUBLIC)) { continue; }
+        if (!decl || decl->access() == ast::access_level::FILE) { continue; }
         const sema::index::symbol_ref symbol{.owner = module.get(), .name = declared.name};
         lens(declared,
              lsp::related_references(
