@@ -203,10 +203,22 @@ auto arith::reading_binary(gsl::span<const inst_id> body, inst_id call) const
     return stdx::none;
 }
 
-auto arith::ranged_arithmetic(const binary_info& info,
+auto arith::counter_range(ref r, const operand& op) const -> stdx::option<value_range> {
+    if (const auto slot{op.as_opt<slot_value>()}) { return slot->range; }
+    const auto inst{as_inst(r)};
+    if (!inst || !a_.is_comptime() || !a_.comptime_value(op)) { return stdx::none; }
+    const auto found{a_.counter_ranges_.find(*inst)};
+    if (found == a_.counter_ranges_.end()) { return stdx::none; }
+    return found->second;
+}
+
+auto arith::ranged_arithmetic(inst_id            inst,
+                              const binary_info& info,
                               const operand&     lhs,
                               const operand&     rhs,
                               const source&      src) -> result<stdx::option<operand>> {
+    // Another turn of an outer loop may have given this result a range
+    a_.counter_ranges_.erase(inst);
     const auto kind{info.kind};
     if (info.wrapping || info.saturating ||
         (kind != instruction_kind::ADD && kind != instruction_kind::SUB &&
@@ -215,28 +227,25 @@ auto arith::ranged_arithmetic(const binary_info& info,
     }
 
     // Exactly one side is a range capture, and the other an untyped constant
-    const auto ranged_slot{[](const operand& op) {
-        const auto slot{op.as_opt<slot_value>()};
-        return slot && slot->range ? slot : stdx::none;
-    }};
-    const auto lhs_slot{ranged_slot(lhs)};
-    const auto rhs_slot{ranged_slot(rhs)};
-    if (lhs_slot.has_value() == rhs_slot.has_value()) { return stdx::none; }
-    const auto& slot{lhs_slot ? *lhs_slot : *rhs_slot};
-    const auto& other{lhs_slot ? rhs : lhs};
+    const auto& d{a_.mod().data_of(inst)};
+    const auto  lhs_range{counter_range(d.bin.lhs, lhs)};
+    const auto  rhs_range{counter_range(d.bin.rhs, rhs)};
+    if (lhs_range.has_value() == rhs_range.has_value()) { return stdx::none; }
+    const auto& capture{lhs_range ? lhs : rhs};
+    const auto& other{lhs_range ? rhs : lhs};
     if (a_.type_of(other).get_kind() != types::type_kind::COMPTIME_INT) { return stdx::none; }
     const auto known{a_.comptime_value(other)};
     const auto constant_value{known ? int_of(a_.comp_.constants(), *known) : stdx::none};
     if (!constant_value) { return stdx::none; }
 
     const auto& c{*constant_value};
-    const auto& range{*slot.range};
+    const auto& range{lhs_range ? *lhs_range : *rhs_range};
     value_range out{range};
     if (kind == instruction_kind::ADD) {
         out = {.lo = range.lo + c, .hi = range.hi + c};
     } else if (kind == instruction_kind::SUB) {
-        out = lhs_slot ? value_range{.lo = range.lo - c, .hi = range.hi - c}
-                       : value_range{.lo = c - range.hi, .hi = c - range.lo};
+        out = lhs_range ? value_range{.lo = range.lo - c, .hi = range.hi - c}
+                        : value_range{.lo = c - range.hi, .hi = c - range.lo};
     } else {
         const auto a{range.lo * c};
         const auto b{range.hi * c};
@@ -248,7 +257,7 @@ auto arith::ranged_arithmetic(const binary_info& info,
         return types::comptime_int_fits(r.lo, t, a_.comp_.ptr_bits()) &&
                types::comptime_int_fits(r.hi, t, a_.comp_.ptr_bits());
     }};
-    auto&      counter{*slot.type};
+    auto&      counter{a_.type_of(capture)};
     auto&      signed_size{a_.builtin(types::type_kind::ISIZE)};
     auto*      work{&counter};
     if (!holds(out, counter)) {
@@ -256,14 +265,28 @@ auto arith::ranged_arithmetic(const binary_info& info,
         work = &signed_size;
     }
 
+    const auto slot{capture.as_opt<slot_value>()};
+    if (!slot) {
+        auto&      pool{a_.comp_.constants()};
+        const auto now{int_of(pool, *a_.comptime_value(capture))};
+        if (!now) { return stdx::none; }
+        const auto result{kind == instruction_kind::ADD   ? *now + c
+                          : kind == instruction_kind::MUL ? *now * c
+                          : lhs_range                     ? *now - c
+                                                          : c - *now};
+        a_.counter_ranges_.insert_or_assign(inst, std::move(out));
+        return operand{intern_int(pool, result, *work)};
+    }
+
     TRY(a_.require_runtime(src));
-    auto value{a_.load(place{.address = slot.address, .pointee = slot.type, .is_mutable = false})};
+    auto value{
+        a_.load(place{.address = slot->address, .pointee = slot->type, .is_mutable = false})};
     if (work != &counter) {
         value = gir::value{a_.builder_.emit_cast(instruction_kind::INT_CAST, value, *work), *work};
     }
     const auto by{a_.constant(intern_int(a_.comp_.constants(), c, *work), *work)};
     const auto result{
-        a_.builder_.emit_binary(kind, lhs_slot ? value : by, lhs_slot ? by : value, *work)};
+        a_.builder_.emit_binary(kind, lhs_range ? value : by, lhs_range ? by : value, *work)};
     const auto spilled{a_.builder_.emit_alloca(*work)};
     a_.builder_.emit_store(spilled, gir::value{result, *work}).is_initializer = true;
     return operand{slot_value{.address    = gir::value{spilled, *work},
@@ -407,13 +430,13 @@ auto arith::analyze_binary(inst_id inst, tag t) -> result<operand> {
     }
 
     // A range capture takes the other side's integer type when that holds every value it takes
-    const auto narrows_to{[&](const operand& capture, const operand& other) {
-        const auto  slot{capture.as_opt<slot_value>()};
+    const auto narrows_to{[&](ref at, const operand& capture, const operand& other) {
+        const auto  range{counter_range(at, capture)};
         const auto& target{a_.type_of(other)};
-        return slot && slot->range && types::is_integer(target.get_kind()) &&
-               !types::is_same_unqualified(*slot->type, target) &&
-               types::comptime_int_fits(slot->range->lo, target, a_.comp_.ptr_bits()) &&
-               types::comptime_int_fits(slot->range->hi, target, a_.comp_.ptr_bits());
+        return range && types::is_integer(target.get_kind()) &&
+               !types::is_same_unqualified(a_.type_of(capture), target) &&
+               types::comptime_int_fits(range->lo, target, a_.comp_.ptr_bits()) &&
+               types::comptime_int_fits(range->hi, target, a_.comp_.ptr_bits());
     }};
     // A one-argument cast takes the type of the side it meets
     const auto cast_meets{[&](const operand& cast, const operand& other) {
@@ -459,14 +482,14 @@ auto arith::analyze_binary(inst_id inst, tag t) -> result<operand> {
         return cast_ref{inst};
     }
 
-    if (narrows_to(lhs, rhs)) {
+    if (narrows_to(d.bin.lhs, lhs, rhs)) {
         lhs = TRY(a_.coerce_to(lhs, a_.type_of(rhs), src, {.what = use_site::kind::STORE}));
-    } else if (narrows_to(rhs, lhs)) {
+    } else if (narrows_to(d.bin.rhs, rhs, lhs)) {
         rhs = TRY(a_.coerce_to(rhs, a_.type_of(lhs), src, {.what = use_site::kind::STORE}));
     }
 
     // See issue #504 for motivation
-    if (const auto ranged{TRY(ranged_arithmetic(info, lhs, rhs, src))}) { return *ranged; }
+    if (const auto ranged{TRY(ranged_arithmetic(inst, info, lhs, rhs, src))}) { return *ranged; }
 
     auto& lhs_type{a_.type_of(lhs)};
     auto& rhs_type{a_.type_of(rhs)};

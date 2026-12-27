@@ -1,6 +1,7 @@
 #include "iteration.hh"
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,7 +19,6 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
-#include "bounded_bodies.hh"
 #include "calls.hh"
 #include "conformance.hh"
 #include "dyn.hh"
@@ -795,6 +795,8 @@ auto iteration::run_for(inst_id                  inst,
         std::vector<operand>        elements;
         // Its values come one `next` at a time instead
         stdx::option<walked_iterator> walked{};
+        // The values a closed range's counter takes
+        stdx::option<value_range> range{};
     };
     std::vector<source_values> sources;
     bool                       walks{false};
@@ -868,6 +870,7 @@ auto iteration::run_for(inst_id                  inst,
             if (r.hi) {
                 const auto end{TRY(known_int(*r.hi))};
                 values.descending = start > end;
+                values.range      = known_range(r, bounds.inclusive);
                 auto span{values.descending ? start - end : end - start};
                 if (bounds.inclusive) { span = span + big_int{i128{1}}; }
                 TRY(bound_by(static_cast<usize>(*span.to_u128())));
@@ -1068,6 +1071,22 @@ auto iteration::run_for(inst_id                  inst,
                                sema::error::ILLEGAL_OPEN_RANGE,
                                "An open-ended range loop needs an array or slice iterable to bound "
                                "it, e.g. `for (arr, 0..) |v, i|`");
+    }
+
+    // A counter converts as it does at runtime, where an unrolled one keeps its type
+    for (usize s{0}; s < sources.size(); ++s) {
+        if (!binds[s]) { continue; }
+        auto& source{sources[s]};
+        if (source.start && !source.range && length && *length > 0) {
+            const auto last{*source.start + big_int{static_cast<i128>(*length - 1)}};
+            source.range.emplace(value_range{.lo = *source.start, .hi = last});
+        }
+
+        if (source.range && !unrolled) {
+            a_.counter_ranges_.insert_or_assign(*binds[s], *source.range);
+        } else {
+            a_.counter_ranges_.erase(*binds[s]);
+        }
     }
 
     const auto owns{

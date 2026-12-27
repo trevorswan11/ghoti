@@ -96,7 +96,8 @@ for (0..4) |i| { squares[i] = @intCast(i * i); }` }
 			</ul>
 		</li>
 		<li><code>move</code> is a keyword only right before a name. <code>move(x)</code> and <code>let move = 1;</code> are as they were</li>
-		<li>A move that a pending <code>defer</code> would use is <code>MOVE_UNDER_DEFER</code>: the cleanup would run on a value that is gone. Move before the <code>defer</code>, or drop it
+		<li>
+			A move that a pending <code>defer</code> would use is <code>MOVE_UNDER_DEFER</code>: the cleanup would run on a value that is gone. Move before the <code>defer</code>, or drop it
 			<ul>
 				<li>An <code>errdefer</code> counts only where the function may still fail after the move: at a later <code>?</code> or <code>.await</code>, a <code>return</code> of a failure, or a <code>return</code> of a value only known when the program runs</li>
 				<li><code>return .ok;</code> and <code>return .ok(v);</code> never run one, so <code>errdefer release(move item); grow()?; store(move item); return .ok;</code> hands <code>item</code> on once either way</li>

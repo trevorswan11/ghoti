@@ -46,6 +46,7 @@ Checks: >
   -bugprone-random-generator-seed,
   -bugprone-throwing-static-initialization,
   -bugprone-invalid-enum-default-initialization,
+  -bugprone-chained-comparison,
 
 WarningsAsErrors: "*"
 

@@ -1041,7 +1041,7 @@ class analyzer {
     // `move x`: reads the binding, then leaves its storage undefined
     [[nodiscard]] auto analyze_move(inst_id inst) -> result<operand>;
     // Fills a slot whose value is gone with `0xaa` in a safe build, so a stale read stands out
-    auto               poison_storage(const place& slot) -> void;
+    auto poison_storage(const place& slot) -> void;
     // Why the field `part` can't be moved out of the value it is in, none when it can
     [[nodiscard]] auto part_move_bar(ref part) -> stdx::option<std::string>;
     // Moves the field `part` of a local out, which leaves only that field undefined
@@ -1644,6 +1644,8 @@ class analyzer {
     // The `dyn` call whose arguments start at each instruction, and the entries loaded for them
     ankerl::unordered_dense::map<inst_id, inst_id>   dyn_receivers_;
     ankerl::unordered_dense::map<inst_id, dyn_entry> dyn_entries_;
+    // The values a compile-time `for` counter takes, and arithmetic of one and an untyped constant
+    ankerl::unordered_dense::map<inst_id, value_range> counter_ranges_;
     // The reference each binary operator read its left side through
     ankerl::unordered_dense::map<inst_id, gir::value> reference_reads_;
     // A binary operator's left side read through a returned reference right after its call
