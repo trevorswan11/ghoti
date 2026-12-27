@@ -47,6 +47,7 @@
 #include "sema/uir/uir.hh"
 #include "support/arena.hh"
 #include "support/diagnostic.hh"
+#include "support/path_utils.hh"
 #include "syntax/builtins.hh"
 #include "types/aggregates.hh"
 #include "types/conversions.hh"
@@ -2181,13 +2182,12 @@ auto comp::impls::derive_fix_for(types::type& target, types::type& iface)
         const auto path{std_mod ? sema::std_path_of(n->name) : stdx::none};
         spelled = path ? std::string{*path} : fmt::format("builtin.{}", n->name);
     } else if (in_std(iface_path)) {
-        // `std/<dir>/<dir>.gh` is `std.<dir>`, and `std/std.gh` is `std` itself
-        const auto stem{iface_path.stem().string()};
+        // `std/<dir>/mod.gh` is `std.<dir>`, and `std/mod.gh` is `std` itself
         if (iface_path == std_mod->path) {
             spelled = fmt::format("std.{}", n->name);
-        } else if (iface_path.parent_path().filename() == stem &&
+        } else if (iface_path.filename() == path_utils::DIRECTORY_MODULE &&
                    iface_path.parent_path().parent_path() == std_dir) {
-            spelled = fmt::format("std.{}.{}", stem, n->name);
+            spelled = fmt::format("std.{}.{}", path_utils::module_name(iface_path), n->name);
         } else {
             return stdx::option<diagnostic_fix>{};
         }

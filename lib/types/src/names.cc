@@ -21,6 +21,7 @@
 #include "ast/expression.hh"
 #include "ast/primitive.hh"
 #include "ast/type.hh"
+#include "support/path_utils.hh"
 #include "support/string_utils.hh"
 #include "syntax/token_type.hh"
 #include "types/numbers.hh"
@@ -196,7 +197,9 @@ auto type::to_string(stdx::option<const type_name_map&> names) const -> std::str
         [names](types::closure_t c) {
             return fmt::format("closure {}", c.signature.to_string(names));
         },
-        [](types::module_t mod) { return fmt::format("module {}", mod.path.stem().string()); },
+        [](types::module_t mod) {
+            return fmt::format("module {}", path_utils::module_name(mod.path));
+        },
         [names](types::enum_t e) {
             return fmt::format("enum : {}", e.underlying.to_string(names));
         },

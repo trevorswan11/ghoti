@@ -34,6 +34,9 @@ inline constexpr std::array WARNINGS{
     warning_info{error::ALIASED_MUTABLE_CAPTURE,
                  "aliased-capture",
                  "a match that lists one place twice and captures it by `&mut`"},
+    warning_info{error::HIDDEN_MODULE,
+                 "hidden-module",
+                 "an `import name;` whose library hides the folder `name` beside the file"},
 };
 
 // The family that stands for every warning

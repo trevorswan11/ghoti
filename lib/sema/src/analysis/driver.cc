@@ -67,6 +67,7 @@
 #include "support/float128.hh"
 #include "support/float_math.hh"
 #include "support/int128.hh"
+#include "support/path_utils.hh"
 #include "syntax/builtins.hh"
 #include "target/info.hh"
 #include "types/ip/index.hh"
@@ -310,6 +311,7 @@ auto compilation::run(bool keep) -> outcome {
     comp::bounded_bodies{*this}.check_bounded_generics();
     comp::conformance{*this}.check_deferred_twins();
     report_unused();
+    report_hidden_modules();
     // A frame still suspended once analysis ends can't be resumed by anything
     comp::frames{*this}.tear_down_frames();
     finish_indexes();
@@ -1273,8 +1275,9 @@ auto compilation::qualified_name(const instance& fn) -> std::string {
     const auto& owner{*fn.owner};
     const auto  path{owner.source->path};
     // The compiler's own module has no file to be named after
-    const auto module{path.has_stem() && path.string() != "<builtin>" ? path.stem().string()
-                                                                      : std::string{"builtin"}};
+    const auto module{path.has_stem() && path.string() != "<builtin>"
+                          ? path_utils::module_name(path)
+                          : std::string{"builtin"}};
     const auto name{fn.source_name.empty()
                         ? std::string{owner.uir->string(owner.uir->decl_at(fn.decl).name)}
                         : fn.source_name};
@@ -1382,6 +1385,28 @@ auto compilation::report_unused() -> void {
             if (!ctx_.reported_warnings.insert(key).second) { continue; }
             d.set_level(diagnostic_level::WARNING);
             warnings_.emplace_back(std::move(d));
+        }
+    }
+}
+
+auto compilation::report_hidden_modules() -> void {
+    PROFILE_FUNCTION();
+    if (ctx_.warnings.of(sema::error::HIDDEN_MODULE) == sema::warning_level::ALLOW) { return; }
+    for (usize i{inherited_units_}; i < units_.size(); ++i) {
+        const auto& u{*units_[i]};
+        if (sema::in_library(ctx_.modules, u.source->path)) { continue; }
+        for (const auto& import : u.uir->imports()) {
+            if (!import.is_library ||
+                !ctx_.modules.hidden_module(import.spec, u.source->parent_path)) {
+                continue;
+            }
+            report_warning(u,
+                           source{import.node},
+                           sema::error::HIDDEN_MODULE,
+                           fmt::format("'{0}' is the library of that name, not the folder beside "
+                                       "this file; import \"{0}/{1}\" to name the folder's module",
+                                       import.spec,
+                                       path_utils::DIRECTORY_MODULE));
         }
     }
 }

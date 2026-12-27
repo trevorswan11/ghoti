@@ -30,6 +30,7 @@
 #include "module/module.hh"
 #include "module/sema/index.hh"
 #include "support/diagnostic.hh"
+#include "support/path_utils.hh"
 #include "support/string_utils.hh"
 #include "syntax/builtins.hh"
 #include "syntax/keywords.hh"
@@ -741,7 +742,7 @@ auto rename_conflict(const mod::module_manager& manager,
     const auto renaming{
         [&](const sema::index::symbol_ref& s) { return renamed.contains(id_of(s)); }};
     const auto where{[](const mod::module_t& m, source_location at) {
-        return fmt::format("{}:{}:{}", m.path.filename().string(), at.line + 1, at.column + 1);
+        return fmt::format("{}:{}:{}", path_utils::module_file(m.path), at.line + 1, at.column + 1);
     }};
 
     // A name scopes resolve: not a member after a `.`, and not a declaration of the family

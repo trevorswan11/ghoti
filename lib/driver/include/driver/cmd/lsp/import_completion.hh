@@ -12,6 +12,9 @@ namespace ghoti::lsp {
 [[nodiscard]] auto import_path_completions(const mod::module_t&      module,
                                            const completion_context& context) -> json;
 
+// The names `import name;` takes: `std`, and each folder beside `module` that holds a `mod.gh`
+[[nodiscard]] auto import_name_completions(const mod::module_t& module) -> json;
+
 // The public declarations of loaded modules that match the word typed and `module` can't name
 // bare: each inserts its path, and the `import` that path needs when the file has none
 [[nodiscard]] auto importable_completions(const mod::module_manager& manager,

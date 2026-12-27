@@ -70,4 +70,8 @@ auto file_loader::normalize(const std::filesystem::path& path)
     return canonical_path;
 }
 
+auto file_loader::holds(const std::filesystem::path& path) -> bool {
+    return path_utils::is_file(path);
+}
+
 } // namespace ghoti::mod

@@ -73,7 +73,7 @@ TEST_CASE("The standard library lowers, for a build and for a test") {
 
 TEST_CASE("A std module lowers as the root of a test build") {
     corpus_context ctx{true};
-    ctx.check_file_lowers(UNWRAP(mod::find_stdlib()).parent_path() / "fmt" / "fmt.gh");
+    ctx.check_file_lowers(UNWRAP(mod::find_stdlib()).parent_path() / "fmt" / "mod.gh");
 }
 
 TEST_CASE("The program entry lowers") {

@@ -27,6 +27,8 @@ class memory_loader final : public source_loader {
         return path.lexically_normal();
     }
 
+    [[nodiscard]] auto holds(const std::filesystem::path& path) -> bool override;
+
   private:
     ankerl::unordered_dense::map<std::filesystem::path, std::string> files_;
 };

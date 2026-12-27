@@ -43,6 +43,7 @@
 #include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
 #include "support/diagnostic.hh"
+#include "support/path_utils.hh"
 #include "support/string_utils.hh"
 #include "syntax/keywords.hh"
 #include "syntax/token_type.hh"
@@ -475,7 +476,7 @@ auto generator::test_name(const ast::test_stmt& test) -> stdx::option<std::strin
                                       out_.decl_at(*hit->found.decl).kind == decl_kind::IMPORT};
     std::vector<std::string> parts;
     if (!imported) {
-        parts.emplace_back(mod_.path.stem().string());
+        parts.emplace_back(path_utils::module_name(mod_.path));
         for (const auto name : decl_path_) { parts.emplace_back(name); }
     }
     for (const auto name : path) { parts.emplace_back(name); }

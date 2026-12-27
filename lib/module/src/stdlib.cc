@@ -19,6 +19,15 @@ auto check_overrides() -> stdx::result<void, std::string> {
     for (const auto name : PATH_OVERRIDES) {
         const auto path{get_env_path(std::string{name})};
         if (path && !path_utils::is_file(*path)) {
+            // std's root was `std.gh` once, and settings outlive that
+            const auto root{path->parent_path() / path_utils::DIRECTORY_MODULE};
+            if (path_utils::is_file(root)) {
+                return stdx::err{fmt::format("{} is set to '{}', which is not a file; std's root "
+                                             "is '{}'",
+                                             name,
+                                             path->string(),
+                                             root.string())};
+            }
             return stdx::err{fmt::format("{} is set to '{}', which is not a file; point it at "
                                          "a file or unset it to use the shipped library",
                                          name,
@@ -36,7 +45,7 @@ auto find_stdlib() -> stdx::option<std::filesystem::path> {
         return stdx::none;
     }
 
-    auto found{find_lib_path("std/std.gh")};
+    auto found{find_lib_path("std/mod.gh")};
     if (found && path_utils::is_file(*found)) { return found; }
     return stdx::none;
 }
@@ -78,7 +87,7 @@ auto find_mingw_runtimes() -> stdx::option<std::filesystem::path> {
 }
 
 auto find_lib_path(const std::filesystem::path& relative) -> stdx::option<std::filesystem::path> {
-    // An overridden stdlib sits at `<lib>/std/std.gh`, so its `lib` holds the other resources too
+    // An overridden stdlib sits at `<lib>/std/mod.gh`, so its `lib` holds the other resources too
     if (const auto env_path{get_env_path(GHOTI_STDLIB_ENV)}) {
         if (!path_utils::is_file(*env_path)) { return stdx::none; }
         auto candidate{env_path->parent_path().parent_path() / relative};

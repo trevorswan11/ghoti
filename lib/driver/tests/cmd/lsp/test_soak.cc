@@ -63,7 +63,7 @@ TEST_CASE("the language server's memory levels off over a long editing session",
     set_env("GHOTI_LSP_NO_SUPERVISOR", "1");
     const auto repo{get_env_path("GHOTI_REPO_ROOT").value_or(std::filesystem::current_path())};
 
-    const auto                                 main_file{repo / "lib" / "std" / "fmt" / "fmt.gh"};
+    const auto                                 main_file{repo / "lib" / "std" / "fmt" / "mod.gh"};
     const std::array<std::filesystem::path, 4> others{
         repo / "lib" / "std" / "mem" / "allocator.gh",
         repo / "lib" / "std" / "types" / "array_list.gh",

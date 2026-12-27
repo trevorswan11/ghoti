@@ -38,6 +38,7 @@
 #include "sema/analysis/nominal.hh"
 #include "sema/context.hh"
 #include "sema/uir/uir.hh"
+#include "support/path_utils.hh"
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
 #include "types/callables.hh"
@@ -316,7 +317,7 @@ auto c_header_writer::name_of(const types::type& type) -> spelled {
     reached_.emplace_back<reached_type>({
         .type        = &type,
         .base        = base,
-        .module_stem = as_identifier(path.stem().string()),
+        .module_stem = as_identifier(path_utils::module_name(path)),
         .module_path = path.generic_string(),
         .in_root     = !declared || declared->owner->source.get() == comp_.root_unit().source.get(),
     });

@@ -342,7 +342,7 @@ TEST_CASE("language server latency stays within its baseline", "[.bench-lsp]") {
     const lsp::json field{{"line", 0}, {"character", 19}};
 
     const auto                  std_file{repo / "lib" / "std" / "mem" / "allocator.gh"};
-    const auto                  repo_file{repo / "lib" / "std" / "fmt" / "fmt.gh"};
+    const auto                  repo_file{repo / "lib" / "std" / "fmt" / "mod.gh"};
     const auto                  app_file{repo / "examples" / "allocator.gh"};
     const std::vector<workload> workloads{
         {.name   = "std",

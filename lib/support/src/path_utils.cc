@@ -132,6 +132,18 @@ auto is_within(const std::filesystem::path& path, const std::filesystem::path& d
     return true;
 }
 
+auto module_name(const std::filesystem::path& path) -> std::string {
+    const auto folder{path.parent_path().filename()};
+    const bool named_by_folder{path.filename() == DIRECTORY_MODULE && !folder.empty()};
+    return named_by_folder ? folder.string() : path.stem().string();
+}
+
+auto module_file(const std::filesystem::path& path) -> std::string {
+    const auto folder{path.parent_path().filename()};
+    if (path.filename() != DIRECTORY_MODULE || folder.empty()) { return path.filename().string(); }
+    return (folder / path.filename()).generic_string();
+}
+
 auto exists(const std::filesystem::path& path) -> bool {
     std::error_code ec;
     return std::filesystem::exists(path, ec);

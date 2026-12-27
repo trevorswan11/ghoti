@@ -27,6 +27,7 @@
 #include "driver/cmd/lsp/text_edit.hh"
 #include "module/module.hh"
 #include "support/diagnostic.hh"
+#include "support/path_utils.hh"
 
 namespace ghoti::lsp {
 
@@ -131,6 +132,24 @@ auto import_path_completions(const mod::module_t& module, const completion_conte
     return out;
 }
 
+auto import_name_completions(const mod::module_t& module) -> json {
+    PROFILE_FUNCTION();
+    auto       out = json::array();
+    const auto add{[&](std::string name) {
+        out.push_back({{"label", std::move(name)}, {"kind", completion_kind::MODULE}});
+    }};
+    // `std` is the one library every build has
+    add("std");
+
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator{module.parent_path, ec}) {
+        if (path_utils::is_file(entry.path() / path_utils::DIRECTORY_MODULE)) {
+            add(entry.path().filename().string());
+        }
+    }
+    return out;
+}
+
 auto importable_completions(const mod::module_manager& manager,
                             const mod::module_t&       module,
                             const completion_context&  context) -> json {
@@ -209,10 +228,15 @@ auto importable_completions(const mod::module_manager& manager,
                                   !path.lexically_relative(std_folder)
                                        .native()
                                        .starts_with(std::filesystem::path{".."}.native())};
-            prefix = path.stem().string();
+            prefix = path_utils::module_name(path);
             if (relative.empty() || inside_std || taken.contains(prefix)) { return; }
-            edits =
-                importing(fmt::format("import \"{}\" as {};", relative.generic_string(), prefix));
+            // The folder `prefix` beside this file is imported by its name, unless a library has it
+            const bool by_name{relative ==
+                                   std::filesystem::path{prefix} / path_utils::DIRECTORY_MODULE &&
+                               !manager.hidden_module(prefix, module.parent_path)};
+            edits = importing(
+                by_name ? fmt::format("import {};", prefix)
+                        : fmt::format("import \"{}\" as {};", relative.generic_string(), prefix));
         }
 
         for (const auto id : other.ast.get_roots()) {

@@ -14,6 +14,7 @@
 #include "module/sema/error.hh"
 #include "sema/warnings.hh"
 #include "support/diagnostic.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests {
 
@@ -230,6 +231,26 @@ pub const run = fn(): void {
     const auto ignored{analyzed(source, warning_level::ALLOW)};
     CHECK(ignored.errors.empty());
     CHECK(ignored.warnings.empty());
+}
+
+TEST_CASE("A library that hides the folder beside a file warns where it is imported") {
+    constexpr std::string_view source{"import geo;\nimport lib;\npub const x = geo.a + lib.a;\n"};
+    mod::memory_loader         loader;
+    loader.add(helpers::TEST_FILENAME, std::string{source});
+    loader.add("geo/mod.gh", "pub const a = 1;");
+    loader.add("far/geo.gh", "pub const a = 2;");
+    loader.add("lib.gh", "pub const a = 3;");
+    const std::vector<std::pair<std::string, std::filesystem::path>> libraries{
+        {"geo", "far/geo.gh"}, {"lib", "lib.gh"}};
+    const auto found{
+        helpers::diagnostics_of(loader,
+                                helpers::TEST_FILENAME,
+                                {.testing = true, .unused_policy = warning_level::WARN},
+                                libraries)};
+    helpers::check_errors<sema::diagnostic>(found.errors);
+    REQUIRE(found.warnings.size() == 1);
+    CHECK(found.warnings[0].get_error() == sema::error::HIDDEN_MODULE);
+    CHECK(UNWRAP(found.warnings[0].get_span()).start == source_location{0, 0});
 }
 
 } // namespace ghoti::tests

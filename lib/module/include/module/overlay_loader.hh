@@ -39,6 +39,8 @@ class overlay_loader final : public source_loader {
     [[nodiscard]] auto normalize(const std::filesystem::path& path)
         -> stdx::result<std::filesystem::path, error> override;
 
+    [[nodiscard]] auto holds(const std::filesystem::path& path) -> bool override;
+
     [[nodiscard]] auto stamp_of(const std::filesystem::path& path)
         -> stdx::option<file_stamp> override;
 

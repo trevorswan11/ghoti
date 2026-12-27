@@ -47,10 +47,10 @@ test {
     import "parse_float.gh";
 }
 
-pub import "float/float.gh" as float;
+pub import float;
 
 test {
-    import "float/float.gh";
+    import float as _;
 }
 
 const Writer = std.io.Writer;

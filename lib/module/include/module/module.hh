@@ -291,10 +291,15 @@ class module_manager {
     [[nodiscard]] auto try_revise_file_module(const std::filesystem::path& path)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
-    // Loads and parses the module, a dependency name of `importer_dir`'s package coming first
+    // Loads the dependency or library a file in `importer_dir` calls `name`, or its folder `name`
     [[nodiscard]] auto try_get_library_module(std::string_view             name,
                                               const std::filesystem::path& importer_dir = {})
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
+
+    // The `name/mod.gh` in `importer_dir` that importing the library `name` leaves out
+    [[nodiscard]] auto hidden_module(std::string_view             name,
+                                     const std::filesystem::path& importer_dir) const
+        -> stdx::option<std::filesystem::path>;
 
     // The packages of the build, each of whose modules resolves imports and features through it
     auto set_packages(std::vector<package_scope> packages) -> void;
@@ -456,6 +461,18 @@ class module_manager {
         }};
         return std::array{present(self.builtin_module_), present(self.start_module_)};
     }
+
+    // The library a file in `importer_dir` names `name`, a dependency of its package coming first
+    [[nodiscard]] auto named_library(std::string_view             name,
+                                     const std::filesystem::path& importer_dir) const
+        -> stdx::option<const std::filesystem::path&>;
+    // The `name/mod.gh` in `importer_dir`, if there is one
+    [[nodiscard]] auto directory_module(std::string_view             name,
+                                        const std::filesystem::path& importer_dir) const
+        -> stdx::option<std::filesystem::path>;
+    // Whether std's own folders are looked in first, which a program's library can't replace
+    [[nodiscard]] auto looks_beside_first(std::string_view             name,
+                                          const std::filesystem::path& importer_dir) const -> bool;
 
     // Where the library module `name` is registered, here or in a parent
     [[nodiscard]] auto library_path(std::string_view name) const

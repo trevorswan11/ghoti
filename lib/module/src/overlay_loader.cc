@@ -109,4 +109,8 @@ auto overlay_loader::stamp_of(const std::filesystem::path& path) -> stdx::option
     return file_stamp{.written = written, .size = size};
 }
 
+auto overlay_loader::holds(const std::filesystem::path& path) -> bool {
+    return overlays_.contains(path) || path_utils::is_file(path);
+}
+
 } // namespace ghoti::mod

@@ -30,7 +30,7 @@ constexpr std::string_view PLAT_WINDOWS{R"(
 
 } // namespace
 
-// Mirrors `lib/std/os/os.gh`: a `@cfg(os)` backend select that flat-re-exports
+// Mirrors `lib/std/os/mod.gh`: a `@cfg(os)` backend select that flat-re-exports
 constexpr std::string_view OS_BACKEND_DARWIN{R"(
     pub const Errno = enum : i32 { OK = 0, NOPE = 1, _ };
     pub const Handle = i32;

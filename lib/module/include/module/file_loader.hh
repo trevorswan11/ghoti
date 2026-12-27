@@ -22,6 +22,8 @@ class file_loader final : public source_loader {
     [[nodiscard]] auto normalize(const std::filesystem::path& path)
         -> stdx::result<std::filesystem::path, error> override;
 
+    [[nodiscard]] auto holds(const std::filesystem::path& path) -> bool override;
+
   private:
     // Canonicalizing opens every component of a path, and each import asks more than once
     std::mutex                                                                 lock_;
