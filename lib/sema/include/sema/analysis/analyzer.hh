@@ -405,6 +405,8 @@ class analyzer {
     struct returned_failure {
         flow_result  flow;
         unwrap_shape shape;
+        // Whether it fails, when what is returned says so before the program runs
+        stdx::option<bool> fails{};
     };
 
     // A `?` whose failure body is being analyzed

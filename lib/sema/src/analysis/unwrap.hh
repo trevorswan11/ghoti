@@ -53,6 +53,8 @@ class unwrap {
     [[nodiscard]] auto analyze_residual_item(inst_id inst) -> result<operand>;
     // A `return` with errdefers pending asks its value's `branch` whether it fails
     [[nodiscard]] auto analyze_ret_failure(inst_id inst) -> result<operand>;
+    // Whether the `ret_failure` `inst` is one, none when only running what it returns can tell
+    [[nodiscard]] auto known_failure(inst_id inst) -> stdx::option<bool>;
     [[nodiscard]] auto analyze_failure_is_set(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_failure_residual(inst_id inst) -> result<operand>;
     // The impl of the `builtin` interface `name` for `target`, none when it has none
@@ -81,6 +83,11 @@ class unwrap {
     using use_site         = analyzer::use_site;
 
   private:
+    [[nodiscard]] auto
+    known_failure(ref returned, types::type& type, const unwrap_shape& shape, const source& src)
+        -> result<stdx::option<bool>>;
+    // The value of `type` that `value` names, with any payload undefined
+    [[nodiscard]] auto returned_variant(ref value, types::type& type) -> stdx::option<ip::index>;
     // A payload capture of a compile-time `Flow`, the payload or its address
     [[nodiscard]] auto known_capture(const ast::capture_t& capture,
                                      const flow_result&    flow,

@@ -386,4 +386,27 @@ TEST_CASE("A return inside a function literal runs none of the enclosing functio
     )") == 0);
 }
 
+TEST_CASE("errdefer releases what a later move hands on, once on either path") {
+    CHECK(helpers::compile_and_run(std::string{RESULT_PRELUDE} + R"(
+        const R = Result(i32, i32);
+        let mut released: i32 = 0;
+        let mut kept: i32 = 0;
+        @[move_only] const Owner = struct { id: i32 };
+        const release = fn(o: Owner): void { released += o.id; };
+        const keep = fn(o: Owner): void { kept += o.id; };
+        const may = fn(fails: bool): R { if (fails) return .err(1); return .ok(1); };
+        const push = fn(fails: bool, o: Owner): R {
+            errdefer release(move o);
+            let n = may(fails)?;
+            keep(move o);
+            return .ok(n);
+        };
+        pub const main = fn(): i32 {
+            _ = push(false, .{ .id = 2 });
+            _ = push(true, .{ .id = 40 });
+            return released + kept;
+        };
+    )") == 42);
+}
+
 } // namespace ghoti::tests

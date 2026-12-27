@@ -97,6 +97,7 @@ class compilation {
     // What a speculative compile-time evaluation could leave behind, so it can be undone
     struct speculation {
         usize        diagnostics;
+        usize        reports;
         usize        logs;
         usize        memo;
         usize        failed_decls;

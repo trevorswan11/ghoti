@@ -351,7 +351,8 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             self.settle_seed();
             let seed = self.hash_seed();
 
-            let found = self.table.entry(
+            errdefer deinit_.discard(move key, allocator);
+            let slot = self.table.entry(
                 allocator,
                 self.hash(key),
                 fn(kv: &Pair): bool |&key| {
@@ -360,11 +361,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
                 fn(kv: &Pair): u64 {
                     return hash_key(seed, kv.0);
                 },
-            );
-            let .ok(|slot|) = found else {
-                deinit_.discard(move key, allocator);
-                return .err(.out_of_memory);
-            }
+            )?;
             return .ok(match (slot) {
                 .occupied(|inner|) => {
                     deinit_.discard(move key, allocator);
@@ -416,10 +413,8 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             key: K,
             value: V,
         ): Result(Option(V), AllocError) {
-            let .ok(|slot|) = self.entry(allocator, move key) else {
-                deinit_.discard(move value, allocator);
-                return .err(.out_of_memory);
-            }
+            errdefer deinit_.discard(move value, allocator);
+            let slot = self.entry(allocator, move key)?;
             return .ok(match (slot) {
                 .occupied(|occupied|) => .some(occupied.insert(move value)),
                 .vacant(|vacant|) => {
@@ -437,10 +432,8 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             key: K,
             value: V,
         ): Result(Result(&mut V, OccupiedError(K, V)), AllocError) {
-            let .ok(|slot|) = self.entry(allocator, move key) else {
-                deinit_.discard(move value, allocator);
-                return .err(.out_of_memory);
-            }
+            errdefer deinit_.discard(move value, allocator);
+            let slot = self.entry(allocator, move key)?;
             return .ok(match (slot) {
                 .occupied(|occupied|) => .err(.{ .entry = occupied, .value = move value }),
                 .vacant(|vacant|) => .ok(move vacant.insert(move value)),

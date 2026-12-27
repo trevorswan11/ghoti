@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <gsl/util>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/result.hh>
@@ -655,6 +656,102 @@ auto unwrap::analyze_residual(inst_id inst) -> result<operand> {
     return kept;
 }
 
+auto unwrap::returned_variant(ref value, types::type& type) -> stdx::option<ip::index> {
+    const auto inst{as_inst(value)};
+    if (!inst) { return stdx::none; }
+
+    // Only what is written counts, since a compile-time run knows the value of its one path
+    const auto& m{a_.mod()};
+    if (m.tag_of(*inst) == tag::decl_val) {
+        const auto held{a_.values_.find(*inst)};
+        const auto known{held != a_.values_.end() ? a_.comptime_value(held->second) : stdx::none};
+        const bool same{known && types::is_same_unqualified(a_.type_of(operand{*known}), type)};
+        return same ? known : stdx::none;
+    }
+
+    // `.name`, `.name(payload)` and `.{ .name = payload }` say which variant they make
+    stdx::option<std::string_view> name;
+    if (m.tag_of(*inst) == tag::implicit_access) {
+        name = m.string(m.data_of(*inst).str);
+    } else if (m.tag_of(*inst) == tag::call) {
+        const auto callee{as_inst(*a_.record(*inst).ref_field())};
+        if (callee && m.tag_of(*callee) == tag::implicit_access) {
+            name = m.string(m.data_of(*callee).str);
+        }
+    } else if (m.tag_of(*inst) == tag::init_struct) {
+        auto rec{a_.record(*inst)};
+        rec.skip_ref();
+        if (rec.count() == 1) { name = rec.str_field(); }
+    }
+
+    const auto un{type.get_data().as_opt<types::union_t>()};
+    if (!name || !un || un->is_untagged) { return stdx::none; }
+    const auto at{std::ranges::find(un->field_names, *name)};
+    if (at == un->field_names.end()) { return stdx::none; }
+
+    auto&                  pool{a_.comp_.constants()};
+    std::vector<ip::index> payload;
+    const auto             field{un->type_at_opt(static_cast<usize>(at - un->field_names.begin()))};
+    if (field && field->get_kind() != types::type_kind::VOID_) {
+        payload.emplace_back(pool.intern(ip::undefined_value{}, *field));
+    }
+    return pool.intern(
+        ip::union_value{.active_field = std::string{*name}, .payload = std::move(payload)}, type);
+}
+
+auto unwrap::known_failure(ref                 returned,
+                           types::type&        type,
+                           const unwrap_shape& shape,
+                           const source&       src) -> result<stdx::option<bool>> {
+    const auto kept{as_inst(returned)};
+    if (!kept || a_.mod().tag_of(*kept) != tag::ret_value) { return stdx::option<bool>{}; }
+    const auto value{a_.mod().data_of(*kept).un.operand};
+
+    // A plain success value was wrapped in the return type
+    const auto inst{as_inst(value)};
+    const auto held{inst ? a_.values_.find(*inst) : a_.values_.end()};
+    if (held != a_.values_.end()) {
+        const auto& from{a_.type_of(held->second)};
+        const auto  applied{TRY(prelude_impl(type, "Wrappable", src))};
+        const auto  output{applied ? TRY(associated_type(*applied, "Output", src)) : stdx::none};
+        if (output && !types::is_same_unqualified(from, type) &&
+            (types::is_same_unqualified(from, *output) ||
+             types::is_comptime_numeric(from.get_kind()))) {
+            return stdx::option<bool>{false};
+        }
+    }
+
+    const auto variant{returned_variant(value, type)};
+    if (!variant) { return stdx::option<bool>{}; }
+
+    // A `branch` that reads the undefined payload fails here, so only running it can tell
+    const auto before{a_.comp_.speculate()};
+    const auto restore{gsl::finally([&] { a_.comp_.abandon(before); })};
+    const auto scope{a_.comptime_scope()};
+    const auto flow{comptime_flow(ref{}, operand{*variant}, shape, src)};
+    if (!flow || !flow->known) { return stdx::option<bool>{}; }
+    return stdx::option<bool>{flow->known->is_break};
+}
+
+auto unwrap::known_failure(inst_id inst) -> stdx::option<bool> {
+    if (!a_.fn_) { return stdx::none; }
+    const auto  returned{a_.mod().data_of(inst).un.operand};
+    const auto  kept{as_inst(returned)};
+    const auto  held{kept ? a_.values_.find(*kept) : a_.values_.end()};
+    const bool  reached{held != a_.values_.end()};
+    const bool  inferred{a_.fn_->return_type->get_kind() == types::type_kind::AUTO};
+    const auto& src{a_.src_of(inst)};
+    if (inferred && !reached) { return false; }
+    auto&      type{inferred ? a_.type_of(held->second) : *a_.fn_->return_type};
+    const auto shape{unwrap_shape_of(type, src)};
+    if (!shape || !*shape) { return stdx::none; }
+    const auto known{known_failure(returned, type, **shape, src)};
+
+    // A compile-time run that never got there has no type to tell a wrapped success by
+    if (known && !*known && !reached) { return false; }
+    return known ? *known : stdx::none;
+}
+
 auto unwrap::analyze_ret_failure(inst_id inst) -> result<operand> {
     const auto& src{a_.src_of(inst)};
     if (!a_.fn_) { return a_.return_outside_function(src); }
@@ -679,7 +776,10 @@ auto unwrap::analyze_ret_failure(inst_id inst) -> result<operand> {
     }
 
     const auto flow{TRY(emit_flow(operand_ref, value, *shape, src))};
-    a_.failures_.insert_or_assign(inst, returned_failure{.flow = flow, .shape = *shape});
+    const auto fails{flow.known ? stdx::option<bool>{}
+                                : TRY(known_failure(operand_ref, returned, *shape, src))};
+    a_.failures_.insert_or_assign(inst,
+                                  returned_failure{.flow = flow, .shape = *shape, .fails = fails});
     return a_.void_value();
 }
 
@@ -694,6 +794,9 @@ auto unwrap::analyze_failure_is_set(inst_id inst) -> result<operand> {
         return a_.comp_.constants().intern(failed, a_.builtin(types::type_kind::BOOL));
     }
 
+    if (failure->fails) {
+        return a_.comp_.constants().intern(*failure->fails, a_.builtin(types::type_kind::BOOL));
+    }
     return operand{failure->flow.is_break};
 }
 

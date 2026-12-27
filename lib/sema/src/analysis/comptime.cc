@@ -209,9 +209,9 @@ auto compilation::note_store(const comptime_place& p) -> void {
 }
 
 compilation::speculation::speculation(compilation& comp) noexcept
-    : diagnostics{comp.diagnostics_.size()}, logs{comp.logs_.size()}, memo{comp.memo_.size()},
-      failed_decls{comp.failed_decls_.size()}, broken_impls{comp.broken_order_.size()},
-      runtime_site{comp.runtime_site_.has_value()},
+    : diagnostics{comp.diagnostics_.size()}, reports{comp.reports_}, logs{comp.logs_.size()},
+      memo{comp.memo_.size()}, failed_decls{comp.failed_decls_.size()},
+      broken_impls{comp.broken_order_.size()}, runtime_site{comp.runtime_site_.has_value()},
       outer_allocs{std::exchange(comp.speculation_allocs_, comp.alloc_count())}, owner{comp} {
     ++comp.speculating_;
 }
@@ -335,6 +335,7 @@ auto compilation::reported_at(const unit&      u,
 
 auto compilation::abandon(const speculation& s) -> void {
     DISCARD(diagnostics_.split_off(s.diagnostics));
+    reports_ = s.reports;
     DISCARD(logs_.split_off(s.logs));
 
     // A call that failed here lost its error with the diagnostics, so its next use runs it again

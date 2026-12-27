@@ -471,7 +471,7 @@ test Clone "derived for a union clones the active variant" {
     defer label.deinit(alloc);
     let mut copy = label.clone(alloc)?;
     defer copy.deinit(alloc);
-    match (copy) {
+    match (&copy) {
         .label(|&list|) => testing.expect_equal(list.items, "abc")?,
         _ => testing.expect(false)?,
     }
