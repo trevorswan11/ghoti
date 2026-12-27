@@ -22,6 +22,7 @@
 #include "dyn.hh"
 #include "impls.hh"
 #include "markers.hh"
+#include "members.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -844,7 +845,12 @@ auto comp::conformance::type_misfit(impl_instance&          applied,
     if (method.closure) {
         auto read{comp::dyn{c_}.method_captures(iface, *method.closure, applied, stdx::none, at)};
         if (!read) { return stdx::none; }
+        read->self_type = *applied.target;
         sig.enter(*read);
+    } else {
+        auto member{comp::members{c_}.member_context_of(iface)};
+        member.self_type = *applied.target;
+        sig.enter(member);
     }
     const auto eval{[&](gsl::span<const inst_id> body) -> stdx::option<types::type&> {
         const auto type{sig.eval_type(body, at)};
