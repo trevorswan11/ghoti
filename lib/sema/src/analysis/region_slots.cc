@@ -660,8 +660,10 @@ auto region_slots::known_signature(const instance& fn) -> stdx::option<const sig
     if (const auto known{c_.signatures_.find(&fn)}; known != c_.signatures_.end()) {
         return *known->second;
     }
-    auto regions{std::make_shared<const signature_regions>(signature_of(fn))};
-    return *c_.signatures_.insert_or_assign(&fn, std::move(regions)).first->second;
+    const gsl::not_null<const signature_regions*> regions{
+        c_.arena().make<signature_regions>(signature_of(fn))};
+    c_.signatures_.insert_or_assign(&fn, regions);
+    return *regions;
 }
 
 auto region_slots::describe_borrows(const instance& fn) -> stdx::option<std::string> {

@@ -3,6 +3,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 
 #include "helpers/analysis.hh"
 #include "helpers/common.hh"
@@ -272,6 +273,23 @@ TEST_CASE("A closure carries what it borrows") {
     { let mut x: i32 = 2; x += 1; k = fn(): i32 |&x| { return x; }; }
     _ = k();)"),
               "after the block that declares it");
+}
+
+TEST_CASE("A call's result keeps what a pack, or a region beside other arguments, was given") {
+    constexpr std::string_view source{R"(
+const only = fn(xs: auto...): &i32 { return xs[0]; };
+const Row = fn(comptime T: type, comptime n: usize): type {
+    return struct { v: T, pub const size = n; };
+};
+const held = fn<'a>(r: Row(&'a i32, 4)): &'a i32 { return r.v; };
+)"};
+    for (const std::string_view call : {"only(&x)", "held(.{ .v = &x })"}) {
+        const auto after{
+            fmt::format("let y: i32 = 1;\n    let mut h: Holder = .{{ .p = &y }};\n"
+                        "    {{ let x: i32 = 2; h = .{{ .p = {} }}; }}\n    read(h.p);",
+                        call)};
+        check_one(std::string{source} + body(after), "after the block that declares it");
+    }
 }
 
 TEST_CASE("The warning follows its family's level and NOLINT") {
