@@ -380,6 +380,8 @@ class refactoring {
         for (const auto& method : iface->methods) {
             const auto name{home.ast.get_as_opt<ast::identifier_expr>(method.name)};
             const auto fn{home.ast.get_as_opt<ast::function_expr>(method.signature)};
+            // A method in a `@cfg` arm that isn't taken is no requirement here
+            if (!home.index.of(ast::node_id{method.name}, home)) { continue; }
             if (!name || !fn || fn->body || std::ranges::contains(written, name->name)) {
                 continue;
             }

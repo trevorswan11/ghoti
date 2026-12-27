@@ -575,7 +575,10 @@ class generator {
     [[nodiscard]] auto struct_decl(const source& src, const ast::struct_expr& node) -> ref;
     [[nodiscard]] auto union_decl(const source& src, const ast::union_expr& node) -> ref;
     [[nodiscard]] auto enum_decl(const source& src, const ast::enum_expr& node) -> ref;
-    [[nodiscard]] auto interface_decl(const source& src, const ast::interface_expr& node) -> ref;
+    [[nodiscard]] auto interface_decl(const source& src, const ast::interface_expr& written) -> ref;
+    // `written` without the members its `@cfg` arms and `@[cfg(...)]`s leave out
+    [[nodiscard]] auto configured_members(const ast::interface_expr& written)
+        -> ast::interface_expr;
     // Declares and lowers an aggregate's members into the namespace owned by `inst`
     // An aggregate's `tests` are root `test` decls lowered in its scope
     [[nodiscard]] auto namespace_members(inst_id                           inst,

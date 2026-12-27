@@ -695,7 +695,8 @@ struct union_expr {
 [[nodiscard]] auto parse_modified_struct_or_union(ast::parser& parser)
     -> stdx::result<expr_handle, syntax::diagnostic>;
 
-[[nodiscard]] auto parse_member_block(ast::parser& parser)
+[[nodiscard]] auto parse_member_block(ast::parser&                                parser,
+                                      std::vector<cfg_item_group<member_handle>>& cfg_groups)
     -> stdx::result<member_list, syntax::diagnostic>;
 
 struct interface_expr {
@@ -704,13 +705,15 @@ struct interface_expr {
         identifier_handle              name;
         explicit_type_id               annotation;
         stdx::option<explicit_type_id> default_type;
+        stdx::option<attribute_list>   attributes{}; // only `@[cfg(...)]`
     };
 
     // `const N: T;` (required) or `const N: T = expr;` (defaulted).
     struct assoc_const {
         identifier_handle         name;
-        explicit_type_id          explicit_type;
-        stdx::option<expr_handle> default_value;
+        explicit_type_id             explicit_type;
+        stdx::option<expr_handle>    default_value;
+        stdx::option<attribute_list> attributes{}; // only `@[cfg(...)]`
     };
 
     // Bodyless signature is a requirement; one with a body is a default method.
@@ -724,11 +727,16 @@ struct interface_expr {
         }
     };
 
+    // Names the members of each arm, and sits before the method at its position
+    using cfg_group = cfg_item_group<identifier_handle>;
+
+    // Every member written, those of a `@cfg` arm that isn't taken included
     std::vector<assoc_type>  assoc_types;
     std::vector<assoc_const> assoc_consts;
     std::vector<method>      methods;
     // `interface : A + B { ... }`: the interfaces an implementer must implement too
     std::vector<explicit_type_id> requirements{};
+    std::vector<cfg_group>        cfg_groups{};
 
     [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic>;

@@ -120,6 +120,16 @@ auto inactive_cfg_hints(const mod::module_t& module, const sema::context& ctx) -
         const auto& aggregate{tree.get_as<ast::enum_expr>(id)};
         add_groups(aggregate, aggregate.cfg_groups);
     }
+    for (const auto id : tree.nodes_of<ast::impl_stmt>()) {
+        for (const auto& group : tree.get_as<ast::impl_stmt>(id).member_cfg_groups) {
+            hints.add_chain(group.arms, of_node);
+        }
+    }
+    for (const auto id : tree.nodes_of<ast::interface_expr>()) {
+        for (const auto& group : tree.get_as<ast::interface_expr>(id).cfg_groups) {
+            hints.add_chain(group.arms, of_node);
+        }
+    }
     return hints.take();
 }
 

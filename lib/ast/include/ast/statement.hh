@@ -219,7 +219,8 @@ struct impl_stmt {
     // `where T: A + B, (cond)`, which limits the instantiations the impl applies to
     std::vector<where_item> where_clause{};
     // `@[testing]` or `@[cfg(...)]`, which keep or drop the whole impl
-    stdx::option<attribute_list> attributes{};
+    stdx::option<attribute_list>               attributes{};
+    std::vector<cfg_item_group<member_handle>> member_cfg_groups{};
 
     // `attributes` is the list already read ahead of the statement, starting at `span_start`
     [[nodiscard]] static auto parse(ast::parser&                  parser,

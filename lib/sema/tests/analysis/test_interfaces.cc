@@ -1101,4 +1101,60 @@ impl I for A {}
                           sema::error::COMPILE_ERROR_REACHED));
 }
 
+TEST_CASE("`@cfg` in an interface decides what an impl must provide") {
+    // The tests run for one target, so an arm is picked by what every one of them agrees on
+    const auto* gate{
+        GENERATE("@cfg (testing or !testing) {", "@cfg (testing and !testing) { } else {")};
+    const auto source{[&](std::string_view interface_body, std::string_view impl_body) {
+        return fmt::format(
+            "const I = interface {{ pub const a = fn(&self): i32; {} }};\n"
+            "const S = struct {{ v: i32 }};\n"
+            "impl I for S {{ pub const a = fn(&self): i32 {{ return self.v; }}; {} }}\n"
+            "pub const main = fn(): i32 {{ let s: S = .{{ .v = 1 }}; return s.a(); }};\n",
+            interface_body,
+            impl_body);
+    }};
+    constexpr std::string_view wanted{"pub const b = fn(&self): i32;"};
+    constexpr std::string_view given{"pub const b = fn(&self): i32 { return 2; };"};
+    const auto                 taken{fmt::format("{} {} }}", gate, wanted)};
+    const auto                 taken_impl{fmt::format("{} {} }}", gate, given)};
+    constexpr std::string_view dropped{
+        "@cfg (testing and !testing) { pub const b = fn(&self): i32; Gone: type; const G: i32; }"};
+    CAPTURE(gate);
+
+    helpers::expect_accepted(source(taken, given));
+    helpers::expect_accepted(source(taken, taken_impl));
+    CHECK(helpers::raised(source(taken, ""), sema::error::MISSING_IMPL_METHOD));
+    helpers::expect_accepted(source(dropped, ""));
+    helpers::expect_accepted(source(
+        dropped, "@cfg (testing and !testing) { pub const b = fn(&self): i32 { return 2; }; }"));
+
+    // A default that isn't there may name what isn't there either
+    helpers::expect_accepted(source(
+        "@cfg (testing and !testing) { pub const c = fn(&self): i32 { return missing(); }; }", ""));
+    helpers::expect_accepted(source("@[cfg(testing and !testing)] pub const b = fn(&self): i32; "
+                                    "@[cfg(testing and !testing)] Gone: type;",
+                                    ""));
+
+    const auto found{helpers::analysis_diagnostics(source(dropped, given))};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_error() == sema::error::UNKNOWN_IMPL_MEMBER);
+    REQUIRE(found.errors.begin()->get_notes().size() == 1);
+    CHECK(found.errors.begin()->get_notes().front().at);
+}
+
+TEST_CASE("`@cfg` gates the members of an inherent impl") {
+    helpers::expect_accepted(R"(
+const S = struct { v: i32 };
+impl S {
+    @cfg (testing or !testing) {
+        pub const get = fn(&self): i32 { return self.v; };
+    } else {
+        pub const get = fn(&self): i32 { return missing; };
+    }
+}
+pub const main = fn(): i32 { let s: S = .{ .v = 4 }; return s.get(); };
+)");
+}
+
 } // namespace ghoti::tests

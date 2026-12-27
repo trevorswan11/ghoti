@@ -115,7 +115,8 @@ template <typename Groups>
         }
     }
     return std::ranges::any_of(tree.nodes_of<ast::impl_stmt>(), [&](const auto id) {
-        return lists_member(tree.get_as<ast::impl_stmt>(id).members, decl);
+        const auto& impl{tree.get_as<ast::impl_stmt>(id)};
+        return lists_member(impl.members, decl) || groups_member(impl.member_cfg_groups, decl);
     });
 }
 

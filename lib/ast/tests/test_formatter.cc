@@ -2483,4 +2483,45 @@ TEST_CASE("formatter lays a probe's block out as any block") {
 )");
 }
 
+TEST_CASE("formatter keeps `@cfg` groups in interface and impl bodies") {
+    round_trips(R"(const I = interface {
+    Item: type;
+    @[cfg(os == .linux)] Fd: type = i32;
+
+    const N: i32;
+
+    pub const a = fn(&self): i32;
+
+    @cfg (os == .windows) {
+        Handle: type;
+        const LIMIT: i32 = 3;
+        // why it is here
+        pub const b = fn(&self): i32;
+
+        pub const c = fn(&self): i32 {
+            return 1;
+        };
+    } else {
+        pub const b = fn(&self): u32;
+    }
+
+    pub const d = fn(&self): void;
+};
+)");
+    round_trips(R"(impl I for S {
+    pub const a = fn(&self): i32 {
+        return 1;
+    };
+
+    @cfg (os == .windows) {
+        pub const b = fn(&self): i32 {
+            return 2;
+        };
+    }
+
+    pub const d = fn(&self): void {};
+}
+)");
+}
+
 } // namespace ghoti::tests

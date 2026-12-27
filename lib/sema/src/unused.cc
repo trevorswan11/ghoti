@@ -306,7 +306,9 @@ class finder {
             add_groups(en.member_cfg_groups);
         }
         for (const auto id : tree_.nodes_of<ast::impl_stmt>()) {
-            add(tree_.get_as<ast::impl_stmt>(id).members);
+            const auto& impl{tree_.get_as<ast::impl_stmt>(id)};
+            add(impl.members);
+            add_groups(impl.member_cfg_groups);
         }
     }
 

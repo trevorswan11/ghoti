@@ -84,4 +84,15 @@ TEST_CASE("Illegal modified type literal") {
     helpers::test_parser_fail("let mut s: ^struct { a: i32 } = undefined;", expected_diag(11UZ));
 }
 
+TEST_CASE("Only `@[cfg(...)]` goes on an associated type or constant") {
+    helpers::test_parser_fail(
+        "const I = interface { @[discardable] Item: type; };",
+        syntax::diagnostic{syntax::error::MISPLACED_ATTRIBUTES, std::pair{0UZ, 37UZ}},
+        syntax::diagnostic{syntax::error::MISSING_PREFIX_PARSER, std::pair{0UZ, 49UZ}});
+    helpers::test_parser_fail(
+        "const I = interface { @[inline(.always)] const N: i32; };",
+        syntax::diagnostic{syntax::error::MISPLACED_ATTRIBUTES, std::pair{0UZ, 47UZ}},
+        syntax::diagnostic{syntax::error::MISSING_PREFIX_PARSER, std::pair{0UZ, 55UZ}});
+}
+
 } // namespace ghoti::tests

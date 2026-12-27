@@ -401,7 +401,34 @@ auto generator::enum_decl(const source& src, const ast::enum_expr& node) -> ref 
     return inst_ref(inst);
 }
 
-auto generator::interface_decl(const source& src, const ast::interface_expr& node) -> ref {
+auto generator::configured_members(const ast::interface_expr& written) -> ast::interface_expr {
+    ankerl::unordered_dense::set<usize> dropped;
+    for (const auto& group : written.cfg_groups) {
+        const auto taken{cfg_.select_arm_of(group.arms)};
+        for (const auto& arm : group.arms) {
+            if (taken && &arm == taken.get()) { continue; }
+            for (const auto name : arm.items) { dropped.insert(ast::node_id{name}.get_index()); }
+        }
+    }
+
+    bool       kept{true};
+    const auto leaves_out{[&](const auto& member) {
+        // The wrapper that fills in a method's defaults follows it, and goes where it goes
+        if (ast::wrapped_name(name_of(member.name))) { return !kept; }
+        const auto gate{ast::attribute_arg(member.attributes, ast::attribute_kind::CFG)};
+        kept = !dropped.contains(ast::node_id{member.name}.get_index()) &&
+               (!gate || cfg_.eval_predicate(*gate).value_or(false));
+        return !kept;
+    }};
+    auto       node{written};
+    std::erase_if(node.assoc_types, leaves_out);
+    std::erase_if(node.assoc_consts, leaves_out);
+    std::erase_if(node.methods, leaves_out);
+    return node;
+}
+
+auto generator::interface_decl(const source& src, const ast::interface_expr& written) -> ref {
+    const auto node{configured_members(written)};
     const auto inst{begin_aggregate(src)};
     functions_.emplace_back();
     const auto pop_state{gsl::finally([this] { functions_.pop_back(); })};
@@ -485,7 +512,7 @@ auto generator::interface_decl(const source& src, const ast::interface_expr& nod
                 lower_function(method.signature, ast_.get_as<ast::function_expr>(method.signature)),
                 method.signature);
         }
-        lower_attributes(method.attributes, stdx::none, record.attrs);
+        lower_attributes(method.attributes, stdx::none, record.attrs, true);
         methods.emplace_back(std::move(record));
     }
 

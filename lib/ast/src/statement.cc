@@ -918,18 +918,26 @@ auto impl_stmt::parse(ast::parser&                  parser,
                                syntax::error::IMPL_MISSING_TARGET,
                                parser.get_peek_token());
     }
-    auto members{TRY(parse_member_block(parser))};
-    if (negative && !members.empty()) {
+    std::vector<cfg_item_group<member_handle>> cfg_groups;
+
+    auto        members{TRY(parse_member_block(parser, cfg_groups))};
+    member_list written{members};
+    for (const auto& group : cfg_groups) {
+        for (const auto& arm : group.arms) {
+            written.insert(written.end(), arm.items.begin(), arm.items.end());
+        }
+    }
+    if (negative && !written.empty()) {
         return make_syntax_err("A negative impl implements nothing, so its body is empty",
                                syntax::error::NEGATIVE_IMPL_HAS_MEMBERS,
-                               parser.get_span_of(*members.front()));
+                               parser.get_span_of(*written.front()));
     }
 
     // An interface's defaults are the only ones its methods take, through `dyn` or not, so an
     // implementation inherits them instead of writing its own
     if (interface_type) {
         const auto& ast{parser.get_ast()};
-        for (const auto member : members) {
+        for (const auto member : written) {
             const auto decl{ast.get_as_opt<decl_stmt>(*member)};
             const auto fn{decl && decl->value ? ast.get_as_opt<function_expr>(**decl->value)
                                               : stdx::none};
@@ -954,7 +962,8 @@ auto impl_stmt::parse(ast::parser&                  parser,
         impl_params_force_break,
         negative,
         std::move(where_clause),
-        std::move(attributes));
+        std::move(attributes),
+        std::move(cfg_groups));
 }
 
 auto gating_attributes(const AST& ast, node_id id) noexcept -> const stdx::option<attribute_list>& {

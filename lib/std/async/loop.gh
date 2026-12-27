@@ -421,20 +421,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
     // Executor is accessed via `&E` (`Sync`); `shared` is lock-protected and `R` is `Send`.
     impl(E: type, R: type) std.Send for Blocking(E, R) where E: std.Sync, R: std.Send {}
 } else {
-    /// Stub thread pool on targets without threading support.
-    const ThreadPool = struct {};
-
-    /// Stub `Blocking` future type on targets without threading support.
-    pub const Blocking = fn(comptime E: type, comptime R: type): type {
-        return struct { ev: &E, result: R };
-    };
-
     pub const BlockingPool = struct {
-        pub const get = fn(&self, _: Allocator): std.Result(&ThreadPool, AllocError) {
-            _ = self;
-            @panic("this target has no threads to run a blocking call on");
-        };
-
         pub const deinit = fn(&mut self): void {
             _ = self;
         };
@@ -486,25 +473,23 @@ pub const Executor = interface {
     /// Balances a prior `expect_wake` call once the external wake has arrived or been abandoned.
     pub const wake_arrived = fn(&self): void;
 
-    /// Returns the thread pool used by `blocking`, initializing it lazily if needed.
-    pub const blocking_pool = fn(&self): std.Result(&ThreadPool, AllocError);
+    @cfg (std.thread.SUPPORTED) {
+        /// Returns the thread pool used by `blocking`, initializing it lazily if needed.
+        pub const blocking_pool = fn(&self): std.Result(&ThreadPool, AllocError);
 
-    /// Runs `f` on the executor's blocking thread pool and returns a future for its result.
-    /// Use this for OS calls or CPU-bound work that would otherwise stall the event loop.
-    ///
-    /// - `f` and its return type must be `Send` and `Owned` (same bounds as `std.thread.spawn`).
-    /// - Execution starts immediately, even before the returned future is polled.
-    /// - Cancelling the future detaches the job; it runs to completion on its worker thread,
-    ///   where its return value is released.
-    pub const blocking = fn(
-        &self,
-        f: impl Fn(): auto,
-    ): std.Result(Blocking(@This(), std.meta.return_type(@TypeOf(f))), AllocError) where
-        @TypeOf(f): std.Send + std.Owned,
-        std.meta.return_type(@TypeOf(f)): std.Send + std.Owned {
-        if comptime (!@cfgValue(std.thread.SUPPORTED)) {
-            @compileError("this target has no threads to run a blocking call on");
-        } else {
+        /// Runs `f` on the executor's blocking thread pool and returns a future for its result.
+        /// Use this for OS calls or CPU-bound work that would otherwise stall the event loop.
+        ///
+        /// - `f` and its return type must be `Send` and `Owned` (same bounds as `std.thread.spawn`).
+        /// - Execution starts immediately, even before the returned future is polled.
+        /// - Cancelling the future detaches the job; it runs to completion on its worker thread,
+        ///   where its return value is released.
+        pub const blocking = fn(
+            &self,
+            f: impl Fn(): auto,
+        ): std.Result(Blocking(@This(), std.meta.return_type(@TypeOf(f))), AllocError) where
+            @TypeOf(f): std.Send + std.Owned,
+            std.meta.return_type(@TypeOf(f)): std.Send + std.Owned {
             const R = std.meta.return_type(@TypeOf(f));
             let pool = self.blocking_pool()?;
             let shared = BlockingShared(R).create(pool.allocator())?;
@@ -518,8 +503,9 @@ pub const Executor = interface {
             }
             task.detach();
             return .ok(.{ .ev = self, .shared = shared });
-        }
-    };
+        };
+    }
+
 
     /// Runs `future` until it finishes or `duration` elapses. On expiry, cancels `future` and
     /// waits for it to stop. Returns `.some(value)` if it produced a value (even during
@@ -657,11 +643,13 @@ pub const Executor = interface {
         if (self.sleeping.load(.seq_cst)) self.poller.nudge();
     };
 
-    /// Returns the blocking thread pool, creating it lazily (starts with zero threads; idle
-    /// threads exit after being unused).
-    pub const blocking_pool = fn(&self): std.Result(&ThreadPool, AllocError) {
-        return self.blocking_threads.get(self.alloc);
-    };
+    @cfg (std.thread.SUPPORTED) {
+        /// Returns the blocking thread pool, creating it lazily (starts with zero threads; idle
+        /// threads exit after being unused).
+        pub const blocking_pool = fn(&self): std.Result(&ThreadPool, AllocError) {
+            return self.blocking_threads.get(self.alloc);
+        };
+    }
 
     /// Registers an expected external cross-thread wake so `run` keeps waiting instead of
     /// treating the loop as idle. Must be paired with a matching `wake_arrived` call.
