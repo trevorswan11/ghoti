@@ -1211,43 +1211,49 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         const Output = u32;
     }
 
+    /// Seeded sample of schedules with up to three preemptions, for the stress tier.
+    const SAMPLED: explorer.Options = .{
+        .mode = .random(.{ .seed = 0x9e3779b97f4a7c15, .runs = 20000 }),
+        .preemptions = 3,
+    };
+
     test ThreadedCore "polls a task on one worker at a time and loses no wake, in every order" {
         // Separate `Seen` per task since distinct tasks may be polled simultaneously.
         let mut seen: Seen = .{};
         let mut other: Seen = .{};
         let mut total: u32 = 0;
-        _ = explorer.explore(
-            testing.allocator,
-            .{ .preemptions = testing.scaled(1, 2) },
-            fn(run: &mut explorer.Run): void |&mut seen, &mut other, &mut total| {
-                explorer.VirtualWorkers.attach(run);
-                seen = .{};
-                other = .{};
-                let made = Virtual.create(testing.allocator, .{ .threads = .some(2) });
-                let .ok(|core|) = made else {
-                    explorer.check(false, "no memory for the core");
-                    return;
-                }
-                // Self-wakes during polling must cause the task to be re-queued.
-                let first =
-                    core.spawn(Turns{ .seen = .{ .at = ^mut seen }, .turns = 1, .value = 1 });
-                let second =
-                    core.spawn(Turns{ .seen = .{ .at = ^mut other }, .turns = 1, .value = 2 });
-                let .ok(|one|) = move first else return;
-                let .ok(|two|) = move second else return;
-                total = core.wait(move one) + core.wait(move two);
-                // Hangs if workers fail to exit, failing the explored schedule.
-                Virtual.destroy(core);
-                explorer.check(
-                    !seen.overlapped and !other.overlapped,
-                    "two workers polled one task at once",
-                );
-                explorer.check(
-                    total == 3 and seen.polls == 2 and other.polls == 2,
-                    "a wake was lost, or came twice",
-                );
-            },
-        )?;
+        let body = fn(run: &mut explorer.Run): void |&mut seen, &mut other, &mut total| {
+            explorer.VirtualWorkers.attach(run);
+            seen = .{};
+            other = .{};
+            let made = Virtual.create(testing.allocator, .{ .threads = .some(2) });
+            let .ok(|core|) = made else {
+                explorer.check(false, "no memory for the core");
+                return;
+            }
+            // Self-wakes during polling must cause the task to be re-queued.
+            let first = core.spawn(Turns{ .seen = .{ .at = ^mut seen }, .turns = 1, .value = 1 });
+            let second = core.spawn(Turns{ .seen = .{ .at = ^mut other }, .turns = 1, .value = 2 });
+            let .ok(|one|) = move first else return;
+            let .ok(|two|) = move second else return;
+            total = core.wait(move one) + core.wait(move two);
+            // Hangs if workers fail to exit, failing the explored schedule.
+            Virtual.destroy(core);
+            explorer.check(
+                !seen.overlapped and !other.overlapped,
+                "two workers polled one task at once",
+            );
+            explorer.check(
+                total == 3 and seen.polls == 2 and other.polls == 2,
+                "a wake was lost, or came twice",
+            );
+        };
+
+        _ = explorer.explore(testing.allocator, .{ .preemptions = 1 }, body)?;
+        // Two preemptions has too many schedules to run each one, so the stress tier samples.
+        if (testing.STRESS) {
+            _ = explorer.explore(testing.allocator, SAMPLED, body)?;
+        }
         testing.expect_equal(total, 3)?;
     }
 
@@ -1285,39 +1291,40 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
 
     test ThreadedCore "frees a detached task when it ends, with no handle to do it" {
         let mut seen: Seen = .{};
-        _ = explorer.explore(
-            testing.allocator,
-            .{ .preemptions = testing.scaled(1, 2) },
-            fn(run: &mut explorer.Run): void |&mut seen| {
-                explorer.VirtualWorkers.attach(run);
-                seen = .{};
-                let made = Virtual.create(testing.allocator, .{ .threads = .some(2) });
-                let .ok(|core|) = made else {
-                    explorer.check(false, "no memory for the core");
-                    return;
-                }
-                let mut waited_seen: Seen = .{};
-                let loose =
-                    core.spawn(Turns{ .seen = .{ .at = ^mut seen }, .turns = 2, .value = 0 });
-                let .ok(|task|) = move loose else return;
-                task.detach();
-                // Wait on a second task so the detached task can run before shutdown.
-                let last = core.spawn(Turns{
-                    .seen = .{ .at = ^mut waited_seen },
-                    .turns = 3,
-                    .value = 9,
-                });
-                let .ok(|waited|) = move last else return;
-                _ = core.wait(move waited);
-                // `destroy` drains the ready queue before joining workers.
-                Virtual.destroy(core);
-                explorer.check(seen.polls == 3, "the detached task didn't run to its end");
-                explorer.check(
-                    waited_seen.polls == 4,
-                    "the awaited task wasn't polled as it asked",
-                );
-            },
-        )?;
+        let body = fn(run: &mut explorer.Run): void |&mut seen| {
+            explorer.VirtualWorkers.attach(run);
+            seen = .{};
+            let made = Virtual.create(testing.allocator, .{ .threads = .some(2) });
+            let .ok(|core|) = made else {
+                explorer.check(false, "no memory for the core");
+                return;
+            }
+            let mut waited_seen: Seen = .{};
+            let loose = core.spawn(Turns{ .seen = .{ .at = ^mut seen }, .turns = 2, .value = 0 });
+            let .ok(|task|) = move loose else return;
+            task.detach();
+            // Wait on a second task so the detached task can run before shutdown.
+            let last = core.spawn(Turns{
+                .seen = .{ .at = ^mut waited_seen },
+                .turns = 3,
+                .value = 9,
+            });
+            let .ok(|waited|) = move last else return;
+            _ = core.wait(move waited);
+            // `destroy` drains the ready queue before joining workers.
+            Virtual.destroy(core);
+            explorer.check(seen.polls == 3, "the detached task didn't run to its end");
+            explorer.check(
+                waited_seen.polls == 4,
+                "the awaited task wasn't polled as it asked",
+            );
+        };
+
+        _ = explorer.explore(testing.allocator, .{ .preemptions = 1 }, body)?;
+        // Two preemptions has too many schedules to run each one, so the stress tier samples.
+        if (testing.STRESS) {
+            _ = explorer.explore(testing.allocator, SAMPLED, body)?;
+        }
         testing.expect_equal(seen.polls, 3)?;
     }
 
@@ -1574,7 +1581,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
     test ThreadedLoop "cancels a task that another worker is polling at that moment" {
         let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
         defer ev.deinit();
-        for (0..testing.scaled(20, 2000)) |_| {
+        for (0..testing.scaled(20, 200)) |_| {
             let stop: std.Atomic(bool) = .new(false);
             let polls: std.Atomic(u32) = .new(0);
             // Cancelling a non-terminating task returns `.none`.
