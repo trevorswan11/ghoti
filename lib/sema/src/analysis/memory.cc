@@ -2592,7 +2592,7 @@ auto analyzer::analyze_part_move(inst_id inst, ref part) -> result<operand> {
 auto analyzer::poison_storage(const place& slot) -> void {
     if (!gir_fn_ || is_comptime() || !runtime_safety() || slot.packed || slot.lane) { return; }
     if (!slot.address.type || slot.pointee->is_generic_value() ||
-        types::only_at_comptime(*slot.pointee)) {
+        types::only_at_comptime(*slot.pointee) || !comp_.layout_settled(*slot.pointee)) {
         return;
     }
     const auto size{heap_bytes{*this}.byte_size(*slot.pointee)};

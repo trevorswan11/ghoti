@@ -410,6 +410,8 @@ class compilation {
     auto note_future(mod::module_t& m, ast::node_id name, const generator_info& gen) -> void {
         pending_futures_.emplace_back(&m, name, &gen);
     }
+    // Whether every by-value part of `type` had its fields resolved, so it can be sized
+    [[nodiscard]] auto layout_settled(const types::type& type) -> bool;
     // A number no other body's analysis has, which says who typed an expression in the index
     [[nodiscard]] auto next_index_pass() noexcept -> u32 { return ++index_passes_; }
     // Whether names in `u` are recorded: a parent's module already holds its own
@@ -858,9 +860,7 @@ class compilation {
     auto report_unused() -> void;
     // Warns of each library import that hides a folder beside its file
     auto report_hidden_modules() -> void;
-    // Whether every by-value part of `type` had its fields resolved, so it can be sized
-    [[nodiscard]] auto layout_settled(const types::type& type) -> bool;
-    auto               drain_queue() -> void;
+    auto drain_queue() -> void;
     // A module-level declaration a lazy build analyzes whether or not anything uses it
     [[nodiscard]] auto is_lazy_root(const unit& u, const decl& d) const -> bool;
     // The root module's `main`, or a test build's `test_runner`, which entry code errors point at
