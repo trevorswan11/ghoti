@@ -1102,6 +1102,12 @@ class analyzer {
     [[nodiscard]] auto index_branches(gsl::span<const inst_id> then_body,
                                       gsl::span<const inst_id> else_body) -> result<operand>;
     [[nodiscard]] auto analyze_eval_branch(inst_id inst) -> result<operand>;
+    // An `errdefer`'s copy behind a branch, which `skip_release` closes
+    [[nodiscard]] auto analyze_release(inst_id inst) -> result<operand>;
+    // Leaves the copies emitted for `inst` out, since another owner has what they'd release
+    auto skip_release(inst_id inst) -> void;
+    // Notes that the path a compile-time body took has handed on the local `binding`
+    auto note_moved(ref binding) -> void;
     // A block at compile time, taking a `break` that targets it as its value
     [[nodiscard]] auto run_block(inst_id inst, gsl::span<const inst_id> body) -> result<operand>;
     [[nodiscard]] auto run_loop(inst_id inst) -> result<operand>;
@@ -1685,6 +1691,10 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, gsl::not_null<instance*>> callees_;
     // Whether a `move` is reading its operand, which may take a pinned value out of its place
     bool moving_{false};
+    // The branch in front of each copy of an `errdefer` that may be skipped
+    ankerl::unordered_dense::map<inst_id, std::vector<gsl::not_null<gir::instruction*>>> releases_;
+    // The locals a compile-time body's path has moved and not assigned since
+    ankerl::unordered_dense::set<inst_id> moved_;
     // Instructions a runtime path ends at, such as a call that never returns
     ankerl::unordered_dense::set<inst_id> path_ends_;
     // Each call paired with an argument it borrows rather than copies

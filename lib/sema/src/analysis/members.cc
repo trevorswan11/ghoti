@@ -264,6 +264,7 @@ auto analyzer::receiver(modifier how, types::type& self_type, ref object_ref, co
     if (how == modifier::VALUE) {
         // A local, or a field of one, is handed on to the method
         const bool outer{std::exchange(moving_, moving_ || !part_move_bar(object_ref))};
+        note_moved(object_ref);
         const auto restore{gsl::finally([&] { moving_ = outer; })};
 
         // A receiver named as a place or a mutable global is read from where it lives

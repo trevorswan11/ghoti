@@ -449,4 +449,53 @@ pub const main = fn(): void {{ let g = f(1); _ = move g; }};
     rejects(fmt::format(source, "_ = wait().await;"), error::MOVE_UNDER_DEFER, 7, 17);
 }
 
+TEST_CASE("An `errdefer` that only hands a value on is skipped once the value has gone") {
+    constexpr std::string_view source{R"(
+@[move_only] const Owner = struct {{
+    id: i32,
+    pub const finish = fn(self): i32 {{ return self.id; }};
+    pub const peek = fn(&self): i32 {{ return self.id; }};
+}};
+const E = enum {{ bad }};
+const R = builtin.Result(i32, E);
+const take = fn(o: Owner): i32 {{ return o.id; }};
+const both = fn(a: Owner, b: Owner): i32 {{ return a.id + b.id; }};
+const may = fn(c: bool): R {{ if (c) return .err(.bad); return .ok(1); }};
+const f = fn(c: bool, o: Owner, p: Owner): R {{
+    let mut log: i32 = 0;
+    {}
+    let n = may(c)?;
+    {}
+    let k = may(n == 2)?;
+    return .ok(k + log + p.id);
+}};
+pub const main = fn(): i32 {{ return f(false, .{{ .id = 1 }}, .{{ .id = 2 }}).unwrap(); }};
+)"};
+    SECTION("it is one expression that takes only that value") {
+        const auto* release{GENERATE("errdefer _ = take(move o);",
+                                     "errdefer _ = o.finish();",
+                                     "errdefer |_| _ = take(move o);")};
+        const auto* moved{GENERATE("log += take(move o);",
+                                   "log += o.finish();",
+                                   "if (c) { log += take(move o); } else { log += o.finish(); }")};
+        CAPTURE(release, moved);
+        helpers::expect_accepted(fmt::format(fmt::runtime(source), release, moved));
+    }
+    SECTION("anything else still uses it") {
+        const auto* release{GENERATE("errdefer { _ = take(move o); log += 1; }",
+                                     "errdefer _ = o.peek();",
+                                     "errdefer _ = both(move o, move p);",
+                                     "defer _ = take(move o);")};
+        CAPTURE(release);
+        CHECK(helpers::raised(fmt::format(fmt::runtime(source), release, "log += take(move o);"),
+                              error::MOVE_UNDER_DEFER));
+    }
+    SECTION("moved on some paths only") {
+        CHECK(helpers::raised(fmt::format(fmt::runtime(source),
+                                          "errdefer _ = take(move o);",
+                                          "if (c) { log += take(move o); }"),
+                              error::MOVE_UNDER_DEFER));
+    }
+}
+
 } // namespace ghoti::tests

@@ -289,6 +289,34 @@ TEST_CASE("cancelling at an `.await` runs its defers and errdefers, and gives `.
     )")) == 42);
 }
 
+TEST_CASE("cancelling releases a value once, whether or not the body has handed it on") {
+    CHECK(helpers::compile_and_run(with_runtime(R"(
+        @[move_only] const Owner = struct {
+            log: ^mut i32,
+            pub const release = fn(self): void { *self.log += 1; };
+            pub const keep = fn(self): void { *self.log += 10; };
+        };
+
+        const job = async fn(log: ^mut i32): builtin.Option(i32) {
+            let owner: Owner = .{ .log = log };
+            errdefer owner.release();
+            _ = Pending{ .left = 2, .value = 0 }.await;
+            owner.keep();
+            return .{ .some = Pending{ .left = 2, .value = 0 }.await };
+        };
+
+        pub const main = fn(): i32 {
+            let mut before: i32 = 0;
+            _ = cancel_after(job(^mut before), 1);
+            let mut after: i32 = 0;
+            _ = cancel_after(job(^mut after), 4);
+            let mut whole: i32 = 0;
+            _ = run(job(^mut whole));
+            return before * 100 + after + whole;
+        };
+    )")) == 120);
+}
+
 TEST_CASE("a cancelled body goes on to its next `.await`, where cancelling applies again") {
     CHECK(helpers::compile_and_run(with_runtime(R"(
         const two = async fn(log: ^mut i32): i32 {

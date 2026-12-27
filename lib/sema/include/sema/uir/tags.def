@@ -118,6 +118,7 @@ UIR_TAG(for_iter, PL)
 UIR_TAG(condbr, PL)
 UIR_TAG(condbr_comptime, PL)
 UIR_TAG(eval_branch, PL)          // `if comptime a else b`
+UIR_TAG(release, PL)              // a one-expression `errdefer`, skipped once what it hands on is gone
 UIR_TAG(unwrap_branch, PL)        // `if (x) |v| a else |e| b`
 UIR_TAG(break_to, BIN)            // lhs: the target block or loop, rhs: the value
 UIR_TAG(repeat, UN)               // `continue`; operand: the target loop

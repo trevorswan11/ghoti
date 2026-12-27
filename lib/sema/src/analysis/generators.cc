@@ -462,6 +462,7 @@ auto generators::analyze_await_future(inst_id inst) -> result<operand> {
             a_.u_, src, sema::error::ILLEGAL_CONTROL_FLOW, "`.await` belongs in an `async fn`");
     }
     if (a_.is_comptime() && a_.frame_body_) {
+        a_.note_moved(operand_ref);
         return comptime_await(
             operand_ref, in_place, cancel_body, (flags_of_await & flags::AWAIT_CLEANUP) != 0, src);
     }

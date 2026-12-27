@@ -328,6 +328,7 @@ class definedness {
         collect(body);
         if (tracked_.empty() && !copies_matter_) { return; }
         DISCARD(walk(body, bindings(tracked_.size())));
+        for (const auto inst : skipped_) { a_.skip_release(inst); }
     }
 
   private:
@@ -813,6 +814,19 @@ class definedness {
             const auto runtime_body{rec.body_field()};
             return walk(comptime_depth_ > 0 ? comptime_body : runtime_body, std::move(state));
         }
+        case tag::release: {
+            auto       rec{a_.record(inst)};
+            const auto body{rec.body_field()};
+            const auto owned{released_by(body)};
+            // Whoever took the value on every path here releases it now
+            const bool gone{owned && state[*owned].moved && state[*owned].is == status::UNDEFINED};
+            if (gone) {
+                skipped_.insert(inst);
+                return state;
+            }
+            skipped_.erase(inst);
+            return walk(body, std::move(state));
+        }
         case tag::loop:     return loop(inst, std::move(state));
         case tag::for_iter: return for_loop(inst, std::move(state));
         case tag::match:    return match(inst, std::move(state));
@@ -828,6 +842,34 @@ class definedness {
                 out = join(std::move(out), walk(nested, state));
             });
         return out;
+    }
+
+    // The one local that `body` hands on, none when it hands on another or a part of one too
+    [[nodiscard]] auto released_by(gsl::span<const inst_id> body) -> stdx::option<usize> {
+        stdx::option<usize> owned;
+        bool                only{true};
+        const auto look{[&](this const auto& self, gsl::span<const inst_id> insts) -> void {
+            for (const auto inst : insts) {
+                const auto t{mod_.tag_of(inst)};
+                const bool hands_on{t == tag::await_future ||
+                                    (t == tag::field_call && takes_by_value(inst))};
+                const auto taken{t == tag::move ? stdx::option<ref>{mod_.data_of(inst).un.operand}
+                                 : hands_on     ? a_.record(inst).ref_field()
+                                                : stdx::none};
+                const auto from{taken ? as_inst(*taken) : stdx::none};
+                const bool place{from && (names_value(*taken) || tracks_alloc(*taken) ||
+                                          mod_.tag_of(*from) == tag::field_ptr ||
+                                          mod_.tag_of(*from) == tag::field_val)};
+                if (place && (t == tag::move || lends_move_only(*taken))) {
+                    const auto binding{tracked(*taken)};
+                    only  = only && binding && (!owned || *owned == *binding);
+                    owned = binding;
+                }
+                each_operand(inst, [](ref) {}, self);
+            }
+        }};
+        look(body);
+        return only ? owned : stdx::none;
     }
 
     // Reports the operands that name a moved binding, or read an immutable one that holds nothing
@@ -1182,11 +1224,12 @@ class definedness {
             on_failure
                 ? fmt::format("'{0}' is moved while an `errdefer` that uses it is pending, and "
                               "the function may still fail{1}; move '{0}' after everything "
-                              "that can fail, or drop the `errdefer`",
+                              "that can fail, or have the `errdefer` do nothing but release it",
                               name,
                               failing_exit())
-                : fmt::format("'{0}' is moved while a `defer` that uses it is pending; move "
-                              "'{0}' before the `defer`, or drop the `defer`",
+                : fmt::format("'{0}' is moved while a `defer` that uses it is pending, and "
+                              "a `defer` always runs; use an `errdefer` to release '{0}' only when "
+                              "the function fails",
                               name),
             a_.comp_.located_note(a_.u_, source{*deferred}, note)));
         return true;
@@ -1892,6 +1935,8 @@ class definedness {
     // A by-value read of a move-only part and the binding it reads, until its use is seen
     stdx::option<std::pair<inst_id, ref>> pending_part_;
     u32                                   comptime_depth_;
+    // The `errdefer` copies whose value has been handed on, as the last walk over each found
+    ankerl::unordered_dense::set<inst_id> skipped_;
     // What ends the innermost body being walked that leaves the function
     stdx::option<inst_id> exit_;
 };

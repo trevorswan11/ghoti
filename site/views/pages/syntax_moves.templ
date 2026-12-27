@@ -100,6 +100,8 @@ for (0..4) |i| { squares[i] = @intCast(i * i); }` }
 			<ul>
 				<li>An <code>errdefer</code> counts only where the function may still fail after the move: at a later <code>?</code> or <code>.await</code>, a <code>return</code> of a failure, or a <code>return</code> of a value only known when the program runs</li>
 				<li><code>return .ok;</code> and <code>return .ok(v);</code> never run one, so <code>errdefer release(move item); grow()?; store(move item); return .ok;</code> hands <code>item</code> on once either way</li>
+				<li>One whose body is a single expression that only moves or releases <code>x</code> is skipped where <code>x</code> has been moved, since whoever took it releases it. So <code>errdefer _ = task.cancel().await;</code> can be followed by <code>task.await</code> and more that may fail</li>
+				<li>Moved on some paths to an exit and not on others is still an error, and a plain <code>defer</code> always runs</li>
 			</ul>
 		</li>
 		<li>At compile time the same rules hold, and the moved-from memory reads as undefined</li>
