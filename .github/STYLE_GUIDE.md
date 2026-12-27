@@ -3,9 +3,9 @@
 Ghoti adheres to a somewhat strict style guide to enhance readability.
 
 ## Formatting
-`clang-format` is used for code formatting all C++ code, while Zig's builtin formatter is used for formatting all Zig code. You must use `clang-format` version 21.1.8 for consistent project-wide formatting
+`clang-format` is used for code formatting all C++ code, while Zig's builtin formatter is used for formatting all Zig code. You must use `clang-format` version 23.1.3 for consistent project-wide formatting. `zig build fmt` builds that version from source and formats the whole project with it.
 
-Upon PR creation and workflow approval, GitHub actions will run `zig build fmt-check`, an equally-intensive step that performs a dry run of `clang-format` on the codebase. This can also be invoked on your machine if you are interested in confirming the state of your local version of the codebase.
+There is no CI to check formatting for you, so run `zig build fmt-check` before opening a PR. It checks the same files as `zig build fmt` without changing them.
 
 ## Language-Specific Conventions
 
@@ -38,7 +38,7 @@ Upon PR creation and workflow approval, GitHub actions will run `zig build fmt-c
 
 ### Zig
 #### Naming
-- **Files**: `snake_case.cc`, `snake_case.hh`
+- **Files**: `snake_case.zig`
 - Follow the [Zig Standard Library style](https://ziglang.org/documentation/0.17.1/#Style-Guide)
 
 #### General

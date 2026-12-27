@@ -17,7 +17,7 @@ To facilitate a smooth review process, all PRs should:
 - **Be self-contained**: Do not impact unrelated subsystems.
 - **Include tests**: Ensure changes are covered by unit tests in the relevant libraries.
 - **Pass static analysis**: Run `zig build check` before submitting.
-- **Be stylistically consistent**: All code must adhere to the [style guide](.github/STYLE_GUIDE.md)
+- **Be stylistically consistent**: All code must adhere to the [style guide](STYLE_GUIDE.md)
 
 It is recommended that you make these changes on a branch off `main` formatted as `fix/XXX` or `feat/XXX` for bugs and features, respectively, where XXX is the relevant issue number or description.
 

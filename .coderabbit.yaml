@@ -1,0 +1,88 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: Be direct and brief. Lead with the failing input or scenario. Skip praise and restating the diff.
+
+reviews:
+  profile: chill
+
+  # The PR description is the author's, so the summary goes in the walkthrough comment
+  high_level_summary: true
+  high_level_summary_in_walkthrough: true
+  sequence_diagrams: false
+  suggested_reviewers: false
+  suggested_labels: false
+  in_progress_fortune: false
+  poem: false
+
+  auto_review:
+    enabled: true
+    drafts: false
+    # Stacked PRs target the branch below them, not main
+    base_branches:
+      - ".*"
+    # Restacking force-pushes every branch, so later reviews are asked for with `@coderabbitai review`
+    auto_incremental_review: false
+
+  path_filters:
+    - "!**/*.lock"
+    - "!site/static/htmx.min.js"
+    - "!site/internal/builtins/builtins.json"
+    - "!third-party/licenses/**"
+    - "!third-party/llvm/sources/**"
+
+  path_instructions:
+    - path: "**/*.{cc,hh}"
+      instructions: |
+        This is the ghoti compiler, in modern C++ on top of LLVM. Look hardest for miscompilations, crashes on
+        invalid source, dangling references into containers that can grow, and paths that treat generics,
+        comptime, closures, async or moves differently from the plain case.
+        - `TRY(...)` propagates the error of a `stdx::result`. It is not a missing check.
+        - `ASSERT(cond, "why")` is the convention for internal invariants.
+        - Nullable pointers to ghoti types are `stdx::option<T&>`, and non-null ones are `gsl::not_null<T*>`.
+        - Hash maps and sets are `ankerl::unordered_dense`.
+        - Comments are one line and say why. Don't ask for more comments or for doc comments.
+        - Leave formatting to clang-format, whose version is 23.1.3.
+    - path: "**/*.gh"
+      instructions: |
+        This is ghoti, the language this repository implements. It is not Zig, Rust or Go, so don't report syntax
+        or semantics as wrong by analogy with them. Judge logic, resource handling and API design, and use
+        nearby `.gh` files as the reference for syntax.
+        - Allocating functions take the `Allocator` explicitly, first, with no default.
+        - Resources are released with `defer`, and with `errdefer` on error paths.
+        - Absence is an `Option`, not a sentinel value.
+        - Tests under `lib/std` use `std.testing.expect_*` with `?`. `lib/core` and `lib/compiler_rt` sit below
+          std, so their tests use `@expect`.
+    - path: "lib/**/tests/**"
+      instructions: |
+        Many tests hold ghoti source that is wrong on purpose, to check a diagnostic. Don't report errors in it.
+        Point out behavior the PR adds that no test covers.
+    - path: "**/*.zig"
+      instructions: |
+        Zig 0.17.1, used only for the build system. Its build API differs from older releases, so don't suggest
+        APIs from memory of them.
+    - path: ".github/CHANGELOG.md"
+      instructions: |
+        A bug introduced and fixed within the same unreleased version gets no "Fixed" entry.
+
+  pre_merge_checks:
+    title:
+      mode: warning
+      requirements: >-
+        A conventional commit of one line, such as `feat(sema): ...`, `fix(lsp): ...` or `feat(std)!: ...`,
+        where `!` marks a breaking change. It becomes the squash commit's message.
+
+  # These run without the project's dependencies or don't know the language. `zig build check` covers C++
+  tools:
+    clang:
+      enabled: false
+    cppcheck:
+      enabled: false
+    languagetool:
+      enabled: false
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - .github/STYLE_GUIDE.md
+      - .github/CONTRIBUTING.md
