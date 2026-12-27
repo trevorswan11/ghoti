@@ -78,7 +78,7 @@ const Shape = interface { pub const area = fn(&self): i32; };
                                                   "x: dyn Shape): i32",
                                                   "x: i32): dyn Shape",
                                                   "x: Shape): i32",
-                                                                 "x: [-1]u8): i32",
+                                                  "x: [-1]u8): i32",
                                                   "x: Missing): i32")};
     CAPTURE(signature);
     const auto codes{[&](std::string_view form) {

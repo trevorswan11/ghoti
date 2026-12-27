@@ -683,8 +683,8 @@ namespace {
         for (const auto arg : rec.refs_field()) { refs.emplace_back(arg); }
         return refs;
     }
-    case tag::elem_val: return std::vector{d.bin.lhs, d.bin.rhs};
-    case tag::load:     return std::vector{d.un.operand};
+    case tag::elem_val:   return std::vector{d.bin.lhs, d.bin.rhs};
+    case tag::load:       return std::vector{d.un.operand};
 
     // An address is taken again of what its operand is at compile time
     case tag::ref_of:
@@ -694,7 +694,7 @@ namespace {
     }
 
     // A closure is built again from what it captures
-    case tag::closure:  {
+    case tag::closure: {
         record_reader rec{m, d.pl.extra};
         rec.skip_ref();
         const auto       count{rec.count()};

@@ -331,12 +331,12 @@ struct impl_bound {
 
 // A generic call's arguments bound to its template's parameters
 struct generic_binding {
-    instance_key                               key;
-    std::vector<param_binding>                 bindings{};
-    std::vector<gsl::not_null<types::type*>>   slots{};
-    std::vector<std::string>                   mangled_params{};
-    std::vector<std::string>                   comptime_suffixes{};
-    stdx::option<types::type&>                 return_type{};
+    instance_key                             key;
+    std::vector<param_binding>               bindings{};
+    std::vector<gsl::not_null<types::type*>> slots{};
+    std::vector<std::string>                 mangled_params{};
+    std::vector<std::string>                 comptime_suffixes{};
+    stdx::option<types::type&>               return_type{};
     // What its `where` clause and `impl` parameters say of these arguments
     std::vector<held_bound>                    bounds{};
     bool                                       infers_return{false};

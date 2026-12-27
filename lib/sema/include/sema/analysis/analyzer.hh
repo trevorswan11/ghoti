@@ -1041,7 +1041,7 @@ class analyzer {
     // `move x`: reads the binding, then leaves its storage undefined
     [[nodiscard]] auto analyze_move(inst_id inst) -> result<operand>;
     // Fills a slot whose value is gone with `0xaa` in a safe build, so a stale read stands out
-    auto               poison_storage(const place& slot) -> void;
+    auto poison_storage(const place& slot) -> void;
     // Why the field `part` can't be moved out of the value it is in, none when it can
     [[nodiscard]] auto part_move_bar(ref part) -> stdx::option<std::string>;
     // Moves the field `part` of a local out, which leaves only that field undefined

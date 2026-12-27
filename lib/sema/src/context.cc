@@ -1,14 +1,11 @@
 #include "sema/context.hh"
-#include "target/cpu.hh"
-#include "target/info.hh"
-#include "target/options.hh"
-#include "target/triple.hh"
 
 #include <algorithm>
 #include <array>
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <ostream>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -30,14 +27,21 @@
 #include <stdx/utility.hh>
 
 #include "ast/attributes.hh"
+#include "ast/expression.hh"
+#include "ast/id.hh"
 #include "gir/const_value.hh"
 #include "module/module.hh"
+#include "module/sema/error.hh"
+#include "support/arena.hh"
 #include "support/string_utils.hh"
 #include "syntax/keywords.hh"
 #include "syntax/token_type.hh"
+#include "target/cpu.hh"
+#include "target/info.hh"
+#include "target/options.hh"
+#include "target/triple.hh"
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
-#include "types/callables.hh"
 #include "types/conversions.hh"
 #include "types/names.hh"
 #include "types/numbers.hh"

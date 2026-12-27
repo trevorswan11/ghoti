@@ -714,7 +714,7 @@ struct interface_expr {
 
     // `const N: T;` (required) or `const N: T = expr;` (defaulted).
     struct assoc_const {
-        identifier_handle         name;
+        identifier_handle            name;
         explicit_type_id             explicit_type;
         stdx::option<expr_handle>    default_value;
         stdx::option<attribute_list> attributes{}; // only `@[cfg(...)]`

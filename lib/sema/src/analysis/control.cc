@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <iterator>
 #include <ranges>
@@ -20,7 +21,6 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
-#include "bounded_bodies.hh"
 #include "conformance.hh"
 #include "generators.hh"
 #include "gir/checks.hh"

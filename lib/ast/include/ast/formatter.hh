@@ -175,7 +175,6 @@ class formatter {
                         const std::vector<cfg_item_group<member_handle>>& cfg_groups,
                         gsl::span<const stmt_handle>                      tests) -> void;
 
-    // `previous_end` is the last line of the entry before, which becomes the group's own
     // A `@cfg` group whose items stand on lines of their own, without commas
     template <typename Group, typename ItemFmt, typename ItemStart, typename ItemEnd>
     [[nodiscard]] auto format_cfg_members(const Group&         group,
@@ -183,6 +182,7 @@ class formatter {
                                           const ItemFmt&       item_fmt,
                                           const ItemStart&     item_start,
                                           const ItemEnd&       item_end) -> syntax::doc_id;
+    // `previous_end` is the last line of the entry before, which becomes the group's own
     [[nodiscard]] auto format_member_cfg_group(const cfg_item_group<member_handle>& group,
                                                stdx::option<usize>& previous_end) -> syntax::doc_id;
     [[nodiscard]] auto aggregate_body(std::vector<syntax::doc_id> entries,

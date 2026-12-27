@@ -1,6 +1,7 @@
 #include "iteration.hh"
 
 #include <algorithm>
+#include <array>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,7 +19,6 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
-#include "bounded_bodies.hh"
 #include "calls.hh"
 #include "conformance.hh"
 #include "dyn.hh"
