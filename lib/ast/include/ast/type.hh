@@ -101,8 +101,7 @@ struct explicit_type {
                                                     const syntax::token_t& caret,
                                                     bool                   allow_trailing_brace)
         -> stdx::result<explicit_type_id, syntax::diagnostic>;
-    // `[]align(n) [mut] T` or `[]'r [mut] T` in an expression, the current token its `]` and `open`
-    // its `[`
+    // `[]align(n) T` or `[]'r T` in an expression, the current token its `]` and `open` its `[`
     [[nodiscard]] static auto
     parse_aligned_slice(ast::parser& parser, const syntax::token_t& open, bool null_terminated)
         -> stdx::result<explicit_type_id, syntax::diagnostic>;

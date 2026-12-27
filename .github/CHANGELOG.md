@@ -2572,3 +2572,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - One goes after a `&` or a `[]`, after a type's name, and among bounds, as in `where T: 'a` and `impl (I + 'a)`
     - `'static` is where globals and literals live, and `'self` in a field's type is the memory the value owns. Neither can be declared
     - An undeclared region is `UNKNOWN_REGION`, one declared twice `DUPLICATE_REGION`, and a `where` bounding a region of its own signature `MISPLACED_REGION_BOUND`, with a fix that moves it into the list
+    - A signature that names none follows a fixed rule (#1656): a result borrows from the receiver, or with no receiver from every argument that borrows. A `mut` result leaves out what can only be read. Hover on a function says what its result borrows from
+    - A type takes all of its regions or none, else it is `REGION_ARITY`. A region nothing borrows from is `UNUSED_REGION`, except on a type that may hold a raw pointer

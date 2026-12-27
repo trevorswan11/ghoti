@@ -121,6 +121,10 @@ struct context {
 
     // What completion lists on a type beyond its own members, like a blanket impl's methods
     applied_impl_map applied_impls;
+    // What functions of modules a parent indexed borrow from, by module and name node
+    ankerl::unordered_dense::map<const mod::module_t*,
+                                 ankerl::unordered_dense::map<usize, std::string>>
+        shown_borrows;
 
     // Cache of read embedded files (path string -> optional file contents)
     ankerl::unordered_dense::map<std::string, stdx::option<std::string>> embed_cache;

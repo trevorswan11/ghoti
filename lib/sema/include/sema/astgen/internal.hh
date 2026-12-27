@@ -330,6 +330,10 @@ class generator {
     [[nodiscard]] auto open_regions(const std::vector<ast::region_param>& params)
         -> stdx::option<region_scope_id>;
     [[nodiscard]] auto find_region(std::string_view name) const -> stdx::option<region_ref>;
+    // Reports each region of `scope` nothing names
+    auto report_unused_regions(stdx::option<region_scope_id> scope) -> void;
+    // Whether one of `types` may hold a raw pointer, whose region no type can name
+    [[nodiscard]] auto may_hold_pointer(gsl::span<const inst_id> type) const -> bool;
     // Whether a region bounds another rather than saying where a borrow lives
     enum class region_use : u8 {
         BORROW,

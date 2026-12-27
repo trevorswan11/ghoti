@@ -200,6 +200,8 @@ enum class error : u8 {
     DUPLICATE_REGION,
     RESERVED_REGION,
     MISPLACED_REGION_BOUND,
+    REGION_ARITY,
+    UNUSED_REGION,
 };
 
 using diagnostic  = diagnostic<error>;

@@ -1,0 +1,141 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include <gsl/pointers>
+#include <gsl/span>
+#include <stdx/option.hh>
+#include <stdx/types.hh>
+
+#include "sema/analysis/compilation.hh"
+#include "sema/analysis/instance.hh"
+#include "sema/analysis/nominal.hh"
+#include "sema/uir/uir.hh"
+#include "types/type.hh"
+
+namespace ghoti::sema::analysis::comp {
+
+// One place in a type that borrows, in the order the type is read
+struct region_slot {
+    enum class kind : u8 {
+        BORROW,   // a reference's or a slice's own
+        DECLARED, // a region its type declares
+        UNNAMED,  // what a type borrows in fields that name no region
+        ERASED,   // what a `dyn Fn`, a frame or a stand-in holds, all of it together
+    };
+
+    kind what;
+    // Whether a borrow is a `&mut`, a `mut?` or a `[]mut`
+    bool is_mutable{false};
+
+    [[nodiscard]] auto operator==(const region_slot&) const noexcept -> bool = default;
+};
+
+// What a written type says about one of its slots
+struct region_term {
+    enum class kind : u8 {
+        UNWRITTEN, // left to the default rule
+        STATIC,
+        SELF,     // the memory of the value whose field it is
+        DECLARED, // `index` of the list `scope` of `owner`
+        HELD,     // slot `index` of the type parameter bound to `type`
+        HIDDEN,   // what a value of `type` borrows without naming it
+        LOST,     // a type computed in a way that says nothing of its regions
+    };
+
+    kind                             what{kind::UNWRITTEN};
+    u32                              index{0};
+    stdx::option<const unit&>        owner{};
+    uir::region_scope_id             scope{};
+    stdx::option<const types::type&> type{};
+
+    // Whether both stand for one region, which two unwritten ones never do
+    [[nodiscard]] auto same_region(const region_term& other) const noexcept -> bool;
+};
+
+// A signature with a number for each region in it: slots with the same one share it
+struct signature_regions {
+    struct parameter {
+        std::vector<region_slot> slots;
+        std::vector<u32>         regions; // one per slot
+    };
+
+    // By UIR parameter, `self` first
+    std::vector<parameter>   params;
+    std::vector<region_slot> result_slots;
+    // What each of the result's slots may borrow from
+    std::vector<std::vector<u32>> result;
+    // What each region is, for messages
+    std::vector<region_term> regions;
+    // For each region, those it is declared to outlive, through others too
+    std::vector<std::vector<u32>> outlives;
+
+    // Whether what lives in `longer` may go where `shorter` is wanted
+    [[nodiscard]] auto flows(u32 longer, u32 shorter) const -> bool;
+};
+
+// Which regions types and signatures hold, kept beside the types, which never have any themselves
+class region_slots {
+  public:
+    explicit region_slots(compilation& c) noexcept : c_{c} {}
+
+    // Where `t` borrows, outermost first
+    [[nodiscard]] auto slots_of(const types::type& t) -> std::vector<region_slot>;
+    // What the declaration of `n`'s field `field` says of each slot of the field's type
+    [[nodiscard]] auto field_terms(const nominal& n, usize field) -> std::vector<region_term>;
+    // What each slot of `n` is, in the words of its own declaration
+    [[nodiscard]] auto own_terms(const nominal& n) -> std::vector<region_term>;
+    // How many regions `n` declares, before what its type arguments hold
+    [[nodiscard]] static auto declared_count(const nominal& n) -> usize;
+    // The list declaring them, which a type constructor may hold for the struct it returns
+    [[nodiscard]] static auto scope_of(const nominal& n) -> stdx::option<uir::region_scope_id>;
+    [[nodiscard]] auto        signature_of(const instance& fn) -> signature_regions;
+    // The parameters the result of `fn` borrows from, as `` `x` or `y` ``
+    [[nodiscard]] auto describe_borrows(const instance& fn) -> stdx::option<std::string>;
+
+  private:
+    // Where a type is written, which says what the names in it stand for
+    struct reading {
+        gsl::not_null<const unit*>   u;
+        stdx::option<const nominal&> self{};
+        // The impl around a method, whose own regions name its target's
+        stdx::option<const impl_instance&> impl{};
+        // A function's parameters and what each is known to say, for a `@TypeOf(x)` after them
+        gsl::span<const inst_id>                  params{};
+        gsl::span<const std::vector<region_term>> param_terms{};
+    };
+
+  private:
+    auto add_slots(const types::type& t, std::vector<region_slot>& out) -> void;
+    // Whether `n` has a field whose borrow names no region
+    [[nodiscard]] auto borrows_unnamed(const nominal& n) -> bool;
+    // The types given to the constructor that made `n`, in order
+    [[nodiscard]] auto type_arguments(const nominal& n)
+        -> std::vector<gsl::not_null<const types::type*>>;
+
+    // Appends one term for each slot of `t`, which `written` evaluated to
+    auto read(const reading& in, ref written, const types::type& t, std::vector<region_term>& out)
+        -> void;
+    auto read_body(const reading&            in,
+                   gsl::span<const inst_id>  body,
+                   const types::type&        t,
+                   std::vector<region_term>& out) -> void;
+    auto read_nominal(const reading&            in,
+                      inst_id                   named,
+                      const nominal&            n,
+                      gsl::span<const ref>      args,
+                      std::vector<region_term>& out) -> void;
+    auto fill(region_term::kind what, const types::type& t, std::vector<region_term>& out) -> void;
+    // What a type parameter's value holds, slot by slot
+    auto                      hold(const types::type& t, std::vector<region_term>& out) -> void;
+    [[nodiscard]] static auto term_of(const unit& u, const uir::region_ref& region) -> region_term;
+    // What each slot of a method's receiver type is
+    [[nodiscard]] auto self_terms(const reading& in, const types::type& self)
+        -> std::vector<region_term>;
+
+  private:
+    compilation& c_;
+};
+
+} // namespace ghoti::sema::analysis::comp

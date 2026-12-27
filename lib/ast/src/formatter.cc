@@ -2992,8 +2992,8 @@ auto formatter::visit(explicit_type_id id, const identifier_expr& node) -> synta
     if (auto_replacement_ && id.get_token_type() == syntax::token_type_t::AUTO_TYPE) {
         return with_modifier(id, *std::exchange(auto_replacement_, stdx::none));
     }
-    // A modified type records its modifier's token, so its source says whether the name was raw
     const auto args{ast_.region_args_of(id)};
+    // A modified type records its modifier's token, so its source says whether the name was raw
     if (syntax::identifier_needs_raw(node.name) &&
         (id.get_token_type() == syntax::token_type_t::IDENT || written_raw(id))) {
         return with_modifier(id,

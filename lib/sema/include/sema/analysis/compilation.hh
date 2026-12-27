@@ -66,6 +66,7 @@ class generics;
 class impls;
 class members;
 class modules;
+class region_slots;
 class revisions;
 class synthesized;
 
@@ -415,6 +416,9 @@ class compilation {
     [[nodiscard]] auto indexing(const unit& u) const noexcept -> bool {
         return opts_.index && owns(u);
     }
+    [[nodiscard]] auto indexes() const noexcept -> bool { return opts_.index; }
+    // Notes what the function named at `name` in `u` borrows from, which `u`'s index holds if ours
+    auto note_borrows(const unit& u, ast::node_id name, std::string shown) -> void;
     // Whether `analyze_options::cancel` was set, which stops the analysis at its next declaration
     [[nodiscard]] auto cancelled() noexcept -> bool {
         if (!cancelled_ && opts_.cancel) {
@@ -1057,6 +1061,8 @@ class compilation {
     ankerl::unordered_dense::set<gsl::not_null<const generic_fn*>> bounded_seen_;
     std::vector<gsl::not_null<const impl_entry*>>                  bounded_impls_;
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
+    // Whether each struct or union met so far borrows in a field that names no region
+    ankerl::unordered_dense::map<const types::type*, bool> unnamed_borrows_;
     // The methods whose comparison waits for the end of the analysis
     std::vector<method_twin> twins_;
     // The targets each written derive matched, whether or not their fields could take it
@@ -1117,6 +1123,7 @@ class compilation {
     friend class comp::generics;
     friend class comp::impls;
     friend class comp::members;
+    friend class comp::region_slots;
     friend class comp::modules;
     friend class comp::revisions;
     friend class comp::synthesized;

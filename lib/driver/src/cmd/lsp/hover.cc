@@ -1084,6 +1084,9 @@ class name_card_builder {
                                          future->output,
                                          future->size));
         }
+        if (const auto borrows{result_borrows()}; !borrows.empty()) {
+            out.emplace_back(fmt::format("The result borrows from {}", borrows));
+        }
         if (const auto moved{moved_before()}) {
             out.emplace_back(fmt::format(
                 "Moved at line {}, so it holds no value until it is assigned again", *moved + 1));
@@ -1096,6 +1099,17 @@ class name_card_builder {
             }
         }
         return out;
+    }
+
+    // What the function named here borrows from, by its module or by an analysis over it
+    [[nodiscard]] auto result_borrows() const -> std::string {
+        std::string shown{symbol_->owner->index.borrows_of(symbol_->name).value_or("")};
+        const auto& over{context_.ctx->shown_borrows};
+        const auto  held{over.find(symbol_->owner.get())};
+        if (held == over.end()) { return shown; }
+        const auto found{held->second.find(symbol_->name.get_index())};
+        if (found != held->second.end()) { sema::index::keep_fuller(shown, found->second); }
+        return shown;
     }
 
     // The line of the last `move` of this binding written before the name hovered, if there is one
