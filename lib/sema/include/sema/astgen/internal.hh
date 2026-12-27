@@ -60,6 +60,8 @@ struct binding {
     bool is_capture_copy{false};
     // The name of the aggregate `value` declares, read inside it
     bool is_own_type{false};
+    // A method called on a value, which a local's name may hide
+    bool takes_self{false};
 };
 
 enum class scope_kind : u8 {
