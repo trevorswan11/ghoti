@@ -276,8 +276,7 @@ class borrow_check {
         enter_borrow(p, reference->underlying, THROUGH);
     }
 
-    // Whether a borrow of a `lent` that reaches a `reached` has its slots, as an array's elements
-    // do
+    // Whether what a borrow of a `lent` reaches has its slots, as an array's elements do
     [[nodiscard]] static auto lays_out(stdx::option<const types::type&> lent,
                                        const types::type&               reached) -> bool {
         while (lent && !types::is_same_unqualified(*lent, reached)) {
