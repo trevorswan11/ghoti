@@ -124,6 +124,9 @@ class region_slots {
 
     // Where `t` borrows, outermost first
     [[nodiscard]] auto slots_of(const types::type& t) -> std::vector<region_slot>;
+    // Slot `index` of `t`, then the same one as a slot of each part of `t` it lies in
+    [[nodiscard]] auto parts_holding(const types::type& t, usize index)
+        -> std::vector<std::pair<gsl::not_null<const types::type*>, usize>>;
     // What the declaration of `n`'s field `field` says of each slot of the field's type
     [[nodiscard]] auto field_terms(const nominal& n, usize field) -> std::vector<region_term>;
     // What each slot of `n` is, in the words of its own declaration
@@ -166,9 +169,6 @@ class region_slots {
     // What the constructor that made `n` was given, in order, none for one that is no type
     [[nodiscard]] auto argument_types(const nominal& n)
         -> std::vector<stdx::option<const types::type&>>;
-    // Slot `index` of `t`, then the same one as a slot of each part of `t` it lies in
-    [[nodiscard]] auto parts_holding(const types::type& t, usize index)
-        -> std::vector<std::pair<gsl::not_null<const types::type*>, usize>>;
     // The types among them
     [[nodiscard]] auto type_arguments(const nominal& n)
         -> std::vector<gsl::not_null<const types::type*>>;

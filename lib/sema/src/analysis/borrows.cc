@@ -94,6 +94,8 @@ struct loan {
     stdx::opt_size payload{};
     // The signature's region of a borrow the caller made, which nothing here ends
     stdx::option<u32> region{};
+    // What is lent, whose slots the place's are
+    stdx::option<const types::type&> type{};
 };
 
 enum class ending_kind : u8 {
@@ -227,12 +229,19 @@ class borrow_check {
             for (u32 s{0}; s < param.slots.size(); ++s) {
                 std::vector<stdx::option<u32>> reached;
                 for (u32 k{0}; k < param.slots[s].reaches; ++k) { reached.emplace_back(s + 1 + k); }
+                const auto  parts{regions_.parts_holding(*type, s)};
+                const auto& borrow{parts.back().first->get_data()};
+                const auto  ref_to{borrow.as_opt<types::reference>()};
+                const auto  view_of{borrow.as_opt<types::slice>()};
                 held.emplace_back(loan_set{static_cast<u32>(loans_.size())});
                 loans_.emplace_back<loan>({
                     .made    = param.inst,
                     .of      = {.root = param.inst, .path = {THROUGH}, .slots = std::move(reached)},
                     .through = true,
                     .region  = param.regions[s],
+                    .type    = ref_to    ? stdx::option<const types::type&>{ref_to->underlying}
+                               : view_of ? stdx::option<const types::type&>{view_of->underlying}
+                                         : stdx::none,
                 });
             }
         }
@@ -267,6 +276,18 @@ class borrow_check {
         enter_borrow(p, reference->underlying, THROUGH);
     }
 
+    // Whether a borrow of a `lent` that reaches a `reached` has its slots, as an array's elements
+    // do
+    [[nodiscard]] static auto lays_out(stdx::option<const types::type&> lent,
+                                       const types::type&               reached) -> bool {
+        while (lent && !types::is_same_unqualified(*lent, reached)) {
+            const auto array{lent->get_data().as_opt<types::array>()};
+            if (!array) { return false; }
+            lent.emplace(array->underlying);
+        }
+        return lent.has_value();
+    }
+
     // Goes through the borrow in the place's first slot, to `reached`
     auto enter_borrow(lent_place& p, const types::type& reached, std::string_view step) -> void {
         const auto loans{first_slot(p)};
@@ -278,6 +299,8 @@ class borrow_check {
         const auto count{slot_count(reached)};
         for (const auto id : loans) {
             auto lent{loans_[id].of};
+            // A call may give a borrow of only a part of what it was lent
+            if (!lays_out(loans_[id].type, reached)) { lent.slots.clear(); }
             lent.slots.resize(count);
             p.bases.emplace_back(std::move(lent));
         }
@@ -471,8 +494,11 @@ class borrow_check {
         const auto key{(u64{std::to_underlying(at)} << 32U) | part};
         const auto [known, fresh]{loan_ids_.try_emplace(key, static_cast<u32>(loans_.size()))};
         if (fresh) {
-            loans_.emplace_back<loan>(
-                {.made = at, .of = own, .through = p.through, .payload = p.payload});
+            loans_.emplace_back<loan>({.made    = at,
+                                       .of      = own,
+                                       .through = p.through,
+                                       .payload = p.payload,
+                                       .type    = *p.type});
         }
         // Made again in a loop's next turn, it is a new one
         state_.ended.erase(known->second);
@@ -708,7 +734,16 @@ class borrow_check {
         case tag::for_iter:     return for_loop(inst);
         case tag::match:        return match(inst);
         case tag::discard:      return true;
-        default:                break;
+        case tag::builtin:
+            // What a body gives comes from its frame, not from what it is resumed with
+            if (static_cast<syntax::builtin_t>(a_.record(inst).u32_field()) ==
+                syntax::builtin_t::RESUME) {
+                each_operand(inst, [&](ref r) { DISCARD(use_value(inst, r)); }, [](auto) {});
+                make(inst, {});
+                return true;
+            }
+            break;
+        default: break;
         }
 
         // Anything else uses what it is given, and may keep all of it in what it makes

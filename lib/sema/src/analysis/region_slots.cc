@@ -69,6 +69,16 @@ struct func_record {
     return {};
 }
 
+// The call of a constructor that a name such as `const Guard = MutexGuard(T, L)` stands for
+[[nodiscard]] auto alias_of(const module_t& m, inst_id name) -> stdx::option<ref> {
+    const auto& d{m.decl_at(decl_id{m.data_of(name).un.aux})};
+    if (!d.has(decl_flags::CONSTANT) || !d.value_body) { return stdx::none; }
+    const auto value{yielded(m, m.body(d.value_body))};
+    const auto made{value ? as_inst(*value) : stdx::none};
+    const bool calls{made && (m.tag_of(*made) == tag::call || m.tag_of(*made) == tag::field_call)};
+    return calls ? value : stdx::none;
+}
+
 // Whether a call of `name` is what made `n`, rather than one that only gives it back
 [[nodiscard]] auto names_maker(std::string_view name, const nominal& n) -> bool {
     if (name.empty() || !n.creator) { return name.empty(); }
@@ -93,6 +103,20 @@ struct func_record {
     if (const auto borrow{data.as_opt<types::reference>()}) { return borrow->underlying; }
     if (const auto view{data.as_opt<types::slice>()}) { return view->underlying; }
     return stdx::none;
+}
+
+// Whether a value of `t` has a `mut` field anywhere in it
+[[nodiscard]] auto holds_mut_field(const types::type& t) -> bool {
+    const auto& data{t.get_data()};
+    if (const auto array{data.as_opt<types::array>()}) {
+        return holds_mut_field(array->underlying);
+    }
+    const auto st{data.as_opt<types::struct_t>()};
+    if (st && st->has_mutable_field()) { return true; }
+    const auto un{data.as_opt<types::union_t>()};
+    const auto fields{st ? st->fields : un ? un->fields : decltype(st->fields){}};
+    return std::ranges::any_of(fields,
+                               [](const auto& field) { return field && holds_mut_field(*field); });
 }
 
 [[nodiscard]] auto func_of(const module_t& m, inst_id func) -> func_record {
@@ -329,7 +353,9 @@ auto region_slots::add_borrow(const types::type&        t,
                               const types::type&        reached,
                               std::vector<region_slot>& out) -> void {
     const auto own{out.size()};
-    out.emplace_back<region_slot>({.what = slot_kind::BORROW, .is_mutable = writes_through(t)});
+    // A `mut` field is written through a read-only borrow too
+    out.emplace_back<region_slot>(
+        {.what = slot_kind::BORROW, .is_mutable = writes_through(t) || holds_mut_field(reached)});
     add_slots(reached, out);
     out[own].reaches = static_cast<u32>(out.size() - own - 1);
 }
@@ -576,7 +602,17 @@ auto region_slots::read(const reading&            in,
         return read_nominal(in, *inst, *n, rec.refs_field(), out);
     }
     case tag::decl_val: {
-        if (const auto n{c_.nominal_of(t)}) { return read_nominal(in, *inst, *n, {}, out); }
+        const auto aliased{alias_of(m, *inst)};
+        const auto n{c_.nominal_of(t)};
+        if (n && (!aliased || !m.regions_named_by(*inst).empty())) {
+            return read_nominal(in, *inst, *n, {}, out);
+        }
+        if (aliased) {
+            const auto start{out.size()};
+            read(in, *aliased, t, out);
+            for (auto& term : gsl::span{out}.subspan(start)) { term.at.reset(); }
+            return;
+        }
         // An alias such as `const Text = []'static u8` says what its own type does
         const auto& d{m.decl_at(decl_id{m.data_of(*inst).un.aux})};
         if (!d.has(decl_flags::CONSTANT) || !d.value_body) { break; }

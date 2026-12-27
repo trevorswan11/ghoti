@@ -145,7 +145,13 @@ TEST_CASE("A body may return and keep what its signature says, or less") {
         "pub const f = fn<'a, 'b>(a: []'a u8, b: []'b u8, on: bool): "
         "Result(struct { []'a u8, []'b u8 }, i32) { errdefer {} "
         "return .ok(if (on) .{ a, b } else .{ a, \"\" }); };",
-        "pub const f = fn(x: &i32): auto { return x; };")};
+        "pub const f = fn(x: &i32): auto { return x; };",
+        // A `mut` field is given out by a read-only `self`
+        "pub const S = struct { mut n: i32, pub const f = fn(&self): &mut i32 { return &mut "
+        "self.n; "
+        "}; };",
+        "pub const g = async fn(x: &i32): i32 { return *x; };\n"
+        "pub const f = async fn(x: &i32): i32 { return g(x).await; };")};
     CAPTURE(source);
     CHECK(warned(source).empty());
 }
