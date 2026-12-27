@@ -134,6 +134,7 @@ pub fn build(b: *std.Build) !void {
 
     const cppcheck = stdx_dep.artifact("cppcheck");
     try addTooling(b, .{
+        .analyze_step = if (artifacts.tests) |tests| tests.addAnalyzeStep(b) else null,
         .cdb_gen = cdb_gen,
         .clang = clang,
         .cppcheck = cppcheck,
@@ -497,6 +498,23 @@ const TestArtifacts = struct {
 
         // Otherwise `zig build -Dinstall-tests-only=true` silently leaves stale test binaries behind
         if (install_only) b.getInstallStep().dependOn(test_step);
+    }
+
+    /// `ghoti analyze` over every declaration of the ghoti-side libraries, for each OS they support
+    pub fn addAnalyzeStep(self: *const TestArtifacts, b: *std.Build) *std.Build.Step {
+        const step = b.step("analyze", "Check every declaration of std, core and compiler_rt with `ghoti analyze`");
+        const roots = [_][]const u8{ ProjectPaths.stdlib_entry, ProjectPaths.core_entry, ProjectPaths.compiler_rt_entry };
+        const targets = [_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu", "aarch64-apple-darwin" };
+        for (roots) |root| {
+            for (targets) |target| {
+                const run = BuildHelper.runArtifactWithEnv(b, self.ghoti, self.baseEnv(b));
+                run.addArgs(&.{ "analyze", "--test", "--target", target });
+                run.addFileArg2(b.path(root), .{ .make_absolute = true });
+                run.has_side_effects = true;
+                step.dependOn(&run.step);
+            }
+        }
+        return step;
     }
 
     // The fuzzing steps, never part of `test`. The program fuzzers drive `fuzz_ghoti`, a build with
@@ -1260,6 +1278,7 @@ const counted_extensions = [_][]const u8{
 };
 
 fn addTooling(b: *std.Build, config: struct {
+    analyze_step: ?*std.Build.Step,
     cdb_gen: *CDBGenerator,
     clang: *ClangBuilder,
     cppcheck: *std.Build.Step.Compile,
@@ -1308,6 +1327,7 @@ fn addTooling(b: *std.Build, config: struct {
     const tidy_step = b.step("tidy", "Run clang-tidy on the compiler, the driver and their tests");
     tidy_step.dependOn(&addClangTidy(b, config.clang, config.cdb_gen, .check, tidy_jobs).step);
     check_step.dependOn(tidy_step);
+    if (config.analyze_step) |step| check_step.dependOn(step);
 
     const tidy_fix_step = b.step("tidy-fix", "Apply clang-tidy's fix-its to the files it has findings in");
     tidy_fix_step.dependOn(&addClangTidy(b, config.clang, config.cdb_gen, .fix, tidy_jobs).step);

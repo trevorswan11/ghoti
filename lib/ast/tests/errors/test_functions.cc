@@ -158,4 +158,16 @@ TEST_CASE("A capture clause lists captures before a body") {
         syntax::diagnostic{syntax::error::ILLEGAL_CLOSURE_CAPTURE, std::pair{0UZ, 10UZ}});
 }
 
+TEST_CASE("An error in a closure's body is reported there when the closure is an argument") {
+    helpers::test_parser_fail(
+        "call(fn(): void |&mut n, p| { let a = move p[0]; });",
+        syntax::diagnostic{syntax::error::ILLEGAL_MOVE_OPERAND, std::pair{0UZ, 38UZ}});
+    helpers::test_parser_fail(
+        "call(1, fn(x: i32): i32 { return ; + });",
+        syntax::diagnostic{syntax::error::MISSING_PREFIX_PARSER, std::pair{0UZ, 37UZ}});
+    helpers::test_parser_fail(
+        "call(fn(): void |n = | {});",
+        syntax::diagnostic{syntax::error::MISSING_PREFIX_PARSER, std::pair{0UZ, 21UZ}});
+}
+
 } // namespace ghoti::tests

@@ -456,6 +456,12 @@ auto call_expr::parse(ast::parser& parser, expr_handle function)
                 parser.note_failed_argument(argument_start, *expr_error);
                 return stdx::err{std::move(*expr_error)};
             }
+            // A capture clause or a body after it means a closure, whose own error is the one
+            if (parser.peek_token_is(syntax::token_type_t::BW_OR) ||
+                parser.peek_token_is(syntax::token_type_t::LBRACE)) {
+                parser.note_failed_argument(argument_start, *expr_error);
+                return stdx::err{std::move(*expr_error)};
+            }
             arguments.emplace_back(*type_arg);
             pack_expansions.emplace_back(false);
         } else if (parser.peek_token_is(syntax::token_type_t::ELLIPSIS)) {

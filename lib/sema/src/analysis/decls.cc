@@ -720,8 +720,7 @@ auto compilation::declare_function(const unit&           u,
 
         ASSERT(modifier == 0, "AstGen gives only a `self` parameter a modifier");
         auto& type{*TRY(sig.signature_type(type_body, param_src))};
-        TRY(type_checks{sig}.check_passable(type, param_src));
-        TRY(type_checks{sig}.check_storable(type, param_src));
+        TRY(type_checks{sig}.check_param(type, param_src));
         // A ctor instance's method taking an untyped number runs only at compile time
         const bool is_void{type.get_kind() == types::type_kind::VOID_};
         const bool instance_member{!member.symbol_prefix.empty()};
@@ -742,7 +741,6 @@ auto compilation::declare_function(const unit&           u,
         param_types.emplace_back(&type);
     }
 
-    // A `Ctor(auto)` return is inferred like `auto`, then checked against the pattern
     auto&                         written_return{*TRY(sig.signature_type(ret, src))};
     stdx::option<generator_info&> gen;
     if (generator || async_fn) {
@@ -753,10 +751,7 @@ auto compilation::declare_function(const unit&           u,
             sig, u, m.string(d.name), written_return, kind, src));
     }
     auto& return_type{gen ? *gen->type : written_return};
-    if (!return_type.get_data().is<types::ctor_pattern>()) {
-        TRY(type_checks{sig}.check_passable(return_type, src));
-        TRY(type_checks{sig}.check_storable(return_type, src));
-    }
+    TRY(type_checks{sig}.check_return(return_type, src));
 
     auto bounds{member.bounds};
 

@@ -38,6 +38,9 @@ class type_checks {
                                           const source&      src) -> result<void>;
     // Reports an interface or bare `dyn`, which no storage can hold by value
     [[nodiscard]] auto check_storable(const types::type& type, const source& src) -> result<void>;
+    // Reports a type no function or requirement can take as a parameter, or give back
+    [[nodiscard]] auto check_param(const types::type& type, const source& src) -> result<void>;
+    [[nodiscard]] auto check_return(const types::type& type, const source& src) -> result<void>;
     // Reports storage of `noreturn`, which has no values, also as an array's elements
     [[nodiscard]] auto check_inhabited(const types::type& type, const source& src) -> result<void>;
     // Reports `mut?` outside a function's parameters, result, and locals

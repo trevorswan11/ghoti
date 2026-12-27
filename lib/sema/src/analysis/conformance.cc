@@ -517,16 +517,11 @@ auto comp::conformance::check_interface(nominal& iface) -> void {
                 return static_cast<syntax::builtin_t>(call.u32_field()) == syntax::builtin_t::THIS;
             });
         }};
-        const auto check{
+        const auto written{
             [&](gsl::span<const inst_id> body, const source& at) -> stdx::option<types::type&> {
                 if (body.empty() || names_this(body)) { return stdx::none; }
                 const auto type{sig.signature_type(body, at)};
-                if (!type) { return stdx::none; }
-                // A `Ctor(auto)` pattern is matched against what each call gives, as in a function
-                if (!(*type)->get_data().is<types::ctor_pattern>()) {
-                    DISCARD(type_checks{sig}.check_storable(**type, at));
-                }
-                return stdx::option<types::type&>{**type};
+                return type ? stdx::option<types::type&>{**type} : stdx::none;
             }};
         // A generic method's types depend on what each call binds
         const auto generic{std::ranges::any_of(params, [&](inst_id param) {
@@ -539,14 +534,18 @@ auto comp::conformance::check_interface(nominal& iface) -> void {
         for (const auto param : params) {
             record_reader p{m, m.data_of(param).pl.extra};
             p.skip_str();
-            const auto type{check(p.body_field(), m.src_of(param))};
+            const auto type{written(p.body_field(), m.src_of(param))};
+            if (type) { DISCARD(type_checks{sig}.check_param(*type, m.src_of(param))); }
 
             // A later type may ask a parameter's type but never its value, and `self`'s type is
             // the implementer's, which nothing here can name
             auto& bound{type ? *type : c_.ctx_.get_builtin_resolved_type(types::type_kind::VOID_)};
             sig.bind(param, operand{gir::value{gir::local_id{}, bound}});
         }
-        check(ret, m.src_of(method.func));
+        const auto& at{m.src_of(method.func)};
+        if (const auto type{written(ret, at)}) {
+            DISCARD(type_checks{sig}.check_return(*type, at));
+        }
     }
 }
 
