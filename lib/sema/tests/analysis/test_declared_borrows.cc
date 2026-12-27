@@ -1,0 +1,156 @@
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <stdx/types.hh>
+
+#include "helpers/analysis.hh"
+#include "helpers/common.hh"
+#include "helpers/sema.hh"
+#include "module/memory_loader.hh"
+#include "module/sema/error.hh"
+#include "sema/warnings.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+using sema::error;
+
+[[nodiscard]] auto analyzed(std::string_view source) -> helpers::program_diagnostics {
+    mod::memory_loader loader;
+    loader.add(helpers::TEST_FILENAME, std::string{source});
+    return helpers::diagnostics_of(
+        loader, helpers::TEST_FILENAME, {.regions_policy = sema::warning_level::WARN}, {});
+}
+
+[[nodiscard]] auto warned(std::string_view source) -> std::vector<error> {
+    const auto found{analyzed(source)};
+    helpers::check_errors<sema::diagnostic>(found.errors);
+    std::vector<error> codes;
+    for (const auto& warning : found.warnings) { codes.emplace_back(warning.get_error()); }
+    return codes;
+}
+
+// A list that owns its items, one that borrows them, and what makes the first
+constexpr std::string_view LIST{R"(
+pub const List = struct {
+    items: []'self mut u8,
+
+    pub const all = fn(&self): []u8 { return self.items; };
+    pub const take = fn(self): []mut u8 { return self.items; };
+    pub const cut = fn(&mut self): void { self.items = self.items[1..]; };
+};
+const made = fn(items: []mut u8): List { return .{ .items = items }; };
+const text = fn(s: []u8): void { _ = s; };
+)"};
+
+[[nodiscard]] auto with_list(std::string_view source) -> std::vector<error> {
+    return warned(std::string{LIST} + std::string{source});
+}
+
+} // namespace
+
+TEST_CASE("A field that borrows and names no region warns, and either fix settles it") {
+    const auto [source,
+                declared,
+                owned]{GENERATE(table<std::string_view, std::string_view, std::string_view>({
+        {"pub const S = struct { p: &i32 }; pub let s: S = undefined;",
+         "pub const S = struct<'r> { p: &'r i32 }; pub let s: S = undefined;",
+         "pub const S = struct { p: &'self i32 }; pub let s: S = undefined;"},
+        {"pub const S = struct { p: []mut u8 }; pub let s: S = undefined;",
+         "pub const S = struct<'r> { p: []'r mut u8 }; pub let s: S = undefined;",
+         "pub const S = struct { p: []'self mut u8 }; pub let s: S = undefined;"},
+        {"pub const S = struct<'a> { p: []'a u8, q: &mut i32 }; pub let s: S = undefined;",
+         "pub const S = struct<'a> { p: []'a u8, q: &'a mut i32 }; pub let s: S = undefined;",
+         "pub const S = struct<'a> { p: []'a u8, q: &'self mut i32 }; pub let s: S = undefined;"},
+        {"pub const S = union(enum) { p: &i32, q: i32 }; pub let s: S = undefined;",
+         "pub const S = union<'r>(enum) { p: &'r i32, q: i32 }; pub let s: S = undefined;",
+         "pub const S = union(enum) { p: &'self i32, q: i32 }; pub let s: S = undefined;"},
+        {"pub const S = struct { p: struct { []u8, i32 } }; pub let s: S = undefined;",
+         "pub const S = struct<'r> { p: struct { []'r u8, i32 } }; pub let s: S = undefined;",
+         "pub const S = struct { p: struct { []'self u8, i32 } }; pub let s: S = undefined;"},
+        {"const W = struct<'a> { p: []'a u8 }; pub const S = struct { w: W }; pub let s: S = "
+         "undefined;",
+         "const W = struct<'a> { p: []'a u8 }; pub const S = struct<'r> { w: W<'r> }; pub let s: S "
+         "= undefined;",
+         "const W = struct<'a> { p: []'a u8 }; pub const S = struct { w: W<'self> }; pub let s: S "
+         "= undefined;"},
+        {"pub const L = fn(comptime T: type): type { return struct { p: []T }; }; pub let s: L(u8) "
+         "= undefined;",
+         "pub const L = fn<'r>(comptime T: type): type { return struct { p: []'r T }; }; pub let "
+         "s: L(u8) = undefined;",
+         "pub const L = fn(comptime T: type): type { return struct { p: []'self T }; }; pub let s: "
+         "L(u8) = undefined;"},
+    }))};
+    CAPTURE(source);
+    CHECK(warned(source) == std::vector{error::MISSING_REGION});
+    const auto found{analyzed(source)};
+    REQUIRE(found.warnings.size() == 1);
+    const auto& fixes{found.warnings.begin()->get_fixes()};
+    REQUIRE(fixes.size() == 2);
+    CHECK(helpers::edited(source, fixes[0].edits) == declared);
+    CHECK(helpers::edited(source, fixes[1].edits) == owned);
+    CHECK(warned(declared).empty());
+    CHECK(warned(owned).empty());
+}
+
+TEST_CASE("A field of a type parameter, a raw pointer or a value needs no region") {
+    CHECK(warned("pub const L = fn(comptime T: type): type { return struct { a: T, b: ^T, c: [2]T, "
+                 "d: fn(x: &T): &T }; }; pub let s: L([]u8) = undefined;")
+              .empty());
+}
+
+TEST_CASE("Reading memory a value owns borrows the value") {
+    const auto [source, expected]{GENERATE(table<std::string_view, std::vector<error>>({
+        {"pub const f = fn(b: []mut u8): []u8 { let l = made(b); return l.items; };",
+         {error::BORROW_OUTLIVED}},
+        {"pub const f = fn(b: []mut u8): []u8 { let l = made(b); return l.items[1..]; };",
+         {error::BORROW_OUTLIVED}},
+        {"pub const f = fn(b: []mut u8): []u8 { let l = made(b); return l.all(); };",
+         {error::BORROW_OUTLIVED}},
+        {"pub const f = fn(b: []mut u8): void { let l = made(b); let s = l.items; let m = move l; "
+         "_ = m; text(s); };",
+         {error::BORROW_OUTLIVED}},
+        {"pub const f = fn(l: &List): []u8 { return l.items[1..]; };", {}},
+        {"pub const f = fn(l: &mut List): void { l.cut(); l.items = l.items[1..]; };", {}},
+        // Taken out of a by-value `self`, it borrows nothing
+        {"pub const f = fn(b: []mut u8): []mut u8 { let l = made(b); return l.take(); };", {}},
+        {"pub const f = fn(b: []mut u8): usize { let l = made(b); let s = l.items; text(s); return "
+         "s.len; };",
+         {}},
+    }))};
+    CAPTURE(source);
+    CHECK(with_list(source) == expected);
+}
+
+TEST_CASE("Memory a value owns can't be a local's") {
+    CHECK(with_list("pub const f = fn(): void { let mut b: [2]u8 = .{ 1, 2 }; "
+                    "let l: List = .{ .items = b[..] }; _ = l; };") ==
+          std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(with_list("pub const f = fn(l: &mut List): void { let mut b: [2]u8 = .{ 1, 2 }; "
+                    "l.items = b[..]; };") == std::vector{error::UNDECLARED_OUTLIVES});
+}
+
+TEST_CASE("`Owned` asks of memory a value owns only what it asks of the elements") {
+    helpers::expect_accepted(R"(
+const Owned = builtin.Owned;
+const List = fn(comptime T: type): type { return struct { items: []'self mut T, n: usize }; };
+const Deep = struct { rows: []'self []'self u8, one: &'self i32 };
+const Word = struct<'r> { text: []'r u8 };
+const Mixed = struct<'r> { own: []'self u8, lent: []'r u8 };
+comptime {
+    @assert(@implements(List(u8), Owned));
+    @assert(@implements(List(List(u8)), Owned));
+    @assert(@implements(Deep, Owned));
+    @assert(!@implements(List([]u8), Owned));
+    @assert(!@implements(List(Word), Owned));
+    @assert(!@implements(Mixed, Owned));
+}
+)");
+}
+
+} // namespace ghoti::tests

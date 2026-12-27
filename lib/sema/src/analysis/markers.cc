@@ -15,6 +15,7 @@
 
 #include "conformance.hh"
 #include "impls.hh"
+#include "region_slots.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/result.hh"
@@ -218,6 +219,20 @@ auto comp::markers::borrow_obstacle(types::type& pointee, bool is_mut, marker wh
         fmt::format("refers to a '{}', which {}", c_.ctx().type_display_name(pointee), *inner)};
 }
 
+auto comp::markers::owned_part(const nominal& n, usize field, types::type& type) -> types::type& {
+    const auto                  terms{comp::region_slots{c_}.field_terms(n, field)};
+    gsl::not_null<types::type*> held{&type};
+    for (const auto& term : terms) {
+        if (term.what != comp::region_term::kind::SELF) { break; }
+        const auto& data{held->get_data()};
+        const auto  borrow{data.as_opt<types::reference>()};
+        const auto  view{data.as_opt<types::slice>()};
+        if (!borrow && !view) { break; }
+        held = borrow ? &borrow->underlying : &view->underlying;
+    }
+    return *held;
+}
+
 auto comp::markers::shape_obstacle(types::type& target, marker what, inquiry& q)
     -> result<stdx::option<std::string>> {
     using types::type_kind;
@@ -254,7 +269,8 @@ auto comp::markers::shape_obstacle(types::type& target, marker what, inquiry& q)
                 return stdx::option<std::string>{
                     fmt::format("{} is `mut`, written through a shared reference", part)};
             }
-            if (auto found{TRY(part_obstacle(part, *fields[i], what, q))}) { return found; }
+            auto& held{what == marker::OWNED && n ? owned_part(*n, i, *fields[i]) : *fields[i]};
+            if (auto found{TRY(part_obstacle(part, held, what, q))}) { return found; }
         }
         return nothing;
     }

@@ -102,13 +102,18 @@ struct region_site {
     source_span span;
 };
 
-// The fix giving each site the region `name`, declared in `fn`'s list first when `declares`
+// The list of a function, a struct or a union, after the `keyword` found from `start` on
+struct region_list {
+    gsl::span<const ast::region_param> declared;
+    source_location                    start;
+    std::string_view                   keyword;
+};
+
+// The fix giving each site the region `name`, declared in `list` first when there is one
 [[nodiscard]] auto name_region_fix(const mod::module_t&         m,
-                                   ast::node_id                 id,
-                                   const ast::function_expr&    fn,
                                    gsl::span<const region_site> sites,
                                    std::string_view             name,
-                                   bool declares) -> stdx::option<diagnostic_fix>;
+                                   stdx::option<region_list> list) -> stdx::option<diagnostic_fix>;
 // The fix bounding `param` by `shorter` in the list that declares it
 [[nodiscard]] auto outlives_fix(const ast::region_param& param, std::string_view shorter)
     -> diagnostic_fix;

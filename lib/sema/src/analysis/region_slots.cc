@@ -1,7 +1,9 @@
 #include "region_slots.hh"
 
 #include <algorithm>
+#include <concepts>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -13,6 +15,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "ast/expression.hh"
 #include "ast/id.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -21,7 +24,9 @@
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
+#include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "types/conversions.hh"
 #include "types/kinds.hh"
@@ -993,6 +998,94 @@ auto region_slots::unmet_requirement(const signature_regions& given,
         }
     }
     return stdx::none;
+}
+
+auto region_slots::site_of(const unit& u, const region_term& term)
+    -> stdx::option<sema::region_site> {
+    using site = sema::region_site::kind;
+    if (term.what != term_kind::UNWRITTEN || !term.at) { return stdx::none; }
+    const auto& m{*u.uir};
+    const auto& tree{u.source->ast};
+    const auto& src{m.src_of(*term.at)};
+    const auto  span{compilation::span_of(u, src)};
+    switch (m.tag_of(*term.at)) {
+    case tag::param:
+    case tag::ref_of:
+    case tag::ref_type:           return sema::region_site{site::BORROW, span};
+    case tag::slice_type:
+    case tag::slice_type_aligned: return sema::region_site{site::SLICE, span};
+    case tag::call:
+    case tag::field_call:         {
+        const auto call{src.visit([&](const auto& id) -> stdx::option<const ast::call_expr&> {
+            return tree.get_as_opt<ast::call_expr>(id);
+        })};
+        if (!call) { return stdx::none; }
+        return sema::region_site{site::NAMED,
+                                 {span.start, tree.end_location_of(ast::node_id{call->function})}};
+    }
+    default: return sema::region_site{site::NAMED, span};
+    }
+}
+
+auto region_slots::check_fields(const nominal& n) -> void {
+    const auto t{n.synthesized ? tag::poison : n.owner->uir->tag_of(n.inst)};
+    if (t != tag::struct_decl && t != tag::union_decl) { return; }
+    const auto& u{*n.owner};
+    const auto& tree{u.source->ast};
+    const auto  names{t == tag::struct_decl ? n.type->get_data().as<types::struct_t>().field_names
+                                            : n.type->get_data().as<types::union_t>().field_names};
+
+    // A constructor's own list holds the regions of the type it makes
+    const auto list_of{[&](inst_id inst) {
+        return u.uir->src_of(inst).visit([&](const auto& id) -> stdx::option<sema::region_list> {
+            const auto start{tree.location_of(id)};
+            if constexpr (std::same_as<std::remove_cvref_t<decltype(id)>, ast::node_id>) {
+                if (const auto fn{tree.template get_as_opt<ast::function_expr>(id)}) {
+                    return sema::region_list{fn->region_params, start, "fn"};
+                }
+            }
+            if (const auto st{tree.template get_as_opt<ast::struct_expr>(id)}) {
+                return sema::region_list{st->region_params, start, "struct"};
+            }
+            if (const auto un{tree.template get_as_opt<ast::union_expr>(id)}) {
+                return sema::region_list{un->region_params, start, "union"};
+            }
+            return stdx::none;
+        });
+    }};
+    const bool declares{u.uir->regions_declared_by(n.inst).has_value()};
+    const bool made{n.creator && n.creator->owner.get() == n.owner.get() && !declares};
+    const auto list{list_of(made ? n.creator->func : n.inst)};
+
+    for (usize i{0}; i < names.size(); ++i) {
+        for (const auto& term : field_terms(n, i)) {
+            const auto site{site_of(u, term)};
+            if (!site) { continue; }
+            // A region the type has already is the likely one
+            std::vector<diagnostic_fix> fixes;
+            const auto                  known{list && !list->declared.empty()};
+            const auto name{known ? list->declared.front().region.name : std::string_view{"r"}};
+            for (const auto& [region, declared_in] :
+                 {std::pair{name, known ? stdx::none : list},
+                  std::pair{std::string_view{"self"}, stdx::option<sema::region_list>{}}}) {
+                if (!known && region != "self" && !list) { continue; }
+                if (auto fix{sema::name_region_fix(
+                        *u.source, gsl::span{&*site, 1}, region, declared_in)}) {
+                    fixes.emplace_back(std::move(*fix));
+                }
+            }
+            c_.report_warning(
+                u,
+                u.uir->src_of(*term.at),
+                sema::error::MISSING_REGION,
+                fmt::format("Field `{0}` borrows, and doesn't say from what; declare "
+                            "a region for it, as in `struct<'r> {{ {0}: &'r T }}`, or "
+                            "name `'self` for memory the value owns",
+                            names[i]),
+                {},
+                std::move(fixes));
+        }
+    }
 }
 
 auto region_slots::known_signature(const instance& fn) -> stdx::option<const signature_regions&> {

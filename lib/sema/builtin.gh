@@ -108,15 +108,15 @@ pub const AtomicRmwOp = enum {
 
 /// A location in source code.
 pub const SourceLocation = struct {
-    pub file: []u8,
+    pub file: []'static u8,
     pub line: u32,
     pub column: u32,
-    pub function: Option([:0]u8) = .none, /// Enclosing function name (`module.Type.name`).
+    pub function: Option([:0]'static u8) = .none, /// Enclosing function name (`module.Type.name`).
 };
 
 /// Metadata and entry point for a test executed by the test runner.
 pub const Test = struct {
-    pub name: []u8,
+    pub name: []'static u8,
     pub loc: SourceLocation,
     pub func: fn(): bool,
 };
@@ -706,9 +706,9 @@ pub const Item = fn(comptime S: type): type where S: Stream {
 
 /// Future resolving to a stream's next item, or `.none` when it ends.
 /// Cancelling it only stops the wait, leaving the stream paused. Its next poll continues it.
-pub const Next = fn(comptime S: type): type where S: Stream {
+pub const Next = fn<'s>(comptime S: type): type where S: Stream {
     return struct {
-        stream: &mut S,
+        stream: &'s mut S,
     };
 };
 
@@ -734,9 +734,9 @@ pub const next = fn(stream: &mut auto): Next(@typeInfo(@TypeOf(stream)).referenc
 };
 
 /// Future that cancels a stream and runs its pending `defer`s.
-pub const CancelStream = fn(comptime S: type): type where S: Stream {
+pub const CancelStream = fn<'s>(comptime S: type): type where S: Stream {
     return struct {
-        stream: &mut S,
+        stream: &'s mut S,
     };
 };
 
@@ -763,9 +763,9 @@ pub const cancel_stream = fn(
 
 /// Cursor for iterating over a borrowed stream in `for (...) |x| .await` without cancelling it on
 /// exit.
-const StreamCursor = fn(comptime S: type): type where S: Stream {
+const StreamCursor = fn<'s>(comptime S: type): type where S: Stream {
     return struct {
-        stream: &mut S,
+        stream: &'s mut S,
 
         const Item = S.Item;
 
@@ -799,9 +799,9 @@ const OwnedStreamCursor = fn(comptime S: type): type where S: Stream {
 };
 
 /// Cursor that yields elements from a slice in `for (...) |x| .await`.
-const ElementCursor = fn(comptime T: type): type {
+const ElementCursor = fn<'s>(comptime T: type): type {
     return struct {
-        items: []T,
+        items: []'s T,
         at: usize = 0,
 
         const Item = T;
@@ -953,9 +953,9 @@ const ForItems = fn(comptime Cs: type, comptime optional: bool): type {
 
 /// Future yielding the next tuple of items for `for (...) |x| .await`, polling cursors in order.
 /// Returns `.none` immediately when any cursor ends without polling subsequent cursors.
-const ForNext = fn(comptime Cs: type): type {
+const ForNext = fn<'s>(comptime Cs: type): type {
     return struct {
-        cursors: &mut Cs,
+        cursors: &'s mut Cs,
         got: ForItems(Cs, true),
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(Option(ForItems(Cs, false))) {
@@ -1007,9 +1007,9 @@ const for_next = fn(cursors: &mut auto): ForNext(@typeInfo(@TypeOf(cursors)).ref
 };
 
 /// Future that finalizes all cursors in a `for (...) |x| .await`, cancelling any owned streams.
-const ForEnd = fn(comptime Cs: type): type {
+const ForEnd = fn<'s>(comptime Cs: type): type {
     return struct {
-        cursors: &mut Cs,
+        cursors: &'s mut Cs,
         ended: [@typeInfo(Cs).struct.fields.len]bool,
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
@@ -1722,9 +1722,9 @@ impl ExitCode for usize {
 /// Metadata describing the error enum an `AnyError` originated from.
 pub const ErrorInfo = struct {
     /// The enum's name as returned by `@typeName`.
-    pub type_name: []u8,
+    pub type_name: []'static u8,
     /// Metadata for the component enums of a `||` merge; empty for non-merged enums.
-    pub sources: []^ErrorInfo,
+    pub sources: []'static ^ErrorInfo,
     tag_name: fn(value: u64): Option([]u8),
 
     /// Returns the variant name matching `value`, or `.none` for an unnamed value.
@@ -1952,7 +1952,7 @@ pub const CallModifier = enum {
 
 /// Options for `@export(f, options)`, controlling the exported symbol's name and linkage.
 pub const ExportOptions = struct {
-    pub name: [:0]u8,
+    pub name: [:0]'static u8,
     pub linkage: Linkage = .strong,
     pub visibility: Visibility = .default,
 };
@@ -2022,7 +2022,7 @@ pub const ExcludedRange = struct {
 };
 
 pub const StructFieldInfo = struct {
-    pub name: []u8,
+    pub name: []'static u8,
     pub @"type": type,
     /// Type-erased pointer to the field's default value, or `.none` if it has no default.
     pub default_value: Option(^opaque) = .none,
@@ -2031,7 +2031,7 @@ pub const StructFieldInfo = struct {
     /// Whether the field is `pub` and accessible from other modules.
     pub is_pub: bool = false,
     /// Marker types attached via `@[mark(M)]`, in declaration order.
-    pub markers: []type = &.{},
+    pub markers: []'static type = &.{},
     /// Value range forbidden by `@[excludes(...)]`, or `.none` if all values are valid.
     pub excludes: Option(ExcludedRange) = .none,
     /// Whether the field is marked `@[flatten]`, exposing its fields directly on the struct.
@@ -2042,7 +2042,7 @@ pub const StructFieldInfo = struct {
 
 /// Type descriptor for `@Struct(fields, layout, backing_bits)`.
 pub const StructInfo = struct {
-    pub fields: []StructFieldInfo,
+    pub fields: []'static StructFieldInfo,
     /// How the fields are placed in memory. Tuples must use either `.auto` or `.extern`.
     pub layout: StructLayout = .auto,
     /// Backing integer bit width for packed structs, or `.none` otherwise.
@@ -2055,17 +2055,17 @@ pub const StructInfo = struct {
 };
 
 pub const UnionFieldInfo = struct {
-    pub name: []u8,
+    pub name: []'static u8,
     pub @"type": type,
     /// Marker types attached via `@[mark(M)]`, in declaration order.
-    pub markers: []type = &.{},
+    pub markers: []'static type = &.{},
     /// Whether the field is marked `@[flatten]`, exposing its fields directly on the union.
     pub is_flattened: bool = false,
 };
 
 /// Type descriptor for `@Union(fields, tagged, tag_type, is_extern, is_packed)`.
 pub const UnionInfo = struct {
-    pub fields: []UnionFieldInfo,
+    pub fields: []'static UnionFieldInfo,
     pub tagged: bool,
     /// Tag enum for `union(MyEnum)`, or `.none` for anonymous-tag and untagged unions.
     pub tag_type: Option(type) = .none,
@@ -2074,23 +2074,23 @@ pub const UnionInfo = struct {
 };
 
 pub const EnumFieldInfo = struct {
-    pub name: []u8,
+    pub name: []'static u8,
     pub value: comptime_int,
 };
 
 /// Type descriptor for `@Enum(tag_type, fields, exhaustive)`.
 pub const EnumInfo = struct {
     pub tag_type: type,
-    pub fields: []EnumFieldInfo,
+    pub fields: []'static EnumFieldInfo,
     pub exhaustive: bool = true,
     /// Component enums of a `||` merge (left operand first), or empty for non-merged enums.
     /// Ignored by `@Enum`.
-    pub merged_from: []type = &.{},
+    pub merged_from: []'static type = &.{},
 };
 
 /// Type descriptor for `@Fn(params, return_type, ...)`.
 pub const FnInfo = struct {
-    pub params: []type,
+    pub params: []'static type,
     pub return_type: type,
     pub variadic: bool = false,
     pub has_self: bool = false,

@@ -540,7 +540,7 @@ pub const CpuFeatureSet = struct {{
 
 /// A CPU model and the features code for it may use
 pub const Cpu = struct {{
-    pub model: []u8,
+    pub model: []'static u8,
     pub features: CpuFeatureSet,
 
     pub const has = fn(&self, feature: CpuFeature): bool {{
