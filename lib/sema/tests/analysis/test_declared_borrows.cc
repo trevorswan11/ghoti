@@ -104,6 +104,20 @@ TEST_CASE("A field of a type parameter, a raw pointer or a value needs no region
               .empty());
 }
 
+TEST_CASE("A field whose type declares several regions warns once, and an opaque type never does") {
+    const auto found{analyzed("const P = struct<'x, 'y> { l: []'x u8, r: []'y u8 };\n"
+                              "pub const S = struct { p: P }; pub let s: S = undefined;")};
+    REQUIRE(found.warnings.size() == 1);
+    CHECK(found.warnings.begin()->get_error() == error::MISSING_REGION);
+    CHECK(found.warnings.begin()->get_fixes().empty());
+    CHECK(warned("const P = struct<'x, 'y> { l: []'x u8, r: []'y u8 };\n"
+                 "pub const S = struct<'r> { p: P<'r, 'r> }; pub let s: S = undefined;")
+              .empty());
+    CHECK(warned("pub const O = opaque { pub const f = fn(x: &i32): i32 { return *x; }; };\n"
+                 "pub const g = fn(o: ^O): i32 { _ = o; return O.f(&1); };")
+              .empty());
+}
+
 TEST_CASE("Reading memory a value owns borrows the value") {
     const auto [source, expected]{GENERATE(table<std::string_view, std::vector<error>>({
         {"pub const f = fn(b: []mut u8): []u8 { let l = made(b); return l.items; };",

@@ -512,10 +512,10 @@ auto region_slots::read_nominal(const reading&            in,
 
     const auto declared{declared_count(n)};
     for (usize i{0}; i < declared; ++i) {
-        out.emplace_back(regions.size() == declared ? term_of(*in.u, regions[i])
-                         // A type takes all of its regions or none
-                         : declared == 1 ? region_term{.at = named}
-                                         : region_term{});
+        out.emplace_back(regions.size() == declared
+                             ? term_of(*in.u, regions[i])
+                             // A type takes all of its regions or none
+                             : region_term{.at = named, .partial = declared > 1});
     }
     if (borrows_unnamed(n) != hidden_borrow::NONE) {
         out.emplace_back<region_term>({.unnamed = true});
@@ -1003,7 +1003,7 @@ auto region_slots::unmet_requirement(const signature_regions& given,
 auto region_slots::site_of(const unit& u, const region_term& term)
     -> stdx::option<sema::region_site> {
     using site = sema::region_site::kind;
-    if (term.what != term_kind::UNWRITTEN || !term.at) { return stdx::none; }
+    if (term.what != term_kind::UNWRITTEN || !term.at || term.partial) { return stdx::none; }
     const auto& m{*u.uir};
     const auto& tree{u.source->ast};
     const auto& src{m.src_of(*term.at)};
@@ -1032,8 +1032,11 @@ auto region_slots::check_fields(const nominal& n) -> void {
     if (t != tag::struct_decl && t != tag::union_decl) { return; }
     const auto& u{*n.owner};
     const auto& tree{u.source->ast};
-    const auto  names{t == tag::struct_decl ? n.type->get_data().as<types::struct_t>().field_names
-                                            : n.type->get_data().as<types::union_t>().field_names};
+    // An `opaque { ... }` is declared like a struct, and has no fields
+    const auto st{n.type->get_data().as_opt<types::struct_t>()};
+    const auto un{n.type->get_data().as_opt<types::union_t>()};
+    if (!st && !un) { return; }
+    const auto names{st ? st->field_names : un->field_names};
 
     // A constructor's own list holds the regions of the type it makes
     const auto list_of{[&](inst_id inst) {
@@ -1058,9 +1061,13 @@ auto region_slots::check_fields(const nominal& n) -> void {
     const auto list{list_of(made ? n.creator->func : n.inst)};
 
     for (usize i{0}; i < names.size(); ++i) {
+        stdx::option<inst_id> last;
         for (const auto& term : field_terms(n, i)) {
-            const auto site{site_of(u, term)};
-            if (!site) { continue; }
+            // One type's regions are all missing together
+            if (term.what != term_kind::UNWRITTEN || !term.at || last == term.at) { continue; }
+            last = term.at;
+            std::vector<sema::region_site> sites;
+            if (const auto site{site_of(u, term)}) { sites.emplace_back(*site); }
             // A region the type has already is the likely one
             std::vector<diagnostic_fix> fixes;
             const auto                  known{list && !list->declared.empty()};
@@ -1068,9 +1075,8 @@ auto region_slots::check_fields(const nominal& n) -> void {
             for (const auto& [region, declared_in] :
                  {std::pair{name, known ? stdx::none : list},
                   std::pair{std::string_view{"self"}, stdx::option<sema::region_list>{}}}) {
-                if (!known && region != "self" && !list) { continue; }
-                if (auto fix{sema::name_region_fix(
-                        *u.source, gsl::span{&*site, 1}, region, declared_in)}) {
+                if (sites.empty() || (!known && region != "self" && !list)) { continue; }
+                if (auto fix{sema::name_region_fix(*u.source, sites, region, declared_in)}) {
                     fixes.emplace_back(std::move(*fix));
                 }
             }

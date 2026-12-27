@@ -1008,6 +1008,7 @@ class borrow_check {
         -> void {
         const auto held{loans_at(p)};
         for (usize i{0}; i < loans.size() && i < held.size(); ++i) {
+            if (i < p.owned.size() && p.owned[i]) { continue; }
             stdx::option<u32> wanted;
             for (const auto known : held[i]) {
                 if (const auto region{loans_[known].region}) { wanted = region; }

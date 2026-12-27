@@ -64,6 +64,8 @@ struct region_term {
     stdx::option<inst_id> at{};
     // Whether it stands for fields that name no region, which a signature can't name either
     bool unnamed{false};
+    // Whether its type declares others too, which naming this one alone would leave out
+    bool partial{false};
     // Whether it is a name from around the declaration, as an interface's associated type is
     bool outer{false};
 
