@@ -115,11 +115,11 @@
     // 8. Dupe slice
     let mut original = [5uz]i32{ 10, 20, 30, 40, 50 };
     match (allocator.dupe(i32, original[..])) {
-        .ok(|dup|) => {
-            defer allocator.free(dup);
-            testing.expect_equal(dup.len, 5uz)?;
-            testing.expect_not_equal(dup.ptr, ^mut original[0uz])?;
-            for (dup, 0..) |v, i| {
+        .ok(|mut dup|) => {
+            defer dup.deinit();
+            testing.expect_equal(dup.items.len, 5uz)?;
+            testing.expect_not_equal(dup.items.ptr, ^mut original[0uz])?;
+            for (dup.items, 0..) |v, i| {
                 testing.expect_equal(v, original[i])?;
             }
         },
@@ -129,13 +129,13 @@
     // 9. DupeZ null-terminated slice
     let text: []u8 = "ghoti-allocator";
     match (allocator.dupeZ(u8, text)) {
-        .ok(|z|) => {
-            defer allocator.free(z);
-            testing.expect_equal(z.len, text.len)?;
-            for (z, 0..) |c, i| {
+        .ok(|mut z|) => {
+            defer z.deinit();
+            testing.expect_equal(z.items.len, text.len)?;
+            for (z.items, 0..) |c, i| {
                 testing.expect_equal(c, text[i])?;
             }
-            testing.expect_equal(z.ptr[text.len], 0u8)?;
+            testing.expect_equal(z.items.ptr[text.len], 0u8)?;
         },
         .err => testing.fail("dupeZ failed")?,
     }

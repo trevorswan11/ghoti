@@ -761,24 +761,23 @@ pub const buf_print = fn(buf: []mut u8, comptime fmt: []u8, args...): Result([]u
 pub const AllocPrintError = Error || std.mem.AllocError;
 
 /// Formats `fmt` into a newly allocated slice sized to the output using a measuring pass.
-/// The caller owns the returned slice and must free it with `allocator`.
 pub const alloc_print = fn(
     allocator: std.mem.Allocator,
     comptime fmt: []u8,
     args...,
-): Result([]mut u8, AllocPrintError) {
+): Result(std.Box([]u8), AllocPrintError) {
     let buf = allocator.alloc(u8, count(fmt, args...))?;
     errdefer allocator.free(buf);
     _ = buf_print(buf, fmt, args...)?;
-    return .ok(buf);
+    return .ok(.from_owned_slice(allocator, buf));
 };
 
 test alloc_print "allocates exactly the formatted output" {
     let allocator = std.heap.page_allocator;
     match (alloc_print(allocator, "{} + {} = {}", 2, 40, 42)) {
-        .ok(|text|) => {
-            defer allocator.free(text);
-            testing.expect_equal(text, "2 + 40 = 42")?;
+        .ok(|mut text|) => {
+            defer text.deinit();
+            testing.expect_equal(text.items, "2 + 40 = 42")?;
         },
         .err => {
             testing.fail("alloc_print failed")?;

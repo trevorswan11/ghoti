@@ -207,6 +207,17 @@ pub const Allocator = struct {
         };
     };
 
+    /// Allocates room for `len` items of type `T` that hold nothing yet.
+    ///
+    /// Writing an item through the pointer never releases an old one, so this is the memory to use
+    /// for items that own something. `free` it as `@sliceFromPtr(ptr, len)`.
+    pub const alloc_uninit = fn(self, comptime T: type, len: usize): std.Result(
+        ^mut T,
+        AllocError
+    ) {
+        return .ok(self.alloc_with_ret_addr(T, len, @returnAddress())?.ptr);
+    };
+
     /// Allocates `layout.size` undefined bytes aligned to `layout.align`, for memory
     /// whose shape is only known at runtime, like one block holding several arrays.
     /// Call `free_layout` with the result and the same `layout` to free it.
@@ -399,16 +410,21 @@ pub const Allocator = struct {
         return .ok(new_mem);
     };
 
-    /// Copies `slice` to newly allocated memory. Caller owns the memory.
-    pub const dupe = fn(self, comptime T: type, slice: []T): std.Result([]mut T, AllocError) {
+    /// Copies `slice` to newly allocated memory.
+    pub const dupe = fn(self, comptime T: type, slice: []T): std.Result(
+        std.Box([]T),
+        AllocError,
+    ) where T: std.Copy {
         let new_buf = self.alloc_with_ret_addr(T, slice.len, @returnAddress())?;
         @memcpy(new_buf, slice);
-        return .ok(new_buf);
+        return .ok(.from_owned_slice(self, new_buf));
     };
 
     /// Copies `slice` to newly allocated memory and appends a null terminator.
-    /// Caller owns the returned slice.
-    pub const dupeZ = fn(self, comptime T: type, slice: []T): std.Result([:0]mut T, AllocError) {
+    pub const dupeZ = fn(self, comptime T: type, slice: []T): std.Result(
+        std.Box([:0]T),
+        AllocError,
+    ) where T: std.Copy {
         let .{ |len_with_null|, |len_with_null_overflowed| } = @addWithOverflow(slice.len, 1uz);
         if (len_with_null_overflowed) {
             return .err(.out_of_memory);
@@ -419,7 +435,7 @@ pub const Allocator = struct {
 
         // Reinterpret as a sentinel-terminated slice excluding the terminator from `len`.
         let mut terminated = new_buf[..slice.len];
-        return .ok(*@ptrCast(^mut [:0]mut T, ^mut terminated));
+        return .ok(.from_owned_slice(self, *@ptrCast(^mut [:0]mut T, ^mut terminated)));
     };
 };
 
@@ -500,12 +516,12 @@ test Allocator "crosses threads as a handle" {
             a.free(grown);
             sites.free = self.last_free;
 
-            let d = a.dupe(u8, "ghoti")?;
+            let mut d = a.dupe(u8, "ghoti")?;
             sites.dupe = self.last_alloc;
-            a.free(d);
-            let z = a.dupeZ(u8, "ghoti")?;
+            d.deinit();
+            let mut z = a.dupeZ(u8, "ghoti")?;
             sites.dupeZ = self.last_alloc;
-            a.free(z);
+            z.deinit();
 
             let layout: Layout = .from_size_align(24uz + variant, 16);
             let l = a.alloc_layout(layout)?;
@@ -590,18 +606,29 @@ test Allocator "crosses threads as a handle" {
     test Allocator "free of a sentinel slice releases the terminator" {
         let mut state: FailingAllocator(.{}) = .new(std.heap.page_allocator);
         let a = state.allocator();
-        let z = a.dupeZ(u8, "abc")?;
+        let mut z = a.dupeZ(u8, "abc")?;
         testing.expect_equal(state.allocated_bytes, 4uz)?;
-        a.free(z);
+        z.deinit();
         testing.expect_equal(state.freed_bytes, 4uz)?;
 
-        let empty = a.dupeZ(u8, "")?;
-        testing.expect_equal(empty.len, 0uz)?;
-        a.free(empty);
+        let mut empty = a.dupeZ(u8, "")?;
+        testing.expect_equal(empty.items.len, 0uz)?;
+        empty.deinit();
         testing.expect(
             state.allocated_bytes == state.freed_bytes,
             "empty dupeZ still owns its terminator",
         )?;
+    }
+
+    test Allocator "alloc_uninit gives memory that is written through its pointer" {
+        let a = std.testing.allocator;
+        let raw = a.alloc_uninit(u32, 3)?;
+        for (0..3) |i| {
+            raw[i] = @intCast(u32, i) * 2;
+        }
+        let items = @sliceFromPtr(raw, 3);
+        defer a.free(items);
+        testing.expect_equal(items, &.{ 0, 2, 4 })?;
     }
 
     test Allocator "alloc_layout honours the layout's alignment" {
@@ -661,11 +688,11 @@ test Allocator "crosses threads as a handle" {
         a.destroy(e);
 
         let empty: []u8 = "";
-        let d = a.dupe(u8, empty)?;
-        testing.expect_equal(d.len, 0uz)?;
-        a.free(d);
+        let mut d = a.dupe(u8, empty)?;
+        testing.expect_equal(d.items.len, 0uz)?;
+        d.deinit();
 
-        let r = a.realloc(d, 0uz)?;
+        let r = a.realloc(d.items, 0uz)?;
         testing.expect_equal(r.len, 0uz)?;
 
         testing.expect(!state.has_induced_failure, "nothing reached the implementation")?;

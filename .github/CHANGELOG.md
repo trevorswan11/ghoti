@@ -2561,3 +2561,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A type that implements `std.Deinit` or `std.Clone` and allocates keeps its own allocator, since neither method is given one
     - Each is 16 bytes larger on a 64-bit target, so an `ArrayList(u8)` is 40 bytes
     - `clear_with`, `truncate_with` and `retain_with` are gone, as `clear`, `truncate` and `retain` do the same
+- `std.Box(T)` owns one value on the heap, and `std.Box([]T)` or `std.Box([:0]T)` a whole slice (#1674). Each keeps its allocator, and `deinit` releases what it holds
+    - `Box(T).new(alloc, value)`, `get()` and `into_inner()`. A slice's has `.items`, and `into_list()` turns it into an `ArrayList` without copying, as `list.into_box()` does back
+    - A `Box([]u8)` can be a map's key, which a plain `[]u8` finds
+    - **Breaking:** `std.fmt.alloc_print`, `std.mem.join`, `Allocator.dupe` and `Allocator.dupeZ` return one, so `alloc.free(text)` is `text.deinit()` and the bytes are `text.items`. `into_owned_slice()` gives the bare slice
+    - **Breaking:** `join`, `dupe` and `dupeZ` take only `Copy` items, since they copied what other items owned
+- `Allocator.alloc_uninit(T, n)` gives a `^mut T` to `n` items that hold nothing yet, for writing items that own something (#1674)
+- Fixed: `ArrayList.into_owned_slice` copied a list that was exactly full when the allocator couldn't remap it

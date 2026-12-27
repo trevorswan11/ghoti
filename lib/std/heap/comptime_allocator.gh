@@ -114,17 +114,17 @@ test ComptimeAllocator "create and destroy" {
 
 @[testing] const joined = fn(allocator: std.mem.Allocator): std.Result([]u8, std.AnyError) {
     let parts: [3][]u8 = .{ "a", "bc", "def" };
-    return .ok(std.mem.join(u8, allocator, "/", parts[..])?);
+    return .ok(std.mem.join(u8, allocator, "/", parts[..])?.items);
 };
 
 @[testing] const duped = fn(allocator: std.mem.Allocator): std.Result([:0]u8, std.AnyError) {
-    let plain = allocator.dupe(u8, "hey")?;
-    defer allocator.free(plain);
-    return .ok(allocator.dupeZ(u8, plain)?);
+    let mut plain = allocator.dupe(u8, "hey")?;
+    defer plain.deinit();
+    return .ok(allocator.dupeZ(u8, plain.items)?.items);
 };
 
 @[testing] const printed = fn(allocator: std.mem.Allocator): std.Result([]u8, std.AnyError) {
-    return .ok(std.fmt.alloc_print(allocator, "{} + {} = {}", 2, 40, 42)?);
+    return .ok(std.fmt.alloc_print(allocator, "{} + {} = {}", 2, 40, 42)?.items);
 };
 
 test ComptimeAllocator "std's allocating functions run at compile time" {

@@ -107,6 +107,10 @@ const AllocError = mem.AllocError;
         /// May invalidate existing element pointers if reallocation is required.
         pub const into_owned_slice = fn(&mut self): Result([]mut T) {
             let old_memory = self.allocated();
+            if (self.items.len == self.capacity) {
+                self = .new(self.allocator);
+                return .ok(old_memory);
+            }
             if (self.allocator.remap(old_memory, self.items.len)) |new_items| {
                 self = .new(self.allocator);
                 return .ok(new_items);
@@ -117,6 +121,13 @@ const AllocError = mem.AllocError;
             self.allocator.free(old_memory);
             self = .new(self.allocator);
             return .ok(new_memory);
+        };
+
+        /// Transfers ownership of the elements to a `std.Box` and resets the list.
+        /// May invalidate existing element pointers if reallocation is required.
+        pub const into_box = fn(&mut self): Result(std.Box([]T)) {
+            let allocator = self.allocator;
+            return .ok(.from_owned_slice(allocator, self.into_owned_slice()?));
         };
 
         /// Appends `item` to the end of the list in amortized O(1) time.
