@@ -861,42 +861,35 @@ test HashSet "void makes at most one value" {
 }
 
 /// A set whose values are allocated, so the leak check catches any it drops.
-@[testing] const Owned = HashSet([]mut u8);
+@[testing] const Owned = HashSet(std.Box([]u8));
 
-@[testing] const own = fn(s: []u8): Result([]mut u8, AllocError) {
+@[testing] const own = fn(s: []u8): Result(std.Box([]u8), AllocError) {
     return testing.allocator.dupe(u8, s);
-};
-
-/// Frees every value, leaving the set's own allocation.
-@[testing] const free_values = fn(set: &mut Owned): void {
-    for (set.iter()) |value| {
-        testing.allocator.free(value);
-    }
-    set.clear();
 };
 
 test HashSet "owned values: insert, replace and take" {
     let mut set: Owned = .new(testing.allocator);
     defer set.deinit();
-    defer free_values(&mut set);
     testing.expect(set.insert(own("a")?)?)?;
 
-    // An equal value isn't stored, so it's the caller's to free
-    let again = own("a")?;
-    testing.expect(!set.insert(again)?)?;
-    testing.allocator.free(again);
+    // An equal value isn't stored, and is released
+    testing.expect(!set.insert(own("a")?)?)?;
 
     // `replace` stores the new value and hands back the old one
     let fresh = own("a")?;
-    let old = set.replace(fresh)?.unwrap();
-    testing.expect(old.ptr != fresh.ptr and set.get(fresh).unwrap().ptr == fresh.ptr)?;
-    testing.allocator.free(old);
+    let at = fresh.items.ptr;
+    let mut old = set.replace(move fresh)?.unwrap();
+    defer old.deinit();
+    let a: []u8 = "a";
+    testing.expect(old.items.ptr != at and set.get(a).unwrap().items.ptr == at)?;
     testing.expect(set.replace(own("b")?)?.is_none())?;
 
-    // `take` hands back the stored value
+    // `take` hands back the stored value, and `remove` releases it
     let b: []u8 = "b";
-    testing.allocator.free(set.take(b).unwrap());
-    testing.expect_equal(set.len(), 1)?;
+    let mut taken = set.take(b).unwrap();
+    testing.expect_equal(taken.items, "b")?;
+    taken.deinit();
+    testing.expect(set.remove(a) and set.is_empty())?;
     set.verify()?;
 }
 
@@ -908,28 +901,28 @@ test HashSet "owned values: entries, retain and drain" {
         _ = set.insert(own(name)?)?;
     }
 
-    let key = own("a")?;
-    match (set.entry(key)?) {
+    match (set.entry(own("a")?)?) {
         .occupied(|occupied|) => {
-            testing.allocator.free(key);
-            testing.allocator.free(occupied.remove());
+            let mut value = occupied.remove();
+            value.deinit();
         },
         .vacant => testing.expect(false)?,
     }
     match (set.entry(own("e")?)?) {
         .occupied => testing.expect(false)?,
-        .vacant(|vacant|) => testing.allocator.free(vacant.into_value()),
+        .vacant(|vacant|) => {
+            let mut value = vacant.into_value();
+            value.deinit();
+        },
     }
 
-    set.retain(fn(value: &[]mut u8): bool {
-        if (value.len != 2) return true;
-        testing.allocator.free(value);
-        return false;
+    set.retain(fn(value: &std.Box([]u8)): bool {
+        return value.items.len != 2;
     });
     testing.expect_equal(set.len(), 2)?;
 
-    for (set.drain()) |value| {
-        testing.allocator.free(value);
+    for (set.drain()) |mut value| {
+        value.deinit();
     }
     testing.expect(set.is_empty())?;
 }

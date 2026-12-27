@@ -522,7 +522,6 @@ test ends_with {
 
 /// Joins `slices` into a newly allocated slice, inserting `separator` between
 /// adjacent elements.
-/// - The caller owns the returned slice.
 /// - An empty `separator` concatenates the slices directly.
 /// - Time complexity: O(total length).
 pub const join = fn(
@@ -530,7 +529,7 @@ pub const join = fn(
     alloc: Allocator,
     separator: []T,
     slices: [][]T,
-): std.Result([]mut T, AllocError) {
+): std.Result(std.Box([]T), AllocError) where T: std.Copy {
     let mut len = 0uz;
     for (slices) |slice| {
         let .{ |sum|, |overflowed| } = @addWithOverflow(len, slice.len);
@@ -555,23 +554,23 @@ pub const join = fn(
         @memcpy(out[at..at + slice.len], slice);
         at += slice.len;
     }
-    return .ok(out);
+    return .ok(.from_owned_slice(alloc, out));
 };
 
 test join "puts the separator between each two" {
     let alloc = std.testing.allocator;
     let parts: [3][]u8 = .{ "/nix/store", "raylib", "include" };
-    let path = join(u8, alloc, "/", parts[..])?;
-    defer alloc.free(path);
-    testing.expect(eql(u8, path, "/nix/store/raylib/include"))?;
+    let mut path = join(u8, alloc, "/", parts[..])?;
+    defer path.deinit();
+    testing.expect(eql(u8, path.items, "/nix/store/raylib/include"))?;
 }
 
 test join "with no separator, concatenates" {
     let alloc = std.testing.allocator;
     let parts: [2][]u8 = .{ "abc", "def" };
-    let both = join(u8, alloc, "", parts[..])?;
-    defer alloc.free(both);
-    testing.expect(eql(u8, both, "abcdef"))?;
+    let mut both = join(u8, alloc, "", parts[..])?;
+    defer both.deinit();
+    testing.expect(eql(u8, both.items, "abcdef"))?;
 }
 
 test join "any element type, empty slices included" {
@@ -581,23 +580,23 @@ test join "any element type, empty slices included" {
     let c: [1]i32 = .{ 3 };
     let sep: [1]i32 = .{ 0 };
     let parts: [3][]i32 = .{ a[..], b[..], c[..] };
-    let joined = join(i32, alloc, sep[..], parts[..])?;
-    defer alloc.free(joined);
+    let mut joined = join(i32, alloc, sep[..], parts[..])?;
+    defer joined.deinit();
     let want: [5]i32 = .{ 1, 2, 0, 0, 3 };
-    testing.expect(eql(i32, joined, want[..]))?;
+    testing.expect(eql(i32, joined.items, want[..]))?;
 }
 
 test join "nothing to join, or one slice" {
     let alloc = std.testing.allocator;
     let none: [0][]u8 = .{};
-    let empty = join(u8, alloc, ", ", none[..])?;
-    defer alloc.free(empty);
-    testing.expect_equal(empty.len, 0uz)?;
+    let mut empty = join(u8, alloc, ", ", none[..])?;
+    defer empty.deinit();
+    testing.expect_equal(empty.items.len, 0uz)?;
 
     let one: [1][]u8 = .{ "solo" };
-    let solo = join(u8, alloc, ", ", one[..])?;
-    defer alloc.free(solo);
-    testing.expect(eql(u8, solo, "solo"))?;
+    let mut solo = join(u8, alloc, ", ", one[..])?;
+    defer solo.deinit();
+    testing.expect(eql(u8, solo.items, "solo"))?;
 }
 
 /// Reads an integer from the leading bytes of `bytes` in the given byte order.

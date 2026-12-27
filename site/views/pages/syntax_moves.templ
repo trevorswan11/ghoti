@@ -172,7 +172,14 @@ std.mem.swap(&mut a, &mut b);` }
 				<li>A derived one is an error where the fields don't show what the type owns, as in <code>{ "@[move_only] struct { fd: i32 }" }</code></li>
 			</ul>
 		</li>
-		<li>In std, the owning types are move-only: <code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code>, <code>HashTable</code>, <code>std.io.File</code>, the sockets, and the event loop's <code>Loop</code>, <code>Task</code> and <code>Group</code></li>
+		<li>
+			<code>{ "std.Box(T)" }</code> owns one value on the heap, and <code>{ "std.Box([]T)" }</code> a slice. A field, a map's key or a result that owns its bytes is a <code>{ "std.Box([]u8)" }</code>, since a plain <code>{ "[]mut u8" }</code> doesn't say who frees it
+			<ul>
+				<li><code>{ "std.fmt.alloc_print" }</code>, <code>{ "std.mem.join" }</code> and <code>{ "Allocator.dupe" }</code> return one. The slice is its <code>.items</code></li>
+				<li><code>{ "text.into_list()" }</code> and <code>{ "list.into_box()" }</code> turn one into a list and back</li>
+			</ul>
+		</li>
+		<li>In std, the owning types are move-only: <code>Box</code>, <code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code>, <code>HashTable</code>, <code>std.io.File</code>, the sockets, and the event loop's <code>Loop</code>, <code>Task</code> and <code>Group</code></li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">

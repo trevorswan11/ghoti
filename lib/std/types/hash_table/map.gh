@@ -1025,83 +1025,78 @@ test HashMap "a failed insert leaves the map unchanged" {
 }
 
 /// Duplicates `s` with the test allocator for ownership tests.
-@[testing] const own = fn(s: []u8): Result([]mut u8, AllocError) {
+@[testing] const own = fn(s: []u8): Result(std.Box([]u8), AllocError) {
     return testing.allocator.dupe(u8, s);
 };
 
 /// A map whose keys and values are allocated, so the leak check catches any it drops.
-@[testing] const Owned = HashMap([]mut u8, []mut u8);
-
-/// Frees every key and value, leaving the map's own allocation.
-@[testing] const free_entries = fn(map: &mut Owned): void {
-    for (map.iter()) |.{ |key|, |value| }| {
-        testing.allocator.free(key);
-        testing.allocator.free(value);
-    }
-    map.clear();
-};
+@[testing] const Owned = HashMap(std.Box([]u8), std.Box([]u8));
 
 test HashMap "owned keys and values: insert, overwrite and remove_entry" {
     let mut map: Owned = .new(testing.allocator);
     defer map.deinit();
-    defer free_entries(&mut map);
 
     testing.expect(map.insert(own("a")?, own("1")?)?.is_none())?;
     testing.expect(map.insert(own("b")?, own("2")?)?.is_none())?;
 
-    // Overwriting keeps the stored key
-    let again = own("a")?;
-    let old = map.insert(again, own("one")?)?.unwrap();
-    testing.expect(std.mem.eql(u8, old, "1"))?;
-    testing.allocator.free(old);
-    testing.allocator.free(again);
+    // Overwriting keeps the stored key and releases the other
+    let mut old = map.insert(own("a")?, own("one")?)?.unwrap();
+    defer old.deinit();
+    testing.expect_equal(old.items, "1")?;
 
+    // The bytes alone find the key
     let a: []u8 = "a";
-    testing.expect(std.mem.eql(u8, map.get(a).unwrap(), "one"))?;
+    testing.expect_equal(map.get(a).unwrap().items, "one")?;
 
     // `remove_entry` hands back the stored key and value
-    let .{ |key|, |value| } = map.remove_entry(a).unwrap();
-    testing.expect(std.mem.eql(u8, key, "a") and std.mem.eql(u8, value, "one"))?;
-    testing.allocator.free(key);
-    testing.allocator.free(value);
-    testing.expect_equal(map.len(), 1)?;
+    let mut pair = map.remove_entry(a).unwrap();
+    testing.expect_equal(pair.0.items, "a")?;
+    testing.expect_equal(pair.1.items, "one")?;
+    std.release(&mut pair);
+
+    // `remove` hands back the value and releases the key
+    let b: []u8 = "b";
+    let mut two = map.remove(b).unwrap();
+    testing.expect_equal(two.items, "2")?;
+    two.deinit();
+    testing.expect(map.is_empty())?;
     map.verify()?;
 }
 
 test HashMap "owned keys and values: entries" {
     let mut map: Owned = .new(testing.allocator);
     defer map.deinit();
-    defer free_entries(&mut map);
     _ = map.insert(own("k")?, own("v")?)?;
 
-    // An occupied entry doesn't store the key it was given
-    let key = own("k")?;
-    match (map.entry(key)?) {
+    // An occupied entry releases the key it was given
+    match (map.entry(own("k")?)?) {
         .occupied(|occupied|) => {
-            testing.allocator.free(key);
-
-            // `Entry.insert` would drop the old value, so it's freed first
-            testing.allocator.free(occupied.slot());
-            _ = occupied.insert(own("w")?);
+            let mut old = occupied.insert(own("w")?);
+            testing.expect_equal(old.items, "v")?;
+            old.deinit();
         },
         .vacant => testing.expect(false)?,
     }
     let k: []u8 = "k";
-    testing.expect(std.mem.eql(u8, map.get(k).unwrap(), "w"))?;
+    testing.expect_equal(map.get(k).unwrap().items, "w")?;
+
+    // `Entry.insert` releases the value it replaces
+    _ = map.entry(own("k")?)?.insert(own("x")?);
+    testing.expect_equal(map.get(k).unwrap().items, "x")?;
 
     // A vacant entry gives its key back when nothing is inserted
     match (map.entry(own("x")?)?) {
         .occupied => testing.expect(false)?,
-        .vacant(|vacant|) => testing.allocator.free(vacant.into_key()),
+        .vacant(|vacant|) => {
+            let mut key = vacant.into_key();
+            key.deinit();
+        },
     }
 
     // `or_insert_with` makes the value only when the key is missing
     let mut made: usize = 0;
     for (0..2) |_| {
-        let fresh = own("y")?;
-        let entry = map.entry(fresh)?;
-        if (entry == .occupied) testing.allocator.free(fresh);
-        _ = entry.or_insert_with(fn(): []mut u8 {
+        _ = map.entry(own("y")?)?.or_insert_with(fn(): std.Box([]u8) {
             made += 1;
             return own("z").unwrap();
         });
@@ -1109,13 +1104,11 @@ test HashMap "owned keys and values: entries" {
     testing.expect(made == 1 and map.len() == 2)?;
 
     // Removing through the entry hands back what it stored
-    let y = own("y")?;
-    match (map.entry(y)?) {
+    match (map.entry(own("y")?)?) {
         .occupied(|occupied|) => {
-            testing.allocator.free(y);
-            let .{ |stored|, |value| } = occupied.remove_entry();
-            testing.allocator.free(stored);
-            testing.allocator.free(value);
+            let mut pair = occupied.remove_entry();
+            testing.expect_equal(pair.1.items, "z")?;
+            std.release(&mut pair);
         },
         .vacant => testing.expect(false)?,
     }
@@ -1126,16 +1119,14 @@ test HashMap "owned keys and values: entries" {
 test HashMap "owned keys and values: try_insert gives back what it didn't store" {
     let mut map: Owned = .new(testing.allocator);
     defer map.deinit();
-    defer free_entries(&mut map);
     _ = map.try_insert(own("k")?, own("v")?)?;
 
-    let key = own("k")?;
-    match (map.try_insert(key, own("w")?)?) {
+    match (map.try_insert(own("k")?, own("w")?)?) {
         .ok => testing.expect(false)?,
-        .err(|err|) => {
-            testing.expect(std.mem.eql(u8, err.entry.get(), "v"))?;
-            testing.allocator.free(key);
-            testing.allocator.free(err.value);
+        .err(|mut err|) => {
+            testing.expect_equal(err.entry.get().items, "v")?;
+            testing.expect_equal(err.value.items, "w")?;
+            err.value.deinit();
         },
     }
     testing.expect_equal(map.len(), 1)?;
@@ -1149,28 +1140,23 @@ test HashMap "owned keys and values: retain, extract_if and drain" {
         _ = map.insert(own(name)?, own(name)?)?;
     }
 
-    // `retain` frees what it drops from within its predicate
-    map.retain(fn(key: &[]mut u8, value: &mut []mut u8): bool {
-        if (key.len != 1) return true;
-        testing.allocator.free(key);
-        testing.allocator.free(value);
-        return false;
+    // `retain` releases what it drops
+    map.retain(fn(key: &std.Box([]u8), _: &mut std.Box([]u8)): bool {
+        return key.items.len != 1;
     });
     testing.expect_equal(map.len(), 5)?;
 
     // `extract_if` and `drain` hand back what they remove
     let mut extract = map.extract_if();
-    while (extract.next(fn(key: &[]mut u8, _: &mut []mut u8): bool {
-        return key.len % 2 == 0;
-    })) |.{ |key|, |value| }| {
-        testing.allocator.free(key);
-        testing.allocator.free(value);
+    while (extract.next(fn(key: &std.Box([]u8), _: &mut std.Box([]u8)): bool {
+        return key.items.len % 2 == 0;
+    })) |mut pair| {
+        std.release(&mut pair);
     }
     testing.expect_equal(map.len(), 2)?;
 
-    for (map.drain()) |.{ |key|, |value| }| {
-        testing.allocator.free(key);
-        testing.allocator.free(value);
+    for (map.drain()) |mut pair| {
+        std.release(&mut pair);
     }
     testing.expect(map.is_empty())?;
 }
@@ -1216,14 +1202,14 @@ pub const Entry = fn(comptime K: type, comptime V: type): type {
 
         /// Sets the value, inserting the key if it's missing, and returns the entry.
         ///
-        /// An old value must be freed by the caller first.
+        /// The value it replaces is released.
         pub const insert = fn(self, value: V): OccupiedEntry(K, V) {
             return match (self) {
                 .occupied(|occupied|) => {
-                    _ = occupied.insert(value);
+                    deinit_.discard(occupied.insert(move value));
                     return occupied;
                 },
-                .vacant(|vacant|) => vacant.insert_entry(value),
+                .vacant(|vacant|) => vacant.insert_entry(move value),
             };
         };
 

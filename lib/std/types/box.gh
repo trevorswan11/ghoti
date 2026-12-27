@@ -1,0 +1,298 @@
+//! Owning pointers to a single value or a slice, which keep the allocator they came from.
+import std;
+
+import "clone.gh" as clone_;
+import "deinit.gh" as deinit_;
+@[testing] const testing = std.testing;
+
+const Allocator = std.mem.Allocator;
+const AllocError = std.mem.AllocError;
+const Equatable = std.cmp.Equatable;
+const PartialEquatable = std.cmp.PartialEquatable;
+const Equivalent = std.cmp.Equivalent;
+const Hashable = std.hash.Hashable;
+const Hasher = std.hash.Hasher;
+
+/// Owns one heap-allocated `T`, or a whole slice when `T` is `[]Item` or `[:0]Item`.
+///
+/// ```ghoti
+/// let mut node: std.Box(Node) = .new(allocator, .{ .id = 1 })?;
+/// defer node.deinit();
+/// node.get().id = 2;
+///
+/// let mut text: std.Box([]u8) = std.fmt.alloc_print(allocator, "{}", 7)?;
+/// defer text.deinit();
+/// write_all(text.items)?;
+/// ```
+pub const Box = fn(comptime T: type): type {
+    const info = @typeInfo(T);
+    if comptime (info == .slice) {
+        if comptime (info.slice.is_mut) {
+            @compileError(
+                "a `Box` owns its slice, so its items are always mutable; drop the `mut`",
+            );
+        }
+        return SliceBox(info.slice.child, info.slice.sentinel);
+    } else {
+        return ValueBox(T);
+    }
+};
+
+@[move_only] const ValueBox = fn(comptime T: type): type {
+    return struct {
+        ptr: ^mut T,
+        /// Where the value's memory comes from.
+        pub allocator: Allocator,
+
+        const Self = @This();
+
+        /// Moves `value` to memory from `allocator`. On failure, `value` is released.
+        pub const new = fn(allocator: Allocator, value: T): std.Result(Self, AllocError) {
+            errdefer deinit_.discard(move value);
+            let ptr = allocator.create(T)?;
+            *ptr = move value;
+            return .ok(.{ .ptr = ptr, .allocator = allocator });
+        };
+
+        /// Returns a reference to the value.
+        pub const get = fn(&mut? self): &mut? T {
+            return &mut? *self.ptr;
+        };
+
+        /// Frees the memory and returns the value, which the caller now owns.
+        pub const into_inner = fn(self): T {
+            let value = std.mem.read(&*self.ptr);
+            self.allocator.destroy(self.ptr);
+            return value;
+        };
+
+        /// Releases the value, then frees its memory.
+        pub const deinit = fn(&mut self): void {
+            std.release(&mut *self.ptr);
+            self.allocator.destroy(self.ptr);
+        };
+
+        /// Returns a clone of the value in memory of its own, from the same allocator.
+        pub const clone = fn(&self): std.Result(Self, AllocError) where (clone_.is_item(T)) {
+            return Self.new(self.allocator, clone_.clone_item(T, &*self.ptr)?);
+        };
+    };
+};
+
+impl(T: type) std.Deinit for ValueBox(T) {}
+
+impl(T: type) std.Clone for ValueBox(T) where T: std.Clone + std.Deinit, (clone_.is_item(T)) {}
+
+// A box is the only way to its value, so it goes wherever the value may.
+impl(T: type) std.Send for ValueBox(T) where T: std.Send {}
+
+impl(T: type) std.Sync for ValueBox(T) where T: std.Sync {}
+
+impl(T: type) std.Owned for ValueBox(T) where T: std.Owned {}
+
+@[move_only] const SliceBox = fn(comptime T: type, comptime Terminated: bool): type {
+    return struct {
+        /// The slice itself, which `deinit` frees.
+        pub items: Items,
+        /// Where the slice's memory comes from.
+        pub allocator: Allocator,
+
+        const Self = @This();
+        const Items = if (Terminated) [:0]mut T else []mut T;
+
+        /// Takes ownership of `items`, which came from `allocator`.
+        pub const from_owned_slice = fn(allocator: Allocator, items: Items): Self {
+            return .{ .items = items, .allocator = allocator };
+        };
+
+        /// Gives up ownership of the slice, which the caller must free with the box's allocator.
+        pub const into_owned_slice = fn(self): Items {
+            return self.items;
+        };
+
+        /// Turns the box into a list that can grow, without copying.
+        pub const into_list = fn(self): std.ArrayList(T) where (!Terminated) {
+            return .from_owned_slice(self.allocator, self.items);
+        };
+
+        /// Releases every item, then frees the slice.
+        pub const deinit = fn(&mut self): void {
+            if comptime (std.needs_deinit(T)) {
+                for (self.items) |&mut item| {
+                    std.release(item);
+                }
+            }
+            self.allocator.free(self.items);
+        };
+
+        /// Returns a clone of each item in a slice of its own, from the same allocator. If a clone
+        /// fails, the items already cloned are released.
+        pub const clone = fn(&self): std.Result(Self, AllocError) where (clone_.is_item(T)) {
+            if comptime (clone_.copies_item(T)) {
+                return if comptime (Terminated) self.allocator.dupeZ(T, self.items)
+                    else self.allocator.dupe(T, self.items);
+            } else {
+                let made = self.allocator.alloc(T, self.items.len)?;
+                let mut done = 0uz;
+                errdefer {
+                    for (made[..done]) |&mut item| {
+                        std.release(item);
+                    }
+                    self.allocator.free(made);
+                }
+                for (self.items, 0..) |&item, i| {
+                    made[i] = clone_.clone_item(T, item)?;
+                    done += 1;
+                }
+                return .ok(.{ .items = made, .allocator = self.allocator });
+            }
+        };
+    };
+};
+
+impl(T: type, Z: bool) std.Deinit for SliceBox(T, Z) {}
+
+impl(
+    T: type,
+    Z: bool
+) std.Clone for SliceBox(T, Z) where T: std.Clone + std.Deinit, (clone_.is_item(T)) {}
+
+impl(T: type, Z: bool) std.Owned for SliceBox(T, Z) where T: std.Owned {}
+
+// Boxed slices are equal when their items are, and one is found in a map by the items alone.
+impl(T: type, Z: bool) Equatable for SliceBox(T, Z) where T: Equatable {}
+
+impl(T: type, Z: bool) PartialEquatable for SliceBox(T, Z) where T: Equatable {
+    pub const eq = fn(&self, other: &SliceBox(T, Z)): bool {
+        return std.mem.eql(T, self.items, other.items);
+    };
+}
+
+impl(T: type, Z: bool) Hashable for SliceBox(T, Z) where T: Hashable {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        self.items.hash(hasher);
+    };
+}
+
+impl(T: type, Z: bool) Equivalent(SliceBox(T, Z)) for []T where T: Equatable {
+    pub const equivalent = fn(&self, key: &SliceBox(T, Z)): bool {
+        return std.mem.eql(T, self, key.items);
+    };
+}
+
+@[testing, move_only] const Counted = struct { id: u32, at: ^mut u32 };
+
+@[testing] impl std.Deinit for Counted {
+    pub const deinit = fn(&mut self): void {
+        *self.at += self.id;
+    };
+}
+
+test Box "owns one value, and gives it back" {
+    let alloc = testing.allocator;
+    let mut number: Box(u32) = .new(alloc, 4)?;
+    number.get() += 1;
+    let mut copy = number.clone()?;
+    testing.expect_equal(number.into_inner(), 5)?;
+    testing.expect_equal(*copy.get(), 5)?;
+    copy.deinit();
+}
+
+test Box "releases what it holds" {
+    let alloc = testing.allocator;
+    let mut released: u32 = 0;
+    let mut one: Box(Counted) = .new(alloc, .{ .id = 1, .at = ^mut released })?;
+    one.deinit();
+    testing.expect_equal(released, 1)?;
+
+    let mut list: std.ArrayList(Counted) = .new(alloc);
+    for (0..3) |_| {
+        list.push(.{ .id = 10, .at = ^mut released })?;
+    }
+    let mut many = list.into_box()?;
+    testing.expect_equal(many.items.len, 3)?;
+    many.deinit();
+    testing.expect_equal(released, 31)?;
+
+    // A value there was no memory for is released too.
+    let mut failing: testing.FailingAllocator(.{ .fail_index = .some(0uz) }) = .new(alloc);
+    let refused = Box(Counted).new(failing.allocator(), .{ .id = 100, .at = ^mut released });
+    testing.expect(refused.is_err())?;
+    testing.expect_equal(released, 131)?;
+}
+
+test Box "nests, and is moved whole" {
+    let alloc = testing.allocator;
+    let inner: Box([]u8) = alloc.dupe(u8, "abc")?;
+    let mut outer: Box(Box([]u8)) = .new(alloc, move inner)?;
+    defer outer.deinit();
+    let mut copy = outer.clone()?;
+    defer copy.deinit();
+    copy.get().items[0] = 'z';
+    testing.expect_equal(outer.get().items, "abc")?;
+    testing.expect_equal(copy.get().items, "zbc")?;
+}
+
+test Box "of a slice turns into a list and back" {
+    let text = testing.allocator.dupe(u8, "abc")?;
+    let at = text.items.ptr;
+    let mut list = text.into_list();
+    testing.expect(list.items.ptr == at)?;
+    list.push('d')?;
+    let mut back = list.into_box()?;
+    defer back.deinit();
+    testing.expect_equal(back.items, "abcd")?;
+}
+
+test Box "of a terminated slice frees the terminator with it" {
+    let mut state: testing.FailingAllocator(.{}) = .new(testing.allocator);
+    let mut name: Box([:0]u8) = state.allocator().dupeZ(u8, "abc")?;
+    let mut copy = name.clone()?;
+    testing.expect_equal(copy.items.ptr[3], 0)?;
+    copy.deinit();
+    name.deinit();
+    testing.expect_equal(state.allocated_bytes, state.freed_bytes)?;
+}
+
+test Box "clones item by item, releasing what it made when one fails" {
+    const CLONES = 3;
+    unroll for (0uz..CLONES + 1) |n| {
+        // The original makes 5: the list's one, a slice for each item, and the box's own.
+        let mut failing: testing.FailingAllocator(.{ .fail_index = .some(4 + n) }) =
+            .new(testing.allocator);
+        let alloc = failing.allocator();
+        let mut parts: std.ArrayList(Box([]u8)) = .with_capacity(alloc, 2)?;
+        for (0..2) |_| {
+            parts.push_assume_capacity(alloc.dupe(u8, "ab")?);
+        }
+        let mut whole: Box(std.ArrayList(Box([]u8))) = .new(alloc, move parts)?;
+        defer whole.deinit();
+        match (whole.get().clone()) {
+            .ok(|mut copy|) => {
+                copy.deinit();
+                testing.expect_equal(n, CLONES)?;
+            },
+            .err => testing.expect(n < CLONES)?,
+        }
+    }
+}
+
+test Box "goes where what it holds may" {
+    comptime testing.expect(@implements(Box([]u8), std.Send))?;
+    comptime testing.expect(@implements(Box([]u8), std.Owned))?;
+    comptime testing.expect(@implements(Box(u32), std.Sync))?;
+    comptime testing.expect(@implements(Box(u32), std.Clone))?;
+    comptime testing.expect(!@implements(Box(^u8), std.Send))?;
+    comptime testing.expect(!@implements(Box([]u8), std.Copy))?;
+    comptime testing.expect(!@implements(Box([][]u8), std.Owned))?;
+    comptime testing.expect_equal(@sizeOf(Box([]u8)), 4 * @sizeOf(usize))?;
+}
+
+test Box "isn't written with a mutable slice" {
+    testing.expect_equal(
+        @compileErrors({
+            _ = @sizeOf(Box([]mut u8));
+        }),
+        &.{ .compile_error_reached },
+    )?;
+}
