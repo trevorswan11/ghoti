@@ -88,7 +88,7 @@ impl(T: type, L: type) std.Deinit for MutexOver(T, L) where T: std.Deinit, L: Lo
             if (@runtimeSafety() and !self.held) {
                 @panic("a guard was asked for its value after it let go of the lock");
             }
-            return &mut *self.value;
+            return @refFromPtr(self.value);
         };
 
         /// Releases the lock if this guard still holds it.

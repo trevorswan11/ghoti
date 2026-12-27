@@ -132,7 +132,7 @@ test block_on "runs futures at compile time too" {
     let slot = alloc.create(@TypeOf(depth(alloc, n - 1))).unwrap();
     defer alloc.destroy(slot);
     *slot = depth(alloc, n - 1);
-    let inner: &mut dyn Future(Output = u32) = &mut *slot;
+    let inner: &mut dyn Future(Output = u32) = @refFromPtr(slot);
     return 1 + inner.await;
 };
 

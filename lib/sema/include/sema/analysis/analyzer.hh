@@ -678,6 +678,9 @@ class analyzer {
     [[nodiscard]] auto analyze_elem_val(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_elem_ptr(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand>;
+    // Checks that only `@refFromPtr` makes a reference out of a raw pointer
+    [[nodiscard]] auto check_ref_source(ref place, u32 bits, const source& src) -> result<void>;
+    [[nodiscard]] auto report_not_a_pointer(const source& src) -> stdx::err<stop>;
     [[nodiscard]] auto addressed_local(ref operand_ref, const source& src)
         -> stdx::option<local_address>;
     // `^x` of a known value inside a `const` initializer, which a local binding's address breaks

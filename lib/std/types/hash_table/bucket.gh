@@ -419,7 +419,7 @@ pub const Bucket = fn(comptime T: type): type {
         ///
         /// It is invalidated when the table resizes or is freed.
         @[inline(.always)] pub const as_ref = fn(self): &mut T {
-            return &mut *self.as_ptr();
+            return @refFromPtr(self.as_ptr());
         };
     };
 };

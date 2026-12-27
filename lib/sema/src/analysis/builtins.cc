@@ -313,6 +313,10 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::VOLATILE_CAST:
     case builtin_t::SLICE_FROM_PTR:
     case builtin_t::SPLAT:            return builtin_cast(inst, which, args);
+    case builtin_t::REF_FROM_PTR:
+        // AstGen lowers one given a value to a `ref_of`
+        TRY(expect_arity(args, 1, src));
+        return report_not_a_pointer(src);
     case builtin_t::REDUCE:           return vectors{*this}.builtin_reduce(args, src);
     case builtin_t::SELECT:           return vectors{*this}.builtin_select(args, src);
     case builtin_t::SHUFFLE:          return vectors{*this}.builtin_shuffle(args, src);

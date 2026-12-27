@@ -106,7 +106,9 @@ const Job = fn(comptime B: type): type where B: Backend {
             B.wake_all(&job.done);
             // The scope may return as soon as `pending` reaches zero, so do not dereference it
             // after.
-            if (pending != nullptr and pending.fetch_sub(1, .acq_rel) == 1) B.wake_all(&*pending);
+            if (pending != nullptr and pending.fetch_sub(1, .acq_rel) == 1) B.wake_all(@refFromPtr(
+                pending,
+            ));
             job.release();
         };
 

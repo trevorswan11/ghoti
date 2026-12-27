@@ -157,7 +157,7 @@ pub const Atomic = fn(comptime T: type): type {
         /// access.
         pub const get_mut = fn(&mut self): &mut T {
             if comptime (IS_ENUM) {
-                return &mut *@ptrCast(^mut T, ^mut self.value);
+                return @refFromPtr(@ptrCast(^mut T, ^mut self.value));
             } else {
                 return &mut self.value;
             }

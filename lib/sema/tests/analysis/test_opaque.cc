@@ -66,7 +66,7 @@ TEST_CASE("A declared opaque has members and implements interfaces") {
         pub const f = fn(file: ^mut File): i32 {
             comptime { @assert(File.limit == 8); }
             let erased: ^mut dyn Closer = file;
-            return file.close() + shut_any(&mut *file) + erased.shut();
+            return file.close() + shut_any(@refFromPtr(file)) + erased.shut();
         };
     )");
 }

@@ -43,7 +43,7 @@ const List = fn(comptime T: type): type {
 
         const Self = @This();
         pub const pop = fn(&mut self): T { return *self.at; };
-        pub const last = fn(&self): &T { return &*self.at; };
+        pub const last = fn(&self): &T { return @refFromPtr(self.at); };
         pub const both = fn(self, other: Self): T { _ = other; return *self.at; };
     };
 };

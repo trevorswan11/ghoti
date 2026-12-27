@@ -252,6 +252,7 @@ enum : u32 {
         << 11, // field_val: a lowering's reach into `builtin`, which sees its private helpers
     REBORROW = 1U << 9,  // ref_of: a reference already held is passed on as it is
     LENIENT  = 1U << 10, // ref_of: `&mut` where the place may be written, `&` where it may not
+    FROM_PTR = 1U << 12, // ref_of: `@refFromPtr`, whose operand is a raw pointer dereferenced
 
     // fn_type, func
     VARIADIC      = 1U << 0,
