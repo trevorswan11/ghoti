@@ -119,10 +119,10 @@ pub const Config = struct {
     pub slab_len: usize = 65536uz,
     /// Invoked when a safety violation is detected. The faulting operation is then ignored.
     /// It runs with the allocator's lock held, so it may not allocate through it.
-    pub on_safety_error: fn(report: SafetyReport): void = default_safety_handler,
+    pub on_safety_error: dyn Fn(report: SafetyReport): void = default_safety_handler,
     /// Invoked by `deinit` once for each leaked allocation (requires `safety`).
     /// It runs with the allocator's lock held, so it may not allocate through it.
-    pub on_leak: fn(leak: Leak): void = default_leak_handler,
+    pub on_leak: dyn Fn(leak: Leak): void = default_leak_handler,
     /// Protects every allocator call with a mutex for concurrent multi-threaded use. Disable to
     /// avoid locking overhead when used from a single thread.
     pub thread_safe: bool = true,

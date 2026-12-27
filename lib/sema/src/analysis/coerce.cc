@@ -540,7 +540,7 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     }
 
     // The address of memory holding a `fn` gives a `^fn` the callable held there
-    if (types::is_fn_slot_pointer(from) && types::is_fat_callable(target) &&
+    if (types::is_fn_slot_pointer(from) && types::is_nullable_fn(target) &&
         types::is_assignable(from, target)) {
         if (is_comptime()) {
             const auto held{TRY(comptime_deref(op, src))};
@@ -1190,7 +1190,7 @@ auto analyzer::coerce_to(const operand&  op,
                                         ctx.type_display_name(comp_.constants().type_at(*known))));
     }
 
-    // A reference to a closure is the environment an erased `fn` holds
+    // A reference to a closure is the environment a `dyn Fn` holds
     if (const auto referent{types::pointee_of(from)};
         from.get_kind() == types::type_kind::REFERENCE && !is_comptime() && referent &&
         (comp_.closure_body(*referent) || comp_.closure_generic(*referent))) {

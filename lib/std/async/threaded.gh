@@ -48,7 +48,7 @@ const Parked = fn(comptime B: type): type where B: std.sync.Backend {
     return struct {
         woken: B.Word,
 
-        const wake = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
+        const wake = fn(ctx: ^mut opaque, _: usize): void {
             let parked = @ptrCast(^mut @This(), ctx);
             parked.woken.store(1, .seq_cst);
             B.wake_all(&parked.woken);
@@ -109,9 +109,9 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             owner: ^Self,
             slot: ^mut Slot,
             /// Polls the task (or `poll_cancel` when `cancelling`); returns `true` when finished.
-            step: extern fn(header: ^mut Header, cx: ^mut Context, cancelling: bool): bool,
+            step: fn(header: ^mut Header, cx: ^mut Context, cancelling: bool): bool,
             /// Frees the task allocation.
-            destroy: extern fn(header: ^mut Header): void,
+            destroy: fn(header: ^mut Header): void,
             finished: bool,
             cancelling: bool,
             detached: bool,
@@ -129,7 +129,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                     header: ^mut Header,
                     cx: ^mut Context,
                     cancelling: bool,
-                ) callconv(.c): bool {
+                ): bool {
                     let task = @fieldParentPtr(@This(), "header", header);
                     if (!cancelling) {
                         return match (task.future.poll(&mut *cx)) {
@@ -149,7 +149,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                     };
                 };
 
-                const destroy = fn(header: ^mut Header) callconv(.c): void {
+                const destroy = fn(header: ^mut Header): void {
                     let task = @fieldParentPtr(@This(), "header", header);
                     header.owner.allocator.destroy(task);
                 };
@@ -336,7 +336,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
 
         /// Waker callback safe to call from any thread.
-        const wake_slot = fn(ctx: ^mut opaque, token: usize) callconv(.c): void {
+        const wake_slot = fn(ctx: ^mut opaque, token: usize): void {
             let slot = @ptrCast(^mut Slot, ctx);
             let core = slot.core;
             let mut queued = false;
@@ -355,7 +355,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
 
         /// Worker thread entry point; polls queued tasks until `closed` and the queue is empty.
-        const work_loop = fn(at: ^mut opaque) callconv(.c): void {
+        const work_loop = fn(at: ^mut opaque): void {
             let core = @ptrCast(^Self, at);
             loop {
                 core.lock.lock();
@@ -431,7 +431,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             self.tasks -= 1;
         };
 
-        const task_join = fn(core: ^mut TaskCore, waker: ^Waker) callconv(.c): bool {
+        const task_join = fn(core: ^mut TaskCore, waker: ^Waker): bool {
             let header = @fieldParentPtr(Header, "core", core);
             let owner = header.owner;
             owner.lock.lock();
@@ -441,7 +441,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             return false;
         };
 
-        const task_cancel = fn(core: ^mut TaskCore) callconv(.c): void {
+        const task_cancel = fn(core: ^mut TaskCore): void {
             let header = @fieldParentPtr(Header, "core", core);
             let owner = header.owner;
             let slot = header.slot;
@@ -462,7 +462,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             if (queued) owner.work.notify_one();
         };
 
-        const task_release = fn(core: ^mut TaskCore) callconv(.c): void {
+        const task_release = fn(core: ^mut TaskCore): void {
             let header = @fieldParentPtr(Header, "core", core);
             let owner = header.owner;
             owner.lock.lock();
@@ -472,7 +472,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             destroy_box(header);
         };
 
-        const task_detach = fn(core: ^mut TaskCore) callconv(.c): void {
+        const task_detach = fn(core: ^mut TaskCore): void {
             let header = @fieldParentPtr(Header, "core", core);
             let owner = header.owner;
             owner.lock.lock();
@@ -543,7 +543,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
             if (self.waiting.load(.seq_cst)) self.poller.nudge();
         };
 
-        const wake_root = fn(ctx: ^mut opaque, _: usize) callconv(.c): void {
+        const wake_root = fn(ctx: ^mut opaque, _: usize): void {
             let io = @ptrCast(^Io, ctx);
             io.root_woken.store(true, .seq_cst);
             io.rouse();

@@ -95,7 +95,7 @@ TEST_CASE("A capturing generic is called from each iteration of an `unroll for` 
 TEST_CASE("A pack closure is passed as a value or takes one element per expected parameter") {
     CHECK(helpers::compile_and_run(R"(
         const apply = fn(g: auto): i32 { return g(1, 2) + g(@as(u8, 3)); };
-        const apply_two = fn(g: fn(a: i32, b: i32): i32, x: i32): i32 { return g(x, x); };
+        const apply_two = fn(g: dyn Fn(a: i32, b: i32): i32, x: i32): i32 { return g(x, x); };
         const apply_bound = fn(g: impl Fn(a: i32, b: i32): i32): i32 { return g(3, 4); };
         pub const main = fn(): i32 {
             let off: i32 = 10;
@@ -105,7 +105,7 @@ TEST_CASE("A pack closure is passed as a value or takes one element per expected
                 unroll for (rest) |v| { t += v; }
                 return t;
             };
-            let one: fn(a: i32): i32 = sum;
+            let one: dyn Fn(a: i32): i32 = sum;
             return apply(count) + apply_two(sum, 2) + one(5) + apply_bound(sum);
         };
     )") == 23 + 14 + 15 + 17);

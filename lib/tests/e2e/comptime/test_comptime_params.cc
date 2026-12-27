@@ -98,7 +98,7 @@ TEST_CASE("comptime parameter: a local function reference") {
 
 TEST_CASE("comptime parameter: a closure with compile-time captures") {
     CHECK(helpers::compile_and_run(R"(
-        const apply = fn(comptime f: fn(n: i32): i32, v: i32): i32 { return f(v); };
+        const apply = fn(comptime f: dyn Fn(n: i32): i32, v: i32): i32 { return f(v); };
 
         pub const main = fn(): i32 {
             let k: i32 = 10;
@@ -110,7 +110,7 @@ TEST_CASE("comptime parameter: a closure with compile-time captures") {
 
 TEST_CASE("comptime parameter: an anonymous capturing closure literal") {
     CHECK(helpers::compile_and_run(R"(
-        const apply = fn(comptime f: fn(n: i32): i32, v: i32): i32 { return f(f(v)); };
+        const apply = fn(comptime f: dyn Fn(n: i32): i32, v: i32): i32 { return f(f(v)); };
 
         pub const main = fn(): i32 {
             let step: i32 = 3;
@@ -137,7 +137,7 @@ TEST_CASE("comptime parameter: a capture-less function literal passed directly")
 
 TEST_CASE("comptime closure: distinct captured values monomorphize apart") {
     CHECK(helpers::compile_and_run(R"(
-        const apply = fn(comptime f: fn(n: i32): i32, v: i32): i32 { return f(v); };
+        const apply = fn(comptime f: dyn Fn(n: i32): i32, v: i32): i32 { return f(v); };
 
         pub const main = fn(): i32 {
             let a: i32 = 10;

@@ -81,7 +81,7 @@ pub const SpawnError = enum : u8 {
         /// Empty for the static main thread header.
         allocator: std.Option(Allocator),
         whole: ^mut opaque,
-        free_whole: extern fn(whole: ^mut opaque): void,
+        free_whole: fn(whole: ^mut opaque): void,
         /// Intrusive list link, native handle, and join flag used by `Scope`.
         next: ^mut Header,
         os_thread: native.Native,
@@ -110,7 +110,7 @@ pub const SpawnError = enum : u8 {
         };
 
         /// No-op destructor for the static main thread header (never called).
-        const keep = fn(_: ^mut opaque) callconv(.c): void {};
+        const keep = fn(_: ^mut opaque): void {};
     };
 
     /// Static header for the main thread so it can park without heap allocation. Never freed.
@@ -191,7 +191,7 @@ pub const SpawnError = enum : u8 {
                 shared.header.release();
             };
 
-            const free = fn(whole: ^mut opaque) callconv(.c): void {
+            const free = fn(whole: ^mut opaque): void {
                 let packet = @ptrCast(^mut Self, whole);
                 // Spawned threads always have a valid allocator for their packet.
                 packet.shared.header.allocator.unwrap().destroy(packet);

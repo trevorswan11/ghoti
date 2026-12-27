@@ -191,7 +191,7 @@ auto cast_rejection_reason(const type&                        from,
                            stdx::option<const type_name_map&> names) -> stdx::option<std::string> {
     if (is_same_unqualified(from, to) || is_implicit_widenable(from, to)) { return stdx::none; }
 
-    // The same signature called another way, which only a trampoline into an erased `fn` bridges
+    // The same signature called another way, which only a trampoline into a `dyn Fn` bridges
     const auto f_from{from.get_data().as_opt<types::function>()};
     const auto f_to{to.get_data().as_opt<types::function>()};
     if (f_from && f_to && !f_from->erased && !f_to->erased && f_from->conv != f_to->conv &&
@@ -203,6 +203,8 @@ auto cast_rejection_reason(const type&                        from,
             f_from->conv == ast::calling_convention::AUTO
                 ? fmt::format("; declare the function with `callconv(.{})` to hand it to C",
                               ast::calling_convention_name(f_to->conv))
+            : f_to->conv == ast::calling_convention::AUTO
+                ? std::string{"; a pointer to it is typed `extern fn(...)`"}
                 : std::string{});
     }
 

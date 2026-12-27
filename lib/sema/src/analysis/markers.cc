@@ -281,7 +281,7 @@ auto comp::markers::shape_obstacle(types::type& target, marker what, inquiry& q)
     case type_kind::FUNCTION:
         if (!data.as<types::function>().erased) { return nothing; }
         return stdx::option<std::string>{
-            std::string{"is an erased `fn`, which may hold anything behind it"}};
+            std::string{"is a `dyn Fn`, which may hold anything behind it"}};
     case type_kind::DYN: {
         // Every implementer has what the interface requires, so the object does too
         auto&                                    iface{data.as<types::dyn_t>().interface};

@@ -783,7 +783,7 @@ auto analyzer::reject_closure_escape(ref written, const operand& value, const so
         return comp_.report(u_,
                             src,
                             sema::error::ILLEGAL_CLOSURE_ESCAPE,
-                            fmt::format("A capturing {} erased into `fn(...)` borrows its "
+                            fmt::format("A capturing {} erased into `dyn Fn(...)` borrows its "
                                         "environment from this function and cannot be returned; "
                                         "return it by its own type with an `auto` return instead",
                                         generic ? "generic function" : "closure"));

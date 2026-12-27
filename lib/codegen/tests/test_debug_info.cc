@@ -544,7 +544,7 @@ TEST_CASE("Debug info survives closures and the C ABI's rewrites, unoptimized an
     // A thin fn passed as an erased one gets a trampoline, a C struct argument is rewritten later
     constexpr auto input = R"(
         const twice = fn(x: i32): i32 { return x * 2; };
-        const apply = fn(f: fn(x: i32): i32, v: i32): i32 { return f(v); };
+        const apply = fn(f: dyn Fn(x: i32): i32, v: i32): i32 { return f(v); };
         const Triple = extern struct { a: i64, b: i64, c: i64 };
         const sum = fn(t: Triple) callconv(.c): i64 { return t.a + t.b + t.c; };
         pub const main = fn(): i32 {

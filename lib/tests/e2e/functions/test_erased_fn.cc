@@ -1,3 +1,4 @@
+#include <string>
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
@@ -17,7 +18,7 @@ TEST_CASE("an erased `fn(...)` local holds a plain function or a capturing closu
         pub const main = fn(): i32 {
             let mut base: i32 = 20;
             let near = fn(a: i32, b: i32): i32 { return a + b + base; };
-            let mut f: fn(a: i32, b: i32): i32 = add;
+            let mut f: dyn Fn(a: i32, b: i32): i32 = add;
             let x = f(1, 2);
             f = near;
             return x + f(3, 4);
@@ -28,7 +29,7 @@ TEST_CASE("an erased `fn(...)` local holds a plain function or a capturing closu
 TEST_CASE("an erased `fn(...)` struct field stores a capturing closure") {
     CHECK(helpers::compile_and_run(R"(
         const Handler = struct {
-            on_event: fn(code: i32): i32,
+            on_event: dyn Fn(code: i32): i32,
             pub const fire = fn(&self, code: i32): i32 { return self.on_event(code); };
         };
         pub const main = fn(): i32 {
@@ -46,7 +47,7 @@ TEST_CASE("an erased `fn(...)` struct field stores a capturing closure") {
 
 TEST_CASE("a non-generic function accepts a closure literal through an erased parameter") {
     CHECK(helpers::compile_and_run(R"(
-        const twice = fn(f: fn(n: i32): i32, v: i32): i32 { return f(f(v)); };
+        const twice = fn(f: dyn Fn(n: i32): i32, v: i32): i32 { return f(f(v)); };
         pub const main = fn(): i32 {
             let mut step: i32 = 3;
             return twice(fn(n: i32): i32 { return n + step; }, 1) + twice(fn(n: i32): i32 {
@@ -75,7 +76,7 @@ TEST_CASE("an erased `fn(...)` is returned and called later") {
 TEST_CASE("returning a capturing closure as an erased `fn(...)` is rejected") {
     const auto clause{GENERATE(as<std::string_view>{}, "", "|base| ", "|mut base| ")};
     CHECK(helpers::raised(fmt::format(R"(
-        const IntFn = fn(n: i32): i32;
+        const IntFn = dyn Fn(n: i32): i32;
         const make = fn(base: i32): IntFn {{
             return fn(n: i32): i32 {}{{ return n + base; }};
         }};
@@ -91,7 +92,7 @@ TEST_CASE("a capturing closure is still returned by its own type through `auto`"
         };
         pub const main = fn(): i32 {
             let add_ten = make(10);
-            let erased: fn(n: i32): i32 = add_ten;
+            let erased: dyn Fn(n: i32): i32 = add_ten;
             return add_ten(1) + erased(2);
         };
     )") == 11 + 12);
@@ -114,7 +115,7 @@ TEST_CASE("a `^fn(...)` is nullable and compares against `nullptr`") {
 TEST_CASE("an erased `fn(...)` is two pointers wide and an `extern fn` is one") {
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
-            let erased = @sizeOf(fn(n: i32): i32);
+            let erased = @sizeOf(dyn Fn(n: i32): i32);
             let thin = @sizeOf(extern fn(n: i32): i32);
             return @intCast(i32, erased / thin);
         };
@@ -177,8 +178,8 @@ TEST_CASE("a function literal bound to a `fn(...)`-typed const is a callable val
     CHECK(helpers::compile_and_run(R"(
         pub const main = fn(): i32 {
             let mut k: i32 = 5;
-            let plain: fn(n: i32): i32 = fn(n: i32): i32 { return n * 2; };
-            let near: fn(n: i32): i32 = fn(n: i32): i32 { return n + k; };
+            let plain: dyn Fn(n: i32): i32 = fn(n: i32): i32 { return n * 2; };
+            let near: dyn Fn(n: i32): i32 = fn(n: i32): i32 { return n + k; };
             return plain(10) + near(1);
         };
     )") == 20 + 6);
@@ -196,7 +197,7 @@ TEST_CASE("`dyn Fn(...)` is sugar for the erased `fn(...)` under every indirecti
             let mut k: i32 = 5;
             let op: Op = fn(n: i32): i32 { return n + k; };
             const seven = fn(): i32 { return 7; };
-            let same: fn(n: i32): i32 = op;
+            let same: dyn Fn(n: i32): i32 = op;
             return apply(op, 1) + maybe(seven) + maybe(nullptr) + same(0);
         };
     )") == 6 + 7 + 0 + 5);
@@ -227,7 +228,7 @@ TEST_CASE("a function literal spells a `fn(...)` return type directly before its
             if (twice) { return fn(n: i32): i32 { return n * 2; }; }
             return inc;
         };
-        const pick_thin = fn(): extern fn(n: i32) callconv(.auto): i32 { return inc; };
+        const pick_thin = fn(): fn(n: i32): i32 { return inc; };
         const pick_sugar = fn(): dyn Fn(n: i32): i32 { return inc; };
         pub const main = fn(): i32 {
             let a = pick(true);
@@ -255,7 +256,7 @@ TEST_CASE("A borrowing closure can't escape however the returned value holds it 
         const mk = fn(): fn(x: i32): i32 {
             let mut k: i32 = 3;
             let f = fn(x: i32): i32 { k += 1; return x * k; };
-            let g: fn(x: i32): i32 = f;
+            let g: dyn Fn(x: i32): i32 = f;
             return g;
         };
         pub const main = fn(): i32 { let s = mk(); return s(4); };
@@ -265,7 +266,7 @@ TEST_CASE("A borrowing closure can't escape however the returned value holds it 
 
     SECTION("In a struct field") {
         CHECK(helpers::raised(R"(
-        const H = struct { f: fn(x: i32): i32 };
+        const H = struct { f: dyn Fn(x: i32): i32 };
         const mk = fn(): H {
             let mut k: i32 = 3;
             return .{ .f = fn(x: i32): i32 { k += 1; return x * k; } };
@@ -277,7 +278,7 @@ TEST_CASE("A borrowing closure can't escape however the returned value holds it 
 
     SECTION("In an array element") {
         CHECK(helpers::raised(R"(
-        const mk = fn(): [1]fn(x: i32): i32 {
+        const mk = fn(): [1]dyn Fn(x: i32): i32 {
             let mut k: i32 = 3;
             return .{ fn(x: i32): i32 { k += 1; return x * k; } };
         };
@@ -334,7 +335,7 @@ TEST_CASE("a `[]mut fn(...)` slice is written and then called") {
                               "for (fs) |&mut f| { f = two; }",
                               "for (fs) |^mut f| { *f = two; }",
                               "let p = fs.ptr; p[i] = two;",
-                              "put(fn(): i32, ^mut fs[i], two);")};
+                              "put(dyn Fn(): i32, ^mut fs[i], two);")};
     CHECK(helpers::compile_and_run(fmt::format(R"(
         const one = fn(): i32 {{ return 1; }};
         const two = fn(): i32 {{ return 2; }};
@@ -344,8 +345,8 @@ TEST_CASE("a `[]mut fn(...)` slice is written and then called") {
             _ = &mut i;
             let near = fn(): i32 {{ return 1 + @intCast(i32, i); }};
             _ = near;
-            let mut table = [_]fn(): i32{{ one, one }};
-            let fs: []mut fn(): i32 = table[..];
+            let mut table = [_]dyn Fn(): i32{{ one, one }};
+            let fs: []mut dyn Fn(): i32 = table[..];
             {}
             return fs[i]() * 10 + table[1]();
         }};
@@ -391,6 +392,104 @@ TEST_CASE("a slice of `fn(...)` values is called at compile time") {
         const RESULT = sum(&.{ one, two });
         pub const main = fn(): i32 { return RESULT; };
     )") == 3);
+}
+
+TEST_CASE("a `fn` is one word, and its nullable form is `^fn`") {
+    CHECK(helpers::compile_and_run(R"(
+        const PTR = @sizeOf(usize);
+        const State = struct { base: i64, name: []u8 };
+        const step = fn(s: State, n: &mut i64): bool { *n += s.base; return s.name.len == 2; };
+        const id = fn(x: auto): i32 { return x; };
+        const inc = fn(x: i32): i32 { return x + 1; };
+
+        pub const main = fn(): i32 {
+            if (@sizeOf(fn(): void) != PTR or @sizeOf(^fn(): void) != PTR) return 1;
+            if (@sizeOf(dyn Fn(): void) != 2 * PTR or @sizeOf(^dyn Fn(): void) != 2 * PTR) return 2;
+
+            let f: fn(s: State, n: &mut i64): bool = step;
+            let mut n: i64 = 1;
+            if (!f(.{ .base = 4, .name = "ab" }, &mut n) or n != 5) return 3;
+
+            let mut p: ^fn(x: i32): i32 = nullptr;
+            if (p != nullptr) return 4;
+            p = inc;
+            if (p == nullptr or p(4) != 5) return 5;
+
+            let of_generic: fn(x: i32): i32 = id;
+            let literal: fn(x: i32): i32 = fn(x: auto): i32 { return x * 2; };
+            let wide: dyn Fn(x: i32): i32 = of_generic;
+            return of_generic(1) + literal(2) + wide(3) - 8;
+        };
+    )") == 0);
+}
+
+TEST_CASE("the address of memory holding a `fn` is told apart from a `^fn`") {
+    const auto* type{GENERATE("fn(x: i32): i32", "dyn Fn(x: i32): i32")};
+    CAPTURE(type);
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const inc = fn(x: i32): i32 {{ return x + 1; }};
+        const F = {0};
+        const S = struct {{ n: i32, f: F }};
+        const go = fn(f: ^{0}): i32 {{ return f(4); }};
+        const by_ref = fn(f: &{0}): i32 {{ return f(4); }};
+
+        pub const main = fn(): i32 {{
+            let s: S = .{{ .n = 1, .f = inc }};
+            let held = ^s.f;
+            let both = [_]F{{ inc, inc }};
+            let first = both[..].ptr;
+            return held(4) + go(^s.f) + go(^inc) + go(inc) + first(4) + (*first)(4) +
+                   by_ref(&s.f) + by_ref(&inc) - 40;
+        }};
+    )",
+                                               type)) == 0);
+}
+
+TEST_CASE("a closure that captures has no room in a `fn`") {
+    const auto* use{
+        GENERATE("let f: fn(x: i32): i32 = add; return f(1);",
+                 "return apply(add, 1);",
+                 "let s: S = .{ .f = add }; return s.f(1);",
+                 "let f: fn(x: i32): i32 = fn(x: auto): i32 { return x + k; }; return f(1);")};
+    const auto source{[&](std::string_view type) {
+        std::string body{use};
+        if (type != "fn(") {
+            for (usize at{0}; (at = body.find(": fn(x: i32)", at)) != std::string::npos; ++at) {
+                body.replace(at + 2, 3, type);
+            }
+        }
+        return fmt::format(R"(
+const S = struct {{ f: {0}x: i32): i32 }};
+const apply = fn(f: {0}x: i32): i32, v: i32): i32 {{ return f(v); }};
+pub const main = fn(): i32 {{
+    let mut k: i32 = 40;
+    k += 1;
+    let add = fn(x: i32): i32 {{ return x + k; }};
+    _ = &add;
+    {1}
+}};
+)",
+                           type,
+                           body);
+    }};
+    CAPTURE(use);
+    CHECK(helpers::raised(source("fn("), sema::error::CLOSURE_IN_THIN_FN));
+    CHECK(helpers::compile_and_run(source("dyn Fn(")) == 42);
+}
+
+TEST_CASE("`extern fn` is for C's conventions, and an `extern` type holds no other") {
+    CHECK(helpers::raised("const F = extern fn(x: i32) callconv(.auto): i32;",
+                          sema::error::EXTERN_FN_AUTO_CALLCONV));
+    CHECK(helpers::raised("const F = fn(x: i32) callconv(.c): i32; const f: F = undefined;",
+                          sema::error::CALLCONV_REQUIRES_EXTERN_FN));
+    CHECK(helpers::raised("const S = extern struct { f: fn(x: i32): i32 };",
+                          sema::error::ILLEGAL_REFERENCE_FIELD));
+    CHECK(helpers::raised("const S = extern struct { f: dyn Fn(x: i32): i32 };",
+                          sema::error::ILLEGAL_REFERENCE_FIELD));
+    CHECK(
+        helpers::raised("const f = fn(x: i32) callconv(.c): i32 { return x; }; "
+                        "pub const main = fn(): i32 { let g: fn(x: i32): i32 = f; return g(0); };",
+                        sema::error::TYPE_MISMATCH));
 }
 
 } // namespace ghoti::tests

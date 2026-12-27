@@ -25,7 +25,7 @@ namespace ghoti::types {
 
 // Same params/return/variadic/conv, ignoring whether either side is an erased callable
 [[nodiscard]] auto is_same_fn_signature(const type& a, const type& b) noexcept -> bool;
-// A thin function flows into an erased `fn(...)` slot, never the reverse
+// A thin function flows into a `dyn Fn(...)` slot, never the reverse
 [[nodiscard]] auto is_fn_assignable(const type& src, const type& dest) noexcept -> bool;
 
 // `[N]T` and `@Vector(N, T)` in either order, which convert into each other by value

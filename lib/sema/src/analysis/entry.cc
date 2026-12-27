@@ -335,7 +335,7 @@ auto comp::entry::analyze_test(const unit& u, decl_id decl) -> void {
     const auto& m{*u.uir};
     const auto& d{m.decl_at(decl)};
     auto&       bool_type{c_.ctx_.get_builtin_resolved_type(types::type_kind::BOOL)};
-    auto& fn_type{c_.ctx_.get_function({}, bool_type, false, ast::calling_convention::C, false)};
+    auto& fn_type{c_.ctx_.get_function({}, bool_type, false, ast::calling_convention::AUTO, false)};
     const auto body{m.body(d.value_body)};
     if (body.empty()) { return; }
     auto        desc{d.name.len != 0 ? std::string{m.string(d.name)}

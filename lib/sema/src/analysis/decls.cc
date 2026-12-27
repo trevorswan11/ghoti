@@ -907,16 +907,19 @@ auto comp::decls::function_type_of(const unit& u, inst_id func, const member_con
     TRY(type_checks{sig}.check_passable(return_type, src));
     const auto span{c_.ctx_.pool.get_many_unsafe(param_types.size())};
     for (usize i{0}; i < param_types.size(); ++i) { span[i] = param_types[i]; }
-    const bool thin{(fn_flags & flags::EXTERN_FN) != 0};
-    if (!thin && (fn_flags & flags::EXPLICIT_CONV) != 0) {
+    if ((fn_flags & flags::EXTERN_FN) == 0 && (fn_flags & flags::EXPLICIT_CONV) != 0) {
         return c_.report(u,
                          src,
                          sema::error::CALLCONV_REQUIRES_EXTERN_FN,
-                         "`callconv(...)` only applies to a thin `extern fn(...)` type; an erased "
-                         "`fn(...)` callable has no C calling convention");
+                         "`callconv(...)` only applies to an `extern fn(...)` type; `fn(...)` has "
+                         "ghoti's own calling convention");
+    }
+    if ((fn_flags & flags::EXTERN_FN) != 0 && (fn_flags & flags::EXPLICIT_CONV) != 0 &&
+        conv == ast::calling_convention::AUTO) {
+        return c_.report(u, src, sema::error::EXTERN_FN_AUTO_CALLCONV, std::string{EXTERN_FN_AUTO});
     }
     return operand{
-        c_.ctx_.get_function(span, return_type, (fn_flags & flags::VARIADIC) != 0, conv, !thin)
+        c_.ctx_.get_function(span, return_type, (fn_flags & flags::VARIADIC) != 0, conv, false)
             .get_ip_index()};
 }
 

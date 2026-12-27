@@ -78,7 +78,7 @@ test return_type "through erased values and pointers" {
         return x * 2;
     };
 
-    let erased: fn(x: i32): i32 = twice;
+    let erased: dyn Fn(x: i32): i32 = twice;
     testing.expect(return_type(@TypeOf(erased)) == i32)?;
     testing.expect(return_type(@TypeOf(^twice)) == i32)?;
 }

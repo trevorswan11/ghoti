@@ -118,7 +118,7 @@ pub const SourceLocation = struct {
 pub const Test = struct {
     pub name: []u8,
     pub loc: SourceLocation,
-    pub func: extern fn(): bool,
+    pub func: fn(): bool,
 };
 
 /// Control flow tagged union for single-match nominal unwrapping (`?` and `!`).
@@ -542,7 +542,7 @@ pub const Poll = fn(comptime T: type): type {
 /// for completed tasks are ignored safely.
 pub const Waker = struct {
     pub ctx: ^mut opaque,
-    pub wake_fn: extern fn(ctx: ^mut opaque, token: usize): void,
+    pub wake_fn: fn(ctx: ^mut opaque, token: usize): void,
     /// Executor-defined token passed to `wake_fn` alongside `ctx` (`0` if unused).
     pub token: usize = 0,
 
@@ -2096,7 +2096,7 @@ pub const FnInfo = struct {
     pub has_self: bool = false,
     pub @"callconv": CallConv = .auto,
     /// `true` if the callable uses a fat `{ctx, code}` representation.
-    pub erased: bool = true,
+    pub erased: bool = false,
     /// Inlining mode from `@[inline(...)]`.
     pub inline_mode: Inline = .default,
     /// Whether the function is marked `@[naked]`.

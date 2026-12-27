@@ -34,6 +34,11 @@ auto fat_callable_fn(const type& t) noexcept -> stdx::option<const types::functi
 
 auto is_fat_callable(const type& t) noexcept -> bool { return fat_callable_fn(t).has_value(); }
 
+auto is_nullable_fn(const type& t) noexcept -> bool {
+    const auto p{t.get_data().as_opt<types::pointer>()};
+    return p && !p->to_fn_slot && p->underlying.get_kind() == type_kind::FUNCTION;
+}
+
 auto is_fn_slot_pointer(const type& t) noexcept -> bool {
     const auto p{t.get_data().as_opt<types::pointer>()};
     return p && p->to_fn_slot;

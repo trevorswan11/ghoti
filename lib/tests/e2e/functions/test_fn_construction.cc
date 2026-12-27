@@ -49,7 +49,7 @@ TEST_CASE("`@typeInfo` reports whether a function type is erased") {
         pub const main = fn(): i32 {
             let mut score: i32 = 0;
             if (!erased_of(@TypeOf(add))) { score += 1; }
-            if (erased_of(fn(a: i32, b: i32): i32)) { score += 2; }
+            if (!erased_of(fn(a: i32, b: i32): i32)) { score += 2; }
             if (!erased_of(extern fn(a: i32, b: i32): i32)) { score += 4; }
             if (erased_of(dyn Fn(a: i32, b: i32): i32)) { score += 8; }
             return score;
@@ -57,23 +57,24 @@ TEST_CASE("`@typeInfo` reports whether a function type is erased") {
     )") == 15);
 }
 
-TEST_CASE("`@Fn` round-trips erased and thin function types and defaults to erased") {
+TEST_CASE("`@Fn` round-trips each kind of function type and defaults to `fn`") {
     CHECK(helpers::compile_and_run(R"(
-        const Erased = fn(a: i32, b: i32): i32;
-        const Thin = extern fn(a: i32, b: i32): i32;
+        const Erased = dyn Fn(a: i32, b: i32): i32;
+        const Foreign = extern fn(a: i32, b: i32): i32;
+        const Plain = fn(a: i32, b: i32): i32;
         pub const main = fn(): i32 {
             let mut score: i32 = 0;
             if (@Fn(@typeInfo(Erased).function) == Erased) { score += 1; }
-            if (@Fn(@typeInfo(Thin).function) == Thin) { score += 2; }
+            if (@Fn(@typeInfo(Foreign).function) == Foreign) { score += 2; }
             const Default = @Fn(builtin.FnInfo{
                 .params = &.{i32, i32},
                 .return_type = i32,
                 .variadic = false,
                 .has_self = false,
             });
-            if (Default == Erased) { score += 4; }
+            if (Default == Plain and Default != Erased) { score += 4; }
             let mut base: i32 = 10;
-            let f: Default = fn(a: i32, b: i32): i32 { return a + b + base; };
+            let f: Erased = fn(a: i32, b: i32): i32 { return a + b + base; };
             return score + f(1, 2);
         };
     )") == 7 + 13);
@@ -86,6 +87,7 @@ TEST_CASE("`@Fn` rejects an erased descriptor with a calling convention other th
             .return_type = void,
             .variadic = false,
             .has_self = false,
+            .erased = true,
             .@"callconv" = .win64,
         });
     )",

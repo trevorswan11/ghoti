@@ -34,7 +34,7 @@ pub const PoolConfig = struct {
 /// Worker thread entry payload pairing a pool context pointer with its entry function.
 pub const Entry = struct {
     pub at: ^mut opaque,
-    pub run: extern fn(at: ^mut opaque): void,
+    pub run: fn(at: ^mut opaque): void,
 };
 
 // Passed across thread boundaries when spawning a worker.
@@ -65,7 +65,7 @@ pub const Workers = interface {
 const Helper = struct {
     pool: ^opaque,
     /// Executes one queued task and returns whether a task was available.
-    run_one: extern fn(pool: ^opaque): bool,
+    run_one: fn(pool: ^opaque): bool,
 };
 
 /// Set on pool worker threads for the duration of their work loop.
@@ -84,8 +84,8 @@ const Job = fn(comptime B: type): type where B: Backend {
         pending: ^B.Word,
         allocator: Allocator,
         whole: ^mut opaque,
-        run_whole: extern fn(whole: ^mut opaque): void,
-        free_whole: extern fn(whole: ^mut opaque): void,
+        run_whole: fn(whole: ^mut opaque): void,
+        free_whole: fn(whole: ^mut opaque): void,
 
         const Self = @This();
 
@@ -142,7 +142,7 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
 
         const Self = @This();
 
-        const run = fn(whole: ^mut opaque) callconv(.c): void {
+        const run = fn(whole: ^mut opaque): void {
             let packet = @ptrCast(^mut Self, whole);
             if comptime (R == void) {
                 packet.f();
@@ -151,7 +151,7 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
             }
         };
 
-        const free = fn(whole: ^mut opaque) callconv(.c): void {
+        const free = fn(whole: ^mut opaque): void {
             let packet = @ptrCast(^mut Self, whole);
             packet.shared.job.allocator.destroy(packet);
         };
@@ -308,7 +308,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
             stack_size: usize,
 
             /// Worker thread entry loop.
-            const work_loop = fn(at: ^mut opaque) callconv(.c): void {
+            const work_loop = fn(at: ^mut opaque): void {
                 let worker = @ptrCast(^mut Worker, at);
                 let core = worker.core;
                 helper = .some(.{ .pool = @ptrCast(^opaque, core), .run_one = run_one });
@@ -321,7 +321,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
             };
 
             /// Executes one queued task on the calling thread; returns whether one was run.
-            const run_one = fn(at: ^opaque) callconv(.c): bool {
+            const run_one = fn(at: ^opaque): bool {
                 let core = @ptrCast(^Core, at);
                 let job = core.try_pop();
                 if (job == nullptr) return false;
