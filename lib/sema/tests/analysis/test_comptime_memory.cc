@@ -1165,7 +1165,7 @@ TEST_CASE("A frozen byte-addressed block is read and moved through at compile ti
         };
         const view = make();
         const field = fn(): u64 { return (@ptrCast(^T, view.ctrl) - 1).1; };
-        const through = fn(): u64 { let r = &*(@ptrCast(^T, view.ctrl) - 2); return r.1; };
+        const through = fn(): u64 { let r = @refFromPtr(@ptrCast(^T, view.ctrl) - 2); return r.1; };
         const byte = fn(): u8 { return *(view.ctrl + 3); };
         const in_field: i32 = @intCast(field());
         const in_reference: i32 = @intCast(through());

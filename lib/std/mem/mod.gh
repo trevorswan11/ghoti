@@ -848,3 +848,13 @@ pub const trim_end = search.trim_end;
 test {
     import "search.gh";
 }
+
+import "split.gh" as split;
+
+pub const split_at = split.split_at;
+pub const Chunks = split.Chunks;
+pub const chunks = split.chunks;
+
+test {
+    import "split.gh";
+}

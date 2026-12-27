@@ -142,6 +142,13 @@
                             ]
                         },
                         {
+                            "name": "@refFromPtr",
+                            "signature": "@refFromPtr(ptr: auto): auto",
+                            "doc": [
+                                "Makes a reference to what the raw pointer `ptr` points to, as mutable as `ptr` is. Nothing checks that `ptr` is valid, or that the reference doesn't outlive the memory. `&*ptr` is an error, so every such reference is marked by this name. Calling a method, as in `ptr.method()`, needs no `@refFromPtr`."
+                            ]
+                        },
+                        {
                             "name": "@sliceFromPtr",
                             "signature": "@sliceFromPtr(expression: auto, len: usize): auto",
                             "doc": [

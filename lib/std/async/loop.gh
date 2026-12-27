@@ -191,7 +191,7 @@ const TaskBox = fn(comptime F: type): type {
         ): bool {
             let task = @fieldParentPtr(Self, "header", header);
             if (!cancelling) {
-                return match (task.future.poll(&mut *cx)) {
+                return match (task.future.poll(@refFromPtr(cx))) {
                     .ready(|out|) => {
                         task.output = .some(out);
                         return true;
@@ -199,7 +199,7 @@ const TaskBox = fn(comptime F: type): type {
                     .pending => false,
                 };
             }
-            return match (task.future.poll_cancel(&mut *cx)) {
+            return match (task.future.poll_cancel(@refFromPtr(cx))) {
                 .ready(|out|) => {
                     task.output = out;
                     return true;

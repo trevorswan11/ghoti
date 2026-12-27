@@ -1220,7 +1220,62 @@ auto analyzer::analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand> 
                             "`&mut?` needs a place reached through a `mut?` parameter, which is "
                             "where its mutability comes from");
     }
+    if (!is_pointer) { TRY(check_ref_source(operand_ref, bits, src)); }
     return reference_to(operand_ref, bits, is_pointer, src);
+}
+
+auto analyzer::report_not_a_pointer(const source& src) -> stdx::err<stop> {
+    return comp_.report(u_,
+                        src,
+                        sema::error::TYPE_MISMATCH,
+                        "`@refFromPtr` takes a raw pointer, such as a `^T`; use `&` for a place");
+}
+
+// Whether `text` is one pair of parentheses and what is inside
+[[nodiscard]] static auto is_parenthesized(std::string_view text) -> bool {
+    if (!text.starts_with('(')) { return false; }
+    usize depth{0};
+    for (usize i{0}; i < text.size(); ++i) {
+        if (text[i] == '(') { ++depth; }
+        if (text[i] == ')' && --depth == 0) { return i + 1 == text.size(); }
+    }
+    return false;
+}
+
+auto analyzer::check_ref_source(ref place, u32 bits, const source& src) -> result<void> {
+    const auto inst{as_inst(place)};
+    const bool marked{(bits & flags::FROM_PTR) != 0};
+    if (!inst || mod().tag_of(*inst) != tag::deref) { return {}; }
+    const auto pointer{TRY(resolve(mod().data_of(*inst).un.operand, src))};
+    const bool raw{type_of(pointer).get_kind() == types::type_kind::POINTER};
+    if (marked) {
+        if (!raw) { return report_not_a_pointer(src); }
+        return {};
+    }
+    // `&mut? *p` takes its mutability from the function's own `mut?`, which a pointer hasn't got
+    if (!raw || (bits & flags::POLY) != 0) { return {}; }
+
+    // `&mut *(p + 1)` is `@refFromPtr(p + 1)`
+    std::vector<diagnostic_fix> fixes;
+    const auto                  span{comp_.span_of(u_, src)};
+    const auto                  text{u_.source->source_between(span.start, span.end)};
+    const auto                  star{text.find('*')};
+    if (text.starts_with('&') && star != std::string_view::npos) {
+        auto operand{text.substr(star + 1)};
+        // The call's own parentheses replace those around the whole operand
+        if (is_parenthesized(operand)) { operand = operand.substr(1, operand.size() - 2); }
+        fixes.emplace_back<diagnostic_fix>(
+            {.title = "Use `@refFromPtr`",
+             .edits = {{.span = span, .replacement = fmt::format("@refFromPtr({})", operand)}},
+             .applicability = fix_applicability::MACHINE});
+    }
+    return comp_.report(u_,
+                        src,
+                        sema::error::UNMARKED_REF_FROM_PTR,
+                        "A reference made from a raw pointer is unchecked, so it is written "
+                        "`@refFromPtr(p)`, which is as mutable as the pointer",
+                        stdx::none,
+                        std::move(fixes));
 }
 
 auto analyzer::addressed_local(ref operand_ref, const source& src) -> stdx::option<local_address> {

@@ -2306,7 +2306,7 @@ pub const FrozenTable = fn(comptime T: type): type {
 
         /// Returns a reference to the element in full bucket `index`.
         pub const bucket = fn(&self, index: usize): &T {
-            return &*(@ptrCast(^T, self.ctrl) - (index + 1));
+            return @refFromPtr(@ptrCast(^T, self.ctrl) - (index + 1));
         };
 
         /// Returns the number of elements in the table.

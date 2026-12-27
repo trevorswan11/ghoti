@@ -829,6 +829,13 @@ auto generator::builtin_call(const source&         src,
                syntax::builtin_name(builtin));
     }
     if (builtin == builtin_t::TYPE_OF) { return type_of(src, node); }
+    if (builtin == builtin_t::REF_FROM_PTR && node.arguments.size() == 1) {
+        if (const auto pointer{node.arguments[0].as_opt<ast::expr_handle>()}) {
+            constexpr auto how{flags::MUT | flags::LENIENT | flags::PLACE | flags::FROM_PTR};
+            const auto     at{add_un(tag::deref, expr(*pointer), flags::DEREF_PLACE, src)};
+            return add_pl(tag::ref_of, writer().ref_field(at).u32_field(how), src);
+        }
+    }
     if (builtin == builtin_t::COMPILES || builtin == builtin_t::COMPILE_ERRORS) {
         return probe(src, builtin, node);
     }

@@ -1,0 +1,89 @@
+//! Splitting a slice in two, or into chunks
+import std;
+@[testing] const testing = std.testing;
+@[testing] const eql = std.mem.eql;
+
+/// The first `mid` elements of `xs` and the rest, as mutable as `xs`. They never overlap. Asserts
+/// that `mid` is at most the length of `xs`.
+pub const split_at = fn(
+    comptime T: type,
+    xs: []mut? T,
+    mid: usize,
+): struct { []mut? T, []mut? T } {
+    @assert(mid <= xs.len, "split past the end of a slice");
+    return .{ xs[..mid], xs[mid..] };
+};
+
+/// Iterates over the slices `chunks` gives
+pub const Chunks = fn(comptime Slice: type): type {
+    return struct {
+        rest: Slice,
+        size: usize,
+
+        /// Returns the next chunk, or `.none` when there are no elements left.
+        pub const next = fn(&mut self): std.Option(Slice) {
+            if (self.rest.len == 0) return .none;
+            let n = @min(self.size, self.rest.len);
+            let chunk = self.rest[..n];
+            self.rest = self.rest[n..];
+            return .some(chunk);
+        };
+
+        /// Returns how many chunks are left.
+        pub const len = fn(&self): usize {
+            return self.rest.len / self.size +
+                @as(usize, @intFromBool(self.rest.len % self.size != 0));
+        };
+    };
+};
+
+impl(S: type) std.Iterator for Chunks(S) {
+    const Item = S;
+}
+
+/// Iterates over `xs` in slices of `size` elements, as mutable as `xs`. The last is shorter when
+/// `size` doesn't divide the length. They never overlap. Asserts that `size` isn't zero.
+pub const chunks = fn(comptime T: type, xs: []mut? T, size: usize): Chunks([]mut? T) {
+    @assert(size != 0, "chunks of no elements");
+    return .{ .rest = xs, .size = size };
+};
+
+test split_at {
+    let xs: [4]i32 = .{ 1, 2, 3, 4 };
+    let .{ |a|, |b| } = split_at(i32, xs[..], 1);
+    testing.expect(eql(i32, a, &.{ 1 }))?;
+    testing.expect(eql(i32, b, &.{ 2, 3, 4 }))?;
+
+    let ends = split_at(i32, xs[..], 4);
+    testing.expect_equal(ends.0.len, 4)?;
+    testing.expect_equal(ends.1.len, 0)?;
+}
+
+test split_at "both halves can be written" {
+    let mut xs: [4]i32 = .{ 1, 2, 3, 4 };
+    let halves = split_at(i32, xs[..], 2);
+    halves.0[0] = 10;
+    halves.1[0] = 30;
+    testing.expect(eql(i32, xs[..], &.{ 10, 2, 30, 4 }))?;
+}
+
+test chunks {
+    let xs: [5]i32 = .{ 1, 2, 3, 4, 5 };
+    let mut it = chunks(i32, xs[..], 2);
+    testing.expect_equal(it.len(), 3)?;
+    testing.expect(eql(i32, it.next()?, &.{ 1, 2 }))?;
+    testing.expect(eql(i32, it.next()?, &.{ 3, 4 }))?;
+    testing.expect_equal(it.len(), 1)?;
+    testing.expect(eql(i32, it.next()?, &.{ 5 }))?;
+    testing.expect(it.next().is_none())?;
+}
+
+test chunks "each chunk can be written" {
+    let mut xs: [4]u8 = .{ 0, 0, 0, 0 };
+    let mut n: u8 = 0;
+    for (chunks(u8, xs[..], 3)) |chunk| {
+        n += 1;
+        @memset(chunk, n);
+    }
+    testing.expect(eql(u8, xs[..], &.{ 1, 1, 1, 2 }))?;
+}

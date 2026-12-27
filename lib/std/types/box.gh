@@ -61,20 +61,20 @@ pub const Box = fn(comptime T: type): type {
 
         /// Frees the memory and returns the value, which the caller now owns.
         pub const into_inner = fn(self): T {
-            let value = std.mem.read(&*self.ptr);
+            let value = std.mem.read(@refFromPtr(self.ptr));
             self.allocator.destroy(self.ptr);
             return value;
         };
 
         /// Releases the value, then frees its memory.
         pub const deinit = fn(&mut self): void {
-            std.release(&mut *self.ptr);
+            std.release(@refFromPtr(self.ptr));
             self.allocator.destroy(self.ptr);
         };
 
         /// Returns a clone of the value in memory of its own, from the same allocator.
         pub const clone = fn(&self): std.Result(Self, AllocError) where (clone_.is_item(T)) {
-            return Self.new(self.allocator, clone_.clone_item(T, &*self.ptr)?);
+            return Self.new(self.allocator, clone_.clone_item(T, @refFromPtr(self.ptr))?);
         };
     };
 };

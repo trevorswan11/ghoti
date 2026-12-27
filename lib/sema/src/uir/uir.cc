@@ -61,7 +61,8 @@ constexpr auto PTR_FLAGS{std::to_array<std::string_view>({"mut",
                                                           "proven",
                                                           "reborrow",
                                                           "lenient",
-                                                          "prelude"})};
+                                                          "prelude",
+                                                          "from_ptr"})};
 constexpr auto FN_FLAGS{std::to_array<std::string_view>({"variadic",
                                                          "extern",
                                                          "dyn_fn",

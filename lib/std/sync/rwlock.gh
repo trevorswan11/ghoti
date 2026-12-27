@@ -445,7 +445,7 @@ pub const RwLockReadGuard = fn(comptime T: type, comptime L: type): type where L
             if (@runtimeSafety() and !self.held) {
                 @panic("a guard was asked for its value after it let go of the lock");
             }
-            return &*self.value;
+            return @refFromPtr(self.value);
         };
 
         /// Releases the shared hold if this guard still holds it.
@@ -481,7 +481,7 @@ pub const RwLockWriteGuard = fn(comptime T: type, comptime L: type): type where 
             if (@runtimeSafety() and !self.held) {
                 @panic("a guard was asked for its value after it let go of the lock");
             }
-            return &mut *self.value;
+            return @refFromPtr(self.value);
         };
 
         /// Releases the exclusive hold if this guard still holds it.

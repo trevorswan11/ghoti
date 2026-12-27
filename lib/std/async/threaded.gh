@@ -132,7 +132,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                 ): bool {
                     let task = @fieldParentPtr(@This(), "header", header);
                     if (!cancelling) {
-                        return match (task.future.poll(&mut *cx)) {
+                        return match (task.future.poll(@refFromPtr(cx))) {
                             .ready(|out|) => {
                                 task.output = .some(move out);
                                 return true;
@@ -140,7 +140,7 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
                             .pending => false,
                         };
                     }
-                    return match (task.future.poll_cancel(&mut *cx)) {
+                    return match (task.future.poll_cancel(@refFromPtr(cx))) {
                         .ready(|out|) => {
                             task.output = move out;
                             return true;
