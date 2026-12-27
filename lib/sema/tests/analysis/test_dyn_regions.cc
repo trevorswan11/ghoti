@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,6 +71,11 @@ TEST_CASE("A field holding a `dyn Fn` names a region, and either fix settles it"
         {"pub const S = struct { f: &dyn Fn(): i32 }; pub let s: S = undefined;",
          "pub const S = struct<'r> { f: &dyn (Fn(): i32 + 'r) }; pub let s: S = undefined;",
          "pub const S = struct { f: &dyn (Fn(): i32 + 'static) }; pub let s: S = undefined;"},
+        {"pub const S = struct { f: dyn\tFn(g: dyn Fn(): i32): i32 }; pub let s: S = undefined;",
+         "pub const S = struct<'r> { f: dyn\t(Fn(g: dyn Fn(): i32): i32 + 'r) }; "
+         "pub let s: S = undefined;",
+         "pub const S = struct { f: dyn\t(Fn(g: dyn Fn(): i32): i32 + 'static) }; "
+         "pub let s: S = undefined;"},
     }))};
     CAPTURE(source);
     const auto found{analyzed(source)};
@@ -135,6 +141,18 @@ TEST_CASE("A trait object holds nothing that ends before its reference, unless i
                  "pub const f = fn(p: &Side): Lasts { return .{ .s = p }; };")};
     CAPTURE(refused);
     CHECK(with(refused) == std::vector{error::UNDECLARED_OUTLIVES});
+}
+
+TEST_CASE("A call that says nothing of its result leaves what the object holds unknown") {
+    const std::string_view callee{
+        GENERATE("fn(s: &Side): &dyn Shape", "dyn Fn(s: &Side): &dyn Shape")};
+    CAPTURE(callee);
+    const auto with{[&](std::string_view result) {
+        return warned(std::string{SHAPE} + "pub const f = fn<'a>(g: " + std::string{callee} +
+                      ", s: &'a Side<'a>): &'a dyn " + std::string{result} + " { return g(s); };");
+    }};
+    CHECK(std::ranges::contains(with("(Shape + 'static)"), error::UNDECLARED_OUTLIVES));
+    if (callee.starts_with("fn")) { CHECK(with("Shape").empty()); }
 }
 
 TEST_CASE("What a trait object gives may outlive the reference to it when its region says so") {

@@ -52,6 +52,8 @@ TEST_CASE("Regions are written the same way wherever one goes") {
                  "const f = fn<'a, 's>(it: &'a dyn (I(u8)(Item = i32) + 's), g: &dyn (Fn<'b>(x: "
                  "&'b T): void + 'a)): void {};",
                  "const F = dyn (Fn(): void + 'static);",
+                 "const F = dyn (Fn(): if (true) i32 else u32 + 'static);",
+                 "const f = fn<'a>(g: impl (Fn(): if (c) A else B + 'a)): void {};",
                  "let f = async fn<'a>(x: &'a i32): i32 {\n    return x;\n};")};
     CAPTURE(source);
     helpers::round_trips(source);

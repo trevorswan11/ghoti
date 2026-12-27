@@ -242,6 +242,59 @@ TEST_CASE("An impl borrows no longer than its interface says") {
              "s; };") == std::vector{error::UNDECLARED_OUTLIVES});
 }
 
+TEST_CASE("An argument for a `'static` parameter lives as long as the program") {
+    const auto             with{[](std::string_view body) {
+        return warned(
+            "const Shape = interface { pub const area = fn(&self): i32; }; "
+            "const Side = struct<'r> { at: &'r i32 }; "
+            "impl<'r> Shape for Side<'r> { pub const area = fn(&self): i32 { return *self.at; }; } "
+            "const Unit = struct { n: i32 }; "
+            "impl Shape for Unit { pub const area = fn(&self): i32 { return self.n; }; } "
+            "const one = fn(): i32 { return 1; }; "
+            "const ref = fn(n: &'static i32): i32 { return *n; }; "
+            "const bound = fn<'a: 'static>(n: &'a i32): i32 { return *n; }; "
+            "const text = fn(s: []'static u8): usize { return s.len; }; "
+            "const run = fn(f: dyn (Fn(): i32 + 'static)): i32 { return f(); }; "
+            "const object = fn(s: &dyn (Shape + 'static)): i32 { return s.area(); }; "
+            "pub const check = fn(p: &i32, last: &'static i32): void { let n: i32 = 1; " +
+            std::string{body} + " };");
+    }};
+    const std::string_view refused{GENERATE("_ = ref(&n);",
+                                            "_ = ref(p);",
+                                            "_ = bound(&n);",
+                                            "let b: [2]u8 = .{ 1, 2 }; _ = text(b[..]);",
+                                            "_ = run(fn(): i32 |&n| { return n; });",
+                                            "let s: Side = .{ .at = &n }; _ = object(&s);")};
+    CAPTURE(refused);
+    CHECK(with(refused) == std::vector{error::UNDECLARED_OUTLIVES});
+
+    const std::string_view accepted{GENERATE("_ = ref(last);",
+                                             "_ = bound(last);",
+                                             "_ = text(\"ab\");",
+                                             "_ = run(one);",
+                                             "_ = run(fn(): i32 |n| { return n; });",
+                                             "let s: Side = .{ .at = last }; _ = object(&s);",
+                                             "let u: Unit = .{ .n = n }; _ = object(&u);")};
+    CAPTURE(accepted);
+    CHECK(with(accepted).empty());
+}
+
+TEST_CASE("An argument that may end too early is reported where it is written") {
+    constexpr std::string_view source{
+        "const keep = fn(k: i32, n: &'static i32): i32 { return *n + k; };\n"
+        "pub const f = fn(p: &i32): i32 { return keep(1, p); };"};
+    const auto found{analyzed(source)};
+    helpers::check_errors<sema::diagnostic>(found.errors);
+    REQUIRE(found.warnings.size() == 1);
+    const auto& warning{*found.warnings.begin()};
+    const auto  at{UNWRAP(warning.location())};
+    CHECK(at.line == static_cast<usize>(std::ranges::count(PRELUDE, '\n')) + 1);
+    CHECK(at.column == 48);
+    const auto settled{fixed(source)};
+    CHECK(settled.contains("fn(p: &'static i32)"));
+    CHECK(warned(settled).empty());
+}
+
 TEST_CASE("A call through `dyn` or a bound goes by what the interface says") {
     constexpr std::string_view iface{
         "const Pick = interface { const mine = fn(&self, o: &i32): &i32; "

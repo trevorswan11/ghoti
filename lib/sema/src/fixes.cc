@@ -410,6 +410,22 @@ namespace {
     return source_location{start.line, at + 1};
 }
 
+// Where what the outer `dyn` of `type` names starts, past any `&'r mut` before the keyword
+[[nodiscard]] auto named_by_dyn(std::string_view type) -> stdx::opt_size {
+    constexpr std::string_view KEYWORD{"dyn"};
+    constexpr std::string_view SPACES{" \t"};
+    for (auto at{type.find(KEYWORD)}; at != std::string_view::npos;
+         at = type.find(KEYWORD, at + 1)) {
+        // `&'dyn T` names a region
+        const bool starts{at == 0 || type[at - 1] == '&' || SPACES.contains(type[at - 1])};
+        const auto after{type.find_first_not_of(SPACES, at + KEYWORD.size())};
+        if (starts && after != std::string_view::npos && after > at + KEYWORD.size()) {
+            return after;
+        }
+    }
+    return stdx::none;
+}
+
 } // namespace
 
 auto name_region_fix(const mod::module_t&         m,
@@ -436,13 +452,12 @@ auto name_region_fix(const mod::module_t&         m,
     for (const auto& site : sites) {
         if (site.what == region_site::kind::OBJECT) {
             // `dyn I` becomes `dyn (I + 'r)`
-            constexpr std::string_view KEYWORD{"dyn "};
             const auto& [start, end]{site.span};
-            const auto at{m.source_between(start, end).find(KEYWORD)};
-            if (start.line != end.line || at == std::string_view::npos) { return stdx::none; }
+            if (start.line != end.line) { return stdx::none; }
+            const auto at{named_by_dyn(m.source_between(start, end))};
+            if (!at) { return stdx::none; }
             edits.emplace_back<fix_edit>(
-                {.span        = just_at({start.line, start.column + at + KEYWORD.size()}),
-                 .replacement = "("});
+                {.span = just_at({start.line, start.column + *at}), .replacement = "("});
             edits.emplace_back<fix_edit>(
                 {.span = just_at(end), .replacement = fmt::format(" + '{})", name)});
             continue;

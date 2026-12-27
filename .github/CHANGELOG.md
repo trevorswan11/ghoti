@@ -2580,6 +2580,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - It ends when the block declaring the value does, when the value is moved, and for what a union, `Option` or `Result` holds, when that is given another value
     - Any number of `&mut` to one value stays fine, and nothing behind a raw pointer is checked
     - A body that returns or keeps a borrow its signature says nothing of is `UNDECLARED_OUTLIVES` (#1658), with a fix that names the region or adds the bound. Keeping a local's borrow where the caller sees it is `BORROW_OUTLIVED`
+    - So is an argument that may end before the program does, given to a parameter that borrows `'static`
     - What a borrow reaches is there for at least as long as the borrow, so `peek(&self): []u8` may return the parser's own `[]'r u8`
     - An impl's method may not borrow for longer than its interface says, and a call through `dyn` or a bound goes by the interface
     - A closure's result may borrow from what it captured, unless its signature names a region

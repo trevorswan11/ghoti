@@ -206,6 +206,8 @@ class borrow_check {
         slot_loans                                 loans{};
         std::vector<std::pair<std::string, shape>> fields{};
         std::vector<shape>                         either{}; // what each path gave
+        // Whether nothing tells which slot each of `loans` is in
+        bool merged{false};
     };
 
     struct walked {
@@ -947,7 +949,7 @@ class borrow_check {
                 if (to[s] && *to[s] < out.size()) { add_loans(out[*to[s]], laid[s]); }
             }
         }
-        merge(adapt_to(given.loans, type));
+        merge(given.merged ? adapt(given.loans, out.size()) : adapt_to(given.loans, type));
         return out;
     }
 
@@ -1013,8 +1015,11 @@ class borrow_check {
         return false;
     }
 
-    // A field given memory that ends before what its type says it is does
-    auto check_given(memory of, const loan_set& loans, stdx::option<inst_id> holder) -> void {
+    // A field or an `argument` given memory that ends before what its type says it is does
+    auto check_given(memory                of,
+                     const loan_set&       loans,
+                     stdx::option<inst_id> holder,
+                     stdx::option<source>  argument = stdx::none) -> void {
         const bool owned{of == memory::OWNED};
         for (const auto id : loans) {
             const auto& lent{loans_[id]};
@@ -1028,14 +1033,15 @@ class borrow_check {
                 a_.u_, mod_.src_of(lent.made), fmt::format("`{}` is borrowed here", name)));
             a_.comp_.report_warning(
                 a_.u_,
-                mod_.src_of(now_),
+                argument.value_or(mod_.src_of(now_)),
                 sema::error::UNDECLARED_OUTLIVES,
                 owned ? fmt::format("This is memory the value owns, by the field's `'self`, and it "
                                     "is given a borrow of `{}`; allocate it, or name a region for "
                                     "the field",
                                     name)
-                      : fmt::format("This lives as long as the program, by the field's `'static`, "
+                      : fmt::format("This lives as long as the program, by the {}'s `'static`, "
                                     "and it is given what `{}` borrows, which may not",
+                                    argument ? "parameter" : "field",
                                     name),
                 std::move(notes),
                 static_fixes(owned ? stdx::none : lent.region));
@@ -1184,7 +1190,9 @@ class borrow_check {
             } else {
                 const auto item{slot < source.items.size() ? source.items[slot] : stdx::none};
                 auto       given{item ? item_from(*item, *p) : stdx::none};
-                return hold(inst, given ? std::move(*given) : slot_loans{all_of(loans_at(*p))});
+                return hold(inst,
+                            given ? std::move(*given)
+                                  : slot_loans(slot_count(*type), all_of(loans_at(*p))));
             }
         } else {
             if (p->type->get_kind() == types::type_kind::REFERENCE) { deref(*p); }
@@ -1292,6 +1300,7 @@ class borrow_check {
     struct argument {
         slot_loans               loans;
         stdx::option<lent_place> at{};
+        stdx::option<source>     written{};
     };
 
     [[nodiscard]] auto argument_of(inst_id call, ref r, u32 index, bool lent, bool by_value = false)
@@ -1358,10 +1367,12 @@ class borrow_check {
         } else {
             use(inst, loans_of(callee));
         }
-        for (const auto arg : gsl::span{written}.subspan(listed ? 1 : 0)) {
+        usize position{listed ? 1UZ : 0UZ};
+        for (const auto arg : gsl::span{written}.subspan(position)) {
             const bool lent{a_.borrowed_args_.contains(analyzer::borrowed_key(inst, arg))};
             const auto index{args.size()};
             args.emplace_back(argument_of(inst, arg, static_cast<u32>(index), lent));
+            args.back().written = a_.arg_src(a_.src_of(inst), position++);
             // A literal is laid out as the type its parameter has
             const bool typed{sig && index < sig->params.size() && sig->params[index].type};
             if (typed && as_inst(arg) && shapes_.contains(*as_inst(arg))) {
@@ -1391,7 +1402,12 @@ class borrow_check {
             }
             loan_set all{all_of(loans_of(callee))};
             for (const auto& arg : args) { add_loans(all, all_of(arg.loans)); }
-            make(inst, {all});
+            if (type) {
+                made_.insert_or_assign(inst, slot_loans(count, all));
+            } else {
+                make(inst, {all});
+                shapes_.insert_or_assign(inst, shape{.loans = {all}, .merged = true});
+            }
             return;
         }
 
@@ -1399,6 +1415,14 @@ class borrow_check {
         const auto captured{fn && fn->env ? all_of(loans_of(callee)) : loan_set{}};
         auto       result{passed_through(inst, *sig, args, captured)};
         if (type) { made_.insert_or_assign(inst, adapt(std::move(result), count)); }
+    }
+
+    // Whether the signature asks that what `region` borrows lives as long as the program
+    [[nodiscard]] static auto lasts(const comp::signature_regions& sig, u32 region) -> bool {
+        const auto end{std::ranges::find(
+            sig.regions, comp::region_term::kind::STATIC, &comp::region_term::what)};
+        return end != sig.regions.end() &&
+               sig.flows(region, static_cast<u32>(end - sig.regions.begin()));
     }
 
     // What each slot of a call's result carries, once the arguments keep what `sig` says they do
@@ -1412,7 +1436,14 @@ class borrow_check {
             const auto  laid{param.type ? lay_argument(args[i].loans, *param.type)
                                         : lay_argument(args[i].loans, param.slots.size())};
             for (usize s{0}; s < param.regions.size(); ++s) {
-                add_loans(by_region[param.regions[s]], laid[s]);
+                const auto region{param.regions[s]};
+                add_loans(by_region[region], laid[s]);
+                if (lasts(sig, region)) {
+                    check_given(memory::STATIC,
+                                laid[s],
+                                stdx::none,
+                                args[i].written.value_or(a_.src_of(inst)));
+                }
             }
         }
         const auto reaching{[&](u32 wanted) {

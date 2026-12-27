@@ -945,6 +945,11 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                     out.regions.begin());
             }};
             const auto from{find(longer)};
+            // A bound may be all that names `'static`
+            if (from < out.regions.size() && shorter.kind == uir::region_kind::STATIC) {
+                DISCARD(numbering.number(term_of(u, shorter)));
+                out.outlives.resize(out.regions.size());
+            }
             const auto to{find(shorter)};
             if (from < out.regions.size() && to < out.regions.size()) {
                 out.outlives[from].emplace_back(static_cast<u32>(to));
