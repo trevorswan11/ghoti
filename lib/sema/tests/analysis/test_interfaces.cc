@@ -209,6 +209,51 @@ TEST_CASE("only a function in the type's body meets a requirement (#882)") {
                           sema::error::DUPLICATE_MEMBER));
 }
 
+TEST_CASE(
+    "A requirement that names `@This()` is compared with the implementing type in its place") {
+    const auto [asked, given]{GENERATE(table<std::string_view, std::string_view>({
+        {"fn(&self): @This()", "fn(&self): i32 { return self.x; }"},
+        {"fn(&self): ^@This()", "fn(&self): ^i32 { return ^self.x; }"},
+        {"fn(&self): R(@This())", "fn(&self): F { return *self; }"},
+        {"fn(&self): R(@This())", "fn(&self): R(i32) { return .{ .ok = self.x }; }"},
+        {"fn(&self, other: @This()): i32", "fn(&self, other: i32): i32 { return self.x + other; }"},
+        {"fn(&self, other: &@This()): N", "fn(&self, other: &i32): i32 { return self.x + other; }"},
+    }))};
+    CAPTURE(asked, given);
+    CHECK(helpers::raised(
+        fmt::format(
+            "const R = fn(comptime T: type): type {{ return union(enum) {{ ok: T, err: void }}; "
+            "}};\nconst W = interface {{ const N: type; pub const get = {}; }};\n"
+            "const F = struct {{ x: i32 }};\n"
+            "impl W for F {{ const N = i32; pub const get = {}; }}\n",
+            asked,
+            given),
+        sema::error::IMPL_SIGNATURE_MISMATCH));
+}
+
+TEST_CASE("A type keeps a method of its own beside an impl's that returns another type") {
+    helpers::expect_accepted(R"(
+        const R = fn(comptime T: type): type { return union(enum) { ok: T, err: void }; };
+        const Dup = interface { pub const dup = fn(&self): R(@This()); };
+        const F = struct { x: i32, pub const dup = fn(&self): F { return .{ .x = self.x }; }; };
+        impl Dup for F { pub const dup = fn(&self): R(F) { return .{ .ok = self.dup() }; }; }
+        const Box = fn(comptime T: type): type {
+            return struct { v: T, pub const dup = fn(&self): Box(T) { return .{ .v = self.v }; }; };
+        };
+        impl(T: type) Dup for Box(T) {
+            pub const dup = fn(&self): R(Box(T)) { return .{ .ok = self.dup() }; };
+        }
+        const again = fn(comptime T: type, x: &T): R(T) where T: Dup { return x.dup(); };
+        pub const main = fn(): i32 {
+            let f: F = .{ .x = 1 };
+            let b: Box(i32) = .{ .v = 3 };
+            _ = again(F, &f);
+            _ = again(Box(i32), &b);
+            return f.dup().x + b.dup().v;
+        };
+)");
+}
+
 TEST_CASE("an impl's bare names reach the target's members, keeping their visibility") {
     // A name neither the impl nor its target declares is still undeclared
     CHECK(helpers::raised(R"(
