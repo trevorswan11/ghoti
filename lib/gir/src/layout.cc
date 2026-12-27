@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
+#include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
@@ -56,16 +58,21 @@ struct extent {
     stdx::option<niche> spare;
 };
 
-[[nodiscard]] auto extent_of(const types::type& type, const target::type_layout& layout) -> extent;
+// One measurement, which keeps the extent of each aggregate it meets for the next time
+struct measurement {
+    const target::type_layout&                                              layout;
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, extent> known{};
+};
+
+[[nodiscard]] auto extent_of(const types::type& type, measurement& m) -> extent;
 
 // Each field's extent, none for one whose type is still being resolved
-[[nodiscard]] auto field_extents(gsl::span<const stdx::option<types::type&>> fields,
-                                 const target::type_layout&                  layout)
+[[nodiscard]] auto field_extents(gsl::span<const stdx::option<types::type&>> fields, measurement& m)
     -> std::vector<stdx::option<extent>> {
     std::vector<stdx::option<extent>> extents;
     extents.reserve(fields.size());
     for (const auto field : fields) {
-        extents.emplace_back(field ? stdx::option<extent>{extent_of(*field, layout)} : stdx::none);
+        extents.emplace_back(field ? stdx::option<extent>{extent_of(*field, m)} : stdx::none);
     }
     return extents;
 }
@@ -208,9 +215,8 @@ struct record_field {
                     static_cast<usize>(types::to_bytes_or_zero(st.explicit_field_alignment(idx))));
 }
 
-[[nodiscard]] auto place_struct(const types::struct_t& st, const target::type_layout& layout)
-    -> record_layout {
-    const auto                extents{field_extents(st.fields, layout)};
+[[nodiscard]] auto place_struct(const types::struct_t& st, measurement& m) -> record_layout {
+    const auto                extents{field_extents(st.fields, m)};
     std::vector<record_field> fields(extents.size());
     for (usize i{0}; i < extents.size(); ++i) {
         if (!extents[i]) { continue; }
@@ -225,26 +231,26 @@ struct record_field {
                     : extents[i]->spare,
         };
     }
-    auto placed{place_record(fields, reorders_fields(st), layout, [&](usize i) -> std::string_view {
-        return i < st.field_names.size() ? st.field_names[i] : std::string_view{};
-    })};
+    auto placed{
+        place_record(fields, reorders_fields(st), m.layout, [&](usize i) -> std::string_view {
+            return i < st.field_names.size() ? st.field_names[i] : std::string_view{};
+        })};
 
     const bool is_resolved{std::ranges::all_of(st.fields, [](const auto f) { return !!f; })};
     if (st.is_c_abi || st.is_packed || !is_resolved) { placed.spare = stdx::none; }
     return placed;
 }
 
-[[nodiscard]] auto place_closure(const types::closure_t& closure, const target::type_layout& layout)
-    -> record_layout {
+[[nodiscard]] auto place_closure(const types::closure_t& closure, measurement& m) -> record_layout {
     std::vector<record_field> fields;
     fields.reserve(closure.captures.size());
     for (const auto& capture : closure.captures) {
-        const auto measured{extent_of(*capture.storage_type, layout)};
+        const auto measured{extent_of(*capture.storage_type, m)};
         fields.emplace_back<record_field>({.size  = measured.size,
                                            .align = std::max<usize>(measured.align, 1),
                                            .spare = measured.spare});
     }
-    return place_record(fields, true, layout, [&](usize i) -> std::string_view {
+    return place_record(fields, true, m.layout, [&](usize i) -> std::string_view {
         return closure.captures[i].name;
     });
 }
@@ -317,14 +323,13 @@ struct record_field {
     return niche{.offset = filled->at.offset, .valid = left, .is_pointer = filled->at.is_pointer};
 }
 
-[[nodiscard]] auto union_extent(const types::union_t& un, const target::type_layout& layout)
-    -> extent {
-    const auto payloads{field_extents(un.fields, layout)};
+[[nodiscard]] auto union_extent(const types::union_t& un, measurement& m) -> extent {
+    const auto payloads{field_extents(un.fields, m)};
     if (!is_tagged(un)) {
         const auto [max_size, max_align]{payload_extent(un, payloads)};
         return {.size = round_up(max_size, max_align), .align = max_align, .spare = stdx::none};
     }
-    const auto placed{place_union(un, payloads, layout)};
+    const auto placed{place_union(un, payloads, m.layout)};
     return {.size = placed.size, .align = placed.align, .spare = union_niche(un, placed)};
 }
 
@@ -354,11 +359,11 @@ struct record_field {
     }
 }
 
-[[nodiscard]] auto extent_of(const types::type& type, const target::type_layout& layout) -> extent {
+[[nodiscard]] auto measure_anew(const types::type& type, measurement& m) -> extent {
     switch (type.get_kind()) {
     case types::type_kind::ARRAY:
         if (const auto arr{type.get_data().as_opt<types::array>()}) {
-            const auto elem{extent_of(arr->underlying, layout)};
+            const auto elem{extent_of(arr->underlying, m)};
             // An unknown length, in a body nothing emits, is measured as one element
             const auto len{arr->len.known().value_or(1)};
 
@@ -371,26 +376,37 @@ struct record_field {
         break;
     case types::type_kind::STRUCT:
         if (const auto st{type.get_data().as_opt<types::struct_t>()}; st && !st->is_bit_packed()) {
-            const auto placed{place_struct(*st, layout)};
+            const auto placed{place_struct(*st, m)};
             return {.size = placed.size, .align = placed.align, .spare = placed.spare};
         }
         break;
     case types::type_kind::CLOSURE:
         if (const auto cl{type.get_data().as_opt<types::closure_t>()}) {
-            const auto placed{place_closure(*cl, layout)};
+            const auto placed{place_closure(*cl, m)};
             return {.size = placed.size, .align = placed.align, .spare = placed.spare};
         }
         break;
     case types::type_kind::UNION:
         if (const auto un{type.get_data().as_opt<types::union_t>()}; un && !un->is_bit_packed()) {
-            return union_extent(*un, layout);
+            return union_extent(*un, m);
         }
         break;
     default: break;
     }
-    return {.size  = size_of(type, layout),
-            .align = align_of(type, layout),
-            .spare = scalar_niche(type, layout)};
+    return {.size  = size_of(type, m.layout),
+            .align = align_of(type, m.layout),
+            .spare = scalar_niche(type, m.layout)};
+}
+
+auto extent_of(const types::type& type, measurement& m) -> extent {
+    const auto kind{type.get_kind()};
+    const bool holds_types{kind == types::type_kind::STRUCT || kind == types::type_kind::UNION ||
+                           kind == types::type_kind::CLOSURE};
+    if (!holds_types) { return measure_anew(type, m); }
+    if (const auto found{m.known.find(&type)}; found != m.known.end()) { return found->second; }
+    const auto out{measure_anew(type, m)};
+    m.known.emplace(&type, out);
+    return out;
 }
 
 } // namespace
@@ -406,7 +422,8 @@ auto reorders_fields(const types::struct_t& st) noexcept -> bool {
 
 auto struct_field_offsets(const types::struct_t& st, const target::type_layout& layout)
     -> std::vector<usize> {
-    return place_struct(st, layout).offsets;
+    measurement m{layout};
+    return place_struct(st, m).offsets;
 }
 
 auto struct_field_offset(const types::struct_t& st, usize idx, const target::type_layout& layout)
@@ -416,7 +433,8 @@ auto struct_field_offset(const types::struct_t& st, usize idx, const target::typ
 
 auto closure_capture_offsets(const types::closure_t& closure, const target::type_layout& layout)
     -> std::vector<usize> {
-    return place_closure(closure, layout).offsets;
+    measurement m{layout};
+    return place_closure(closure, m).offsets;
 }
 
 auto closure_capture_offset(const types::closure_t&    closure,
@@ -431,15 +449,19 @@ auto niche_of(const types::type& type, const target::type_layout& layout) -> std
     case types::type_kind::ARRAY:
     case types::type_kind::STRUCT:
     case types::type_kind::CLOSURE:
-    case types::type_kind::UNION:   return extent_of(type, layout).spare;
-    default:                        return scalar_niche(type, layout);
+    case types::type_kind::UNION:   {
+        measurement m{layout};
+        return extent_of(type, m).spare;
+    }
+    default: return scalar_niche(type, layout);
     }
 }
 
 auto union_layout_of(const types::union_t& un, const target::type_layout& layout) -> union_layout {
     PROFILE_FINE_FUNCTION();
     ASSERT(is_tagged(un), "Only a tagged union has a tag to place");
-    return place_union(un, field_extents(un.fields, layout), layout);
+    measurement m{layout};
+    return place_union(un, field_extents(un.fields, m), layout);
 }
 
 namespace {
@@ -490,12 +512,8 @@ auto align_of(const types::type& type, const target::type_layout& layout) -> usi
                     return int_abi_align(static_cast<u16>(*bits), layout);
                 }
             }
-            usize max_align{1};
-            for (usize i{0}; i < st->fields.size(); ++i) {
-                if (!st->fields[i]) { continue; }
-                max_align = std::max(max_align, struct_field_align(*st, i, layout));
-            }
-            return max_align;
+            measurement m{layout};
+            return place_struct(*st, m).align;
         }
         UNREACHABLE("type_kind::STRUCT associated with improper type");
     case types::type_kind::UNION:
@@ -506,7 +524,8 @@ auto align_of(const types::type& type, const target::type_layout& layout) -> usi
                     return int_abi_align(static_cast<u16>(*bits), layout);
                 }
             }
-            return union_extent(*un, layout).align;
+            measurement m{layout};
+            return union_extent(*un, m).align;
         }
         UNREACHABLE("type_kind::UNION associated with improper type");
     case types::type_kind::ENUM:
@@ -555,7 +574,10 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
     case types::type_kind::USIZE: return layout.ptr_bytes;
     case types::type_kind::SLICE: return 2 * layout.ptr_bytes;
     case types::type_kind::ARRAY:
-        if (type.get_data().is<types::array>()) { return extent_of(type, layout).size; }
+        if (type.get_data().is<types::array>()) {
+            measurement m{layout};
+            return extent_of(type, m).size;
+        }
         UNREACHABLE("type_kind::ARRAY associated with improper type");
     case types::type_kind::VECTOR:
         return layout.vector_size(vector_bits(type.get_data().as<types::vector>(), layout));
@@ -567,7 +589,8 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
                     return int_abi_bytes(static_cast<u16>(*bits), layout);
                 }
             }
-            return place_struct(*st, layout).size;
+            measurement m{layout};
+            return place_struct(*st, m).size;
         }
         UNREACHABLE("type_kind::STRUCT associated with improper type");
     case types::type_kind::UNION:
@@ -578,7 +601,8 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
                     return int_abi_bytes(static_cast<u16>(*bits), layout);
                 }
             }
-            return union_extent(*un, layout).size;
+            measurement m{layout};
+            return union_extent(*un, m).size;
         }
         UNREACHABLE("type_kind::UNION associated with improper type");
     case types::type_kind::ENUM:
@@ -588,7 +612,8 @@ auto size_of(const types::type& type, const target::type_layout& layout) -> usiz
         UNREACHABLE("type_kind::ENUM associated with improper type");
     case types::type_kind::CLOSURE:
         if (const auto cl{type.get_data().as_opt<types::closure_t>()}) {
-            return place_closure(*cl, layout).size;
+            measurement m{layout};
+            return place_closure(*cl, m).size;
         }
         UNREACHABLE("type_kind::CLOSURE associated with improper type");
     default: return 0;

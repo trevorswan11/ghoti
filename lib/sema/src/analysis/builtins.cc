@@ -56,6 +56,7 @@
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
 #include "types/conversions.hh"
+#include "types/held.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/numbers.hh"
@@ -317,15 +318,15 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
         // AstGen lowers one given a value to a `ref_of`
         TRY(expect_arity(args, 1, src));
         return report_not_a_pointer(src);
-    case builtin_t::REDUCE:           return vectors{*this}.builtin_reduce(args, src);
-    case builtin_t::SELECT:           return vectors{*this}.builtin_select(args, src);
-    case builtin_t::SHUFFLE:          return vectors{*this}.builtin_shuffle(args, src);
-    case builtin_t::VECTOR_LOOKUP:    return vectors{*this}.builtin_vector_lookup(args, src);
+    case builtin_t::REDUCE:        return vectors{*this}.builtin_reduce(args, src);
+    case builtin_t::SELECT:        return vectors{*this}.builtin_select(args, src);
+    case builtin_t::SHUFFLE:       return vectors{*this}.builtin_shuffle(args, src);
+    case builtin_t::VECTOR_LOOKUP: return vectors{*this}.builtin_vector_lookup(args, src);
     case builtin_t::MASKED_LOAD:
     case builtin_t::MASKED_STORE:
     case builtin_t::GATHER:
-    case builtin_t::SCATTER:          return vectors{*this}.builtin_masked(which, args, src);
-    default:                          break;
+    case builtin_t::SCATTER:       return vectors{*this}.builtin_masked(which, args, src);
+    default:                       break;
     }
 
     UNREACHABLE("AstGen lowers `@call` and `@TypeOf` to instructions of their own");
@@ -815,22 +816,15 @@ namespace {
 
 // Whether a type holds, by value, what a generic body's check can't size
 [[nodiscard]] auto sized_unknown(const types::type& type) -> bool {
-    const auto any{[](const auto& fields) {
-        return std::ranges::any_of(fields, [](stdx::option<types::type&> field) {
-            return field && sized_unknown(*field);
-        });
-    }};
-    if (type.get_kind() == types::type_kind::STAND_IN) { return true; }
-    const auto& data{type.get_data()};
-    if (const auto arr{data.as_opt<types::array>()}) {
-        return !arr->len.known() || sized_unknown(arr->underlying);
-    }
-    if (const auto vec{data.as_opt<types::vector>()}) {
-        return !vec->len.known() || sized_unknown(vec->underlying);
-    }
-    if (const auto st{data.as_opt<types::struct_t>()}) { return any(st->fields); }
-    if (const auto ut{data.as_opt<types::union_t>()}) { return any(ut->fields); }
-    return false;
+    return types::any_held(type, [](const types::type& at) {
+        if (at.get_kind() == types::type_kind::STAND_IN) { return true; }
+        const auto& data{at.get_data()};
+        const auto  arr{data.as_opt<types::array>()};
+        const auto  vec{data.as_opt<types::vector>()};
+        return (arr && !arr->len.known()) ||
+               (vec &&
+                (!vec->len.known() || vec->underlying.get_kind() == types::type_kind::STAND_IN));
+    });
 }
 
 } // namespace
@@ -1022,27 +1016,31 @@ auto analyzer::runtime_tag_name(const operand& value,
 }
 
 auto analyzer::layout_ready(types::type& type, const source& src) -> result<void> {
-    // A type whose fields are still resolving can't be sized, and asking is a cycle
-    if (const auto n{comp_.nominal_of(type)}; n && n->state == nominal_state::FIELDS_RESOLVING) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::CYCLIC_DEPENDENCY,
-                            fmt::format("the layout of '{}' depends on itself", type.to_string()));
-    }
+    types::type_set seen;
+    const auto      ready{[&](this const auto& self, types::type& at) -> result<void> {
+        if (!seen.insert(&at).second) { return {}; }
+        // A type whose fields are still resolving can't be sized, and asking is a cycle
+        if (const auto n{comp_.nominal_of(at)}; n && n->state == nominal_state::FIELDS_RESOLVING) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::CYCLIC_DEPENDENCY,
+                fmt::format("the layout of '{}' depends on itself", at.to_string()));
+        }
+        TRY(comp_.require_fields(u_, src, at));
+        TRY(type_checks{*this}.check_sized(at, "measured", src));
 
-    TRY(comp_.require_fields(u_, src, type));
-    TRY(type_checks{*this}.check_sized(type, "measured", src));
-
-    // Every by-value part of an aggregate must be sized too
-    if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
-        for (const auto field : st->fields) { TRY(layout_ready(*field, src)); }
-    } else if (const auto ut{type.get_data().as_opt<types::union_t>()}) {
-        for (const auto field : ut->fields) { TRY(layout_ready(*field, src)); }
-    } else if (const auto arr{type.get_data().as_opt<types::array>()}) {
-        TRY(layout_ready(arr->underlying, src));
-    }
-
-    return {};
+        // Every by-value part of an aggregate must be sized too
+        if (const auto st{at.get_data().as_opt<types::struct_t>()}) {
+            for (const auto field : st->fields) { TRY(self(*field)); }
+        } else if (const auto ut{at.get_data().as_opt<types::union_t>()}) {
+            for (const auto field : ut->fields) { TRY(self(*field)); }
+        } else if (const auto arr{at.get_data().as_opt<types::array>()}) {
+            TRY(self(arr->underlying));
+        }
+        return {};
+    }};
+    return ready(type);
 }
 
 auto analyzer::builtin_as(inst_id inst, gsl::span<const ref> args, const source& src)
