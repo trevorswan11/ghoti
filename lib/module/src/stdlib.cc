@@ -59,13 +59,13 @@ auto find_start() -> stdx::option<std::filesystem::path> {
 }
 
 auto find_core() -> stdx::option<std::filesystem::path> {
-    auto found{find_lib_path("core/core.gh")};
+    auto found{find_lib_path("core/mod.gh")};
     if (found && path_utils::is_file(*found)) { return found; }
     return stdx::none;
 }
 
 auto find_build() -> stdx::option<std::filesystem::path> {
-    auto found{find_lib_path("build/build.gh")};
+    auto found{find_lib_path("build/mod.gh")};
     if (found && path_utils::is_file(*found)) { return found; }
     return stdx::none;
 }

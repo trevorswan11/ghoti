@@ -32,7 +32,7 @@ namespace ghoti::runtime {
                                      const codegen::compiler_rt_options& options)
     -> stdx::result<stdx::option<std::filesystem::path>, codegen::diagnostic>;
 
-// The root `compiler_rt.gh` that `options` selects, if it exists
+// The root `mod.gh` that `options` selects, if it exists
 [[nodiscard]] auto locate_compiler_rt(const codegen::compiler_rt_options& options)
     -> stdx::option<std::filesystem::path>;
 

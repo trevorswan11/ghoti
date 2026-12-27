@@ -1,7 +1,7 @@
 //! Ported from:
 //!
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/exp.zig
-import "compiler_rt.gh" as compiler_rt;
+import "mod.gh" as compiler_rt;
 import core;
 
 const symbol = compiler_rt.symbol;

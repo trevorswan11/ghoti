@@ -4,7 +4,7 @@
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/sinf.c
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/sin.c
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/sinl.c
-import "compiler_rt.gh" as compiler_rt;
+import "mod.gh" as compiler_rt;
 import core;
 
 const symbol = compiler_rt.symbol;

@@ -44,7 +44,7 @@ class compiler_rt_builder {
 // How the compiler builtins archive is located and built when `builtins` isn't given
 struct compiler_rt_options {
     gsl::not_null<const compiler_rt_builder*> builder;
-    // The root `compiler_rt.gh`; `GHOTI_COMPILER_RT` default, then `lib/compiler_rt`
+    // The root `mod.gh`, from `GHOTI_COMPILER_RT` or else `lib/compiler_rt`
     stdx::option<std::filesystem::path> root{};
 };
 

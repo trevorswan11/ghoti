@@ -1,7 +1,7 @@
 //! Windows runtime stubs the code generator calls on its own. References:
 //!
 //! https://github.com/gcc-mirror/gcc/blob/7644f2a3f009da4c32f7acc66c10f947bb455ae6/libgcc/config/i386/cygwin.S#L109
-import "compiler_rt.gh" as compiler_rt;
+import "mod.gh" as compiler_rt;
 
 const symbol = compiler_rt.symbol;
 

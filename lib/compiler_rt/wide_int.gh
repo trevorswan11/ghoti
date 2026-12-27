@@ -1,7 +1,7 @@
 //! Multiplication and division of integers too wide for LLVM to expand inline
 @[testing] import std;
 @[testing] const testing = std.testing;
-import "compiler_rt.gh" as compiler_rt;
+import "mod.gh" as compiler_rt;
 
 const symbol = compiler_rt.symbol;
 

@@ -249,7 +249,7 @@ auto locate_compiler_rt(const codegen::compiler_rt_options& options)
         if (std::filesystem::is_regular_file(*path, ec)) { return path; }
         return stdx::none;
     }
-    return mod::find_lib_path("compiler_rt/compiler_rt.gh");
+    return mod::find_lib_path("compiler_rt/mod.gh");
 }
 
 auto compiler_rt_imports(const std::filesystem::path&  object,

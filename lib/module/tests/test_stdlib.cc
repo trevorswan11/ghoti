@@ -59,7 +59,7 @@ TEST_CASE("A path override that names no file is an error, not a fallback") {
     CHECK(checked.error().contains("non_existent_stdlib_path"));
     if (name == "GHOTI_STDLIB") {
         CHECK_FALSE(mod::find_stdlib());
-        CHECK_FALSE(mod::find_lib_path("compiler_rt/compiler_rt.gh"));
+        CHECK_FALSE(mod::find_lib_path("compiler_rt/mod.gh"));
     }
     if (name == "GHOTI_START") { CHECK_FALSE(mod::find_start()); }
 }
@@ -81,14 +81,14 @@ TEST_CASE("Shipped lib resources resolve next to the stdlib") {
 TEST_CASE("Quoted GHOTI_STDLIB overrides the shipped lib for std and compiler_rt") {
     const tempdir checkout{"stdlib_quoted"};
     checkout.write("lib/std/mod.gh", "// Checkout stdlib");
-    checkout.write("lib/compiler_rt/compiler_rt.gh", "// Checkout compiler_rt");
+    checkout.write("lib/compiler_rt/mod.gh", "// Checkout compiler_rt");
     const auto std_path{checkout.path / "lib" / "std" / "mod.gh"};
 
     const auto restore{scoped_env("GHOTI_STDLIB", fmt::format("\"{}\"", std_path.string()))};
 
     CHECK(std::filesystem::equivalent(UNWRAP(mod::find_stdlib()), std_path));
-    CHECK(std::filesystem::equivalent(UNWRAP(mod::find_lib_path("compiler_rt/compiler_rt.gh")),
-                                      checkout.path / "lib" / "compiler_rt" / "compiler_rt.gh"));
+    CHECK(std::filesystem::equivalent(UNWRAP(mod::find_lib_path("compiler_rt/mod.gh")),
+                                      checkout.path / "lib" / "compiler_rt" / "mod.gh"));
 }
 
 } // namespace ghoti::tests
