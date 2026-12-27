@@ -428,6 +428,17 @@ TEST_CASE("A dropped non-call value is an error") {
     }
 }
 
+TEST_CASE("@[discardable] is the callee's own, at compile time and on a closure too") {
+    helpers::expect_accepted("@[discardable] const make = fn(): type { return i32; };\n"
+                             "pub const main = fn(): i32 { make(); return 0; };");
+    helpers::expect_accepted(
+        "pub const main = fn(): i32 { let n: i32 = 2; "
+        "let c = @[discardable] fn(): i32 |n| { return n; }; c(); return n; };");
+    CHECK(has_error("@[discardable] pub const f = fn(): i32 { let n: i32 = 2; "
+                    "let c = fn(): i32 |n| { return n; }; c(); return n; };",
+                    sema::error::UNUSED_RESULT));
+}
+
 TEST_CASE("@[discardable] is rejected where it cannot apply") {
     SECTION("on a non-function declaration") {
         CHECK(has_error("@[discardable] const X: i32 = 3;", sema::error::ILLEGAL_ATTRIBUTE));

@@ -105,18 +105,21 @@ struct func_record {
     return stdx::none;
 }
 
-// Whether a value of `t` has a `mut` field anywhere in it
-[[nodiscard]] auto holds_mut_field(const types::type& t) -> bool {
+using type_set = ankerl::unordered_dense::set<gsl::not_null<const types::type*>>;
+
+// Whether a value of `t` has a `mut` field anywhere in it but in what was `seen`
+[[nodiscard]] auto holds_mut_field(const types::type& t, type_set& seen) -> bool {
+    if (!seen.insert(&t).second) { return false; }
     const auto& data{t.get_data()};
     if (const auto array{data.as_opt<types::array>()}) {
-        return holds_mut_field(array->underlying);
+        return holds_mut_field(array->underlying, seen);
     }
     const auto st{data.as_opt<types::struct_t>()};
     if (st && st->has_mutable_field()) { return true; }
     const auto un{data.as_opt<types::union_t>()};
     const auto fields{st ? st->fields : un ? un->fields : decltype(st->fields){}};
-    return std::ranges::any_of(fields,
-                               [](const auto& field) { return field && holds_mut_field(*field); });
+    return std::ranges::any_of(
+        fields, [&](const auto& field) { return field && holds_mut_field(*field, seen); });
 }
 
 [[nodiscard]] auto func_of(const module_t& m, inst_id func) -> func_record {
@@ -353,9 +356,11 @@ auto region_slots::add_borrow(const types::type&        t,
                               const types::type&        reached,
                               std::vector<region_slot>& out) -> void {
     const auto own{out.size()};
+    type_set   seen;
     // A `mut` field is written through a read-only borrow too
     out.emplace_back<region_slot>(
-        {.what = slot_kind::BORROW, .is_mutable = writes_through(t) || holds_mut_field(reached)});
+        {.what       = slot_kind::BORROW,
+         .is_mutable = writes_through(t) || holds_mut_field(reached, seen)});
     add_slots(reached, out);
     out[own].reaches = static_cast<u32>(out.size() - own - 1);
 }
@@ -503,7 +508,9 @@ auto region_slots::read_nominal(const reading&            in,
     const auto declared{declared_count(n)};
     for (usize i{0}; i < declared; ++i) {
         out.emplace_back(regions.size() == declared ? term_of(*in.u, regions[i])
-                                                    : region_term{.at = named});
+                         // A type takes all of its regions or none
+                         : declared == 1 ? region_term{.at = named}
+                                         : region_term{});
     }
     if (borrows_unnamed(n) != hidden_borrow::NONE) {
         out.emplace_back<region_term>({.unnamed = true});

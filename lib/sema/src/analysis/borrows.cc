@@ -73,6 +73,8 @@ struct place_base {
     inst_id                        root;
     place_path                     path{};
     std::vector<stdx::option<u32>> slots{}; // which of the root's slots each of the place's is
+    // Whether it is somewhere in the root that a call picked, so its slots aren't known
+    bool within{false};
 };
 
 struct lent_place {
@@ -299,7 +301,8 @@ class borrow_check {
         for (const auto id : loans) {
             auto lent{loans_[id].of};
             // A call may give a borrow of only a part of what it was lent
-            if (!lays_out(loans_[id].type, reached)) { lent.slots.clear(); }
+            lent.within = lent.within || !lays_out(loans_[id].type, reached);
+            if (lent.within) { lent.slots.clear(); }
             lent.slots.resize(count);
             p.bases.emplace_back(std::move(lent));
         }
@@ -679,6 +682,7 @@ class borrow_check {
         case tag::field_call:      call(inst, true); return true;
         case tag::init_struct:
         case tag::init_array:
+        case tag::array_lit:
         case tag::with_init:       init_struct(inst, t); return true;
         case tag::condbr:
         case tag::condbr_comptime:
@@ -834,7 +838,12 @@ class borrow_check {
         const auto& data{type.get_data()};
         const auto  st{data.as_opt<types::struct_t>()};
         const auto  un{data.as_opt<types::union_t>()};
+        const auto  array{data.as_opt<types::array>()};
         for (const auto& [name, value] : given.fields) {
+            if (array) {
+                merge(laid_out(value, array->underlying));
+                continue;
+            }
             const auto index{st   ? index_of(st->field_names, name)
                              : un ? index_of(un->field_names, name)
                                   : stdx::none};
@@ -922,12 +931,40 @@ class borrow_check {
         }
     }
 
+    // The same where only what is there already tells which region each slot is
+    auto check_kept_within(inst_id at, const lent_place& p, inst_id keeper, const slot_loans& loans)
+        -> void {
+        const auto held{loans_at(p)};
+        for (usize i{0}; i < loans.size() && i < held.size(); ++i) {
+            stdx::option<u32> wanted;
+            for (const auto known : held[i]) {
+                if (const auto region{loans_[known].region}) { wanted = region; }
+            }
+            for (const auto id : loans[i]) {
+                const auto& lent{loans_[id]};
+                const bool  undeclared{lent.region && wanted &&
+                                       std::ranges::none_of(held[i], [&](u32 known) {
+                                          const auto& region{loans_[known].region};
+                                          return region && is_declared(*lent.region, *region);
+                                       })};
+                if (undeclared || (!lent.region && !lent.through)) {
+                    report_undeclared(
+                        id, at, keeper, wanted ? sig_->regions[*wanted] : comp::region_term{});
+                }
+            }
+        }
+    }
+
     // What is written where a parameter's caller sees it has to live as long as its signature says
     auto check_kept(inst_id at, const lent_place& p, const slot_loans& loans) -> void {
         if (!sig_ || !p.through || p.raw) { return; }
         for (const auto& base : p.bases) {
             const auto param{params_.find(base.root)};
             if (param == params_.end()) { continue; }
+            if (base.within) {
+                check_kept_within(at, p, base.root, loans);
+                continue;
+            }
             const auto& regions{sig_->params[param->second].regions};
             for (usize i{0}; i < loans.size() && i < base.slots.size(); ++i) {
                 const auto slot{base.slots[i]};
@@ -1052,7 +1089,9 @@ class borrow_check {
         std::vector<std::pair<std::string, ref>> out;
         auto                                     rec{a_.record(init)};
         rec.skip_ref();
-        if (mod_.tag_of(init) == tag::init_array) {
+        const bool typed{mod_.tag_of(init) == tag::array_lit};
+        if (typed) { rec.skip_ref().skip_u32(); }
+        if (typed || mod_.tag_of(init) == tag::init_array) {
             for (const auto value : rec.refs_field()) {
                 out.emplace_back(fmt::format("{}", out.size()), value);
             }
