@@ -316,6 +316,7 @@ TEST_CASE("A closure can't give away a move-only value it captured, however it i
         {"fn(): i32 |move p| { let q = p.a; return q.fd; }", 42},
         {"fn(): i32 |move p| { return p.a.into_fd(); }", 51},
         {"fn(): Conn |&c| { return c; }", 30},
+        {"fn(): i32 |&c| { return look(c) + take(c); }", 50},
     }))};
     CAPTURE(closure);
     rejects(
@@ -353,6 +354,23 @@ pub const f = fn(c: Conn, p: Pair): i32 {
     return g() + g() + n;
 };
 )");
+}
+
+TEST_CASE("A closure lends what it captured by reference, and reads a captured tag") {
+    accepts(R"(@[move_only] const Kind = union(enum) { conn: Conn, none: void };
+pub const f = fn(k: Kind): i32 {
+    let mut c: Conn = .{ .fd = 1 };
+    let g = fn(): i32 |&mut c| { c.fd += 1; return look(c); };
+    let mut held: Kind = .none;
+    held = .{ .conn = .{ .fd = 2 } };
+    let named = fn(): usize |move k, &mut held| { return @tagName(k).len + @tagName(held).len; };
+    return g() + @as(i32, @intCast(named()));
+};
+)");
+    rejects("pub const f = fn(): i32 {\n    let mut c: Conn = .{ .fd = 1 };\n    c.fd = 2;\n"
+            "    let g = fn(): i32 |&mut c| { return look(c) + take(c); };\n    return g();\n};\n",
+            3,
+            55);
 }
 
 TEST_CASE("A copied capture of a move-only binding offers `move x` and `&x`") {

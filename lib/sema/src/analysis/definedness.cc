@@ -949,7 +949,9 @@ class definedness {
             [&](ref r) {
                 if (r == assigned || r == callee || !move_only(r)) { return; }
                 if (names_capture(r)) {
-                    const bool lent{r == receiver || t == tag::await_future ||
+                    // What a load reads is judged where the load is used
+                    const bool lent{t == tag::load || r == receiver || t == tag::await_future ||
+                                    (t == tag::builtin && reads_tag_only(inst, r)) ||
                                     a_.borrowed_args_.contains(analyzer::borrowed_key(inst, r))};
                     if (!lent) { copy(inst, r, r); }
                     return;
