@@ -300,6 +300,79 @@ pub const f = fn(): i32 {
 )");
 }
 
+TEST_CASE("A closure can't give away a move-only value it captured, however it is used") {
+    const auto [closure, column]{GENERATE(table<std::string_view, usize>({
+        {"fn(): Conn |move c| { return c; }", 34},
+        {"fn(): Conn |move mut c| { c.fd += 1; return c; }", 49},
+        {"fn(): i32 |move c| { return take(c); }", 44},
+        {"fn(): i32 |move mut c| { return take(c); }", 48},
+        {"fn(): i32 |move c| { let d = c; return d.fd; }", 33},
+        {"fn(): Pair |move c| { return .{ .a = c, .n = 1 }; }", 42},
+        {"fn(): Conn |move c| { return if (true) c else c; }", 51},
+        {"fn(): i32 |move c| { return c.into_fd(); }", 49},
+        {"fn(): i32 |move c| { let h = fn(): i32 |move c| { return c.fd; }; return h(); }", 41},
+        {"fn(): i32 |move c| { let h = fn(): i32 { return c.fd; }; return h(); }", 41},
+        {"fn(): Conn |move p| { return p.a; }", 42},
+        {"fn(): i32 |move p| { let q = p.a; return q.fd; }", 42},
+        {"fn(): i32 |move p| { return p.a.into_fd(); }", 51},
+        {"fn(): Conn |&c| { return c; }", 30},
+        {"fn(): i32 |&c| { return look(c) + take(c); }", 50},
+    }))};
+    CAPTURE(closure);
+    rejects(
+        fmt::format("pub const f = fn(c: Conn, p: Pair): void {{\n    let g = {};\n    _ = g();\n"
+                    "}};\n",
+                    closure),
+        1,
+        column);
+}
+
+TEST_CASE("Moving a capture out of its closure is refused by name, and one not taken is told how") {
+    constexpr auto body{
+        "pub const f = fn(c: Conn): i32 {{\n    let g = fn(): i32 {}{{ return take(move c); "
+        "}};\n    return g();\n}};\n"};
+    const auto taken{message_of(fmt::format(body, "|move c| "))};
+    CHECK(taken.contains("called again"));
+    CHECK_FALSE(taken.contains("capture it with"));
+    CHECK(message_of(fmt::format(body, "|&c| ")).contains("capture it with `move`"));
+}
+
+TEST_CASE("A closure lends what it captured, copies what it can, and takes from an `Option`") {
+    accepts(R"(const touch = fn(c: &mut Conn): void { c.fd += 1; };
+const same = fn(a: &Pair, n: i32): bool { return a.n == n; };
+pub const f = fn(c: Conn, p: Pair): i32 {
+    let mut n: i32 = 1;
+    let g = fn(): i32 |move mut c, move p, move n| {
+        touch(&mut c);
+        c.close();
+        let inner = fn(): i32 |&c| { return c.peek(); };
+        let kept = n;
+        if (same(p, kept)) { return look(c) + inner(); }
+        return p.a.peek() + p.a.fd + kept;
+    };
+    n = 2;
+    return g() + g() + n;
+};
+)");
+}
+
+TEST_CASE("A closure lends what it captured by reference, and reads a captured tag") {
+    accepts(R"(@[move_only] const Kind = union(enum) { conn: Conn, none: void };
+pub const f = fn(k: Kind): i32 {
+    let mut c: Conn = .{ .fd = 1 };
+    let g = fn(): i32 |&mut c| { c.fd += 1; return look(c); };
+    let mut held: Kind = .none;
+    held = .{ .conn = .{ .fd = 2 } };
+    let named = fn(): usize |move k, &mut held| { return @tagName(k).len + @tagName(held).len; };
+    return g() + @as(i32, @intCast(named()));
+};
+)");
+    rejects("pub const f = fn(): i32 {\n    let mut c: Conn = .{ .fd = 1 };\n    c.fd = 2;\n"
+            "    let g = fn(): i32 |&mut c| { return look(c) + take(c); };\n    return g();\n};\n",
+            3,
+            55);
+}
+
 TEST_CASE("A copied capture of a move-only binding offers `move x` and `&x`") {
     const auto found{helpers::analysis_diagnostics(
         fmt::format("{}{}",
