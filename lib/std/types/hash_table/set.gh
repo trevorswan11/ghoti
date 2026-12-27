@@ -310,8 +310,8 @@ const HashTable = table_.HashTable;
         /// If an equal value already exists, `value` is released instead.
         pub const get_or_insert = fn(&mut self, value: K): Result(&K, AllocError) {
             return .ok(match (self.entry(move value)?) {
-                .occupied(|occupied|) => occupied.get(),
-                .vacant(|vacant|) => move vacant.insert().get(),
+                .occupied(|occupied|) => occupied.into_ref(),
+                .vacant(|vacant|) => move vacant.insert().into_ref(),
             });
         };
 
@@ -1012,6 +1012,12 @@ pub const OccupiedEntry = fn(comptime K: type): type {
         /// Returns a reference to the stored value.
         pub const get = fn(&self): &K {
             return self.inner.get();
+        };
+
+        /// Returns a reference to the stored value, which outlives the entry until the set
+        /// changes.
+        pub const into_ref = fn(self): &K {
+            return self.inner.into_mut();
         };
 
         /// Removes and returns the stored value.

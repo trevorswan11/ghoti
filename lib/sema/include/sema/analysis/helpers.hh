@@ -21,6 +21,13 @@
 
 namespace ghoti::sema::analysis {
 
+// Whether both were lowered from one node
+[[nodiscard]] inline auto same_node(const source& a, const source& b) -> bool {
+    const auto x{a.as_opt<ast::node_id>()};
+    const auto y{b.as_opt<ast::node_id>()};
+    return x && y && x->get_index() == y->get_index();
+}
+
 // `@compileError`'s message, read from its string literal argument
 [[nodiscard]] auto compile_error_message(const module_t& m, gsl::span<const ref> args)
     -> std::string;

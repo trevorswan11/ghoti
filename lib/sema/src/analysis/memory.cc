@@ -2076,16 +2076,6 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     return yielded;
 }
 
-namespace {
-
-[[nodiscard]] auto same_node(const source& a, const source& b) -> bool {
-    const auto x{a.as_opt<ast::node_id>()};
-    const auto y{b.as_opt<ast::node_id>()};
-    return x && y && x->get_index() == y->get_index();
-}
-
-} // namespace
-
 auto analyzer::read_only_capture(ref lhs) -> stdx::option<std::string> {
     auto at{as_inst(lhs)};
     while (at) {

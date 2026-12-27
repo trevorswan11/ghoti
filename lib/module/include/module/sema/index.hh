@@ -127,10 +127,10 @@ struct shown_future {
     bool        is_stream{false};
 };
 
-// What analysis found out about the names in one module
 // Keeps the longer of two descriptions, so the order they come in never matters
 auto keep_fuller(std::string& held, std::string shown) -> void;
 
+// What analysis found out about the names in one module
 class module_index {
   public:
     // Records a name, replacing what an earlier record said of the same text

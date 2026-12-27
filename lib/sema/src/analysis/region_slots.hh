@@ -26,10 +26,17 @@ struct region_slot {
     };
 
     kind what;
-    // Whether a borrow is a `&mut`, a `mut?` or a `[]mut`
+    // Whether it is a `&mut`, a `mut?` or a `[]mut`, as all of an UNNAMED one's are
     bool is_mutable{false};
 
     [[nodiscard]] auto operator==(const region_slot&) const noexcept -> bool = default;
+};
+
+// What a type borrows in fields that name no region, the most telling last
+enum class hidden_borrow : u8 {
+    NONE,
+    MUTABLE, // only through `&mut` and `[]mut`
+    ANY,
 };
 
 // What a written type says about one of its slots
@@ -91,6 +98,9 @@ class region_slots {
     // The list declaring them, which a type constructor may hold for the struct it returns
     [[nodiscard]] static auto scope_of(const nominal& n) -> stdx::option<uir::region_scope_id>;
     [[nodiscard]] auto        signature_of(const instance& fn) -> signature_regions;
+    // The same, worked out once for each function, none for one only declared
+    [[nodiscard]] auto known_signature(const instance& fn)
+        -> stdx::option<const signature_regions&>;
     // The parameters the result of `fn` borrows from, as `` `x` or `y` ``
     [[nodiscard]] auto describe_borrows(const instance& fn) -> stdx::option<std::string>;
 
@@ -108,8 +118,8 @@ class region_slots {
 
   private:
     auto add_slots(const types::type& t, std::vector<region_slot>& out) -> void;
-    // Whether `n` has a field whose borrow names no region
-    [[nodiscard]] auto borrows_unnamed(const nominal& n) -> bool;
+    // What `n` borrows in fields that name no region
+    [[nodiscard]] auto borrows_unnamed(const nominal& n) -> hidden_borrow;
     // What the constructor that made `n` was given, in order, none for one that is no type
     [[nodiscard]] auto argument_types(const nominal& n)
         -> std::vector<stdx::option<const types::type&>>;
