@@ -10,7 +10,7 @@
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/floorl.c
 import std;
 @[testing] const testing = std.testing;
-import "compiler_rt.gh" as compiler_rt;
+import "mod.gh" as compiler_rt;
 
 const mem = std.mem;
 const math = std.math;

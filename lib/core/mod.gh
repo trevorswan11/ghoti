@@ -1,0 +1,14 @@
+//! The base std and compiler_rt build on and the compiler calls into.
+//!
+//! This may NEVER import another library so the compiler can load its math
+//! kernels to fold a builtin without loading std. The compiler only
+//! loads the file a builtin needs to keep runtime and comptime math equivalent.
+pub import math;
+pub import mem;
+pub import kernels;
+
+test {
+    import math as _;
+    import mem as _;
+    import kernels as _;
+}

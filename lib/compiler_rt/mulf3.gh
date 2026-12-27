@@ -4,7 +4,7 @@
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/mulf3.zig
 import std;
 @[testing] const testing = std.testing;
-import "compiler_rt.gh" as compiler_rt;
+import "mod.gh" as compiler_rt;
 
 const math = std.math;
 const symbol = compiler_rt.symbol;

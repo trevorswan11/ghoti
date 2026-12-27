@@ -5,7 +5,7 @@
 //! https://git.musl-libc.org/cgit/musl/tree/src/math/round.c
 import std;
 @[testing] const testing = std.testing;
-import "compiler_rt.gh" as compiler_rt;
+import "mod.gh" as compiler_rt;
 
 const math = std.math;
 const mem = std.mem;

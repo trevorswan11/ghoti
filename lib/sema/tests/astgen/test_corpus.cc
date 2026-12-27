@@ -83,7 +83,7 @@ TEST_CASE("The program entry lowers") {
 
 TEST_CASE("compiler_rt lowers") {
     corpus_context ctx{false};
-    ctx.check_file_lowers(UNWRAP(mod::find_lib_path("compiler_rt/compiler_rt.gh")));
+    ctx.check_file_lowers(UNWRAP(mod::find_lib_path("compiler_rt/mod.gh")));
 }
 
 TEST_CASE("The builtin prelude lowers") {

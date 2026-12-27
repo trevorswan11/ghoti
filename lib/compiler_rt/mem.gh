@@ -1,7 +1,7 @@
 //! The C memory routines LLVM calls on its own, for targets without a libc
 import std;
 @[testing] const testing = std.testing;
-import "compiler_rt.gh" as compiler_rt;
+import "mod.gh" as compiler_rt;
 
 const symbol = compiler_rt.symbol;
 

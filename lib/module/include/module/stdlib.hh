@@ -36,10 +36,10 @@ inline constexpr std::array<std::string_view, 3> PATH_OVERRIDES{
 // The program entry code: the GHOTI_START file when it is set, else found like `find_lib_path`
 [[nodiscard]] auto find_start() -> stdx::option<std::filesystem::path>;
 
-// The `core` library `lib/core/core.gh`, found like `find_lib_path`
+// The `core` library `lib/core/mod.gh`, found like `find_lib_path`
 [[nodiscard]] auto find_core() -> stdx::option<std::filesystem::path>;
 
-// The `build` module `lib/build/build.gh`, which a package's manifest is checked against
+// The `build` module `lib/build/mod.gh`, which a package's manifest is checked against
 [[nodiscard]] auto find_build() -> stdx::option<std::filesystem::path>;
 
 } // namespace ghoti::mod

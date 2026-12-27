@@ -7,7 +7,7 @@
 //! https://codeberg.org/ziglang/zig/src/tag/0.17.0/lib/compiler_rt/aullrem.zig
 import std;
 @[testing] const testing = std.testing;
-import "compiler_rt.gh" as compiler_rt;
+import "mod.gh" as compiler_rt;
 
 const HalveInt = compiler_rt.HalveInt;
 const Log2Int = std.math.Log2Int;
