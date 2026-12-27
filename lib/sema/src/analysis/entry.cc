@@ -698,7 +698,9 @@ auto entry::analyze_unused(inst_id inst) -> result<operand> {
 
     const auto call{as_inst(d.un.operand)};
     const auto callee{call ? a_.callees_.find(*call) : a_.callees_.end()};
-    if (callee != a_.callees_.end() && comp::entry{a_.comp_}.is_discardable(*callee->second)) {
+    // A closure's declaration is the one around it, whose attributes aren't its own
+    if (callee != a_.callees_.end() && !callee->second->env &&
+        comp::entry{a_.comp_}.is_discardable(*callee->second)) {
         return a_.void_value();
     }
     if (call && a_.discardable_calls_.contains(*call)) { return a_.void_value(); }

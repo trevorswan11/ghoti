@@ -968,6 +968,7 @@ auto dyn_objects::call_dyn(inst_id              call,
     }
 
     auto& ret_type{*TRY(sig.signature_type(ret, m.src_of(slot->func)))};
+    if (self_how) { a_.receiver_uses_.insert_or_assign(call, *self_how); }
     std::vector<gsl::not_null<const types::type*>> seen{&fat_type};
     for (usize i{1}; i < param_types.size(); ++i) { seen.emplace_back(param_types[i]); }
     a_.required_calls_.insert_or_assign(call,

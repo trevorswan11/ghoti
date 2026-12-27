@@ -1160,6 +1160,7 @@ auto callables::call_closure(const operand&       callee,
             fmt::format("Expected {} arguments, found {}", body.params.size(), args.size()));
     }
 
+    if (a_.calling_) { a_.callees_.insert_or_assign(*a_.calling_, &body); }
     TRY(require_runtime_body(body, src));
     const auto& impl{body.type->get_data().as<types::function>()};
     auto        env{TRY(closure_address(callee, src))};
