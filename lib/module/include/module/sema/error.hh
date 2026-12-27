@@ -203,6 +203,7 @@ enum class error : u8 {
     MISPLACED_REGION_BOUND,
     REGION_ARITY,
     UNUSED_REGION,
+    BORROW_OUTLIVED,
 };
 
 using diagnostic  = diagnostic<error>;

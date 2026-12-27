@@ -40,6 +40,7 @@ struct analysis_settings {
     // Snippets leave names unused freely, so only the tests about them report them
     sema::warning_level unused_policy{sema::warning_level::ALLOW};
     sema::warning_level unused_mut_policy{sema::warning_level::ALLOW};
+    sema::warning_level regions_policy{sema::warning_level::ALLOW};
     // How many compile-time instructions the analysis may run, unbounded when none
     stdx::option<u64> eval_step_limit{};
     // What `@comptimeSeed()` gives

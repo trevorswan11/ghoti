@@ -682,4 +682,57 @@ class record_writer {
 // Walks a record by its schema, returning where it ends; used to check what a writer produced
 [[nodiscard]] auto record_end(const module_t& mod, tag t, u32 at) -> u32;
 
+// Calls `on_ref` with each operand a record holds and `on_body` with each body, in schema order
+template <typename OnRef, typename OnBody>
+auto each_field(gsl::span<const field> schema,
+                record_reader&         rec,
+                const OnRef&           on_ref,
+                const OnBody&          on_body) -> void {
+    for (const auto& f : schema) {
+        switch (f.kind) {
+        case field_kind::REF:
+            if (const auto r{rec.ref_field()}) { on_ref(*r); }
+            break;
+        case field_kind::U32:   rec.skip_u32(); break;
+        case field_kind::DECL:  DISCARD(rec.decl_field()); break;
+        case field_kind::INDEX: rec.skip_index(); break;
+        case field_kind::INST:  DISCARD(rec.inst_field()); break;
+        case field_kind::STR:   rec.skip_str(); break;
+        case field_kind::BODY:  on_body(rec.body_field()); break;
+        case field_kind::REFS:
+            for (const auto r : rec.refs_field()) { on_ref(r); }
+            break;
+        case field_kind::WORDS: DISCARD(rec.words_field()); break;
+        case field_kind::LIST:
+            for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+                each_field(f.items, rec, on_ref, on_body);
+            }
+            break;
+        }
+    }
+}
+
+// The same for any instruction, whatever its payload
+template <typename OnRef, typename OnBody>
+auto each_operand(const module_t& mod, inst_id inst, const OnRef& on_ref, const OnBody& on_body)
+    -> void {
+    const auto  t{mod.tag_of(inst)};
+    const auto& d{mod.data_of(inst)};
+    switch (payload_of(t)) {
+    case payload_kind::NONE:
+    case payload_kind::INT:
+    case payload_kind::STR:  return;
+    case payload_kind::UN:   on_ref(d.un.operand); return;
+    case payload_kind::BIN:
+        on_ref(d.bin.lhs);
+        on_ref(d.bin.rhs);
+        return;
+    case payload_kind::PL: {
+        record_reader rec{mod, d.pl.extra};
+        each_field(schema_of(t), rec, on_ref, on_body);
+        return;
+    }
+    }
+}
+
 } // namespace ghoti::sema::uir

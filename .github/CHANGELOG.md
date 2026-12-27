@@ -2576,3 +2576,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A type takes all of its regions or none, else it is `REGION_ARITY`. A region nothing borrows from is `UNUSED_REGION`, except on a type that may hold a raw pointer
 - **Breaking:** a reference made from a raw pointer is written `@refFromPtr(p)`, as mutable as `p` is. `&*p` and `&mut *p` are `UNMARKED_REF_FROM_PTR`, with a fix. `p.method()` needs no mark (#1678)
 - `std.mem.split_at` and `std.mem.chunks` hand out parts of a slice that never overlap, as mutable as the slice (#1678)
+- A borrow used or returned after what it borrows is gone warns, `BORROW_OUTLIVED`, in a new `-W` family `regions` (#1657). It follows a borrow through locals, fields, literals, closures and calls, whose signatures say what a result borrows from
+    - It ends when the block declaring the value does, when the value is moved, and for what a union, `Option` or `Result` holds, when that is given another value
+    - Any number of `&mut` to one value stays fine, and nothing behind a raw pointer is checked

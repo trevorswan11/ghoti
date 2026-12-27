@@ -136,11 +136,11 @@ auto region_slots::type_arguments(const nominal& n)
     return out;
 }
 
-auto region_slots::borrows_unnamed(const nominal& n) -> bool {
+auto region_slots::borrows_unnamed(const nominal& n) -> hidden_borrow {
     const auto& known{c_.unnamed_borrows_};
     if (const auto found{known.find(n.type)}; found != known.end()) { return found->second; }
     // A type reached again through its own fields adds nothing to what it is known by
-    c_.unnamed_borrows_.insert_or_assign(n.type, false);
+    c_.unnamed_borrows_.insert_or_assign(n.type, hidden_borrow::NONE);
 
     const auto& data{n.type->get_data()};
     const auto  fields{data.visit(
@@ -151,18 +151,22 @@ auto region_slots::borrows_unnamed(const nominal& n) -> bool {
             return u.fields;
         },
         [](const auto&) -> gsl::span<const stdx::option<types::type&>> { return {}; })};
-    bool        unnamed{false};
-    for (usize i{0}; i < fields.size() && !unnamed; ++i) {
-        if (!fields[i] || slots_of(*fields[i]).empty()) { continue; }
+    auto        unnamed{hidden_borrow::NONE};
+    for (usize i{0}; i < fields.size() && unnamed != hidden_borrow::ANY; ++i) {
+        const auto slots{fields[i] ? slots_of(*fields[i]) : std::vector<region_slot>{}};
+        if (slots.empty()) { continue; }
         // A built type says nothing about where its fields came from
         if (n.synthesized) {
-            unnamed = true;
+            unnamed = hidden_borrow::ANY;
             break;
         }
         const auto terms{field_terms(n, i)};
-        unnamed = std::ranges::any_of(terms, [](const region_term& term) {
-            return term.what == term_kind::UNWRITTEN || term.what == term_kind::LOST;
-        });
+        for (usize s{0}; s < terms.size(); ++s) {
+            const auto what{terms[s].what};
+            if (what != term_kind::UNWRITTEN && what != term_kind::LOST) { continue; }
+            const bool writes{s < slots.size() && slots[s].is_mutable};
+            unnamed = std::max(unnamed, writes ? hidden_borrow::MUTABLE : hidden_borrow::ANY);
+        }
     }
     if (n.state == nominal_state::RESOLVED) {
         c_.unnamed_borrows_.insert_or_assign(n.type, unnamed);
@@ -219,7 +223,10 @@ auto region_slots::add_slots(const types::type& t, std::vector<region_slot>& out
     for (usize i{0}; i < declared_count(*n); ++i) {
         out.emplace_back<region_slot>({.what = slot_kind::DECLARED});
     }
-    if (borrows_unnamed(*n)) { out.emplace_back<region_slot>({.what = slot_kind::UNNAMED}); }
+    if (const auto hidden{borrows_unnamed(*n)}; hidden != hidden_borrow::NONE) {
+        out.emplace_back<region_slot>(
+            {.what = slot_kind::UNNAMED, .is_mutable = hidden == hidden_borrow::MUTABLE});
+    }
     for (const auto arg : type_arguments(*n)) { add_slots(*arg, out); }
 }
 
@@ -257,7 +264,7 @@ auto region_slots::own_terms(const nominal& n) -> std::vector<region_term> {
                                            .scope = *scope});
         }
     }
-    if (borrows_unnamed(n)) {
+    if (borrows_unnamed(n) != hidden_borrow::NONE) {
         out.emplace_back<region_term>({.what = term_kind::HIDDEN, .type = *n.type});
     }
     for (const auto arg : type_arguments(n)) { hold(*arg, out); }
@@ -352,7 +359,7 @@ auto region_slots::read_nominal(const reading&            in,
     for (usize i{0}; i < declared; ++i) {
         out.emplace_back(regions.size() == declared ? term_of(*in.u, regions[i]) : region_term{});
     }
-    if (borrows_unnamed(n)) { out.emplace_back(region_term{}); }
+    if (borrows_unnamed(n) != hidden_borrow::NONE) { out.emplace_back(region_term{}); }
 
     // A type argument is written at its own place among those that are values
     if (const auto given{argument_types(n)}; !args.empty() && given.size() == args.size()) {
@@ -593,11 +600,10 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
     }};
     for (usize i{0}; i < result.size(); ++i) {
         const auto& slot{out.result_slots[i]};
-        out.result.emplace_back(
-            result[i].what == term_kind::LOST ? everything()
-            : result[i].what == term_kind::UNWRITTEN
-                ? borrowed_from(slot.what == slot_kind::BORROW && slot.is_mutable)
-                : std::vector{numbering.number(result[i])});
+        out.result.emplace_back(result[i].what == term_kind::LOST ? everything()
+                                : result[i].what == term_kind::UNWRITTEN
+                                    ? borrowed_from(slot.is_mutable)
+                                    : std::vector{numbering.number(result[i])});
     }
 
     // `'b: 'a`, and through it whatever `'a` outlives
@@ -648,8 +654,20 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
     return out;
 }
 
+auto region_slots::known_signature(const instance& fn) -> stdx::option<const signature_regions&> {
+    // One the linker provides was never written out as a function
+    if (fn.linkage == gir::linkage::EXTERN) { return stdx::none; }
+    if (const auto known{c_.signatures_.find(&fn)}; known != c_.signatures_.end()) {
+        return *known->second;
+    }
+    auto regions{std::make_shared<const signature_regions>(signature_of(fn))};
+    return *c_.signatures_.insert_or_assign(&fn, std::move(regions)).first->second;
+}
+
 auto region_slots::describe_borrows(const instance& fn) -> stdx::option<std::string> {
-    const auto               regions{signature_of(fn)};
+    const auto known{known_signature(fn)};
+    if (!known) { return stdx::none; }
+    const auto&              regions{*known};
     const auto&              m{*fn.owner->uir};
     const auto               params{func_of(m, fn.func).params};
     std::vector<std::string> from;

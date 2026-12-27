@@ -68,6 +68,8 @@ class members;
 class modules;
 class region_slots;
 class revisions;
+struct signature_regions;
+enum class hidden_borrow : u8;
 class synthesized;
 
 } // namespace comp
@@ -473,8 +475,11 @@ class compilation {
     // A use of a deprecated name, a warning or an error by the deprecation policy, once a site
     auto report_deprecated(const unit& u, const source& src, std::string message) -> void;
     // A warning, reported once a site however often the code holding it is analyzed
-    auto report_warning(const unit& u, const source& src, sema::error code, std::string message)
-        -> void;
+    auto report_warning(const unit&                  u,
+                        const source&                src,
+                        sema::error                  code,
+                        std::string                  message,
+                        std::vector<diagnostic_note> notes = {}) -> void;
     // A `@compileLog` message, once a site and text however often the code holding it is analyzed
     auto report_log(const unit& u, const source& src, std::string message) -> void;
 
@@ -1062,7 +1067,10 @@ class compilation {
     std::vector<gsl::not_null<const impl_entry*>>                  bounded_impls_;
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
     // Whether each struct or union met so far borrows in a field that names no region
-    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, bool> unnamed_borrows_;
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, comp::hidden_borrow> unnamed_borrows_;
+    // Each called function's regions, worked out once
+    ankerl::unordered_dense::map<const instance*, std::shared_ptr<const comp::signature_regions>>
+        signatures_;
     // The methods whose comparison waits for the end of the analysis
     std::vector<method_twin> twins_;
     // The targets each written derive matched, whether or not their fields could take it

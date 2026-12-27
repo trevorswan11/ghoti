@@ -37,6 +37,9 @@ inline constexpr std::array WARNINGS{
     warning_info{error::HIDDEN_MODULE,
                  "hidden-module",
                  "an `import name;` whose library hides the folder `name` beside the file"},
+    warning_info{error::BORROW_OUTLIVED,
+                 "regions",
+                 "a borrow used or returned after what it borrows is gone"},
 };
 
 // The family that stands for every warning

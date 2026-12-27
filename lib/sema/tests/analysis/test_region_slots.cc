@@ -207,4 +207,18 @@ pub const run = fn(x: &i32): i32 { return *f(x, 1, x, 2, x, x); };
     CHECK(borrows(source, "f") == "`x` or `y` or `z`");
 }
 
+TEST_CASE("A type that only borrows `mut` leaves out what can only be read") {
+    constexpr std::string_view source{R"(
+const Buffer = struct { items: []mut u8 };
+const View = struct { items: []u8 };
+const copy = fn(from: []u8, to: []mut u8): Buffer { _ = from; return .{ .items = to }; };
+const view = fn(from: []u8, to: []mut u8): View { _ = to; return .{ .items = from }; };
+pub const run = fn(a: []u8, b: []mut u8): usize {
+    return copy(a, b).items.len + view(a, b).items.len;
+};
+)"};
+    CHECK(borrows(source, "copy") == "`to`");
+    CHECK(borrows(source, "view") == "`from` or `to`");
+}
+
 } // namespace ghoti::tests

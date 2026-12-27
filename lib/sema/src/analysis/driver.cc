@@ -1419,16 +1419,22 @@ auto compilation::report_hidden_modules() -> void {
     }
 }
 
-auto compilation::report_warning(const unit&   u,
-                                 const source& src,
-                                 sema::error   code,
-                                 std::string   message) -> void {
+auto compilation::report_warning(const unit&                  u,
+                                 const source&                src,
+                                 sema::error                  code,
+                                 std::string                  message,
+                                 std::vector<diagnostic_note> notes) -> void {
     const auto level{ctx_.warnings.of(code)};
     if (level == sema::warning_level::ALLOW) { return; }
     const auto at{location_of(u, src)};
     if (suppressed(u, at, code)) { return; }
     if (level == sema::warning_level::DENY) {
-        DISCARD(report(u, src, code, std::move(message)));
+        DISCARD(report(u,
+                       src,
+                       code,
+                       std::move(message),
+                       notes.empty() ? stdx::none
+                                     : stdx::option<diagnostic_note>{std::move(notes.front())}));
         return;
     }
     if (!ctx_.reported_warnings
@@ -1443,6 +1449,7 @@ auto compilation::report_warning(const unit&   u,
 
     sema::diagnostic warning{std::move(message), code, span_of(u, src)};
     warning.set_origin(*u.source);
+    for (auto& note : notes) { warning.with_note(std::move(note.text), std::move(note.at)); }
     warning.set_level(diagnostic_level::WARNING);
     warnings_.emplace_back(std::move(warning));
 }

@@ -219,12 +219,6 @@ using pending    = ankerl::unordered_dense::map<inst_id, flow_state>;
     return a;
 }
 
-[[nodiscard]] auto same_node(const source& a, const source& b) -> bool {
-    const auto x{a.as_opt<ast::node_id>()};
-    const auto y{b.as_opt<ast::node_id>()};
-    return x && y && x->get_index() == y->get_index();
-}
-
 // A use of a tracked binding that reads none of its value
 [[nodiscard]] constexpr auto uses_place_only(tag t) noexcept -> bool {
     switch (t) {
@@ -282,35 +276,6 @@ using pending    = ankerl::unordered_dense::map<inst_id, flow_state>;
     }
 }
 
-template <typename OnRef, typename OnBody>
-auto each_field(gsl::span<const field> schema,
-                record_reader&         rec,
-                const OnRef&           on_ref,
-                const OnBody&          on_body) -> void {
-    for (const auto& f : schema) {
-        switch (f.kind) {
-        case field_kind::REF:
-            if (const auto r{rec.ref_field()}) { on_ref(*r); }
-            break;
-        case field_kind::U32:   rec.skip_u32(); break;
-        case field_kind::DECL:  DISCARD(rec.decl_field()); break;
-        case field_kind::INDEX: rec.skip_index(); break;
-        case field_kind::INST:  DISCARD(rec.inst_field()); break;
-        case field_kind::STR:   rec.skip_str(); break;
-        case field_kind::BODY:  on_body(rec.body_field()); break;
-        case field_kind::REFS:
-            for (const auto r : rec.refs_field()) { on_ref(r); }
-            break;
-        case field_kind::WORDS: DISCARD(rec.words_field()); break;
-        case field_kind::LIST:
-            for (u32 i{0}, count{rec.count()}; i < count; ++i) {
-                each_field(f.items, rec, on_ref, on_body);
-            }
-            break;
-        }
-    }
-}
-
 } // namespace
 
 // The note on a copy reported at the call that led to it
@@ -341,23 +306,7 @@ class definedness {
   private:
     template <typename OnRef, typename OnBody>
     auto each_operand(inst_id inst, const OnRef& on_ref, const OnBody& on_body) const -> void {
-        const auto  t{mod_.tag_of(inst)};
-        const auto& d{mod_.data_of(inst)};
-        switch (payload_of(t)) {
-        case payload_kind::NONE:
-        case payload_kind::INT:
-        case payload_kind::STR:  return;
-        case payload_kind::UN:   on_ref(d.un.operand); return;
-        case payload_kind::BIN:
-            on_ref(d.bin.lhs);
-            on_ref(d.bin.rhs);
-            return;
-        case payload_kind::PL: {
-            record_reader rec{mod_, d.pl.extra};
-            each_field(schema_of(t), rec, on_ref, on_body);
-            return;
-        }
-        }
+        uir::each_operand(mod_, inst, on_ref, on_body);
     }
 
     [[nodiscard]] auto is_undefined(ref value) const -> bool {
@@ -392,26 +341,8 @@ class definedness {
         return stdx::none;
     }
 
-    // The type of the value an instruction made, or of what a binding holds
-    [[nodiscard]] auto type_held(ref r) const -> stdx::option<const types::type&> {
-        const auto inst{as_inst(r)};
-        const auto held{inst ? a_.values_.find(*inst) : a_.values_.end()};
-        if (held == a_.values_.end()) { return stdx::none; }
-        if (const auto slot{held->second.as_opt<place>()}) { return *slot->pointee; }
-        if (const auto slot{held->second.as_opt<slot_value>()}) { return *slot->type; }
-        if (const auto value{held->second.as_opt<gir::value>()}) { return value->type; }
-        if (const auto memory{held->second.as_opt<comptime_place>()};
-            memory && memory->path.empty()) {
-            return a_.comp_.alloc_at(*memory).type;
-        }
-        const auto  known{held->second.as_opt<ip::index>()};
-        const auto& pool{a_.comp_.constants()};
-        if (known && !pool.is_type(*known)) { return pool.value_at(*known).type; }
-        return stdx::none;
-    }
-
     [[nodiscard]] auto move_only(ref r) -> bool {
-        const auto type{type_held(r)};
+        const auto type{a_.type_held(r)};
         return type && move_only_type(*type);
     }
 
@@ -1034,7 +965,7 @@ class definedness {
             }
 
             // Each item of a slice is copied out of the memory the slice views
-            const auto type{type_held(walked)};
+            const auto type{a_.type_held(walked)};
             const auto viewed{type ? type->get_data().as_opt<types::slice>() : stdx::none};
             if (viewed && move_only_type(viewed->underlying)) {
                 copy_of(inst, ref{}, viewed->underlying);
@@ -1113,7 +1044,7 @@ class definedness {
 
     // Reports a copy of the move-only value `value`, read from `from`, at `at`
     auto copy(inst_id at, ref from, ref value, std::vector<diagnostic_fix> fixes = {}) -> void {
-        copy_of(at, from, *type_held(value), std::move(fixes));
+        copy_of(at, from, *a_.type_held(value), std::move(fixes));
     }
 
     // Reports a copy of a move-only `type`, read from `from`, at `at`
@@ -1288,7 +1219,7 @@ class definedness {
 
         // A bounded body's receiver moves only since nothing says its type can be copied
         const auto  whole{inst_ref(order_[binding])};
-        const auto& type{*type_held(whole)};
+        const auto& type{*a_.type_held(whole)};
         const auto  root{types::move_only_root(marked_, type)};
         if (root && root->get_kind() == types::type_kind::STAND_IN &&
             mod_.tag_of(*held.cause) == tag::field_call) {
@@ -1379,7 +1310,7 @@ class definedness {
     [[nodiscard]] auto layout_of(usize binding) -> const layout& {
         const auto [found, fresh]{layouts_.try_emplace(binding)};
         if (!fresh) { return found->second; }
-        const auto type{type_held(inst_ref(order_[binding]))};
+        const auto type{a_.type_held(inst_ref(order_[binding]))};
         field_path at;
         if (!type || !splits(binding, *type, at) || !lay_out(binding, *type, at, found->second)) {
             found->second.clear();
@@ -1708,7 +1639,7 @@ class definedness {
 
     // Whether `r` is move-only or reaches a move-only value that calling a method would copy
     [[nodiscard]] auto lends_move_only(ref r) -> bool {
-        const auto type{type_held(r)};
+        const auto type{a_.type_held(r)};
         const auto pointee{type ? types::pointee_of(*type) : stdx::none};
         return type && move_only_type(pointee ? *pointee : *type);
     }
@@ -1718,7 +1649,7 @@ class definedness {
         const auto inst{as_inst(taken)};
         if (!inst) { return; }
         const auto t{mod_.tag_of(*inst)};
-        const auto type{type_held(taken)};
+        const auto type{a_.type_held(taken)};
         if (const auto pointee{types::pointee_of(*type)}) { return copy_of(at, ref{}, *pointee); }
         if (names_value(taken) || t == tag::alloc_mut) {
             if (is_hidden(a_.record(*inst).str_field())) { return; }
@@ -1882,7 +1813,7 @@ class definedness {
         auto       bounds{a_.record(*range)};
         const auto lo{*bounds.ref_field()};
         const auto hi{*bounds.ref_field()};
-        const auto arr{type_held(array)};
+        const auto arr{a_.type_held(array)};
         const auto shape{arr ? arr->get_data().as_opt<types::array>() : stdx::none};
         const bool inclusive{(bounds.u32_field() & flags::INCLUSIVE) != 0};
         if (inclusive || constant_index(lo) != usize{0} || !shape || !shape->len.known() ||

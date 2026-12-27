@@ -348,6 +348,7 @@ auto analyzer::analyze_function() -> result<void> {
     const auto out{analyze_body(body)};
     if (out && comp_.report_count() == reported && failed_.empty()) {
         check_definedness(body);
+        check_borrows(body);
         if (comp_.indexes()) { note_borrows(); }
     }
     if (terminated()) { return {}; }
@@ -401,6 +402,22 @@ auto analyzer::analyze_function() -> result<void> {
     }
 
     return {};
+}
+
+auto analyzer::type_held(ref r) const -> stdx::option<const types::type&> {
+    const auto inst{as_inst(r)};
+    const auto held{inst ? values_.find(*inst) : values_.end()};
+    if (held == values_.end()) { return stdx::none; }
+    if (const auto slot{held->second.as_opt<place>()}) { return *slot->pointee; }
+    if (const auto slot{held->second.as_opt<slot_value>()}) { return *slot->type; }
+    if (const auto value{held->second.as_opt<gir::value>()}) { return value->type; }
+    if (const auto memory{held->second.as_opt<comptime_place>()}; memory && memory->path.empty()) {
+        return comp_.alloc_at(*memory).type;
+    }
+    const auto  known{held->second.as_opt<ip::index>()};
+    const auto& pool{comp_.constants()};
+    if (known && !pool.is_type(*known)) { return pool.value_at(*known).type; }
+    return stdx::none;
 }
 
 auto analyzer::note_borrows() -> void {

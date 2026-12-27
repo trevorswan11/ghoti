@@ -101,6 +101,7 @@ class calls;
 class comparisons;
 class concat;
 class decls;
+class borrow_check;
 class definedness;
 class dyn_objects;
 class entry;
@@ -559,6 +560,10 @@ class analyzer {
     }
     // Reports by-value reads of locals that hold no value on some path to the read
     auto check_definedness(gsl::span<const inst_id> body, bool evaluated = false) -> void;
+    // Warns where a borrow is used after what it borrows has ended
+    auto check_borrows(gsl::span<const inst_id> body) -> void;
+    // The type of the value an instruction made, or of what a binding holds
+    [[nodiscard]] auto type_held(ref r) const -> stdx::option<const types::type&>;
     // Notes what the function's result borrows from, for hover
     auto note_borrows() -> void;
     // Checks that `named` is a type declaring as many regions as `inst` gives it
@@ -1761,6 +1766,7 @@ class analyzer {
     friend class comparisons;
     friend class concat;
     friend class decls;
+    friend class borrow_check;
     friend class definedness;
     friend class dyn_objects;
     friend class entry;

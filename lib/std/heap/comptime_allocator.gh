@@ -190,7 +190,8 @@ const value_of = fn(allocator: std.mem.Allocator, key: u32): std.Result(&u64, st
     for (0u32..20u32) |i| {
         _ = map.insert(i, @as(u64, i) * 100)?;
     }
-    return .ok(map.get(&key).unwrap());
+    // The map is only made at compile time, whose memory a `const` keeps
+    return .ok(map.get(&key).unwrap()); // NOLINT(regions)
 };
 
 test ComptimeAllocator "a value in a HashMap's table is kept in a const" {
@@ -223,7 +224,7 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
     _ = map.insert("while", .while)?;
     _ = map.insert("fn", .fn)?;
     _ = map.insert("return", .return)?;
-    return .ok(map.frozen());
+    return .ok(map.frozen()); // NOLINT(regions)
 };
 
 @[testing] const KEYWORDS = keywords_of(std.heap.comptime_allocator).unwrap();
