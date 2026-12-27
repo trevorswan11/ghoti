@@ -38,6 +38,21 @@ TEST_CASE("A region has to be declared, once, and not by a built-in name") {
     helpers::expect_diagnostics(source, sema::diagnostic{code, std::pair{0UZ, column}});
 }
 
+TEST_CASE("Moving a misplaced bound into its list leaves the rest as it was") {
+    const auto [source, says]{GENERATE(table<std::string_view, std::string_view>({
+        {"const f = fn<'a, 'b>(x: &'a i32, y: &'b i32): void where 'b: 'a { _ = x; _ = y; };",
+         "const f = fn<'a, 'b: 'a>(x: &'a i32, y: &'b i32): void { _ = x; _ = y; };"},
+        {"const f = fn<'a, 'b: 'a, 'c>(x: &'c i32, y: &'b i32): void where 'b: 'c { _ = x; _ = y; "
+         "};",
+         "const f = fn<'a, 'b: 'a + 'c, 'c>(x: &'c i32, y: &'b i32): void { _ = x; _ = y; };"},
+    }))};
+    CAPTURE(source);
+    const auto found{helpers::analysis_diagnostics(source)};
+    REQUIRE(found.errors.size() == 1);
+    REQUIRE(found.errors[0].get_fixes().size() == 1);
+    CHECK(helpers::edited(source, found.errors[0].get_fixes()[0].edits) == says);
+}
+
 TEST_CASE("A region reaches everything inside what declares it") {
     helpers::expect_accepted(R"(
         const Option = fn(comptime T: type): type { return union(enum) { some: T, none: void }; };

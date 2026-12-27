@@ -30,6 +30,24 @@
 
 namespace ghoti::tests::helpers {
 
+auto edited(std::string_view source, gsl::span<const fix_edit> edits) -> std::string {
+    const auto            offset_of{[&](source_location at) {
+        usize offset{0};
+        for (usize line{0}; line < at.line; ++line) { offset = source.find('\n', offset) + 1; }
+        return offset + at.column;
+    }};
+    std::vector<fix_edit> last_first{edits.begin(), edits.end()};
+    std::ranges::sort(last_first, std::ranges::greater{}, [&](const fix_edit& edit) {
+        return offset_of(edit.span.start);
+    });
+    std::string out{source};
+    for (const auto& edit : last_first) {
+        const auto start{offset_of(edit.span.start)};
+        out.replace(start, offset_of(edit.span.end) - start, edit.replacement);
+    }
+    return out;
+}
+
 sema_test_context::sema_test_context(const std::vector<mock_file>&  imports,
                                      const std::filesystem::path&   root_path,
                                      std::string_view               input,

@@ -25,16 +25,23 @@
 
 namespace ghoti::sema {
 
+namespace {
+
+// Where text goes in without replacing any
+[[nodiscard]] auto just_at(source_location at) -> source_span { return {at, at}; }
+
+} // namespace
+
 auto add_capture_edit(const ast::AST& tree, const ast::function_expr& fn, std::string_view entry)
     -> fix_edit {
     if (!fn.captures.empty()) {
         const auto& last{fn.captures.back()};
         const auto  end{last.init ? tree.end_location_of(ast::node_id{*last.init})
                                   : tree.end_location_of(ast::node_id{last.name})};
-        return {.span = source_span::point(end), .replacement = fmt::format(", {}", entry)};
+        return {.span = just_at(end), .replacement = fmt::format(", {}", entry)};
     }
     const auto body{tree.location_of(ast::node_id{*fn.body})};
-    return {.span = source_span::point(body), .replacement = fmt::format("|{}| ", entry)};
+    return {.span = just_at(body), .replacement = fmt::format("|{}| ", entry)};
 }
 
 auto copy_capture_edit(const ast::AST&             tree,
@@ -377,7 +384,7 @@ auto region_bound_fix(const mod::module_t&                m,
     const auto end{param.bounds.empty() ? param.region.span().end : param.bounds.back().span().end};
     return diagnostic_fix{
         .title         = "Move the bound into the list",
-        .edits         = {{.span = source_span::point(end), .replacement = std::move(bounds)},
+        .edits         = {{.span = just_at(end), .replacement = std::move(bounds)},
                           {.span = written, .replacement = {}}},
         .applicability = fix_applicability::MACHINE,
     };
@@ -416,23 +423,22 @@ auto name_region_fix(const mod::module_t&         m,
         const auto& last{fn.region_params.back()};
         const auto  end{(last.bounds.empty() ? last.region : last.bounds.back()).span().end};
         edits.emplace_back<fix_edit>(
-            {.span = source_span::point(end), .replacement = fmt::format(", '{}", name)});
+            {.span = just_at(end), .replacement = fmt::format(", '{}", name)});
     } else if (declares) {
         const auto start{m.ast.location_of(id)};
         const auto written{m.source_between(start, m.ast.end_location_of(id))};
         const auto keyword{written.find("fn")};
         const auto open{written.find('(')};
         if (keyword == std::string_view::npos || open < keyword) { return stdx::none; }
-        edits.emplace_back<fix_edit>(
-            {.span        = source_span::point({start.line, start.column + keyword + 2}),
-             .replacement = fmt::format("<'{}>", name)});
+        edits.emplace_back<fix_edit>({.span = just_at({start.line, start.column + keyword + 2}),
+                                      .replacement = fmt::format("<'{}>", name)});
     }
     for (const auto& site : sites) {
         const auto at{region_goes_at(m, site)};
         if (!at) { return stdx::none; }
         const bool named{site.what == region_site::kind::NAMED};
         edits.emplace_back<fix_edit>(
-            {.span        = source_span::point(*at),
+            {.span        = just_at(*at),
              .replacement = named ? fmt::format("<'{}>", name) : fmt::format("'{} ", name)});
     }
     return diagnostic_fix{
@@ -444,7 +450,7 @@ auto outlives_fix(const ast::region_param& param, std::string_view shorter) -> d
     const bool bare{param.bounds.empty()};
     const auto end{(bare ? param.region : param.bounds.back()).span().end};
     return {.title = fmt::format("Declare that `'{}` outlives `'{}`", param.region.name, shorter),
-            .edits = {{.span        = source_span::point(end),
+            .edits = {{.span        = just_at(end),
                        .replacement = fmt::format("{}'{}", bare ? ": " : " + ", shorter)}}};
 }
 
