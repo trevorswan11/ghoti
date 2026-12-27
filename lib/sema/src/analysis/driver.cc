@@ -1429,12 +1429,9 @@ auto compilation::report_warning(const unit&                  u,
     const auto at{location_of(u, src)};
     if (suppressed(u, at, code)) { return; }
     if (level == sema::warning_level::DENY) {
-        DISCARD(report(u,
-                       src,
-                       code,
-                       std::move(message),
-                       notes.empty() ? stdx::none
-                                     : stdx::option<diagnostic_note>{std::move(notes.front())}));
+        const auto note{notes.empty() ? stdx::none
+                                      : stdx::option<diagnostic_note>{std::move(notes.front())}};
+        DISCARD(report(u, src, code, std::move(message), note));
         return;
     }
     if (!ctx_.reported_warnings

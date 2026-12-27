@@ -454,8 +454,9 @@ class borrow_check {
     // What `from` carries, laid out for a type with `count` slots
     [[nodiscard]] static auto adapt(slot_loans from, usize count) -> slot_loans {
         if (from.size() == count) { return from; }
-        const auto all{all_of(from)};
-        return slot_loans(count, all);
+        slot_loans out;
+        out.assign(count, all_of(from));
+        return out;
     }
 
     // Writes `loans` where `p` is, in place of what was there when that is known to be all of it
@@ -1138,7 +1139,7 @@ class borrow_check {
         if (level_ == sema::warning_level::ALLOW || !reported_.insert(id).second) { return; }
         const auto&                  lent{loans_[id]};
         const auto                   name{fmt::format("`{}`", a_.record(lent.of.root).str_field())};
-        const auto                   message{[&] {
+        auto                         message{[&] {
             if (!how) {
                 return fmt::format("This returns a borrow of {}, which ends with the function; "
                                    "return the value itself, or borrow from an argument",
