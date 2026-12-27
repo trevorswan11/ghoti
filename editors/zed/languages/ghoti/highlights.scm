@@ -163,6 +163,9 @@
 ; `move x`, and a `|move x|` capture
 (move_keyword) @keyword
 
+; `mod` and `package` in `pub(mod)`
+(access_level) @keyword
+
 ; Boolean/logical operators spelled as words
 ["and" "or" "with"] @keyword
 

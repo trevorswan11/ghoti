@@ -165,8 +165,7 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
         /// Releases all live elements in preparation for clearing or freeing the table.
         const release_all = fn(&self, allocator: Allocator): void {
             if comptime (std.needs_deinit(T)) {
-                let mut full = self.iter();
-                while (full.next()) |slot| {
+                for (self.iter()) |slot| {
                     std.release(slot.as_ref(), allocator);
                 }
             }
@@ -527,8 +526,7 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
                 result.table.free_buckets(allocator, LAYOUT);
             }
             if comptime (!clone_.copies_item(T)) {
-                let mut full = self.full_buckets_indices();
-                while (full.next()) |at| {
+                for (self.full_buckets_indices()) |at| {
                     let item = clone_.clone_item(T, self.bucket(at).as_ref(), allocator)?;
                     result.bucket(at).write(move item);
                     made += 1;
@@ -1306,8 +1304,7 @@ const RawTableInner = struct {
         loop {
             let group = Group.load(self.ctrl_ptr(probe.pos));
 
-            let mut matches = group.match_tag(tag_hash).iter();
-            while (matches.next()) |bit| {
+            for (group.match_tag(tag_hash).iter()) |bit| {
                 let index = (probe.pos + bit) & self.bucket_mask;
                 if (eq(index)) {
                     @branchHint(.likely);
@@ -1453,8 +1450,7 @@ const RawTableInner = struct {
 
         loop {
             let group = Group.load(self.ctrl_ptr(probe.pos));
-            let mut matches = group.match_tag(tag_hash).iter();
-            while (matches.next()) |bit| {
+            for (group.match_tag(tag_hash).iter()) |bit| {
                 let index = (probe.pos + bit) & self.bucket_mask;
 
                 if (eq(index)) {
@@ -1946,7 +1942,7 @@ const RawTableInner = struct {
             defer free_test_table(&mut table);
             let mut seen: usize = 0;
             let mut indices = table.full_buckets_indices();
-            while (indices.next()) |index| {
+            for (&mut indices) |index| {
                 testing.expect(table.is_bucket_full(index))?;
                 seen += 1;
             }
@@ -2081,8 +2077,7 @@ const RawTableInner = struct {
         @assert(capacity >= self.items);
         let mut new_table = self.prepare_resize(allocator, layout, capacity)?;
 
-        let mut indices = self.full_buckets_indices();
-        while (indices.next()) |full_byte_index| {
+        for (self.full_buckets_indices()) |full_byte_index| {
             let hash = hasher(self, full_byte_index);
 
             // We can use a simpler version of insert() here since:
@@ -2291,6 +2286,10 @@ pub const FullBucketsIndices = struct {
     };
 };
 
+impl std.Iterator for FullBucketsIndices {
+    const Item = usize;
+}
+
 /// A read-only view of a table, supporting read-only lookups and iteration only.
 pub const FrozenTable = fn(comptime T: type): type {
     return struct {
@@ -2307,8 +2306,7 @@ pub const FrozenTable = fn(comptime T: type): type {
             let mut probe: ProbeSeq = .{ .pos = h1(hash) & self.bucket_mask, .stride = 0 };
             loop {
                 let group = Group.load(@ptrCast(^Tag, self.ctrl + probe.pos));
-                let mut matches = group.match_tag(tag_hash).iter();
-                while (matches.next()) |bit| {
+                for (group.match_tag(tag_hash).iter()) |bit| {
                     let item = self.bucket((probe.pos + bit) & self.bucket_mask);
                     if (eq(item)) return .some(item);
                 }
@@ -2363,6 +2361,10 @@ pub const FrozenIter = fn(comptime T: type): type {
         };
     };
 };
+
+impl(T: type) std.Iterator for FrozenIter(T) {
+    const Item = &T;
+}
 
 /// Iterator which returns a `Bucket` for every full bucket in a table.
 ///
@@ -2428,6 +2430,10 @@ pub const RawIter = fn(comptime T: type): type {
     };
 };
 
+impl(T: type) std.Iterator for RawIter(T) {
+    const Item = Bucket(T);
+}
+
 test RawIter "zero-sized elements" {
     const Unit = struct {};
 
@@ -2442,7 +2448,7 @@ test RawIter "zero-sized elements" {
     }
     let mut iter = table.iter();
     let mut count: usize = 0;
-    while (iter.next()) |buck| {
+    for (&mut iter) |buck| {
         testing.expect(table.is_bucket_full(table.bucket_index(buck)))?;
         count += 1;
     }
@@ -2482,7 +2488,7 @@ test RawIter "yields every element exactly once" {
         let mut iter = table.iter();
         testing.expect_equal(iter.len(), n)?;
         let mut count: usize = 0;
-        while (iter.next()) |buck| {
+        for (&mut iter) |buck| {
             let entry = buck.as_ref();
             let key = @intCast(usize, entry.key);
             testing.expect(key < n and !seen[key])?;
@@ -2502,7 +2508,7 @@ test RawIter "matches full_buckets_indices" {
     fill(&mut table, 50)?;
     let mut iter = table.iter();
     let mut indices = table.table.full_buckets_indices();
-    while (iter.next()) |buck| {
+    for (&mut iter) |buck| {
         testing.expect_equal(table.bucket_index(buck), indices.next().unwrap())?;
     }
     testing.expect(indices.next().is_none())?;
@@ -2525,7 +2531,7 @@ test RawIter "skips erased elements" {
     }
     let mut iter = table.iter();
     let mut count: usize = 0;
-    while (iter.next()) |buck| {
+    for (&mut iter) |buck| {
         testing.expect_not_equal(buck.as_ref().key % 3, 0)?;
         count += 1;
     }
@@ -2536,8 +2542,7 @@ test RawIter "writes through yielded buckets" {
     let mut table: RawTable(Entry) = .new();
     defer table.deinit(testing.allocator);
     fill(&mut table, 30)?;
-    let mut iter = table.iter();
-    while (iter.next()) |buck| {
+    for (table.iter()) |buck| {
         buck.as_ref().value += 1;
     }
     for (0..30) |k| {
@@ -2557,13 +2562,13 @@ test RawIter "copies iterate independently" {
     _ = a.next().unwrap();
     let mut b = a;
     let mut from_a: usize = 0;
-    while (a.next()) |_| {
+    for (&mut a) |_| {
         from_a += 1;
     }
     testing.expect(from_a == 9 and a.len() == 0)?;
     testing.expect_equal(b.len(), 9)?;
     let mut from_b: usize = 0;
-    while (b.next()) |_| {
+    for (&mut b) |_| {
         from_b += 1;
     }
     testing.expect_equal(from_b, 9)?;
@@ -2581,7 +2586,7 @@ pub const RawExtractIf = fn(comptime T: type): type {
         /// Removes and returns the next element `pred` selects, or `.none` once every element
         /// has been checked. `pred` may safely change the elements it keeps.
         pub const next = fn(&mut self, pred: impl Fn(item: &mut T): bool): Option(T) {
-            while (self.iter.next()) |buck| {
+            for (&mut self.iter) |buck| {
                 if (pred(buck.as_ref())) {
                     return .some(self.table.remove(buck).0);
                 }

@@ -2523,6 +2523,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - On Windows `std.async.iocp.Completions` is the interface of an executor that waits on a completion port, with `associate` and `completed`, which both loops meet
     - A `Task(T)` is `Send` and `Sync` when `T` is `Send`: a `Loop`'s record of a task is now locked as a threaded loop's is, so a handle may be awaited, cancelled or let go on another thread
 - A move under a pending `errdefer` is an error only where the function may still fail after it (#1638), so `errdefer release(move item); grow()?; store(move item); return .ok;` is accepted. It may at a later `?`, at a later `.await`, which can be cancelled, and at a `return` of a failure or of a value only known at runtime. `return .ok(v)`, a plain success value and a user's own `Unwrappable` type whose `branch` doesn't read the payload are known. The error says `errdefer` and names the exit that would run it
+- `for` iterates any value whose type implements `std.Iterator` (#1644): `for (map.iter(), 0..) |pair, i| { ... }`, `for (&mut rx) |message| { ... }`, a generator, or a `&mut dyn Iterator`, at compile time and in an `unroll for` too
+    - The loop owns the iterator or borrows it. A bare `for (it)` is `COPIED_ITERATOR`, with `&mut it` and `move it` as fixes
+    - The capture owns the item, so a move-only one can be handed on
+    - A container isn't an iterator, and the error for `for (map)` offers `.iter()`
+- std's container, token and bit mask iterators implement `std.Iterator` (#1644)
 - `pub(mod)` and `pub(package)` go wherever `pub` does (#1651): a declaration, field, method, import or interface member
     - `pub(mod)` reaches the folder of the nearest `mod.gh` and everything below it, and is `NO_ENCLOSING_MODULE` in a file no module holds. A library's or a package's root file makes its folder a module too
     - `pub(package)` reaches every file of the package. With no manifest, that is every file that isn't in std or another library

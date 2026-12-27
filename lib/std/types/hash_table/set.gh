@@ -427,8 +427,7 @@ const HashTable = table_.HashTable;
         /// Returns `true` if every value of `self` is in `other`.
         pub const is_subset = fn(&self, other: &Self): bool {
             if (self.len() > other.len()) return false;
-            let mut it = self.iter();
-            while (it.next()) |value| {
+            for (self.iter()) |value| {
                 if (!other.has_value(value)) return false;
             }
             return true;
@@ -570,7 +569,7 @@ const HashTable = table_.HashTable;
 /// Checks that `it` yields exactly `expected`, each once, in any order.
 @[testing] const expect_yields = fn(it: &mut auto, expected: []i32): testing.Check {
     let mut seen: usize = 0;
-    while (it.next()) |value| {
+    for (it) |value| {
         testing.expect(std.mem.contains(i32, .scalar, expected, value))?;
         seen += 1;
     }
@@ -673,7 +672,7 @@ test HashSet "iter" {
     let mut seen: u32 = 0;
     let mut it = set.iter();
     testing.expect_equal(it.len(), 32)?;
-    while (it.next()) |value| {
+    for (&mut it) |value| {
         seen |= 1u32 << @intCast(u5, value);
     }
     testing.expect(seen == 0xFFFF_FFFF and it.len() == 0)?;
@@ -766,7 +765,7 @@ test HashSet "retain, extract_if and drain" {
     let mut drain = set.drain();
     testing.expect_equal(drain.len(), 4)?;
     let mut sum: i32 = 0;
-    while (drain.next()) |value| {
+    for (&mut drain) |value| {
         sum += value;
     }
     testing.expect(sum == 1 + 5 + 7 + 11 and set.is_empty() and set.allocation_size() == size)?;
@@ -950,8 +949,7 @@ test HashSet "void makes at most one value" {
 
 /// Frees every value, leaving the set's own allocation.
 @[testing] const free_values = fn(set: &mut Owned): void {
-    let mut it = set.iter();
-    while (it.next()) |value| {
+    for (set.iter()) |value| {
         testing.allocator.free(value);
     }
     set.clear();
@@ -1010,8 +1008,7 @@ test HashSet "owned values: entries, retain and drain" {
     });
     testing.expect_equal(set.len(), 2)?;
 
-    let mut drain = set.drain();
-    while (drain.next()) |value| {
+    for (set.drain()) |value| {
         testing.allocator.free(value);
     }
     testing.expect(set.is_empty())?;
@@ -1052,8 +1049,7 @@ test HashSet "a frozen view reads what the set holds" {
     testing.expect_equal(view.len(), 10uz)?;
 
     let mut count: usize = 0;
-    let mut values = view.iter();
-    while (values.next()) |_| {
+    for (view.iter()) |_| {
         count += 1;
     }
     testing.expect_equal(count, 10uz)?;
@@ -1151,6 +1147,10 @@ pub const Iter = fn(comptime K: type): type {
     };
 };
 
+impl(K: type) std.Iterator for Iter(K) {
+    const Item = &K;
+}
+
 /// Iterator that removes and returns every value of a `HashSet`, from `HashSet.drain`.
 pub const Drain = fn(comptime K: type): type {
     return struct {
@@ -1167,6 +1167,10 @@ pub const Drain = fn(comptime K: type): type {
         };
     };
 };
+
+impl(K: type) std.Iterator for Drain(K) {
+    const Item = K;
+}
 
 /// Iterator that removes and returns the values a predicate selects, from
 /// `HashSet.extract_if`.
@@ -1192,13 +1196,17 @@ pub const Difference = fn(comptime K: type, comptime H: type): type {
 
         /// Returns the next value not present in the other set.
         pub const next = fn(&mut self): Option(&K) {
-            while (self.inner.next()) |value| {
+            for (&mut self.inner) |value| {
                 if (!self.other.has_value(value)) return .some(value);
             }
             return .none;
         };
     };
 };
+
+impl(K: type, H: type) std.Iterator for Difference(K, H) {
+    const Item = &K;
+}
 
 /// Iterator over the values in exactly one of two `HashSet`s, from
 /// `HashSet.symmetric_difference`.
@@ -1215,6 +1223,10 @@ pub const SymmetricDifference = fn(comptime K: type, comptime H: type): type {
     };
 };
 
+impl(K: type, H: type) std.Iterator for SymmetricDifference(K, H) {
+    const Item = &K;
+}
+
 /// Iterator over the values in both of two `HashSet`s, from `HashSet.intersection`.
 pub const Intersection = fn(comptime K: type, comptime H: type): type {
     return struct {
@@ -1223,13 +1235,17 @@ pub const Intersection = fn(comptime K: type, comptime H: type): type {
 
         /// Returns the next value present in both sets.
         pub const next = fn(&mut self): Option(&K) {
-            while (self.inner.next()) |value| {
+            for (&mut self.inner) |value| {
                 if (self.other.has_value(value)) return .some(value);
             }
             return .none;
         };
     };
 };
+
+impl(K: type, H: type) std.Iterator for Intersection(K, H) {
+    const Item = &K;
+}
 
 /// Iterator over the values in either of two `HashSet`s, each once, from `HashSet.union`.
 pub const Union = fn(comptime K: type, comptime H: type): type {
@@ -1244,6 +1260,10 @@ pub const Union = fn(comptime K: type, comptime H: type): type {
         };
     };
 };
+
+impl(K: type, H: type) std.Iterator for Union(K, H) {
+    const Item = &K;
+}
 
 @[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)]
 const Ticket = struct { id: u32 };
@@ -1272,8 +1292,7 @@ test HashSet "holds move-only items, handing each on once" {
     testing.expect(set.take(&Ticket{ .id = 2 }).is_some())?;
 
     let mut total: u32 = 0;
-    let mut drain = set.drain();
-    while (drain.next()) |token| {
+    for (set.drain()) |token| {
         total += token.id;
     }
     testing.expect_equal(total, 3)?;

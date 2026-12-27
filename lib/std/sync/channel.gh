@@ -602,7 +602,7 @@ test ReceiverOver "is an iterator over what is sent until the channel closes" {
     ends.receiver.close();
     testing.expect_equal(testing.expect_err(ends.sender.send(4))?.reason, SendFailure.closed)?;
     let mut total: u32 = 0;
-    while (ends.receiver.next()) |value| {
+    for (&mut ends.receiver) |value| {
         total += value;
     }
     testing.expect_equal(total, 6)?;
@@ -716,7 +716,7 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
                 fn(): u64 |move mut receiver| {
                     defer receiver.deinit();
                     let mut sum: u64 = 0;
-                    while (receiver.next()) |value| {
+                    for (&mut receiver) |value| {
                         sum += value;
                     }
                     return sum;

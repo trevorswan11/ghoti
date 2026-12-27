@@ -239,7 +239,8 @@ constexpr std::array FOR_ITER{field{STR, "label"},
                               field{U32, "flags", {}, LOOP_FLAGS},
                               field{REFS, "iterables"},
                               field{BODY, "body"},
-                              field{BODY, "else"}};
+                              field{BODY, "else"},
+                              field{BODY, "cursors"}};
 constexpr std::array CONDBR{field{REF, "cond"}, field{BODY, "then"}, field{BODY, "else"}};
 constexpr std::array EVAL_BRANCH{field{BODY, "comptime"}, field{BODY, "runtime"}};
 constexpr std::array UNWRAP_BRANCH{field{REF, "operand"}, field{BODY, "then"}, field{BODY, "else"}};

@@ -485,8 +485,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
         /// Returns `true` if both maps hold the same keys, each with an equal value.
         pub const eql = fn(&self, other: &Self): bool where V: Equatable {
             if (self.len() != other.len()) return false;
-            let mut it = self.iter();
-            while (it.next()) |kv| {
+            for (self.iter()) |kv| {
                 if (other.get(kv.0)) |theirs| {
                     if (kv.1 != theirs) return false;
                 } else {
@@ -891,7 +890,7 @@ test HashMap "iter, keys and values" {
     let mut seen: u64 = 0;
     let mut it = map.iter();
     testing.expect_equal(it.len(), 32)?;
-    while (it.next()) |.{ |key|, |value| }| {
+    for (&mut it) |.{ |key|, |value| }| {
         testing.expect(value == key * 2)?;
         seen |= 1u64 << @intCast(u6, key);
         value += 1;
@@ -899,21 +898,19 @@ test HashMap "iter, keys and values" {
     testing.expect(seen == 0xFFFF_FFFF and it.len() == 0)?;
 
     let mut key_sum: u64 = 0;
-    let mut keys = map.keys();
-    while (keys.next()) |key| {
+    for (map.keys()) |key| {
         key_sum += key;
     }
     testing.expect_equal(key_sum, 31 * 32 / 2)?;
 
     let mut values = map.values();
-    while (values.next()) |value| {
+    for (&mut values) |value| {
         value -= 1;
     }
 
     let view: &HashMap(u64, u64) = &map;
     let mut value_sum: u64 = 0;
-    let mut reading = view.values();
-    while (reading.next()) |value| {
+    for (view.values()) |value| {
         let read: &u64 = value;
         value_sum += read;
     }
@@ -982,7 +979,7 @@ test HashMap "drain" {
     let mut drain = map.drain();
     testing.expect_equal(drain.len(), 40)?;
     let mut sum: u64 = 0;
-    while (drain.next()) |.{ |key|, |value| }| {
+    for (&mut drain) |.{ |key|, |value| }| {
         testing.expect_equal(key, value)?;
         sum += key;
     }
@@ -1117,8 +1114,7 @@ test HashMap "a failed insert leaves the map unchanged" {
 
 /// Frees every key and value, leaving the map's own allocation.
 @[testing] const free_entries = fn(map: &mut Owned): void {
-    let mut it = map.iter();
-    while (it.next()) |.{ |key|, |value| }| {
+    for (map.iter()) |.{ |key|, |value| }| {
         testing.allocator.free(key);
         testing.allocator.free(value);
     }
@@ -1252,8 +1248,7 @@ test HashMap "owned keys and values: retain, extract_if and drain" {
     }
     testing.expect_equal(map.len(), 2)?;
 
-    let mut drain = map.drain();
-    while (drain.next()) |.{ |key|, |value| }| {
+    for (map.drain()) |.{ |key|, |value| }| {
         testing.allocator.free(key);
         testing.allocator.free(value);
     }
@@ -1277,8 +1272,7 @@ test HashMap "a frozen view reads what the map holds" {
     testing.expect_equal(view.len(), 40uz)?;
 
     let mut total: u64 = 0;
-    let mut entries = view.iter();
-    while (entries.next()) |pair| {
+    for (view.iter()) |pair| {
         total += pair.1;
     }
     testing.expect_equal(total, 3 * 780)?;
@@ -1465,6 +1459,10 @@ pub const Iter = fn(comptime K: type, comptime V: type, comptime PairRef: type):
     };
 };
 
+impl(K: type, V: type, R: type) std.Iterator for Iter(K, V, R) {
+    const Item = struct { &K, ValueRef(R, V) };
+}
+
 /// Iterator over every key of a `HashMap`, from `HashMap.keys`.
 pub const Keys = fn(comptime K: type, comptime V: type): type {
     return struct {
@@ -1481,6 +1479,10 @@ pub const Keys = fn(comptime K: type, comptime V: type): type {
         };
     };
 };
+
+impl(K: type, V: type) std.Iterator for Keys(K, V) {
+    const Item = &K;
+}
 
 /// Iterator over every value of a `HashMap`, from `HashMap.values`.
 pub const Values = fn(comptime K: type, comptime V: type, comptime PairRef: type): type {
@@ -1501,6 +1503,10 @@ pub const Values = fn(comptime K: type, comptime V: type, comptime PairRef: type
     };
 };
 
+impl(K: type, V: type, R: type) std.Iterator for Values(K, V, R) {
+    const Item = ValueRef(R, V);
+}
+
 /// Iterator that removes and returns every entry of a `HashMap`, from `HashMap.drain`.
 pub const Drain = fn(comptime K: type, comptime V: type): type {
     return struct {
@@ -1517,6 +1523,10 @@ pub const Drain = fn(comptime K: type, comptime V: type): type {
         };
     };
 };
+
+impl(K: type, V: type) std.Iterator for Drain(K, V) {
+    const Item = KeyValue(K, V);
+}
 
 /// Iterator that removes and returns the entries a predicate selects, from
 /// `HashMap.extract_if`.
@@ -1565,15 +1575,13 @@ test HashMap "holds move-only values, handing each on once" {
 
     _ = map.entry(allocator, 4)?.or_insert(.{ .id = 40 });
     let mut total: u32 = 0;
-    let mut entries = map.iter();
-    while (entries.next()) |entry| {
+    for (map.iter()) |entry| {
         total += entry.1.id;
     }
     testing.expect_equal(total, 11 + 40)?;
 
     let mut drained: u32 = 0;
-    let mut drain = map.drain();
-    while (drain.next()) |entry| {
+    for (map.drain()) |entry| {
         drained += entry.1.id;
     }
     testing.expect_equal(drained, 11 + 40)?;
@@ -1603,8 +1611,7 @@ test HashMap "holds move-only keys" {
     let pair = map.remove_entry(&Token{ .id = 1 }).unwrap();
     testing.expect(pair.0.id == 1 and pair.1 == 11)?;
     let mut ids: u32 = 0;
-    let mut drain = map.drain();
-    while (drain.next()) |entry| {
+    for (map.drain()) |entry| {
         ids += entry.0.id;
     }
     testing.expect_equal(ids, 2)?;

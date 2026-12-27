@@ -1616,12 +1616,27 @@ auto generator::lower_node(ast::node_id id, const ast::for_loop_expr& node) -> r
     }
     const auto otherwise{node.non_break ? arm_value(*node.non_break) : std::vector<inst_id>{}};
     functions_.back().targets.pop_back();
+
+    // Only Sema knows which iterables are iterators, so each that may be has names for its values
+    std::vector<inst_id> cursors;
+    {
+        const body_guard guard{*this, cursors};
+        for (usize i{0}; i < iterables.size(); ++i) {
+            const ast::node_id at{node.iterables[i]};
+            if (at.is<ast::range_expr>()) { continue; }
+            DISCARD(add_un(tag::for_item, add_un(tag::for_cursor, iterables[i], 0, at), 0, at));
+        }
+    }
     const u32 bits{node.is_unrolled ? flags::UNROLL : 0U};
-    fill_pl(
-        inst,
-        tag::for_iter,
-        writer().str_field(label).u32_field(bits).refs_field(iterables).body_field(body).body_field(
-            otherwise));
+    fill_pl(inst,
+            tag::for_iter,
+            writer()
+                .str_field(label)
+                .u32_field(bits)
+                .refs_field(iterables)
+                .body_field(body)
+                .body_field(otherwise)
+                .body_field(cursors));
     return inst_ref(inst);
 }
 

@@ -374,7 +374,7 @@ let total = apply(scale, 4) + scale(@as(u8, 1)) + as_fn(5) + make_adder(10)(@as(
 
 let mut g = evens(10);
 let mut sum: u32 = 0;
-while (g.next()) |v| { sum += v; }   // 0 + 2 + 4 + 6 + 8` }
+for (&mut g) |v| { sum += v; }   // 0 + 2 + 4 + 6 + 8` }
 		</code>
 	</pre>
 	<h2>Builtin Functions &amp; Self Recursion</h2>

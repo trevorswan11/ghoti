@@ -115,6 +115,8 @@ UIR_TAG(block, PL)
 UIR_TAG(block_comptime, PL)
 UIR_TAG(loop, PL)
 UIR_TAG(for_iter, PL)
+UIR_TAG(for_cursor, UN)           // in a for_iter's cursors: the iterator it advances, if it is one
+UIR_TAG(for_item, UN)             // in a for_iter's cursors: what that iterator's `next` gave
 UIR_TAG(condbr, PL)
 UIR_TAG(condbr_comptime, PL)
 UIR_TAG(eval_branch, PL)          // `if comptime a else b`

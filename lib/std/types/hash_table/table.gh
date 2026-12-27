@@ -285,8 +285,7 @@ pub const ExtractIf = raw.RawExtractIf;
         /// Requires elements that do not need cleanup; use `retain_with` otherwise.
         pub const retain = fn(&mut self, f: impl Fn(item: &mut T): bool): void where
             (!std.needs_deinit(T)) {
-            let mut it = self.raw.iter();
-            while (it.next()) |buck| {
+            for (self.raw.iter()) |buck| {
                 if (!f(buck.as_ref())) self.raw.erase(buck);
             }
         };
@@ -298,8 +297,7 @@ pub const ExtractIf = raw.RawExtractIf;
             allocator: Allocator,
             f: impl Fn(item: &mut T): bool,
         ): void {
-            let mut it = self.raw.iter();
-            while (it.next()) |buck| {
+            for (self.raw.iter()) |buck| {
                 if (f(buck.as_ref())) continue;
                 std.release(buck.as_ref(), allocator);
                 self.raw.erase(buck);
@@ -490,7 +488,7 @@ test HashTable "get_bucket, get_bucket_entry and iter_buckets" {
     let mut buckets = table.iter_buckets();
     let mut count: usize = 0;
     let mut last: Option(usize) = .none;
-    while (buckets.next()) |index| {
+    for (&mut buckets) |index| {
         if (last) |prev| testing.expect(prev < index)?;
         last = .some(index);
 
@@ -611,14 +609,13 @@ test HashTable "iter" {
     let mut sum: u64 = 0;
     let mut it = table.iter();
     testing.expect_equal(it.len(), 50)?;
-    while (it.next()) |key| {
+    for (&mut it) |key| {
         sum += key;
     }
     testing.expect(sum == 49 * 50 / 2 and it.len() == 0)?;
 
     // Through a mutable table, elements change in place but stay at their old hash
-    let mut writing = table.iter();
-    while (writing.next()) |key| {
+    for (table.iter()) |key| {
         key *= 2;
     }
 
@@ -626,7 +623,7 @@ test HashTable "iter" {
     let view: &HashTable(u64) = &table;
     let mut reading = view.iter();
     sum = 0;
-    while (reading.next()) |key| {
+    for (&mut reading) |key| {
         let read: &u64 = key;
         sum += read;
     }
@@ -668,7 +665,7 @@ test HashTable "drain" {
     let mut drain = table.drain();
     testing.expect_equal(drain.len(), 40)?;
     let mut sum: u64 = 0;
-    while (drain.next()) |key| {
+    for (&mut drain) |key| {
         sum += key;
     }
     testing.expect_equal(sum, 39 * 40 / 2)?;
@@ -959,6 +956,10 @@ pub const Iter = fn(comptime T: type, comptime Ref: type): type {
     };
 };
 
+impl(T: type, R: type) std.Iterator for Iter(T, R) {
+    const Item = R;
+}
+
 /// Iterator that removes and returns every element of a `HashTable`, from `HashTable.drain`.
 pub const Drain = fn(comptime T: type): type {
     return struct {
@@ -982,3 +983,7 @@ pub const Drain = fn(comptime T: type): type {
         };
     };
 };
+
+impl(T: type) std.Iterator for Drain(T) {
+    const Item = T;
+}

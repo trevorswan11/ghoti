@@ -742,7 +742,9 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::slice:       return iteration{*this}.analyze_slice(inst);
     case tag::range:       return iteration{*this}.analyze_range(inst);
     case tag::for_iter:    return iteration{*this}.analyze_for(inst);
-    case tag::bind:        return iteration{*this}.analyze_bind(inst);
+    case tag::bind:
+    case tag::for_cursor:
+    case tag::for_item:    return iteration{*this}.analyze_bind(inst);
 
     // A builtin is only ever called, never named as a value
     case tag::builtin_ref:

@@ -235,6 +235,10 @@ pub const BitMaskIter = fn(comptime Mask: type): type {
     };
 };
 
+impl(M: type) std.Iterator for BitMaskIter(M) {
+    const Item = usize;
+}
+
 /// A group of control tags scanned in parallel, 16 at a time with SSE2 vectorization.
 pub const Sse2Group = struct {
     bytes: V,
@@ -308,8 +312,9 @@ pub const Sse2Group = struct {
 /// Collects the set indices yielded by `m.iter()` into a `usize` bitmask.
 @[testing] const collect = fn(comptime G: type, m: G.Mask): usize {
     let mut out: usize = 0;
-    let mut it = m.iter();
-    while (it.next()) |i| : (out |= 1uz << @intCast(u6, i)) {}
+    for (m.iter()) |i| {
+        out |= 1uz << @intCast(u6, i);
+    }
     return out;
 };
 
