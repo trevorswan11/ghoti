@@ -516,7 +516,7 @@ pub const Executor = interface {
                 BlockingShared(R).destroy(shared);
                 return .err(.out_of_memory);
             }
-            (move task).detach();
+            task.detach();
             return .ok(.{ .ev = self, .shared = shared });
         }
     };
@@ -1262,7 +1262,7 @@ test Task "a detached task runs on and frees itself" {
     kept: &mut Option(Waker),
 ): std.Result(usize, AllocError) {
     let first = ev.spawn(KeepWaker{ .kept = kept })?;
-    (move first).await;
+    first.await;
     // Long enough that coarse real-clock sleeps do not finish before the stale wake fires.
     let second = ev.spawn(nap(ev, 300, log, 9))?;
     sleep(ev, Duration.from_millis(1)).await;
@@ -1270,7 +1270,7 @@ test Task "a detached task runs on and frees itself" {
     if (*kept) |stale| stale.wake();
     sleep(ev, Duration.from_millis(1)).await;
     let early = log.len;
-    _ = (move second).await;
+    _ = second.await;
     return .ok(early);
 };
 
@@ -1296,7 +1296,7 @@ test Task "a waker kept past its task wakes nothing, though a later task has its
 @[testing] const spawn_many = async fn(ev: &Loop, count: usize): std.Result(void, AllocError) {
     for (0..count) |_| {
         let task = ev.spawn(tick(ev))?;
-        (move task).await;
+        task.await;
     }
     return .ok;
 };
@@ -1780,7 +1780,7 @@ test Executor "is what code is written against, and `Loop` is one" {
             },
         )?;
         ev.run(await_handoff(&mut ev, &handoff))?;
-        (move waker).join();
+        waker.join();
         // With no timers or I/O registered, only the external wake could end `run`.
         testing.expect(start.elapsed() >= Duration.from_millis(20))?;
         testing.expect_equal(ev.outside.load(.seq_cst), 0)?;
@@ -1848,7 +1848,7 @@ test Executor "is what code is written against, and `Loop` is one" {
         )?;
         // Spawn new tasks reusing the stale waker's slot while the other thread wakes it.
         ev.run(spawn_many(&mut ev, 100))??;
-        (move caller).join();
+        caller.join();
         testing.expect_equal(ev.tasks, 0)?;
     }
 }
@@ -1869,9 +1869,9 @@ test Executor "is what code is written against, and `Loop` is one" {
             std.time.sleep(.from_millis(40));
             return 42;
         })?;
-        let out = (move slow).await;
+        let out = slow.await;
         stop = true;
-        (move counting).await;
+        counting.await;
         return .ok(out);
     };
 
@@ -1894,10 +1894,10 @@ test Executor "is what code is written against, and `Loop` is one" {
             let call = ev.blocking(fn(): u64 |i| {
                 return i * 2;
             })?;
-            total += (move call).await;
+            total += call.await;
         }
         let nothing = ev.blocking(fn(): void {})?;
-        (move nothing).await;
+        nothing.await;
         return .ok(total);
     };
 
@@ -1977,7 +1977,7 @@ test Executor "is what code is written against, and `Loop` is one" {
         ev.sleep(Duration.from_millis(30)).await;
         // Cancelling after completion still yields the call's result.
         let cancelled = timeout(ev, Duration.ZERO, move quick);
-        return .ok(.some((move cancelled).await));
+        return .ok(.some(cancelled.await));
     };
 
     test Loop "gives a blocking call's result to a cancel that comes after it returned" {

@@ -225,6 +225,11 @@ auto generator::capture_ref(const lookup_hit& hit, use u, const source& src) -> 
                 mode.moved         = true;
                 demand             = need::NONE;
                 break;
+            case ast::closure_capture::mode::MOVE_OWNED:
+                mode.owned = true;
+                mode.moved = true;
+                demand     = need::NONE;
+                break;
             case ast::closure_capture::mode::OWNED:
                 mode.owned = true;
                 demand     = need::NONE;

@@ -345,7 +345,7 @@ const AllocError = mem.AllocError;
 
         /// Computes the next capacity by repeatedly adding `capacity / 2 + INIT_CAPACITY`
         /// (saturating) until it is at least `minimum`.
-        const calculate_grow = fn(self, minimum: usize): usize {
+        const calculate_grow = fn(&self, minimum: usize): usize {
             let mut grown = self.capacity;
             while (grown < minimum) : (grown +|= grown / 2 + INIT_CAPACITY) {}
             return grown;

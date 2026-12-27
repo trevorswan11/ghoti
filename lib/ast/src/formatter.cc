@@ -1827,6 +1827,7 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
                 case closure_capture::mode::SHARED:     return "&";
                 case closure_capture::mode::SHARED_MUT: return "&mut ";
                 case closure_capture::mode::MOVE:       return "move ";
+                case closure_capture::mode::MOVE_OWNED: return "move mut ";
                 default:                                return "";
                 }
             }()};

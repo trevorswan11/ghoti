@@ -317,7 +317,7 @@ pub const SpawnError = enum : u8 {
                 return n * 2 + 2;
             },
         )?;
-        testing.expect_equal((move doubled).join(), 42)?;
+        testing.expect_equal(doubled.join(), 42)?;
     }
 
     @[testing] const Pair = struct { low: u32, high: u64 };
@@ -368,18 +368,18 @@ pub const SpawnError = enum : u8 {
             testing.allocator,
             fn(): std.Result(std.ArrayList(u32), std.mem.AllocError) |
                 alloc,
-                mut mine = move sent,
+                move mut sent,
             | {
-                defer mine.deinit(alloc);
+                defer sent.deinit(alloc);
                 let mut made: std.ArrayList(u32) = .new();
                 errdefer made.deinit(alloc);
-                for (mine.items) |n| {
+                for (sent.items) |n| {
                     made.push(alloc, n * n)?;
                 }
                 return .ok(made);
             },
         )?;
-        let mut back = (move squares).join()?;
+        let mut back = squares.join()?;
         defer back.deinit(alloc);
         testing.expect_equal(back.items, &.{ 16, 25 })?;
     }
@@ -395,7 +395,7 @@ pub const SpawnError = enum : u8 {
                 return local_count;
             },
         )?;
-        testing.expect_equal((move seen).join(), 8)?;
+        testing.expect_equal(seen.join(), 8)?;
         testing.expect_equal(local_count, 100)?;
         local_count = 7;
     }
@@ -422,7 +422,7 @@ pub const SpawnError = enum : u8 {
             },
             .{ .stack_size = 32 * MIB },
         )?;
-        testing.expect_equal((move deep).join(), 24 * MIB / 4096)?;
+        testing.expect_equal(deep.join(), 24 * MIB / 4096)?;
 
         // Stack sizes below the backend minimum are clamped upward.
         let shallow = spawn(
@@ -432,7 +432,7 @@ pub const SpawnError = enum : u8 {
             },
             .{ .stack_size = 1 },
         )?;
-        testing.expect_equal((move shallow).join(), 9)?;
+        testing.expect_equal(shallow.join(), 9)?;
     }
 
     @[testing] let tally: Atomic(u64) = .new(0);
@@ -458,7 +458,7 @@ pub const SpawnError = enum : u8 {
             )?);
         }
         while (running.pop()) |thread| {
-            (move thread).join();
+            thread.join();
         }
         testing.expect_equal(tally.load(.relaxed), THREADS * EACH)?;
     }
@@ -473,7 +473,7 @@ pub const SpawnError = enum : u8 {
                 },
                 .{ .stack_size = 64 * 1024 },
             )?;
-            testing.expect_equal((move echo).join(), n)?;
+            testing.expect_equal(echo.join(), n)?;
         }
     }
 
@@ -550,7 +550,7 @@ pub const SpawnError = enum : u8 {
             },
             .{ .name = .some("a-thread-name-that-is-far-too-long-for-any-os-to-keep-all-of-it") },
         )?;
-        let got = (move name).join();
+        let got = name.join();
         let wanted = "a-thread-name-that-is-far-too-long-for-any-os-to-keep-all-of-it";
         testing.expect_equal(got[..NAME_MAX], wanted[..NAME_MAX])?;
         testing.expect_equal(got[NAME_MAX], 0)?;
@@ -575,7 +575,7 @@ pub const SpawnError = enum : u8 {
         while (!waiter.is_finished()) {
             std.atomic.spin_loop_hint();
         }
-        testing.expect_equal((move waiter).join(), 3)?;
+        testing.expect_equal(waiter.join(), 3)?;
     }
 
     /// Allocator wrapper that counts live allocations so tests can wait for detached threads
@@ -657,7 +657,7 @@ pub const SpawnError = enum : u8 {
                 return 1;
             },
         )?;
-        (move alone).detach();
+        alone.detach();
         while (signal.load(.acquire) == 0) {
             _ = std.sync.futex.wait(&signal, 0);
         }
@@ -676,7 +676,7 @@ pub const SpawnError = enum : u8 {
         while (!done.is_finished()) {
             std.atomic.spin_loop_hint();
         }
-        (move done).detach();
+        done.detach();
         counting.settle();
     }
 
@@ -940,7 +940,7 @@ pub const SpawnError = enum : u8 {
             },
         )?;
         testing.expect_equal(seen, .{ true, true, true })?;
-        let handle = (move kept).unwrap();
+        let handle = kept.unwrap();
         testing.expect(!handle.in_scope(), "its scope has returned")?;
 
         // A subsequent scope receives a new ID even if it reuses the same stack address.
@@ -987,7 +987,7 @@ pub const SpawnError = enum : u8 {
                 _ = s.spawn(fn(): u64 |&base| {
                     return base;
                 })?;
-                return .ok((move two).join() + (move three).join());
+                return .ok(two.join() + three.join());
             },
         )?;
         testing.expect_equal(sum, 85)?;
@@ -1192,7 +1192,7 @@ pub const SpawnError = enum : u8 {
             },
         )?;
         park();
-        (move waker).join();
+        waker.join();
     }
 
     test Unparker "outlives its thread, and wakes no one then" {
@@ -1204,7 +1204,7 @@ pub const SpawnError = enum : u8 {
         )?;
         let mut theirs = done.unparker();
         let mut copy = theirs.clone();
-        testing.expect_equal((move done).join(), 4)?;
+        testing.expect_equal(done.join(), 4)?;
         theirs.unpark();
         theirs.deinit();
         theirs.deinit();
@@ -1234,7 +1234,7 @@ pub const SpawnError = enum : u8 {
         let began = std.time.Instant.now();
         park_timeout(.from_secs(600));
         testing.expect(began.elapsed() < Duration.from_secs(300))?;
-        (move waker).join();
+        waker.join();
     }
 
     /// OS thread identifier. Unique among live threads; may be reused after a thread exits.

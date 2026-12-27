@@ -2518,6 +2518,8 @@ auto analyzer::analyze_move(inst_id inst) -> result<operand> {
     const bool  outer{std::exchange(moving_, true)};
     const auto  restore{gsl::finally([&] { moving_ = outer; })};
 
+    if (mod().tag_of(*as_inst(from)) == tag::field_ptr) { return analyze_part_move(inst, from); }
+
     // An immutable binding is its value, which has no storage of its own to leave undefined
     if (mod().tag_of(*as_inst(from)) != tag::alloc_mut) { return resolve_value(from, src); }
     const auto target{TRY(resolve(from, src))};
@@ -2525,6 +2527,55 @@ auto analyzer::analyze_move(inst_id inst) -> result<operand> {
     if (const auto memory{target.as_opt<comptime_place>()}) {
         auto& type{comp_.alloc_at(*memory).type.value_or(builtin(types::type_kind::UNDEFINED))};
         const auto gone{comp_.constants().intern(ip::undefined_value{}, type)};
+        TRY(store_comptime(*memory, operand{gone}, src));
+    } else if (const auto slot{target.as_opt<place>()}; slot && slot->address.type) {
+        poison_storage(*slot);
+    }
+    return taken;
+}
+
+auto analyzer::part_move_bar(ref part) -> stdx::option<std::string> {
+    const auto& marked{comp_.ctx().move_only_types};
+    for (auto inst{as_inst(part)}; inst;) {
+        const auto t{mod().tag_of(*inst)};
+        if (t == tag::elem_ptr || t == tag::elem_val) { return "it is in an element of an array"; }
+        if (t == tag::deref) { return "it is reached through a pointer"; }
+        if (t != tag::field_ptr && t != tag::field_val) { return stdx::none; }
+
+        inst = as_inst(*record(*inst).ref_field());
+        const auto held{inst ? values_.find(*inst) : values_.end()};
+        if (held == values_.end()) { return stdx::none; }
+        const auto& type{type_of(held->second)};
+        if (types::pointee_of(type)) { return "it is reached through a reference or a pointer"; }
+        if (type.get_data().is<types::union_t>()) {
+            return "it is the payload of a union, which a `match` takes";
+        }
+        if (marked.contains(&type)) {
+            return fmt::format("'{}' is `@[move_only]` itself, so it is released whole",
+                               comp_.ctx().type_display_name(type));
+        }
+    }
+    return stdx::none;
+}
+
+auto analyzer::analyze_part_move(inst_id inst, ref part) -> result<operand> {
+    const auto& src{src_of(inst)};
+    const auto  target{TRY(resolve(part, src))};
+    if (const auto bar{part_move_bar(part)}) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ILLEGAL_MOVE,
+                            fmt::format("This field can't be moved out, since {}; take it with "
+                                        "`std.mem.replace`, which leaves a value in its place",
+                                        *bar));
+    }
+
+    auto root{as_inst(part)};
+    while (mod().tag_of(*root) == tag::field_ptr) { root = as_inst(*record(*root).ref_field()); }
+    auto taken{TRY(analyze_load(inst))};
+    if (mod().tag_of(*root) != tag::alloc_mut) { return taken; }
+    if (const auto memory{target.as_opt<comptime_place>()}) {
+        const auto gone{comp_.constants().intern(ip::undefined_value{}, type_of(operand{*memory}))};
         TRY(store_comptime(*memory, operand{gone}, src));
     } else if (const auto slot{target.as_opt<place>()}; slot && slot->address.type) {
         poison_storage(*slot);

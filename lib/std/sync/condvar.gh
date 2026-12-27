@@ -181,7 +181,7 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
             guard.get() = 9;
         }
         restocked.notify_one();
-        testing.expect_equal((move buyer).join(), 9)?;
+        testing.expect_equal(buyer.join(), 9)?;
     }
 
     test CondVar "gives up a timed wait that nothing ends, with its lock held again" {

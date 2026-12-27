@@ -363,8 +363,8 @@ const Value = interface : builtin.Copy { pub const get = fn(&self): i32; };
                      "const twice = fn(comptime T: type, x: T): i32 where T: Eat {\n"
                      "    let first = x.eat();\n    return first + x.eat();\n};"),
                 error::BODY_EXCEEDS_BOUNDS,
-                5,
-                21);
+                6,
+                24);
     }
 
     SECTION("a `!Copy` bound says the type is never copied") {

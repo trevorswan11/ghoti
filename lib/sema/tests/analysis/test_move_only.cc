@@ -4,6 +4,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
@@ -69,9 +70,6 @@ TEST_CASE("A by-value use of a move-only binding needs `move`") {
             "    return take(move d);\n};\n",
             2,
             4);
-    rejects(
-        "pub const f = fn(c: Conn): i32 {\n    let n = c.into_fd();\n    return n;\n};\n", 1, 21);
-
     accepts(R"(pub const f = fn(c: Conn): i32 {
     let d = move c;
     let mut e = open(2);
@@ -495,6 +493,153 @@ TEST_CASE("A test's body can't copy a move-only value (#1468)") {
     _ = d.peek();
 }
 )");
+}
+
+TEST_CASE("A method that takes `self` by value moves the local it is called on") {
+    const auto* binding{GENERATE("let c = open(1);", "let mut c = open(1);")};
+    CAPTURE(binding);
+    accepts(
+        fmt::format("pub const f = fn(): i32 {{ {} let n = c.into_fd(); return n; }};\n", binding));
+    accepts(fmt::format("pub const f = fn(k: bool): i32 {{ {} if (k) {{ return c.into_fd(); }} "
+                        "return c.peek(); }};\n",
+                        binding));
+
+    const auto* after{GENERATE("c.into_fd()", "c.peek()", "take(move c)")};
+    CAPTURE(after);
+    CHECK(helpers::raised(
+        fmt::format("{}pub const f = fn(): i32 {{ {} let n = c.into_fd(); return n + {}; }};\n",
+                    PRELUDE,
+                    binding,
+                    after),
+        error::READ_OF_UNDEFINED));
+
+    CHECK(helpers::raised(
+        fmt::format(
+            "{}pub const f = fn(): i32 {{ {} defer _ = look(&c); let n = c.into_fd(); return n; "
+            "}};\n",
+            PRELUDE,
+            binding),
+        error::MOVE_UNDER_DEFER));
+    CHECK(helpers::raised(
+        fmt::format("{}pub const f = fn(): i32 {{ {} let mut n: i32 = 0; for (0..2) |_| "
+                    "{{ n += c.into_fd(); }} return n; }};\n",
+                    PRELUDE,
+                    binding),
+        error::READ_OF_UNDEFINED));
+}
+
+TEST_CASE("A by-value method can't take a value out from behind a reference or an element") {
+    const auto* body{GENERATE("fn(c: &Conn): i32 { let n = c.into_fd(); return n; }",
+                              "fn(c: ^Conn): i32 { let n = c.into_fd(); return n; }",
+                              "fn(p: &mut Pair): i32 { let n = p.a.into_fd(); return n; }",
+                              "fn(cs: []Conn): i32 { let n = cs[0].into_fd(); return n; }")};
+    CAPTURE(body);
+    CHECK(helpers::raised(fmt::format("{}pub const f = {};\n", PRELUDE, body),
+                          error::MOVE_ONLY_COPY));
+}
+
+TEST_CASE("Moving a field leaves only that field undefined") {
+    const auto* binding{GENERATE("let", "let mut")};
+    CAPTURE(binding);
+    const auto source{[&](std::string_view rest) {
+        return fmt::format(
+            "{}const Two = struct {{ a: Conn, in: Pair, n: i32 }};\n"
+            "pub const f = fn(): i32 {{\n    {} t: Two = .{{ .a = open(1), .in = .{{ .a "
+            "= open(2), .n = 3 }}, .n = 4 }};\n    {}\n}};\n",
+            PRELUDE,
+            binding,
+            rest);
+    }};
+    SECTION("the other fields stay") {
+        helpers::expect_accepted(
+            source(GENERATE("return take(move t.a) + t.in.a.fd + t.n;",
+                            "return take(move t.in.a) + t.in.n + look(&t.a);",
+                            "let x = take(move t.a); return x + take(move t.in.a);",
+                            "return t.a.into_fd() + t.in.a.into_fd();",
+                            "let x = take(move t.a); return x + t.n;")));
+    }
+    SECTION("the field and the whole don't") {
+        const auto* after{GENERATE("t.a.fd",
+                                   "look(&t.a)",
+                                   "take(move t.a)",
+                                   "t.a.peek()",
+                                   "take_two(move t)",
+                                   "look_two(&t)",
+                                   "t.a.into_fd()")};
+        CAPTURE(after);
+        CHECK(helpers::raised(source(fmt::format("let x = take(move t.a); return x + {};", after)) +
+                                  "const take_two = fn(t: Two): i32 { return t.n; };\n"
+                                  "const look_two = fn(t: &Two): i32 { return t.n; };\n",
+                              error::READ_OF_UNDEFINED));
+    }
+    SECTION("a pending defer that uses it counts") {
+        CHECK(helpers::raised(source("defer _ = look(&t.a); return take(move t.a);"),
+                              error::MOVE_UNDER_DEFER));
+        helpers::expect_accepted(source("defer _ = look(&t.in.a); return take(move t.a);"));
+    }
+}
+
+TEST_CASE("A moved field can be written again, which makes the whole usable") {
+    accepts(R"(pub const f = fn(): Pair {
+    let mut p: Pair = .{ .a = open(1), .n = 1 };
+    _ = take(move p.a);
+    p.a = open(2);
+    return p;
+};
+)");
+    CHECK(helpers::raised(fmt::format("{}{}", PRELUDE, R"(pub const f = fn(c: bool): Pair {
+    let mut p: Pair = .{ .a = open(1), .n = 1 };
+    if (c) { _ = take(move p.a); }
+    return p;
+};
+)"),
+                          error::READ_OF_UNDEFINED));
+}
+
+TEST_CASE("Only a field of a plain struct the function owns can be moved out") {
+    const auto* body{GENERATE("fn(p: &mut Pair): i32 { return take(move p.a); }",
+                              "fn(p: ^mut Pair): i32 { return take(move p.a); }",
+                              "fn(u: Either): i32 { return take(move u.a); }",
+                              "fn(o: Owner): i32 { return take(move o.a); }")};
+    CAPTURE(body);
+    CHECK(helpers::raised(
+        fmt::format("{}const Either = union(enum) {{ a: Conn, b: i32 }};\n"
+                    "@[move_only] const Owner = struct {{ a: Conn, n: i32 }};\npub const f = {};\n",
+                    PRELUDE,
+                    body),
+        error::ILLEGAL_MOVE));
+}
+
+TEST_CASE("`|move mut x|` takes the binding, and the body may change what it took") {
+    accepts(R"(pub const f = fn(): i32 {
+    let c = open(4);
+    let close = fn(): i32 |move mut c| { c.close(); return c.fd; };
+    return close();
+};
+)");
+    CHECK(helpers::raised(fmt::format("{}{}", PRELUDE, R"(pub const f = fn(): i32 {
+    let c = open(4);
+    let close = fn(): void |move mut c| { c.close(); };
+    close();
+    return c.fd;
+};
+)"),
+                          error::READ_OF_UNDEFINED));
+}
+
+TEST_CASE("`.await` moves the future it waits for") {
+    constexpr std::string_view source{R"(
+const two = async fn(x: i32): i32 {{ return x; }};
+pub const f = async fn(): i32 {{
+    {} a = two(1);
+    let x = a.await;
+    return x{};
+}};
+pub const main = fn(): void {{ let g = f(); _ = move g; }};
+)"};
+    const auto*                binding{GENERATE("let", "let mut")};
+    helpers::expect_accepted(fmt::format(source, binding, ""));
+    CHECK(helpers::raised(fmt::format(source, binding, " + a.await"), error::READ_OF_UNDEFINED));
 }
 
 } // namespace ghoti::tests

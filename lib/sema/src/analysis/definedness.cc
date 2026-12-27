@@ -33,6 +33,7 @@
 #include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "types/ip/pool.hh"
+#include "types/kinds.hh"
 #include "types/ownership.hh"
 #include "types/type.hh"
 #include "unwrap.hh"
@@ -135,6 +136,8 @@ struct binding_state {
     stdx::option<inst_id> cause{};
     // Whether its value was handed on, so even a borrow of it is a use of nothing
     bool moved{false};
+    // Whether a field was moved out, so a use of the whole or of that field is an error
+    bool holed{false};
     // The fields every path here has written, by leaf, while it is not yet defined
     field_set written{};
 
@@ -210,6 +213,7 @@ using pending    = ankerl::unordered_dense::map<inst_id, flow_state>;
         mine = {.is      = undefined ? status::UNDEFINED : status::MAYBE,
                 .cause   = why.cause,
                 .moved   = why.moved,
+                .holed   = mine.holed || theirs.holed,
                 .written = std::move(written)};
     }
     return a;
@@ -235,6 +239,12 @@ using pending    = ankerl::unordered_dense::map<inst_id, flow_state>;
     case tag::for_iter:   return true;
     default:              return false;
     }
+}
+
+// Whether `t` borrows or hands on all of a binding it names, not just a field
+[[nodiscard]] constexpr auto reaches_whole(tag t) noexcept -> bool {
+    return t == tag::ref_of || t == tag::address_of || t == tag::slice || t == tag::closure ||
+           t == tag::field_call || t == tag::await_future || t == tag::for_iter;
 }
 
 // Whether a value is built from its operands, as a call's is and what a `match` tests isn't
@@ -443,7 +453,11 @@ class definedness {
                 note_indexed_write(*a_.record(inst).ref_field());
             }
 
-            if (t == tag::move) { track(*as_inst(mod_.data_of(inst).un.operand)); }
+            if (t == tag::move) { track_root(mod_.data_of(inst).un.operand); }
+            if (t == tag::await_future || (t == tag::field_call && takes_by_value(inst))) {
+                const auto taken{*a_.record(inst).ref_field()};
+                if (lends_move_only(taken)) { track_root(taken); }
+            }
             if (t == tag::ret_value || t == tag::ret) {
                 note_returned(mod_.data_of(inst).un.operand);
             }
@@ -478,6 +492,23 @@ class definedness {
     [[nodiscard]] auto tracks_alloc(ref r) const -> bool {
         const auto inst{as_inst(r)};
         return inst && mod_.tag_of(*inst) == tag::alloc_mut;
+    }
+
+    // Tracks the local that `part` is, or is a field of
+    auto track_root(ref part) -> void {
+        const auto root{root_of(part)};
+        if (root && (names_value(inst_ref(*root)) || tracks_alloc(inst_ref(*root)))) {
+            track(*root);
+        }
+    }
+
+    // What a chain of fields starts from
+    [[nodiscard]] auto root_of(ref part) const -> stdx::option<inst_id> {
+        auto at{as_inst(part)};
+        while (at && (mod_.tag_of(*at) == tag::field_ptr || mod_.tag_of(*at) == tag::field_val)) {
+            at = as_inst(*a_.record(*at).ref_field());
+        }
+        return at;
     }
 
     auto track(inst_id binding) -> void {
@@ -659,15 +690,37 @@ class definedness {
                                       : binding_state{};
             }
             return state;
-        case tag::move:
-            state[*tracked(d.un.operand)] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
+        case tag::move:         take_out(inst, d.un.operand, state); return state;
+        // What a cancelled wait runs leaves the function, so it changes nothing after the wait
+        case tag::await_future: {
+            auto       rec{a_.record(inst)};
+            const auto future{*rec.ref_field()};
+            if (move_only(future)) { hand_on(inst, future, state); }
+            rec.skip_u32();
+            DISCARD(walk(rec.body_field(), state));
             return state;
+        }
+        case tag::gen_yield: {
+            auto rec{a_.record(inst)};
+            rec.skip_ref();
+            DISCARD(walk(rec.body_field(), state));
+            return state;
+        }
+        case tag::field_val: {
+            // Only the end of a chain such as `p.a.b` is read
+            const auto next{rest_.empty() ? stdx::none : stdx::option<inst_id>{rest_.front()}};
+            const bool goes_on{next && mod_.tag_of(*next) == tag::field_val &&
+                               *a_.record(*next).ref_field() == inst_ref(inst)};
+            const auto place{goes_on ? stdx::none : field_place_of(inst_ref(inst))};
+            if (place && state[place->binding].holed) { read_field(*place, inst, state); }
+            return state;
+        }
         case tag::load: {
             const auto binding{tracked(d.un.operand)};
             const bool reads{use == load_use::READ || use == load_use::LEAVE};
             if (const auto place{binding ? stdx::none : field_place_of(d.un.operand)}) {
                 if (reads) { read_field(*place, inst, state); }
-                if (use == load_use::WRITE) { write_field(*place, state); }
+                if (use == load_use::WRITE) { lend_field(*place, inst, true, state); }
             }
             if (binding && reads) { read(*binding, inst, state); }
             if (binding && use == load_use::WRITE) { fill(*binding, state); }
@@ -698,8 +751,8 @@ class definedness {
             const auto binding{tracked(target)};
             const bool writable{(rec.u32_field() & (flags::MUT | flags::LENIENT)) != 0};
             if (binding && writable) { fill(*binding, state); }
-            if (const auto place{binding || !writable ? stdx::none : field_place_of(target)}) {
-                write_field(*place, state);
+            if (const auto place{binding ? stdx::none : field_place_of(target)}) {
+                lend_field(*place, inst, writable, state);
             }
             return state;
         }
@@ -707,7 +760,7 @@ class definedness {
             auto       rec{a_.record(inst)};
             const auto target{*rec.ref_field()};
             if (const auto binding{tracked(target)}) { fill(*binding, state); }
-            if (const auto place{field_place_of(target)}) { write_field(*place, state); }
+            if (const auto place{field_place_of(target)}) { lend_field(*place, inst, true, state); }
             return state;
         }
         case tag::asm_expr: {
@@ -790,6 +843,9 @@ class definedness {
                     return;
                 }
                 if (state[*binding].moved) { return use_after_move(*binding, inst, state); }
+                if (state[*binding].holed && reaches_whole(t)) {
+                    return read(*binding, inst, state);
+                }
 
                 // A `let mut` is read through a load, and what else names it only borrows it
                 const bool by_value{mod_.tag_of(*as_inst(r)) != tag::alloc_mut &&
@@ -845,7 +901,7 @@ class definedness {
                 if (!names_value(r) || r == assigned || r == callee || !move_only(r)) { return; }
                 // A hidden binding a destructuring made is taken apart once, piece by piece
                 if (is_hidden(a_.record(*as_inst(r)).str_field())) { return; }
-                if (r == receiver && !takes_by_value(inst)) { return; }
+                if (r == receiver || t == tag::await_future) { return; }
                 if (a_.borrowed_args_.contains(analyzer::borrowed_key(inst, r))) { return; }
                 if (leaves_with(inst, r) || returned_.contains(inst)) {
                     // A value handed on twice, as in `return .{ x, x }`, is copied the second time
@@ -1107,38 +1163,50 @@ class definedness {
                            a_.comp_.location_of(a_.u_, mod_.src_of(*exit_)).one_based().line);
     }
 
+    // Reports a move whose binding a pending `defer` uses at `at`, or excuses one that can't run
+    auto moved_under_defer(usize binding, inst_id at, const binding_state& held) -> bool {
+        const auto name{name_of(binding)};
+        // A `return` that hands the binding on succeeded where its `errdefer`s would have run
+        const auto deferred{mod_.defer_holding(at)};
+        const bool on_failure{deferred &&
+                              deferred->get_kind() == ast::node_kind::ERRDEFER_STATEMENT};
+        if (!deferred || (on_failure && returned_.contains(*held.cause))) { return on_failure; }
+
+        // A pending `defer` runs after the move, against a binding that holds nothing
+        if (!reported_.insert(*held.cause).second) { return true; }
+        const auto note{fmt::format("this still uses '{}' when it runs", name)};
+        DISCARD(a_.comp_.report(
+            a_.u_,
+            mod_.src_of(*held.cause),
+            sema::error::MOVE_UNDER_DEFER,
+            on_failure
+                ? fmt::format("'{0}' is moved while an `errdefer` that uses it is pending, and "
+                              "the function may still fail{1}; move '{0}' after everything "
+                              "that can fail, or drop the `errdefer`",
+                              name,
+                              failing_exit())
+                : fmt::format("'{0}' is moved while a `defer` that uses it is pending; move "
+                              "'{0}' before the `defer`, or drop the `defer`",
+                              name),
+            a_.comp_.located_note(a_.u_, source{*deferred}, note)));
+        return true;
+    }
+
     auto use_after_move(usize binding, inst_id at, bindings& state) -> void {
         const auto held{state[binding]};
         state[binding] = {};
         const auto name{name_of(binding)};
         const auto move_src{mod_.src_of(*held.cause)};
 
-        // A `return` that hands the binding on succeeded where its `errdefer`s would have run
-        const auto deferred{mod_.defer_holding(at)};
-        const bool on_failure{deferred &&
-                              deferred->get_kind() == ast::node_kind::ERRDEFER_STATEMENT};
-        if (on_failure && returned_.contains(*held.cause)) { return; }
-
-        // A pending `defer` runs after the move, against a binding that holds nothing
-        if (deferred) {
-            if (!reported_.insert(*held.cause).second) { return; }
-            const auto note{fmt::format("this still uses '{}' when it runs", name)};
-            DISCARD(a_.comp_.report(
-                a_.u_,
-                move_src,
-                sema::error::MOVE_UNDER_DEFER,
-                on_failure
-                    ? fmt::format("'{0}' is moved while an `errdefer` that uses it is pending, and "
-                                  "the function may still fail{1}; move '{0}' after everything "
-                                  "that can fail, or drop the `errdefer`",
-                                  name,
-                                  failing_exit())
-                    : fmt::format("'{0}' is moved while a `defer` that uses it is pending; move "
-                                  "'{0}' before the `defer`, or drop the `defer`",
-                                  name),
-                a_.comp_.located_note(a_.u_, source{*deferred}, note)));
-            return;
+        // A bounded body's receiver moves only since nothing says its type can be copied
+        const auto  whole{inst_ref(order_[binding])};
+        const auto& type{*type_held(whole)};
+        const auto  root{types::move_only_root(marked_, type)};
+        if (root && root->get_kind() == types::type_kind::STAND_IN &&
+            mod_.tag_of(*held.cause) == tag::field_call) {
+            return copy_of(at, whole, type);
         }
+        if (moved_under_defer(binding, at, held)) { return; }
 
         if (!reported_.insert(at).second) { return; }
         const auto message{held.is == status::UNDEFINED
@@ -1190,10 +1258,10 @@ class definedness {
         auto       at{r};
         for (auto inst{as_inst(at)}; inst; inst = as_inst(at)) {
             const auto t{mod_.tag_of(*inst)};
-            if (t != tag::field_ptr && t != tag::elem_ptr) { break; }
+            if (t != tag::field_ptr && t != tag::field_val && t != tag::elem_ptr) { break; }
             auto rec{a_.record(*inst)};
             at = *rec.ref_field();
-            if (t == tag::field_ptr) {
+            if (t != tag::elem_ptr) {
                 path.emplace_back<path_step>({.field = rec.str_field()});
             } else {
                 path.emplace_back<path_step>({.index = constant_index(*rec.ref_field())});
@@ -1344,6 +1412,12 @@ class definedness {
         if (held.written.contains(all_leaves(place.binding))) { held = {}; }
     }
 
+    // A borrow of a field, which a writable one defines unless the field was moved out
+    auto lend_field(const field_place& place, inst_id at, bool writable, bindings& state) -> void {
+        if (state[place.binding].holed) { return read_field(place, at, state); }
+        if (writable) { write_field(place, state); }
+    }
+
     [[nodiscard]] static auto spelled(const field_path& path) -> std::string {
         std::string out;
         for (const auto& step : path) {
@@ -1410,6 +1484,7 @@ class definedness {
         // Only a struct's own fields are tracked, not an array's `len` or a method
         const auto needed{leaves_at(place.binding, place.path, true)};
         if (needed.empty() || held.written.contains(needed)) { return; }
+        if (held.holed && moved_under_defer(place.binding, at, held)) { return; }
         if (!reported_.insert(at).second) { return; }
 
         const auto name{fmt::format("{}{}", name_of(place.binding), spelled(place.path))};
@@ -1419,6 +1494,9 @@ class definedness {
                                      "to it writes {}",
                                      name,
                                      missing_fields(place.binding, held.written, needed))
+            : held.holed ? fmt::format("'{}' is used here after {} was moved out",
+                                       name,
+                                       missing_fields(place.binding, held.written, needed))
             : held.is == status::UNDEFINED
                 ? fmt::format("'{}' is read here, but it holds no value yet", name)
                 : fmt::format("'{}' is read here, but some paths to this read leave it without a "
@@ -1434,6 +1512,11 @@ class definedness {
     [[nodiscard]] auto undefined_note(usize binding, const binding_state& held) const
         -> diagnostic_note {
         const auto name{name_of(binding)};
+        if (held.holed) {
+            return a_.comp_.located_note(a_.u_,
+                                         mod_.src_of(*held.cause),
+                                         fmt::format("a field of '{}' is moved out here", name));
+        }
         const bool at_declaration{
             mod_.tag_of(*held.cause) == tag::let_value ||
             same_node(mod_.src_of(*held.cause), mod_.src_of(order_[binding]))};
@@ -1447,6 +1530,7 @@ class definedness {
         if (held.is == status::DEFINED) { return; }
         if (held.moved) { return use_after_move(binding, at, state); }
         state[binding] = {};
+        if (held.holed && moved_under_defer(binding, at, held)) { return; }
         if (!reported_.insert(at).second) { return; }
 
         DISCARD(a_.comp_.report(a_.u_,
@@ -1460,6 +1544,11 @@ class definedness {
     [[nodiscard]] auto whole_read_message(usize binding, const binding_state& held) -> std::string {
         const auto name{name_of(binding)};
         const bool every_path{held.is == status::UNDEFINED};
+        if (held.holed) {
+            return fmt::format("'{}' is used whole here after {} was moved out of it",
+                               name,
+                               missing_fields(binding, held.written));
+        }
         if (held.written.empty()) {
             return every_path ? fmt::format("'{}' is read here, but it holds no value yet", name)
                               : fmt::format("'{}' is read here, but some paths to this read "
@@ -1495,9 +1584,11 @@ class definedness {
         const auto binding{tracked(receiver)};
         const auto how{a_.receiver_uses_.find(inst)};
         if (how == a_.receiver_uses_.end()) { return state; }
+        if (how->second == VALUE && lends_move_only(receiver)) {
+            hand_on(inst, receiver, state);
+            return state;
+        }
         if (!binding) { return call_field_method(inst, receiver, how->second, std::move(state)); }
-        // A call inside a returned value has already handed its receiver on
-        if (state[*binding].cause == inst) { return state; }
         switch (how->second) {
         case VALUE:    read(*binding, inst, state); break;
         case MUT_REF:
@@ -1521,10 +1612,57 @@ class definedness {
         case MUT_REF:
         case MUT_PTR:
         case POLY_REF:
-        case POLY_PTR: write_field(*place, state); break;
-        default:       break;
+        case POLY_PTR: lend_field(*place, inst, true, state); break;
+        default:       lend_field(*place, inst, false, state); break;
         }
         return state;
+    }
+
+    // Whether `r` is move-only or reaches a move-only value that calling a method would copy
+    [[nodiscard]] auto lends_move_only(ref r) -> bool {
+        const auto type{type_held(r)};
+        const auto pointee{type ? types::pointee_of(*type) : stdx::none};
+        return type && move_only_type(pointee ? *pointee : *type);
+    }
+
+    // `x.await`, or a method that takes `self` by value, takes `taken` from the local that owns it
+    auto hand_on(inst_id at, ref taken, bindings& state) -> void {
+        const auto inst{as_inst(taken)};
+        if (!inst) { return; }
+        const auto t{mod_.tag_of(*inst)};
+        const auto type{type_held(taken)};
+        if (const auto pointee{types::pointee_of(*type)}) { return copy_of(at, ref{}, *pointee); }
+        if (names_value(taken) || t == tag::alloc_mut) {
+            if (is_hidden(a_.record(*inst).str_field())) { return; }
+            return take_out(at, taken, state);
+        }
+
+        const bool part{t == tag::field_ptr || t == tag::field_val};
+        const bool stays{t == tag::elem_ptr || t == tag::elem_val || t == tag::deref ||
+                         t == tag::capture};
+        if (stays || (part && a_.part_move_bar(taken))) { return copy_of(at, ref{}, *type); }
+        const auto root{part ? root_of(taken) : stdx::none};
+        if (root && mod_.tag_of(*root) == tag::capture) { return copy_of(at, ref{}, *type); }
+        if (part && root && tracked(inst_ref(*root))) { take_out(at, taken, state); }
+    }
+
+    // Leaves the local `taken` undefined, or the field of one that it is
+    auto take_out(inst_id at, ref taken, bindings& state) -> void {
+        if (const auto binding{tracked(taken)}) {
+            if (state[*binding].is != status::DEFINED) { read(*binding, at, state); }
+            state[*binding] = {.is = status::UNDEFINED, .cause = at, .moved = true};
+            return;
+        }
+        const auto place{field_place_of(taken)};
+        if (!place || state[place->binding].moved) { return; }
+        read_field(*place, at, state);
+        auto&      held{state[place->binding]};
+        const auto leaves{leaves_at(place->binding, place->path, false)};
+        if (held.is == status::DEFINED) { held.written = all_leaves(place->binding); }
+        held.written = field_set::without(held.written, leaves);
+        held.is      = status::UNDEFINED;
+        held.cause   = at;
+        held.holed   = true;
     }
 
     static auto leave(pending& jumps, inst_id target, bindings state) -> void {
@@ -1580,17 +1718,24 @@ class definedness {
 
     [[nodiscard]] auto for_loop(inst_id inst, bindings entry) -> flow_state {
         auto rec{a_.record(inst)};
-        rec.skip_str().skip_u32().skip_refs();
+        rec.skip_str();
+        const bool unrolled{(rec.u32_field() & flags::UNROLL) != 0};
+        rec.skip_refs();
         const auto body{rec.body_field()};
         const auto else_body{rec.body_field()};
 
         const flow_state in{std::move(entry)};
         flow_state       head{in};
+        flow_state       last;
         for (usize round{0}; round < (2 * tracked_.size()) + 2; ++round) {
-            auto next{join(in, join(walk(body, head), take(repeats_, inst)))};
+            last = join(walk(body, head), take(repeats_, inst));
+            auto next{join(in, last)};
             if (same(next, head)) { break; }
             head = std::move(next);
         }
+
+        // An unrolled body is written out for each item, so what it writes is written after it
+        if (unrolled) { head = std::move(last); }
 
         // A loop that runs to its end has written every element of an array it fills
         if (const auto filled{filled_by(inst)}; filled && head) { write_part(*filled, *head); }
