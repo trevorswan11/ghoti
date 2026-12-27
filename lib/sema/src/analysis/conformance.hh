@@ -73,6 +73,12 @@ class conformance {
                                    const instance&         fn) -> stdx::option<misfit>;
     // Reports a method the impl writes that the target's own function would meet as well
     auto check_written_twice(impl_instance& applied, const body_method& own) -> void;
+    // Warns of a method that borrows from its arguments for longer than its interface says
+    auto check_regions(impl_instance&          applied,
+                       const nominal&          iface,
+                       const interface_method& method,
+                       const unit&             u,
+                       const source&           at) -> void;
     // Reports what an interface's impl lacks, adds, or declares differently from it
     auto check_conformance(impl_instance& applied) -> void;
     // Reports a negative impl whose claim can never hold

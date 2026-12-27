@@ -1423,7 +1423,8 @@ auto compilation::report_warning(const unit&                  u,
                                  const source&                src,
                                  sema::error                  code,
                                  std::string                  message,
-                                 std::vector<diagnostic_note> notes) -> void {
+                                 std::vector<diagnostic_note> notes,
+                                 std::vector<diagnostic_fix>  fixes) -> void {
     const auto level{ctx_.warnings.of(code)};
     if (level == sema::warning_level::ALLOW) { return; }
     const auto at{location_of(u, src)};
@@ -1431,7 +1432,7 @@ auto compilation::report_warning(const unit&                  u,
     if (level == sema::warning_level::DENY) {
         const auto note{notes.empty() ? stdx::none
                                       : stdx::option<diagnostic_note>{std::move(notes.front())}};
-        DISCARD(report(u, src, code, std::move(message), note));
+        DISCARD(report(u, src, code, std::move(message), note, std::move(fixes)));
         return;
     }
     if (!ctx_.reported_warnings
@@ -1447,6 +1448,9 @@ auto compilation::report_warning(const unit&                  u,
     sema::diagnostic warning{std::move(message), code, span_of(u, src)};
     warning.set_origin(*u.source);
     for (auto& note : notes) { warning.with_note(std::move(note.text), std::move(note.at)); }
+    for (auto& fix : fixes) {
+        warning.with_fix(std::move(fix.title), std::move(fix.edits), fix.applicability);
+    }
     warning.set_level(diagnostic_level::WARNING);
     warnings_.emplace_back(std::move(warning));
 }

@@ -40,6 +40,9 @@ inline constexpr std::array WARNINGS{
     warning_info{error::BORROW_OUTLIVED,
                  "regions",
                  "a borrow used or returned after what it borrows is gone"},
+    warning_info{error::UNDECLARED_OUTLIVES,
+                 "regions",
+                 "a body that returns or keeps a borrow its signature says nothing of"},
 };
 
 // The family that stands for every warning

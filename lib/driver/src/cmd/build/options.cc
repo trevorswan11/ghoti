@@ -60,10 +60,13 @@ namespace ghoti::cmd::build {
 
 namespace {
 
-// `unused, unused-mut, deprecated`, every warning's family
+// `unused, unused-mut, deprecated`, each family once
 [[nodiscard]] auto warning_names() -> std::string {
-    return fmt::format(
-        "{}", fmt::join(sema::WARNINGS | std::views::transform(&sema::warning_info::family), ", "));
+    std::vector<std::string_view> names;
+    for (const auto& warning : sema::WARNINGS) {
+        if (!std::ranges::contains(names, warning.family)) { names.emplace_back(warning.family); }
+    }
+    return fmt::format("{}", fmt::join(names, ", "));
 }
 
 // `--error-limit 0` is the default and means no limit

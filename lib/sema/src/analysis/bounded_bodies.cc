@@ -629,6 +629,7 @@ auto bounded_bodies::call_stand_in(const operand&             object,
     // The interface's own signature, read with `@This()` as the stand-in
     analyzer sig{a_.comp_, owner};
     sig.enter(member_context{.self_type = stand_in});
+    gsl::not_null<const types::type*> receiver{&stand_in};
     {
         record_reader self{m, m.data_of(params.front()).pl.extra};
         self.skip_str().skip_body().skip_body();
@@ -640,6 +641,7 @@ auto bounded_bodies::call_stand_in(const operand&             object,
         const auto self_type{comp::members{a_.comp_}.self_param_type({.self_type = stand_in}, how)};
         if (!self_type) { return stdx::err{stop::POISON}; }
         sig.bind(params.front(), operand{gir::value{gir::local_id{}, *self_type}});
+        receiver = self_type.get();
     }
 
     // Each argument is analyzed, so what it uses is checked too
@@ -664,6 +666,16 @@ auto bounded_bodies::call_stand_in(const operand&             object,
     TRY(check_argument_bounds(sig, *func, *info, given, name, src));
 
     auto& ret_type{*TRY(sig.signature_type(ret, m.src_of(*func)))};
+    if (a_.calling_) {
+        std::vector<gsl::not_null<const types::type*>> seen{receiver};
+        seen.insert(seen.end(), given.begin(), given.end());
+        a_.required_calls_.insert_or_assign(*a_.calling_,
+                                            required_call{.owner     = &owner,
+                                                          .func      = *func,
+                                                          .params    = std::move(seen),
+                                                          .result    = &ret_type,
+                                                          .self_type = &stand_in});
+    }
     TRY(a_.require_runtime(src));
     return stdx::option<operand>{opaque_value(ret_type)};
 }

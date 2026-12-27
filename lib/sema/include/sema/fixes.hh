@@ -90,6 +90,29 @@ missing_arms_fix(const mod::module_t& m, ast::node_id node, gsl::span<const std:
                                     const ast::where_item&              item,
                                     const ast::region_param& param) -> stdx::option<diagnostic_fix>;
 
+// Where a type or a `self` may name the region it borrows from
+struct region_site {
+    enum class kind : u8 {
+        BORROW, // a `&T`, or a `&self`
+        SLICE,
+        NAMED, // a type's own name, `Words` in `Words(T)`
+    };
+
+    kind        what;
+    source_span span;
+};
+
+// The fix giving each site the region `name`, declared in `fn`'s list first when `declares`
+[[nodiscard]] auto name_region_fix(const mod::module_t&         m,
+                                   ast::node_id                 id,
+                                   const ast::function_expr&    fn,
+                                   gsl::span<const region_site> sites,
+                                   std::string_view             name,
+                                   bool declares) -> stdx::option<diagnostic_fix>;
+// The fix bounding `param` by `shorter` in the list that declares it
+[[nodiscard]] auto outlives_fix(const ast::region_param& param, std::string_view shorter)
+    -> diagnostic_fix;
+
 // The fixes for a value written over `value` and left unused: discard it, or unwrap it
 [[nodiscard]] auto unused_result_fixes(const mod::module_t& m, source_span value, bool unwrappable)
     -> std::vector<diagnostic_fix>;

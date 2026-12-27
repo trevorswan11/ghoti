@@ -34,10 +34,13 @@ auto warning_levels::set(std::string_view family, warning_level level) noexcept 
         levels_.fill(level);
         return true;
     }
-    const auto found{std::ranges::find(WARNINGS, family, &warning_info::family)};
-    if (found == WARNINGS.end()) { return false; }
-    levels_[static_cast<usize>(found - WARNINGS.begin())] = level;
-    return true;
+    bool found{false};
+    for (usize i{0}; i < WARNINGS.size(); ++i) {
+        if (WARNINGS[i].family != family) { continue; }
+        levels_[i] = level;
+        found      = true;
+    }
+    return found;
 }
 
 } // namespace ghoti::sema

@@ -204,6 +204,7 @@ enum class error : u8 {
     REGION_ARITY,
     UNUSED_REGION,
     BORROW_OUTLIVED,
+    UNDECLARED_OUTLIVES,
 };
 
 using diagnostic  = diagnostic<error>;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gsl/pointers>
@@ -28,6 +29,8 @@ struct region_slot {
     kind what;
     // Whether it is a `&mut`, a `mut?` or a `[]mut`, as all of an UNNAMED one's are
     bool is_mutable{false};
+    // How many of the slots after a BORROW are those of what it borrows
+    u32 reaches{0};
 
     [[nodiscard]] auto operator==(const region_slot&) const noexcept -> bool = default;
 };
@@ -48,7 +51,7 @@ struct region_term {
         DECLARED, // `index` of the list `scope` of `owner`
         HELD,     // slot `index` of the type parameter bound to `type`
         HIDDEN,   // what a value of `type` borrows without naming it
-        LOST,     // a type computed in a way that says nothing of its regions
+        LOST,     // slot `index` of `type`, computed in a way that says nothing of its regions
     };
 
     kind                             what{kind::UNWRITTEN};
@@ -56,6 +59,12 @@ struct region_term {
     stdx::option<const unit&>        owner{};
     uir::region_scope_id             scope{};
     stdx::option<const types::type&> type{};
+    // The type that could name one left UNWRITTEN, or the `self` that could
+    stdx::option<inst_id> at{};
+    // Whether it stands for fields that name no region, which a signature can't name either
+    bool unnamed{false};
+    // Whether it is a name from around the declaration, as an interface's associated type is
+    bool outer{false};
 
     // Whether both stand for one region, which two unwritten ones never do
     [[nodiscard]] auto same_region(const region_term& other) const noexcept -> bool;
@@ -64,14 +73,17 @@ struct region_term {
 // A signature with a number for each region in it: slots with the same one share it
 struct signature_regions {
     struct parameter {
-        std::vector<region_slot> slots;
-        std::vector<u32>         regions; // one per slot
+        inst_id                          inst;
+        stdx::option<const types::type&> type{}; // none for a pack
+        std::vector<region_slot>         slots{};
+        std::vector<u32>                 regions{}; // one per slot
     };
 
     // By UIR parameter, `self` first
     std::vector<parameter>   params;
     std::vector<region_slot> result_slots;
-    // What each of the result's slots may borrow from
+    // What the signature says of each of the result's slots, and what each may borrow from
+    std::vector<region_term>      result_terms;
     std::vector<std::vector<u32>> result;
     // What each region is, for messages
     std::vector<region_term> regions;
@@ -80,6 +92,29 @@ struct signature_regions {
 
     // Whether what lives in `longer` may go where `shorter` is wanted
     [[nodiscard]] auto flows(u32 longer, u32 shorter) const -> bool;
+};
+
+// A signature as it is written, and the types it turned out to have
+struct written_signature {
+    gsl::not_null<const unit*>                     owner;
+    inst_id                                        func;
+    std::vector<gsl::not_null<const types::type*>> params;
+    gsl::not_null<const types::type*>              result;
+    // Whether the body decides what the result is
+    bool                             infers{false};
+    stdx::option<const nominal&>     self{};
+    stdx::option<const types::type&> self_type{};
+    // The impl around a method, whose own regions name its target's
+    stdx::option<const impl_instance&> impl{};
+    gsl::span<const param_binding>     bindings{};
+    // Whether it is an interface's, whose associated types stand for ones that aren't known
+    bool required{false};
+};
+
+// A parameter an impl's method borrows from for longer than the interface's says
+struct region_misfit {
+    usize          param;
+    stdx::opt_size kept_by; // none when it is the result that borrows it
 };
 
 // Which regions types and signatures hold, kept beside the types, which never have any themselves
@@ -98,9 +133,14 @@ class region_slots {
     // The list declaring them, which a type constructor may hold for the struct it returns
     [[nodiscard]] static auto scope_of(const nominal& n) -> stdx::option<uir::region_scope_id>;
     [[nodiscard]] auto        signature_of(const instance& fn) -> signature_regions;
+    [[nodiscard]] auto        signature_of(const written_signature& fn) -> signature_regions;
     // The same, worked out once for each function, none for one only declared
     [[nodiscard]] auto known_signature(const instance& fn)
         -> stdx::option<const signature_regions&>;
+    // How an impl's method promises less, or asks more, than the `required` one
+    [[nodiscard]] static auto unmet_requirement(const signature_regions& given,
+                                                const signature_regions& required)
+        -> stdx::option<region_misfit>;
     // The parameters the result of `fn` borrows from, as `` `x` or `y` ``
     [[nodiscard]] auto describe_borrows(const instance& fn) -> stdx::option<std::string>;
 
@@ -118,11 +158,17 @@ class region_slots {
 
   private:
     auto add_slots(const types::type& t, std::vector<region_slot>& out) -> void;
+    // Adds the slot of the borrow `t` is, then those of what it borrows
+    auto add_borrow(const types::type& t, const types::type& reached, std::vector<region_slot>& out)
+        -> void;
     // What `n` borrows in fields that name no region
     [[nodiscard]] auto borrows_unnamed(const nominal& n) -> hidden_borrow;
     // What the constructor that made `n` was given, in order, none for one that is no type
     [[nodiscard]] auto argument_types(const nominal& n)
         -> std::vector<stdx::option<const types::type&>>;
+    // Slot `index` of `t`, then the same one as a slot of each part of `t` it lies in
+    [[nodiscard]] auto parts_holding(const types::type& t, usize index)
+        -> std::vector<std::pair<gsl::not_null<const types::type*>, usize>>;
     // The types among them
     [[nodiscard]] auto type_arguments(const nominal& n)
         -> std::vector<gsl::not_null<const types::type*>>;

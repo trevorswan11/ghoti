@@ -713,14 +713,17 @@ auto iteration::walked_at(inst_id inst, usize at, types::type& given)
 auto iteration::advance(walked_iterator& walked) -> result<void> {
     auto&      iterator{*TRY(a_.comp_.prelude_type("Iterator", a_.u_, walked.src))};
     const auto cursor{*as_inst(walked.cursor)};
-    const auto erased{
-        walked.type->get_data().is<types::dyn_t>()
-            ? TRY(dyn_objects{a_}.call_dyn(cursor, a_.values_.at(cursor), "next", {}, walked.src))
-            : stdx::none};
-    const auto item{erased
-                        ? *erased
-                        : TRY(a_.call_method(
-                              *walked.type, walked.cursor, "next", {}, {}, walked.src, iterator))};
+    // What an item borrows is worked out from the `next` that gives it
+    const auto item{TRY([&] -> result<operand> {
+        const auto outer{std::exchange(a_.calling_, as_inst(walked.item))};
+        const auto restore{gsl::finally([&] { a_.calling_ = outer; })};
+        if (walked.type->get_data().is<types::dyn_t>()) {
+            const auto given{TRY(
+                dyn_objects{a_}.call_dyn(cursor, a_.values_.at(cursor), "next", {}, walked.src))};
+            if (given) { return *given; }
+        }
+        return a_.call_method(*walked.type, walked.cursor, "next", {}, {}, walked.src, iterator);
+    }())};
     a_.values_.insert_or_assign(*as_inst(walked.item), item);
     walked.shape.emplace(
         TRY(unwrap{a_}.capture_shape(item, stdx::none, "for", walked.src, walked.src)));
