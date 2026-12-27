@@ -1644,6 +1644,8 @@ class analyzer {
     // The `dyn` call whose arguments start at each instruction, and the entries loaded for them
     ankerl::unordered_dense::map<inst_id, inst_id>   dyn_receivers_;
     ankerl::unordered_dense::map<inst_id, dyn_entry> dyn_entries_;
+    // The values a compile-time `for` counter takes, and arithmetic of one and an untyped constant
+    ankerl::unordered_dense::map<inst_id, value_range> counter_ranges_;
     // The reference each binary operator read its left side through
     ankerl::unordered_dense::map<inst_id, gir::value> reference_reads_;
     // A binary operator's left side read through a returned reference right after its call

@@ -1,6 +1,9 @@
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
@@ -263,6 +266,86 @@ TEST_CASE("an inclusive range folded at compile time includes its end") {
         const K = sum(3);
         pub const main = fn(): i32 { return K; };
     )") == 6);
+}
+
+TEST_CASE("a range counter converts at compile time as it does at runtime") {
+    // Each body gives the same value from a constant's initializer and from a call that runs
+    const auto body{GENERATE(as<std::string_view>{},
+                             // Beside a typed integer, in arithmetic, a comparison and a shift
+                             "for (0..5) |i| { s += i; }",
+                             "for (1..=4) |i| { s = s * i + i * s + 1; }",
+                             "let n: i32 = 2; for (0..5) |i| { if (i < n) { s += 1; } }",
+                             "let n: i32 = 2; for (0..5) |i| { if (n == i) { s += 1; } }",
+                             "let n: i32 = 3; for (0..3) |i| { s |= n << i; }",
+                             // Descending, negative, and open beside an array
+                             "for (5..1) |i| { s += i; } for (3..=1) |i| { s = s * 2 + i; }",
+                             "for (-3..=4) |i| { s += i; }",
+                             "for (a, 0..) |x, i| { s += x * i; }",
+                             "for (a, 5..) |x, i| { s += x * i; }",
+                             "for (a, 0..3) |x, i| { s += x * i; }",
+                             // Arithmetic with an untyped constant keeps the range, below zero too
+                             "for (0..4) |i| { s += i * 2 + 1; s += 10 - i; }",
+                             "for (0..3) |i| { s += i - 1; s += 5 + i - 3; }",
+                             "for (0..3) |i| { let k: i8 = 3 * i - 4; s += k + 4; }",
+                             "for (1..4) |i| { for (0..3) |j| { s = s * i + j * 2; } }",
+                             // Assigned, passed and cast
+                             "for (0..5) |i| { let k: u8 = i; s += take(k) + take(i * 50); }",
+                             "for (0..5) |i| { s += @as(i32, i); s += @intCast(i); }",
+                             "for (4..9) |i| { let u: u8 = @intCast(i); s += u; }")};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const take = fn(x: u8): i32 {{ return x; }};
+        const run = fn(): i32 {{
+            const a = [_]i32{{ 1, 2, 3 }};
+            let mut s: i32 = 0;
+            {}
+            return s + a[0];
+        }};
+        const K = run();
+        pub const main = fn(): i32 {{ return if (K == run() and K > 1) 7 else 1; }};
+    )",
+                                               body)) == 7);
+}
+
+TEST_CASE("a compile-time range counter that doesn't fit is an error, as at runtime") {
+    using enum sema::error;
+    const auto [body, code]{GENERATE(table<std::string_view, sema::error>({
+        // A type that doesn't hold every value the counter takes
+        {"let n: i8 = 1; for (290..300) |i| { if (i == n) { s += 1; } }", NO_PEER_TYPE},
+        {"let n: u8 = 1; for (-3..3) |i| { if (i == n) { s += 1; } }", NO_PEER_TYPE},
+        // Two counters, and a binding of one, keep their own type
+        {"for (0..3) |i| { s += i * i; }", NO_PEER_TYPE},
+        {"for (0..3) |i| { let x = i; s += x; }", NO_PEER_TYPE},
+        // A bound the program works out gives no range
+        {"let mut m: usize = 3; m += 1; for (0..m) |i| { s += i; }", NO_PEER_TYPE},
+    }))};
+    CAPTURE(body);
+    const auto source{[&](std::string_view main) {
+        return fmt::format(
+            "const run = fn(): i32 {{ let mut s: i32 = 0; {} return s; }};\n{}", body, main);
+    }};
+    CHECK(helpers::raised(source("pub const main = fn(): i32 { return run(); };"), code));
+    CHECK(helpers::raised(source("const K = run(); pub const main = fn(): i32 { return K; };"),
+                          code));
+}
+
+TEST_CASE("a range counter converts in a `comptime` block and with a `comptime` bound") {
+    CHECK(helpers::compile_and_run(R"(
+        const sum = fn(comptime n: usize): i32 {
+            let mut s: i32 = 0;
+            for (0..n) |i| { s += i; }
+            return s;
+        };
+        const K = sum(4) + sum(3);
+        pub const main = fn(): i32 {
+            comptime {
+                let mut s: i32 = 0;
+                for (0..4) |i| { s += i * 2; }
+                if (s != 12) { @compileError("the counter's sum is wrong"); }
+            }
+            return K;
+        };
+    )") == 6 + 3);
 }
 
 } // namespace ghoti::tests

@@ -61,8 +61,12 @@ class arith {
     using use_site = analyzer::use_site;
 
   private:
+    // The values a range counter takes, when its loop's bounds are known
+    [[nodiscard]] auto counter_range(ref r, const operand& op) const -> stdx::option<value_range>;
+
     // `+`, `-` or `*` of a range capture and an untyped constant, which keeps a range of its own
-    [[nodiscard]] auto ranged_arithmetic(const binary_info& info,
+    [[nodiscard]] auto ranged_arithmetic(inst_id            inst,
+                                         const binary_info& info,
                                          const operand&     lhs,
                                          const operand&     rhs,
                                          const source&      src) -> result<stdx::option<operand>>;

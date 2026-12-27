@@ -2528,6 +2528,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The capture owns the item, so a move-only one can be handed on
     - A container isn't an iterator, and the error for `for (map)` offers `.iter()`
 - std's container, token and bit mask iterators implement `std.Iterator` (#1644)
+- Fixed: at compile time, a `for` range's counter didn't convert to another integer type in arithmetic or a comparison, so `for (0..3) |i| { n += i; }` with an `i32` `n` ran in a function but was `NO_PEER_TYPE` in the initializer of a `const`. It converts wherever it does at runtime, and `i - 1` over `0..3` can be negative there too
 - `pub(mod)` and `pub(package)` go wherever `pub` does (#1651): a declaration, field, method, import or interface member
     - `pub(mod)` reaches the folder of the nearest `mod.gh` and everything below it, and is `NO_ENCLOSING_MODULE` in a file no module holds. A library's or a package's root file makes its folder a module too
     - `pub(package)` reaches every file of the package. With no manifest, that is every file that isn't in std or another library
