@@ -6,8 +6,8 @@ const Result = std.Result;
 
 const io = std.io;
 
-pub const FixedBufferStream = struct {
-    pub buf: []mut u8,
+pub const FixedBufferStream = struct<'b> {
+    pub buf: []'b mut u8,
     pub pos: usize = 0,
 };
 

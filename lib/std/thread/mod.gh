@@ -60,11 +60,11 @@ pub const SpawnError = enum : u8 {
     pub const NAME_MAX: usize = native.NAME_MAX;
 
     /// Configuration options for `spawn`.
-    pub const SpawnConfig = struct {
+    pub const SpawnConfig = struct<'r> {
         /// Stack size in bytes, rounded up to whole pages.
         pub stack_size: usize = DEFAULT_STACK_SIZE,
         /// Optional thread name displayed by debuggers and process listings.
-        pub name: std.Option([]u8) = .none,
+        pub name: std.Option([]'r u8) = .none,
     };
 
     const EMPTY: u32 = 0; /// Not parked and no pending wake token.

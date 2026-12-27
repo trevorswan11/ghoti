@@ -338,7 +338,7 @@ test Arc "gives bounded code another handle to the same value" {
 }
 
 /// Test type holding a borrowed reference.
-@[testing] const Borrower = struct { at: &u32 };
+@[testing] const Borrower = struct<'r> { at: &'r u32 };
 
 test Arc "is shared between threads as far as its value allows" {
     comptime testing.expect(@implements(Arc(u32), std.Send))?;

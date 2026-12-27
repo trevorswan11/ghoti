@@ -34,11 +34,11 @@ const State = enum : u8 {
 };
 
 /// Configuration for `ThreadedCore`.
-pub const CoreConfig = struct {
+pub const CoreConfig = struct<'r> {
     /// Number of worker threads (`.none` uses `W.default_threads()`).
     pub threads: std.Option(usize) = .none,
     /// Base thread name; each worker appends `-<index>`.
-    pub name: std.Option([]u8) = .none,
+    pub name: std.Option([]'r u8) = .none,
     /// Stack size in bytes for each worker thread.
     pub stack_size: usize = 16 * 1024 * 1024,
 };
@@ -64,7 +64,7 @@ const Parked = fn(comptime B: type): type where B: std.sync.Backend {
 /// - Wakers hold a task's slot pointer and generation (as on `Loop`), so stale wakes are no-ops.
 /// - Cancellation sets `cancelling` and wakes the task; its next poll calls `poll_cancel`.
 /// - `W` supplies worker creation so tests can plug in deterministic virtual workers.
-pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
+pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     return struct {
         lock: std.sync.RawMutexOver(B),
         /// Signaled when tasks are enqueued or the core is closing.
@@ -78,9 +78,9 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         mut tasks: usize,
         mut closed: bool,
         /// Join handles for spawned workers, in startup order.
-        mut handles: []mut std.Option(W.Handle),
+        mut handles: []'self mut std.Option(W.Handle),
         mut started: usize,
-        name: std.Option([]u8),
+        name: std.Option([]'r u8),
         stack_size: usize,
 
         const Self = @This();
@@ -1607,9 +1607,9 @@ pub const ThreadedCore = fn(comptime W: type): type where W: Workers {
         };
     };
 
-    const Awaited = struct {
-        ev: &ThreadedLoop,
-        handoff: &Handoff,
+    const Awaited = struct<'ev> {
+        ev: &'ev ThreadedLoop,
+        handoff: &'ev Handoff,
         expecting: bool = false,
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {

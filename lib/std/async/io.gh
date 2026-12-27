@@ -23,8 +23,8 @@ pub const Reader = interface {
 };
 
 /// Test `Reader` that yields bytes in chunks of at most `step` bytes
-@[testing] const Chunks = struct {
-    data: []u8,
+@[testing] const Chunks = struct<'r> {
+    data: []'r u8,
     step: usize,
     reads: usize = 0,
 };
@@ -95,8 +95,8 @@ test Writer "write_all writes everything, however little each write takes" {
 }
 
 /// In-memory async stream backed by a byte slice. Neither reads nor writes suspend.
-pub const FixedBufferStream = struct {
-    pub buf: []mut u8,
+pub const FixedBufferStream = struct<'b> {
+    pub buf: []'b mut u8,
     pub pos: usize = 0,
 };
 
@@ -145,9 +145,9 @@ test FixedBufferStream "writes, then reads its lines back, at runtime and at com
 
 /// Wraps a synchronous `std.io` reader or writer to satisfy the async interfaces without
 /// suspending.
-pub const Blocking = fn(comptime T: type): type {
+pub const Blocking = fn<'io>(comptime T: type): type {
     return struct {
-        inner: &mut T,
+        inner: &'io mut T,
     };
 };
 
@@ -187,25 +187,25 @@ test Blocking "reads and writes a sync stream as an async one" {
 }
 
 /// Result of `read_until`: bytes up to the delimiter, or fewer if `out` filled or EOF was reached
-pub const Delimited = struct {
+pub const Delimited = struct<'r> {
     /// Bytes read, including the delimiter when found
-    pub bytes: []u8,
+    pub bytes: []'r u8,
     /// Whether `bytes` ends at the delimiter
     pub complete: bool,
 };
 
 /// Wraps a `Reader` with an internal buffer to coalesce many small reads
-pub const BufferedReader = fn(comptime R: type): type where R: Reader {
+pub const BufferedReader = fn<'io>(comptime R: type): type where R: Reader {
     return struct {
-        inner: &mut R,
-        buf: []mut u8,
+        inner: &'io mut R,
+        buf: []'io mut u8,
         start: usize = 0,
         end: usize = 0,
 
         const Self = @This();
 
         /// Creates a buffered reader over `inner` using `buf`. Panics if `buf` is empty.
-        pub const init = fn(inner: &mut R, buf: []mut u8): Self {
+        pub const init = fn(inner: &'io mut R, buf: []'io mut u8): Self {
             if (buf.len == 0) @panic("a BufferedReader needs room to buffer");
             return .{ .inner = inner, .buf = buf };
         };
@@ -365,16 +365,16 @@ test BufferedReader "a line longer than its output comes back in parts" {
 
 /// Wraps a `Writer` with an internal buffer to coalesce small writes.
 /// Call `flush` before dropping to write any remaining buffered bytes.
-pub const BufferedWriter = fn(comptime W: type): type where W: Writer {
+pub const BufferedWriter = fn<'io>(comptime W: type): type where W: Writer {
     return struct {
-        inner: &mut W,
-        buf: []mut u8,
+        inner: &'io mut W,
+        buf: []'io mut u8,
         len: usize = 0,
 
         const Self = @This();
 
         /// Creates a buffered writer over `inner` using `buf`. Panics if `buf` is empty.
-        pub const init = fn(inner: &mut W, buf: []mut u8): Self {
+        pub const init = fn(inner: &'io mut W, buf: []'io mut u8): Self {
             if (buf.len == 0) @panic("a BufferedWriter needs room to buffer");
             return .{ .inner = inner, .buf = buf };
         };

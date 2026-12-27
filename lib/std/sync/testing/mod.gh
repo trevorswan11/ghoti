@@ -22,18 +22,18 @@ pub const Random = struct {
 };
 
 /// Scheduling strategy used by `explore`.
-pub const Mode = union(enum) {
+pub const Mode = union<'r>(enum) {
     /// Explore every schedule depth-first within the configured `Options` bounds.
     exhaustive: void,
     /// Sample schedules using a seeded PRNG for tests too large to explore exhaustively.
     random: Random,
     /// Replay a single schedule string reported in a previous `Failure`.
-    replay: []u8,
+    replay: []'r u8,
 };
 
 /// Configuration options for `explore`.
-pub const Options = struct {
-    pub mode: Mode = .exhaustive,
+pub const Options = struct<'r> {
+    pub mode: Mode<'r> = .exhaustive,
     /// Maximum preemptions per schedule (switching away from a runnable thread).
     /// Most ordering bugs appear at 2; higher values multiply the search space.
     pub preemptions: u32 = 2,
@@ -72,10 +72,10 @@ pub const FailureKind = enum {
 pub const SCHEDULE_MAX: usize = 240;
 
 /// Diagnostics returned when an exploration fails.
-pub const Failure = struct {
+pub const Failure = struct<'r> {
     pub kind: FailureKind,
     /// Assertion message or description of `kind`.
-    pub message: []u8,
+    pub message: []'r u8,
     /// Total schedules executed, including the failing schedule.
     pub schedules: u64,
     /// Number of threads that could not be drained and remain blocked for the process lifetime.
@@ -176,18 +176,18 @@ const take = fn(baton: &Atomic(u32), mine: u32): void {
 };
 
 /// Shared explorer state. Only the current baton holder may access fields other than `baton`.
-const Shared = struct {
+const Shared = struct<'r> {
     baton: Atomic(u32),
     allocator: Allocator,
-    options: Options,
+    options: Options<'r>,
     threads: [MAX_THREADS]Virtual,
     count: usize,
 
     /// Decision log for the current schedule; the first `known` entries are fixed.
-    path: []mut Choice,
+    path: []'self mut Choice,
     at: usize,
     known: usize,
-    trace: []mut Step,
+    trace: []'self mut Step,
     steps: usize,
     preemptions: u32,
     spurious: u32,
@@ -196,7 +196,7 @@ const Shared = struct {
     clock: u64,
 
     failed: std.Option(FailureKind),
-    message: []u8,
+    message: []'r u8,
     /// True after a failure; disables choices and drives threads toward exit.
     draining: bool,
     drain_steps: u32,
@@ -217,7 +217,7 @@ const Shared = struct {
     };
 
     /// Records the first failure in the schedule and enters draining mode.
-    const fail = fn(&mut self, kind: FailureKind, message: []u8): void {
+    const fail = fn(&mut self, kind: FailureKind, message: []'r u8): void {
         if (self.failed.is_some()) return;
         self.failed = .some(kind);
         self.message = message;

@@ -9,9 +9,9 @@ const mem = std.mem;
 const starts_with = mem.starts_with;
 const DelimiterType = mem.DelimiterType;
 
-pub const TokenIterator = fn(comptime T: type, comptime delimiter_type: DelimiterType): type {
+pub const TokenIterator = fn<'b>(comptime T: type, comptime delimiter_type: DelimiterType): type {
     return struct {
-        buffer: []T,
+        buffer: []'b T,
         delimiter: match comptime (delimiter_type) {
             .scalar => T,
             .any, .sequence => []T,

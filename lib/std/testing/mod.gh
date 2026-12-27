@@ -741,9 +741,9 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         expect_contains(printed, "(elements 22..38 of 40)")?;
     }
 
-    @[testing, derive(std.cmp.PartialEquatable)] const Unprintable = struct {
+    @[testing, derive(std.cmp.PartialEquatable)] const Unprintable = struct<'r> {
         pub a: i32,
-        pub b: []u8,
+        pub b: []'r u8,
     };
 
     test expect_equal "names the first field a struct with no Debug impl differs in" {

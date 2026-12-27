@@ -277,9 +277,9 @@ test Debug "derived for a struct" {
     check(".{ }", "{:#?}", Empty{})?;
 }
 
-@[testing, derive(Debug)] const Shelf = struct {
+@[testing, derive(Debug)] const Shelf = struct<'r> {
     pub slot: Slot,
-    pub label: []u8,
+    pub label: []'r u8,
     pub at: Point,
 };
 

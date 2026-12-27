@@ -548,7 +548,7 @@ impl(T: type) std.Sync for RawTable(T) where T: std.Sync {}
 impl(T: type) std.Owned for RawTable(T) where T: std.Owned {}
 
 /// Test element type containing a reference.
-@[testing] const Borrower = struct { at: &u8 };
+@[testing] const Borrower = struct<'r> { at: &'r u8 };
 
 test RawTable "crosses threads and outlives its maker as its elements do" {
     comptime testing.expect(@implements(RawTable(u64), std.Send))?;

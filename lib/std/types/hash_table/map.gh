@@ -1371,9 +1371,9 @@ impl(K: type, V: type, R: type) std.Iterator for Iter(K, V, R) {
 }
 
 /// Iterator over every key of a `HashMap`, from `HashMap.keys`.
-pub const Keys = fn(comptime K: type, comptime V: type): type {
+pub const Keys = fn<'m>(comptime K: type, comptime V: type): type {
     return struct {
-        inner: table_.Iter(KeyValue(K, V), &KeyValue(K, V)),
+        inner: table_.Iter(KeyValue(K, V), &'m KeyValue(K, V)),
 
         /// Returns the next key.
         pub const next = fn(&mut self): Option(&K) {

@@ -234,7 +234,7 @@ pub const clone_item = fn(comptime T: type, item: &T): Result(T, AllocError) {
 };
 
 /// `Copy` test type that borrows a mutable slice and duplicates it in `Clone.clone`.
-@[testing] const Label = struct { name: []mut u8, allocator: Allocator };
+@[testing] const Label = struct<'r> { name: []'r mut u8, allocator: Allocator };
 
 @[testing] impl Clone for Label {
     pub const clone = fn(&self): Result(Label, AllocError) {
@@ -262,7 +262,7 @@ test Clone "takes every type a by-value use copies that borrows nothing" {
 test Clone "is not met by a type that borrows until an impl says how" {
     comptime testing.expect(!@implements([]u8, Clone))?;
     comptime testing.expect(!@implements(std.Option([]u8), Clone))?;
-    comptime testing.expect(!@implements(struct { text: []u8 }, Clone))?;
+    comptime testing.expect(!@implements(struct<'r> { text: []'r u8 }, Clone))?;
     let text: []u8 = "text";
     testing.expect_equal(
         @compileErrors({
@@ -396,17 +396,17 @@ test Clone "releases what it made when an allocation fails, whichever it is" {
     }
 }
 
-@[testing, move_only, derive(Clone, std.Deinit)] const User = struct {
+@[testing, move_only, derive(Clone, std.Deinit)] const User = struct<'r> {
     name: std.ArrayList(u8),
     id: u32,
     tags: std.ArrayList(std.ArrayList(u8)),
-    @[mark(std.Borrowed)] team: []u8,
+    @[mark(std.Borrowed)] team: []'r u8,
 };
 
-@[testing, derive(Clone, std.Deinit)] const Shape = union(enum) {
+@[testing, derive(Clone, std.Deinit)] const Shape = union<'r>(enum) {
     label: std.ArrayList(u8),
     size: u32,
-    @[mark(std.Borrowed)] name: []u8,
+    @[mark(std.Borrowed)] name: []'r u8,
     none: void,
 };
 
