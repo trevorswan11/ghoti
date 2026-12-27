@@ -295,7 +295,9 @@ auto formatter::find_fmt_marker(usize from, usize before_line, std::string_view 
 auto formatter::written_raw(explicit_type_id id) const -> bool {
     const auto& end{ast_.end_location_of(id)};
     if (end.line >= line_starts_.size()) { return false; }
-    const auto at{line_starts_[end.line] + end.column};
+    auto at{line_starts_[end.line] + end.column};
+    // The name comes before the regions written after it
+    if (!ast_.region_args_of(id).empty()) { at = source_.rfind('<', at); }
     return at > 0 && at <= source_.size() && source_[at - 1] == '"';
 }
 
@@ -585,7 +587,48 @@ auto formatter::format_callconv(calling_convention conv, bool is_explicit) -> sy
     return doc_manager_.owned(fmt::format(" callconv(.{})", calling_convention_name(conv)));
 }
 
+auto formatter::region_args_doc(gsl::span<const region_name> args) -> syntax::doc_id {
+    if (args.empty()) { return doc_manager_.nil(); }
+    return doc_manager_.owned(
+        fmt::format("<'{}>", fmt::join(args | std::views::transform(&region_name::name), ", '")));
+}
+
+auto formatter::with_region_args(syntax::doc_id name, gsl::span<const region_name> args)
+    -> syntax::doc_id {
+    return args.empty() ? name : doc_manager_.concat({name, region_args_doc(args)});
+}
+
+auto formatter::keyword_doc(std::string_view              keyword,
+                            gsl::span<const region_param> params,
+                            std::string_view              tail) -> syntax::doc_id {
+    if (params.empty()) { return doc_manager_.owned(fmt::format("{}{}", keyword, tail)); }
+    return doc_manager_.concat(
+        {doc_manager_.text(keyword), region_params_doc(params), doc_manager_.text(tail)});
+}
+
+auto formatter::region_params_doc(gsl::span<const region_param> params) -> syntax::doc_id {
+    if (params.empty()) { return doc_manager_.nil(); }
+    std::vector<std::string> items;
+    items.reserve(params.size());
+    for (const auto& param : params) {
+        auto& item{items.emplace_back(fmt::format("'{}", param.region.name))};
+        for (usize i{0}; i < param.bounds.size(); ++i) {
+            item += fmt::format("{}'{}", i == 0 ? ": " : " + ", param.bounds[i].name);
+        }
+    }
+    return doc_manager_.owned(fmt::format("<{}>", fmt::join(items, ", ")));
+}
+
 auto formatter::with_modifier(explicit_type_id id, syntax::doc_id base) -> syntax::doc_id {
+    if (const auto region{ast_.borrow_region_of(id)}) {
+        const auto mod{id.get_modifier()};
+        return doc_manager_.concat({doc_manager_.owned(fmt::format("&'{} {}",
+                                                                   region->name,
+                                                                   mod.is_mutable_ref() ? "mut "
+                                                                   : mod.is_poly_ref()  ? "mut? "
+                                                                                        : "")),
+                                    base});
+    }
     const auto prefix{modifier_prefix(id.get_modifier())};
     if (prefix.empty()) { return base; }
     return doc_manager_.concat({doc_manager_.text(prefix), base});
@@ -999,11 +1042,12 @@ auto formatter::format_struct(const struct_expr& node, usize close_line) -> synt
                  "{", "}", std::move(elements), true, true, written(node.fields_force_break))});
     }
 
-    const auto keyword{node.backing_type
-                           ? doc_manager_.concat({doc_manager_.text("struct("),
-                                                  format(*node.backing_type),
-                                                  doc_manager_.text(") ")})
-                           : doc_manager_.text(node.is_opaque ? "opaque " : "struct ")};
+    const auto keyword{
+        node.backing_type
+            ? doc_manager_.concat({keyword_doc("struct", node.region_params, "("),
+                                   format(*node.backing_type),
+                                   doc_manager_.text(") ")})
+            : keyword_doc(node.is_opaque ? "opaque" : "struct", node.region_params, " ")};
     return format_field_aggregate(
         node,
         keyword,
@@ -1030,15 +1074,12 @@ auto formatter::format_struct(const struct_expr& node, usize close_line) -> synt
 }
 
 auto formatter::format_union(const union_expr& node) -> syntax::doc_id {
-    syntax::doc_id keyword{doc_manager_.text("union ")};
-    if (node.tag == union_expr::tag_kind::INFERRED) {
-        keyword = doc_manager_.text("union(enum) ");
-    } else if (node.tag_type) {
-        keyword = doc_manager_.concat(
-            {doc_manager_.text("union("), format(*node.tag_type), doc_manager_.text(") ")});
-    } else if (node.backing_type) {
-        keyword = doc_manager_.concat(
-            {doc_manager_.text("union("), format(*node.backing_type), doc_manager_.text(") ")});
+    const bool inferred{node.tag == union_expr::tag_kind::INFERRED};
+    auto       keyword{keyword_doc("union", node.region_params, inferred ? "(enum) " : " ")};
+    if (!inferred && (node.tag_type || node.backing_type)) {
+        keyword = doc_manager_.concat({keyword_doc("union", node.region_params, "("),
+                                       format(node.tag_type ? *node.tag_type : *node.backing_type),
+                                       doc_manager_.text(") ")});
     }
     return format_field_aggregate(
         node,
@@ -1792,18 +1833,28 @@ auto formatter::format_param_type(explicit_type_id type, syntax::doc_id bound) -
 }
 
 auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
-    const auto impl_doc{[&](const std::vector<explicit_type_id>& interfaces) -> syntax::doc_id {
+    const auto impl_doc{[&](const std::vector<explicit_type_id>& interfaces,
+                            const std::vector<region_name>&      regions) -> syntax::doc_id {
+        const auto is_callable{[](explicit_type_id iface) {
+            return iface.get_kind() == explicit_type_kind::FUNCTION;
+        }};
         // `impl Fn(...)` renders itself
-        if (interfaces.size() == 1 &&
-            interfaces.front().get_kind() == explicit_type_kind::FUNCTION) {
+        if (interfaces.size() == 1 && regions.empty() && is_callable(interfaces.front())) {
             return format(interfaces.front());
         }
         std::vector<syntax::doc_id> parts;
-        for (usize i{0}; i < interfaces.size(); ++i) {
-            if (i != 0) { parts.emplace_back(doc_manager_.text(" + ")); }
-            parts.emplace_back(format(interfaces[i]));
+        for (const auto iface : interfaces) {
+            if (!parts.empty()) { parts.emplace_back(doc_manager_.text(" + ")); }
+            parts.emplace_back(
+                is_callable(iface)
+                    ? callable_doc(iface, ast_.get_as<explicit_function_type>(iface), "Fn")
+                    : format(iface));
         }
-        if (interfaces.size() == 1) {
+        for (const auto& region : regions) {
+            parts.emplace_back(
+                doc_manager_.owned(fmt::format("{}'{}", parts.empty() ? "" : " + ", region.name)));
+        }
+        if (interfaces.size() == 1 && regions.empty()) {
             return doc_manager_.concat({doc_manager_.text("impl "), parts.front()});
         }
         return doc_manager_.concat({doc_manager_.text("impl ("),
@@ -1814,13 +1865,16 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
     // `impl I` / `impl (A + B)` parameters are stored desugared to `auto`; re-render the sugar.
     const auto impl_bound_for{[&](usize idx) -> syntax::doc_id {
         for (const auto& b : node.impl_bounds) {
-            if (b.param_index == idx) { return impl_doc(b.interfaces); }
+            if (b.param_index == idx) { return impl_doc(b.interfaces, b.regions); }
         }
         return doc_manager_.nil();
     }};
     const auto return_doc{[&] {
-        if (node.return_bound.empty()) { return format(node.explicit_return_type); }
-        return format_param_type(node.explicit_return_type, impl_doc(node.return_bound));
+        if (node.return_bound.empty() && node.return_regions.empty()) {
+            return format(node.explicit_return_type);
+        }
+        return format_param_type(node.explicit_return_type,
+                                 impl_doc(node.return_bound, node.return_regions));
     }};
 
     // The receiver leads, and a C-variadic `...` is taken to sit on the last parameter's line
@@ -1845,8 +1899,12 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
     const auto  render_param{[&](usize i) -> syntax::doc_id {
         if (i == named_count) { return doc_manager_.text("..."); }
         if (i < lead) {
-            return doc_manager_.concat(
-                {doc_manager_.text(modifier_prefix(node.self->modifier)), format(node.self->name)});
+            const auto how{modifier_prefix(node.self->modifier)};
+            const auto prefix{node.self->region
+                                  ? doc_manager_.owned(fmt::format(
+                                        "&'{} {}", node.self->region->name, how.substr(1)))
+                                  : doc_manager_.text(how)};
+            return doc_manager_.concat({prefix, format(node.self->name)});
         }
         const auto  idx{i - lead};
         const auto& param{node.parameters[idx]};
@@ -1897,7 +1955,7 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
         return doc_manager_.concat({
             attributes,
             kind,
-            doc_manager_.text(node.is_extern ? "extern fn" : "fn"),
+            keyword_doc(node.is_extern ? "extern fn" : "fn", node.region_params),
             commented_delimited(
                 "(", ")", std::move(params), false, true, written(node.params_force_break)),
             callconv_doc,
@@ -1940,7 +1998,7 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
     return doc_manager_.concat({
         attributes,
         kind,
-        doc_manager_.text("fn"),
+        keyword_doc("fn", node.region_params),
         commented_delimited(
             "(", ")", std::move(params), false, true, written(node.params_force_break)),
         callconv_doc,
@@ -1966,8 +2024,12 @@ auto formatter::where_doc(const std::vector<where_item>& items) -> syntax::doc_i
         std::vector<syntax::doc_id> interfaces;
         interfaces.reserve(item.interfaces.size());
         for (const auto iface : item.interfaces) { interfaces.emplace_back(format(iface)); }
+        for (const auto& region : item.regions) {
+            interfaces.emplace_back(doc_manager_.owned(fmt::format("'{}", region.name)));
+        }
         docs.emplace_back(doc_manager_.concat(
-            {format(*item.subject),
+            {item.region ? doc_manager_.owned(fmt::format("'{}", item.region->name))
+                         : format(*item.subject),
              doc_manager_.text(item.each ? "...: " : ": "),
              doc_manager_.join(std::move(interfaces), doc_manager_.text(" + "))}));
     }
@@ -1991,9 +2053,10 @@ auto formatter::visit(node_id id, const identifier_expr& node) -> syntax::doc_id
     const auto tt{id.get_token_type()};
     if ((tt == syntax::token_type_t::IDENT || access_of(tt) != access_level::FILE) &&
         syntax::identifier_needs_raw(node.name)) {
-        return doc_manager_.owned(raw_identifier(node.name));
+        return with_region_args(doc_manager_.owned(raw_identifier(node.name)),
+                                ast_.region_args_of(id));
     }
-    return doc_manager_.text(node.name);
+    return with_region_args(doc_manager_.text(node.name), ast_.region_args_of(id));
 }
 
 auto formatter::visit(node_id id, const if_expr& node) -> syntax::doc_id {
@@ -2220,9 +2283,11 @@ auto formatter::member_name(identifier_handle member) -> syntax::doc_id {
     return format(member);
 }
 
-auto formatter::visit(node_id, const dot_expr& node) -> syntax::doc_id {
-    return doc_manager_.concat(
-        {member_object(node_id{node.object}), doc_manager_.text("."), member_name(node.member)});
+auto formatter::visit(node_id id, const dot_expr& node) -> syntax::doc_id {
+    return with_region_args(doc_manager_.concat({member_object(node_id{node.object}),
+                                                 doc_manager_.text("."),
+                                                 member_name(node.member)}),
+                            ast_.region_args_of(id));
 }
 
 auto formatter::visit(node_id id, const range_expr& node) -> syntax::doc_id {
@@ -2883,7 +2948,7 @@ namespace {
 } // namespace
 
 auto formatter::visit(node_id, const impl_stmt& node) -> syntax::doc_id {
-    std::vector<syntax::doc_id> head{doc_manager_.text("impl")};
+    std::vector<syntax::doc_id> head{keyword_doc("impl", node.region_params)};
 
     if (!node.impl_params.empty()) {
         std::vector<syntax::doc_id> params;
@@ -2928,18 +2993,21 @@ auto formatter::visit(explicit_type_id id, const identifier_expr& node) -> synta
         return with_modifier(id, *std::exchange(auto_replacement_, stdx::none));
     }
     // A modified type records its modifier's token, so its source says whether the name was raw
+    const auto args{ast_.region_args_of(id)};
     if (syntax::identifier_needs_raw(node.name) &&
         (id.get_token_type() == syntax::token_type_t::IDENT || written_raw(id))) {
-        return with_modifier(id, doc_manager_.owned(raw_identifier(node.name)));
+        return with_modifier(id,
+                             with_region_args(doc_manager_.owned(raw_identifier(node.name)), args));
     }
-    return with_modifier(id, doc_manager_.text(node.name));
+    return with_modifier(id, with_region_args(doc_manager_.text(node.name), args));
 }
 
 auto formatter::visit(explicit_type_id id, const dot_expr& node) -> syntax::doc_id {
     return with_modifier(id,
-                         doc_manager_.concat({member_object(node_id{node.object}),
-                                              doc_manager_.text("."),
-                                              member_name(node.member)}));
+                         with_region_args(doc_manager_.concat({member_object(node_id{node.object}),
+                                                               doc_manager_.text("."),
+                                                               member_name(node.member)}),
+                                          ast_.region_args_of(id)));
 }
 
 auto formatter::visit(explicit_type_id id, const call_expr& node) -> syntax::doc_id {
@@ -2978,6 +3046,17 @@ auto formatter::visit(explicit_type_id id, const call_expr& node) -> syntax::doc
 }
 
 auto formatter::visit(explicit_type_id id, const explicit_function_type& node) -> syntax::doc_id {
+    return callable_doc(id,
+                        node,
+                        node.is_dyn_fn    ? "dyn Fn"
+                        : node.is_impl_fn ? "impl Fn"
+                        : node.is_extern  ? "extern fn"
+                                          : "fn");
+}
+
+auto formatter::callable_doc(explicit_type_id              id,
+                             const explicit_function_type& node,
+                             std::string_view              keyword) -> syntax::doc_id {
     // A C-variadic `...` is taken to sit on the last parameter's line
     const auto& types{node.parameter_types};
     const auto  ret_line{ast_.location_of(node.explicit_return_type).line};
@@ -3006,14 +3085,10 @@ auto formatter::visit(explicit_type_id id, const explicit_function_type& node) -
 
     const auto callconv_doc{format_callconv(node.conv, node.has_explicit_conv)};
 
-    const auto keyword{node.is_dyn_fn    ? "dyn Fn"
-                       : node.is_impl_fn ? "impl Fn"
-                       : node.is_extern  ? "extern fn"
-                                         : "fn"};
     return with_modifier(
         id,
         doc_manager_.concat({
-            doc_manager_.text(keyword),
+            keyword_doc(keyword, node.region_params),
             commented_delimited(
                 "(", ")", std::move(params), false, false, written(node.params_force_break)),
             callconv_doc,
@@ -3043,21 +3118,24 @@ auto formatter::visit(explicit_type_id id, const interface_expr& node) -> syntax
 }
 
 auto formatter::visit(explicit_type_id id, const explicit_array_type& node) -> syntax::doc_id {
-    return with_modifier(id,
-                         doc_manager_.concat({
-                             doc_manager_.text("["),
-                             node.dimension ? format(*node.dimension) : doc_manager_.nil(),
-                             node.null_terminated ? doc_manager_.text(":0") : doc_manager_.nil(),
-                             doc_manager_.text("]"),
-                             node.alignment ? doc_manager_.concat({doc_manager_.text("align("),
-                                                                   format(*node.alignment),
-                                                                   doc_manager_.text(") ")})
-                                            : doc_manager_.nil(),
-                             node.mut_elements    ? doc_manager_.text("mut ")
-                             : node.poly_elements ? doc_manager_.text("mut? ")
-                                                  : doc_manager_.nil(),
-                             format(node.inner_explicit_type),
-                         }));
+    const auto region{ast_.slice_region_of(id)};
+    return with_modifier(
+        id,
+        doc_manager_.concat({
+            doc_manager_.text("["),
+            node.dimension ? format(*node.dimension) : doc_manager_.nil(),
+            node.null_terminated ? doc_manager_.text(":0") : doc_manager_.nil(),
+            doc_manager_.text("]"),
+            region ? doc_manager_.owned(fmt::format("'{} ", region->name)) : doc_manager_.nil(),
+            node.alignment ? doc_manager_.concat({doc_manager_.text("align("),
+                                                  format(*node.alignment),
+                                                  doc_manager_.text(") ")})
+                           : doc_manager_.nil(),
+            node.mut_elements    ? doc_manager_.text("mut ")
+            : node.poly_elements ? doc_manager_.text("mut? ")
+                                 : doc_manager_.nil(),
+            format(node.inner_explicit_type),
+        }));
 }
 
 auto formatter::visit(explicit_type_id id, const explicit_aligned_type& node) -> syntax::doc_id {

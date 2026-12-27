@@ -104,6 +104,12 @@
 (modified_type inner: (identifier) @type)
 (calling_convention) @constant.builtin
 
+; Regions
+(region) @lifetime
+(region_arguments) @lifetime
+(region_type name: (identifier) @type)
+(region_type name: (dot_expression member: (identifier) @type))
+
 ; Labels
 (labeled_statement label: (identifier) @label)
 (labeled_expression label: (identifier) @label)

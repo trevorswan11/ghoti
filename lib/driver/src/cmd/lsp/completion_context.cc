@@ -34,9 +34,11 @@ using syntax::token_type_t;
     case token_type_t::INT_8:
     case token_type_t::INT_10:
     case token_type_t::INT_16:
-    case token_type_t::REAL:               return true;
+    case token_type_t::REAL:
+    // The start of a region, or of a character still missing its quote
+    case token_type_t::REGION: return true;
     case token_type_t::STRING:
-    case token_type_t::CHAR:               {
+    case token_type_t::CHAR:   {
         // Right after the closing quote is outside, and an unclosed literal runs to its end
         const char quote{token.slice.front()};
         const bool closed{token.slice.size() > 1 && token.slice.back() == quote};
@@ -97,7 +99,7 @@ auto read_name_place(gsl::span<const syntax::token_t> before, completion_context
     context.statement_start = last == token_type_t::SEMICOLON || last == token_type_t::LBRACE ||
                               last == token_type_t::RBRACE;
 
-    // A type follows a `:`, with the `^`, `&mut` and `[]` it may open with in between
+    // A type follows a `:`, with the `^`, `&mut`, `[]` and `'r` it may open with in between
     auto at{before.size()};
     while (at > 0) {
         const auto type{before[at - 1].type};
@@ -107,7 +109,7 @@ auto read_name_place(gsl::span<const syntax::token_t> before, completion_context
         } else if (type == token_type_t::CARET || type == token_type_t::CARET_MUT ||
                    type == token_type_t::BW_AND || type == token_type_t::MUT ||
                    type == token_type_t::VOLATILE || type == token_type_t::DYN ||
-                   type == token_type_t::IMPL) {
+                   type == token_type_t::IMPL || type == token_type_t::REGION) {
             --at;
         } else {
             break;

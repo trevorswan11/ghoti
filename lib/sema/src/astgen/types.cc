@@ -80,7 +80,9 @@ auto generator::type(ast::explicit_type_id id) -> ref {
     const auto inner{type_inner(id)};
     if (modifier.is_value()) { return inner; }
     const auto t{modifier.is_ref() ? tag::ref_type : tag::ptr_type};
-    return add_pl(t, writer().ref_field(inner).u32_field(pointer_flags(modifier)), id);
+    const auto made{add_pl(t, writer().ref_field(inner).u32_field(pointer_flags(modifier)), id)};
+    if (const auto region{ast_.borrow_region_of(id)}) { name_region(made, *region); }
+    return made;
 }
 
 auto generator::optional_type(stdx::option<ast::explicit_type_id> id) -> stdx::option<ref> {
@@ -89,6 +91,10 @@ auto generator::optional_type(stdx::option<ast::explicit_type_id> id) -> stdx::o
 }
 
 auto generator::type_inner(ast::explicit_type_id id) -> ref {
+    return with_regions(unregioned_type(id), id);
+}
+
+auto generator::unregioned_type(ast::explicit_type_id id) -> ref {
     using ast::explicit_type_kind;
     switch (id.get_kind()) {
     case explicit_type_kind::IDENT: {
@@ -132,14 +138,14 @@ auto generator::type_inner(ast::explicit_type_id id) -> ref {
         if (array.poly_elements) { bits |= flags::POLY; }
         const auto len{optional_expr(array.dimension)};
         const auto elem{type(array.inner_explicit_type)};
-        if (!array.dimension && array.alignment) {
-            const auto alignment{expr(*array.alignment)};
-            return add_pl(tag::slice_type_aligned,
-                          writer().ref_field(elem).u32_field(bits).ref_field(alignment),
-                          id);
-        }
         if (!array.dimension) {
-            return add_pl(tag::slice_type, writer().ref_field(elem).u32_field(bits), id);
+            auto record{writer()};
+            record.ref_field(elem).u32_field(bits);
+            if (array.alignment) { record.ref_field(expr(*array.alignment)); }
+            const auto made{
+                add_pl(array.alignment ? tag::slice_type_aligned : tag::slice_type, record, id)};
+            if (const auto region{ast_.slice_region_of(id)}) { name_region(made, *region); }
+            return made;
         }
         return add_pl(tag::array_type, writer().ref_field(len).ref_field(elem).u32_field(bits), id);
     }
@@ -165,6 +171,13 @@ auto generator::type_inner(ast::explicit_type_id id) -> ref {
     UNREACHABLE("every explicit type kind has a lowering");
 }
 
+auto generator::field_type_body(ast::explicit_type_id id) -> std::vector<inst_id> {
+    const bool outer{std::exchange(in_field_type_, true)};
+    auto       body{type_body(id)};
+    in_field_type_ = outer;
+    return body;
+}
+
 auto generator::type_body(ast::explicit_type_id id) -> std::vector<inst_id> {
     std::vector<inst_id> body;
     const body_guard     guard{*this, body};
@@ -173,6 +186,7 @@ auto generator::type_body(ast::explicit_type_id id) -> std::vector<inst_id> {
 }
 
 auto generator::fn_type(ast::explicit_type_id id, const ast::explicit_function_type& fn) -> ref {
+    const auto       regions{declare_regions(fn.region_params)};
     std::vector<ref> params;
     params.reserve(fn.parameter_types.size());
     for (const auto param : fn.parameter_types) { params.emplace_back(type(param)); }
@@ -188,7 +202,9 @@ auto generator::fn_type(ast::explicit_type_id id, const ast::explicit_function_t
     record.refs_field(params).count(fn.parameter_names.size());
     for (const auto name : fn.parameter_names) { record.str_field(name_of(name)); }
     record.ref_field(ret).u32_field(static_cast<u32>(conv_of(fn))).u32_field(bits);
-    return add_pl(tag::fn_type, record, id);
+    const auto made{add_pl(tag::fn_type, record, id)};
+    if (regions.scope) { out_.set_declared_regions(*as_inst(made), *regions.scope); }
+    return made;
 }
 
 auto generator::begin_aggregate(source src) -> inst_id {
@@ -246,7 +262,9 @@ auto generator::struct_decl(const source& src, const ast::struct_expr& node) -> 
         return add_pl(tag::tuple_type, writer().refs_field(elements).u32_field(bits), src);
     }
     // Like a union's tag, the backing integer lowers in the enclosing scope before the members
-    const auto           inst{begin_aggregate(src)};
+    const auto inst{begin_aggregate(src)};
+    const auto regions{declare_regions(node.region_params)};
+    if (regions.scope) { out_.set_declared_regions(inst, *regions.scope); }
     std::vector<inst_id> backing;
     if (node.backing_type) { backing = type_body(*node.backing_type); }
     const auto derives{lower_aggregate_derives(deriving)};
@@ -273,7 +291,7 @@ auto generator::struct_decl(const source& src, const ast::struct_expr& node) -> 
         };
         check_access(field.access(), ast::node_id{field.name});
         functions_.emplace_back();
-        record.type = type_body(field.explicit_type);
+        record.type = field_type_body(field.explicit_type);
         if (field.default_value) { record.default_value = value_body(*field.default_value); }
         lower_attributes(field.attributes, stdx::none, record.attrs);
         functions_.pop_back();
@@ -310,7 +328,9 @@ auto generator::union_decl(const source& src, const ast::union_expr& node) -> re
     const bool move_only{std::exchange(pending_move_only_, false)};
     const auto deriving{std::exchange(pending_derives_, {})};
     // Tag type lowers in enclosing scope before union members, so referenced locals capture
-    const auto           inst{begin_aggregate(src)};
+    const auto inst{begin_aggregate(src)};
+    const auto regions{declare_regions(node.region_params)};
+    if (regions.scope) { out_.set_declared_regions(inst, *regions.scope); }
     std::vector<inst_id> tag_type;
     std::vector<inst_id> backing;
     if (node.tag_type) { tag_type = type_body(*node.tag_type); }
@@ -333,7 +353,7 @@ auto generator::union_decl(const source& src, const ast::union_expr& node) -> re
     for (const auto& field : fields) {
         field_record record{.name = name_of(field.name)};
         functions_.emplace_back();
-        record.type = type_body(field.explicit_type);
+        record.type = field_type_body(field.explicit_type);
         lower_attributes(field.attributes, stdx::none, record.attrs);
         functions_.pop_back();
         lowered_fields.emplace_back(std::move(record));
@@ -753,6 +773,8 @@ auto generator::lower_function(ast::node_id                        id,
         move_only_returns_ = outer_marks;
         returned_derives_  = std::move(outer_derives);
     })};
+    const bool outer_field{std::exchange(in_field_type_, false)};
+    const auto regions{declare_regions(fn.region_params)};
     auto&      boundary{push_scope(scope_kind::FUNCTION)};
     boundary.mutated   = mutated_within(id);
     boundary.receivers = receivers_within(id);
@@ -784,6 +806,7 @@ auto generator::lower_function(ast::node_id                        id,
                                         .u32_field(flags::PARAM_SELF)
                                         .u32_field(static_cast<u32>(fn.self->modifier.get_raw())),
                                     fn.self->name)};
+            if (fn.self->region) { name_region(added, *fn.self->region); }
             DISCARD(declare(name,
                             location_of(fn.self->name),
                             {.kind      = binding_kind::VALUE,
@@ -818,6 +841,9 @@ auto generator::lower_function(ast::node_id                        id,
                 }
                 interfaces.emplace_back(named);
             }
+            for (const auto& region : bound.regions) {
+                DISCARD(resolve_region(region, region_use::BOUND));
+            }
             impl_bounds.emplace_back(bound.param_index, std::move(interfaces));
         }
     }
@@ -825,6 +851,10 @@ auto generator::lower_function(ast::node_id                        id,
     const auto                        ret{type_body(fn.explicit_return_type)};
     const auto                        where{where_bodies(fn.where_clause)};
     std::vector<std::vector<inst_id>> return_bound;
+    lower_region_bounds(fn.where_clause, fn.region_params, regions.scope);
+    for (const auto& region : fn.return_regions) {
+        DISCARD(resolve_region(region, region_use::BOUND));
+    }
     for (const auto iface : fn.return_bound) {
         // An `impl Fn(...)` return constrains nothing a returned value is checked against
         if (iface.get_kind() == ast::explicit_type_kind::FUNCTION) { continue; }
@@ -896,6 +926,8 @@ auto generator::lower_function(ast::node_id                        id,
     record.count(return_bound.size());
     for (const auto& bound : return_bound) { record.body_field(bound); }
     const auto func{add_pl(tag::func, record, id)};
+    if (regions.scope) { out_.set_declared_regions(*as_inst(func), *regions.scope); }
+    in_field_type_ = outer_field;
 
     // A listed name the body never uses captures nothing
     for (const auto& entry : fn.captures) {

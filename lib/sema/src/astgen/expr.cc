@@ -456,7 +456,9 @@ auto generator::move_expr(ast::node_id id, const ast::move_expr& node) -> ref {
     return add_un(tag::move, hit->found.value, 0, id);
 }
 
-auto generator::expr(ast::expr_handle h) -> ref {
+auto generator::expr(ast::expr_handle h) -> ref { return with_regions(unregioned_expr(h), h); }
+
+auto generator::unregioned_expr(ast::expr_handle h) -> ref {
     const ast::node_id id{h};
     using ast::node_kind;
     switch (id.get_kind()) {
@@ -714,6 +716,13 @@ auto generator::call_args(const ast::call_expr& call)
 }
 
 auto generator::call(const source& src, source_location, const ast::call_expr& node) -> ref {
+    // `Tokens<'a>(u8)` gives its regions to the type it makes
+    const auto args{ast_.region_args_of(node.function)};
+    const auto called{unregioned_call(src, node)};
+    return given_regions(called, args, src);
+}
+
+auto generator::unregioned_call(const source& src, const ast::call_expr& node) -> ref {
     const ast::node_id callee{node.function};
     if (const auto builtin{callee.get_builtin()}; builtin && callee.is<ast::identifier_expr>()) {
         if (node.modifier) {
@@ -771,7 +780,7 @@ auto generator::call(const source& src, source_location, const ast::call_expr& n
     const auto wrapper{local_default_wrapper(node)};
     const auto function{wrapper
                             ? identifier(callee, location_of(callee), *wrapper, use::VALUE).value
-                            : expr(node.function)};
+                            : unregioned_expr(node.function)};
     auto [args, mask]{call_args(node)};
     return add_pl(
         tag::call,

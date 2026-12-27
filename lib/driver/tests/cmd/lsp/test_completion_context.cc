@@ -31,6 +31,7 @@ TEST_CASE("a completion context is nowhere inside a comment, a string, a charact
     CHECK(at_end("const s = \"a.").place == completion_place::NOWHERE);
     CHECK(at_end("const s = \"x@y").place == completion_place::NOWHERE);
     CHECK(at_end("const c = 'a").place == completion_place::NOWHERE);
+    CHECK(at_end("const f = fn(x: &'a").place == completion_place::NOWHERE);
     CHECK(at_end("const n = 12").place == completion_place::NOWHERE);
     CHECK(at_end("const n = 1.").place == completion_place::NOWHERE);
     CHECK(at_end("const n = 0x1f").place == completion_place::NOWHERE);
@@ -101,6 +102,8 @@ TEST_CASE("a completion context tells a type from a statement's start from an ex
     CHECK(at_end("let a: us").place == completion_place::TYPE);
     CHECK(at_end("const f = fn(a: i32, b: ^mut ").place == completion_place::TYPE);
     CHECK(at_end("const f = fn(a: []").place == completion_place::TYPE);
+    CHECK(at_end("const f = fn<'a>(a: &'a ").place == completion_place::TYPE);
+    CHECK(at_end("const f = fn<'a>(a: []'a u").place == completion_place::TYPE);
     CHECK(at_end("const f = fn(a: [4]&").place == completion_place::TYPE);
     CHECK(at_end("const f = fn(): ").place == completion_place::TYPE);
     CHECK(at_end("let a: i32 = ").place == completion_place::NAME);

@@ -321,12 +321,18 @@ auto dumper::visit(node_id, const function_expr& function) -> void {
     PROFILE_FUNCTION();
     fmt::println(out_, "FunctionExpression");
     dump_attributes(function.attributes);
+    dump_region_params(function.region_params);
     dump_where(function.where_clause);
     if (function.self) {
         const indent::guard g{indent_, false};
         fmt::print(out_, "{}", indent_.current_branch());
         const auto& ident{ast_.get_as<identifier_expr>(*function.self->name)};
-        fmt::println(out_, "Self: {} (modifier: {})", ident, function.self->modifier);
+        fmt::println(out_,
+                     "Self: {} (modifier: {}{})",
+                     ident,
+                     function.self->modifier,
+                     function.self->region ? fmt::format(" '{}", function.self->region->name)
+                                           : std::string{});
     }
 
     if (!function.parameters.empty()) {
@@ -401,6 +407,7 @@ auto dumper::visit(node_id, const function_expr& function) -> void {
         fmt::println(out_, "{}ImplBounds:", indent_.current_branch());
         dump_container(function.impl_bounds, [this](const function_expr::impl_bound& b) -> void {
             fmt::println(out_, "{}Param {}:", indent_.current_branch(), b.param_index);
+            dump_region_bounds(b.regions);
             dump_container(b.interfaces, [this](explicit_type_id iface) -> void {
                 fmt::print(out_, "{}", indent_.current_branch());
                 dump(iface);
@@ -408,9 +415,10 @@ auto dumper::visit(node_id, const function_expr& function) -> void {
         });
     }
 
-    if (!function.return_bound.empty()) {
+    if (!function.return_bound.empty() || !function.return_regions.empty()) {
         const indent::guard g{indent_, false};
         fmt::println(out_, "{}ReturnBound:", indent_.current_branch());
+        dump_region_bounds(function.return_regions);
         dump_container(function.return_bound, [this](explicit_type_id iface) -> void {
             fmt::print(out_, "{}", indent_.current_branch());
             dump(iface);
@@ -833,6 +841,7 @@ auto dumper::visit(node_id, const type_expr& node) -> void {
 auto dumper::visit(stdx::option<node_id>, const struct_expr& node) -> void {
     PROFILE_FUNCTION();
     fmt::println(out_, "StructExpression");
+    dump_region_params(node.region_params);
 
     const auto has_fields{!node.fields.empty()};
     const auto has_cfg{!node.cfg_groups.empty()};
@@ -919,6 +928,7 @@ auto dumper::visit(stdx::option<node_id>, const struct_expr& node) -> void {
 auto dumper::visit(stdx::option<node_id>, const union_expr& node) -> void {
     PROFILE_FUNCTION();
     fmt::println(out_, "UnionExpression");
+    dump_region_params(node.region_params);
 
     const auto has_cfg{!node.cfg_groups.empty()};
     const auto has_members{!node.members.empty()};
@@ -1277,6 +1287,7 @@ auto dumper::visit(node_id, const impl_stmt& node) -> void {
         dump(*node.interface_type);
     }
 
+    dump_region_params(node.region_params);
     dump_where(node.where_clause);
     const auto has_cfg{!node.member_cfg_groups.empty()};
     {
@@ -1399,6 +1410,7 @@ auto dumper::visit(explicit_type_id, const explicit_function_type& function) -> 
                  : function.is_impl_fn ? "ImplFn "
                  : function.is_extern  ? "Extern "
                                        : "");
+    dump_region_params(function.region_params);
     if (!function.parameter_types.empty()) {
         const indent::guard g{indent_, false};
         fmt::println(out_, "{}Parameters:", indent_.current_branch());

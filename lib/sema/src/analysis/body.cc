@@ -599,6 +599,8 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::func:             return type_checks{*this}.analyze_func(inst);
     case tag::capture:          return analyze_capture(inst);
     case tag::own_type:         return analyze_own_type(inst);
+    // Regions are erased, so the type named is the type
+    case tag::with_regions:     return resolve(mod().data_of(inst).un.operand, src_of(inst));
     case tag::closure:          return analyze_closure(inst);
 
     case tag::add:

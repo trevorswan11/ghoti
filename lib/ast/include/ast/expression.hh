@@ -14,6 +14,7 @@
 #include "ast/attributes.hh"
 #include "ast/handle.hh"
 #include "ast/id.hh"
+#include "ast/region.hh"
 #include "support/diagnostic.hh"
 #include "syntax/error.hh"
 #include "syntax/token.hh"
@@ -183,8 +184,9 @@ struct for_loop_expr {
 };
 
 struct self_parameter {
-    type_modifier     modifier;
-    identifier_handle name;
+    type_modifier             modifier;
+    identifier_handle         name;
+    stdx::option<region_name> region{}; // `&'a self`
 };
 
 } // namespace ast
@@ -245,6 +247,8 @@ struct where_item {
     std::vector<explicit_type_id>  interfaces{}; // the interfaces a type must implement
     stdx::option<expr_handle>      condition{};  // a compile-time `bool` `(condition)`
     bool                           each{false};  // `Ts...: I`, every element of a pack
+    stdx::option<region_name>      region{};     // the subject of `'f: 'ev`
+    std::vector<region_name>       regions{};    // what the subject outlives
 };
 
 // What calling a function literal does: run it, or make a future or a generator
@@ -284,6 +288,7 @@ struct function_expr {
     struct impl_bound {
         u32                           param_index;
         std::vector<explicit_type_id> interfaces; // `w: impl I` / `w: impl (A + B)`
+        std::vector<region_name>      regions{};  // `'a` in `w: impl (A + 'a)`
     };
 
     stdx::option<self_parameter> self;
@@ -299,6 +304,7 @@ struct function_expr {
     std::vector<impl_bound>      impl_bounds{};
     // `: impl I` / `: impl (A + B)`, its return type stored desugared to `auto`
     std::vector<explicit_type_id> return_bound{};
+    std::vector<region_name>      return_regions{}; // `'a` in `: impl (A + 'a)`
     function_kind                 kind{function_kind::PLAIN};
     stdx::option<attribute_list>  attributes{};
     stdx::option<node_id>         declaring_decl{}; // set when this literal initializes a decl
@@ -307,6 +313,8 @@ struct function_expr {
     bool                         captures_force_break{false}; // trailing comma before `|`
     // `where T: A + B, (cond)`, between the return type and any capture clause
     std::vector<where_item> where_clause{};
+    // `fn<'a, 'b: 'a>(...)`
+    std::vector<region_param> region_params{};
 
     // Parse the function as a value. Meant for the parser LUT
     [[nodiscard]] static auto parse(ast::parser& parser)
@@ -639,6 +647,8 @@ struct struct_expr {
     bool spreads_pack{false};
     // An `opaque { ... }`: a type of no size, whose body holds only members
     bool is_opaque{false};
+    // `struct<'r> { ... }`
+    std::vector<region_param> region_params{};
 
     [[nodiscard]] auto is_tuple() const noexcept -> bool { return !elements.empty(); }
 
@@ -684,6 +694,8 @@ struct union_expr {
     std::vector<stmt_handle> tests{};
     // The integer a `packed T(uN)` declares as its backing
     stdx::option<explicit_type_id> backing_type{};
+    // `union<'r>(enum) { ... }`
+    std::vector<region_param> region_params{};
 
     [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<expr_handle, syntax::diagnostic> {

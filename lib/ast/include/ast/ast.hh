@@ -5,6 +5,7 @@
 #include <string_view>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/assert.hh>
@@ -15,6 +16,7 @@
 
 #include "ast/id.hh"
 #include "ast/kind.hh"
+#include "ast/region.hh"
 #include "ast/traits.hh"
 #include "ast/visitor.hh"
 #include "support/arena.hh"
@@ -198,6 +200,37 @@ class AST {
         }
     }
 
+    // The region of a written `&'r T`
+    [[nodiscard]] auto borrow_region_of(explicit_type_id id) const noexcept
+        -> stdx::option<const region_name&> {
+        return region_in(borrow_regions_, id);
+    }
+    auto set_borrow_region(explicit_type_id id, region_name region) -> void {
+        borrow_regions_.insert_or_assign(id.get_index(), region);
+    }
+
+    // The region of a written `[]'r T`, which may itself be borrowed
+    [[nodiscard]] auto slice_region_of(explicit_type_id id) const noexcept
+        -> stdx::option<const region_name&> {
+        return region_in(slice_regions_, id);
+    }
+    auto set_slice_region(explicit_type_id id, region_name region) -> void {
+        slice_regions_.insert_or_assign(id.get_index(), region);
+    }
+
+    // The regions written after a type's name, as in `Words<'a>`
+    template <IndexableID ID>
+    [[nodiscard]] auto region_args_of(ID id) const noexcept -> gsl::span<const region_name> {
+        const auto& written{IndexableNodeID<ID> ? node_region_args_ : type_region_args_};
+        const auto  found{written.find(id.get_index())};
+        if (found == written.end()) { return {}; }
+        return found->second;
+    }
+    template <IndexableID ID> auto set_region_args(ID id, std::vector<region_name> args) -> void {
+        auto& written{IndexableNodeID<ID> ? node_region_args_ : type_region_args_};
+        written.insert_or_assign(id.get_index(), std::move(args));
+    }
+
     // How many redundant `( )` pairs enclosed this node in the source.
     [[nodiscard]] constexpr auto paren_depth_of(node_id id) const noexcept -> u8 {
         return nodes_.paren_depths[id.get_index()];
@@ -287,6 +320,10 @@ class AST {
         explicit_types_.clear();
         doc_comments_.clear();
         module_doc_.clear();
+        borrow_regions_.clear();
+        slice_regions_.clear();
+        type_region_args_.clear();
+        node_region_args_.clear();
         if (interner_) { interner_->clear(); }
         shared_nodes_.clear();
     }
@@ -297,7 +334,16 @@ class AST {
         std::string text;
     };
 
+    using region_map = ankerl::unordered_dense::map<usize, region_name>;
+
   private:
+    [[nodiscard]] static auto region_in(const region_map& regions, explicit_type_id id) noexcept
+        -> stdx::option<const region_name&> {
+        const auto found{regions.find(id.get_index())};
+        if (found == regions.end()) { return stdx::none; }
+        return found->second;
+    }
+
     // Copies a node still shared with the tree this one borrowed from into this tree's arena
     auto own_node(usize index) -> void {
         if (index >= shared_nodes_.size() || !shared_nodes_[index]) { return; }
@@ -311,6 +357,11 @@ class AST {
     std::vector<doc_comment>                  doc_comments_;
     std::string                               module_doc_;
     stdx::option<syntax::string_interner>     interner_;
+    // The regions a few types name, by the type's or the node's index
+    region_map                                                    borrow_regions_;
+    region_map                                                    slice_regions_;
+    ankerl::unordered_dense::map<usize, std::vector<region_name>> type_region_args_;
+    ankerl::unordered_dense::map<usize, std::vector<region_name>> node_region_args_;
     // Per node, whether its payload belongs to the tree this one was borrowed from
     std::vector<bool> shared_nodes_;
 };

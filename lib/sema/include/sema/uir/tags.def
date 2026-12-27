@@ -55,6 +55,7 @@ UIR_TAG(slice_type_aligned, PL) // `[]align(n) T`
 UIR_TAG(array_type, PL)
 UIR_TAG(fn_type, PL)
 UIR_TAG(tuple_type, PL)           // `struct { T0, T1 }`
+UIR_TAG(with_regions, UN)         // `Words<'a>`: a type, and the regions it's given
 UIR_TAG(dyn_type, PL)
 UIR_TAG(bound_type, PL)
 UIR_TAG(negated_type, UN)         // `!I` where a bound is asked: the interface a type never implements

@@ -10,6 +10,7 @@
 #include "ast/expression.hh"
 #include "ast/handle.hh"
 #include "ast/id.hh"
+#include "ast/region.hh"
 #include "syntax/error.hh"
 #include "syntax/token.hh"
 
@@ -46,6 +47,8 @@ struct explicit_function_type {
     bool                           is_extern{false}; // thin C-ABI code pointer, never erased
     bool                           is_dyn_fn{false}; // spelled `dyn Fn(...)`, sugar for `fn(...)`
     bool is_impl_fn{false}; // spelled `impl Fn(...)`, a parameter's callable bound
+    // `fn<'a>(...)`
+    std::vector<region_param> region_params{};
 
     // allow_trailing_brace lets an aggregate literal's own '{' follow without misreading it
     [[nodiscard]] static auto parse(ast::parser& parser, bool allow_trailing_brace = false)
@@ -98,9 +101,23 @@ struct explicit_type {
                                                     const syntax::token_t& caret,
                                                     bool                   allow_trailing_brace)
         -> stdx::result<explicit_type_id, syntax::diagnostic>;
-    // `[]align(n) [mut] T` in an expression, the current token its `]` and `open` its `[`
+    // `[]align(n) [mut] T` or `[]'r [mut] T` in an expression, the current token its `]` and `open`
+    // its `[`
     [[nodiscard]] static auto
     parse_aligned_slice(ast::parser& parser, const syntax::token_t& open, bool null_terminated)
+        -> stdx::result<explicit_type_id, syntax::diagnostic>;
+
+    // `&'r [mut] T`, the current token its `&`, in a type or an expression
+    [[nodiscard]] static auto parse_region_reference(ast::parser&           parser,
+                                                     const syntax::token_t& ampersand,
+                                                     bool                   allow_trailing_brace)
+        -> stdx::result<explicit_type_id, syntax::diagnostic>;
+
+    // The type after `modifier_token`, which spelled `modifier`
+    [[nodiscard]] static auto parse_modified(ast::parser&           parser,
+                                             const syntax::token_t& modifier_token,
+                                             type_modifier          modifier,
+                                             bool                   allow_trailing_brace)
         -> stdx::result<explicit_type_id, syntax::diagnostic>;
 
     // Parses an optionally present type and checks/advances for value initialization

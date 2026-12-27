@@ -16,6 +16,7 @@
 #include "ast/expression.hh"
 #include "ast/handle.hh"
 #include "ast/id.hh"
+#include "ast/region.hh"
 #include "support/diagnostic.hh"
 #include "syntax/error.hh"
 #include "syntax/token.hh"
@@ -235,6 +236,8 @@ struct impl_stmt {
     // `@[testing]` or `@[cfg(...)]`, which keep or drop the whole impl
     stdx::option<attribute_list>               attributes{};
     std::vector<cfg_item_group<member_handle>> member_cfg_groups{};
+    // `impl<'r>(T: type)`
+    std::vector<region_param> region_params{};
 
     // `attributes` is the list already read ahead of the statement, starting at `span_start`
     [[nodiscard]] static auto parse(ast::parser&                  parser,

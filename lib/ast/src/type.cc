@@ -13,6 +13,7 @@
 #include "ast/id.hh"
 #include "ast/kind.hh"
 #include "ast/parser.hh"
+#include "ast/region.hh"
 #include "syntax/error.hh"
 #include "syntax/precedence.hh"
 #include "syntax/token.hh"
@@ -41,6 +42,14 @@ auto try_parse_dyn_fn(ast::parser& parser, bool allow_trailing_brace)
             return false;
         }
         parser.advance();
+        // Only a function type's list of regions may come between
+        if (parser.peek_token_is(syntax::token_type_t::LT)) {
+            while (!parser.peek_token_is(syntax::token_type_t::GT) &&
+                   !parser.peek_token_is(syntax::token_type_t::END)) {
+                parser.advance();
+            }
+            parser.advance();
+        }
         if (!parser.peek_token_is(syntax::token_type_t::LPAREN)) { return false; }
         parser.advance();
         if (parser.peek_token_is(syntax::token_type_t::RPAREN)) {
@@ -79,6 +88,7 @@ auto explicit_function_type::parse(ast::parser& parser, bool allow_trailing_brac
     -> stdx::result<explicit_function_type, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
+    auto       region_params{TRY(try_parse_region_params(parser))};
     TRY(parser.expect_peek(syntax::token_type_t::LPAREN));
 
     // Parse the definition now that we're at the fn token
@@ -154,7 +164,8 @@ auto explicit_function_type::parse(ast::parser& parser, bool allow_trailing_brac
                                   .params_force_break   = params_force_break,
                                   .explicit_return_type = return_type,
                                   .conv                 = conv,
-                                  .has_explicit_conv    = has_explicit_conv};
+                                  .has_explicit_conv    = has_explicit_conv,
+                                  .region_params        = std::move(region_params)};
 }
 
 namespace {
@@ -327,6 +338,17 @@ namespace {
                                     bool                      null_terminated,
                                     bool                      allow_trailing_brace)
     -> stdx::result<explicit_type_id, syntax::diagnostic> {
+    stdx::option<region_name> region;
+    if (parser.peek_token_is(syntax::token_type_t::REGION)) {
+        if (dimension) {
+            return make_syntax_err("An array holds its elements itself, so it has no region; "
+                                   "write it on a slice, `[]'r T`, or on a reference",
+                                   syntax::error::MISPLACED_REGION,
+                                   parser.get_peek_token());
+        }
+        region = TRY(parse_region(parser));
+    }
+
     stdx::option<expr_handle> alignment;
     if (!dimension && parse_alignment_ahead(parser)) {
         alignment.emplace(TRY(parse_alignment(parser)));
@@ -351,14 +373,38 @@ namespace {
 
     // Arrays are recursively defined
     const auto inner{TRY(explicit_type::parse(parser, allow_trailing_brace))};
-    return parser.add_type<explicit_array_type>(
-        open, modifier, dimension, null_terminated, mut_elements, inner, poly_elements, alignment);
+    const auto type{parser.add_type<explicit_array_type>(
+        open, modifier, dimension, null_terminated, mut_elements, inner, poly_elements, alignment)};
+    // `&[]'r T` borrows twice, and the region is the slice's
+    if (region) { parser.get_ast().set_slice_region(type, *region); }
+    return type;
 }
 
 } // namespace
 
 auto explicit_type::alignment_ahead(ast::parser& parser) -> bool {
     return parse_alignment_ahead(parser);
+}
+
+auto explicit_type::parse_region_reference(ast::parser&           parser,
+                                           const syntax::token_t& ampersand,
+                                           bool                   allow_trailing_brace)
+    -> stdx::result<explicit_type_id, syntax::diagnostic> {
+    using enum type_modifier::modifier;
+    const auto region{TRY(parse_region(parser))};
+    auto       how{REF};
+    if (parser.peek_token_is(syntax::token_type_t::MUT)) {
+        parser.advance();
+        how = MUT_REF;
+        if (parser.peek_token_is(syntax::token_type_t::QUESTION)) {
+            parser.advance();
+            how = POLY_REF;
+        }
+    }
+    const auto type{
+        TRY(parse_modified(parser, ampersand, type_modifier{how}, allow_trailing_brace))};
+    parser.get_ast().set_borrow_region(type, region);
+    return type;
 }
 
 auto explicit_type::parse_aligned_slice(ast::parser&           parser,
@@ -400,6 +446,25 @@ auto explicit_type::parse(ast::parser& parser, bool allow_trailing_brace)
     if (modifier_token.type == syntax::token_type_t::CARET && parse_alignment_ahead(parser)) {
         return parse_aligned_pointer(parser, modifier_token, allow_trailing_brace);
     }
+    if (parser.peek_token_is(syntax::token_type_t::REGION) && !modifier.is_value()) {
+        if (modifier_token.type == syntax::token_type_t::BW_AND) {
+            return parse_region_reference(parser, modifier_token, allow_trailing_brace);
+        }
+        return make_syntax_err(modifier.is_ref()
+                                   ? "A reference's region comes right after its `&`: `&'r mut T`"
+                                   : "A raw pointer isn't checked, so it has no region; only a "
+                                     "reference or a slice has one",
+                               syntax::error::MISPLACED_REGION,
+                               parser.get_peek_token());
+    }
+    return parse_modified(parser, modifier_token, modifier, allow_trailing_brace);
+}
+
+auto explicit_type::parse_modified(ast::parser&           parser,
+                                   const syntax::token_t& modifier_token,
+                                   type_modifier          modifier,
+                                   bool                   allow_trailing_brace)
+    -> stdx::result<explicit_type_id, syntax::diagnostic> {
 
     // `impl I` / `impl (A + B)` parameter sugar: parse the interface list and desugar the type to
     // `auto`, stashing the bound for `function_expr::parse` to attach to its parameter.
@@ -411,7 +476,8 @@ auto explicit_type::parse(ast::parser& parser, bool allow_trailing_brace)
                                    syntax::error::MISPLACED_IMPL_TYPE,
                                    impl_token);
         }
-        std::vector<explicit_type_id> interfaces;
+        ast::parser::impl_requirement bound;
+        auto&                         interfaces{bound.interfaces};
         // `impl Fn(...): R`: any callable with exactly that signature, `auto` where it deduces
         if (auto fn_type{TRY(try_parse_dyn_fn(parser, allow_trailing_brace))}) {
             fn_type->is_dyn_fn  = false;
@@ -422,7 +488,18 @@ auto explicit_type::parse(ast::parser& parser, bool allow_trailing_brace)
             parser.advance(); // current == (
             while (!parser.peek_token_is(syntax::token_type_t::RPAREN) &&
                    !parser.peek_token_is(syntax::token_type_t::END)) {
-                interfaces.emplace_back(TRY(parse_interface_bound(parser, allow_trailing_brace)));
+                const auto item_token{parser.get_peek_token()};
+                if (parser.peek_token_is(syntax::token_type_t::REGION)) {
+                    bound.regions.emplace_back(TRY(parse_region(parser)));
+                } else if (auto fn_item{TRY(try_parse_dyn_fn(parser, allow_trailing_brace))}) {
+                    fn_item->is_dyn_fn  = false;
+                    fn_item->is_impl_fn = true;
+                    interfaces.emplace_back(parser.add_type<explicit_function_type>(
+                        item_token, type_modifier{}, std::move(*fn_item)));
+                } else {
+                    interfaces.emplace_back(
+                        TRY(parse_interface_bound(parser, allow_trailing_brace)));
+                }
                 if (parser.peek_token_is(syntax::token_type_t::PLUS)) {
                     parser.advance();
                 } else {
@@ -433,7 +510,7 @@ auto explicit_type::parse(ast::parser& parser, bool allow_trailing_brace)
         } else {
             interfaces.emplace_back(TRY(parse_interface_bound(parser, allow_trailing_brace)));
         }
-        parser.set_pending_impl_bound(std::move(interfaces));
+        parser.set_pending_impl_bound(std::move(bound));
 
         // The resolver infers the concrete type from the call argument and enforces the interface
         // bound.
@@ -513,7 +590,8 @@ auto explicit_type::parse(ast::parser& parser, bool allow_trailing_brace)
         const bool computed{parser.peek_token_is(syntax::token_type_t::LBRACKET) ||
                             starts_labeled_block(parser)};
         // Manually dispatch to prevent weird consumption. `A || B` merges enums into a type
-        if (computed || parser.peek_token_is(syntax::token_type_t::DOT) ||
+        if (computed || region_args_ahead(parser) ||
+            parser.peek_token_is(syntax::token_type_t::DOT) ||
             parser.peek_token_is(syntax::token_type_t::LPAREN) ||
             parser.peek_token_is(syntax::token_type_t::PIPE_PIPE)) {
             const ast::parser::type_expression_scope type_scope{parser};
@@ -524,9 +602,20 @@ auto explicit_type::parse(ast::parser& parser, bool allow_trailing_brace)
                 parser.advance();
                 parsed = TRY(binary_expr::parse(parser, parsed));
             }
+            const auto named{[&](explicit_type_id type) {
+                const auto args{parser.get_ast().region_args_of(*parsed)};
+                if (!args.empty()) {
+                    parser.get_ast().set_region_args(type, {args.begin(), args.end()});
+                }
+                return type;
+            }};
+            if (parsed.is<identifier_expr>()) {
+                return named(parser.add_type<identifier_expr>(
+                    modifier_token, modifier, parser.get_node<identifier_expr>(*parsed)));
+            }
             if (parsed.is<dot_expr>()) {
-                return parser.add_type<dot_expr>(
-                    modifier_token, modifier, parser.get_node<dot_expr>(*parsed));
+                return named(parser.add_type<dot_expr>(
+                    modifier_token, modifier, parser.get_node<dot_expr>(*parsed)));
             }
 
             if (parsed.is<call_expr>()) {

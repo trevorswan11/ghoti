@@ -9,12 +9,14 @@
 #include <fmt/format.h>
 #include <gsl/span>
 #include <stdx/option.hh>
+#include <stdx/string.hh>
 #include <stdx/types.hh>
 
 #include "ast/ast.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "ast/region.hh"
 #include "ast/statement.hh"
 #include "module/module.hh"
 #include "module/sema/index.hh"
@@ -343,6 +345,42 @@ auto bound_fix(const mod::module_t& m, source_span bound, std::string_view neede
         }
     }
     return stdx::none;
+}
+
+auto region_bound_fix(const mod::module_t&                m,
+                      const std::vector<ast::where_item>& items,
+                      const ast::where_item&              item,
+                      const ast::region_param&            param) -> stdx::option<diagnostic_fix> {
+    source_span written{item.region->at, item.regions.back().span().end};
+    if (written.start.line != written.end.line) { return stdx::none; }
+    const auto line{written.start.line};
+    const auto before{stdx::string::trim_right(m.source_between({line, 0}, written.start))};
+
+    // What parts the item from its neighbour, or from the signature, goes with it
+    if (&item != &items.back()) {
+        constexpr usize LONGEST_GAP{8};
+        const auto after{m.source_between(written.end, {line, written.end.column + LONGEST_GAP})};
+        if (!after.starts_with(',')) { return stdx::none; }
+        written.end.column += std::min(after.find_first_not_of(' ', 1), after.size());
+    } else {
+        const std::string_view separator{items.size() == 1 ? "where" : ","};
+        if (!before.ends_with(separator)) { return stdx::none; }
+        written.start.column =
+            stdx::string::trim_right(before.substr(0, before.size() - separator.size())).size();
+    }
+
+    std::string bounds;
+    for (const auto& region : item.regions) {
+        const bool first{bounds.empty() && param.bounds.empty()};
+        bounds += fmt::format("{}'{}", first ? ": " : " + ", region.name);
+    }
+    const auto end{param.bounds.empty() ? param.region.span().end : param.bounds.back().span().end};
+    return diagnostic_fix{
+        .title         = "Move the bound into the list",
+        .edits         = {{.span = source_span::point(end), .replacement = std::move(bounds)},
+                          {.span = written, .replacement = {}}},
+        .applicability = fix_applicability::MACHINE,
+    };
 }
 
 auto unused_result_fixes(const mod::module_t& m, source_span value, bool unwrappable)

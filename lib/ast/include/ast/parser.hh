@@ -20,6 +20,7 @@
 #include "ast/handle.hh"
 #include "ast/id.hh"
 #include "ast/kind.hh"
+#include "ast/region.hh"
 #include "support/arena.hh"
 #include "support/counter.hh"
 #include "support/diagnostic.hh"
@@ -59,6 +60,12 @@ class parser {
         usize                   expression_errors_;
 
         friend class parser;
+    };
+
+    // What an `impl (A + B + 'a)` type asks of the type it stands for
+    struct impl_requirement {
+        std::vector<explicit_type_id> interfaces{};
+        std::vector<region_name>      regions{};
     };
 
     // An RAII checkpoint-rollback transaction
@@ -327,6 +334,9 @@ class parser {
     [[nodiscard]] auto expect_peek(syntax::token_type_t expected)
         -> stdx::result<void, syntax::diagnostic>;
 
+    // Takes the `>` ending a list of regions, leaving the `=` of a `>=` to be read next
+    [[nodiscard]] auto expect_closing_angle() -> stdx::result<void, syntax::diagnostic>;
+
     // Checks for a semicolon in either the current or peak token and advances state accordingly
     //
     // Only use this over `expect_peek` when a potentially-block expr has just been parsed
@@ -452,11 +462,11 @@ class parser {
 
     // `explicit_type::parse` stashes the interface list of an `impl I` / `impl (A + B)` parameter
     // type here; `function_expr::parse` picks it up right after and associates it with the param.
-    auto set_pending_impl_bound(std::vector<explicit_type_id> interfaces) -> void {
-        pending_impl_bound_.emplace(std::move(interfaces));
+    auto set_pending_impl_bound(impl_requirement bound) -> void {
+        pending_impl_bound_.emplace(std::move(bound));
     }
 
-    [[nodiscard]] auto take_pending_impl_bound() -> stdx::option<std::vector<explicit_type_id>> {
+    [[nodiscard]] auto take_pending_impl_bound() -> stdx::option<impl_requirement> {
         auto out{std::move(pending_impl_bound_)};
         pending_impl_bound_.reset();
         return out;
@@ -647,6 +657,10 @@ class parser {
 
     [[nodiscard]] auto starts_extern_type() const noexcept -> bool;
 
+    // Takes the `<'a, 'b>` that may follow a type's name
+    [[nodiscard]] auto take_region_args(expr_handle named)
+        -> stdx::result<void, syntax::diagnostic>;
+
     // Reverts the parser to the state from the checkpoint.
     auto rollback(const checkpoint& checkpoint) noexcept -> void {
         lexer_.restore(checkpoint.snapshot_);
@@ -694,11 +708,11 @@ class parser {
     stdx::option<AST&> ast_;
     depth_counter      nesting_depth_;
 
-    stdx::option<std::vector<explicit_type_id>> pending_impl_bound_;
-    bool                                        impl_sugar_allowed_{false};
-    bool                                        colon_ends_{false};
-    depth_counter                               test_block_depth_;
-    depth_counter                               type_only_depth_;
+    stdx::option<impl_requirement> pending_impl_bound_;
+    bool                           impl_sugar_allowed_{false};
+    bool                           colon_ends_{false};
+    depth_counter                  test_block_depth_;
+    depth_counter                  type_only_depth_;
 
     std::vector<comptime_param_frame> comptime_param_frames_;
 
