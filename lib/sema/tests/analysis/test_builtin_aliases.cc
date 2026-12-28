@@ -57,6 +57,8 @@ constexpr std::array PROBES{
     probe{"CancelStream", "(Items)"},
     probe{"next", "", "@TypeOf({})"},
     probe{"cancel_stream", "", "@TypeOf({})"},
+    probe{"retire", "", "@TypeOf({})"},
+    probe{"retire_in_place", "", "@TypeOf({})"},
     probe{"mem_replace", "", "@TypeOf({})"},
     probe{"mem_swap", "", "@TypeOf({})"},
     probe{"mem_read", "", "@TypeOf({})"},

@@ -12,11 +12,13 @@
 
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
+#include "sema/analysis/instance.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/pattern.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "types/type.hh"
 
 namespace ghoti::sema::analysis {
@@ -68,7 +70,8 @@ class drops {
     // Drops what `taken` leaves of the compile-time value at `at`, then leaves nothing there
     [[nodiscard]] auto drop_known(const comptime_place&            at,
                                   std::vector<analyzer::part_path> taken,
-                                  const source&                    src) -> result<void>;
+                                  const source&                    src,
+                                  stdx::option<inst_id> local = stdx::none) -> result<void>;
     [[nodiscard]] auto vacate(const comptime_place& at, const source& src) -> result<void>;
     // Drops what a compile-time assignment at `inst` writes over
     [[nodiscard]] auto replace_known(inst_id inst, const comptime_place& at, const operand& value)
@@ -96,6 +99,40 @@ class drops {
     [[nodiscard]] auto drop_item(inst_id made, const source& src) -> result<void>;
     // Warns of a `defer std.drop(move x)` in the scope of `x`, which drops it anyway
     auto check_deferred(inst_id call) -> void;
+    // A value that must be released by hand, where it is let go of
+    struct let_go {
+        source               made;   // what it is bound to or made by
+        std::string_view     name{}; // the local that holds it, if one does
+        stdx::option<source> exit{}; // what leaves its scope
+        bool                 is_overwritten{false};
+        bool                 is_captured{false}; // by value, by a closure
+        // Whether nothing else takes or releases it, so a `defer` could
+        bool never_released{false};
+        // The part of the local it is, as `.a.b`
+        std::string part{};
+    };
+    // The call outside every generic that led to this body's instance, none for a plain function
+    [[nodiscard]] auto first_use() const -> stdx::option<const instance_use&>;
+    // Reports that `type`, which must be released by hand, is let go of
+    auto report_unreleased(const types::type& type, const let_go& how) -> void;
+    // What `node` leaves of a `type` it matches that must be released by hand, if anything
+    [[nodiscard]] auto left_by(const pattern::node& node, gsl::span<const usize> covered)
+        -> result<stdx::option<const types::type&>>;
+    // What must be released in a `type` taken `apart` by `taken`, or in one that didn't match it
+    [[nodiscard]] auto left_apart(const types::type&               type,
+                                  std::vector<analyzer::part_path> taken,
+                                  bool apart) const -> stdx::option<const types::type&>;
+    // Remembers what the call at `inst` released of compile-time memory
+    auto note_released(inst_id inst) -> void;
+    // Remembers that the compile-time value at `at` was released
+    auto settle_known(const comptime_place& at) -> void;
+    // What the call at `inst` releases, of what it is called on and what it is given
+    [[nodiscard]] auto released_by(inst_id inst) -> std::vector<ref>;
+    // Whether `local` is the `self` of a type's own method, which is where that type is released
+    [[nodiscard]] auto releases_itself(inst_id local) const -> bool;
+    // The value in `type` that must be released by hand, `type` itself first
+    [[nodiscard]] auto unreleased_part(const types::type& type) const
+        -> stdx::option<const types::type&>;
     // Reports a call of `iface`'s `name` when that is a `drop`, which only the compiler calls
     [[nodiscard]] auto check_direct_call(const types::type& iface,
                                          std::string_view   name,
@@ -125,7 +162,8 @@ class drops {
         -> result<void>;
     [[nodiscard]] auto drop_known_parts(const comptime_place&            at,
                                         std::vector<analyzer::part_path> taken,
-                                        const source&                    src) -> result<void>;
+                                        const source&                    src,
+                                        stdx::option<inst_id>            local) -> result<void>;
     // Reads what an exit takes with it out of the locals about to be dropped
     auto settle_carried(gsl::span<const ref> carried) -> result<void>;
     // Drops what `taken` leaves of the value at `slot`, whose variant decides what that is
@@ -149,6 +187,21 @@ class drops {
     [[nodiscard]] auto through_raw(ref lhs) const -> bool;
     // Whether `type` drops its field `name` on its own, so another part may be moved out
     [[nodiscard]] auto drops_field(const types::type& type, std::string_view name) const -> bool;
+    // A method that releases what it is called on
+    struct release_method {
+        std::string_view name;
+        bool             is_simple; // whether it is called with nothing and gives nothing back
+    };
+    [[nodiscard]] auto release_methods(const types::type& type) const
+        -> std::vector<release_method>;
+    // How a value of `type` is released, as a clause of an error
+    [[nodiscard]] auto ways_to_release(const types::type&              type,
+                                       gsl::span<const release_method> methods,
+                                       const source&                   src) -> std::string;
+    // A `defer` after the local's declaration that releases it
+    [[nodiscard]] auto release_fixes(const let_go&                   how,
+                                     gsl::span<const release_method> methods) const
+        -> std::vector<diagnostic_fix>;
     // The end of what is emitted so far
     [[nodiscard]] auto emission_point() -> analyzer::emission;
     // The parts something in the body moves out of each local
@@ -168,17 +221,28 @@ class drops {
 
     // Whether a value of `type` has something to drop, itself or in what it holds
     [[nodiscard]] auto needed(types::type& type) -> result<bool>;
+    // Whether a value of `type` must be released by hand, itself or in what it holds
+    [[nodiscard]] auto must_release(types::type& type, bool frames = true) -> result<bool>;
+    // Marks `n` when its attribute says so, once its fields are known
+    auto mark_released(nominal& n) -> void;
+    // Whether `n` is `@[must_release]` with no condition
+    [[nodiscard]] static auto always_released(const nominal& n) -> bool;
     [[nodiscard]] auto is_drop(const types::type& iface) -> bool;
     // Remembers that `n` implements `Drop`, once its fields are known
     [[nodiscard]] auto mark(nominal& n) -> result<void>;
     // Reports an instance its type's impl of `Drop` leaves out by a `where` clause
     [[nodiscard]] auto check_covered(types::type& type) -> result<void>;
     // Reports an impl of `Drop` for something that can't have one
-    auto check_impl(const impl_entry& entry) -> void;
+    auto check_impl(const impl_entry& entry, const types::type& target) -> void;
 
   private:
     // Whether an impl names `builtin.Drop`, read from its source since nothing is resolved yet
     [[nodiscard]] static auto names_drop(const impl_entry& entry) -> bool;
+    // Evaluates what the resolved `type` and what it holds left for later
+    [[nodiscard]] auto        settle_held(types::type& type) -> result<void>;
+    [[nodiscard]] auto        settle_release(nominal& n) -> result<void>;
+    [[nodiscard]] static auto release_condition(const nominal& n) -> gsl::span<const inst_id>;
+    auto                      add_released(const nominal& n) -> void;
     // Refuses a droppable field where nothing could tell when to drop it
     [[nodiscard]] auto check_fields(const nominal& n) -> result<void>;
 

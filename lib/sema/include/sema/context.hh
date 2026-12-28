@@ -95,6 +95,8 @@ struct context {
     types::move_only_set move_only_types{};
     // The types that implement `Drop`, which are move-only too
     types::drop_set drop_types{};
+    // The types whose values must be released by hand, which are in both sets above too
+    types::must_release_set must_release_types{};
     // Building an executable, which `std/start.gh`'s entry code joins
     bool entry_point{false};
     // Building a test executable, which `@cfg(testing)` reports

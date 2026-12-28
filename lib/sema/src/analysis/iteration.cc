@@ -755,10 +755,13 @@ auto iteration::open_items(inst_id                      inst,
         const auto& capture{loop.captures[at]};
         const auto  name{match{a_}.capture_name(capture)};
         const bool  taken{capture.modifier.is_value() && !name.empty() && name != "_"};
+        const auto& item{*walked->shape->output};
+        const bool  left{!taken && types::must_release(a_.comp_.ctx().must_release_types, item)};
         scope.subjects.emplace_back<analyzer::tested_subject>(
-            {.value = *as_inst(walked->item),
-             .taken = taken ? std::vector<analyzer::part_path>{{"some"}}
-                            : std::vector<analyzer::part_path>{}});
+            {.value  = *as_inst(walked->item),
+             .taken  = taken ? std::vector<analyzer::part_path>{{"some"}}
+                             : std::vector<analyzer::part_path>{},
+             .let_go = left ? stdx::option<const types::type&>{item} : stdx::none});
     }
     a_.subject_scopes_.emplace_back(std::move(scope));
 }

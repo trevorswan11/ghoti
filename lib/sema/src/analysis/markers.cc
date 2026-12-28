@@ -37,15 +37,19 @@ using comp::marker;
     case marker::OWNED: return "Owned";
     case marker::COPY:  return "Copy";
     case marker::DROPS: return "NeedsDrop";
+    case marker::MUST_RELEASE: return "MustRelease";
     }
     return "Send";
 }
 
 // Why a type barred from a copy is, as the rest of a sentence about it
-[[nodiscard]] auto barred_because(types::copy_bar bar, const types::type& t, bool drops)
-    -> std::string {
+[[nodiscard]] auto
+barred_because(types::copy_bar bar, const types::type& t, const sema::context& ctx) -> std::string {
     switch (bar) {
-    case types::copy_bar::MARKED:        return drops ? "implements `Drop`" : "is `@[move_only]`";
+    case types::copy_bar::MARKED:
+        return ctx.must_release_types.contains(&t) ? "is `@[must_release]`"
+               : ctx.drop_types.contains(&t)       ? "implements `Drop`"
+                                                   : "is `@[move_only]`";
     case types::copy_bar::FRAME:         return "is a frame, which stays where it was made";
     case types::copy_bar::PINNED:        return "is `@[pinned]`";
     case types::copy_bar::MUTABLE_FIELD: {
@@ -69,8 +73,12 @@ auto comp::markers::marker_of(const types::type& iface) -> stdx::option<marker> 
     if (!n || !c_.is_prelude_source(*n->owner) || !n->declaring_decl) { return stdx::none; }
     const auto& m{*n->owner->uir};
     const auto  name{m.string(m.decl_at(*n->declaring_decl).name)};
-    for (const auto what :
-         {marker::SEND, marker::SYNC, marker::OWNED, marker::COPY, marker::DROPS}) {
+    for (const auto what : {marker::SEND,
+                            marker::SYNC,
+                            marker::OWNED,
+                            marker::COPY,
+                            marker::DROPS,
+                            marker::MUST_RELEASE}) {
         if (name == marker_name(what)) { return what; }
     }
     return stdx::none;
@@ -83,7 +91,8 @@ auto comp::markers::is_copy(const types::type& iface) -> bool {
 auto comp::markers::is_answered(const types::type& iface) -> bool {
     const auto what{marker_of(iface)};
     return what == stdx::option<marker>{marker::COPY} ||
-           what == stdx::option<marker>{marker::DROPS};
+           what == stdx::option<marker>{marker::DROPS} ||
+           what == stdx::option<marker>{marker::MUST_RELEASE};
 }
 
 auto comp::markers::holds(types::type& target, types::type& iface) -> result<bool> {
@@ -128,7 +137,9 @@ auto comp::markers::why_not(types::type& target, marker what, inquiry& q)
 
     // No impl says whether a type is copied, so only what it is answers
     if (what == marker::COPY) { return copy_obstacle(target, q); }
-    if (what == marker::DROPS) { return drop_obstacle(target, q); }
+    if (what == marker::DROPS || what == marker::MUST_RELEASE) {
+        return drop_obstacle(target, what, q);
+    }
 
     auto&      iface{*TRY(interface_of(what, q))};
     const auto kind{target.get_kind()};
@@ -183,13 +194,17 @@ auto comp::markers::resolve_held(types::type& target) -> result<void> {
     return {};
 }
 
-auto comp::markers::drop_obstacle(types::type& target, inquiry& q)
+auto comp::markers::drop_obstacle(types::type& target, marker what, inquiry& q)
     -> result<stdx::option<std::string>> {
     if (target.get_kind() == types::type_kind::STAND_IN) {
-        if (TRY(comp::conformance{c_}.implements(target, *TRY(interface_of(marker::DROPS, q))))) {
+        if (TRY(comp::conformance{c_}.implements(target, *TRY(interface_of(what, q))))) {
             return stdx::option<std::string>{};
         }
-        return stdx::option<std::string>{std::string{"isn't bounded by `NeedsDrop`"}};
+        return stdx::option<std::string>{fmt::format("isn't bounded by `{}`", marker_name(what))};
+    }
+    if (what == marker::MUST_RELEASE) {
+        if (TRY(comp::drops{c_}.must_release(target))) { return stdx::option<std::string>{}; }
+        return stdx::option<std::string>{std::string{"may be let go of"}};
     }
     if (TRY(comp::drops{c_}.needed(target))) { return stdx::option<std::string>{}; }
     return stdx::option<std::string>{std::string{"has nothing to drop"}};
@@ -214,7 +229,7 @@ auto comp::markers::copy_obstacle(types::type& target, inquiry& q)
     // A type parameter it holds is copied only when a bound says so
     const auto why{root->get_kind() == types::type_kind::STAND_IN
                        ? std::string{"isn't bounded by `Copy`"}
-                       : barred_because(*bar, *root, c_.ctx().drop_types.contains(root.raw()))};
+                       : barred_because(*bar, *root, c_.ctx())};
     const auto path{types::move_only_path(marked, target)};
     if (path.empty()) { return stdx::option<std::string>{why}; }
     return stdx::option<std::string>{fmt::format(

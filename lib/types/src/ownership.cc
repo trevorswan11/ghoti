@@ -9,6 +9,7 @@
 #include <stdx/assert.hh>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
+#include <stdx/utility.hh>
 
 #include "types/held.hh"
 #include "types/type.hh"
@@ -114,6 +115,27 @@ auto is_move_only(const move_only_set& marked, const type& t) noexcept -> bool {
 auto needs_drop(const drop_set& drops, const type& t) noexcept -> bool {
     if (drops.empty()) { return false; }
     return any_held(t, [&](const type& at) { return drops.contains(&at); }, EACH_KEPT);
+}
+
+auto must_release(const must_release_set& marked, const type& t, bool frames) -> bool {
+    const auto settles{[&](const type& frame) {
+        const auto& storage{*frame.get_data().as<types::frame_t>().storage};
+        return storage.layout || (frames && !storage.analyzing);
+    }};
+    return any_held(
+        t,
+        [&](const type& at) {
+            if (at.get_kind() != type_kind::FRAME) { return marked.contains(&at); }
+            if (!settles(at)) { return false; }
+            // Its body is analyzed for its layout, which is when a late stop is noted
+            DISCARD(frame_layout(at));
+            return at.get_data().as<types::frame_t>().storage->stops_late;
+        },
+        [&](const type& at, const auto& each) {
+            if (at.get_kind() != type_kind::FRAME) { return EACH_KEPT(at, each); }
+            if (!settles(at)) { return; }
+            if (const auto layout{frame_layout(at)}) { each(*layout); }
+        });
 }
 
 auto move_only_path(const move_only_set& marked, const type& t) -> std::string {

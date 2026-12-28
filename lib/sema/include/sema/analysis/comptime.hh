@@ -78,6 +78,8 @@ struct comptime_alloc {
     // Never reused, so an address of an ended allocation can't reach another
     u64                      serial{0};
     stdx::option<heap_block> heap{};
+    // The parts of it a `@[releases]` call released, each by the steps that lead to it
+    std::vector<std::vector<u32>> released{};
 };
 
 struct memo_key;

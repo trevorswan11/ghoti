@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <gsl/span>
 #include <stdx/assert.hh>
@@ -22,6 +23,7 @@
 #include "ast/expression.hh"
 #include "ast/statement.hh"
 #include "conformance.hh"
+#include "entry.hh"
 #include "generics.hh"
 #include "gir/instruction.hh"
 #include "impls.hh"
@@ -39,6 +41,7 @@
 #include "sema/uir/uir.hh"
 #include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
+#include "types/held.hh"
 #include "types/kinds.hh"
 #include "types/ownership.hh"
 #include "types/type.hh"
@@ -183,7 +186,9 @@ auto drops::analyze_drops(inst_id inst) -> result<operand> {
             if (held == a_.values_.end()) { continue; }
             if (const auto known{held->second.as_opt<comptime_place>()}) {
                 const auto at{*known};
-                TRY(drop_known(at, {}, a_.src_of(inst)));
+                // A type's own method releases the `self` it is given
+                if (releases_itself(*as_inst(local))) { settle_known(at); }
+                TRY(drop_known(at, {}, a_.src_of(inst), *as_inst(local)));
             }
         }
         return a_.void_value();
@@ -259,13 +264,23 @@ auto drops::drop_local(inst_id inst, ref local) -> result<void> {
                 return part_drops(*slot->pointee, path);
             });
         }
-        TRY(emit_guarded(*slot, {.at = inst, .local = binding, .when = state::WHOLE}, src));
-        const auto after{open_guard({.at = inst, .local = binding, .when = state::APART})};
+        TRY(emit_guarded(*slot,
+                         {.at     = inst,
+                          .local  = binding,
+                          .type   = slot->pointee,
+                          .when   = state::WHOLE,
+                          .let_go = left_apart(*slot->pointee, taken, false)},
+                         src));
+        const auto after{open_guard({.at     = inst,
+                                     .local  = binding,
+                                     .type   = slot->pointee,
+                                     .when   = state::APART,
+                                     .let_go = left_apart(*slot->pointee, taken, true)})};
         TRY(drop_rest(*slot, std::move(taken), src));
         close_guard(after);
         return {};
     }
-    return drop_part(*slot, {.at = inst, .local = binding}, src);
+    return drop_part(*slot, {.at = inst, .local = binding, .type = slot->pointee}, src);
 }
 
 auto drops::is_taken_apart(inst_id local) const -> bool {
@@ -340,6 +355,7 @@ auto drops::drop_part(const place& slot, drop_site site, const source& src) -> r
             if (!fields[i] || !TRY(needed(*fields[i]))) { continue; }
             auto part{site};
             part.path.emplace_back(names[i]);
+            part.type = fields[i].raw();
             TRY(drop_part(TRY(a_.field_place(slot, names[i], src)), std::move(part), src));
         }
         return {};
@@ -680,20 +696,24 @@ auto drops::replace_known(inst_id inst, const comptime_place& at, const operand&
         }
     }
     if (!TRY(needed(a_.type_of(operand{at})))) { return {}; }
-    return drop_known(at, {}, src);
+    TRY(drop_known(at, {}, src));
+    a_.comp_.alloc_at(at).released.clear();
+    return {};
 }
 
 auto drops::drop_known(const comptime_place&            at,
                        std::vector<analyzer::part_path> taken,
-                       const source&                    src) -> result<void> {
+                       const source&                    src,
+                       stdx::option<inst_id>            local) -> result<void> {
     if (!TRY(needed(a_.type_of(operand{at})))) { return {}; }
-    TRY(drop_known_parts(at, std::move(taken), src));
+    TRY(drop_known_parts(at, std::move(taken), src, local));
     return vacate(at, src);
 }
 
 auto drops::drop_known_parts(const comptime_place&            at,
                              std::vector<analyzer::part_path> taken,
-                             const source&                    src) -> result<void> {
+                             const source&                    src,
+                             stdx::option<inst_id>            local) -> result<void> {
     auto& type{a_.type_of(operand{at})};
     if (std::ranges::any_of(taken, &analyzer::part_path::empty) || !TRY(needed(type))) {
         return {};
@@ -701,6 +721,26 @@ auto drops::drop_known_parts(const comptime_place&            at,
     auto&      pool{a_.comp_.constants()};
     const auto held{a_.comptime_value(a_.load_comptime(at))};
     if (!held || known_is<ip::undefined_value>(pool, *held)) { return {}; }
+
+    // What holds it is taken through its parts, so only the value itself is judged
+    if (a_.comp_.ctx().must_release_types.contains(&type)) {
+        const auto& released{a_.comp_.alloc_at(at).released};
+        const bool  done{std::ranges::any_of(released, [&](const auto& steps) {
+            return steps.size() <= at.path.size() &&
+                   std::ranges::equal(steps,
+                                      gsl::span{at.path}.first(steps.size()),
+                                      {},
+                                      {},
+                                      &comptime_step::index);
+        })};
+        const auto  name{local ? a_.record(*local).str_field() : std::string_view{}};
+        const bool  named{!name.empty() && !name.starts_with("__ghoti")};
+        if (!done) {
+            report_unreleased(type,
+                              {.made = named ? a_.src_of(*local) : src,
+                               .name = named ? name : std::string_view{}});
+        }
+    }
 
     const auto un{type.get_data().as_opt<types::union_t>()};
     const auto st{type.get_data().as_opt<types::struct_t>()};
@@ -734,7 +774,7 @@ auto drops::drop_known_parts(const comptime_place&            at,
         if (!index || !un->fields[*index]) { return {}; }
         auto inner{at};
         inner.path.emplace_back(comptime_step{static_cast<u32>(*index), un->fields[*index].raw()});
-        return drop_known_parts(inner, within(active->active_field), src);
+        return drop_known_parts(inner, within(active->active_field), src, local);
     }
     const auto count{st ? st->fields.size() : arr->len.known().value_or(0)};
     for (usize i{0}; i < count; ++i) {
@@ -742,7 +782,7 @@ auto drops::drop_known_parts(const comptime_place&            at,
         inner.path.emplace_back(
             comptime_step{static_cast<u32>(i), st ? st->fields[i].raw() : &arr->underlying});
         const auto name{st ? st->field_names[i] : a_.comp_.lasting_name(fmt::format("{}", i))};
-        TRY(drop_known_parts(inner, within(name), src));
+        TRY(drop_known_parts(inner, within(name), src, local));
     }
     return {};
 }
@@ -828,7 +868,7 @@ auto drops::analyze_drop_temps(inst_id inst) -> result<operand> {
             }
             const auto slot{storage_of(temp)};
             ASSERT(slot, "a temporary is kept in a slot");
-            TRY(drop_part(*slot, {.at = inst, .local = temp}, src));
+            TRY(drop_part(*slot, {.at = inst, .local = temp, .type = slot->pointee}, src));
         }
         a_.dropped_temps_.insert_or_assign(inst, dropped);
     }
@@ -1024,8 +1064,352 @@ auto drops::check_deferred(inst_id call) -> void {
         {{.title = "Remove the `defer`", .edits = {fix_edit{.span = whole, .replacement = ""}}}});
 }
 
+auto drops::unreleased_part(const types::type& type) const -> stdx::option<const types::type&> {
+    const auto& marked{a_.comp_.ctx().must_release_types};
+    if (!types::must_release(marked, type)) { return stdx::none; }
+    gsl::not_null<const types::type*> at{&type};
+    while (!marked.contains(at.get())) {
+        stdx::option<const types::type&> next;
+        types::each_part(*at, [&](const types::type& part) {
+            if (!next && part.get_kind() != types::type_kind::FRAME &&
+                types::must_release(marked, part)) {
+                next.emplace(part);
+            }
+        });
+        if (!next) { break; }
+        at = next.raw();
+    }
+    return *at;
+}
+
+auto drops::releases_itself(inst_id local) const -> bool {
+    if (a_.mod().tag_of(local) != tag::param) { return false; }
+    auto rec{a_.record(local)};
+    rec.skip_str().skip_body().skip_body();
+    if ((rec.u32_field() & flags::PARAM_SELF) == 0) { return false; }
+    const auto type{a_.type_owned(inst_ref(local))};
+    return type && a_.comp_.ctx().must_release_types.contains(type.raw());
+}
+
+auto drops::released_by(inst_id inst) -> std::vector<ref> {
+    std::vector<ref> released;
+    const auto       given{a_.released_args_.find(inst)};
+    if (given != a_.released_args_.end()) {
+        for (const auto arg : given->second) {
+            // `&mut x` releases `x`
+            const auto made{as_inst(arg)};
+            const bool lends{made && a_.mod().tag_of(*made) == tag::ref_of};
+            released.emplace_back(lends ? *a_.record(*made).ref_field() : arg);
+        }
+    }
+    if (a_.mod().tag_of(inst) != tag::field_call) { return released; }
+    const auto receiver{a_.type_owned(*a_.record(inst).ref_field())};
+    const auto pointee{receiver ? types::pointee_of(*receiver) : stdx::none};
+    if (!receiver || !types::must_release(a_.comp_.ctx().must_release_types,
+                                          pointee ? *pointee : *receiver,
+                                          false)) {
+        return released;
+    }
+    const auto callee{a_.callees_.find(inst)};
+    if (a_.releasing_calls_.contains(inst) ||
+        (callee != a_.callees_.end() && comp::entry{a_.comp_}.is_releasing(*callee->second))) {
+        released.emplace_back(*a_.record(inst).ref_field());
+    }
+    return released;
+}
+
+auto drops::left_apart(const types::type&               type,
+                       std::vector<analyzer::part_path> taken,
+                       bool apart) const -> stdx::option<const types::type&> {
+    const auto& marked{a_.comp_.ctx().must_release_types};
+    if (!types::must_release(marked, type)) { return stdx::none; }
+    if (std::ranges::any_of(taken, &analyzer::part_path::empty)) {
+        return apart ? stdx::none : stdx::option<const types::type&>{type};
+    }
+    if (taken.empty()) { return type; }
+    const auto within{[&](std::string_view name) {
+        std::vector<analyzer::part_path> inside;
+        for (const auto& path : taken) {
+            if (path.front() == name) { inside.emplace_back(path.begin() + 1, path.end()); }
+        }
+        return inside;
+    }};
+    if (const auto un{type.get_data().as_opt<types::union_t>()}) {
+        for (usize i{0}; i < un->fields.size(); ++i) {
+            if (!un->fields[i]) { continue; }
+            auto inside{within(un->field_names[i])};
+            // The variant matched holds what wasn't taken of it, and the others only if none was
+            const bool matched{!inside.empty()};
+            const bool whole{std::ranges::any_of(inside, &analyzer::part_path::empty)};
+            if (matched ? !apart && whole : apart) { continue; }
+            if (const auto left{left_apart(*un->fields[i], std::move(inside), apart)}) {
+                return left;
+            }
+        }
+        return stdx::none;
+    }
+    if (!apart) { return type; }
+    if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
+        for (usize i{0}; i < st->fields.size(); ++i) {
+            if (!st->fields[i]) { continue; }
+            if (const auto left{left_apart(*st->fields[i], within(st->field_names[i]), apart)}) {
+                return left;
+            }
+        }
+        return stdx::none;
+    }
+    if (const auto arr{type.get_data().as_opt<types::array>()}) {
+        for (usize i{0}; i < arr->len.known().value_or(0); ++i) {
+            if (const auto left{left_apart(arr->underlying, within(fmt::format("{}", i)), apart)}) {
+                return left;
+            }
+        }
+        return stdx::none;
+    }
+    return type;
+}
+
+auto drops::note_released(inst_id inst) -> void {
+    if (!a_.is_comptime() || a_.comp_.ctx().must_release_types.empty()) { return; }
+    for (const auto r : released_by(inst)) {
+        const auto made{as_inst(r)};
+        const auto held{made ? a_.values_.find(*made) : a_.values_.end()};
+        if (held == a_.values_.end()) { continue; }
+        if (const auto at{held->second.as_opt<comptime_place>()}) { settle_known(*at); }
+    }
+}
+
+auto drops::settle_known(const comptime_place& at) -> void {
+    auto& path{a_.comp_.alloc_at(at).released.emplace_back()};
+    for (const auto& step : at.path) { path.emplace_back(step.index); }
+}
+
+auto drops::release_methods(const types::type& type) const -> std::vector<release_method> {
+    std::vector<release_method> found;
+    const auto                  n{a_.comp_.nominal_of(type)};
+    if (!n || n->synthesized) { return found; }
+    const auto& m{*n->owner->uir};
+    const auto  space{m.namespace_of(n->inst)};
+    if (!space) { return found; }
+    for (const auto id : space->decls) {
+        const auto& d{m.decl_at(id)};
+        const auto  body{m.body(d.value_body)};
+        auto        value{!body.empty() && m.tag_of(body.back()) == tag::yield
+                              ? as_inst(m.data_of(body.back()).un.operand)
+                              : stdx::none};
+        // A method of a generic type captures the type's parameters
+        if (value && m.tag_of(*value) == tag::closure) {
+            value = as_inst(*record_reader{m, m.data_of(*value).pl.extra}.ref_field());
+        }
+        if (!value || m.tag_of(*value) != tag::func || !d.has(decl_flags::PUBLIC)) { continue; }
+        record_reader rec{m, m.data_of(*value).pl.extra};
+        const auto    params{params_of(m, rec.body_field())};
+        const auto    ret{rec.body_field()};
+        if (params.empty()) { continue; }
+        record_reader self{m, m.data_of(params.front()).pl.extra};
+        self.skip_str().skip_body().skip_body();
+        if ((self.u32_field() & flags::PARAM_SELF) == 0) { continue; }
+        const auto by{static_cast<ast::type_modifier::modifier>(self.u32_field())};
+        const auto marks{[&](ast::attribute_kind kind) {
+            return d.attrs_body && lists_attribute(m, m.body(*d.attrs_body), kind);
+        }};
+        rec.skip_body().skip_u32().skip_u32();
+        const bool releases{marks(ast::attribute_kind::RELEASES) ||
+                            lists_attribute(m, rec.body_field(), ast::attribute_kind::RELEASES)};
+        if (!releases && by != ast::type_modifier::modifier::VALUE) { continue; }
+        const bool returns_void{!ret.empty() && m.tag_of(ret.back()) == tag::yield &&
+                                m.data_of(ret.back()).un.operand == to_ref(well_known::void_type)};
+        found.emplace_back<release_method>(
+            {.name = m.string(d.name),
+             .is_simple =
+                 params.size() == 1 && (returns_void || marks(ast::attribute_kind::DISCARDABLE))});
+    }
+    return found;
+}
+
+auto drops::release_fixes(const let_go& how, gsl::span<const release_method> methods) const
+    -> std::vector<diagnostic_fix> {
+    const auto  simple{std::ranges::find_if(methods, &release_method::is_simple)};
+    const auto  node{how.made.as_opt<ast::node_id>()};
+    const auto& tree{a_.u_.source->ast};
+    if (!how.never_released || !how.part.empty() || simple == methods.end() || !node ||
+        !node->is<ast::decl_stmt>()) {
+        return {};
+    }
+    const auto end{tree.end_location_of(*node)};
+    const auto indent{std::string(tree.location_of(*node).column, ' ')};
+    const auto call{fmt::format("defer {}.{}();", how.name, simple->name)};
+    return {{.title = fmt::format("Release it with `{}`", call),
+             .edits = {fix_edit{.span        = {end, end},
+                                .replacement = fmt::format("\n{}{}", indent, call)}}}};
+}
+
+auto drops::first_use() const -> stdx::option<const instance_use&> {
+    if (!a_.fn_ || !a_.fn_->made_at) { return stdx::none; }
+    gsl::not_null<const instance_use*>          use{&a_.fn_->made_at.value()};
+    std::vector<gsl::not_null<const instance*>> seen;
+    while (use->by && use->by->made_at) {
+        const gsl::not_null<const instance*> maker{use->by.raw()};
+        if (std::ranges::contains(seen, maker)) { break; }
+        seen.emplace_back(maker);
+        use = &maker->made_at.value();
+    }
+    return *use;
+}
+
+auto drops::left_by(const pattern::node& node, gsl::span<const usize> covered)
+    -> result<stdx::option<const types::type&>> {
+    using enum pattern::node_kind;
+    using left = stdx::option<const types::type&>;
+    auto& type{*node.value_type};
+    if (node.kind == DEREF || !TRY(comp::drops{a_.comp_}.must_release(type, !a_.is_comptime()))) {
+        return left{};
+    }
+    for (const auto& site : node.captures) {
+        const bool kept{!match{a_}.capture_name(site.capture).empty()};
+        if (kept && site.capture.modifier.is_value()) { return left{}; }
+    }
+    const auto un{type.get_data().as_opt<types::union_t>()};
+    const auto st{type.get_data().as_opt<types::struct_t>()};
+    const auto parts{un   ? un->fields
+                     : st ? st->fields
+                          : gsl::span<const stdx::option<types::type&>>{}};
+    if (un && node.kind != VARIANT) {
+        // Any variant an earlier arm didn't take may be the one it holds
+        for (usize i{0}; i < parts.size(); ++i) {
+            if (std::ranges::contains(covered, i) || !parts[i]) { continue; }
+            if (TRY(comp::drops{a_.comp_}.must_release(*parts[i], !a_.is_comptime()))) {
+                return left{*parts[i]};
+            }
+        }
+        return left{};
+    }
+    const auto within{[&](usize i) {
+        const auto child{std::ranges::find(node.children, i, &pattern::child::index)};
+        return child == node.children.end() || !child->pattern
+                   ? stdx::option<const pattern::node&>{}
+                   : stdx::option<const pattern::node&>{*child->pattern};
+    }};
+    const auto left_in{[&](usize i, types::type& part) -> result<left> {
+        if (const auto inner{within(i)}) { return left_by(*inner, {}); }
+        return TRY(comp::drops{a_.comp_}.must_release(part, !a_.is_comptime())) ? left{part}
+                                                                                : left{};
+    }};
+    if (node.kind == VARIANT) {
+        return parts[node.index] ? TRY(left_in(node.index, *parts[node.index])) : left{};
+    }
+    if (st && node.kind == RECORD && !a_.comp_.ctx().must_release_types.contains(&type)) {
+        for (usize i{0}; i < parts.size(); ++i) {
+            if (!parts[i]) { continue; }
+            if (const auto found{TRY(left_in(i, *parts[i]))}) { return found; }
+        }
+        return left{};
+    }
+    if (const auto arr{type.get_data().as_opt<types::array>()}; arr && node.kind == ARRAY) {
+        for (usize i{0}; i < arr->len.known().value_or(0); ++i) {
+            if (const auto found{TRY(left_in(i, arr->underlying))}) { return found; }
+        }
+        return left{};
+    }
+    return left{type};
+}
+
+auto drops::ways_to_release(const types::type&              type,
+                            gsl::span<const release_method> methods,
+                            const source&                   src) -> std::string {
+    std::vector<std::string> quoted;
+    for (const auto& m : methods) { quoted.emplace_back(fmt::format("`{}`", m.name)); }
+    std::string called;
+    if (!quoted.empty()) {
+        const auto last{std::exchange(quoted.back(), {})};
+        quoted.pop_back();
+        called = quoted.empty() ? fmt::format("call {}", last)
+                                : fmt::format("call {} or {}", fmt::join(quoted, ", "), last);
+    }
+    const auto n{a_.comp_.nominal_of(type)};
+    const auto is{[&](std::string_view iface) {
+        if (!n) { return false; }
+        const auto found{unwrap{a_}.prelude_impl(*n->type, iface, src)};
+        return found && *found;
+    }};
+    if (!n || is("Future")) {
+        return called.empty() ? "`.await` it" : fmt::format("`.await` it, or {}", called);
+    }
+    if (is("Stream")) { return "take its items with `for`, or await `std.async.cancel_stream`"; }
+    return called.empty() ? "release it" : called;
+}
+
+auto drops::report_unreleased(const types::type& type, const let_go& how) -> void {
+    // The prelude hands values on for the rest, and only its `drop` lets one go on purpose
+    const bool in_prelude{a_.comp_.is_prelude_source(a_.u_)};
+    if (in_prelude &&
+        (!a_.fn_ || a_.u_.uir->string(a_.u_.uir->decl_at(a_.fn_->decl).name) != "drop")) {
+        return;
+    }
+    const auto& ctx{a_.comp_.ctx()};
+    const auto  found{unreleased_part(type)};
+    const auto& root{found ? *found : type};
+    const auto  shown{ctx.type_display_name(root)};
+    const auto  methods{release_methods(root)};
+    const auto  ways{ways_to_release(root, methods, how.made)};
+    const auto  what{
+        &root == &type
+            ? fmt::format("a '{}'", shown)
+            : fmt::format("a '{}', which holds a '{}'", ctx.type_display_name(type), shown)};
+    const auto message{
+        how.is_captured
+            ? fmt::format("The closure takes '{0}', {1} that must be released, but a call of it "
+                          "only borrows what it captured, so nothing in it could; lend it as "
+                          "`&mut {0}`, or pass it as an argument",
+                          how.name,
+                          what)
+        : how.is_overwritten
+            ? fmt::format("This writes over {}, which must be released first; {}, or "
+                          "take it with `std.mem.replace`",
+                          what,
+                          ways)
+        : how.name.empty()
+            ? fmt::format(
+                  "This makes {}, which must be released, and lets it go; {}, or hand it on",
+                  what,
+                  ways)
+            : fmt::format("'{0}{1}' is {2}, which must be released before it goes away; {3}, or "
+                          "hand it on with `move {0}{1}`",
+                          how.name,
+                          how.part,
+                          what,
+                          ways)};
+    std::vector<diagnostic_note> notes;
+    if (how.exit && a_.comp_.span_of(a_.u_, *how.exit) != a_.comp_.span_of(a_.u_, how.made)) {
+        notes.emplace_back(a_.comp_.located_note(a_.u_, *how.exit, "it is let go of here"));
+    }
+
+    // One let go of inside a generic is for whoever made the instance with this type to fix
+    const auto made{first_use()};
+    if (made && made->u.get() != &a_.u_) {
+        DISCARD(a_.comp_.report(
+            *made->u,
+            made->src,
+            sema::error::UNRELEASED_VALUE,
+            message,
+            a_.comp_.located_note(a_.u_, how.made, "the value is let go of by this")));
+        return;
+    }
+    DISCARD(a_.comp_.report(a_.u_,
+                            how.made,
+                            sema::error::UNRELEASED_VALUE,
+                            message,
+                            notes.empty() ? stdx::option<diagnostic_note>{}
+                                          : stdx::option<diagnostic_note>{notes.front()},
+                            release_fixes(how, methods)));
+}
+
 auto drops::drop_item(inst_id made, const source& src) -> result<void> {
     const auto& held{a_.values_.at(made)};
+    if (auto& type{a_.type_of(held)};
+        !a_.is_comptime() && TRY(comp::drops{a_.comp_}.must_release(type, !a_.is_comptime()))) {
+        report_unreleased(type, {.made = src});
+    }
     if (const auto known{held.as_opt<comptime_place>()}; known && a_.is_comptime()) {
         const auto at{*known};
         return drop_known(at, {}, src);
@@ -1056,6 +1440,9 @@ auto drops::analyze_drop_subject(inst_id inst) -> result<operand> {
         }
         const auto slot{storage_of(subject.value)};
         if (a_.is_comptime()) { continue; }
+        if (subject.let_go && !a_.terminated()) {
+            report_unreleased(*subject.let_go, {.made = a_.src_of(inst)});
+        }
         ASSERT(slot, "a tested temporary is kept in a slot");
         TRY(drop_rest(*slot, subject.taken, a_.src_of(inst)));
     }
@@ -1194,7 +1581,9 @@ auto drops::drop_replaced(inst_id inst, const place& slot) -> result<void> {
     if ((!payload && !TRY(needed(*slot.pointee))) || through_raw(lhs)) { return {}; }
     a_.may_drop_ = true;
     return emit_guarded(
-        slot, {.at = inst, .local = inst, .written = lhs, .is_payload = payload}, a_.src_of(inst));
+        slot,
+        {.at = inst, .local = inst, .type = slot.pointee, .written = lhs, .is_payload = payload},
+        a_.src_of(inst));
 }
 
 auto drops::drop_discarded(inst_id inst) -> result<void> {
@@ -1310,13 +1699,10 @@ auto drops::note_emitted(inst_id inst) -> void {
     a_.emitted_after_[inst].emplace_back(emission_point());
 }
 
-auto comp::drops::needed(types::type& type) -> result<bool> {
+auto comp::drops::settle_held(types::type& type) -> result<void> {
     // Resolving what a type holds is what marks each part that implements `Drop`
     std::vector<gsl::not_null<types::type*>> pending{&type};
     std::vector<gsl::not_null<types::type*>> seen;
-    if (const auto known{c_.needs_drop_.find(&type)}; known != c_.needs_drop_.end()) {
-        return known->second;
-    }
     while (!pending.empty()) {
         auto& next{*pending.back()};
         pending.pop_back();
@@ -1329,6 +1715,7 @@ auto comp::drops::needed(types::type& type) -> result<bool> {
         }
         if (const auto n{c_.nominal_of(next)}) {
             TRY(c_.require_fields(*n->owner, n->owner->uir->src_of(n->inst), next));
+            TRY(settle_release(*n));
         }
         if (const auto st{data.as_opt<types::struct_t>()}) {
             for (const auto field : st->fields) {
@@ -1346,9 +1733,91 @@ auto comp::drops::needed(types::type& type) -> result<bool> {
             }
         }
     }
+    return {};
+}
+
+auto comp::drops::needed(types::type& type) -> result<bool> {
+    if (const auto known{c_.needs_drop_.find(&type)}; known != c_.needs_drop_.end()) {
+        return known->second;
+    }
+    TRY(settle_held(type));
     const bool needs{types::needs_drop(c_.ctx_.drop_types, type)};
-    c_.needs_drop_.insert_or_assign(&type, needs);
+    if (!c_.release_cycle_) { c_.needs_drop_.insert_or_assign(&type, needs); }
     return needs;
+}
+
+auto comp::drops::must_release(types::type& type, bool frames) -> result<bool> {
+    TRY(settle_held(type));
+    return types::must_release(c_.ctx_.must_release_types, type, frames);
+}
+
+auto comp::drops::release_condition(const nominal& n) -> gsl::span<const inst_id> {
+    // The last body of an aggregate's record
+    gsl::span<const inst_id> last;
+    uir::each_operand(
+        *n.owner->uir, n.inst, [](ref) {}, [&](gsl::span<const inst_id> body) { last = body; });
+    return last;
+}
+
+auto comp::drops::mark_released(nominal& n) -> void {
+    if (!always_released(n)) {
+        const auto t{n.synthesized ? tag::str : n.owner->uir->tag_of(n.inst)};
+        if (t != tag::struct_decl && t != tag::union_decl && t != tag::enum_decl) { return; }
+        // One that asks about the types it holds waits until those are known
+        if (!release_condition(n).empty()) { n.release = nominal::release_state::UNKNOWN; }
+        return;
+    }
+    add_released(n);
+}
+
+auto comp::drops::add_released(const nominal& n) -> void {
+    const auto add{[&](const types::type& type) {
+        c_.ctx_.must_release_types.insert(&type);
+        c_.ctx_.drop_types.insert(&type);
+        c_.ctx_.move_only_types.insert(&type);
+    }};
+    add(*n.type);
+    for (const auto mut :
+         {types::mut::MUTABLE, types::mut::VOLATILE, types::mut::CONSTANT_VOLATILE}) {
+        auto key{n.type->get_key()};
+        key.set_mut(mut);
+        add(*c_.ctx_.pool[key]);
+    }
+}
+
+auto comp::drops::settle_release(nominal& n) -> result<void> {
+    using enum nominal::release_state;
+    if (n.release == SETTLED) { return {}; }
+    // A type that holds a list of itself is whatever its other parts make it
+    if (n.release == ASKING) {
+        c_.release_cycle_ = true;
+        return {};
+    }
+    const bool outer{std::exchange(c_.release_cycle_, false)};
+    n.release = ASKING;
+    analyzer a{c_, *n.owner};
+    a.enter(n);
+    const auto  body{release_condition(n)};
+    const auto& src{n.owner->uir->src_of(body.back())};
+    const auto  held{a.eval_comptime(body)};
+    if (!held) {
+        n.release = SETTLED;
+        return stdx::err{held.error()};
+    }
+    const auto known{a.comptime_value(*held)};
+    const auto answer{known ? known_as<bool>(c_.constants(), *known) : stdx::none};
+    if (!answer) {
+        n.release = SETTLED;
+        return c_.report(*n.owner,
+                         src,
+                         sema::error::ILLEGAL_ATTRIBUTE,
+                         "Attribute 'must_release' takes a 'bool' known at compile time");
+    }
+    if (*answer) { add_released(n); }
+    // An answer that counted on one still open is asked for again
+    n.release         = !*answer && c_.release_cycle_ && outer ? UNKNOWN : SETTLED;
+    c_.release_cycle_ = outer;
+    return {};
 }
 
 auto comp::drops::is_drop(const types::type& iface) -> bool {
@@ -1395,6 +1864,7 @@ auto comp::drops::mark(nominal& n) -> result<void> {
         c_.ctx_.move_only_types.insert(n.type);
         break;
     }
+    mark_released(n);
     return check_fields(n);
 }
 
@@ -1448,7 +1918,15 @@ auto comp::drops::check_covered(types::type& type) -> result<void> {
     return {};
 }
 
-auto comp::drops::check_impl(const impl_entry& entry) -> void {
+auto comp::drops::always_released(const nominal& n) -> bool {
+    const auto t{n.synthesized ? tag::str : n.owner->uir->tag_of(n.inst)};
+    if (t != tag::struct_decl && t != tag::union_decl && t != tag::enum_decl) { return false; }
+    record_reader rec{*n.owner->uir, n.owner->uir->data_of(n.inst).pl.extra};
+    const auto    marked{t == tag::enum_decl ? flags::ENUM_MUST_RELEASE : flags::AGG_MUST_RELEASE};
+    return (rec.u32_field() & marked) != 0;
+}
+
+auto comp::drops::check_impl(const impl_entry& entry, const types::type& target) -> void {
     const auto& u{*entry.owner};
     const auto& src{u.uir->src_of(entry.inst)};
     const auto  reported{[&](std::string message) {
@@ -1467,7 +1945,12 @@ auto comp::drops::check_impl(const impl_entry& entry) -> void {
                         "types are marked by it before anything is resolved");
     }
     if (!comp::impls{c_}.targets_nominal(entry)) {
-        reported("Only a struct, a union or an enum can implement `Drop`");
+        return reported("Only a struct, a union or an enum can implement `Drop`");
+    }
+    if (const auto n{c_.nominal_of(target)}; n && always_released(*n)) {
+        reported(fmt::format("'{}' is `@[must_release]`, so nothing lets go of it for `Drop` to "
+                             "run; keep the one that says how it is released",
+                             n->name));
     }
 }
 

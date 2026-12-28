@@ -24,6 +24,7 @@
 #include "gir/function.hh"
 #include "gir/instruction.hh"
 #include "gir/segment.hh"
+#include "init.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -117,6 +118,11 @@ class field_set {
         return without(other, *this).empty();
     }
 
+    // Every leaf there could be, however many a binding has
+    [[nodiscard]] static auto all() -> field_set {
+        return of({0, std::numeric_limits<usize>::max()});
+    }
+
     [[nodiscard]] auto ranges() const noexcept -> gsl::span<const range> { return ranges_; }
 
     [[nodiscard]] auto size() const noexcept -> usize {
@@ -143,6 +149,8 @@ struct binding_state {
     bool holed{false};
     // The fields every path here has written, by leaf, while it is not yet defined
     field_set written{};
+    // The fields that nothing has to release here, which were released or hold nothing to
+    field_set settled{};
 
     [[nodiscard]] auto operator==(const binding_state&) const noexcept -> bool = default;
 };
@@ -199,6 +207,14 @@ using pending    = ankerl::unordered_dense::map<inst_id, flow_state>;
     return *a == *b;
 }
 
+// What of a binding on one path nothing has to release, where it may hold no value at all
+[[nodiscard]] auto settled_on(const binding_state& held) -> field_set {
+    if (held.is != status::UNDEFINED) { return held.settled; }
+    auto none{field_set::without(field_set::all(), held.written)};
+    none.merge(held.settled);
+    return none;
+}
+
 [[nodiscard]] auto join(flow_state a, const flow_state& b) -> flow_state {
     if (!a) { return b; }
     if (!b) { return a; }
@@ -213,11 +229,17 @@ using pending    = ankerl::unordered_dense::map<inst_id, flow_state>;
                      : theirs.is == status::DEFINED
                          ? mine.written
                          : field_set::both(mine.written, theirs.written)};
-        mine = {.is      = undefined ? status::UNDEFINED : status::MAYBE,
+        // One both paths define owes what either does
+        const bool defined{mine.is == status::DEFINED && theirs.is == status::DEFINED};
+        auto       settled{field_set::both(settled_on(mine), settled_on(theirs))};
+        mine = {.is      = undefined ? status::UNDEFINED
+                           : defined ? status::DEFINED
+                                     : status::MAYBE,
                 .cause   = why.cause,
                 .moved   = why.moved,
                 .holed   = mine.holed || theirs.holed,
-                .written = std::move(written)};
+                .written = std::move(written),
+                .settled = std::move(settled)};
     }
     return a;
 }
@@ -295,6 +317,11 @@ class definedness {
     auto run(gsl::span<const inst_id> body) -> void {
         collect(body);
         for (const auto temp : a_.temps_) { track(temp); }
+        for (const auto& site : a_.drop_sites_) {
+            const bool local{names_value(inst_ref(site.local)) ||
+                             tracks_alloc(inst_ref(site.local))};
+            if (local && must_release(*site.type)) { track(site.local); }
+        }
         if (tracked_.empty() && !copies_matter_ && a_.drop_sites_.empty()) { return; }
         const auto reported{a_.comp_.report_count()};
         DISCARD(walk(body, at_entry()));
@@ -373,6 +400,11 @@ class definedness {
         if (fresh) { known->second = !types::is_move_only(marked_, type); }
         copies_matter_ = copies_matter_ || !known->second;
         return !known->second;
+    }
+
+    [[nodiscard]] auto must_release(const types::type& type) const -> bool {
+        // What a body that ran at compile time let go of was reported as it did
+        return !evaluated_ && types::must_release(a_.comp_.ctx().must_release_types, type);
     }
 
     // An immutable binding, which every use names directly
@@ -700,6 +732,9 @@ class definedness {
                 state[*binding] = declared_undefined(inst)
                                       ? binding_state{.is = status::UNDEFINED, .cause = inst}
                                       : binding_state{};
+                auto       rec{a_.record(inst)};
+                const auto init{rec.skip_str().skip_ref().ref_field()};
+                if (init) { settle_stored(inst_ref(inst), *init, state); }
             }
             return state;
         case tag::move:         take_out(inst, d.un.operand, state); return state;
@@ -709,13 +744,17 @@ class definedness {
             const auto future{*rec.ref_field()};
             if (move_only(future)) { hand_on(inst, future, state); }
             rec.skip_u32();
-            DISCARD(walk(rec.body_field(), state));
+            const auto cancel{rec.body_field()};
+            note_late_stop(cancel);
+            if (ran(cancel)) { DISCARD(walk(cancel, state)); }
             return state;
         }
         case tag::gen_yield: {
             auto rec{a_.record(inst)};
             rec.skip_ref();
-            DISCARD(walk(rec.body_field(), state));
+            const auto cancel{rec.body_field()};
+            note_late_stop(cancel);
+            if (ran(cancel)) { DISCARD(walk(cancel, state)); }
             return state;
         }
         case tag::gen_start: {
@@ -763,9 +802,12 @@ class definedness {
                 state[*binding] = is_undefined(d.bin.rhs)
                                       ? binding_state{.is = status::UNDEFINED, .cause = inst}
                                       : binding_state{};
+                settle_stored(d.bin.lhs, d.bin.rhs, state);
             } else if (const auto place{field_place_of(d.bin.lhs)};
                        place && !is_undefined(d.bin.rhs)) {
+                owe(*place, state);
                 write_field(*place, state);
+                settle_stored(d.bin.lhs, d.bin.rhs, state);
             }
             return state;
         case tag::ref_of:
@@ -796,8 +838,13 @@ class definedness {
             }
             return state;
         }
-        case tag::closure:    return capture(inst, std::move(state));
-        case tag::field_call: return call_method(inst, std::move(state));
+        case tag::closure:    check_kept_captures(inst); return capture(inst, std::move(state));
+        case tag::call:       settle_released(inst, state); return state;
+        case tag::field_call: {
+            auto called{call_method(inst, std::move(state))};
+            if (called) { settle_released(inst, *called); }
+            return called;
+        }
         case tag::break_to:
             leave(breaks_, *as_inst(d.bin.lhs), std::move(state));
             return stdx::none;
@@ -871,6 +918,45 @@ class definedness {
                 out = join(std::move(out), walk(nested, state));
             });
         return out;
+    }
+
+    // Whether a body that ran at compile time ran `cancel`, of which nothing is known otherwise
+    [[nodiscard]] auto ran(gsl::span<const inst_id> cancel) const -> bool {
+        return !evaluated_ ||
+               std::ranges::any_of(cancel, [&](inst_id inst) { return a_.values_.contains(inst); });
+    }
+
+    // Marks the frame of this body when stopping it runs `cancel`, a `defer` in which waits
+    auto note_late_stop(gsl::span<const inst_id> cancel) -> void {
+        if (evaluated_ || !a_.fn_ || !a_.fn_->generator || !waits_in(cancel)) { return; }
+        a_.fn_->generator->frame->get_data().as<types::frame_t>().storage->stops_late = true;
+    }
+
+    // Whether awaiting `future` could wait, which ending a stream that stops at once doesn't
+    [[nodiscard]] auto may_wait(ref future) const -> bool {
+        const auto type{a_.type_owned(future)};
+        const auto n{type ? a_.comp_.nominal_of(*type) : stdx::none};
+        const auto st{type ? type->get_data().as_opt<types::struct_t>() : stdx::none};
+        if (!n || !st || !a_.comp_.is_prelude_source(*n->owner)) { return true; }
+        const auto refers{[](const auto& field) {
+            return field && field->get_kind() == types::type_kind::REFERENCE;
+        }};
+        const auto ended{std::ranges::find_if(st->fields, refers)};
+        return ended == st->fields.end() || must_release(*types::pointee_of(**ended));
+    }
+
+    [[nodiscard]] auto waits_in(gsl::span<const inst_id> body) const -> bool {
+        return std::ranges::any_of(body, [&](inst_id inst) {
+            if (mod_.tag_of(inst) == tag::await_future) {
+                return may_wait(*a_.record(inst).ref_field());
+            }
+            bool waits{false};
+            each_operand(
+                inst,
+                [](ref) {},
+                [&](gsl::span<const inst_id> nested) { waits = waits || waits_in(nested); });
+            return waits;
+        });
     }
 
     // The one local that `body` hands on, none when it hands on another or a part of one too
@@ -1225,7 +1311,7 @@ class definedness {
                                   why)};
 
         // A copy inside a generic is the mistake of whoever made the instance with this type
-        const auto made{first_use()};
+        const auto made{drops{a_}.first_use()};
         if (made && made->u.get() != &a_.u_) {
             // A call that passes the value by value is told so there, which says it better
             if (a_.comp_.reported_at(
@@ -1246,20 +1332,6 @@ class definedness {
                                 message,
                                 stdx::none,
                                 std::move(fixes)));
-    }
-
-    // The call outside every generic that led to this body's instance, none for a plain function
-    [[nodiscard]] auto first_use() const -> stdx::option<const instance_use&> {
-        if (!a_.fn_ || !a_.fn_->made_at) { return stdx::none; }
-        gsl::not_null<const instance_use*>          use{&a_.fn_->made_at.value()};
-        std::vector<gsl::not_null<const instance*>> seen;
-        while (use->by && use->by->made_at) {
-            const gsl::not_null<const instance*> maker{use->by.raw()};
-            if (std::ranges::contains(seen, maker)) { break; }
-            seen.emplace_back(maker);
-            use = &maker->made_at.value();
-        }
-        return *use;
     }
 
     [[nodiscard]] auto name_of(usize binding) const -> std::string_view {
@@ -1538,6 +1610,234 @@ class definedness {
         return parts.empty() ? field_set{} : field_set::of({0, parts.front().size});
     }
 
+    // The leaves of the part at `path`, those of a binding tracked whole being all it could have
+    [[nodiscard]] auto owed_leaves(usize binding, const field_path& path) -> field_set {
+        if (path.empty() || layout_of(binding).empty()) { return field_set::all(); }
+        auto leaves{leaves_at(binding, path, true)};
+        return leaves.empty() ? field_set::all() : leaves;
+    }
+
+    // Nothing has to release the part at `path` anymore
+    auto settle(usize binding, const field_path& path, bindings& state) -> void {
+        if (layout_of(binding).empty() && !path.empty()) { return; }
+        state[binding].settled.merge(owed_leaves(binding, path));
+    }
+
+    // The part at `place` holds a value to release again
+    auto owe(const field_place& place, bindings& state) -> void {
+        auto& settled{state[place.binding].settled};
+        settled = field_set::without(settled, owed_leaves(place.binding, place.path));
+    }
+
+    // Whether a `type` holding variant `name` has nothing to release, as `.none` hasn't
+    [[nodiscard]] auto owes_nothing(const types::type& type, std::string_view name) const -> bool {
+        const auto un{type.get_data().as_opt<types::union_t>()};
+        const auto index{un ? index_of(un->field_names, name) : stdx::none};
+        return index && (!un->fields[*index] || !must_release(*un->fields[*index]));
+    }
+
+    // Whether field `index` of `type` defaults to a variant with nothing to release
+    [[nodiscard]] auto defaults_to_nothing(const types::type& type, usize index) const -> bool {
+        const auto n{a_.comp_.nominal_of(type)};
+        if (!n || n->synthesized) { return false; }
+        const auto  defaults{initializers{a_}.field_defaults(*n->type)};
+        const auto  body{defaults && index < defaults->size() ? (*defaults)[index].body
+                                                              : gsl::span<const inst_id>{}};
+        const auto& m{*n->owner->uir};
+        const auto  value{!body.empty() && m.tag_of(body.back()) == tag::yield
+                              ? as_inst(m.data_of(body.back()).un.operand)
+                              : stdx::none};
+        if (!value || m.tag_of(*value) != tag::implicit_access) { return false; }
+        const auto& field{*type.get_data().as<types::struct_t>().fields[index]};
+        return owes_nothing(field, m.string(m.data_of(*value).str));
+    }
+
+    // Settles the parts of `type` at `path` that `value` gives nothing to release
+    auto settle_given(usize              binding,
+                      field_path&        path,
+                      const types::type& type,
+                      ref                value,
+                      bindings&          state) -> void {
+        const auto inst{as_inst(value)};
+        if (!inst || !must_release(type)) { return; }
+        const auto t{mod_.tag_of(*inst)};
+        if (t == tag::implicit_access) {
+            if (owes_nothing(type, a_.literal_name(enum_literal{*inst}))) {
+                settle(binding, path, state);
+            }
+            return;
+        }
+        if (t == tag::call) {
+            // `.err(e)`, a variant given what it holds
+            const auto callee{*a_.record(*inst).ref_field()};
+            const auto named{as_inst(callee)};
+            if (named && mod_.tag_of(*named) == tag::implicit_access) {
+                settle_given(binding, path, type, callee, state);
+            }
+            return;
+        }
+        if (t == tag::init_struct) {
+            auto rec{a_.record(*inst)};
+            rec.skip_ref();
+            std::vector<std::pair<std::string_view, ref>> given;
+            for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+                const auto name{rec.str_field()};
+                given.emplace_back(name, *rec.ref_field());
+            }
+            if (given.size() == 1 && owes_nothing(type, given.front().first)) {
+                return settle(binding, path, state);
+            }
+            const auto st{type.get_data().as_opt<types::struct_t>()};
+            for (usize i{0}; st && i < st->fields.size(); ++i) {
+                if (!st->fields[i]) { continue; }
+                path.emplace_back<path_step>({.field = st->field_names[i]});
+                const auto written{std::ranges::find(
+                    given, st->field_names[i], &std::pair<std::string_view, ref>::first)};
+                if (written != given.end()) {
+                    settle_given(binding, path, *st->fields[i], written->second, state);
+                } else if (defaults_to_nothing(type, i)) {
+                    settle(binding, path, state);
+                }
+                path.pop_back();
+            }
+            return;
+        }
+        const auto held{a_.values_.find(*inst)};
+        const auto known{held == a_.values_.end() ? stdx::none : a_.comptime_value(held->second)};
+        if (known) { settle_known(binding, path, type, *known, state); }
+    }
+
+    // The same for a value known at compile time
+    auto settle_known(usize              binding,
+                      field_path&        path,
+                      const types::type& type,
+                      ip::index          value,
+                      bindings&          state) -> void {
+        const auto& pool{a_.comp_.constants()};
+        if (const auto active{known_as<ip::union_value>(pool, value)}) {
+            if (owes_nothing(type, active->active_field)) { settle(binding, path, state); }
+            return;
+        }
+        const auto st{type.get_data().as_opt<types::struct_t>()};
+        const auto agg{known_as<ip::aggregate_value>(pool, value)};
+        for (usize i{0}; st && agg && i < agg->elements.size() && i < st->fields.size(); ++i) {
+            if (!st->fields[i] || !agg->elements[i]) { continue; }
+            path.emplace_back<path_step>({.field = st->field_names[i]});
+            settle_known(binding, path, *st->fields[i], *agg->elements[i], state);
+            path.pop_back();
+        }
+    }
+
+    // Settles what of the place `target` names the value it is given has nothing to release in
+    auto settle_stored(ref target, ref value, bindings& state) -> void {
+        if (evaluated_ || a_.comp_.ctx().must_release_types.empty()) { return; }
+        const auto type{a_.type_owned(target)};
+        const auto whole{tracked(target)};
+        auto       place{whole ? field_place{.binding = *whole, .path = {}}
+                               : field_place_of(target).value_or(
+                                     field_place{.binding = order_.size(), .path = {}})};
+        if (!type || place.binding == order_.size()) { return; }
+        settle_given(place.binding, place.path, *type, value, state);
+    }
+
+    // Settles what the call at `inst` releases, which stays defined
+    auto settle_released(inst_id inst, bindings& state) -> void {
+        if (evaluated_ || a_.comp_.ctx().must_release_types.empty()) { return; }
+        for (const auto released : drops{a_}.released_by(inst)) {
+            if (const auto binding{tracked(released)}) {
+                settle(*binding, {}, state);
+            } else if (const auto place{field_place_of(released)}) {
+                settle(place->binding, place->path, state);
+            }
+        }
+    }
+
+    // A closure lends what it captured to each call, so nothing in it could release a value
+    auto check_kept_captures(inst_id inst) -> void {
+        const auto type{a_.type_owned(inst_ref(inst))};
+        const auto closure{type ? type->get_data().as_opt<types::closure_t>() : stdx::none};
+        if (!closure) { return; }
+        for (const auto& capture : closure->captures) {
+            const bool kept{capture.mode == types::capture_mode::VALUE ||
+                            capture.mode == types::capture_mode::OWNED};
+            if (!kept || !must_release(*capture.captured_type)) { continue; }
+            drops{a_}.report_unreleased(
+                *capture.captured_type,
+                {.made = mod_.src_of(inst), .name = capture.name, .is_captured = true});
+        }
+    }
+
+    // The parts of a `type` at `at` that must be released, each where it is marked
+    auto
+    released_parts(const types::type&                                                     type,
+                   field_path&                                                            at,
+                   bool                                                                   inside,
+                   std::vector<std::pair<field_path, gsl::not_null<const types::type*>>>& out) const
+        -> void {
+        if (!must_release(type)) { return; }
+        const auto st{type.get_data().as_opt<types::struct_t>()};
+        const bool marked{a_.comp_.ctx().must_release_types.contains(&type)};
+        const bool splits{st && st->field_names.size() == st->fields.size() &&
+                          std::ranges::none_of(st->fields, [](const auto& field) {
+                              return field && field->get_kind() == types::type_kind::FRAME;
+                          })};
+        if (!splits || (marked && !inside)) {
+            if (!marked || !inside) { out.emplace_back(at, &type); }
+            return;
+        }
+        for (usize i{0}; i < st->fields.size(); ++i) {
+            if (!st->fields[i]) { continue; }
+            at.emplace_back<path_step>({.field = st->field_names[i]});
+            released_parts(*st->fields[i], at, false, out);
+            at.pop_back();
+        }
+    }
+
+    // Reports what the drop at `site` lets go of that had to be released
+    auto check_released(const analyzer::drop_site& site,
+                        stdx::option<usize>        binding,
+                        const field_path&          path,
+                        const binding_state&       held) -> void {
+        if (!must_release(*site.type)) { return; }
+        if (site.when != analyzer::drop_site::state::ANY) {
+            if (site.let_go && reported_.insert(site.local).second) {
+                drops{a_}.report_unreleased(*site.let_go, {.made = mod_.src_of(site.local)});
+            }
+            return;
+        }
+        std::vector<std::pair<field_path, gsl::not_null<const types::type*>>> parts;
+        auto                                                                  at{path};
+        const bool own{!site.written && drops{a_}.releases_itself(site.local)};
+        released_parts(*site.type, at, own, parts);
+        for (const auto& [part, type] : parts) {
+            const bool owed{!binding || (verdict_of(*binding, held, part) != verdict::NEVER &&
+                                         !held.settled.contains(owed_leaves(*binding, part)))};
+            if (!owed) { continue; }
+            if (!reported_.insert(binding ? order_[*binding] : site.at).second) { return; }
+            const bool named{binding && !a_.temps_.contains(order_[*binding]) &&
+                             !is_hidden(name_of(*binding))};
+            const auto what{binding ? order_[*binding] : site.at};
+            return drops{a_}.report_unreleased(
+                *type,
+                {.made = mod_.src_of(site.written ? site.at : what),
+                 .name = named ? name_of(*binding) : std::string_view{},
+                 .exit = named && !site.written ? stdx::option<source>{mod_.src_of(site.at)}
+                                                : stdx::none,
+                 .is_overwritten = site.written.has_value(),
+                 .never_released = binding && held.is == status::DEFINED && held.settled.empty() &&
+                                   !released_somewhere(*binding),
+                 .part           = named ? spelled(part) : std::string{}});
+        }
+    }
+
+    // Whether some exit finds `binding` moved, released or in part so
+    [[nodiscard]] auto released_somewhere(usize binding) const -> bool {
+        return std::ranges::any_of(left_, [&](const auto& left) {
+            const auto& held{left.second[binding]};
+            return held.is != status::DEFINED || !held.settled.empty();
+        });
+    }
+
     // A write to a field defines it, and the binding once every field is
     auto write_field(const field_place& place, bindings& state) -> void {
         auto& held{state[place.binding]};
@@ -1548,11 +1848,14 @@ class definedness {
         // An array written at a runtime index is tracked whole, which no element write defines
         if (std::ranges::any_of(place.path, &path_step::runtime_index)) { return; }
         held.written.merge(leaves_at(place.binding, place.path, false));
-        if (held.written.contains(all_leaves(place.binding))) { held = {}; }
+        if (held.written.contains(all_leaves(place.binding))) {
+            held = {.settled = std::move(held.settled)};
+        }
     }
 
     // A borrow of a field, which a writable one defines unless the field was moved out
     auto lend_field(const field_place& place, inst_id at, bool writable, bindings& state) -> void {
+        if (writable) { owe(place, state); }
         if (state[place.binding].holed) { return read_field(place, at, state); }
         if (writable) { write_field(place, state); }
     }
@@ -1801,6 +2104,7 @@ class definedness {
         const auto leaves{leaves_at(place->binding, place->path, false)};
         if (held.is == status::DEFINED) { held.written = all_leaves(place->binding); }
         held.written = field_set::without(held.written, leaves);
+        held.settled.merge(leaves);
         held.is      = status::UNDEFINED;
         held.cause   = at;
         held.holed   = true;
@@ -1861,7 +2165,7 @@ class definedness {
         auto rec{a_.record(inst)};
         rec.skip_str();
         const bool unrolled{(rec.u32_field() & flags::UNROLL) != 0};
-        rec.skip_refs();
+        const auto iterables{rec.refs_field()};
         const auto body{rec.body_field()};
         const auto else_body{rec.body_field()};
 
@@ -1877,6 +2181,13 @@ class definedness {
 
         // An unrolled body is written out for each item, so what it writes is written after it
         if (unrolled) { head = std::move(last); }
+
+        // A loop that runs to its end has given away every item of an array it takes them from
+        for (const auto walked : iterables) {
+            const auto made{as_inst(walked)};
+            if (!head || !made || !a_.given_items_.contains(*made)) { continue; }
+            if (const auto binding{tracked(walked)}) { settle(*binding, {}, *head); }
+        }
 
         // A loop that runs to its end has written every element of an array it fills
         if (const auto filled{filled_by(inst)}; filled && head) { write_part(*filled, *head); }
@@ -2147,7 +2458,9 @@ class definedness {
                 if (temps.takes(inst, r)) { given.emplace_back(r); }
             },
             [](auto) {});
-        if (given.empty() || temps.passes_on(inst)) { return; }
+        // `.make()?` takes what the call made before it knows its type, as its failure leaves then
+        const bool waits{temps.passes_on(inst) && mod_.tag_of(inst) != tag::unwrap};
+        if (given.empty() || waits) { return; }
         take_parts(inst, given, state);
     }
 
@@ -2212,7 +2525,12 @@ class definedness {
                                       : verdict::NEVER)
                            : binding ? verdict_of(*binding, left->second[*binding], path)
                                      : verdict::ALWAYS};
-            if (how == verdict::NEVER) { a_.undropped_.insert(site_key(site)); }
+            if (how == verdict::NEVER) {
+                a_.undropped_.insert(site_key(site));
+            } else {
+                check_released(
+                    site, binding, path, binding ? left->second[*binding] : binding_state{});
+            }
             if (!site.written && mod_.tag_of(site.at) == tag::drops) {
                 auto& [at, end]{ends.try_emplace(site.local, site.at, how).first->second};
                 // The parts of one split up are dropped at one exit

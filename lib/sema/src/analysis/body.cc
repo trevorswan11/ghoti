@@ -668,7 +668,10 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
                 unrolled_owners_.insert_or_assign(inst, type.raw());
             }
         }
-        if (is_call) { drops{*this}.check_deferred(inst); }
+        if (is_call) {
+            drops{*this}.check_deferred(inst);
+            drops{*this}.note_released(inst);
+        }
         if (!is_comptime() && TRY(drops{*this}.may_drop(inst))) { drops{*this}.note_emitted(inst); }
         // A local declared again or assigned holds a value again
         if (!moved_.empty()) {

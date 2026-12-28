@@ -564,8 +564,20 @@ class generator {
     // What an errdefer captures: the residual, or in an `async fn` an `Option` of it
     [[nodiscard]] auto captured_residual(ref residual, ast::node_id at) -> ref;
     [[nodiscard]] auto await_expr(ast::node_id id, const ast::await_expr& node) -> ref;
-    // Whether a declaration is `@[move_only]`, reporting one the attribute can't apply to
-    [[nodiscard]] auto marks_move_only(const ast::decl_stmt& decl) -> bool;
+    // How a declaration's attributes say its type's values are released
+    struct ownership_marks {
+        bool                           move_only{false};    // `@[move_only]`
+        bool                           must_release{false}; // `@[must_release]`, with no condition
+        stdx::option<ast::expr_handle> released_when{};     // the condition of one that has it
+    };
+    // What marks a declaration has, reporting each that can't apply to it
+    [[nodiscard]] auto marks_of(const ast::decl_stmt& decl) -> ownership_marks;
+    // Reports a `@[releases]` on something that can't release the value it is given
+    auto check_releases(const stdx::option<ast::attribute_list>& on,
+                        stdx::option<ast::type_modifier>         given,
+                        bool                                     is_param) -> void;
+    // Lowers the condition of a `@[must_release(...)]` in the scope of the aggregate it marks
+    [[nodiscard]] auto release_condition(const ownership_marks& marks) -> std::vector<inst_id>;
     // `move x`, whose operand must name a local or a parameter of the function it is in
     [[nodiscard]] auto move_expr(ast::node_id id, const ast::move_expr& node) -> ref;
     [[nodiscard]] auto awaits_in_async(ast::node_id id) -> bool;
@@ -796,15 +808,15 @@ class generator {
     std::string_view      pending_type_name_;     // the declaration an aggregate value initializes
     stdx::option<binding> pending_own_type_;      // that declaration's name, when it is a body's
     bool                  pending_pinned_{false}; // the struct it initializes is `@[pinned]`
-    bool pending_move_only_{false}; // the aggregate being lowered next is `@[move_only]`
+    ownership_marks       pending_marks_;         // the marks of the aggregate being lowered next
     bool pending_declared_{false};  // the struct it initializes is `@[layout(.declared)]`
     // The interfaces the aggregate being lowered next derives, and those a function's returns do
     std::vector<ast::expr_handle> pending_derives_;
     std::vector<ast::expr_handle> pending_fn_derives_;
     std::vector<ast::expr_handle> returned_derives_;
     bool                          derives_returned_{false}; // a `return` took the function's
-    bool pending_fn_move_only_{false}; // the function being lowered next is `@[move_only]`
-    bool move_only_returns_{false};    // the function being lowered marks what it returns
+    ownership_marks               pending_fn_marks_; // the marks of the function being lowered next
+    ownership_marks returned_marks_; // what the function being lowered marks its result with
     stdx::option<std::string_view> pending_label_; // a label waiting for the loop it names
     // The locals whose initializers are being lowered, named before they are bound
     std::vector<std::pair<std::string_view, source_location>> initializing_;

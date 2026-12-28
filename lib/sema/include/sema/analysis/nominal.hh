@@ -65,6 +65,13 @@ struct nominal {
     bool synthesized{false};
     // A built struct's field defaults, by field
     std::vector<stdx::option<ip::index>> synthetic_defaults{};
+    // Whether the condition of its `@[must_release(...)]` still has to be evaluated
+    enum class release_state : u8 {
+        SETTLED,
+        UNKNOWN,
+        ASKING,
+    };
+    release_state release{release_state::SETTLED};
     // A frozen analysis made it, so an analysis layered over that one must not write it
     bool sealed{false};
 };

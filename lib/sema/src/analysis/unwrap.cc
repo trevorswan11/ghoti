@@ -437,8 +437,10 @@ auto unwrap::note_taken(const stdx::option<ast::capture_t>& capture, types::type
     // `|_|` keeps nothing, so what it stands for stays with the value tested
     const bool named{capture && tree.get_as_opt<ast::identifier_expr>(capture->payload)};
     const bool taken{named && capture->modifier.is_value() && TRY(drops{a_}.needed(captured))};
+    const bool left{!taken && TRY(comp::drops{a_.comp_}.must_release(captured, !a_.is_comptime()))};
     for (auto& subject : a_.subject_scopes_.back().subjects) {
         subject.taken.clear();
+        subject.let_go = left ? stdx::option<const types::type&>{captured} : stdx::none;
         if (taken) { subject.taken.emplace_back(); }
     }
     return {};

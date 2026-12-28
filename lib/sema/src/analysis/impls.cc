@@ -1730,7 +1730,9 @@ auto comp::impls::check_impl_coherence() -> void {
     std::vector<conflict> conflicts;
     // The impls of interfaces only the compiler answers, and whether each is of `Copy`
     std::vector<std::pair<gsl::not_null<const impl_entry*>, bool>> answered_impls;
-    std::vector<gsl::not_null<const impl_entry*>>                  drop_impls;
+    // Each impl of `Drop`, and what it is for
+    std::vector<std::pair<gsl::not_null<const impl_entry*>, gsl::not_null<const types::type*>>>
+        drop_impls;
 
     // A layer builds the patterns of its own impls and compares them with every other
     if (c_.impls_.size() == c_.inherited_impls_) { return; }
@@ -1786,7 +1788,7 @@ auto comp::impls::check_impl_coherence() -> void {
                 answered_impls.emplace_back(entry, comp::markers{c_}.is_copy(**iface));
                 continue;
             }
-            if (comp::drops{c_}.is_drop(**iface)) { drop_impls.emplace_back(entry); }
+            if (comp::drops{c_}.is_drop(**iface)) { drop_impls.emplace_back(entry, *target); }
             patterns.emplace_back(pattern{
                 .entry = entry, .target = *target, .iface = *iface, .vars = std::move(vars)});
             fresh.insert(entry);
@@ -1880,15 +1882,15 @@ auto comp::impls::check_impl_coherence() -> void {
         }
     });
 
-    for (const auto entry : drop_impls) { comp::drops{c_}.check_impl(*entry); }
+    for (const auto& [entry, target] : drop_impls) { comp::drops{c_}.check_impl(*entry, *target); }
     for (const auto& [entry, copies] : answered_impls) {
         const auto& u{*entry->owner};
         if (!copies) {
             DISCARD(c_.report(u,
                               u.uir->src_of(entry->inst),
                               sema::error::ILLEGAL_DROP_IMPL,
-                              "The compiler answers `NeedsDrop` from what a type is; implement "
-                              "`Drop` to give it something to release"));
+                              "The compiler answers this from what a type is; implement `Drop` to "
+                              "give it something to release, or mark it `@[must_release]`"));
             continue;
         }
         DISCARD(c_.report(

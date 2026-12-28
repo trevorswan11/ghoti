@@ -51,6 +51,37 @@ impl std.Drop for Mapping {
 		<li>A value given to <code>{ "std.mem.forget(move x)" }</code>, which leaks it on purpose</li>
 	</ul>
 	<p><code>{ "Allocator.alloc(T, n)" }</code> is refused where <code>T</code> has something to release, since assigning to an item would drop whatever the memory held. <code>{ "alloc_uninit" }</code> gives a pointer to write through.</p>
+	<h2>Values That Must Be Released</h2>
+	<p>Some releases can't happen quietly: a task has to be waited for, and a flush can fail. <code>{ "@[must_release]" }</code> on a struct, a union or an enum makes it an error to let one of its values go, <code>{ "UNRELEASED_VALUE" }</code>.</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `@[must_release] const Upload = struct {
+    fd: i32,
+
+    pub const finish = fn(self): std.Result(void, Error) { ... };
+    pub const abandon = fn(self): void { ... };
+};
+
+const send = fn(path: []u8): std.Result(void, Error) {
+    let up = start(path)?;
+    errdefer up.abandon();     // without it, a failing write lets 'up' go
+    write_all(&up)?;
+    return up.finish();
+};` }
+		</code>
+	</pre>
+	<ul>
+		<li>A value is released by moving it on: a <code>move</code>, a <code>return</code>, or a method that takes <code>self</code> by value. A type's own method with a by-value <code>self</code> is where its release happens, so nothing is asked of it there</li>
+		<li><code>{ "@[releases]" }</code> marks a method that releases through <code>{ "&mut self" }</code>, after which the value stays defined, or a <code>{ "&mut" }</code> parameter a function releases. On an interface's method it holds for every impl</li>
+		<li>Every way out counts: the end of the scope, <code>return</code>, <code>break</code>, a failing <code>?</code>, and an <code>.await</code> or a <code>yield</code>, where a cancel may leave. A <code>defer</code> that always releases covers them all, and an <code>errdefer</code> the failing ones</li>
+		<li>Assigning over a value and discarding it with <code>{ "_ =" }</code> are errors too, as is <code>{ "std.drop" }</code></li>
+		<li>The mark makes the type move-only, and spreads to whatever holds one: a struct, an array, an <code>Option</code>. Each part may be released on its own, and one that holds <code>{ ".none" }</code> owes nothing</li>
+		<li>It takes a condition, so that a container follows its items: <code>{ "@[must_release(@implements(T, std.MustRelease))]" }</code>. <code>{ "std.MustRelease" }</code> asks whether a type is marked or holds one that is</li>
+		<li>A type is marked or implements <code>std.Drop</code>, not both, unless the mark has a condition</li>
+		<li>A future or a generator must be released when it holds such a value where it waits, or when one of its <code>defer</code>s waits. One that was given such a value starts its body even if it is cancelled first, so that the body can release it</li>
+		<li>A closure can't take one with <code>move</code>, since a call only borrows what the closure captured</li>
+		<li><code>{ "std.async.retire(move f)" }</code> lets go of a future that was polled by hand until it finished</li>
+	</ul>
 	<h2>Seeing It</h2>
 	<ul>
 		<li><code>{ "defer std.drop(move x)" }</code> beside the declaration of <code>x</code> is the warning <code>redundant-drop</code>, with a fix that removes it</li>

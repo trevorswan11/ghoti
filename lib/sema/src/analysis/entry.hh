@@ -81,6 +81,8 @@ class entry {
         -> stdx::option<result<operand>>;
     // Whether a call to `fn` may drop its result
     [[nodiscard]] auto is_discardable(instance& fn) -> bool;
+    // Whether a call to `fn` releases the value it is called on
+    [[nodiscard]] auto is_releasing(const instance& fn) -> bool;
     // Whether `fn` is `@[testing]` or written in a test or such a function, so it may end a test
     [[nodiscard]] static auto is_testing(const instance& fn) -> bool;
     // Whether `fn` is `@[track_caller]`, so a call passes it the caller's location last
@@ -92,6 +94,13 @@ class entry {
     [[nodiscard]] auto test_units() const -> std::vector<bool>;
     // Analyzes a `test` block into a test function
     auto analyze_test(const unit& u, decl_id decl) -> void;
+
+  private:
+    // Whether `fn` or the interface member it implements has the attribute `lists` looks for
+    template <typename Lists>
+    [[nodiscard]] auto says(const instance& fn,
+                            bool sema::resolved_attributes::* resolved,
+                            const Lists&                      lists) -> bool;
 
   private:
     compilation& c_;

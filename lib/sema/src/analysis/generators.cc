@@ -250,8 +250,11 @@ auto comp::generators::settle_on_demand(instance& fn) -> void {
 
 auto comp::generators::analyze_generator(instance& fn, gir::function& constructor) -> result<void> {
     auto&       gen{*fn.generator};
+    auto&       own_frame{*gen.frame->get_data().as<types::frame_t>().storage};
+    own_frame.analyzing = true;
+    const auto  done{gsl::finally([&] { own_frame.analyzing = false; })};
     const auto& src{fn.owner->uir->src_of(fn.func)};
-    // A closure's environment is an argument like any other, kept in the frame first
+    // A closure's environment is an argument like any other, own_frame in the frame first
     std::vector<gsl::not_null<types::type*>> arguments;
     if (fn.env) { arguments.emplace_back(fn.type->get_data().as<types::function>().params[0]); }
     arguments.insert(arguments.end(), fn.params.begin(), fn.params.end());
@@ -415,6 +418,12 @@ auto generators::mark_finished() -> void {
 auto generators::analyze_gen_start(inst_id inst) -> result<operand> {
     const auto cancel_body{a_.record(inst).body_field()};
     if (!a_.generating_) { return a_.void_value(); }
+    // One given something to release by hand does so in its body, which even a cancelled one starts
+    for (const auto param : a_.fn_->params) {
+        if (!TRY(comp::drops{a_.comp_}.must_release(*param, !a_.is_comptime()))) { continue; }
+        a_.generating_->drops_at_start = true;
+        return a_.void_value();
+    }
     if (a_.is_comptime()) {
         if (!a_.frame_body_ || !a_.frame_cancelling_) { return a_.void_value(); }
         DISCARD(TRY(a_.analyze_body(cancel_body)));
@@ -963,6 +972,8 @@ auto generators::comptime_await(ref                      operand_ref,
 
     // One awaited by value ends with its `.await`, whichever way that goes
     const auto end_future{[&] -> result<void> {
+        // Awaiting it released it
+        if (!refers) { drops{a_}.settle_known(*place); }
         return refers ? result<void>{} : drops{a_}.drop_known(*place, {}, src);
     }};
     // A pending poll suspends to poll again, or to cancel once the resume says so
