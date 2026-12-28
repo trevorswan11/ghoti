@@ -223,6 +223,8 @@ class function {
     //
     // Code after a diverging expression is still emitted into a segment nothing branches to.
     [[nodiscard]] auto reachable_segments() const -> std::vector<bool>;
+    // Empties the segments nothing reaches, so what only they used can go
+    auto clear_unreachable() -> void;
     // The reachable segments in reverse postorder, so what a local is read by follows what sets it
     [[nodiscard]] auto ordered_segments() const -> std::vector<segment_id>;
 

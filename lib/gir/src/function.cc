@@ -40,6 +40,15 @@ auto function::split_segment(segment_id id, usize at) -> segment_id {
     return rest.get_id();
 }
 
+auto function::clear_unreachable() -> void {
+    const auto reachable{reachable_segments()};
+    for (usize i{0}; i < segments_.size(); ++i) {
+        if (reachable[i]) { continue; }
+        segments_[i]->get_instructions().clear();
+        segments_[i]->append({.kind = instruction_kind::UNREACHABLE});
+    }
+}
+
 auto function::reachable_segments() const -> std::vector<bool> {
     const auto&       segments{get_segments()};
     std::vector<bool> reachable(segments.size(), false);

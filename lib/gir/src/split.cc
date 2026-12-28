@@ -343,8 +343,9 @@ class splitter {
              function&          out,
              const frame_types& factory,
              finished_value     finished,
-             measure_fn         measure)
-        : body_{body}, out_{out}, types_{factory}, finished_{std::move(finished)},
+             measure_fn         measure,
+             start_mode         start)
+        : body_{body}, out_{out}, types_{factory}, finished_{std::move(finished)}, start_{start},
           measure_{std::move(measure)}, plan_{body}, state_type_{factory.int_type(32, false)},
           address_type_{factory.mut_pointer(factory.int_type(8, false))},
           usize_type_{factory.builtin(types::type_kind::USIZE)},
@@ -564,12 +565,13 @@ class splitter {
                                     constant(FRAME_FINISHED, state_type_)));
         DISCARD(builder_.emit_return(finished_(builder_)));
 
+        targets.emplace_back(FRAME_FINISHED, finish.get_id());
+        if (start_ == start_mode::RUNS) { return; }
         auto& start{out_.add_segment()};
         builder_.set_segment(start);
         DISCARD(builder_.emit_cond_goto(
             value{cancelling.id, cancelling.type}, finish.get_id(), targets.front().second));
         targets.front().second = start.get_id();
-        targets.emplace_back(FRAME_FINISHED, finish.get_id());
     }
 
     // A kept read loads its frame field, and a slice parameter's field stands for its spill slot
@@ -664,6 +666,7 @@ class splitter {
     function&                                          out_;
     const frame_types&                                 types_;
     finished_value                                     finished_;
+    start_mode                                         start_;
     measure_fn                                         measure_;
     frame_plan                                         plan_;
     builder                                            builder_;
@@ -688,9 +691,10 @@ auto split(const function&       body,
            function&             out,
            const frame_types&    factory,
            const finished_value& finished,
-           const measure_fn&     measure) -> split_frame {
+           const measure_fn&     measure,
+           start_mode            start) -> split_frame {
     PROFILE_FUNCTION();
-    return splitter{body, out, factory, finished, measure}.run();
+    return splitter{body, out, factory, finished, measure, start}.run();
 }
 
 } // namespace ghoti::gir

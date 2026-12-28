@@ -604,6 +604,8 @@ class generator {
         usize        height;
         usize        first; // the marker's place in its body
     };
+    // Whether `inst` may make a value nothing names
+    [[nodiscard]] auto may_make_temporary(inst_id inst) const -> bool;
     // Begins a statement or a condition, whose temporaries go as `close_temps` ends it
     [[nodiscard]] auto open_temps(ast::node_id at) -> stdx::option<temps_mark>;
     // `carried` goes on past the end, and with `keeps` is a temporary of whatever is around it

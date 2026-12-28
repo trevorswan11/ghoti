@@ -67,11 +67,18 @@ struct measured {
 // Measures a kept type, none for one that can't be yet, which then shares no space
 using measure_fn = std::function<stdx::option<measured>(const types::type&)>;
 
+// Whether `body` looks at `cancelling` itself as it starts, or a frame cancelled then just finishes
+enum class start_mode : u8 {
+    FINISHES,
+    RUNS,
+};
+
 // Writes `body(frame, cancelling, passed..., kept...)` as `out(frame, cancelling, passed...)`
 [[nodiscard]] auto split(const function&       body,
                          function&             out,
                          const frame_types&    factory,
                          const finished_value& finished = {},
-                         const measure_fn&     measure  = {}) -> split_frame;
+                         const measure_fn&     measure  = {},
+                         start_mode            start    = start_mode::FINISHES) -> split_frame;
 
 } // namespace ghoti::gir

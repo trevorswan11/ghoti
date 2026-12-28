@@ -882,6 +882,16 @@ auto generator::lower_function(ast::node_id                        id,
         announce_later(statements);
         const body_guard guard{*this, body};
 
+        // Cancelled before its first step, the frame still owns what it was called with
+        if ((generator || async_fn) && defer_height() != 0) {
+            std::vector<inst_id> cancel;
+            {
+                const body_guard in_cancel{*this, cancel};
+                emit_defers(0, stdx::none);
+            }
+            DISCARD(add_pl(tag::gen_start, writer().body_field(cancel), id));
+        }
+
         // An `n = e` capture is a name of the body's own, whose value comes from where it's made
         for (usize i{0}; i < fn.captures.size(); ++i) {
             const auto& entry{fn.captures[i]};

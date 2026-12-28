@@ -326,7 +326,7 @@ TEST_CASE("A closure captures what it writes by reference, the rest by value") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %46 = func conv=AUTO
+        %47 = func conv=AUTO
             ret {
                 yield @i32_type
             }
@@ -377,10 +377,11 @@ TEST_CASE("A closure captures what it writes by reference, the rest by value") {
                 %41 = load %2
                 %42 = add %40, %41
                 %43 = drop_temps temps=%39, carried=(%42)
+                %44 = drops carried=%42, locals=(%21, %9)
                 ret %42
-                %45 = drop_temps temps=%39, flags=ends
+                %46 = drop_temps temps=%39, flags=ends
             }
-        yield %46
+        yield %47
     }
 )");
 }

@@ -562,6 +562,13 @@ auto analyzer::field_value(ref object_ref, std::string_view name, const source& 
         return load_comptime(field.as<comptime_place>());
     }
 
+    // An immutable binding with memory of its own is read there
+    if (const auto at{object.as_opt<comptime_place>()}) {
+        const auto field{TRY(comptime_field_place(*at, name, src))};
+        const auto place{field.as_opt<comptime_place>()};
+        return place ? load_comptime(*place) : field;
+    }
+
     // A known address's field at compile time is the field of the value it holds
     if (is_comptime() && types::pointee_of(type_of(object))) {
         if (const auto referent{TRY(comptime_referent(object, src))}) {
@@ -1382,10 +1389,29 @@ auto analyzer::writable_place(ref operand_ref, const operand& target, const sour
     return TRY(address_of(operand_ref, src)).is_mutable;
 }
 
+auto analyzer::addressed_operand(ref operand_ref, const source& src) -> result<operand> {
+    const auto call{as_inst(operand_ref)};
+    if (!is_comptime() || !call || mod().tag_of(*call) != tag::builtin) {
+        return resolve(operand_ref, src);
+    }
+    auto rec{record(*call)};
+    if (static_cast<syntax::builtin_t>(rec.u32_field()) != syntax::builtin_t::FIELD) {
+        return resolve(operand_ref, src);
+    }
+
+    // `@field(x, name)` lowers as a read, so what is addressed is found as `x.name` finds it
+    const auto args{rec.refs_field()};
+    TRY(expect_arity(args, 2, src));
+    const auto name{TRY(field_name_of(args[1], src))};
+    const auto object{as_inst(args[0])};
+    const bool loads{object && mod().tag_of(*object) == tag::load};
+    return field_ptr(*call, loads ? mod().data_of(*object).un.operand : args[0], name, false, src);
+}
+
 auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
     -> result<operand> {
     // `&mut?` takes the mutability of what it refers to, so it never requires a mutable place
-    auto       target{TRY(resolve(operand_ref, src))};
+    auto       target{TRY(addressed_operand(operand_ref, src))};
     const bool is_mut{
         (bits & flags::MUT) != 0 && (bits & flags::POLY) == 0 &&
         ((bits & flags::LENIENT) == 0 || TRY(writable_place(operand_ref, target, src)))};

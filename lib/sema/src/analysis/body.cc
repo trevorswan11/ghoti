@@ -304,10 +304,7 @@ auto analyzer::analyze_function() -> result<void> {
             may_drop_ = may_drop_ || dropped;
             const auto spilled{spill(value, type, true)};
             values_.insert_or_assign(
-                param,
-                slot_value{.address    = spilled.address,
-                           .type       = &type,
-                           .is_mutable = !dropped || (param_flags & flags::PARAM_WRITTEN) != 0});
+                param, slot_value{.address = spilled.address, .type = &type, .is_mutable = true});
         } else {
             values_.insert_or_assign(param, value);
         }
@@ -412,6 +409,30 @@ auto analyzer::analyze_function() -> result<void> {
     return {};
 }
 
+auto analyzer::stays_where_it_is(ref tested) const -> bool {
+    const auto type{type_held(tested)};
+    if (type && type->get_kind() == types::type_kind::REFERENCE) { return true; }
+    const auto inst{as_inst(tested)};
+    if (!inst) { return false; }
+    switch (mod().tag_of(*inst)) {
+    case tag::load:
+    case tag::deref:
+    case tag::capture:
+    case tag::field_val:
+    case tag::field_ptr:
+    case tag::elem_val:
+    case tag::elem_ptr:  return true;
+    default:             return false;
+    }
+}
+
+auto analyzer::type_owned(ref r) const -> stdx::option<const types::type&> {
+    const auto inst{as_inst(r)};
+    const auto owned{inst ? unrolled_owners_.find(*inst) : unrolled_owners_.end()};
+    if (owned != unrolled_owners_.end()) { return *owned->second; }
+    return type_held(r);
+}
+
 auto analyzer::type_held(ref r) const -> stdx::option<const types::type&> {
     const auto inst{as_inst(r)};
     const auto held{inst ? values_.find(*inst) : values_.end()};
@@ -462,6 +483,15 @@ auto analyzer::forget_untyped_target(inst_id failed) -> void {
     values_.erase(held);
     failed_.insert(*target);
 }
+
+namespace {
+
+// Whether `t` only says where values are dropped
+[[nodiscard]] constexpr auto is_drop_step(tag t) noexcept -> bool {
+    return t == tag::drops || t == tag::temps || t == tag::drop_temps || t == tag::drop_subject;
+}
+
+} // namespace
 
 auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
     const bool hintless{std::exchange(hintless_body_, false)};
@@ -547,6 +577,10 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         }
         if (mod().tag_of(inst) == tag::str) { continue; }
         if (mod().tag_of(inst) == tag::yield) {
+            if (is_comptime()) {
+                TRY(drops{*this}.keep_known(mod().data_of(inst).un.operand));
+                TRY(drops{*this}.take_known(inst, false));
+            }
             const auto& d{mod().data_of(inst)};
             const auto  yielded{TRY(resolve(d.un.operand, src_of(inst)))};
             if (may_drop_ && !is_comptime()) { drops{*this}.note_emitted(inst); }
@@ -566,10 +600,13 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
                 rest, [&](inst_id after) { return ends_arm(mod().tag_of(after)); });
         }
 
+        const bool known_temps{is_comptime() && !temp_scopes_.empty()};
+        if (known_temps) { TRY(drops{*this}.take_known(inst, false)); }
         const auto reached{comp_.compile_errors_reached()};
         auto       value{tested_calls_.contains(inst) ? tested_call(inst) : analyze_inst(inst)};
         if (!value) {
-            failed_.insert(inst);
+            // One tried at compile time that needs the running program is analyzed again for it
+            if (!is_comptime() || value.error() != stop::RUNTIME) { failed_.insert(inst); }
             forget_untyped_target(inst);
             // Failed instructions poison dependents so other errors report; `@compileError` halts
             if (is_comptime() || comp_.compile_errors_reached() != reached) {
@@ -605,8 +642,18 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         }
 
         // A memory builtin's buffer view sits on its argument, which was typed as itself
-        if (comp_.indexing(u_) && mod().tag_of(inst) != tag::mem_view) {
+        // Nor does a drop have the type of the local it is found at
+        if (comp_.indexing(u_) && mod().tag_of(inst) != tag::mem_view &&
+            !is_drop_step(mod().tag_of(inst))) {
             lsp_index{*this}.note_type(inst, *value);
+        }
+        if (known_temps) {
+            values_.insert_or_assign(inst, *value);
+            TRY(drops{*this}.take_known(inst, true));
+        }
+        if (is_comptime() &&
+            (mod().tag_of(inst) == tag::let_value || mod().tag_of(inst) == tag::store)) {
+            TRY(drops{*this}.take_apart_known(inst));
         }
         if (!temp_scopes_.empty()) {
             const auto at{static_cast<usize>(std::ranges::find(body, inst) - body.begin())};
@@ -614,6 +661,13 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             if (!value) { return stdx::err{value.error()}; }
         }
         values_.insert_or_assign(inst, std::move(*value));
+        // Another turn of an `unroll` may give this another type
+        if (!unrolling_.empty() && !comp_.ctx().move_only_types.empty()) {
+            const auto type{type_held(inst_ref(inst))};
+            if (type && types::is_move_only(comp_.ctx().move_only_types, *type)) {
+                unrolled_owners_.insert_or_assign(inst, type.raw());
+            }
+        }
         if (!is_comptime() && TRY(drops{*this}.may_drop(inst))) { drops{*this}.note_emitted(inst); }
         // A local declared again or assigned holds a value again
         if (!moved_.empty()) {
@@ -780,6 +834,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::dyn_type:        return dyn_objects{*this}.analyze_dyn_type(inst);
     case tag::bound_type:      return dyn_objects{*this}.analyze_bound_type(inst);
     case tag::negated_type:    return dyn_objects{*this}.analyze_negated_type(inst);
+    case tag::gen_start:       return generators{*this}.analyze_gen_start(inst);
     case tag::gen_yield:       return generators{*this}.analyze_gen_yield(inst);
     case tag::await_future:    return generators{*this}.analyze_await_future(inst);
     case tag::await_iterables: return generators{*this}.analyze_await_iterables(inst);

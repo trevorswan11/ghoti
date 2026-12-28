@@ -1127,6 +1127,12 @@ auto generator::mutable_copy(std::string_view name, ref bound, ast::node_id at, 
         writer().str_field(name).ref_field(stdx::option<ref>{}).body_field(std::vector<inst_id>{}),
         at)};
     DISCARD(add_bin(tag::store, slot, bound, at));
+    // The copy is all the program can name, so it alone is dropped
+    if (!functions_.empty()) {
+        std::erase_if(functions_.back().defers, [&](const defer_entry& entry) {
+            return entry.kind == pending_kind::LOCAL && entry.made == bound;
+        });
+    }
     note_declared(at);
     DISCARD(declare(name,
                     location_of(at),
@@ -1691,6 +1697,12 @@ auto generator::lower_node(ast::node_id id, const ast::for_loop_expr& node) -> r
         const auto        height{defer_height()};
         {
             const body_guard guard{*this, body};
+            // An iterator's item is dropped with the turn, but for what a capture takes of it
+            if (std::ranges::any_of(node.iterables, [](ast::expr_handle h) {
+                    return !ast::node_id{h}.is<ast::range_expr>();
+                })) {
+                push_subject(inst, 0, id);
+            }
             for (u32 slot{0}; slot < node.captures.size(); ++slot) {
                 bind_capture(node.captures[slot], slot, id);
             }
@@ -1774,6 +1786,8 @@ auto generator::for_await(ast::node_id id, const ast::for_loop_expr& node) -> re
                                          .body_field(std::vector<inst_id>{}),
                                      id)};
         DISCARD(add_bin(tag::store, slot, prelude_call(id, "for_cursors", cursors), id));
+        // What the cursors still hold is dropped once they have ended
+        push_drop(slot);
         functions_.back().defers.emplace_back<defer_entry>(
             {.stmt = id, .visible_seq = seq_, .cursors = slot});
 
@@ -1819,8 +1833,20 @@ auto generator::for_await(ast::node_id id, const ast::for_loop_expr& node) -> re
 
 // Each capture of a `for (...) |x| .await` is a copy of its iterable's item in the pass's tuple
 auto generator::bind_items(const ast::for_loop_expr& node, ast::node_id id) -> void {
-    const auto items{
+    const auto pass{
         add_pl(tag::bind, writer().str_field(std::string_view{}).u32_field(0).u32_field(0), id)};
+    const auto local{[&](std::string_view name, ref value, ast::node_id at) -> ref {
+        return add_pl(tag::let_value,
+                      writer()
+                          .str_field(name)
+                          .ref_field(stdx::option<ref>{})
+                          .ref_field(value)
+                          .body_field(std::vector<inst_id>{}),
+                      at);
+    }};
+    // Taken apart like a destructured tuple, so an item no capture names is dropped with it
+    const auto items{local("__ghoti_destructure@for", pass, id)};
+    push_drop(items);
     for (u32 slot{0}; slot < node.captures.size(); ++slot) {
         const auto& capture{node.captures[slot]};
         const auto  name{ast_.get_as_opt<ast::identifier_expr>(capture.payload)};
@@ -1840,10 +1866,11 @@ auto generator::bind_items(const ast::for_loop_expr& node, ast::node_id id) -> v
             continue;
         }
         note_declared(ast::node_id{capture.payload});
-        DISCARD(
-            declare(name->name,
-                    location_of(*capture.payload),
-                    {.kind = binding_kind::VALUE, .value = item, .name_node = *capture.payload}));
+        DISCARD(declare(name->name,
+                        location_of(*capture.payload),
+                        {.kind      = binding_kind::VALUE,
+                         .value     = local(name->name, item, ast::node_id{capture.payload}),
+                         .name_node = *capture.payload}));
     }
 }
 

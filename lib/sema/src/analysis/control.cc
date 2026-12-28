@@ -22,6 +22,7 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "conformance.hh"
+#include "drops.hh"
 #include "generators.hh"
 #include "gir/checks.hh"
 #include "gir/instruction.hh"
@@ -612,7 +613,8 @@ auto analyzer::unrolled_jump(ref to, bool is_break, const source& src) -> result
 auto analyzer::analyze_break(inst_id inst) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto& src{src_of(inst)};
-    const auto  value{TRY(resolve_value(d.bin.rhs, src))};
+    if (is_comptime()) { TRY(drops{*this}.keep_known(d.bin.rhs)); }
+    const auto value{TRY(resolve_value(d.bin.rhs, src))};
     TRY(unrolled_jump(d.bin.lhs, true, src));
     if (is_comptime() || unrolls(d.bin.lhs)) {
         jump_.emplace(jump::kind::BREAK, *as_inst(d.bin.lhs), value, inst);
@@ -1061,6 +1063,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
 auto analyzer::analyze_ret_value(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     if (!fn_) { return return_outside_function(src); }
+    if (is_comptime()) { TRY(drops{*this}.keep_known(mod().data_of(inst).un.operand)); }
     auto  value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
     auto& ret{*fn_->return_type};
     if (ret.get_kind() == types::type_kind::AUTO) { return value; }
@@ -1244,6 +1247,9 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
             : stdx::none};
     stdx::option<flow_result>  flow;
     stdx::option<unwrap_shape> shape;
+    unwrap                     unwrapper{*this};
+    const auto                 subject{unwrapper.subject_scope(
+        inst, unwrapping ? mod().data_of(cond_body.back()).un.operand : to_ref(well_known::none))};
 
     const auto owns{
         [&](jump::kind k) { return jump_ && jump_->what == k && jump_->target == inst; }};
@@ -1296,6 +1302,7 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
                                              0,
                                              TRY(unwrap{*this}.payload_capture(
                                                  *unwrapping->payload_capture, *flow, *shape)));
+                TRY(unwrapper.note_taken(unwrapping->payload_capture, *shape->output));
             }
 
             DISCARD(TRY(analyze_body(part)));
@@ -1324,6 +1331,7 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
     if (flow && unwrapping->else_capture) {
         unwrap{*this}.bind_unwrapped(else_body, 1, unwrap{*this}.residual_capture(*flow, *shape));
     }
+    if (flow) { TRY(unwrapper.note_taken(unwrapping->else_capture, *shape->residual)); }
 
     return run_block(inst, else_body);
 }

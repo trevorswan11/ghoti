@@ -356,6 +356,11 @@ class compilation {
 
     // Whether a bounded-body check is running
     [[nodiscard]] auto checking_bounds() const noexcept -> bool { return checking_bounds_ > 0; }
+    // The prelude's generic function that drops a value of any type, noted by the first drop
+    [[nodiscard]] auto is_drop_function(const generic_fn& g) const noexcept -> bool {
+        return drop_function_.raw() == &g;
+    }
+    auto note_drop_function(generic_fn& g) noexcept -> void { drop_function_.emplace(g); }
     // Whether a branch a check can't decide has its arms indexed here, which no call it makes does
     [[nodiscard]] auto indexes_branches() const noexcept -> bool {
         return checking_bounds() && calls_.size() <= checked_calls_;
@@ -941,6 +946,8 @@ class compilation {
     // Each interface's method and associated item names
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<std::string_view>>
         interface_names_;
+    // The prelude's function that drops a value of any type, once something was dropped
+    stdx::option<generic_fn&> drop_function_;
     // The impls of `Drop` among the first `drop_impls_seen_` impls
     std::vector<gsl::not_null<const impl_entry*>> drop_impls_;
     usize                                         drop_impls_seen_{0};

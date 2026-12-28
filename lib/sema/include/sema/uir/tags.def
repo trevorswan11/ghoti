@@ -122,6 +122,7 @@ UIR_TAG(condbr, PL)
 UIR_TAG(condbr_comptime, PL)
 UIR_TAG(eval_branch, PL)          // `if comptime a else b`
 UIR_TAG(release, PL)              // a one-expression `errdefer`, skipped once what it hands on is gone
+UIR_TAG(gen_start, PL)            // a generator's or future's body begins: `cancel` drops its parameters
 UIR_TAG(drops, PL)                // the locals a scope's exit drops, last declared first
 UIR_TAG(temps, NONE)              // where a statement's or a condition's temporaries begin
 UIR_TAG(drop_temps, PL)           // drops the temporaries made since, but for what is carried on

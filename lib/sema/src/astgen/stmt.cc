@@ -177,6 +177,10 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
             fill_pl(inst,
                     tag::let_value,
                     writer().str_field(name).ref_field(type_ref).ref_field(init).body_field(attrs));
+            // A closure drops what it owns, which only one that captures anything can
+            if (const auto made{as_inst(init)}; made && out_.tag_of(*made) == tag::closure) {
+                push_drop(inst_ref(inst));
+            }
             return;
         }
         std::vector<inst_id> value;

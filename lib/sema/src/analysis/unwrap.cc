@@ -20,6 +20,7 @@
 #include "ast/id.hh"
 #include "calls.hh"
 #include "drops.hh"
+#include "generators.hh"
 #include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "impls.hh"
@@ -595,6 +596,9 @@ auto unwrap::analyze_unwrap_branch(inst_id inst) -> result<operand> {
             bind_unwrapped(body, 1, residual_capture(flow, shape));
         }
 
+        const auto tested{subject_scope(inst, cond_ref)};
+        TRY(note_taken(taken ? node.payload_capture : node.else_capture,
+                       taken ? *shape.output : *shape.residual));
         const auto out{TRY(a_.analyze_body(body))};
         if (a_.jump_) { return a_.void_value(); }
         return out.yielded.value_or(a_.void_value());
@@ -859,7 +863,10 @@ auto unwrap::analyze_ret_residual(inst_id inst) -> result<operand> {
         return a_.void_value();
     }
 
-    if (ret.get_kind() == types::type_kind::VOID_) {
+    // An `async fn` that fails is as finished as one that returns
+    if (a_.generating_) {
+        TRY(generators{a_}.finish_async(rewrapped, src));
+    } else if (ret.get_kind() == types::type_kind::VOID_) {
         a_.builder_.emit_return();
     } else {
         a_.builder_.emit_return(TRY(a_.as_runtime(rewrapped, src)));

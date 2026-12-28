@@ -50,7 +50,11 @@ class iteration {
         source                               src;
         stdx::option<analyzer::flow_result>  flow{};
         stdx::option<analyzer::unwrap_shape> shape{};
+        // Whether the item it gave this turn has something to drop
+        bool owned{false};
     };
+    // An iterator and the capture that takes its item
+    using walked_item = std::pair<usize, gsl::not_null<const walked_iterator*>>;
 
   private:
     // The iterator that `given`, an iterable's type, is or refers to
@@ -64,6 +68,15 @@ class iteration {
     // Binds the item of the turn to the loop's capture at `at`
     [[nodiscard]] auto
     bind_item(inst_id inst, usize at, inst_id bind, const walked_iterator& walked) -> result<void>;
+    // Leaves the items of a turn to the drops at its end, but for what a capture takes of them
+    auto open_items(inst_id                      inst,
+                    const ast::for_loop_expr&    loop,
+                    gsl::span<const walked_item> items) -> void;
+    // Whether the capture `bind` names what it is given, which `|_|` leaves where it is
+    [[nodiscard]] auto keeps(inst_id bind) const -> bool;
+    // Drops the items of a turn that another iterator ended
+    [[nodiscard]] auto drop_items(gsl::span<const walked_item> items, const source& src)
+        -> result<void>;
     // Reports an iterable that is none, with `.iter()` as a fix where the type has one
     [[nodiscard]] auto not_iterable(types::type& type, usize at, const source& src) -> stop;
     // Reports a compile-time value that is a type where a loop iterates or reads its items

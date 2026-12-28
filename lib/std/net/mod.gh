@@ -648,7 +648,7 @@ pub const Address = union(enum) {
     const count_lines = async fn(listener: &mut TcpListener, n: usize): Result(usize, Error) {
         let mut lines: usize = 0;
         for (0..n, listener.incoming()) |_, accepted| .await {
-            let mut conn = accepted?;
+            let mut conn = move accepted?;
             defer conn.close();
             let mut space: [8]u8 = undefined;
             let mut reader = std.async.io.BufferedReader(TcpStream).init(&mut conn, space[..]);

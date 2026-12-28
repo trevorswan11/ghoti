@@ -29,6 +29,7 @@
 #include "calls.hh"
 #include "conformance.hh"
 #include "decls.hh"
+#include "drops.hh"
 #include "generators.hh"
 #include "gir/const_value.hh"
 #include "gir/instruction.hh"
@@ -1460,6 +1461,9 @@ auto analyzer::call_generic(generic_fn&                     g,
                             const stdx::option<gir::value>& env) -> result<operand> {
     PROFILE_FUNCTION();
     if (g.dispatch) { return call_dispatched(g, std::move(args), src); }
+    if (comp_.is_drop_function(g) && args.size() == 1) {
+        if (TRY(drops{*this}.drop_captures(args.front().value, src))) { return void_value(); }
+    }
     // A function handed over by name has the type its body gives it, not the `auto` it wrote
     for (const auto& arg : args) { TRY(settle_inferred(arg.value, src)); }
 

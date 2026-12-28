@@ -21,6 +21,7 @@
 #include "ast/id.hh"
 #include "calls.hh"
 #include "conformance.hh"
+#include "drops.hh"
 #include "dyn.hh"
 #include "generators.hh"
 #include "gir/checks.hh"
@@ -208,6 +209,7 @@ auto iteration::analyze_bind(inst_id inst) -> result<operand> {
     if (const auto found{a_.values_.find(inst)}; found != a_.values_.end()) {
         if (a_.comp_.indexing(a_.u_)) { lsp_index{a_}.note_type(inst, found->second); }
         a_.name_variable(found->second, a_.record(inst).str_field(), a_.src_of(inst));
+        if (a_.is_comptime()) { return drops{a_}.own_known(found->second); }
         return found->second;
     }
     UNREACHABLE("AstGen only places a binding inside its construct");
@@ -714,7 +716,7 @@ auto iteration::advance(walked_iterator& walked) -> result<void> {
     auto&      iterator{*TRY(a_.comp_.prelude_type("Iterator", a_.u_, walked.src))};
     const auto cursor{*as_inst(walked.cursor)};
     // What an item borrows is worked out from the `next` that gives it
-    const auto item{TRY([&] -> result<operand> {
+    auto       item{TRY([&] -> result<operand> {
         const auto outer{std::exchange(a_.calling_, as_inst(walked.item))};
         const auto restore{gsl::finally([&] { a_.calling_ = outer; })};
         if (walked.type->get_data().is<types::dyn_t>()) {
@@ -724,10 +726,53 @@ auto iteration::advance(walked_iterator& walked) -> result<void> {
         }
         return a_.call_method(*walked.type, walked.cursor, "next", {}, {}, walked.src, iterator);
     }())};
-    a_.values_.insert_or_assign(*as_inst(walked.item), item);
+    const auto made{*as_inst(walked.item)};
+    const bool owned{!types::pointee_of(a_.type_of(item)) &&
+                     TRY(drops{a_}.needed(a_.type_of(item)))};
+    if (owned && a_.is_comptime()) {
+        item = TRY(drops{a_}.own_known(item));
+    } else if (owned && item.is<gir::value>()) {
+        auto&      type{a_.type_of(item)};
+        const auto slot{a_.spill(item.as<gir::value>(), type, false)};
+        item = slot_value{.address = slot.address, .type = &type};
+    }
+    if (owned) { a_.temps_.insert(made); }
+    walked.owned = owned;
+    a_.values_.insert_or_assign(made, item);
     walked.shape.emplace(
         TRY(unwrap{a_}.capture_shape(item, stdx::none, "for", walked.src, walked.src)));
     walked.flow.emplace(TRY(unwrap{a_}.emit_flow(walked.item, item, *walked.shape, walked.src)));
+    return {};
+}
+
+auto iteration::open_items(inst_id                      inst,
+                           const ast::for_loop_expr&    loop,
+                           gsl::span<const walked_item> items) -> void {
+    analyzer::subject_scope scope{.construct = inst, .subjects = {}};
+    for (const auto& [at, walked] : items) {
+        if (!walked->owned) { continue; }
+        // A name that holds the item has it, and anything else leaves it to the pass
+        const auto& capture{loop.captures[at]};
+        const auto  name{match{a_}.capture_name(capture)};
+        const bool  taken{capture.modifier.is_value() && !name.empty() && name != "_"};
+        scope.subjects.emplace_back<analyzer::tested_subject>(
+            {.value = *as_inst(walked->item),
+             .taken = taken ? std::vector<analyzer::part_path>{{"some"}}
+                            : std::vector<analyzer::part_path>{}});
+    }
+    a_.subject_scopes_.emplace_back(std::move(scope));
+}
+
+auto iteration::keeps(inst_id bind) const -> bool {
+    const auto name{a_.record(bind).str_field()};
+    return !name.empty() && name != "_";
+}
+
+auto iteration::drop_items(gsl::span<const walked_item> items, const source& src) -> result<void> {
+    for (const auto& [_, walked] : items) {
+        if (!walked->owned) { continue; }
+        TRY(drops{a_}.drop_item(*as_inst(walked->item), src));
+    }
     return {};
 }
 
@@ -898,7 +943,13 @@ auto iteration::run_for(inst_id                  inst,
                     }
                     kept = TRY(std::move(again));
                 }
-                if (given_type.get_kind() != types::type_kind::REFERENCE) {
+                // One the loop's own statement made is walked where it is, and dropped after it
+                const bool temporary{a_.is_comptime() && kept.is<comptime_place>() &&
+                                     iterable_inst && a_.temps_.contains(*iterable_inst)};
+                if (const auto stored{kept.as_opt<comptime_place>()}; stored && !temporary) {
+                    kept = a_.load_comptime(*stored);
+                }
+                if (given_type.get_kind() != types::type_kind::REFERENCE && !temporary) {
                     const auto known{TRY(a_.require_comptime(kept, src))};
                     kept = operand{a_.comp_.new_alloc({
                         .type                = *walked->type,
@@ -1107,13 +1158,20 @@ auto iteration::run_for(inst_id                  inst,
         }
 
         // The loop ends with whichever iterable does first
-        bool ended{false};
-        for (auto& source : sources) {
+        bool                     ended{false};
+        std::vector<walked_item> items;
+        for (usize s{0}; s < sources.size(); ++s) {
+            auto& source{sources[s]};
             if (!source.walked) { continue; }
             const auto scope{a_.comptime_scope()};
             TRY(advance(*source.walked));
             ended = source.walked->flow->known->is_break;
-            if (ended) { break; }
+            // What the others gave this turn goes with the loop
+            if (ended) {
+                TRY(drop_items(items, src));
+                break;
+            }
+            items.emplace_back(s, &*source.walked);
         }
         if (ended) { break; }
 
@@ -1130,9 +1188,15 @@ auto iteration::run_for(inst_id                  inst,
                 a_.values_.insert_or_assign(*binds[s], intern_int(pool, current, *source.elem));
             } else {
                 a_.values_.insert_or_assign(*binds[s], source.elements[i]);
+                if (keeps(*binds[s])) {
+                    TRY(drops{a_}.give_known_item(iterables[s], *source.elem, i));
+                }
             }
         }
 
+        open_items(
+            inst, a_.u_.source->ast.get_as<ast::for_loop_expr>(*src.as_opt<ast::node_id>()), items);
+        const auto close{gsl::finally([&] { a_.subject_scopes_.pop_back(); })};
         DISCARD(TRY(a_.analyze_body(body)));
         if (owns(jump::kind::REPEAT)) {
             a_.jump_.reset();
@@ -1407,6 +1471,12 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
         const bool read_only{infos.back().is_slice ? container_type.is_constant()
                                                    : !container.is_mutable};
         TRY(check_alias(at, *infos.back().elem, read_only, container_type.is_poly()));
+        if (binds[at] && keeps(*binds[at]) && !alias_types[at] && !infos.back().is_slice &&
+            drops{a_}.gives_items(iterable_ref, *infos.back().elem)) {
+            const gir::value given{a_.builder_.emit_alloca(usize_type), usize_type};
+            a_.builder_.emit_store(given, a_.usize_constant(0));
+            a_.given_items_.insert_or_assign(*iterable_inst, given);
+        }
     }
 
     // An open range alongside an array takes no more values than the array has
@@ -1451,7 +1521,8 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
 
     const auto done{else_seg.value_or(exit)};
     // Iterators go last, so none gives up an item the turn doesn't take
-    const auto first{walked_iterators.empty() ? body_seg : a_.new_segment()};
+    std::vector<walked_item> items;
+    const auto               first{walked_iterators.empty() ? body_seg : a_.new_segment()};
     a_.builder_.emit_cond_goto(
         cond.value_or(a_.constant(pool.intern(true, bool_type), bool_type)), first, done);
     for (usize i{0}; i < walked_iterators.size(); ++i) {
@@ -1459,7 +1530,17 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
         auto& walked{walked_iterators[i].second};
         TRY(advance(walked));
         const auto next{i + 1 < walked_iterators.size() ? a_.new_segment() : body_seg};
-        a_.builder_.emit_cond_goto(walked.flow->is_break, done, next);
+        const bool holds{
+            std::ranges::any_of(items, [](const walked_item& w) { return w.second->owned; })};
+        const auto over{holds ? a_.new_segment() : done};
+        a_.builder_.emit_cond_goto(walked.flow->is_break, over, next);
+        // What the others gave this turn goes with the loop
+        if (holds) {
+            a_.switch_to(over);
+            TRY(drop_items(items, src));
+            a_.emit_goto(done);
+        }
+        items.emplace_back(walked_iterators[i].first, &walked);
         if (next != body_seg) { a_.switch_to(next); }
     }
 
@@ -1513,9 +1594,23 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
 
         a_.values_.insert_or_assign(
             *binds[i], slot_value{.address = gir::value{at, read_only}, .type = &read_only});
+        // The body owns the item from here on, and the array only those after it
+        if (const auto given{a_.given_items_.find(*as_inst(iterables[i]))};
+            given != a_.given_items_.end()) {
+            const auto count{a_.builder_.emit_binary(instruction_kind::ADD,
+                                                     gir::value{index, usize_type},
+                                                     a_.usize_constant(1),
+                                                     usize_type)};
+            a_.builder_.emit_store(given->second, gir::value{count, usize_type});
+        }
     }
 
-    DISCARD(TRY(a_.analyze_body(body)));
+    open_items(
+        inst, a_.u_.source->ast.get_as<ast::for_loop_expr>(*src.as_opt<ast::node_id>()), items);
+    {
+        const auto close{gsl::finally([&] { a_.subject_scopes_.pop_back(); })};
+        DISCARD(TRY(a_.analyze_body(body)));
+    }
     if (!a_.terminated()) { a_.emit_goto(step_seg); }
 
     a_.switch_to(step_seg);

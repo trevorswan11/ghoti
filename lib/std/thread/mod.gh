@@ -934,7 +934,7 @@ pub const SpawnError = enum : u8 {
                     },
                 )?;
                 // The inner scope has exited while the outer scope is still active.
-                if (&inner_kept) |handle| seen[2] = !handle.in_scope();
+                if (inner_kept) |&handle| seen[2] = !handle.in_scope();
                 kept = .some(move outer);
                 return .ok;
             },

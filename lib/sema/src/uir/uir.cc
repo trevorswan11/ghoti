@@ -220,6 +220,7 @@ constexpr std::array BUILTIN{field{U32, "builtin", {}, {}, describe_builtin}, fi
 constexpr std::array TYPE_OF{field{LIST, "operands", OPERAND_BODY_ITEMS}};
 constexpr std::array DEFERRED{field{BODY, "body"}};
 constexpr std::array RELEASE{field{BODY, "body"}};
+constexpr std::array GEN_START{field{BODY, "cancel"}};
 constexpr std::array DROPS{field{REF, "carried"}, field{REFS, "locals"}};
 constexpr std::array DROP_TEMPS{
     field{REF, "temps"}, field{REFS, "carried"}, field{U32, "flags", {}, TEMPS_FLAGS}};
@@ -394,6 +395,7 @@ auto schema_of(tag t) noexcept -> gsl::span<const field> {
     case tag::type_of:            return TYPE_OF;
     case tag::deferred:           return DEFERRED;
     case tag::release:            return RELEASE;
+    case tag::gen_start:          return GEN_START;
     case tag::drops:              return DROPS;
     case tag::drop_temps:         return DROP_TEMPS;
     case tag::drop_subject:       return DROP_SUBJECT;
