@@ -349,4 +349,26 @@ TEST_CASE("A `gen fn` closure over compile-time memory runs only there") {
     )") == 4);
 }
 
+TEST_CASE("What stores a frame that only compile time makes stays out of the program") {
+    CHECK(helpers::compile_and_run(R"(
+        const Doubled = fn(comptime G: type): type {
+            return struct {
+                inner: G,
+                pub const next = fn(&mut self): i32 { return self.inner.next()! * 2; };
+            };
+        };
+        const made = fn(at: ^mut i32): i32 {
+            let g = gen fn(): i32 |at| { yield *at; };
+            let mut it: Doubled(@TypeOf(g())) = .{ .inner = g() };
+            return it.next();
+        };
+        const total = fn(): i32 {
+            let mut n: i32 = 3;
+            return made(^mut n);
+        };
+        const known = total();
+        pub const main = fn(): i32 { return known; };
+    )") == 6);
+}
+
 } // namespace ghoti::tests

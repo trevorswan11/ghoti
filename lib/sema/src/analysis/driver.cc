@@ -1060,20 +1060,14 @@ auto compilation::settle_comptime_only(instance& fn, const unit& u, const source
                           types::is_comptime_numeric(constants().type_at(*b.value).get_kind());
                });
     }};
-    // Nor has a generator or a future whose frame only compile time makes
-    const auto comptime_frame{[&](const nominal& n) {
-        return n.creator && std::ranges::any_of(n.creator->bindings, [&](const param_binding& b) {
-                   if (!b.value || !constants().is_type(*b.value)) { return false; }
-                   const auto gen{
-                       comp::generators{*this}.generator_of(constants().type_at(*b.value))};
-                   return gen && gen->only_comptime;
-               });
-    }};
+
     const auto holding{[&](types::type& type) -> result<bool> {
         const auto n{nominal_of(type)};
         if (n && n->state == nominal_state::DECLARED) { TRY(require_fields(u, use, type)); }
         return holds_types(type) || types::is_comptime_numeric(type.get_kind()) ||
-               (n && (untyped_instance(*n) || comptime_frame(*n)));
+               (n && untyped_instance(*n)) ||
+               // Nor has a value with a frame that only compile time makes
+               comp::generators{*this}.holds_comptime_only(type);
     }};
     bool       only{TRY(holding(*fn.return_type))};
     for (usize i{0}; i < fn.params.size() && !only; ++i) {

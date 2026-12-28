@@ -439,7 +439,17 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
                 const auto view{is_comptime() && !target.is_constant() ? TRY(view_of(op, src))
                                                                        : stdx::none};
                 if (view && view->is_mutable) {
-                    return stdx::option<operand>{operand{memory_slice(*view, 0, view->len)}};
+                    const auto& arr{referent_type.get_data().as<types::array>()};
+                    const auto& slice{target.get_data().as<types::slice>()};
+                    if (!types::is_same_unqualified(arr.underlying, slice.underlying) ||
+                        (slice.null_terminated && !arr.null_terminated)) {
+                        return stdx::none;
+                    }
+                    const auto made{memory_slice(*view, 0, view->len)};
+                    return stdx::option<operand>{operand{comp_.constants().intern(
+                        ip::memory_value{
+                            comp_.constants().value_at(made).data.as<ip::memory_value>()},
+                        target)}};
                 }
                 return array_to_slice(operand{*referent}, referent_type, target, src);
             }

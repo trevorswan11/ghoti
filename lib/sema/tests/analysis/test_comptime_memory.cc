@@ -1190,6 +1190,16 @@ TEST_CASE("A mutable slice of an array views it at compile time wherever it is s
         const got = work();
     )")};
     CHECK(run.int_value("got") == 35);
+
+    CHECK(helpers::raised(R"(
+        const work = fn(): bool {
+            let mut a = [_]i32{1};
+            let views = [_][]mut bool{&mut a};
+            return views[0][0];
+        };
+        const got = work();
+    )",
+                          sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("A `&mut` capture walks an empty mutable slice at compile time") {

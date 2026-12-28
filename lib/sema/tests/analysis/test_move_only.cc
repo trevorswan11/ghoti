@@ -734,6 +734,13 @@ TEST_CASE("A mark on a function whose `return` writes no type is refused") {
     CHECK(refused(fmt::format("{} pub const Box = fn(comptime T: type): type {{ const S = struct "
                               "{{ v: T }}; return S; }};",
                               mark)));
+    // What a capture calls doesn't take the mark
+    CHECK(helpers::analysis_diagnostics(
+              fmt::format("pub const f = fn(): type {{ {} const mk = fn(): type |n = (fn(): i32 {{ "
+                          "return 1; }})()| {{ return struct {{ v: [n]i32 }}; }}; return mk(); "
+                          "}};",
+                          mark))
+              .errors.empty());
     // The `return` of a function inside it is that function's own
     CHECK(refused(fmt::format("{} pub const f = fn(): usize {{ const T = fn(): type {{ return "
                               "struct {{ v: i32 }}; }}; return @sizeOf(T()); }};",

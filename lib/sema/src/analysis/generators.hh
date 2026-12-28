@@ -106,6 +106,8 @@ class generators {
   public:
     explicit generators(compilation& c) noexcept : c_{c} {}
 
+    // Whether a value of `type` stores or reaches a frame that only compile time makes
+    [[nodiscard]] auto holds_comptime_only(const types::type& type) const -> bool;
     // The generator a frame belongs to
     [[nodiscard]] auto generator_of(const types::type& frame) const
         -> stdx::option<generator_info&>;

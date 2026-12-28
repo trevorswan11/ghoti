@@ -229,6 +229,35 @@ auto comp::generators::generator_of(const types::type& frame) const
     return stdx::none;
 }
 
+auto comp::generators::holds_comptime_only(const types::type& type) const -> bool {
+    ankerl::unordered_dense::set<gsl::not_null<const types::type*>> seen;
+    std::vector<gsl::not_null<const types::type*>>                  pending{&type};
+    while (!pending.empty()) {
+        const auto& at{*pending.back()};
+        pending.pop_back();
+        if (!seen.insert(&at).second) { continue; }
+
+        const auto& data{at.get_data()};
+        if (at.get_kind() == types::type_kind::FRAME) {
+            const auto gen{generator_of(at)};
+            if (gen && gen->only_comptime) { return true; }
+        } else if (const auto pointee{types::pointee_of(at)}) {
+            pending.emplace_back(pointee.get());
+        } else if (const auto arr{data.as_opt<types::array>()}) {
+            pending.emplace_back(&arr->underlying);
+        } else if (const auto st{data.as_opt<types::struct_t>()}) {
+            for (const auto& field : st->fields) {
+                if (field) { pending.emplace_back(field.get()); }
+            }
+        } else if (const auto ut{data.as_opt<types::union_t>()}) {
+            for (const auto& field : ut->fields) {
+                if (field) { pending.emplace_back(field.get()); }
+            }
+        }
+    }
+    return false;
+}
+
 auto comp::generators::settle_on_demand(instance& fn) -> void {
     const auto& gen{*fn.generator};
     gen.frame->get_data().as<types::frame_t>().storage->on_demand = [&c = c_, &fn] {
