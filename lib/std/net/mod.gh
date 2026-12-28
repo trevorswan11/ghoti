@@ -88,7 +88,7 @@ pub const Address = union(enum) {
 
         /// Reads the address family from a raw sockaddr buffer
         const stored_family = fn(bytes: ^[128]u8): u16 {
-            return @as(u16, bytes[1]);
+            return @as(u16, (*bytes)[1]);
         };
     } else {
         /// `struct sockaddr_in`

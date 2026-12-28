@@ -141,7 +141,11 @@ let mut a: &[]&^mut T; // Analogous slice type` }
 		</li>
 		<li>An attempt to index outside of the bounds of an array results in a crash</li>
 		<li>
-			Indexing may be done on an array, slice, or raw pointer
+			Indexing may be done on an array, a slice, a reference to either, or a raw pointer
+			<ul>
+				<li><code>p[i]</code> on a raw pointer is always the item <code>i</code> after it, the same as <code>*(p + i)</code>, and <code>p[a..b]</code> is a slice of those items. Neither is checked against a length</li>
+				<li>What a pointer to an array or a slice points to is indexed as <code>(*p)[i]</code>. A reference looks through on its own: <code>r[i]</code></li>
+			</ul>
 		</li>
 	</ul>
 	<h2>Memory layout</h2>

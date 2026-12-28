@@ -134,7 +134,7 @@ const SliceBox = fn(comptime T: type, comptime Terminated: bool): type {
                     self.allocator.free(@sliceFromPtr(made, self.items.len));
                 }
                 for (self.items, 0..) |&item, i| {
-                    *(made + i) = clone_.clone_item(T, item)?;
+                    made[i] = clone_.clone_item(T, item)?;
                     done += 1;
                 }
                 return .ok(.{

@@ -388,8 +388,7 @@ pub const swap_nonoverlapping = fn(comptime T: type, a: ^mut T, b: ^mut T, n: us
         "swap_nonoverlapping regions overlap",
     );
     for (0..n) |i| {
-        // Indexing would go through to the items' own, where `T` is a slice or an array
-        std.mem.swap(@refFromPtr(a + i), @refFromPtr(b + i));
+        std.mem.swap(&mut a[i], &mut b[i]);
     }
 };
 

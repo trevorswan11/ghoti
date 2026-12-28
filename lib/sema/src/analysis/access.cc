@@ -888,10 +888,8 @@ auto analyzer::bounds_check(const gir::value& index,
 
 auto analyzer::elem_place(const place& object, ref index_ref, const source& src, bool written)
     -> result<place> {
-    // A pointer to one element indexes the elements from where it points, the index read first
-    const auto pointer{object.pointee->get_data().as_opt<types::pointer>()};
-    if (pointer && !pointer->underlying.get_data().is<types::array>() &&
-        !pointer->underlying.get_data().is<types::slice>()) {
+    // A raw pointer indexes the items from where it points, whatever they are, the index read first
+    if (const auto pointer{object.pointee->get_data().as_opt<types::pointer>()}) {
         TRY(type_checks{*this}.check_sized(pointer->underlying, "indexed through a pointer", src));
         const auto index{TRY(index_operand(index_ref, src))};
         const auto base{TRY(through_pointer(object, src))};
@@ -1007,7 +1005,7 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
     }
 
     if (const auto memory{TRY(memory_target(object, src))}) {
-        const auto element{TRY(pointee_elem_place(*memory, d.bin.rhs, src))};
+        const auto element{TRY(pointee_elem_place(*memory, object, d.bin.rhs, src))};
         return load_comptime(element.as<comptime_place>());
     }
     // Arrays in or via comptime memory read there, while a pointer slot is its own
@@ -1091,7 +1089,7 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
         return operand{*element};
     }
     if (const auto memory{TRY(memory_target(object, src))}) {
-        return pointee_elem_place(*memory, index_ref, src);
+        return pointee_elem_place(*memory, object, index_ref, src);
     }
 
     // An element of a known value read at compile time is that element
@@ -2243,8 +2241,9 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
         // Only the running program knows what a `let mut` global holds
         if (address->pointee.empty()) { return comp_.needs_runtime(u_, src); }
 
-        // A pointer or reference to an array indexes the array it points at
-        if (!slice && pointee->get_kind() == types::type_kind::ARRAY) {
+        // A reference to an array indexes the array it refers to
+        if (value.type->get_kind() == types::type_kind::REFERENCE &&
+            pointee->get_kind() == types::type_kind::ARRAY) {
             return comptime_elem(address->pointee.front(), at, src);
         }
 

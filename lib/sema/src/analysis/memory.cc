@@ -1340,8 +1340,7 @@ auto analyzer::memory_element(const operand& object, ref index_ref, const source
     const auto& type{type_of(held)};
     const bool  slice{type.get_kind() == types::type_kind::SLICE};
     const auto  pointee{types::pointee_of(type)};
-    const bool  element_pointer{type.get_kind() == types::type_kind::POINTER && pointee &&
-                                !pointee->get_data().is<types::array>()};
+    const bool  element_pointer{type.get_kind() == types::type_kind::POINTER && pointee};
     if (!slice && !element_pointer) { return stdx::option<comptime_place>{}; }
 
     // A slice indexes the array it views, an element pointer the elements around it
@@ -1490,12 +1489,21 @@ auto analyzer::with_element(stdx::option<ip::index>        current,
     return pool.intern(ip::aggregate_value{std::move(elements)}, type);
 }
 
-auto analyzer::pointee_elem_place(const comptime_place& p, ref index_ref, const source& src)
-    -> result<operand> {
-    // A pointer to one value reaches only that value, at index zero
+auto analyzer::pointee_elem_place(const comptime_place& p,
+                                  const operand&        through,
+                                  ref                   index_ref,
+                                  const source&         src) -> result<operand> {
+    // A raw pointer to one value reaches only that value, at index zero
+    const bool  raw{type_of(through).get_kind() == types::type_kind::POINTER};
     const auto& pointee{type_of(operand{p})};
-    if (pointee.get_kind() == types::type_kind::ARRAY || types::is_vector(pointee)) {
+    if (!raw && (pointee.get_kind() == types::type_kind::ARRAY || types::is_vector(pointee))) {
         return comptime_elem_place(p, index_ref, src);
+    }
+    // A reference to a slice indexes the slice
+    if (!raw && pointee.get_kind() == types::type_kind::SLICE) {
+        if (const auto element{TRY(memory_element(load_comptime(p), index_ref, src))}) {
+            return operand{*element};
+        }
     }
 
     const auto at{comptime_value(TRY(resolve_value(index_ref, src)))};
@@ -2417,7 +2425,10 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
     }
 
     const auto stored{
-        TRY(coerce_to(value, *destination.pointee, src, {.what = use_site::kind::STORE}))};
+        TRY(coerce_to(value,
+                      *destination.pointee,
+                      src,
+                      {.what = use_site::kind::STORE, .written = d.bin.rhs, .into = d.bin.lhs}))};
     if (destination.ranged) {
         TRY(check_excluded(*destination.ranged, stored, *destination.pointee, src));
     }

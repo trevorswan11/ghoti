@@ -104,7 +104,7 @@ TEST_CASE("Calling a returned `impl Fn` checks the call, not the function that m
 TEST_CASE("Writing through a pointer to a module-level `comptime let mut` in a `comptime` block") {
     CHECK(helpers::compile_and_run(R"(
         comptime let mut buf: [2]i32 = .{ 1, 2 };
-        comptime { const p = ^mut buf; p[0] += 1; }
+        comptime { const p = ^mut buf; (*p)[0] += 1; }
         pub const main = fn(): i32 { return buf[0]; };
     )") == 2);
 }

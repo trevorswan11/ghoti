@@ -147,7 +147,7 @@ pub const ArrayList = fn(comptime T: type): type {
         pub const push_assume_capacity = fn(&mut self, item: T): void {
             @assert(self.items.len < self.capacity);
             // The slot holds nothing yet, so it is written through the pointer, which drops nothing
-            *(self.items.ptr + self.items.len) = move item;
+            self.items.ptr[self.items.len] = move item;
             self.items.len += 1;
         };
 
@@ -172,7 +172,7 @@ pub const ArrayList = fn(comptime T: type): type {
             let old_len = self.items.len++;
             @assert(old_len < self.capacity);
             @memmove(self.items[index + 1..], self.items[index..old_len]);
-            *(self.items.ptr + index) = move item;
+            self.items.ptr[index] = move item;
         };
 
         /// Appends all elements from `items` to the end of the list.
@@ -221,7 +221,7 @@ pub const ArrayList = fn(comptime T: type): type {
         pub const swap_remove = fn(&mut self, index: usize): T {
             @assert(index < self.items.len);
             let item = std.mem.read(&self.items[index]);
-            *(self.items.ptr + index) = std.mem.read(&self.items[self.items.len - 1]);
+            self.items.ptr[index] = std.mem.read(&self.items[self.items.len - 1]);
             self.items.len -= 1;
             return item;
         };
@@ -344,9 +344,7 @@ impl(T: type) std.Drop for ArrayList(T) {
 
 // Only implement `Clone` when elements are `Clone`; borrowing elements use the
 // inherent `clone` method.
-impl(
-    T: type
-) std.Clone for ArrayList(T) where T: std.Clone, (clone_.is_item(T)) {}
+impl(T: type) std.Clone for ArrayList(T) where T: std.Clone, (clone_.is_item(T)) {}
 
 /// A handle that must be released, whose release `log` counts
 @[testing, must_release] const Lease = struct<'l> {

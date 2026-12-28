@@ -970,7 +970,7 @@ const ArrayCursor = fn(comptime T: type, comptime n: usize): type {
                 let mut items: [n]Option(T) = undefined;
                 let first = @ptrCast(^mut Option(T), ^mut items);
                 for (0..n) |i| {
-                    *(first + i) = .some(mem_read(&given[i]));
+                    first[i] = .some(mem_read(&given[i]));
                 }
                 mem_forget(given);
                 return .{ .items = items };
