@@ -163,7 +163,7 @@ pub const clone_item = fn(comptime T: type, item: &T): Result(T, AllocError) {
                 std.mem.forget(move made);
             }
             for (0..info.array.len) |i| {
-                *(at + i) = clone_item(info.array.child, &item[i])?;
+                at[i] = clone_item(info.array.child, &item[i])?;
                 done += 1;
             }
             return .ok(move made);

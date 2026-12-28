@@ -1266,6 +1266,9 @@ auto analyzer::coerce_to(const operand&  op,
                                     : "A reference does not implicitly convert to a pointer");
     }
     auto fixes{TRY(generators{*this}.await_fixes(type_of(op), target, site, src))};
+    if (auto through{index_through_fix(from, target, site)}) {
+        fixes.emplace_back(std::move(*through));
+    }
     switch (site.what) {
     case use_site::kind::STORE:
         return comp_.report(u_,
@@ -1295,6 +1298,40 @@ auto analyzer::coerce_to(const operand&  op,
     }
 
     UNREACHABLE("every use site has a message");
+}
+
+auto analyzer::index_through_fix(const types::type& from,
+                                 const types::type& target,
+                                 const use_site&    site) const -> stdx::option<diagnostic_fix> {
+    // Either the value read or the place written may be `p[i]`
+    const auto value{site.written ? site.written : site.from};
+    for (const auto& [written, wanted] : {std::pair{value, &target}, std::pair{site.into, &from}}) {
+        auto at{written.and_then([](ref r) { return as_inst(r); })};
+        if (at && mod().tag_of(*at) == tag::load) { at = as_inst(mod().data_of(*at).un.operand); }
+        if (!at) { continue; }
+        const auto t{mod().tag_of(*at)};
+        if (t != tag::elem_val && t != tag::elem_ptr) { continue; }
+        const auto  object{t == tag::elem_val ? as_inst(mod().data_of(*at).bin.lhs)
+                                              : as_inst(*record(*at).ref_field())};
+        const auto  held{object ? type_held(inst_ref(*object)) : stdx::none};
+        const auto  pointer{held ? held->get_data().as_opt<types::pointer>() : stdx::none};
+        const auto  item{pointer ? element_type_of(pointer->underlying) : stdx::none};
+        const bool  fits{item && (types::is_same_unqualified(*item, *wanted) ||
+                                  (types::is_integer(item->get_kind()) &&
+                                   wanted->get_kind() == types::type_kind::COMPTIME_INT))};
+        const auto& tree{u_.source->ast};
+        const auto  node{fits ? src_of(*at).as_opt<ast::node_id>() : stdx::none};
+        const auto  index{node ? tree.get_as_opt<ast::index_expr>(*node) : stdx::none};
+        if (!index) { continue; }
+        const auto start{tree.location_of(index->array)};
+        const auto end{tree.end_location_of(index->array)};
+        return diagnostic_fix{
+            .title = "Index what the pointer points to, as `(*p)[i]`",
+            .edits = {fix_edit{.span = {start, start}, .replacement = "(*"},
+                      fix_edit{.span = {end, end}, .replacement = ")"}},
+        };
+    }
+    return stdx::none;
 }
 
 auto analyzer::peer_type(gsl::span<const operand>       ops,

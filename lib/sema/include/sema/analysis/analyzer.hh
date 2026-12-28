@@ -515,6 +515,9 @@ class analyzer {
         std::string_view callee{};
         // The instruction that computed the value, which an integer conversion may fold
         stdx::option<ref> from{};
+        // The value and the place it goes to as written, which only a fix reads
+        stdx::option<ref> written{};
+        stdx::option<ref> into{};
         // A `let` or `return` does but an operand of another operator doesn't
         bool computes_in_target{false};
     };
@@ -933,6 +936,11 @@ class analyzer {
     [[nodiscard]] auto
     coerce_to(const operand& op, types::type& target, const source& src, const use_site& site)
         -> result<operand>;
+    // The fix for a mismatch at `p[i]`, where what `p` points to has items that would fit
+    [[nodiscard]] auto index_through_fix(const types::type& from,
+                                         const types::type& target,
+                                         const use_site&    site) const
+        -> stdx::option<diagnostic_fix>;
     // `what` names a builtin the operands are given to, which the error then names
     [[nodiscard]] auto peer_type(gsl::span<const operand>       ops,
                                  const source&                  src,
@@ -1103,8 +1111,10 @@ class analyzer {
                                     ip::index                      value,
                                     const source&                  src) -> result<ip::index>;
     // An element through a pointer into compile-time memory
-    [[nodiscard]] auto pointee_elem_place(const comptime_place& p, ref index_ref, const source& src)
-        -> result<operand>;
+    [[nodiscard]] auto pointee_elem_place(const comptime_place& p,
+                                          const operand&        through,
+                                          ref                   index_ref,
+                                          const source&         src) -> result<operand>;
     // An element or field of comptime memory
     [[nodiscard]] auto comptime_elem_place(const comptime_place& p,
                                            ref                   index_ref,
@@ -1784,6 +1794,8 @@ class analyzer {
     stdx::option<gir::value> call_env_;
     // Whether the next call's first argument is a method's receiver, which the call didn't list
     bool receiver_first_{false};
+    // The next call's arguments as written, which a mismatch's fix edits
+    gsl::span<const ref> written_args_;
     // Binds a generic's runtime parameters to their declared types, without arguments
     bool placeholder_args_{false};
     // Whether the generic call binding its arguments has a receiver first

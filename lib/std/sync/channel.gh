@@ -108,7 +108,7 @@ const Queue = fn(comptime T: type): type {
             if (self.bounded) {
                 let at = (self.head + self.count) % self.slots;
                 // An empty slot holds nothing to drop
-                *(self.ring + at) = move value;
+                self.ring[at] = move value;
             } else {
                 let slot = ^mut self.last.items[self.last_used];
                 *slot = move value;

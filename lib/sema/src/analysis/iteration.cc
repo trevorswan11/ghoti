@@ -265,7 +265,9 @@ auto iteration::comptime_slice(ref               object_ref,
 
     // A slice of comptime memory views it, so writes through the slice reach the memory
     const auto viewed{TRY(a_.resolve(object_ref, src))};
-    if (const auto view{TRY(a_.view_of(viewed, src))}) {
+    const auto held{a_.held_address(viewed)};
+    const bool raw{a_.type_of(held).get_kind() == types::type_kind::POINTER};
+    if (const auto view{raw ? stdx::none : TRY(a_.view_of(viewed, src))}) {
         const auto [lo, hi]{TRY(range(static_cast<usize>(view->len)))};
         return operand{a_.memory_slice(*view, lo, hi)};
     }
@@ -288,13 +290,18 @@ auto iteration::comptime_slice(ref               object_ref,
     }
 
     // An element pointer slices the elements from where it points
-    const auto held{a_.held_address(viewed)};
-    const auto pointee{types::pointee_of(a_.type_of(held))};
-    if (a_.type_of(held).get_kind() == types::type_kind::POINTER && pointee &&
-        !pointee->get_data().is<types::array>()) {
+    if (const auto pointee{types::pointee_of(a_.type_of(held))}; raw && pointee) {
         if (const auto view{TRY(a_.pointed_view(held, src))}) {
             const auto [lo, hi]{TRY(range(static_cast<usize>(view->len)))};
             return operand{a_.memory_slice(*view, lo, hi)};
+        }
+        // One array alone is an item, not the items around the pointer
+        if (pointee->get_data().is<types::array>()) {
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::COMPTIME_EVALUATION_FAILED,
+                                   "This pointer reaches one array, not items a slice could view; "
+                                   "slice the array itself, as `(*p)[a..b]`");
         }
     }
 

@@ -834,6 +834,7 @@ auto calls::call_function(instance&            target,
         if (slot && *slot < args.size()) { a_.note_released_argument(args[*slot]); }
     }
 
+    a_.written_args_ = args;
     return a_.call_following_poly(target, std::move(values), src, through_member);
 }
 
@@ -846,6 +847,9 @@ auto calls::call_with(instance&            target,
     const usize receiver{std::exchange(a_.receiver_first_, false) ? 1U : 0U};
     const auto  arg_index{
         [&](usize i) { return std::max<usize>(written_position(target, i) - receiver, 1); }};
+    const auto written{std::exchange(a_.written_args_, {})};
+    const auto as_written{
+        [&](usize i) { return i < written.size() ? stdx::option<ref>{written[i]} : stdx::none; }};
     if (target.impl && target.impl->interface) {
         const auto name{target.owner->uir->string(target.owner->uir->decl_at(target.decl).name)};
         TRY(drops{a_}.check_direct_call(*target.impl->interface, name, src));
@@ -876,7 +880,8 @@ auto calls::call_with(instance&            target,
                                                 src,
                                                 {.what      = use_site::kind::ARGUMENT,
                                                  .arg_index = arg_index(i),
-                                                 .callee    = a_.comp_.callee_name(target)}))};
+                                                 .callee    = a_.comp_.callee_name(target),
+                                                 .written   = as_written(i)}))};
             values.emplace_back(TRY(a_.require_comptime(coerced, src)));
         }
         const auto id{TRY(a_.comp_.make_frame(target, std::move(values), a_.u_, src))};
@@ -910,7 +915,8 @@ auto calls::call_with(instance&            target,
                                                     src,
                                                     {.what      = use_site::kind::ARGUMENT,
                                                      .arg_index = arg_index(i),
-                                                     .callee    = a_.comp_.callee_name(target)}))};
+                                                     .callee    = a_.comp_.callee_name(target),
+                                                     .written   = as_written(i)}))};
                 values.emplace_back(TRY(a_.require_comptime(coerced, src)));
             }
             if (comp::entry{a_.comp_}.tracks_caller(target)) {
@@ -955,7 +961,8 @@ auto calls::call_with(instance&            target,
                                             src,
                                             {.what      = use_site::kind::ARGUMENT,
                                              .arg_index = arg_index(i),
-                                             .callee    = a_.comp_.callee_name(target)}))};
+                                             .callee    = a_.comp_.callee_name(target),
+                                             .written   = as_written(i)}))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
 

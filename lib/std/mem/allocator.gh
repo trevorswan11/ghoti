@@ -674,7 +674,7 @@ test Allocator "crosses threads as a handle" {
         let raw = a.alloc_uninit(Owner, 2)?;
         defer a.free(@sliceFromPtr(raw, 2));
         for (0..2) |i| {
-            *(raw + i) = .{ .at = ^mut dropped };
+            raw[i] = .{ .at = ^mut dropped };
         }
         testing.expect_equal(dropped, 0)?;
     }

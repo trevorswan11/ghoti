@@ -610,7 +610,7 @@ TEST_CASE("A pointer or reference to 'opaque' is a handle that needs no size") {
                  "pub const f = fn(p: ^mut ^mut opaque): ^mut opaque { return *p; };",
                  // Naming where one lies reads nothing
                  "pub const f = fn(r: &mut opaque): ^mut opaque { return ^mut *r; };",
-                 "pub const f = fn(p: ^[2]^opaque): ^opaque { return p[1]; };")};
+                 "pub const f = fn(p: ^[2]^opaque): ^opaque { return (*p)[1]; };")};
     CAPTURE(source);
     helpers::expect_accepted(source);
 }

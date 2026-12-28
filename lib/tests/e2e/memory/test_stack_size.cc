@@ -9,8 +9,8 @@ namespace ghoti::tests {
 TEST_CASE("a local larger than a megabyte fits the default stack") {
     CHECK(helpers::compile_and_run(R"(
         const touch = fn(buf: ^mut [4194304]u8, at: usize): u8 {
-            buf[at] = @intCast(u8, at % 251);
-            return buf[at];
+            (*buf)[at] = @intCast(u8, at % 251);
+            return (*buf)[at];
         };
 
         pub const main = fn(): i32 {

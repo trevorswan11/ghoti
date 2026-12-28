@@ -342,12 +342,12 @@ TEST_CASE("A compile-time pointer or reference reaches a stored array and a stor
         const through_mut = fn(): i32 {
             let mut a: [3]i32 = .{ 1, 2, 3 };
             let p = ^mut a;
-            return p[1];
+            return (*p)[1];
         };
         const through_const = fn(): i32 {
             const a: [3]i32 = .{ 4, 5, 6 };
             const p = ^a;
-            return p[2];
+            return (*p)[2];
         };
         const slice_len = fn(): usize {
             let mut a: [3]i32 = .{ 1, 2, 3 };
@@ -622,7 +622,7 @@ TEST_CASE("A cast compile-time pointer is used only as the type its memory has")
             let p = @ptrCast(^mut i32, ^mut a);
             p[2] = 9;
             let whole = @ptrCast(^mut [3]i32, p);
-            return whole[2];
+            return (*whole)[2];
         };
         const bytes = fn(): i32 {
             let mut a: [3]i32 = .{ 1, 2, 3 };

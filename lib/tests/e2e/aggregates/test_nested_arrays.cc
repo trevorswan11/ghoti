@@ -270,9 +270,9 @@ TEST_CASE("Writable pointers, references and slices write nested elements") {
         pub const main = fn(): i32 {
             let mut a: [3][2]u8 = .{ .{ 1, 2 }, .{ 3, 4 }, .{ 5, 6 } };
             let p = ^mut a;
-            p[2][0] = 40;
+            (*p)[2][0] = 40;
             let q: ^mut [2]u8 = ^mut a[2];
-            q[1] = 50;
+            (*q)[1] = 50;
             by_ref(&mut a);
             by_slice(&mut a);
             let s: []mut [2]u8 = a[0..];
@@ -313,7 +313,7 @@ TEST_CASE("A constant global is read through pointers, references and slices of 
             let s: [][2]u8 = H[0..];
             let mut t: u8 = 0;
             for (H) |&row| { t += row[1]; }
-            return @intCast(i32, p[1][0] + r[0] + s[1][1] + total(&H) + t);
+            return @intCast(i32, (*p)[1][0] + r[0] + s[1][1] + total(&H) + t);
         };
     )") == 3 + 3 + 4 + 5 + 6);
 }

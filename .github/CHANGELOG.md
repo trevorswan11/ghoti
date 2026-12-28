@@ -2645,3 +2645,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - The types a package's `ghoti.gh` is checked against say how long their text lives, so a package no longer warns about them under `-W regions=warn`
 - Filling an array by a loop over a slice or an array, as in `for (v, 0..) |x, i| { out[i] = x; }`, no longer crashes the compiler (#1711). It counts as writing the whole array where what it walks is as long, or is a slice
 - `@compiles` and `@compileErrors` give the same answer each time they are asked about a block that declares a function (#1712). Asked again, they used to miss the errors in its body
+- Breaking: `p[i]` on a raw pointer is always the item `i` after `p`, the same as `*(p + i)` (#1713). It used to look through a pointer to a slice or an array and index that one value, which is written `(*p)[i]` now. References still look through
+    - Where the item's type doesn't fit and the looked-through one would, the error offers the rewrite. Code that only compares the result, or reads its `len`, changes meaning without an error
+    - Slicing a raw pointer at compile time follows the same rule, as it did at run time
+- Indexing a reference to a slice at compile time gives an item, as at run time, rather than the slice
