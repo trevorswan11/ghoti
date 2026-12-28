@@ -307,6 +307,9 @@ auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
                                            note));
     }
 
+    if (const auto made{as_inst(operand_ref)}; made && drops{a_}.makes_own(*made)) {
+        TRY(check_taken_whole(operand_type, *shape->output, src));
+    }
     stdx::option<propagation> propagated;
     if (propagates) { propagated.emplace(TRY(propagation_for(op, *shape, src))); }
     const auto flow{TRY(emit_flow(operand_ref, op, *shape, src))};
@@ -441,9 +444,32 @@ auto unwrap::note_taken(const stdx::option<ast::capture_t>& capture, types::type
     for (auto& subject : a_.subject_scopes_.back().subjects) {
         subject.taken.clear();
         subject.let_go = left ? stdx::option<const types::type&>{captured} : stdx::none;
+        const auto held{taken && a_.temps_.contains(subject.value) ? a_.values_.find(subject.value)
+                                                                   : a_.values_.end()};
+        if (held == a_.values_.end()) { continue; }
+        TRY(check_taken_whole(a_.type_of(held->second), captured, a_.src_of(subject.value)));
         if (taken) { subject.taken.emplace_back(); }
     }
     return {};
+}
+
+auto unwrap::check_taken_whole(types::type& type, const types::type& taken, const source& src)
+    -> result<void> {
+    if (types::pointee_of(type) || !TRY(drops{a_}.needed(type))) { return {}; }
+    // Only a union's variant is given away whole, with nothing left beside it
+    const auto un{type.get_data().as_opt<types::union_t>()};
+    const auto is_taken{
+        [&](const auto& field) { return field && types::is_same_unqualified(*field, taken); }};
+    if (un && std::ranges::any_of(un->fields, is_taken)) { return {}; }
+    const auto& ctx{a_.comp_.ctx()};
+    return a_.comp_.report(
+        a_.u_,
+        src,
+        sema::error::ILLEGAL_MOVE,
+        fmt::format("Unwrapping this '{}' would take a '{}' out of it, and nothing would drop what "
+                    "else it holds; keep it in a local and capture by reference, as `|&x|`",
+                    ctx.type_display_name(type),
+                    ctx.type_display_name(taken)));
 }
 
 auto unwrap::payload_capture(const ast::capture_t& capture,

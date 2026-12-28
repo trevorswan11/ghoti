@@ -78,6 +78,8 @@ class drops {
         -> result<void>;
     // Whether the code is only asked for a type, which takes nothing
     [[nodiscard]] auto only_asks() const -> bool;
+    // Whether `inst` makes a value of its own, rather than naming one that lives somewhere
+    [[nodiscard]] auto makes_own(inst_id inst) const -> bool;
     // Whether what `inst` made is a type, which nothing drops
     [[nodiscard]] auto names_type(inst_id inst) const -> bool;
     // Whether `inst` takes the value `r` it is given, rather than only borrowing or reading it
@@ -179,8 +181,6 @@ class drops {
     // Whether the part of a `type` at `path` has something to drop
     [[nodiscard]] auto part_drops(const types::type& type, const analyzer::part_path& path) const
         -> bool;
-    // Whether `inst` makes a value of its own, rather than naming one that lives somewhere
-    [[nodiscard]] auto makes_own(inst_id inst) const -> bool;
     // Whether the scope that made it still has to drop what `body[at]` made
     [[nodiscard]] auto outlives_use(gsl::span<const inst_id> body, usize at) const -> bool;
     // Whether `lhs` is reached through a raw pointer, which may point at nothing yet

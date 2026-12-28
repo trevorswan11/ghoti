@@ -95,7 +95,7 @@ impl(T: type) std.Owned for ValueBox(T) where T: std.Owned {}
 const SliceBox = fn(comptime T: type, comptime Terminated: bool): type {
     return struct {
         /// The slice itself, which goes with the box.
-        pub items: Items,
+        pub items: if (Terminated) [:0]'self mut T else []'self mut T,
         /// Where the slice's memory comes from.
         pub allocator: Allocator,
 
