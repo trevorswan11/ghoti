@@ -968,6 +968,9 @@ TEST_CASE("formatter round trip: functions and types") {
     round_trips("const pick = fn(): extern fn(n: i32): i32 { return inc; };");
     round_trips("_ = pick()(1);");
     round_trips("const here = fn(): i32 { return if comptime 1 else 2; };");
+    round_trips("const here = fn(): i32 { return if !comptime 1 else 2; };");
+    round_trips("const f = fn(): void { if !comptime { g(); } else if comptime { h(); } };");
+    round_trips("const f = fn(): void { if (x) { g(); } else if !comptime { h(); } };");
     round_trips("const f = fn(a: i32, b: i32): i32 { return if comptime (a < b) a else b; };");
     round_trips("let mut cb: ^dyn Fn(): void = undefined;");
     round_trips("let mut w: &dyn Fn(Out = i32) = undefined;");

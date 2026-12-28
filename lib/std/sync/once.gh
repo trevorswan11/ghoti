@@ -92,7 +92,7 @@ pub const OnceOver = fn(comptime B: type): type where B: Backend {
         };
 
         const mark_runner = fn(&self, running: bool): void {
-            if comptime {} else {
+            if !comptime {
                 if comptime (TRACKS) {
                     self.runner.store(if (running) std.thread.current_id() else 0, .relaxed);
                 }
@@ -101,7 +101,7 @@ pub const OnceOver = fn(comptime B: type): type where B: Backend {
 
         /// Panics if the calling thread is already executing this `Once`'s initializer.
         const refuse_reentry = fn(&self): void {
-            if comptime {} else {
+            if !comptime {
                 if comptime (TRACKS) {
                     if (@runtimeSafety() and
                         self.runner.load(.relaxed) == std.thread.current_id()) {

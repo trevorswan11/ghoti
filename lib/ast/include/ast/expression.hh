@@ -357,6 +357,8 @@ struct if_expr {
     stdx::option<capture_t>   payload_capture{}; // `if (x) |v|`: an unwrapped payload
     stdx::option<capture_t>   else_capture{};    // `else |e|`: the residual
 
+    bool runs_at_runtime{false}; // `if !comptime`, the other way round
+
     // `if comptime a else b`: `a` under compile-time evaluation, `b` at runtime
     [[nodiscard]] auto is_evaluation_context_branch() const noexcept -> bool {
         return comptime_condition && !condition;
