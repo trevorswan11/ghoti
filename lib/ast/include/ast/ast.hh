@@ -218,7 +218,7 @@ class AST {
         slice_regions_.insert_or_assign(id.get_index(), region);
     }
 
-    // The regions written after a type's name, as in `Words<'a>`
+    // The regions written after a type's name, as in `Words<'a>`, or the one in `dyn (I + 'a)`
     template <IndexableID ID>
     [[nodiscard]] auto region_args_of(ID id) const noexcept -> gsl::span<const region_name> {
         const auto& written{IndexableNodeID<ID> ? node_region_args_ : type_region_args_};

@@ -25,6 +25,7 @@ struct region_slot {
         DECLARED, // a region its type declares
         UNNAMED,  // what a type borrows in fields that name no region
         ERASED,   // what a `dyn Fn`, a frame or a stand-in holds, all of it together
+        OBJECT,   // what a trait object holds, which nothing is written to
     };
 
     kind what;
@@ -66,6 +67,8 @@ struct region_term {
     bool unnamed{false};
     // Whether its type declares others too, which naming this one alone would leave out
     bool partial{false};
+    // Whether it is the region of the borrow before it, as a trait object's is unless it says
+    bool follows{false};
     // Whether it is a name from around the declaration, as an interface's associated type is
     bool outer{false};
 

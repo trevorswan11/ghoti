@@ -1077,9 +1077,15 @@ auto parser::get_prefix_fn_opt(syntax::token_type_t tt) noexcept -> stdx::option
     return PREFIX_FNS.get_opt(tt);
 }
 
-auto parser::ends_type_expression() const noexcept -> bool {
+auto parser::ends_type_expression() -> bool {
     if (!type_expression_depth_ || *type_expression_depth_ != delimiter_depth_) { return false; }
     if (peek_token_.type == syntax::token_type_t::LBRACE) { return true; }
+    // `+ 'r` is what a `dyn (I + 'r)` or an `impl (I + 'r)` around the type borrows from
+    if (peek_token_.type == syntax::token_type_t::PLUS) {
+        const transaction lookahead{*this};
+        advance();
+        return peek_token_is(syntax::token_type_t::REGION);
+    }
     const auto peek_binding{syntax::binding::try_get_from(peek_token_.type)};
     return peek_binding && peek_binding->precedence == syntax::bind_precedence::ASSIGNMENT;
 }

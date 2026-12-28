@@ -2580,10 +2580,12 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - It ends when the block declaring the value does, when the value is moved, and for what a union, `Option` or `Result` holds, when that is given another value
     - Any number of `&mut` to one value stays fine, and nothing behind a raw pointer is checked
     - A body that returns or keeps a borrow its signature says nothing of is `UNDECLARED_OUTLIVES` (#1658), with a fix that names the region or adds the bound. Keeping a local's borrow where the caller sees it is `BORROW_OUTLIVED`
+    - So is an argument that may end before the program does, given to a parameter that borrows `'static`
     - What a borrow reaches is there for at least as long as the borrow, so `peek(&self): []u8` may return the parser's own `[]'r u8`
     - An impl's method may not borrow for longer than its interface says, and a call through `dyn` or a bound goes by the interface
     - A closure's result may borrow from what it captured, unless its signature names a region
     - A field that borrows and names no region is `MISSING_REGION` (#1659), with fixes that declare `'r` or mark it `'self`. One of a type parameter, `T`, needs none, since what `T` borrows comes with it
+    - `dyn (Fn(n: i32): i32 + 'r)` and `dyn (I + 'r)` say what the value behind them borrows (#1703). A field holding a `dyn Fn` needs one, `'static` for a function that captures nothing, and `&'r dyn I` holds nothing that ends before `'r`
     - `'self` marks memory the value owns, as `ArrayList.items` is. Reading it borrows the value, so `list.items` can't outlive a local `list`, and taking it out of a by-value `self` borrows nothing. It may not be given a local's memory, which is `UNDECLARED_OUTLIVES`
 - `Owned` holds for a type whose `'self` fields have `Owned` elements (#1659), so `struct { items: []'self mut u8 }` needs no impl
 - Fixed: a type whose fields hold one smaller type several times, nested many levels deep, took twice as long to size with each level

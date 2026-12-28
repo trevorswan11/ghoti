@@ -1637,7 +1637,7 @@ auto function_expr::parse(ast::parser& parser, bool is_extern)
         literal.captures_force_break = clause.force_break;
     }
     auto& literal{parser.get_ast().get_as_mut<function_expr>(*fn)};
-    literal.where_clause = std::move(where_clause);
+    literal.where_clause   = std::move(where_clause);
     literal.return_bound   = std::move(return_bound.interfaces);
     literal.return_regions = std::move(return_bound.regions);
     literal.region_params  = std::move(region_params);
@@ -4036,14 +4036,7 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
 auto type_expr::parse_dyn(ast::parser& parser) -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
-    if (auto fn_type{TRY(try_parse_dyn_fn(parser))}) {
-        const auto type{parser.add_type<explicit_function_type>(
-            start_token, type_modifier{}, std::move(*fn_type))};
-        return parser.add_expr<type_expr>(start_token, type);
-    }
-    auto       dyn{TRY(explicit_dyn_type::parse(parser))};
-    const auto type{
-        parser.add_type<explicit_dyn_type>(start_token, type_modifier{}, std::move(dyn))};
+    const auto type{TRY(parse_dyn_type(parser, start_token, type_modifier{}))};
     return parser.add_expr<type_expr>(start_token, type);
 }
 
