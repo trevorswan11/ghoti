@@ -348,7 +348,7 @@ TEST_CASE("A type constructor's members capture its comptime parameter") {
 };)",
               R"(decl#0 VALUE Box CONSTANT
     value {
-        %16 = func conv=AUTO
+        %17 = func conv=AUTO
             params {
                 %1 = param name="T", flags=comptime|comptime_written, modifier=VALUE
                     type {
@@ -361,16 +361,16 @@ TEST_CASE("A type constructor's members capture its comptime parameter") {
             body {
                 %3 = struct_decl captures=[value=%1, by_ref=0, name="T"], fields=[name="v"], decls=[decl#1]
                     fields[0].type {
-                        %13 = capture capture#0
-                        yield %13
+                        %14 = capture capture#0
+                        yield %14
                     }
                 ret %3
             }
-        yield %16
+        yield %17
     }
 decl#1 VALUE get PUBLIC CONSTANT in %3
     value {
-        %9 = func conv=AUTO
+        %10 = func conv=AUTO
             params {
                 %4 = param name="self", flags=self, modifier=VALUE
             }
@@ -380,11 +380,12 @@ decl#1 VALUE get PUBLIC CONSTANT in %3
             }
             body {
                 %7 = field_val object=%4, name="v"
+                %8 = drops carried=%7, locals=(%4)
                 ret %7
             }
-        %10 = capture capture#0
-        %11 = closure func=%9, captures=[value=%10, by_ref=0, name="T"]
-        yield %11
+        %11 = capture capture#0
+        %12 = closure func=%10, captures=[value=%11, by_ref=0, name="T"]
+        yield %12
     }
 )");
 }
@@ -410,7 +411,7 @@ const area = fn(s: Shape): i32 {
     }
 decl#1 VALUE area CONSTANT
     value {
-        %27 = func conv=AUTO
+        %29 = func conv=AUTO
             params {
                 %6 = param name="s", modifier=VALUE
                     type {
@@ -422,7 +423,7 @@ decl#1 VALUE area CONSTANT
                 yield @i32_type
             }
             body {
-                %25 = match operand=%6, catch_all=1, arms=[patterns=(%11, %15); patterns=(%22)]
+                %26 = match operand=%6, catch_all=1, arms=[patterns=(%11, %15); patterns=(%23)]
                     arms[0].pattern_body {
                         %10 = pat_capture name="r", slot=0, modifier=VALUE
                         %11 = pat_call args=(%10)
@@ -445,18 +446,20 @@ decl#1 VALUE area CONSTANT
                     }
                     arms[0].body {
                         %20 = mul %16, %16
+                        %22 = drops carried=%20, locals=(%16)
                         yield %20
                     }
                     arms[1].pattern_body {
-                        %22 = pat_wildcard
+                        %23 = pat_wildcard
                     }
                     arms[1].body {
-                        %23 = int_value 0
-                        yield %23
+                        %24 = int_value 0
+                        yield %24
                     }
-                ret %25
+                %27 = drops carried=%26, locals=(%6)
+                ret %26
             }
-        yield %27
+        yield %29
     }
 )");
 }
@@ -467,7 +470,7 @@ TEST_CASE("An unwrap capture splits into a payload and a residual body") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %10 = func conv=AUTO
+        %12 = func conv=AUTO
             params {
                 %1 = param name="x", modifier=VALUE
                     type {
@@ -478,19 +481,21 @@ TEST_CASE("An unwrap capture splits into a payload and a residual body") {
                 yield @u8_type
             }
             body {
-                %8 = unwrap_branch operand=%1
+                %10 = unwrap_branch operand=%1
                     then {
                         %3 = bind name="v", slot=0, modifier=VALUE
+                        %5 = drops carried=%3, locals=(%3)
                         yield %3
                     }
                     else {
-                        %5 = bind name="e", slot=1, modifier=VALUE
-                        %6 = int_value 0
-                        yield %6
+                        %6 = bind name="e", slot=1, modifier=VALUE
+                        %7 = int_value 0
+                        %9 = drops carried=%7, locals=(%6)
+                        yield %7
                     }
-                ret %8
+                ret %10
             }
-        yield %10
+        yield %12
     }
 )");
 }

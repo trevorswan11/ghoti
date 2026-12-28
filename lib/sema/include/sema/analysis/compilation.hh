@@ -58,6 +58,7 @@ class bounded_bodies;
 class calls;
 class conformance;
 class decls;
+class drops;
 class dyn;
 class entry;
 class frames;
@@ -940,6 +941,11 @@ class compilation {
     // Each interface's method and associated item names
     ankerl::unordered_dense::map<gsl::not_null<const nominal*>, std::vector<std::string_view>>
         interface_names_;
+    // The impls of `Drop` among the first `drop_impls_seen_` impls
+    std::vector<gsl::not_null<const impl_entry*>> drop_impls_;
+    usize                                         drop_impls_seen_{0};
+    // Whether each type asked about so far has something to drop
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, bool> needs_drop_;
     // The targets of the impls being matched right now, whose lists are short of them until then
     std::vector<gsl::not_null<const types::type*>> matching_targets_;
     // How often an impl was passed over because its target was still resolving
@@ -1127,6 +1133,7 @@ class compilation {
     friend class comp::calls;
     friend class comp::conformance;
     friend class comp::decls;
+    friend class comp::drops;
     friend class comp::dyn;
     friend class comp::entry;
     friend class comp::frames;

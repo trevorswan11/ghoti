@@ -14,6 +14,7 @@
 #include <stdx/types.hh>
 
 #include "conformance.hh"
+#include "drops.hh"
 #include "impls.hh"
 #include "region_slots.hh"
 #include "sema/analysis/compilation.hh"
@@ -35,14 +36,16 @@ using comp::marker;
     case marker::SYNC:  return "Sync";
     case marker::OWNED: return "Owned";
     case marker::COPY:  return "Copy";
+    case marker::DROPS: return "NeedsDrop";
     }
     return "Send";
 }
 
 // Why a type barred from a copy is, as the rest of a sentence about it
-[[nodiscard]] auto barred_because(types::copy_bar bar, const types::type& t) -> std::string {
+[[nodiscard]] auto barred_because(types::copy_bar bar, const types::type& t, bool drops)
+    -> std::string {
     switch (bar) {
-    case types::copy_bar::MARKED:        return "is `@[move_only]`";
+    case types::copy_bar::MARKED:        return drops ? "implements `Drop`" : "is `@[move_only]`";
     case types::copy_bar::FRAME:         return "is a frame, which stays where it was made";
     case types::copy_bar::PINNED:        return "is `@[pinned]`";
     case types::copy_bar::MUTABLE_FIELD: {
@@ -66,7 +69,8 @@ auto comp::markers::marker_of(const types::type& iface) -> stdx::option<marker> 
     if (!n || !c_.is_prelude_source(*n->owner) || !n->declaring_decl) { return stdx::none; }
     const auto& m{*n->owner->uir};
     const auto  name{m.string(m.decl_at(*n->declaring_decl).name)};
-    for (const auto what : {marker::SEND, marker::SYNC, marker::OWNED, marker::COPY}) {
+    for (const auto what :
+         {marker::SEND, marker::SYNC, marker::OWNED, marker::COPY, marker::DROPS}) {
         if (name == marker_name(what)) { return what; }
     }
     return stdx::none;
@@ -74,6 +78,12 @@ auto comp::markers::marker_of(const types::type& iface) -> stdx::option<marker> 
 
 auto comp::markers::is_copy(const types::type& iface) -> bool {
     return marker_of(iface) == stdx::option<marker>{marker::COPY};
+}
+
+auto comp::markers::is_answered(const types::type& iface) -> bool {
+    const auto what{marker_of(iface)};
+    return what == stdx::option<marker>{marker::COPY} ||
+           what == stdx::option<marker>{marker::DROPS};
 }
 
 auto comp::markers::holds(types::type& target, types::type& iface) -> result<bool> {
@@ -118,6 +128,7 @@ auto comp::markers::why_not(types::type& target, marker what, inquiry& q)
 
     // No impl says whether a type is copied, so only what it is answers
     if (what == marker::COPY) { return copy_obstacle(target, q); }
+    if (what == marker::DROPS) { return drop_obstacle(target, q); }
 
     auto&      iface{*TRY(interface_of(what, q))};
     const auto kind{target.get_kind()};
@@ -172,6 +183,18 @@ auto comp::markers::resolve_held(types::type& target) -> result<void> {
     return {};
 }
 
+auto comp::markers::drop_obstacle(types::type& target, inquiry& q)
+    -> result<stdx::option<std::string>> {
+    if (target.get_kind() == types::type_kind::STAND_IN) {
+        if (TRY(comp::conformance{c_}.implements(target, *TRY(interface_of(marker::DROPS, q))))) {
+            return stdx::option<std::string>{};
+        }
+        return stdx::option<std::string>{std::string{"isn't bounded by `NeedsDrop`"}};
+    }
+    if (TRY(comp::drops{c_}.needed(target))) { return stdx::option<std::string>{}; }
+    return stdx::option<std::string>{std::string{"has nothing to drop"}};
+}
+
 auto comp::markers::copy_obstacle(types::type& target, inquiry& q)
     -> result<stdx::option<std::string>> {
     // A type parameter has only what its bounds give it
@@ -191,7 +214,7 @@ auto comp::markers::copy_obstacle(types::type& target, inquiry& q)
     // A type parameter it holds is copied only when a bound says so
     const auto why{root->get_kind() == types::type_kind::STAND_IN
                        ? std::string{"isn't bounded by `Copy`"}
-                       : barred_because(*bar, *root)};
+                       : barred_because(*bar, *root, c_.ctx().drop_types.contains(root.raw()))};
     const auto path{types::move_only_path(marked, target)};
     if (path.empty()) { return stdx::option<std::string>{why}; }
     return stdx::option<std::string>{fmt::format(

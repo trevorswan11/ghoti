@@ -26,6 +26,7 @@
 #include "callables.hh"
 #include "calls.hh"
 #include "concat.hh"
+#include "drops.hh"
 #include "dyn.hh"
 #include "entry.hh"
 #include "generators.hh"
@@ -286,6 +287,7 @@ auto analyzer::analyze_function() -> result<void> {
         }
 
         auto&       type{*fn_->params[slot++]};
+        const bool       dropped{TRY(drops{*this}.needed(type))};
         const bool  discarded{(param_flags & flags::PARAM_DISCARDED) != 0 || name == "_"};
         const auto& added{gir_fn_->add_param(discarded ? std::string{} : std::string{name}, type)};
         const gir::value value{added.id, type};
@@ -296,11 +298,16 @@ auto analyzer::analyze_function() -> result<void> {
         if (type.get_kind() == types::type_kind::SLICE) {
             values_.insert_or_assign(param, slot_value{.address = value, .type = &type});
         } else if ((param_flags & flags::PARAM_WRITTEN) != 0 || type.is_generic_value() ||
-                   keeps_state(type)) {
+                   keeps_state(type) || dropped) {
             // Called through its address: a capturing generic, or a closure with a copy of its own
+            // One the body drops is dropped where it is
+            may_drop_ = may_drop_ || dropped;
             const auto spilled{spill(value, type, true)};
             values_.insert_or_assign(
-                param, slot_value{.address = spilled.address, .type = &type, .is_mutable = true});
+                param,
+                slot_value{.address    = spilled.address,
+                           .type       = &type,
+                           .is_mutable = !dropped || (param_flags & flags::PARAM_WRITTEN) != 0});
         } else {
             values_.insert_or_assign(param, value);
         }
@@ -345,6 +352,7 @@ auto analyzer::analyze_function() -> result<void> {
     if (attributes.naked) { TRY(check_naked_body()); }
 
     const auto reported{comp_.report_count()};
+    whole_body_ = body;
     const auto out{analyze_body(body)};
     if (out && comp_.report_count() == reported && failed_.empty()) {
         check_definedness(body);
@@ -593,6 +601,7 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             lsp_index{*this}.note_type(inst, *value);
         }
         values_.insert_or_assign(inst, std::move(*value));
+        if (!is_comptime() && TRY(drops{*this}.may_drop(inst))) { drops{*this}.note_emitted(inst); }
         // A local declared again or assigned holds a value again
         if (!moved_.empty()) {
             moved_.erase(inst);
@@ -709,6 +718,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::condbr_comptime:  return analyze_condbr_comptime(inst);
     case tag::eval_branch:      return analyze_eval_branch(inst);
     case tag::release:          return analyze_release(inst);
+    case tag::drops:            return drops{*this}.analyze_drops(inst);
     case tag::unreachable:      return analyze_unreachable(inst);
     // The parser reported what it could not read
     case tag::poison:           comp_.note_unreadable(); return stdx::err{stop::POISON};

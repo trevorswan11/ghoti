@@ -638,6 +638,8 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
     const auto default_insts{param.default_value ? value_body(*param.default_value)
                                                  : std::vector<inst_id>{}};
     const auto name{ast_.get_as_opt<ast::identifier_expr>(param.name)};
+    const bool drops{!param.is_comptime && !param.is_comptime_written && !param.is_pack &&
+                     (!param.explicit_type || !never_drops(*param.explicit_type))};
 
     u32 bits{extra_flags};
     if (param.is_comptime || param.is_comptime_written) { bits |= flags::PARAM_COMPTIME; }
@@ -659,11 +661,13 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
                             param.name)};
     if (name) {
         note_declared(param.name);
-        DISCARD(declare(
-            name->name,
-            location_of(param.name),
-            {.kind = binding_kind::VALUE, .value = added, .name_node = ast::node_id{param.name}},
-            bodyless));
+        DISCARD(declare(name->name,
+                        location_of(param.name),
+                        {.kind      = binding_kind::VALUE,
+                         .value     = added,
+                         .name_node = ast::node_id{param.name},
+                         .drops     = drops},
+                        bodyless));
     }
     return added;
 }
@@ -817,7 +821,8 @@ auto generator::lower_function(ast::node_id                        id,
                             location_of(fn.self->name),
                             {.kind      = binding_kind::VALUE,
                              .value     = added,
-                             .name_node = ast::node_id{fn.self->name}},
+                             .name_node = ast::node_id{fn.self->name},
+                             .drops     = fn.self->modifier.is_value()},
                             bodyless));
             note_declared(ast::node_id{fn.self->name});
         }

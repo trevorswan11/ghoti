@@ -38,6 +38,9 @@ pub const Send = builtin.Send;
 pub const Sync = builtin.Sync;
 pub const Owned = builtin.Owned;
 pub const Copy = builtin.Copy;
+pub const Drop = builtin.Drop;
+pub const NeedsDrop = builtin.NeedsDrop;
+pub const drop = builtin.drop;
 
 test {
     import "types/result.gh";

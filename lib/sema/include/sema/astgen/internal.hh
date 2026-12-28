@@ -62,6 +62,8 @@ struct binding {
     bool is_own_type{false};
     // A method called on a value, which a local's name may hide
     bool takes_self{false};
+    // Whether its scope may have to drop it, which what it was declared with can rule out
+    bool drops{true};
 };
 
 enum class scope_kind : u8 {
@@ -152,6 +154,7 @@ struct defer_entry {
     bool              is_errdefer{false};
     u64               visible_seq{0}; // bindings declared after the defer stay out of its copies
     stdx::option<ref> cursors{};      // a `for (...) |x| .await`'s cursors, ended on the way out
+    stdx::option<ref> local{};        // a local its scope drops, in place of a `defer`
 };
 
 // Where a `break` or `continue` can land
@@ -160,6 +163,8 @@ struct jump_target {
     stdx::option<std::string_view> label;
     bool                           is_loop{false};
     usize                          defer_height{0};
+    // What a `continue` leaves, less than a `break` when the step still reads the captures
+    stdx::option<usize> repeat_height{};
 };
 
 // A region list in scope, and what takes it out again
@@ -570,9 +575,29 @@ class generator {
 
     // astgen_defer.cc
     auto push_defer(ast::node_id id, bool is_errdefer) -> void;
-    // Copies every defer above `height`, innermost first. A failure path passes its residual,
-    // which takes the errdefers too and binds their `|e|`
-    auto emit_defers(usize height, stdx::option<ref> residual) -> void;
+    // Runs the defers and drops above `height`, innermost first, with `residual` on a failure path
+    // `carried` is what the exit takes with it, read before anything is dropped
+    auto emit_defers(usize             height,
+                     stdx::option<ref> residual,
+                     stdx::option<ref> carried = stdx::none) -> void;
+    auto emit_drops(std::vector<ref>&          locals,
+                    stdx::option<ref>          carried,
+                    stdx::option<ast::node_id> at) -> void;
+    // Has the innermost scope drop `local` once its type is known to need it
+    auto push_drop(ref local) -> void;
+    // How many defers and locals to drop are pending, which ends the scope opened here
+    [[nodiscard]] auto defer_height() const noexcept -> usize {
+        return functions_.empty() ? 0 : functions_.back().defers.size();
+    }
+    // Whether anything above `height` is a `defer` rather than a local to drop
+    [[nodiscard]] auto has_defers(usize height) const -> bool;
+    // Ends an arm whose captures were bound above `height`, dropping them before its value leaves
+    auto end_arm(std::vector<inst_id>& body, usize height) -> void;
+    // Leaves the scope opened at `height`, whose defers and locals no later exit reaches
+    auto forget_defers(usize height) -> void;
+    // Whether a declaration's type and value rule out anything to drop
+    [[nodiscard]] static auto never_drops(const ast::decl_stmt& decl) -> bool;
+    [[nodiscard]] static auto never_drops(ast::explicit_type_id type) -> bool;
     auto emit_defer(const defer_entry& entry, stdx::option<ref> residual) -> void;
     // Lowers the errdefers above `height` no failure path copied, so their bodies are checked
     auto               check_uncopied_errdefers(usize height) -> void;

@@ -93,6 +93,8 @@ struct context {
     bool                runtime_safety{true};
     // The types declared `@[move_only]`, whose values are never copied implicitly
     types::move_only_set move_only_types{};
+    // The types that implement `Drop`, which are move-only too
+    types::drop_set drop_types{};
     // Building an executable, which `std/start.gh`'s entry code joins
     bool entry_point{false};
     // Building a test executable, which `@cfg(testing)` reports

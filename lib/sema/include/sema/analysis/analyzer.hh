@@ -272,6 +272,26 @@ class analyzer {
         std::vector<merge_op>    ops{};
     };
 
+    // The way from a local to a part of it, by field name
+    using part_path = std::vector<std::string_view>;
+    // The parts of each local a body moves out, which its drops then ask about one by one
+    using taken_parts_t = ankerl::unordered_dense::map<inst_id, std::vector<part_path>>;
+
+    // Where code an instruction made begins or ends, after `last` or at the segment's start
+    struct emission {
+        gsl::not_null<gir::segment*>    segment;
+        stdx::option<gir::instruction&> last{};
+    };
+
+    // One value an exit may drop: a local, or a part of one something moved another part out of
+    struct drop_site {
+        inst_id                         at;
+        inst_id                         local;
+        part_path                       path{};
+        stdx::option<gir::segment&>     segment{};
+        stdx::option<gir::instruction&> branch{};
+    };
+
     // A comptime `break`, `continue` or `return` unwinding to what consumes it
     struct jump {
         enum class kind : u8 {
@@ -1104,7 +1124,10 @@ class analyzer {
     [[nodiscard]] auto may_use_field(const types::struct_t& st, usize idx) const -> bool {
         const auto& modules{comp_.ctx().modules};
         const auto  level{st.field_access(idx)};
-        if (modules.reaches(level, st.enclosing, *u_.source)) { return true; }
+        // What drops a value reaches all of it
+        if (comp_.is_prelude_source(u_) || modules.reaches(level, st.enclosing, *u_.source)) {
+            return true;
+        }
         return impl_ && modules.reaches(level, st.enclosing, *impl_->entry->owner->source);
     }
     // Reports field `idx` of `type` as out of reach, with the narrowest level that reaches here
@@ -1719,6 +1742,18 @@ class analyzer {
     bool moving_{false};
     // The branch in front of each copy of an `errdefer` that may be skipped
     ankerl::unordered_dense::map<inst_id, std::vector<gsl::not_null<gir::instruction*>>> releases_;
+    // The branch in front of each value an exit may drop, which the move check settles
+    std::vector<drop_site> drop_sites_;
+    // The drops no path reaches with a value, by the exit and the local
+    ankerl::unordered_dense::set<u64> undropped_;
+    // Where each instruction's code ended, kept once something may need a drop flag
+    ankerl::unordered_dense::map<inst_id, std::vector<emission>> emitted_after_;
+    // The parts of each local something in the body moves out, found the first time one is dropped
+    stdx::option<taken_parts_t> taken_parts_;
+    // Whether anything bound so far has something to drop
+    bool may_drop_{false};
+    // The body being analyzed, whole
+    gsl::span<const inst_id> whole_body_;
     // The locals a compile-time body's path has moved and not assigned since
     ankerl::unordered_dense::set<inst_id> moved_;
     // Instructions a runtime path ends at, such as a call that never returns
@@ -1770,6 +1805,7 @@ class analyzer {
     friend class decls;
     friend class borrow_check;
     friend class definedness;
+    friend class drops;
     friend class dyn_objects;
     friend class entry;
     friend class generators;

@@ -2590,3 +2590,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `Owned` holds for a type whose `'self` fields have `Owned` elements (#1659), so `struct { items: []'self mut u8 }` needs no impl
 - Fixed: a type whose fields hold one smaller type several times, nested many levels deep, took twice as long to size with each level
 - Fixed: a fix that inserts text, such as "Insert missing `;`", replaced the character after it as well
+- A type that implements `std.Drop` releases itself where its value's scope ends (#1671): `impl Drop for File { pub const drop = fn(&mut self): void { ... }; }`
+    - `drop` runs on every way out, `break`, `continue`, `return` and `?` included, last declared first and in one order with the scope's `defer`s. A by-value parameter is dropped by the function that takes it
+    - A value that was moved isn't dropped there. One moved on some paths only is still dropped at the end of its scope on the others
+    - The value's fields are dropped after it, in declaration order, so a type that only holds others needs no impl. A field may be moved out of such a type, and the rest are dropped
+    - A type with something to drop is move-only. `std.NeedsDrop` asks whether one is, and an `extern` or `packed` type or a union with no tag can't hold one, which is `UNDROPPABLE_FIELD`
+    - Calling `x.drop()` is `DIRECT_DROP_CALL`. `std.drop(move x)` drops a value early
+    - What is borrowed from a value ends as it is dropped, so returning `list.items` of a local `list` is `BORROW_OUTLIVED`

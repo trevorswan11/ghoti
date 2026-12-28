@@ -1,0 +1,150 @@
+#include <string_view>
+#include <utility>
+
+#include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
+#include <stdx/types.hh>
+
+#include "helpers/analysis.hh"
+#include "helpers/sema.hh"
+#include "module/memory_loader.hh"
+#include "module/sema/error.hh"
+#include "sema/warnings.hh"
+#include "support/diagnostic.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+using sema::error;
+
+constexpr std::string_view PRELUDE{R"(const Drop = builtin.Drop;
+const File = struct { fd: i32 };
+impl Drop for File { pub const drop = fn(&mut self): void { self.fd = -1; }; }
+const Two = struct { a: File, b: File };
+const open = fn(fd: i32): File { return .{ .fd = fd }; };
+const take = fn(f: File): i32 { return f.fd; };
+)"};
+
+// The prelude's lines come first, so a body's first line is line 6
+constexpr usize BODY{6};
+
+auto accepts(std::string_view body) -> void {
+    helpers::expect_accepted(fmt::format("{}{}", PRELUDE, body));
+}
+
+// What analysis reports with the `regions` warnings on
+[[nodiscard]] auto regions_of(std::string_view body) -> helpers::program_diagnostics {
+    mod::memory_loader loader;
+    loader.add(helpers::TEST_FILENAME, fmt::format("{}{}", PRELUDE, body));
+    return helpers::diagnostics_of(loader,
+                                   helpers::TEST_FILENAME,
+                                   {.testing = true, .regions_policy = sema::warning_level::WARN},
+                                   {});
+}
+
+auto rejects(std::string_view body, error code, usize line, usize column) -> void {
+    helpers::expect_diagnostics(fmt::format("{}{}", PRELUDE, body),
+                                sema::diagnostic{code, std::pair{BODY + line, column}});
+}
+
+} // namespace
+
+TEST_CASE("A type with something to drop is move-only") {
+    rejects("pub const run = fn(): i32 {\n    let a = open(1);\n    let b = a;\n"
+            "    return take(move b);\n};\n",
+            error::MOVE_ONLY_COPY,
+            2,
+            4);
+    rejects(
+        "pub const run = fn(t: Two): i32 { let n = take(t.a); return n; };\n",
+            error::MOVE_ONLY_COPY,
+            0,
+            48);
+    accepts("comptime {\n"
+            "    if (@implements(File, builtin.Copy)) @compileError(\"copied\");\n"
+            "    if (@implements(Two, builtin.Copy)) @compileError(\"copied\");\n"
+            "    if (!@implements(Two, builtin.NeedsDrop)) @compileError(\"kept\");\n"
+            "    if (!@implements([2]File, builtin.NeedsDrop)) @compileError(\"kept\");\n"
+            "    if (@implements(&File, builtin.NeedsDrop)) @compileError(\"borrowed\");\n"
+            "    if (@implements(^File, builtin.NeedsDrop)) @compileError(\"pointed at\");\n"
+            "    if (@implements(u32, builtin.NeedsDrop)) @compileError(\"plain\");\n"
+            "}\n");
+}
+
+TEST_CASE("Only a struct, a union or an enum implements `Drop`, for every instance of it") {
+    constexpr auto ILLEGAL{error::ILLEGAL_DROP_IMPL};
+    constexpr auto DROP{"{ pub const drop = fn(&mut self): void { _ = self; }; }"};
+    rejects("impl !Drop for Two {}\n", ILLEGAL, 0, 0);
+    rejects("impl builtin.NeedsDrop for Two {}\n", ILLEGAL, 0, 0);
+    rejects(fmt::format("const Box = fn(comptime T: type): type {{ return struct {{ v: T }}; }};\n"
+                        "impl(T: type) Drop for Box(T) where T: builtin.Copy {}\n",
+                        DROP),
+            ILLEGAL,
+            1,
+            0);
+    accepts(fmt::format("const Fd = enum : i32 {{ none = -1, _ }};\nimpl Drop for Fd {}\n", DROP));
+    accepts(fmt::format("const D = Drop;\nconst Own = struct {{ n: u8 }};\nimpl D for Own {}\n"
+                        "comptime {{ if (@implements(Own, builtin.Copy)) @compileError(\"\"); }}\n",
+                        DROP));
+}
+
+TEST_CASE("A field nothing would drop can't need dropping") {
+    constexpr auto FIELD{error::UNDROPPABLE_FIELD};
+    rejects("const E = extern struct { f: File };\nconst n = @sizeOf(E);\n", FIELD, 0, 17);
+    rejects("const U = union(void) { f: File, n: u8 };\nconst n = @sizeOf(U);\n", FIELD, 0, 10);
+    accepts("const E = extern struct { f: ^File };\nconst n = @sizeOf(E);\n");
+}
+
+TEST_CASE("A field is moved out of a type that only holds what it drops") {
+    accepts("pub const run = fn(t: Two): i32 { return take(move t.a); };\n");
+    accepts("pub const run = fn(t: Two): File { return t.b; };\n");
+    constexpr std::string_view OWN{
+        "const Own = struct { f: File };\n"
+        "impl Drop for Own { pub const drop = fn(&mut self): void { _ = self; }; }\n"};
+    rejects(fmt::format("{}pub const run = fn(o: Own): File {{ return move o.f; }};\n", OWN),
+            error::ILLEGAL_MOVE,
+            2,
+            42);
+    rejects(fmt::format("{}pub const run = fn(o: Own): File {{ return o.f; }};\n", OWN),
+            error::ILLEGAL_MOVE,
+            2,
+            43);
+}
+
+TEST_CASE("Only the compiler calls `drop`") {
+    constexpr auto DIRECT{error::DIRECT_DROP_CALL};
+    rejects("pub const run = fn(): void { let mut a = open(1); a.drop(); };\n", DIRECT, 0, 56);
+    rejects(
+        "pub const run = fn(): void { let mut a = open(1); Drop.drop(&mut a); };\n", DIRECT, 0, 59);
+    accepts("pub const run = fn(): void { let a = open(1); builtin.drop(move a); };\n");
+}
+
+TEST_CASE("What is lent of a value ends as the value is dropped") {
+    const auto warned{[](std::string_view body) {
+        const auto source{fmt::format(
+            "const Guard = struct<'r> {{ f: &'r File, n: u8 }};\n"
+            "impl Drop for Guard {{ pub const drop = fn(&mut self): void {{ _ = self.f; }}; }}\n"
+            "const View = struct<'r> {{ f: &'r File, n: u8 }};\n{}",
+            body)};
+        INFO(source);
+        const auto found{regions_of(source)};
+        helpers::check_errors<sema::diagnostic>(found.errors);
+        usize outlived{0};
+        for (const auto& warning : found.warnings) {
+            outlived += warning.get_error() == error::BORROW_OUTLIVED ? 1U : 0U;
+        }
+        return outlived;
+    }};
+    // A guard's own drop still reads what it borrows, which a later local takes with it
+    CHECK(warned("pub const run = fn(): void {\n    let first = open(1);\n"
+                 "    let mut g: Guard = .{ .f = &first, .n = 0 };\n    let last = open(2);\n"
+                 "    g = .{ .f = &last, .n = g.n };\n};\n") == 1);
+    CHECK(warned("pub const run = fn(): void {\n    let first = open(1);\n"
+                 "    let mut g: View = .{ .f = &first, .n = 0 };\n    let last = open(2);\n"
+                 "    g = .{ .f = &last, .n = g.n };\n};\n") == 0);
+    CHECK(warned("pub const run = fn(): i32 {\n    let a = open(1);\n    let b = &a;\n"
+                 "    builtin.drop(move a);\n    return b.fd;\n};\n") == 1);
+}
+
+} // namespace ghoti::tests

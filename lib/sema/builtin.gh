@@ -179,6 +179,59 @@ impl(T: type) !Sync for ^T {}
 /// frame, or contains any such type by value. Use `where T: !Copy` to require a non-`Copy` type.
 pub const Copy = interface {};
 
+/// Interface for types that release something when a value of theirs goes away.
+///
+/// `drop` runs on its own where the value's scope ends, on every way out of it, unless the value was
+/// moved first. The value's fields are dropped after it, in the order they are declared, so a type
+/// that only holds others with something to release needs no impl. A type with a `drop` is
+/// move-only, and `drop` is never called by name: release a value early with `std.drop(move x)`.
+pub const Drop = interface {
+    /// Releases what `self` owns beyond its fields, which are still whole here.
+    pub const drop = fn(&mut self): void;
+};
+
+/// Drops `value` now, before its scope ends.
+pub const drop = fn(value: auto): void {
+    _ = value;
+};
+
+/// Interface for types that implement `Drop` or hold a value that does, so that their values have
+/// something to release.
+///
+/// Determined solely by the compiler and cannot be implemented manually.
+pub const NeedsDrop = interface {};
+
+/// Drops the value at `place` where it is, leaving nothing there. The compiler calls it wherever a
+/// value goes out of scope.
+const __ghoti_drop = fn(place: &mut auto): void {
+    const T = @typeInfo(@TypeOf(place)).reference.child;
+    const info = @typeInfo(T);
+    if comptime (@implements(T, Drop)) {
+        Drop.drop(place);
+    }
+    if comptime (info == .array) {
+        for (0..info.array.len) |i| {
+            __ghoti_drop(&mut place[i]);
+        }
+    } else if comptime (info == .struct) {
+        unroll for (info.struct.fields) |field| {
+            if comptime (@implements(field.type, NeedsDrop)) {
+                __ghoti_drop(&mut @field(place, field.name));
+            }
+        }
+    } else if comptime (info == .union) {
+        let tag = @tagName(*place);
+        unroll for (info.union.fields) |field| {
+            if comptime (field.type != void and @implements(field.type, NeedsDrop)) {
+                if (tag == field.name) {
+                    __ghoti_drop(&mut @field(place, field.name));
+                    return;
+                }
+            }
+        }
+    }
+};
+
 /// Replaces the value at `place` with `value` and returns the previous value, ensuring `place`
 /// remains initialized. Useful for moving out of a field or element, since `move` only accepts a
 /// whole binding.

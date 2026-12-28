@@ -14,6 +14,7 @@
 #include "module/sema/error.hh"
 #include "sema/astgen/internal.hh"
 #include "sema/uir/uir.hh"
+#include "syntax/token_type.hh"
 
 namespace ghoti::sema::astgen {
 
@@ -50,21 +51,102 @@ auto generator::has_errdefers(usize height) const -> bool {
                                [](const defer_entry& entry) { return entry.is_errdefer; });
 }
 
-auto generator::emit_defers(usize height, stdx::option<ref> residual) -> void {
+auto generator::has_defers(usize height) const -> bool {
+    const auto& defers{functions_.back().defers};
+    return std::ranges::any_of(defers.begin() + static_cast<idiff>(height),
+                               defers.end(),
+                               [](const defer_entry& entry) { return !entry.local; });
+}
+
+auto generator::never_drops(ast::explicit_type_id type) -> bool {
+    const auto how{type.get_modifier()};
+    return (!how.is_value() && !how.is_volatile()) ||
+           syntax::token_type::is_primitive(type.get_token_type());
+}
+
+auto generator::never_drops(const ast::decl_stmt& decl) -> bool {
+    using enum ast::node_kind;
+    if (decl.explicit_type) { return never_drops(*decl.explicit_type); }
+    if (!decl.value) { return false; }
+    switch (ast::node_id{*decl.value}.get_kind()) {
+    case INT_LITERAL_EXPRESSION:
+    case FLOAT_LITERAL_EXPRESSION:
+    case BOOL_EXPRESSION:
+    case STRING_EXPRESSION:
+    case BINARY_EXPRESSION:
+    case REFERENCE_EXPRESSION:
+    case ADDRESS_OF_EXPRESSION:    return true;
+    default:                       return false;
+    }
+}
+
+auto generator::push_drop(ref local) -> void {
+    if (functions_.empty()) { return; }
+    auto& state{functions_.back()};
+    if (!state.allows_defer) { return; }
+    // Its own node is what a drop of it is found at
+    const auto& src{out_.src_of(*as_inst(local))};
+    const auto  node{src.as_opt<ast::node_id>()};
+    if (!node) { return; }
+    state.defers.emplace_back<defer_entry>({.stmt = *node, .visible_seq = seq_, .local = local});
+}
+
+auto generator::emit_drops(std::vector<ref>&          locals,
+                           stdx::option<ref>          carried,
+                           stdx::option<ast::node_id> at) -> void {
+    if (locals.empty() || !at) { return; }
+    DISCARD(add_pl(tag::drops, writer().ref_field(carried).refs_field(locals), *at));
+    locals.clear();
+}
+
+auto generator::forget_defers(usize height) -> void {
+    auto& defers{functions_.back().defers};
+    defers.erase(defers.begin() + static_cast<idiff>(height), defers.end());
+}
+
+auto generator::end_arm(std::vector<inst_id>& body, usize height) -> void {
+    if (functions_.empty()) { return; }
+    if (functions_.back().defers.size() == height) { return; }
+    // The arm's value leaves with it, so the captures drop once that is read
+    const bool yielded{!body.empty() && out_.tag_of(body.back()) == tag::yield};
+    const auto last{yielded ? stdx::option<inst_id>{body.back()} : stdx::none};
+    if (last) { body.pop_back(); }
+    {
+        const body_guard guard{*this, body};
+        const auto carried{last ? stdx::option<ref>{out_.data_of(*last).un.operand} : stdx::none};
+        const auto leaves{carried && as_inst(*carried) ? carried : stdx::none};
+        emit_defers(height, stdx::none, leaves);
+    }
+    if (last) { body.emplace_back(*last); }
+    forget_defers(height);
+}
+
+auto generator::emit_defers(usize height, stdx::option<ref> residual, stdx::option<ref> carried)
+    -> void {
     // Copied first, since a defer body's own defers push onto the same stack
     const auto&                    defers{functions_.back().defers};
     const std::vector<defer_entry> pending(defers.begin() + static_cast<idiff>(height),
                                            defers.end());
+    std::vector<ref>               locals;
+    stdx::option<ast::node_id>     dropped_at;
     for (const auto& entry : pending | std::views::reverse) {
+        if (entry.local) {
+            if (locals.empty()) { dropped_at.emplace(entry.stmt); }
+            locals.emplace_back(*entry.local);
+            continue;
+        }
         if (entry.is_errdefer && !residual) { continue; }
+        emit_drops(locals, carried, dropped_at);
         emit_defer(entry, residual);
     }
+    emit_drops(locals, carried, dropped_at);
 }
 
 auto generator::emit_defer(const defer_entry& entry, stdx::option<ref> residual) -> void {
     // The copy sees what was declared when the defer was written, not what came after it
     hidden_.emplace_back(entry.visible_seq, seq_);
     auto&         state{functions_.back()};
+    const auto    height{state.defers.size()};
     const auto    floor{std::exchange(state.target_floor, state.targets.size())};
     const auto    was_in_defer{std::exchange(state.in_defer, true)};
     const inst_id first{out_.instruction_count()};
@@ -72,6 +154,8 @@ auto generator::emit_defer(const defer_entry& entry, stdx::option<ref> residual)
         hidden_.pop_back();
         functions_.back().target_floor = floor;
         functions_.back().in_defer     = was_in_defer;
+        // What an errdefer captured is the caller's, so nothing here drops it
+        forget_defers(height);
         out_.add_defer_copy(first, entry.stmt);
     })};
 
@@ -149,7 +233,7 @@ auto generator::check_uncopied_errdefers(usize height) -> void {
                                                static_cast<idiff>(height),
                                            functions_.back().defers.end());
     for (const auto& entry : pending) {
-        if (!entry.is_errdefer ||
+        if (!entry.is_errdefer || entry.local ||
             std::ranges::contains(functions_.back().copied_errdefers, entry.stmt.get_index())) {
             continue;
         }
@@ -163,12 +247,12 @@ auto generator::check_uncopied_errdefers(usize height) -> void {
 
 auto generator::emit_return(ast::node_id id, ref value) -> void {
     // The value is built before the defers run
-    if (!functions_.back().defers.empty() && as_well_known(value) != well_known::void_value) {
+    if (has_defers(0) && as_well_known(value) != well_known::void_value) {
         value = add_un(tag::ret_value, value, 0, id);
     }
     // A generator fails only through `?`, so ending it never runs its errdefers
     if (!has_errdefers(0) || functions_.back().generator) {
-        emit_defers(0, stdx::none);
+        emit_defers(0, stdx::none, value);
         DISCARD(add_un(tag::ret, value, 0, id));
         return;
     }
@@ -180,13 +264,13 @@ auto generator::emit_return(ast::node_id id, ref value) -> void {
     {
         const body_guard guard{*this, on_failure};
         const auto       residual{add_un(tag::failure_residual, failure, 0, id)};
-        emit_defers(0, residual);
+        emit_defers(0, residual, value);
         DISCARD(add_un(tag::ret, value, 0, id));
     }
     std::vector<inst_id> on_success;
     {
         const body_guard guard{*this, on_success};
-        emit_defers(0, stdx::none);
+        emit_defers(0, stdx::none, value);
         DISCARD(add_un(tag::ret, value, 0, id));
     }
     DISCARD(add_pl(
