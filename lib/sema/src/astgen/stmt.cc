@@ -203,8 +203,8 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
             const auto       initializer{*decl.value};
             ref              result{};
             if (const auto fn{ast_.get_as_opt<ast::function_expr>(initializer)}) {
-                pending_fn_marks_     = marks_of(decl);
-                result                = lower_deriving_function(initializer, *fn, decl);
+                pending_fn_marks_ = marks_of(decl);
+                result            = lower_deriving_function(initializer, *fn, decl);
             } else {
                 if (initializer.any<ast::struct_expr,
                                     ast::union_expr,
@@ -217,17 +217,17 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
                                                       .is_own_type = true});
                 }
                 // A type declared in a body takes its attributes as a module's does
-                pending_pinned_    = pins_struct(decl);
-                pending_marks_     = marks_of(decl);
-                pending_declared_  = keeps_declared_layout(decl);
-                pending_derives_   = nested_derives(decl);
-                result             = expr(initializer);
+                pending_pinned_   = pins_struct(decl);
+                pending_marks_    = marks_of(decl);
+                pending_declared_ = keeps_declared_layout(decl);
+                pending_derives_  = nested_derives(decl);
+                result            = expr(initializer);
                 pending_derives_.clear();
                 pending_type_name_ = {};
                 pending_own_type_.reset();
-                pending_pinned_    = false;
-                pending_marks_     = {};
-                pending_declared_  = false;
+                pending_pinned_   = false;
+                pending_marks_    = {};
+                pending_declared_ = false;
             }
             yields(result, initializer);
         }
@@ -336,6 +336,13 @@ auto generator::break_stmt(ast::node_id id, const ast::break_stmt& node) -> void
 auto generator::continue_stmt(ast::node_id id, const ast::continue_stmt& node) -> void {
     const auto target{find_target(id, node.label, true, "continue")};
     if (!target) { return; }
+    if (target->unwrapped_none) {
+        report(location_of(id),
+               sema::error::ILLEGAL_CONTROL_FLOW,
+               "The `else` of a loop runs once its condition unwrapped nothing, so there is no "
+               "turn to `continue`; put the loop in another one to start it again");
+        return;
+    }
     emit_defers(target->repeat_height.value_or(target->defer_height), stdx::none);
     DISCARD(add_un(tag::repeat, inst_ref(target->inst), 0, id));
 }

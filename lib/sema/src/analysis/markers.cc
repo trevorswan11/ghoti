@@ -32,11 +32,11 @@ using comp::marker;
 
 [[nodiscard]] auto marker_name(marker what) -> std::string_view {
     switch (what) {
-    case marker::SEND:  return "Send";
-    case marker::SYNC:  return "Sync";
-    case marker::OWNED: return "Owned";
-    case marker::COPY:  return "Copy";
-    case marker::DROPS: return "NeedsDrop";
+    case marker::SEND:         return "Send";
+    case marker::SYNC:         return "Sync";
+    case marker::OWNED:        return "Owned";
+    case marker::COPY:         return "Copy";
+    case marker::DROPS:        return "NeedsDrop";
     case marker::MUST_RELEASE: return "MustRelease";
     }
     return "Send";
@@ -48,7 +48,7 @@ barred_because(types::copy_bar bar, const types::type& t, const sema::context& c
     switch (bar) {
     case types::copy_bar::MARKED:
         return ctx.must_release_types.contains(&t) ? "is `@[must_release]`"
-               : ctx.drop_types.contains(&t)       ? "implements `Drop`"
+               : ctx.drop_impl_types.contains(&t)  ? "implements `Drop`"
                                                    : "is `@[move_only]`";
     case types::copy_bar::FRAME:         return "is a frame, which stays where it was made";
     case types::copy_bar::PINNED:        return "is `@[pinned]`";
@@ -387,6 +387,9 @@ auto comp::markers::shape_obstacle(types::type& target, marker what, inquiry& q)
         if (!frame.storage->layout && frame.storage->on_demand) { frame.storage->on_demand(); }
         if (!frame.storage->layout) {
             return stdx::option<std::string>{std::string{"has a frame that isn't laid out yet"}};
+        }
+        for (const auto kept : frame.storage->kept) {
+            if (auto why{TRY(why_not(*kept, what, q))}) { return why; }
         }
         return why_not(*frame.storage->layout, what, q);
     }

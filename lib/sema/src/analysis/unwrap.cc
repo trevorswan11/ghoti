@@ -307,7 +307,8 @@ auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
                                            note));
     }
 
-    if (const auto made{as_inst(operand_ref)}; made && drops{a_}.makes_own(*made)) {
+    if (const auto made{as_inst(operand_ref)};
+        made && drops{a_}.makes_own(*made) && TRY(drops{a_}.needed(*shape->output))) {
         TRY(check_taken_whole(operand_type, *shape->output, src));
     }
     stdx::option<propagation> propagated;
@@ -456,18 +457,27 @@ auto unwrap::note_taken(const stdx::option<ast::capture_t>& capture, types::type
 auto unwrap::check_taken_whole(types::type& type, const types::type& taken, const source& src)
     -> result<void> {
     if (types::pointee_of(type) || !TRY(drops{a_}.needed(type))) { return {}; }
-    // Only a union's variant is given away whole, with nothing left beside it
-    const auto un{type.get_data().as_opt<types::union_t>()};
-    const auto is_taken{
-        [&](const auto& field) { return field && types::is_same_unqualified(*field, taken); }};
-    if (un && std::ranges::any_of(un->fields, is_taken)) { return {}; }
     const auto& ctx{a_.comp_.ctx()};
+    const auto  un{type.get_data().as_opt<types::union_t>()};
+    const auto  st{type.get_data().as_opt<types::struct_t>()};
+    const auto  is_taken{
+        [&](const auto& field) { return field && types::is_same_unqualified(*field, taken); }};
+    // A union's variant has nothing beside it, nor has a struct's only part with something to drop
+    if (!ctx.drop_impl_types.contains(&type)) {
+        if (un && std::ranges::any_of(un->fields, is_taken)) { return {}; }
+        const auto owns{
+            [&](const auto& field) { return field && types::needs_drop(ctx.drop_types, *field); }};
+        if (st && std::ranges::count_if(st->fields, owns) == 1 &&
+            is_taken(*std::ranges::find_if(st->fields, owns))) {
+            return {};
+        }
+    }
     return a_.comp_.report(
         a_.u_,
         src,
         sema::error::ILLEGAL_MOVE,
         fmt::format("Unwrapping this '{}' would take a '{}' out of it, and nothing would drop what "
-                    "else it holds; keep it in a local and capture by reference, as `|&x|`",
+                    "else it holds; keep it in a local and unwrap a reference to it",
                     ctx.type_display_name(type),
                     ctx.type_display_name(taken)));
 }

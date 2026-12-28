@@ -1152,6 +1152,16 @@ auto comp::impls::impl_interfaces(types::type& target)
     return interfaces;
 }
 
+auto comp::impls::is_for_any(const instance& fn) -> bool {
+    if (!fn.impl) { return false; }
+    const auto& entry{*fn.impl->entry};
+    if (blanket_param(*entry.owner->uir, entry.inst)) { return true; }
+    const auto iface{fn.impl->interface ? c_.nominal_of(*fn.impl->interface) : stdx::none};
+    if (!iface || iface->owner.get() != fn.owner.get()) { return false; }
+    const auto space{iface->owner->uir->namespace_of(iface->inst)};
+    return space && std::ranges::contains(space->decls, fn.decl);
+}
+
 auto comp::impls::written_for(types::type& target, types::type& iface) -> result<bool> {
     for (const auto& group : TRY(match_impls(impl_subject(c_, target)))->groups) {
         if (group.interface.raw() != &iface) { continue; }
@@ -2199,8 +2209,10 @@ auto comp::impls::derived_fields_hold(impl_instance& applied) -> result<bool> {
     const auto names{st ? st->field_names : un->field_names};
     const auto markers{st ? st->field_markers : un->field_markers};
     const auto skip{TRY(skip_marker_for(iface, u, at))};
-    // A `Shared` interface beside it names the fields that need no impl, as a copy will do
-    const auto shared{TRY(type_beside(iface, "Shared"))};
+    // `std.Clone` names the fields that need no impl by a `Shared` beside it, as a copy will do
+    const auto from{c_.nominal_of(iface)};
+    const auto shared{from && c_.is_library_unit(*from->owner) ? TRY(type_beside(iface, "Shared"))
+                                                               : stdx::none};
     for (usize i{0}; i < fields.size(); ++i) {
         // A `void` variant has nothing to compare, and a skipped field is left out
         if (!fields[i]) { continue; }

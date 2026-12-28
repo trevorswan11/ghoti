@@ -205,7 +205,7 @@ pub const Allocator = struct {
         if comptime (@implements(T, std.NeedsDrop)) {
             @compileError(
                 "`" ++ @typeName(T) ++
-                    "` has something to release, and assigning to an item of new memory would drop what was never there; use `alloc_uninit`, or a `std.ArrayList`",
+                    "` has something to release, and assigning to an item of new memory would drop what was never there; use `alloc_uninit` and move the items over, or a `std.ArrayList`",
             );
         }
     };
@@ -352,13 +352,19 @@ pub const Allocator = struct {
     /// In that case, it is more efficient for the caller to perform the copy.
     ///
     /// `new_len` may be 0, in which case the allocation is freed.
+    ///
+    /// As with `alloc`, a `T` with something to release is refused, since assigning to one of the new
+    /// items would drop what the memory held before.
     pub const remap = fn(self, mem: []mut auto, new_len: usize): std.Option(
         []mut std.meta.Elem(@TypeOf(mem))
     ) {
+        comptime require_plain(std.meta.Elem(@TypeOf(mem)));
         return self.remap_with_ret_addr(mem, new_len, @returnAddress());
     };
 
     /// Same as `remap`, forwarding `ret_addr` as the caller return address.
+    ///
+    /// It takes any item, for a container that writes the new ones through a raw pointer.
     pub const remap_with_ret_addr = fn(
         self,
         mem: []mut auto,
@@ -411,6 +417,7 @@ pub const Allocator = struct {
         ret_addr: usize,
     ): std.Result([]mut std.meta.Elem(@TypeOf(mem)), AllocError) {
         const T = std.meta.Elem(@TypeOf(mem));
+        comptime require_plain(T);
         if (mem.len == 0uz) {
             return self.alloc_with_ret_addr(T, new_len, ret_addr);
         }

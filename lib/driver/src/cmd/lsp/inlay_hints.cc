@@ -1,6 +1,7 @@
 #include "driver/cmd/lsp/inlay_hints.hh"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <concepts>
 #include <string>
@@ -271,14 +272,33 @@ class hint_writer {
         };
         std::vector<scope> scopes;
         for (const auto id : tree_.nodes_of<ast::block_stmt>()) {
-            scopes.emplace_back<scope>({.span = span_of(id)});
+            // The block a destructuring is parsed as isn't written, and its names outlive it
+            const auto            span{span_of(id)};
+            const source_location next{span.start.line, span.start.column + 1};
+            if (module_.source_between(span.start, next) != "{") { continue; }
+            scopes.emplace_back<scope>({.span = span});
         }
+        // The block a parameter or a capture is for, which starts after it with no statement
+        // between
+        const auto opened_after{[&](source_location at) {
+            auto body{scopes.end()};
+            for (auto s{scopes.begin()}; s != scopes.end(); ++s) {
+                const bool sooner{body == scopes.end() || s->span.start < body->span.start};
+                if (at < s->span.start && sooner) { body = s; }
+            }
+            if (body == scopes.end()) { return body; }
+            const auto between{module_.source_between(at, body->span.start)};
+            const bool apart{std::ranges::any_of(
+                std::array<std::string_view, 5>{";", "}", " = ", "else", "let "},
+                [&](std::string_view mark) { return between.contains(mark); })};
+            return apart ? scopes.end() : body;
+        }};
         const auto note{[&](ast::node_id declared, std::string_view name) {
             const auto sometimes{module_.index.dropped(declared.get_index())};
             if (!sometimes) { return; }
             const auto at{tree_.location_of(declared)};
             // The innermost block is the one that starts last
-            auto inner{scopes.end()};
+            auto inner{opened_after(at)};
             for (auto s{scopes.begin()}; s != scopes.end(); ++s) {
                 const bool holds{s->span.start <= at && at < s->span.end};
                 if (holds && (inner == scopes.end() || inner->span.start < s->span.start)) {

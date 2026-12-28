@@ -651,7 +651,7 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
     const auto default_insts{param.default_value ? value_body(*param.default_value)
                                                  : std::vector<inst_id>{}};
     const auto name{ast_.get_as_opt<ast::identifier_expr>(param.name)};
-    const bool drops{!param.is_comptime && !param.is_comptime_written && !param.is_pack &&
+    const bool drops{!param.is_comptime && !param.is_comptime_written &&
                      (!param.explicit_type || !never_drops(*param.explicit_type))};
 
     u32 bits{extra_flags};
@@ -687,6 +687,9 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
                          .name_node = ast::node_id{param.name},
                          .drops     = drops},
                         bodyless));
+    } else if (drops && !bodyless) {
+        // Nothing can name it, but the body still owns what it was handed
+        push_drop(added);
     }
     return added;
 }
@@ -801,8 +804,8 @@ auto generator::lower_function(ast::node_id                        id,
     const auto outer_marks{std::exchange(returned_marks_, std::exchange(pending_fn_marks_, {}))};
     auto outer_derives{std::exchange(returned_derives_, std::exchange(pending_fn_derives_, {}))};
     const auto restore_marks{gsl::finally([&] {
-        returned_marks_    = outer_marks;
-        returned_derives_  = std::move(outer_derives);
+        returned_marks_   = outer_marks;
+        returned_derives_ = std::move(outer_derives);
     })};
     const bool outer_field{std::exchange(in_field_type_, false)};
     const auto regions{declare_regions(fn.region_params)};

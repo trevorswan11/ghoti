@@ -14,6 +14,7 @@
 #include <stdx/utility.hh>
 
 #include "addresses.hh"
+#include "arith.hh"
 #include "ast/id.hh"
 #include "attributes.hh"
 #include "bounded_bodies.hh"
@@ -896,9 +897,13 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
         auto&      elem{*base.pointee};
         const auto at{builder_.emit_get_element_ptr(
             gir::value{base.address.data, *object.pointee}, {index}, elem)};
+        // An item keeps what the step to it leaves of the pointer's alignment
+        const auto& stepped{
+            *TRY(arith{*this}.stepped_pointer(*object.pointee, operand{index}, src))};
         return place{.address    = gir::value{at, elem},
                      .pointee    = &elem,
-                     .is_mutable = writable_through(*object.pointee)};
+                     .is_mutable = writable_through(*object.pointee),
+                     .alignment  = stepped.get_data().as<types::pointer>().alignment};
     }
 
     const auto base{TRY(through_pointer(object, src))};
@@ -2241,9 +2246,10 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
         // Only the running program knows what a `let mut` global holds
         if (address->pointee.empty()) { return comp_.needs_runtime(u_, src); }
 
-        // A reference to an array indexes the array it refers to
+        // A reference to an array or a slice indexes what it refers to
         if (value.type->get_kind() == types::type_kind::REFERENCE &&
-            pointee->get_kind() == types::type_kind::ARRAY) {
+            (pointee->get_kind() == types::type_kind::ARRAY ||
+             pointee->get_kind() == types::type_kind::SLICE)) {
             return comptime_elem(address->pointee.front(), at, src);
         }
 

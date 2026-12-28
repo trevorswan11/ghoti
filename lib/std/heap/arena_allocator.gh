@@ -177,6 +177,8 @@ impl std.Drop for ArenaAllocator {
     /// Releases every block back to `backing`, invalidating every allocation.
     pub const drop = fn(&mut self): void {
         self.release_from(self.blocks);
+        // What is still freed through its allocator finds no block, rather than a freed one
+        self.blocks = 0;
     };
 }
 
@@ -502,4 +504,13 @@ test ArenaAllocator "out of memory at a backing call" {
     oom_at_backing_call(0uz)?;
     oom_at_backing_call(1uz)?;
     oom_at_backing_call(3uz)?;
+}
+
+test ArenaAllocator "a free after it has gone finds no block" {
+    const Doc = struct { arena: ArenaAllocator, text: std.ArrayList(u8) };
+
+    let mut doc: Doc = .{ .arena = .new(testing.allocator), .text = .new(testing.allocator) };
+    doc.text = .new(doc.arena.allocator());
+    doc.text.push(1)?;
+    testing.expect_equal(doc.text.items[0], 1)?;
 }

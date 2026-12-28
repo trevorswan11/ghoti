@@ -847,9 +847,17 @@ auto analyzer::call_found_method(types::type&               owner,
         }
     }
 
+    // A spread's values were written as one argument, which stands for none of them
+    std::vector<ref> written;
+    if (!given) {
+        written.emplace_back(object_ref);
+        written.insert(written.end(), args.begin(), args.end());
+    }
+
     // A method given compile-time memory runs at compile time, where alone it may write it
     auto result{TRY([&] -> analysis::result<operand> {
         receiver_first_ = true;
+        written_args_   = written;
         if (!TRY(memory_place(self.value, src)) || is_comptime()) {
             return calls{*this}.call_with(method, std::move(values), src, false);
         }

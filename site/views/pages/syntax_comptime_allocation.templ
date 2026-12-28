@@ -118,7 +118,7 @@ const start: ^Node = ring(std.heap.comptime_allocator); // two globals, pointing
 	</ul>
 	<h2>Lookup tables</h2>
 	<p>
-		<code>{ "map.frozen()" }</code> gives a <code>{ "std.HashMap(K, V).Frozen" }</code>, a read-only view of the map with no mutable pointers, so a table built at compile time can be a <code>const</code> that runtime code searches. <code>std.HashSet</code> has the same.
+		<code>{ "(move map).into_frozen()" }</code> gives a <code>{ "std.HashMap(K, V).Frozen" }</code>, a read-only view of the map with no mutable pointers, so a table built at compile time can be a <code>const</code> that runtime code searches. <code>std.HashSet</code> has the same.
 	</p>
 	<pre>
 		<code class="language-ghoti">
@@ -129,7 +129,7 @@ const keywords_of = fn(alloc: std.mem.Allocator): std.HashMap([]u8, Keyword).Fro
     _ = map.insert("if", .@"if")!;
     _ = map.insert("else", .@"else")!;
     _ = map.insert("while", .@"while")!;
-    return map.frozen();
+    return (move map).into_frozen();
 };
 
 const keywords = keywords_of(std.heap.comptime_allocator); // the table is in the program

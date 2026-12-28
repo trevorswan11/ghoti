@@ -147,6 +147,7 @@ class frame_plan {
             changed = false;
             for_each_instruction([&](const instruction& inst) {
                 const bool derives{inst.kind == instruction_kind::GET_ELEMENT_PTR ||
+                                   inst.kind == instruction_kind::UNION_PAYLOAD_PTR ||
                                    inst.kind == instruction_kind::PTR_CAST};
                 if (!derives || !inst.result || inst.operands.empty() ||
                     !inst.operands[0].is_local() || derived_.contains(*inst.result)) {
@@ -181,11 +182,13 @@ class frame_plan {
 
     [[nodiscard]] static auto is_direct_use(const instruction& inst, usize operand) -> bool {
         switch (inst.kind) {
-        case instruction_kind::LOAD:            return operand == 0;
-        case instruction_kind::STORE:           return !inst.result && operand == 0;
+        case instruction_kind::LOAD:              return operand == 0;
+        case instruction_kind::STORE:             return !inst.result && operand == 0;
         case instruction_kind::GET_ELEMENT_PTR:
-        case instruction_kind::PTR_CAST:        return operand == 0;
-        default:                                return false;
+        case instruction_kind::UNION_PAYLOAD_PTR:
+        case instruction_kind::SET_UNION_TAG:
+        case instruction_kind::PTR_CAST:          return operand == 0;
+        default:                                  return false;
         }
     }
 
@@ -373,8 +376,10 @@ class splitter {
         }
         name_variables();
 
-        return split_frame{
-            .layout = layout, .param_fields = param_fields_, .resume_points = resume_points_};
+        return split_frame{.layout        = layout,
+                           .param_fields  = param_fields_,
+                           .resume_points = resume_points_,
+                           .shared        = shared_};
     }
 
   private:
@@ -438,7 +443,10 @@ class splitter {
         for (const auto& sp : share_spaces()) {
             // An `@[align(n)]` slot is never shared, so its space's field takes the alignment
             const auto field{add_field(space_type(sp), sp.members.front().align)};
-            for (const auto& m : sp.members) { member_of_.emplace(m.id, member{field, m.type}); }
+            for (const auto& m : sp.members) {
+                member_of_.emplace(m.id, member{field, m.type});
+                if (sp.members.size() > 1) { shared_.emplace_back(m.type); }
+            }
         }
         return types_.tuple(fields_, true, field_aligns_);
     }
@@ -678,6 +686,7 @@ class splitter {
     std::vector<stdx::option<types::alignment>>        field_aligns_;
     std::vector<u32>                                   param_fields_;
     ankerl::unordered_dense::map<local_id, member>     member_of_;
+    std::vector<gsl::not_null<types::type*>>           shared_;
     ankerl::unordered_dense::map<local_id, kept_place> place_of_;
     std::vector<local_id>                              field_addresses_;
     // Each suspend and its state, in segment order

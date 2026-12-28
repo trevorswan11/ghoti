@@ -70,8 +70,8 @@ pub const HashSet = fn(
         /// A read-only view of a set that can be stored in a `const`.
         /// Useful for building a set at compile time and querying it at runtime.
         /// The set must not be modified while the view is in use.
-        pub const Frozen = struct {
-            table: table_.FrozenTable(K),
+        pub const Frozen = struct<'m> {
+            table: table_.FrozenTable<'m>(K),
             seed: u64,
 
             /// Returns `true` if the set holds a value equivalent to `q`.
@@ -105,22 +105,23 @@ pub const HashSet = fn(
             };
 
             /// Returns an iterator over every value in no particular order.
-            pub const iter = fn(&self): table_.FrozenIter(K) {
+            pub const iter = fn(&self): table_.FrozenIter<'m>(K) {
                 return self.table.iter();
             };
         };
 
         /// Returns a read-only view of the set that can be stored in a `const`.
-        pub const frozen = fn(&self): Frozen {
+        pub const frozen = fn<'m>(&'m self): Frozen<'m> {
             return .{ .table = self.table.frozen(), .seed = self.hash_seed() };
         };
 
         /// Gives up the set and returns a read-only view of it, as for one built at compile time
         /// and kept in a `const`. At run time its memory would never be freed.
-        pub const into_frozen = fn(self): Frozen {
-            let view = self.frozen();
+        pub const into_frozen = fn(self): Frozen<'static> {
+            let table = self.table.frozen().outliving();
+            let seed = self.hash_seed();
             std.mem.forget(move self);
-            return view;
+            return .{ .table = table, .seed = seed };
         };
 
         /// Returns the hash of `value` using the set's seed.

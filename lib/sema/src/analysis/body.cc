@@ -276,6 +276,12 @@ auto analyzer::analyze_function() -> result<void> {
                 const gir::value value{added.id, type};
                 if (type.get_kind() == types::type_kind::SLICE) {
                     elements.emplace_back(slot_value{.address = value, .type = &type});
+                } else if (TRY(drops{*this}.needed(type))) {
+                    // The body drops it where it is
+                    may_drop_ = true;
+                    const auto spilled{spill(value, type, true)};
+                    elements.emplace_back(
+                        slot_value{.address = spilled.address, .type = &type, .is_mutable = true});
                 } else {
                     elements.emplace_back(value);
                 }
@@ -615,6 +621,9 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
 
             continue;
         }
+
+        // Each probe analyzes what it names, as an earlier one's findings went with it
+        if (comp_.probing()) { comp_.reach_again(*value); }
 
         const bool takes_regions{mod().names_regions() && !mod().regions_named_by(inst).empty() &&
                                  !is_borrowing_type(mod().tag_of(inst))};

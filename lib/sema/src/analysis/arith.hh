@@ -55,6 +55,10 @@ class arith {
     // A binary operator of an inferred cast and an untyped value, once its type is known
     [[nodiscard]] auto binary_as(inst_id inst, types::type& target, const source& src)
         -> result<operand>;
+    // `p + n`'s type, keeping only the alignment the step leaves `p`'s address
+    [[nodiscard]] auto stepped_pointer(types::type&   ptr_type,
+                                       const operand& count,
+                                       const source&  src) -> result<gsl::not_null<types::type*>>;
 
   private:
     using merge_op = analyzer::merge_op;
@@ -103,10 +107,6 @@ class arith {
     [[nodiscard]] auto string_binary(const binary_info& info,
                                      const operand&     lhs,
                                      const operand&     rhs) -> stdx::option<ip::index>;
-    // `p + n`'s type, keeping only the alignment the step leaves `p`'s address
-    [[nodiscard]] auto stepped_pointer(types::type&   ptr_type,
-                                       const operand& count,
-                                       const source&  src) -> result<gsl::not_null<types::type*>>;
 
   private:
     analyzer& a_;

@@ -1349,16 +1349,20 @@ auto analyzer::memory_element(const operand& object, ref index_ref, const source
 
     const auto at{comptime_value(TRY(resolve_value(index_ref, src)))};
     const auto number{at ? int_of(comp_.constants(), *at) : stdx::none};
-    const auto small{number ? number->to_u128() : stdx::none};
+    const auto small{number ? number->to_i128() : stdx::none};
     if (!small) { return comp_.needs_runtime(u_, src); }
-    if (*small >= view->len) {
+    // A pointer reaches back to the start of what it points into, a slice only its own items
+    const auto first{element_pointer ? static_cast<i128>(view->offset) : i128{0}};
+    if (*small < -first || *small >= static_cast<i128>(view->len)) {
         return comp_.report(u_,
                             src,
                             sema::error::COMPTIME_EVALUATION_FAILED,
                             std::string{gir::checks::INDEX_OUT_OF_BOUNDS});
     }
 
-    auto element{heap_bytes{*this}.view_element(*view, static_cast<u64>(*small))};
+    auto from{*view};
+    if (*small < 0) { from.offset = static_cast<u64>(first + *small); }
+    auto element{heap_bytes{*this}.view_element(from, *small < 0 ? 0 : static_cast<u64>(*small))};
     return stdx::option<comptime_place>{std::move(element)};
 }
 
@@ -1814,6 +1818,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
             *declared,
             src,
             {.what = use_site::kind::STORE, .from = init_ref, .computes_in_target = true}));
+        TRY(drops{*this}.check_lent_closure(init_ref, *declared, src));
 
         // A type only compile time has binds its value, as a `const` would
         if (types::only_at_comptime(*declared)) {
@@ -1826,6 +1831,12 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
 
     if (is_comptime()) {
         // A value with a `mut` field is written where it is bound, so it gets memory of its own
+        // A part taken out of a tuple is still in the tuple's memory, which its taking empties
+        if (const auto part{value.as_opt<comptime_place>()};
+            part && TRY(drops{*this}.needed(type_of(value)))) {
+            const auto at{*part};
+            value = load_comptime(at);
+        }
         const auto known{comptime_value(value)};
         const bool own_memory{known && !comp_.constants().is_type(*known) &&
                               (TRY(comp_.holds_mutable_field(u_, src, type_of(value))) ||
@@ -2249,6 +2260,17 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
 
     // `a[i..j] = v` moves the source's elements into the range, whose length matches statically
     if (const auto lhs{as_inst(d.bin.lhs)}; lhs && mod().tag_of(*lhs) == tag::mem_view) {
+        const auto viewed{type_held(mod().data_of(*lhs).un.operand)};
+        const auto items{viewed ? viewed->get_data().as_opt<types::slice>() : stdx::none};
+        if (items && types::is_move_only(comp_.ctx().move_only_types, items->underlying)) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::MOVE_ONLY_COPY,
+                fmt::format("Assigning to a range copies its items, and '{}' is move-only; move "
+                            "each one in with a loop, or swap them with `std.mem.swap`",
+                            comp_.ctx().type_display_name(items->underlying)));
+        }
         if (is_comptime()) {
             const auto copied{TRY(resolve_value(d.bin.rhs, src))};
             TRY(comptime_range_copy(target, copied, "a range copy", src));
@@ -2288,6 +2310,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
     }
 
     const auto value{TRY(resolve_value(d.bin.rhs, src))};
+    TRY(drops{*this}.check_emptied(inst, value));
 
     if (const auto comptime_slot{TRY(comptime_destination(target, src))}) {
         // A runtime function's store into comptime memory runs its value at compile time
@@ -2429,6 +2452,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
                       *destination.pointee,
                       src,
                       {.what = use_site::kind::STORE, .written = d.bin.rhs, .into = d.bin.lhs}))};
+    TRY(drops{*this}.check_lent_closure(d.bin.rhs, *destination.pointee, src));
     if (destination.ranged) {
         TRY(check_excluded(*destination.ranged, stored, *destination.pointee, src));
     }
@@ -2484,6 +2508,11 @@ auto analyzer::store_destination(const operand& target, const source& src) -> re
 }
 
 auto analyzer::analyze_load(inst_id inst) -> result<operand> {
+    // `_ = x` drops `x` where it is, so what must not move isn't
+    const inst_id after{std::to_underlying(inst) + 1};
+    const bool    discarded{std::to_underlying(after) < mod().instruction_count() &&
+                            mod().tag_of(after) == tag::discard &&
+                            mod().data_of(after).un.operand == inst_ref(inst)};
     const auto& src{src_of(inst)};
     auto        target{TRY(resolve(mod().data_of(inst).un.operand, src))};
     if (const auto comptime_slot{target.as_opt<comptime_place>()}) {
@@ -2492,7 +2521,7 @@ auto analyzer::analyze_load(inst_id inst) -> result<operand> {
 
     if (const auto slot{target.as_opt<slot_value>()}) {
         TRY(require_runtime(src));
-        TRY(reject_pinned_copy(*slot->type, src));
+        if (!discarded) { TRY(reject_pinned_copy(*slot->type, src)); }
         return operand{
             load(place{.address = slot->address, .pointee = slot->type, .is_mutable = false})};
     }
@@ -2523,7 +2552,7 @@ auto analyzer::analyze_load(inst_id inst) -> result<operand> {
     }
 
     TRY(require_runtime(src));
-    if (slot->pointee) { TRY(reject_pinned_copy(*slot->pointee, src)); }
+    if (slot->pointee && !discarded) { TRY(reject_pinned_copy(*slot->pointee, src)); }
     return operand{TRY(read(*slot, src))};
 }
 
@@ -2575,11 +2604,13 @@ auto analyzer::part_move_bar(ref part) -> stdx::option<std::string> {
         if (type.get_data().is<types::union_t>()) {
             return "it is the payload of a union, which a `match` takes";
         }
-        if (comp_.ctx().drop_types.contains(&type)) {
+        if (comp_.ctx().drop_impl_types.contains(&type)) {
             return fmt::format("'{}' implements `Drop`, which needs it whole",
                                comp_.ctx().type_display_name(type));
         }
-        if (marked.contains(&type)) {
+        // Its releasing method takes one apart, and nothing else may let go of the rest
+        const bool by_hand{comp_.ctx().must_release_types.contains(&type)};
+        if (marked.contains(&type) && !by_hand) {
             return fmt::format("'{}' is `@[move_only]` itself, so it is released whole",
                                comp_.ctx().type_display_name(type));
         }

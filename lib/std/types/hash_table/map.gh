@@ -84,8 +84,8 @@ pub const HashMap = fn(
         /// A read-only view of a map that can be stored in a `const`.
         /// Useful for building a map at compile time and querying it at runtime.
         /// The map must not be modified while the view is in use.
-        pub const Frozen = struct {
-            table: table_.FrozenTable(Pair),
+        pub const Frozen = struct<'m> {
+            table: table_.FrozenTable<'m>(Pair),
             seed: u64,
 
             /// Returns a reference to the value for the key equivalent to `q`.
@@ -122,7 +122,7 @@ pub const HashMap = fn(
             };
 
             /// Returns an iterator over every key and value, in no particular order.
-            pub const iter = fn(&self): table_.FrozenIter(Pair) {
+            pub const iter = fn(&self): table_.FrozenIter<'m>(Pair) {
                 return self.table.iter();
             };
 
@@ -140,16 +140,17 @@ pub const HashMap = fn(
         };
 
         /// Returns a read-only view of the map that can be stored in a `const`.
-        pub const frozen = fn(&self): Frozen {
+        pub const frozen = fn<'m>(&'m self): Frozen<'m> {
             return .{ .table = self.table.frozen(), .seed = self.hash_seed() };
         };
 
         /// Gives up the map and returns a read-only view of it, as for one built at compile time
         /// and kept in a `const`. At run time its memory would never be freed.
-        pub const into_frozen = fn(self): Frozen {
-            let view = self.frozen();
+        pub const into_frozen = fn(self): Frozen<'static> {
+            let table = self.table.frozen().outliving();
+            let seed = self.hash_seed();
             std.mem.forget(move self);
-            return view;
+            return .{ .table = table, .seed = seed };
         };
 
         /// Returns the hash of `key` using the map's seed.

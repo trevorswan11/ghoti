@@ -295,13 +295,27 @@ auto iteration::comptime_slice(ref               object_ref,
             const auto [lo, hi]{TRY(range(static_cast<usize>(view->len)))};
             return operand{a_.memory_slice(*view, lo, hi)};
         }
-        // One array alone is an item, not the items around the pointer
-        if (pointee->get_data().is<types::array>()) {
+        // A pointer into a constant holds the items from there on
+        const auto known{a_.comptime_value(held)};
+        const auto address{known ? known_as<ip::address_value>(pool, *known) : stdx::none};
+        if (address && address->pointee.size() > 1) {
+            std::vector<stdx::option<ip::index>> items{address->pointee.begin(),
+                                                       address->pointee.end()};
+            const auto [lo, hi]{TRY(range(items.size()))};
+            auto& slice_type{
+                ctx.get_slice(types::mut::CONSTANT, false, *ctx.pool.value_type(*pointee))};
+            return operand{pool.intern(ip::aggregate_value{std::vector<stdx::option<ip::index>>{
+                                           items.begin() + static_cast<idiff>(lo),
+                                           items.begin() + static_cast<idiff>(hi)}},
+                                       slice_type)};
+        }
+        // One array or slice alone is an item, not the items around the pointer
+        if (pointee->get_data().is<types::array>() || pointee->get_data().is<types::slice>()) {
             return a_.comp_.report(a_.u_,
                                    src,
                                    sema::error::COMPTIME_EVALUATION_FAILED,
-                                   "This pointer reaches one array, not items a slice could view; "
-                                   "slice the array itself, as `(*p)[a..b]`");
+                                   "This pointer reaches one item, not items a slice could view; "
+                                   "slice what it points to, as `(*p)[a..b]`");
         }
     }
 

@@ -176,7 +176,11 @@ class module_index {
 
     // A name typed in a generic's instance, which another instance could type differently
     // Records that the end of its scope drops the local declared at `node`, or only `sometimes`
-    auto note_dropped(usize node, bool sometimes) -> void { dropped_.try_emplace(node, sometimes); }
+    // Instances that differ drop it only sometimes
+    auto note_dropped(usize node, bool sometimes) -> void {
+        auto& noted{dropped_.try_emplace(node, sometimes).first->second};
+        noted = noted || sometimes;
+    }
     // Whether the local declared at `node` is dropped only sometimes, none if it never is
     [[nodiscard]] auto dropped(usize node) const -> stdx::option<bool> {
         const auto found{dropped_.find(node)};

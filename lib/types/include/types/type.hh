@@ -509,6 +509,8 @@ struct bound_t {
 // Where a frame keeps the layout its split body settles on, once
 struct frame_storage {
     stdx::option<type&> layout{};
+    // Each value the frame keeps, as those that share memory show in the layout as one
+    std::vector<gsl::not_null<type*>> kept{};
     // Splits the body when its layout is first asked for
     std::function<void()> on_demand{};
     // Whether a `defer` of its body waits, so stopping it may take more polls

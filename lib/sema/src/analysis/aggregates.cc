@@ -347,10 +347,17 @@ auto compilation::require_fields(const unit& u, const source& use, types::type& 
     --fields_depth_;
     n->state = resolved ? nominal_state::RESOLVED : nominal_state::FAILED;
     // A probe's errors are dropped, so a type it found broken is resolved again by its next use
-    if (!resolved && probing()) { probes_.back().failed_types.emplace_back(n.raw()); }
+    const auto failed{[&] {
+        n->state = nominal_state::FAILED;
+        if (probing()) { probes_.back().failed_types.emplace_back(n.raw()); }
+    }};
+    if (!resolved) { failed(); }
     if (fields_depth_ == 0) { resolve_pending_fields(); }
     if (!resolved) { return stdx::err{resolved.error()}; }
-    TRY(comp::drops{*this}.mark(*n));
+    if (const auto marked{comp::drops{*this}.mark(*n)}; !marked) {
+        failed();
+        return stdx::err{marked.error()};
+    }
 
     // A qualified twin made before the fields resolved holds the payload from then
     for (const auto mut :
@@ -363,6 +370,7 @@ auto compilation::require_fields(const unit& u, const source& use, types::type& 
         // An element of a mutable array is a twin, and as move-only as the type it is one of
         if (ctx_.move_only_types.contains(n->type)) { ctx_.move_only_types.insert(&twin); }
         if (ctx_.drop_types.contains(n->type)) { ctx_.drop_types.insert(&twin); }
+        if (ctx_.drop_impl_types.contains(n->type)) { ctx_.drop_impl_types.insert(&twin); }
     }
 
     return {};

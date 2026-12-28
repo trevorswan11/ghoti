@@ -24,6 +24,7 @@
 #include "bounded_bodies.hh"
 #include "callables.hh"
 #include "conformance.hh"
+#include "drops.hh"
 #include "dyn.hh"
 #include "frames.hh"
 #include "generators.hh"
@@ -1343,6 +1344,15 @@ auto decls::analyze_global(decl_id                          decl,
         !init_body.empty() && a_.mod().tag_of(init_body.back()) == tag::yield &&
         as_well_known(a_.mod().data_of(init_body.back()).un.operand) == well_known::undefined};
     const bool is_undefined{data.is<ip::undefined_value>() && written_undefined};
+    if (is_undefined && is_mutable && TRY(comp::drops{a_.comp_}.needed(type))) {
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::UNDROPPABLE_FIELD,
+            fmt::format("Assigning this global drops the '{}' it holds, which `undefined` isn't; "
+                        "make it an `Option` that starts as `.none`",
+                        a_.comp_.ctx().type_display_name(type)));
+    }
     const bool text_array{data.is<std::string>() && type.get_kind() == types::type_kind::ARRAY};
     auto&      init_type{callable_init_type(pool.value_at(index), type)};
     auto       symbol_name{TRY(a_.global_symbol(decl, src))};

@@ -742,21 +742,6 @@ auto calls::indirect_call(const gir::value&       callee,
     return gir::value{*result, ret};
 }
 
-namespace {
-
-// The argument slot a function's parameter takes, by its place among those written
-[[nodiscard]] auto slot_of_param(const instance& fn, usize place) -> stdx::option<usize> {
-    if (fn.bindings.empty()) { return place; }
-    if (place >= fn.bindings.size() || !fn.bindings[place].has_slot) { return stdx::none; }
-    usize slot{0};
-    for (usize i{0}; i < place; ++i) {
-        if (fn.bindings[i].has_slot) { ++slot; }
-    }
-    return slot;
-}
-
-} // namespace
-
 auto calls::call_function(instance&            target,
                           gsl::span<const ref> args,
                           const source&        src,
@@ -829,11 +814,6 @@ auto calls::call_function(instance&            target,
         }
     }
 
-    for (const auto place : params_marked(*target.owner->uir, target.func, flags::PARAM_RELEASES)) {
-        const auto slot{slot_of_param(target, place)};
-        if (slot && *slot < args.size()) { a_.note_released_argument(args[*slot]); }
-    }
-
     a_.written_args_ = args;
     return a_.call_following_poly(target, std::move(values), src, through_member);
 }
@@ -847,9 +827,19 @@ auto calls::call_with(instance&            target,
     const usize receiver{std::exchange(a_.receiver_first_, false) ? 1U : 0U};
     const auto  arg_index{
         [&](usize i) { return std::max<usize>(written_position(target, i) - receiver, 1); }};
+    // What a method of `Option(T)` lets go of is for whoever called it to fix
+    if (!target.made_at && !target.sealed && a_.comp_.is_prelude_source(*target.owner) &&
+        target.scope && target.scope->in_call) {
+        target.made_at.emplace(instance_use{.u = &a_.u_, .src = src, .by = a_.fn_, .within = {}});
+    }
     const auto written{std::exchange(a_.written_args_, {})};
     const auto as_written{
         [&](usize i) { return i < written.size() ? stdx::option<ref>{written[i]} : stdx::none; }};
+    if (!written.empty() && !a_.comp_.ctx().must_release_types.empty()) {
+        for (const auto slot : comp::entry{a_.comp_}.released_slots(target)) {
+            if (const auto arg{as_written(slot)}) { a_.note_released_argument(*arg); }
+        }
+    }
     if (target.impl && target.impl->interface) {
         const auto name{target.owner->uir->string(target.owner->uir->decl_at(target.decl).name)};
         TRY(drops{a_}.check_direct_call(*target.impl->interface, name, src));

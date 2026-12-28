@@ -193,7 +193,7 @@ const TaskBox = fn<'ev>(comptime F: type): type {
             if (!cancelling) {
                 return match (task.future.poll(@refFromPtr(cx))) {
                     .ready(|out|) => {
-                        task.output = .some(out);
+                        task.output = .some(move out);
                         return true;
                     },
                     .pending => false,
@@ -201,7 +201,7 @@ const TaskBox = fn<'ev>(comptime F: type): type {
             }
             return match (task.future.poll_cancel(@refFromPtr(cx))) {
                 .ready(|out|) => {
-                    task.output = out;
+                    task.output = move out;
                     return true;
                 },
                 .pending => false,
@@ -1065,7 +1065,7 @@ impl std.async.Future for ReadyFor {
             let out = std.mem.replace(@refFromPtr(self.output), .none);
             self.release();
             return match (out) {
-                .some(|v|) => .ready(v),
+                .some(|v|) => .ready(move v),
                 .none => @panic("a task was awaited after it was cancelled"),
             };
         };
@@ -1375,7 +1375,7 @@ pub const CancelTask = fn(comptime T: type): type {
         /// Already cancelling the task, so continue waiting for it to stop
         pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Option(T))) {
             return match (self.task.poll_cancel(cx)) {
-                .ready(|out|) => .ready(.some(out)),
+                .ready(|out|) => .ready(.some(move out)),
                 .pending => .pending,
             };
         };

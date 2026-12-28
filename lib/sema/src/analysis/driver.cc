@@ -146,10 +146,11 @@ compilation::compilation(sema::context&     ctx,
       sealed_defaults_{parent.sealed_defaults_}, sealed_vtables_{parent.sealed_vtables_},
       sealed_growth_{parent.sealed_growth_}, sealed_values_{parent.sealed_values_},
       comptime_read_{parent.comptime_read_} {
-    unreadable_  = parent.unreadable_;
-    probe_made_  = parent.probe_made_;
-    names_units_ = parent.names_units_;
-    names_impls_ = parent.names_impls_;
+    unreadable_    = parent.unreadable_;
+    probe_made_    = parent.probe_made_;
+    probe_reached_ = parent.probe_reached_;
+    names_units_   = parent.names_units_;
+    names_impls_   = parent.names_impls_;
     ASSERT(parent.frozen_, "an analysis is layered only over a frozen one");
     ASSERT(ctx_.nominals_declared == nominal_base_ + nominals_.size(),
            "a layer's context continues its parent's numbering");
@@ -983,6 +984,45 @@ auto compilation::request_body(instance& fn) -> void {
         fn.queued = true;
     }
     queue_.emplace_back(&fn);
+}
+
+auto compilation::reach_again(std::string_view symbol) -> void {
+    const auto found{probe_reached_.find(std::string{symbol})};
+    if (found != probe_reached_.end()) { request_body(*found->second); }
+}
+
+auto compilation::reach_again(const operand& value) -> void {
+    if (probe_reached_.empty()) { return; }
+    if (const auto fn{value.as_opt<function_ref>()}) { return reach_again(fn->fn->symbol); }
+    const auto global{value.as_opt<global_const>()};
+    const auto index{value.as_opt<ip::index>()};
+    const auto known{global  ? stdx::option<ip::index>{global->value}
+                     : index ? stdx::option<ip::index>{*index}
+                             : stdx::none};
+    if (!known) { return; }
+    std::vector<ip::index>            pending{*known};
+    ankerl::unordered_dense::set<u32> seen;
+    while (!pending.empty()) {
+        const auto at{pending.back()};
+        pending.pop_back();
+        if (constants().is_type(at) || !seen.insert(std::to_underlying(at)).second) { continue; }
+        const auto& held{constants().value_at(at)};
+        const auto  kind{held.type.transform([](const types::type& t) { return t.get_kind(); })};
+        const auto  symbol{held.data.as_opt<std::string>()};
+        if (symbol && kind == types::type_kind::FUNCTION) { reach_again(*symbol); }
+        if (const auto address{held.data.as_opt<ip::address_value>()}) {
+            if (!address->symbol.empty()) { reach_again(address->symbol); }
+            pending.insert(pending.end(), address->pointee.begin(), address->pointee.end());
+        }
+        if (const auto aggregate{held.data.as_opt<ip::aggregate_value>()}) {
+            for (const auto element : aggregate->elements) {
+                if (element) { pending.emplace_back(*element); }
+            }
+        }
+        if (const auto variant{held.data.as_opt<ip::union_value>()}) {
+            pending.insert(pending.end(), variant->payload.begin(), variant->payload.end());
+        }
+    }
 }
 
 auto compilation::settle_comptime_only(instance& fn, const unit& u, const source& use)

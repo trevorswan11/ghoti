@@ -94,6 +94,8 @@ class impls {
     [[nodiscard]] auto written_for(types::type& target, types::type& iface) -> result<bool>;
     // Whether `entry`'s target is `n`, asked before its `where` clause or interface matter
     [[nodiscard]] auto targets(const impl_entry& entry, nominal& n) -> result<bool>;
+    // Whether `fn` is written for no type in particular: a blanket impl's or an interface's default
+    [[nodiscard]] auto is_for_any(const instance& fn) -> bool;
     // Whether `entry` targets a declared struct, union or enum, or a constructor of one
     [[nodiscard]] auto targets_nominal(const impl_entry& entry) -> bool;
     // Compares the impls of each interface once all are registered: one whose pattern another's

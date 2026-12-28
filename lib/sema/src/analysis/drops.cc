@@ -163,10 +163,20 @@ auto drops::analyze_drops(inst_id inst) -> result<operand> {
         const auto held{a_.values_.find(*as_inst(local))};
         if (held == a_.values_.end()) { continue; }
         const auto& value{held->second};
-        const bool  stored{value.is<gir::value>() || value.is<slot_value>() || value.is<place>() ||
-                           value.is<comptime_place>() || value.is<ip::index>() ||
-                           value.is<global_const>()};
-        const auto  known{a_.comptime_value(value)};
+        if (const auto pack{value.as_opt<pack_ref>()}) {
+            for (const auto& element : a_.packs_[pack->index]) {
+                auto& type{a_.type_of(element)};
+                if (!element.is<slot_value>() && !element.is<comptime_place>()) { continue; }
+                if (types::pointee_of(type) || !TRY(needed(type))) { continue; }
+                dropped.emplace_back(local);
+                break;
+            }
+            continue;
+        }
+        const bool stored{value.is<gir::value>() || value.is<slot_value>() || value.is<place>() ||
+                          value.is<comptime_place>() || value.is<ip::index>() ||
+                          value.is<global_const>()};
+        const auto known{a_.comptime_value(value)};
         if (!stored || (known && a_.comp_.constants().is_type(*known))) { continue; }
         auto& type{a_.type_of(value)};
         if (type.is_poison() || !TRY(needed(type))) { continue; }
@@ -184,6 +194,16 @@ auto drops::analyze_drops(inst_id inst) -> result<operand> {
             // What left with the exit is a plain value now, not memory of the scope's
             const auto held{a_.values_.find(*as_inst(local))};
             if (held == a_.values_.end()) { continue; }
+            if (const auto pack{held->second.as_opt<pack_ref>()}) {
+                if (a_.taken_packs_.contains(pack->index)) { continue; }
+                const auto elements{a_.packs_[pack->index]};
+                for (const auto& element : elements) {
+                    if (const auto at{element.as_opt<comptime_place>()}) {
+                        TRY(drop_known(*at, {}, a_.src_of(inst)));
+                    }
+                }
+                continue;
+            }
             if (const auto known{held->second.as_opt<comptime_place>()}) {
                 const auto at{*known};
                 // A type's own method releases the `self` it is given
@@ -248,7 +268,19 @@ auto drops::storage_of(inst_id local) -> stdx::option<place> {
 auto drops::drop_local(inst_id inst, ref local) -> result<void> {
     const auto& src{a_.src_of(inst)};
     const auto  binding{*as_inst(local)};
-    auto        slot{storage_of(binding)};
+    if (const auto held{a_.values_.find(binding)};
+        held != a_.values_.end() && held->second.is<pack_ref>()) {
+        const auto elements{a_.packs_[held->second.as<pack_ref>().index]};
+        for (const auto& element : elements) {
+            const auto at{element.as_opt<slot_value>()};
+            if (!at || types::pointee_of(*at->type) || !TRY(needed(*at->type))) { continue; }
+            TRY(emit_guarded(place{.address = at->address, .pointee = at->type, .is_mutable = true},
+                             {.at = inst, .local = binding, .type = at->type},
+                             src));
+        }
+        return {};
+    }
+    auto slot{storage_of(binding)};
     if (!slot) {
         const auto held{a_.values_.at(binding)};
         auto&      type{a_.type_of(held)};
@@ -337,17 +369,36 @@ auto drops::part_drops(const types::type& type, const analyzer::part_path& path)
     return types::needs_drop(a_.comp_.ctx().drop_types, *at);
 }
 
+auto drops::part_of(ref named) const -> std::pair<stdx::option<inst_id>, analyzer::part_path> {
+    analyzer::part_path path;
+    const auto&         m{a_.mod()};
+    auto                at{as_inst(named)};
+    if (at && m.tag_of(*at) == tag::load) { at = as_inst(m.data_of(*at).un.operand); }
+    for (auto step{at ? step_into(*at) : stdx::none}; step;
+         step = at ? step_into(*at) : stdx::none) {
+        at = as_inst(step->object);
+        path.emplace_back(step->name);
+    }
+    std::ranges::reverse(path);
+    return {at, std::move(path)};
+}
+
 auto drops::drop_part(const place& slot, drop_site site, const source& src) -> result<void> {
     // Something inside was moved out somewhere, so each part has a branch of its own
+    const auto [owner, within]{
+        site.written ? part_of(*site.written)
+                     : std::pair{stdx::option<inst_id>{site.local}, analyzer::part_path{}}};
+    auto at{within};
+    at.insert(at.end(), site.path.begin(), site.path.end());
     const auto& parts{taken_parts()};
-    const auto  taken{parts.find(site.local)};
-    const bool  splits{
-        taken != parts.end() && std::ranges::any_of(taken->second, [&](const auto& path) {
-            return path.size() > site.path.size() &&
-                   std::ranges::equal(gsl::span{path}.first(site.path.size()), site.path) &&
-                   drops_field(*slot.pointee, path[site.path.size()]);
-        })};
-    const auto st{slot.pointee->get_data().as_opt<types::struct_t>()};
+    const auto  taken{owner ? parts.find(*owner) : parts.end()};
+    const bool  splits{taken != parts.end() &&
+                       std::ranges::any_of(taken->second, [&](const auto& path) {
+                          return path.size() > at.size() &&
+                                 std::ranges::equal(gsl::span{path}.first(at.size()), at) &&
+                                 drops_field(*slot.pointee, path[at.size()]);
+                       })};
+    const auto  st{slot.pointee->get_data().as_opt<types::struct_t>()};
     if (splits && st) {
         const auto fields{std::vector(st->fields.begin(), st->fields.end())};
         const auto names{std::vector(st->field_names.begin(), st->field_names.end())};
@@ -468,9 +519,10 @@ auto drops::takes(inst_id inst, ref r) const -> bool {
     case tag::init_array:
     case tag::with_init:
     case tag::array_lit:
-    case tag::unwrap:
     case tag::await_future:
     case tag::closure:      return true;
+    // One that gives a plain copy leaves the rest to be dropped
+    case tag::unwrap:       return !made || types::needs_drop(a_.comp_.ctx().drop_types, *made);
     case tag::call:         return *a_.record(inst).ref_field() != r && !lent();
     case tag::field_call:   return *a_.record(inst).ref_field() == r ? by_value : !lent();
     // A builtin gives back what it was given, or only looks at it, as `@TypeOf` does
@@ -567,6 +619,11 @@ auto drops::keep_known(ref value) -> result<void> {
         seen.emplace_back(*next);
         const auto held{a_.values_.find(*next)};
         if (held == a_.values_.end() || names_type(*next)) { continue; }
+        // A tuple of a pack is built once it is given a type, after the pack's scope has ended
+        if (const auto pack{held->second.as_opt<pack_ref>()}) {
+            a_.taken_packs_.insert(pack->index);
+            continue;
+        }
         const auto t{m.tag_of(*next)};
         const bool names{t == tag::let_value || t == tag::param || t == tag::bind};
         const bool reads{t == tag::load || step_into(*next)};
@@ -629,7 +686,9 @@ auto drops::keep_known(ref value) -> result<void> {
 auto drops::take_known(inst_id inst, bool called) -> result<void> {
     const auto t{a_.mod().tag_of(inst)};
     // What a call or a builtin does with a value is known once it is analyzed
-    if ((t == tag::call || t == tag::field_call || t == tag::builtin) != called) { return {}; }
+    const bool waits{t == tag::call || t == tag::field_call || t == tag::builtin ||
+                     t == tag::unwrap};
+    if (waits != called) { return {}; }
     // Most code has nothing it could take: no temporary made so far, and no local it leaves empty
     const bool in_prelude{a_.comp_.is_prelude_source(a_.u_)};
     const bool made{!a_.temps_.empty() ||
@@ -697,7 +756,15 @@ auto drops::replace_known(inst_id inst, const comptime_place& at, const operand&
     }
     if (!TRY(needed(a_.type_of(operand{at})))) { return {}; }
     TRY(drop_known(at, {}, src));
-    a_.comp_.alloc_at(at).released.clear();
+    // Only what was written over is owed again
+    std::erase_if(a_.comp_.alloc_at(at).released, [&](const auto& steps) {
+        const auto shared{std::min(steps.size(), at.path.size())};
+        return std::ranges::equal(gsl::span{steps}.first(shared),
+                                  gsl::span{at.path}.first(shared),
+                                  {},
+                                  {},
+                                  &comptime_step::index);
+    });
     return {};
 }
 
@@ -746,6 +813,18 @@ auto drops::drop_known_parts(const comptime_place&            at,
     const auto st{type.get_data().as_opt<types::struct_t>()};
     const auto arr{type.get_data().as_opt<types::array>()};
     const bool own{a_.comp_.ctx().drop_types.contains(&type)};
+    // A closure drops what it took for itself
+    if (const auto closure{type.get_data().as_opt<types::closure_t>()}) {
+        const auto env{known_as<ip::aggregate_value>(pool, *held)};
+        const auto elements{env ? env->elements : std::vector<stdx::option<ip::index>>{}};
+        for (usize i{0}; i < closure->captures.size() && i < elements.size(); ++i) {
+            const auto& capture{closure->captures[i]};
+            const bool  kept{capture.mode == types::capture_mode::VALUE ||
+                             capture.mode == types::capture_mode::OWNED};
+            if (kept && elements[i]) { TRY(let_go_of(*elements[i], *capture.captured_type, src)); }
+        }
+        return {};
+    }
     // A type's own drop needs it whole, as does anything with no parts to go through one by one
     if (own || (!un && !st && !arr)) {
         const auto decl{TRY(a_.comp_.prelude_decl(DROP_FUNCTION, a_.u_, src))};
@@ -1035,23 +1114,22 @@ auto drops::check_deferred(inst_id call) -> void {
                            : stdx::none};
     if (!name) { return; }
 
-    // In a scope inside the local's, the `defer` drops it sooner than its own scope would
+    // Only right after the declaration is it the order the scope drops in, with nothing between
     const auto declares{[&](ast::stmt_handle s) {
         const auto decl{tree.get_as_opt<ast::decl_stmt>(ast::node_id{s})};
-        return decl &&
-               tree.get_as<ast::identifier_expr>(ast::node_id{decl->name}).name == name->name;
+        const auto declared{decl ? tree.get_as_opt<ast::identifier_expr>(ast::node_id{decl->name})
+                                 : stdx::none};
+        return declared && declared->name == name->name;
     }};
-    const bool same_scope{
-        std::ranges::any_of(tree.nodes_of<ast::block_stmt>(), [&](ast::node_id id) {
-            const auto& block{tree.get_as<ast::block_stmt>(id)};
-            const auto  is_this{[&](ast::stmt_handle s) {
-                const ast::node_id at{s};
-                return at.get_kind() == stmt->get_kind() && at.get_index() == stmt->get_index();
-            }};
-            return std::ranges::any_of(block.statements, is_this) &&
-                   std::ranges::any_of(block.statements, declares);
+    const bool follows{std::ranges::any_of(tree.nodes_of<ast::block_stmt>(), [&](ast::node_id id) {
+        const auto& written{tree.get_as<ast::block_stmt>(id).statements};
+        const auto  here{std::ranges::find_if(written, [&](ast::stmt_handle s) {
+            const ast::node_id at{s};
+            return at.get_kind() == stmt->get_kind() && at.get_index() == stmt->get_index();
         })};
-    if (!same_scope) { return; }
+        return here != written.end() && here != written.begin() && declares(*std::prev(here));
+    })};
+    if (!follows) { return; }
     const source_span whole{tree.location_of(*stmt), tree.end_location_of(*stmt)};
     a_.comp_.report_warning(
         a_.u_,
@@ -1088,7 +1166,9 @@ auto drops::releases_itself(inst_id local) const -> bool {
     rec.skip_str().skip_body().skip_body();
     if ((rec.u32_field() & flags::PARAM_SELF) == 0) { return false; }
     const auto type{a_.type_owned(inst_ref(local))};
-    return type && a_.comp_.ctx().must_release_types.contains(type.raw());
+    if (!type || !a_.comp_.ctx().must_release_types.contains(type.raw())) { return false; }
+    // One written for any type at all knows nothing of how to release this one
+    return !a_.fn_ || !comp::impls{a_.comp_}.is_for_any(*a_.fn_);
 }
 
 auto drops::released_by(inst_id inst) -> std::vector<ref> {
@@ -1103,7 +1183,10 @@ auto drops::released_by(inst_id inst) -> std::vector<ref> {
         }
     }
     if (a_.mod().tag_of(inst) != tag::field_call) { return released; }
-    const auto receiver{a_.type_owned(*a_.record(inst).ref_field())};
+    auto receiver{a_.type_owned(*a_.record(inst).ref_field())};
+    if (const auto known{receiver ? stdx::none : known_place(*a_.record(inst).ref_field())}) {
+        receiver = a_.type_of(operand{*known});
+    }
     const auto pointee{receiver ? types::pointee_of(*receiver) : stdx::none};
     if (!receiver || !types::must_release(a_.comp_.ctx().must_release_types,
                                           pointee ? *pointee : *receiver,
@@ -1175,8 +1258,26 @@ auto drops::note_released(inst_id inst) -> void {
         const auto made{as_inst(r)};
         const auto held{made ? a_.values_.find(*made) : a_.values_.end()};
         if (held == a_.values_.end()) { continue; }
-        if (const auto at{held->second.as_opt<comptime_place>()}) { settle_known(*at); }
+        if (const auto at{known_place(r)}) { settle_known(*at); }
     }
+}
+
+auto drops::known_place(ref named) const -> stdx::option<comptime_place> {
+    const auto [local, path]{part_of(named)};
+    const auto held{local ? a_.values_.find(*local) : a_.values_.end()};
+    if (held == a_.values_.end()) { return stdx::none; }
+    const auto known{held->second.as_opt<comptime_place>()};
+    if (!known) { return stdx::none; }
+    auto                              at{*known};
+    gsl::not_null<const types::type*> type{&a_.type_of(operand{at})};
+    for (const auto name : path) {
+        const auto st{type->get_data().as_opt<types::struct_t>()};
+        const auto index{st ? index_of(st->field_names, name) : stdx::none};
+        if (!index || !st->fields[*index]) { return stdx::none; }
+        type = st->fields[*index].raw();
+        at.path.emplace_back(comptime_step{static_cast<u32>(*index), st->fields[*index].raw()});
+    }
+    return at;
 }
 
 auto drops::settle_known(const comptime_place& at) -> void {
@@ -1340,10 +1441,18 @@ auto drops::ways_to_release(const types::type&              type,
 }
 
 auto drops::report_unreleased(const types::type& type, const let_go& how) -> void {
-    // The prelude hands values on for the rest, and only its `drop` lets one go on purpose
-    const bool in_prelude{a_.comp_.is_prelude_source(a_.u_)};
-    if (in_prelude &&
-        (!a_.fn_ || a_.u_.uir->string(a_.u_.uir->decl_at(a_.fn_->decl).name) != "drop")) {
+    // These hand a value on or are how one is dropped, which whoever calls them answers for
+    constexpr std::array HANDS_ON{std::string_view{"mem_forget"},
+                                  std::string_view{"mem_read"},
+                                  std::string_view{"mem_replace"},
+                                  std::string_view{"retire"},
+                                  std::string_view{"retire_in_place"},
+                                  std::string_view{"stop_dropped"}};
+    const auto           within{a_.fn_ ? a_.u_.uir->string(a_.u_.uir->decl_at(a_.fn_->decl).name)
+                                       : std::string_view{}};
+    const bool           in_prelude{a_.comp_.is_prelude_source(a_.u_)};
+    if (in_prelude && (!a_.fn_ || a_.fn_->impl || within.starts_with("__ghoti") ||
+                       std::ranges::contains(HANDS_ON, within))) {
         return;
     }
     const auto& ctx{a_.comp_.ctx()};
@@ -1456,7 +1565,7 @@ auto drops::drop_rest(const place& slot, std::vector<analyzer::part_path> taken,
         return {};
     }
     if (taken.empty()) { return call_drop(slot, src); }
-    if (a_.comp_.ctx().drop_types.contains(&type)) {
+    if (a_.comp_.ctx().drop_impl_types.contains(&type)) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -1553,7 +1662,11 @@ auto drops::through_raw(ref lhs) const -> bool {
     auto        at{as_inst(lhs)};
     while (at) {
         const auto t{m.tag_of(*at)};
-        const auto object{t == tag::field_ptr || t == tag::field_val || t == tag::elem_ptr
+        // `@field(p, name)` is a field of what `p` points at
+        const bool by_name{t == tag::builtin && !makes_own(*at)};
+        const auto args{by_name ? a_.record(*at).skip_u32().refs_field() : gsl::span<const ref>{}};
+        const auto object{!args.empty() ? stdx::option<ref>{args.front()}
+                          : t == tag::field_ptr || t == tag::field_val || t == tag::elem_ptr
                               ? a_.record(*at).ref_field()
                           : t == tag::deref || t == tag::load
                               ? stdx::option<ref>{m.data_of(*at).un.operand}
@@ -1580,10 +1693,96 @@ auto drops::drop_replaced(inst_id inst, const place& slot) -> result<void> {
                        types::needs_drop(a_.comp_.ctx().drop_types, *owner)};
     if ((!payload && !TRY(needed(*slot.pointee))) || through_raw(lhs)) { return {}; }
     a_.may_drop_ = true;
-    return emit_guarded(
+    return drop_part(
         slot,
         {.at = inst, .local = inst, .type = slot.pointee, .written = lhs, .is_payload = payload},
         a_.src_of(inst));
+}
+
+auto drops::take_pack(pack_ref pack) -> result<std::vector<operand>> {
+    auto elements{a_.packs_[pack.index]};
+    if (!a_.is_comptime() || only_asks()) { return elements; }
+    for (auto& element : elements) {
+        const auto known{element.as_opt<comptime_place>()};
+        if (!known || !TRY(needed(a_.type_of(element)))) { continue; }
+        const auto at{*known};
+        element = a_.load_comptime(at);
+        // Asked for its type first and its value next, so it is only noted as taken
+        a_.taken_packs_.insert(pack.index);
+    }
+    return elements;
+}
+
+auto drops::check_lent_closure(ref value, const types::type& to, const source& src)
+    -> result<void> {
+    const auto made{as_inst(value)};
+    const auto fn{to.get_data().as_opt<types::function>()};
+    if (!made || a_.mod().tag_of(*made) != tag::closure || !fn || !fn->erased) { return {}; }
+    const auto held{a_.values_.find(*made)};
+    if (held == a_.values_.end() || !TRY(needed(a_.type_of(held->second)))) { return {}; }
+    return a_.comp_.report(a_.u_,
+                           src,
+                           sema::error::ILLEGAL_MOVE,
+                           fmt::format("A '{}' only points at the closure it is made from, and "
+                                       "nothing would drop what this one took; bind the closure "
+                                       "with a `let` of its own first",
+                                       a_.comp_.ctx().type_display_name(to)));
+}
+
+auto drops::let_go_of(const place& replaced, const source& src) -> result<void> {
+    auto& type{*replaced.pointee};
+    if (!TRY(needed(type))) { return {}; }
+    if (TRY(comp::drops{a_.comp_}.must_release(type, true))) {
+        report_unreleased(type, {.made = src, .is_overwritten = true});
+    }
+    return call_drop(replaced, src);
+}
+
+auto drops::let_go_of(ip::index replaced, types::type& type, const source& src) -> result<void> {
+    if (!TRY(needed(type))) { return {}; }
+    return drop_known(a_.comp_.new_alloc({.type                = type,
+                                          .contents            = {.whole = replaced, .parts = {}},
+                                          .frame               = a_.frame_,
+                                          .runtime_depth       = a_.absolute_runtime_depth(),
+                                          .keeps_comptime_type = false}),
+                      {},
+                      src);
+}
+
+auto drops::check_emptied(inst_id store, const operand& value) -> result<void> {
+    const auto lhs{a_.mod().data_of(store).bin.lhs};
+    const auto known{a_.comptime_value(value)};
+    if (a_.comp_.ctx().drop_types.empty() || !known ||
+        !known_is<ip::undefined_value>(a_.comp_.constants(), *known) ||
+        a_.comp_.is_prelude_source(a_.u_) || through_raw(lhs)) {
+        return {};
+    }
+    const auto target{a_.type_held(lhs)};
+    const auto referent{target ? types::pointee_of(*target) : stdx::none};
+    const bool through{target && target->get_kind() == types::type_kind::REFERENCE};
+    const auto type{through ? referent : target};
+    if (!type || !types::needs_drop(a_.comp_.ctx().drop_types, *type)) { return {}; }
+
+    // A local and a field of one are known to be empty from there on
+    auto at{as_inst(lhs)};
+    while (at && a_.mod().tag_of(*at) == tag::field_ptr) {
+        const auto object{*a_.record(*at).ref_field()};
+        const auto held{a_.type_held(object)};
+        if (held && types::pointee_of(*held)) { break; }
+        at = as_inst(object);
+    }
+    const auto t{at && !through ? a_.mod().tag_of(*at) : tag::unreachable};
+    if (t == tag::alloc_mut || t == tag::alloc_comptime || t == tag::param || t == tag::bind ||
+        t == tag::let_value) {
+        return {};
+    }
+    return a_.comp_.report(
+        a_.u_,
+        a_.src_of(store),
+        sema::error::ILLEGAL_MOVE,
+        fmt::format("This leaves no '{}' here, where whoever owns it still drops one; put another "
+                    "in its place, as `std.mem.replace` does",
+                    a_.comp_.ctx().type_display_name(*type)));
 }
 
 auto drops::drop_discarded(inst_id inst) -> result<void> {
@@ -1666,16 +1865,8 @@ auto drops::taken_parts() -> const analyzer::taken_parts_t& {
     const auto& m{a_.mod()};
     // A part moved out by name, by a method that takes `self`, or by leaving with it
     const auto note{[&](ref taken) {
-        analyzer::part_path path;
-        auto                at{as_inst(taken)};
-        if (at && m.tag_of(*at) == tag::load) { at = as_inst(m.data_of(*at).un.operand); }
-        for (auto step{at ? step_into(*at) : stdx::none}; step;
-             step = at ? step_into(*at) : stdx::none) {
-            at = as_inst(step->object);
-            path.emplace_back(step->name);
-        }
+        auto [at, path]{part_of(taken)};
         if (!at || path.empty()) { return; }
-        std::ranges::reverse(path);
         auto& known{parts[*at]};
         if (!std::ranges::contains(known, path)) { known.emplace_back(std::move(path)); }
     }};
@@ -1684,6 +1875,10 @@ auto drops::taken_parts() -> const analyzer::taken_parts_t& {
         for (const auto inst : body) {
             const auto t{m.tag_of(inst)};
             const auto quiet{[](ref) {}};
+            // Set to `undefined`, a part is dropped and leaves nothing
+            if (t == tag::store && m.data_of(inst).bin.rhs == to_ref(well_known::undefined)) {
+                note(m.data_of(inst).bin.lhs);
+            }
             if (may_take(t)) {
                 uir::each_operand(m, inst, note, self);
             } else {
@@ -1860,7 +2055,11 @@ auto comp::drops::mark(nominal& n) -> result<void> {
     if (n.type->get_kind() == types::type_kind::INTERFACE) { return {}; }
     for (const auto entry : c_.drop_impls_) {
         if (!TRY(comp::impls{c_}.targets(*entry, n))) { continue; }
+        // Another interface may be named `Drop` too
+        const auto iface{TRY(comp::impls{c_}.impl_interface(*entry, {}))};
+        if (iface && !is_drop(*iface)) { continue; }
         c_.ctx_.drop_types.insert(n.type);
+        c_.ctx_.drop_impl_types.insert(n.type);
         c_.ctx_.move_only_types.insert(n.type);
         break;
     }

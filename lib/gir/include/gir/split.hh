@@ -31,6 +31,8 @@ struct split_frame {
     std::vector<u32> param_fields;
     // States `1..=resume_points` resume after the suspend of that number, in segment order
     u32 resume_points;
+    // The type of each value kept in a space it shares, which the layout may not show
+    std::vector<gsl::not_null<types::type*>> shared{};
 };
 
 // The types a frame is built from, made by whoever owns the type pool

@@ -248,7 +248,7 @@ pub const HashTable = fn(comptime T: type): type {
 
         /// Returns a read-only view of the table that can be stored in a `const`.
         /// The view does not own the memory, and the table must not be modified while it is in use.
-        pub const frozen = fn(&self): FrozenTable(T) {
+        pub const frozen = fn<'t>(&'t self): FrozenTable<'t>(T) {
             return self.raw.frozen();
         };
 

@@ -311,6 +311,7 @@ auto compilation::end_probe() -> void {
     for (usize i{ended.vtables}; i < vtables.size(); ++i) {
         probe_made_.insert(lasting_name(vtables[i].symbol));
     }
+    for (const auto fn : ended.reached) { probe_reached_.try_emplace(std::string{fn->symbol}, fn); }
     for (const auto fn : ended.analyzed) {
         fn->analyzed = false;
         analyzed_sealed_.erase(fn);
@@ -529,7 +530,9 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
         // A pack takes one argument per value it holds
         if (binding && binding->pack_size) {
             std::vector<operand> elements;
-            for (usize k{0}; k < *binding->pack_size; ++k) { elements.emplace_back(args[arg++]); }
+            for (usize k{0}; k < *binding->pack_size; ++k) {
+                elements.emplace_back(TRY(drops{*this}.own_known(operand{args[arg++]})));
+            }
             values_.insert_or_assign(param, pack_ref{static_cast<u32>(packs_.size())});
             packs_.emplace_back(std::move(elements));
             continue;
@@ -565,7 +568,8 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
     if (auto ran{analyze_body(body)}; !ran) {
         return stdx::err{explain_failed_eval(body, ran.error())};
     }
-    check_definedness(body, true);
+    // What a cancelled wait gives is never used, as the code after it didn't run
+    if (!frame_cancelled_) { check_definedness(body, true); }
     if (jump_ && jump_->what == jump::kind::RETURN) { return *jump_->value; }
     // A frame's body ends by running out, which its frame turns into what it hands back
     if (fn_->return_type->get_kind() == types::type_kind::VOID_ || frame_body_) {

@@ -811,7 +811,7 @@ class borrow_check {
         case tag::drop_temps:   drop_temps(inst); return true;
         case tag::temps:
         case tag::drop_subject: return true;
-        case tag::release: {
+        case tag::release:      {
             const auto after{state_};
             auto       out{walk(a_.record(inst).body_field(), state_)};
             return arrive(inst, {std::move(out), walked{.state = after}});
@@ -856,7 +856,7 @@ class borrow_check {
             },
             [](auto) {});
         // What a cancelled frame runs leaves the function, so nothing after sees it
-        const bool leaves{t == tag::await_future || t == tag::gen_start};
+        const bool leaves{t == tag::await_future || t == tag::gen_start || t == tag::gen_yield};
         flow_state out{state_};
         each_operand(
             inst,
@@ -897,20 +897,29 @@ class borrow_check {
 
     auto drop_one(inst_id at, inst_id root) -> void {
         const auto key{(u64{std::to_underlying(at)} << 32U) | std::to_underlying(root)};
-        if (a_.undropped_.contains(key)) { return; }
-        if (const auto p{place_of(inst_ref(root))}) { read_dropped(at, *p); }
+        const auto gone{a_.undropped_.find(key)};
+        const auto parts{gone == a_.undropped_.end() ? gsl::span<const analyzer::part_path>{}
+                                                     : gsl::span{gone->second}};
+        if (std::ranges::any_of(parts, [](const auto& path) { return path.empty(); })) { return; }
+        analyzer::part_path path;
+        if (const auto p{place_of(inst_ref(root))}) { read_dropped(at, *p, parts, path); }
         end_loans({ending_kind::DROPPED, at},
                   [&](const loan& l) { return !l.through && l.of.root == root; });
     }
 
     // A type's own drop reads all it borrows, and one that only holds others what they do
-    auto read_dropped(inst_id at, const lent_place& p) -> void {
+    auto read_dropped(inst_id                              at,
+                      const lent_place&                    p,
+                      gsl::span<const analyzer::part_path> gone,
+                      analyzer::part_path&                 path) -> void {
         const auto& drops{a_.comp_.ctx().drop_types};
-        if (!types::needs_drop(drops, *p.type)) { return; }
+        if (!types::needs_drop(drops, *p.type) || std::ranges::contains(gone, path)) { return; }
         const auto st{p.type->get_data().as_opt<types::struct_t>()};
         if (!st || drops.contains(p.type.get())) { return use(at, loans_at(p)); }
         for (const auto name : st->field_names) {
-            if (const auto field{field_of(p, name)}) { read_dropped(at, *field); }
+            path.emplace_back(name);
+            if (const auto field{field_of(p, name)}) { read_dropped(at, *field, gone, path); }
+            path.pop_back();
         }
     }
 
@@ -1801,11 +1810,11 @@ class borrow_check {
 
     auto report(u32 id, inst_id at, stdx::option<ending> how) -> void {
         if (level_ == sema::warning_level::ALLOW || !reported_.insert(id).second) { return; }
-        const auto&                  lent{loans_[id]};
-        const bool                   temporary{!is_local(mod_.tag_of(lent.of.root))};
-        const auto name{temporary ? std::string{"the temporary"}
-                                  : fmt::format("`{}`", a_.record(lent.of.root).str_field())};
-        auto                         message{[&] {
+        const auto& lent{loans_[id]};
+        const bool  temporary{!is_local(mod_.tag_of(lent.of.root))};
+        const auto  name{temporary ? std::string{"the temporary"}
+                                   : fmt::format("`{}`", a_.record(lent.of.root).str_field())};
+        auto        message{[&] {
             if (!how) {
                 return fmt::format("This returns a borrow of {}, which ends with the function; "
                                    "return the value itself, or borrow from an argument",
@@ -1868,13 +1877,16 @@ class borrow_check {
         const auto  value{a_.comp_.span_of(a_.u_, mod_.src_of(made))};
         const auto  whole{a_.comp_.span_of(a_.u_, mod_.src_of(ended))};
         const auto  before{m.source_between({whole.start.line, 0}, whole.start)};
-        // Only what starts a line has a place for a statement in front of it
-        if (before.find_first_not_of(" \t") != std::string_view::npos) { return {}; }
+        const auto  indent{before.substr(0, before.find_first_not_of(" \t"))};
+        // Only what starts a line has a place for a statement in front of it, as an `if` does
+        const auto lead{before.substr(indent.size())};
+        if (!lead.empty() && lead != "if (") { return {}; }
+        const source_location start{whole.start.line, whole.start.column - lead.size()};
         return {{.title = "Bind it with `let` first",
-                 .edits = {{.span        = {whole.start, whole.start},
+                 .edits = {{.span        = {start, start},
                             .replacement = fmt::format("let held = {};\n{}",
                                                        m.source_between(value.start, value.end),
-                                                       before)},
+                                                       indent)},
                            {.span = value, .replacement = "held"}}}};
     }
 

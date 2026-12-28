@@ -93,8 +93,10 @@ struct context {
     bool                runtime_safety{true};
     // The types declared `@[move_only]`, whose values are never copied implicitly
     types::move_only_set move_only_types{};
-    // The types that implement `Drop`, which are move-only too
+    // The types with something of their own to let go of, which are move-only too
     types::drop_set drop_types{};
+    // Those that implement `Drop`, whose `drop` needs the value whole
+    types::drop_set drop_impl_types{};
     // The types whose values must be released by hand, which are in both sets above too
     types::must_release_set must_release_types{};
     // Building an executable, which `std/start.gh`'s entry code joins

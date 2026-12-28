@@ -1430,8 +1430,8 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
         const scope_guard scoped{*this, scope_kind::BLOCK};
         const auto        height{defer_height()};
         push_subject(inst, static_cast<u32>(arms.size()), id);
-        arm_record        record;
-        pattern_slots     slots;
+        arm_record    record;
+        pattern_slots slots;
         // What the pattern's `|mut x|` captures bind, each copied where its body starts
         std::vector<std::pair<ast::capture_t, ref>> copied;
         {
@@ -1598,6 +1598,9 @@ auto generator::lower_node(ast::node_id id, const ast::while_loop_expr& node) ->
         body.insert(body.end(), statements.begin(), statements.end());
         end_arm(cont, height);
     }
+    // No capture is left to drop by the time the `else` runs
+    functions_.back().targets.back().repeat_height.reset();
+    functions_.back().targets.back().unwrapped_none = node.payload_capture.has_value();
 
     // The `else` belongs to the loop, so a labeled break in it still lands on the loop
     std::vector<inst_id> otherwise;

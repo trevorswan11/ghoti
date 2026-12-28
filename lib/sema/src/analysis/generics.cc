@@ -1857,6 +1857,16 @@ auto analyzer::check_bound(analyzer&         sig,
                                                 name,
                                                 comp_.ctx().type_display_name(leaf)));
             }
+            if (comp::markers{comp_}.is_answered(*never)) {
+                return comp_.report(u_,
+                                    at ? src_of(*at) : src,
+                                    sema::error::UNSATISFIED_BOUND,
+                                    fmt::format("parameter `{}` takes a type that isn't `{}`, and "
+                                                "`{}` is",
+                                                name,
+                                                comp_.ctx().type_display_name(*never),
+                                                comp_.ctx().type_display_name(leaf)));
+            }
             return comp_.report(u_,
                                 at ? src_of(*at) : src,
                                 sema::error::UNSATISFIED_BOUND,

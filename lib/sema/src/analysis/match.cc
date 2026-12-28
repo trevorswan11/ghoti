@@ -2113,6 +2113,7 @@ template <typename Lookup> void match::bind_arm_names(const match_arm& arm, Look
         if (auto value{lookup(name)}) {
             if (a_.comp_.indexing(a_.u_)) { lsp_index{a_}.note_type(inst, *value); }
             a_.values_.insert_or_assign(inst, std::move(*value));
+            if (!a_.is_comptime()) { drops{a_}.note_emitted(inst); }
         }
     }
 }
@@ -2355,7 +2356,12 @@ auto match::run_match(inst_id                                       inst,
             // The prelude takes a part of what it tests without writing `move`
             if (a_.comp_.is_prelude_source(a_.u_) &&
                 !TRY(drops{a_}.captured_parts(*row.root)).empty()) {
-                for (const auto subject : subjects) { TRY(drops{a_}.leave_known(subject)); }
+                for (const auto subject : subjects) {
+                    // The parts of one being taken apart are read out of it next
+                    const auto root{drops{a_}.root_of(subject)};
+                    if (root && drops{a_}.is_taken_apart(*root)) { continue; }
+                    TRY(drops{a_}.leave_known(subject));
+                }
             }
         }
 
@@ -2889,7 +2895,7 @@ auto match::emit_match(inst_id                                inst,
                        stdx::option<u32>                      binding_else,
                        bool                                   destructures) -> result<operand> {
     TRY(a_.require_runtime(src));
-    const auto merge{a_.new_segment()};
+    const auto       merge{a_.new_segment()};
     std::vector<ref> tested;
     for (const auto& s : subjects) { tested.emplace_back(s.operand_ref); }
 
