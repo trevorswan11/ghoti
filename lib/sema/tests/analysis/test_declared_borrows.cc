@@ -306,4 +306,36 @@ comptime {
 )");
 }
 
+TEST_CASE("A result whose type is computed borrows only from what computes it") {
+    const auto of{[](std::string_view source) {
+        return warned(fmt::format("const View = struct<'r> {{ t: []'r u8 }};\n"
+                                  "const seen: View = .{{ .t = \"x\" }};\n{}\n",
+                                  source));
+    }};
+    CHECK(of("const f = fn(v: []u8, x: auto): @TypeOf(x) { _ = x; return .{ .t = v }; };\n"
+             "pub const g = fn(v: []u8): void { _ = f(v, seen); };") ==
+          std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(of("const f = fn(v: auto, x: &auto): @typeInfo(@TypeOf(x)).reference.child { _ = x; "
+             "return .{ .t = v }; };\n"
+             "pub const g = fn(v: []u8): void { _ = f(v, &seen); };") ==
+          std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(of("const f = fn(v: []u8, x: auto): @TypeOf(x) { _ = v; return x; };\n"
+             "pub const g = fn(v: []u8): void { _ = f(v, seen); };")
+              .empty());
+    // Arguments of one type are borrowed from alike
+    CHECK(of("const max = fn(a: auto, b: auto): @TypeOf(a) { return if (*a > *b) a else b; };\n"
+             "pub const g = fn(a: &i32, b: &i32): void { _ = max(a, b); };")
+              .empty());
+    // What a call in the type makes may borrow from each argument it is given
+    CHECK(of("const join = fn(a: View, b: []u8): struct { View, []u8 } { return .{ a, b }; };\n"
+             "const f = fn(a: View, b: auto): @TypeOf(join(a, b)) { return join(a, b); };\n"
+             "pub const g = fn(v: []u8): void { _ = f(seen, v); };")
+              .empty());
+    CHECK(of("const wrap = fn(a: View): struct { View } { return .{a}; };\n"
+             "const f = fn(a: View, b: []u8): @TypeOf(wrap(a)) { _ = a; return wrap(.{ .t = b }); "
+             "};\n"
+             "pub const g = fn(v: []u8): void { _ = f(seen, v); };") ==
+          std::vector{error::UNDECLARED_OUTLIVES});
+}
+
 } // namespace ghoti::tests

@@ -705,7 +705,10 @@ auto region_slots::read(const reading&            in,
         const auto index{static_cast<usize>(at - in.params.begin())};
         if (at == in.params.end() || index >= in.param_terms.size() ||
             in.param_terms[index].size() != slots_of(t).size()) {
-            break;
+            const auto start{out.size()};
+            fill(term_kind::LOST, t, out);
+            for (auto& term : gsl::span{out}.subspan(start)) { term.at.emplace(*inst); }
+            return;
         }
         out.insert(out.end(), in.param_terms[index].begin(), in.param_terms[index].end());
         return;
@@ -730,6 +733,33 @@ auto region_slots::read(const reading&            in,
 }
 
 namespace {
+
+// Which of `params` the instruction `root` reads, in the bodies it runs too
+[[nodiscard]] auto params_read(const module_t& m, inst_id root, gsl::span<const inst_id> params)
+    -> std::vector<usize> {
+    std::vector<usize>                    out;
+    std::vector<inst_id>                  pending{root};
+    ankerl::unordered_dense::set<inst_id> seen;
+    while (!pending.empty()) {
+        const auto at{pending.back()};
+        pending.pop_back();
+        if (!seen.insert(at).second) { continue; }
+        if (const auto param{std::ranges::find(params, at)}; param != params.end()) {
+            out.emplace_back(static_cast<usize>(param - params.begin()));
+            continue;
+        }
+        uir::each_operand(
+            m,
+            at,
+            [&](ref r) {
+                if (const auto inst{as_inst(r)}) { pending.emplace_back(*inst); }
+            },
+            [&](gsl::span<const inst_id> body) {
+                pending.insert(pending.end(), body.begin(), body.end());
+            });
+    }
+    return out;
+}
 
 // Numbers the regions of one signature as it meets them
 class region_numbering {
@@ -914,6 +944,17 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                 regions.emplace_back(out.params[i].regions[s]);
             }
         }
+
+        // What an expression makes may borrow from every argument it reads
+        std::vector<u32> read;
+        if (term.at) {
+            for (const auto i : params_read(m, *term.at, written.params)) {
+                for (const auto region : out.params[i].regions) {
+                    if (!std::ranges::contains(read, region)) { read.emplace_back(region); }
+                }
+            }
+        }
+        if (!read.empty()) { return read; }
 
         // The largest part they share says the most
         if (term.type) {

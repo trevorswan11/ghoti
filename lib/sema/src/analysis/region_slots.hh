@@ -61,7 +61,7 @@ struct region_term {
     stdx::option<const unit&>        owner{};
     uir::region_scope_id             scope{};
     stdx::option<const types::type&> type{};
-    // The type that could name one left UNWRITTEN, or the `self` that could
+    // The type or `self` that could name an UNWRITTEN one, or the `@TypeOf(...)` of a LOST one
     stdx::option<inst_id> at{};
     // Whether it stands for fields that name no region, which a signature can't name either
     bool unnamed{false};

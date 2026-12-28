@@ -2680,3 +2680,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Breaking: `@sizeOf` and `@alignOf` of a `dyn I` are errors, where they were 0 and 1. `Allocator.destroy` of a `^mut dyn I` freed nothing because of it, and is an error too
 - Fixed: a global `^dyn I` that starts as `nullptr` crashed the compiler
 - `Box(T).from_owned_ptr(allocator, ptr)` takes a value built where it is by way of `Allocator.create`, for one too large to move through the stack, and `into_owned_ptr()` gives it back (#1742)
+- Fixed: a function whose result type is computed, as `@TypeOf(x)` is, could return what another argument borrows with no warning
