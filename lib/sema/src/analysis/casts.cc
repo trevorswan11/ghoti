@@ -40,6 +40,7 @@
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
+#include "types/kinds.hh"
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
@@ -48,6 +49,12 @@
 namespace ghoti::sema::analysis {
 
 namespace {
+
+// Whether `t` is a `^dyn I`, which holds its object's vtable as well as its address
+[[nodiscard]] auto is_dyn_pointer(const types::type& t) -> bool {
+    const auto pointee{types::pointee_of(t)};
+    return pointee && pointee->get_kind() == types::type_kind::DYN;
+}
 
 // An `extern fn` value, a thin code pointer that the pointer casts treat as an address
 [[nodiscard]] auto is_code_pointer(const types::type& t) -> bool {
@@ -437,6 +444,15 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, re
                                         from.get_kind() == types::type_kind::REFERENCE
                                             ? " (did you mean `^` instead of `&`?)"
                                             : ""));
+        }
+        // Only a coercion from the object's own type knows which table goes with it
+        if (is_dyn_pointer(target) && !is_dyn_pointer(from)) {
+            return mismatch(fmt::format("'{}' can't make a '{}' of a '{}', which has no vtable; "
+                                        "a pointer to a type that implements the interface "
+                                        "converts to it with no cast",
+                                        name,
+                                        display(target),
+                                        display(from)));
         }
         if (which == builtin_t::PTR_CAST && from.get_kind() == types::type_kind::POINTER &&
             target.get_kind() == types::type_kind::POINTER && from.is_constant() &&
@@ -1283,10 +1299,11 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
             if (v.data.is<ip::nullptr_value>()) { return pool.intern(false, bool_type); }
 
             // A known address names a declaration or comptime memory, so it is never null
-            if (v.data.is<ip::address_value>() || v.data.is<ip::memory_value>()) {
+            if (v.data.is<ip::address_value>() || v.data.is<ip::memory_value>() ||
+                v.data.is<ip::dyn_value>()) {
                 return pool.intern(true, bool_type);
             }
-            UNREACHABLE("a known pointer is an integer, `nullptr` or an address");
+            UNREACHABLE("a known pointer is an integer, `nullptr`, an address or a `dyn`");
         }
 
         TRY(require_runtime(src));

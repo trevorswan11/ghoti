@@ -1034,6 +1034,14 @@ auto analyzer::layout_ready(types::type& type, const source& src) -> result<void
         }
         TRY(comp_.require_fields(u_, src, at));
         TRY(type_checks{*this}.check_sized(at, "measured", src));
+        if (at.get_kind() == types::type_kind::DYN) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::ILLEGAL_UNSIZED_TYPE,
+                fmt::format("`{}` can't be measured, as only the object behind it has a size",
+                            comp_.ctx().type_display_name(at)));
+        }
 
         // Every by-value part of an aggregate must be sized too
         if (const auto st{at.get_data().as_opt<types::struct_t>()}) {

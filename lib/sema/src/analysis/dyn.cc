@@ -1023,6 +1023,10 @@ auto dyn_objects::load_dyn_entry(const operand& object,
         spilled, {a_.usize_constant(DYN_VTABLE_FIELD)}, opaque_ptr)};
     const auto data{a_.builder_.emit_load(gir::value{data_at, opaque_ptr}, opaque_ptr)};
     const auto table{a_.builder_.emit_load(gir::value{table_at, opaque_ptr}, opaque_ptr)};
+    // A null `^dyn I` has no table to read
+    if (a_.type_of(object).get_kind() == types::type_kind::POINTER) {
+        TRY(a_.check_not_null(gir::value{data, opaque_ptr}, src));
+    }
     // The table is an array of code pointers
     auto&      table_ptr{ctx.get_pointer(types::mut::CONSTANT, opaque_ptr)};
     const auto entry_at{a_.builder_.emit_get_element_ptr(
