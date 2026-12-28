@@ -19,6 +19,7 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "calls.hh"
+#include "drops.hh"
 #include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "impls.hh"
@@ -428,6 +429,20 @@ auto unwrap::bind_unwrapped(gsl::span<const inst_id> body, u32 slot, const opera
     }
 }
 
+auto unwrap::note_taken(const stdx::option<ast::capture_t>& capture, types::type& captured)
+    -> result<void> {
+    if (a_.subject_scopes_.empty()) { return {}; }
+    const auto& tree{a_.u_.source->ast};
+    // `|_|` keeps nothing, so what it stands for stays with the value tested
+    const bool named{capture && tree.get_as_opt<ast::identifier_expr>(capture->payload)};
+    const bool taken{named && capture->modifier.is_value() && TRY(drops{a_}.needed(captured))};
+    for (auto& subject : a_.subject_scopes_.back().subjects) {
+        subject.taken.clear();
+        if (taken) { subject.taken.emplace_back(); }
+    }
+    return {};
+}
+
 auto unwrap::payload_capture(const ast::capture_t& capture,
                              const flow_result&    flow,
                              const unwrap_shape&   shape) -> result<operand> {
@@ -592,6 +607,7 @@ auto unwrap::analyze_unwrap_branch(inst_id inst) -> result<operand> {
 
     std::vector<incoming> arrivals;
     const auto            branch{a_.runtime_branch()};
+    const auto            tested{subject_scope(inst, cond_ref)};
     for (const auto& [seg, body, is_payload] :
          {std::tuple{then_seg, then_body, true}, std::tuple{else_seg, else_body, false}}) {
         a_.switch_to(seg);
@@ -602,6 +618,8 @@ auto unwrap::analyze_unwrap_branch(inst_id inst) -> result<operand> {
             bind_unwrapped(body, 1, residual_capture(flow, shape));
         }
 
+        TRY(note_taken(is_payload ? node.payload_capture : node.else_capture,
+                       is_payload ? *shape.output : *shape.residual));
         const auto out{TRY(a_.analyze_body(body))};
         if (out.yielded && !a_.terminated()) {
             arrivals.emplace_back<incoming>(

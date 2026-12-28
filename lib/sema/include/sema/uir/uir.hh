@@ -41,6 +41,10 @@ enum class payload_kind : u8 {
 
 [[nodiscard]] auto payload_of(tag t) noexcept -> payload_kind;
 [[nodiscard]] auto tag_name(tag t) noexcept -> std::string_view;
+// Whether `t` only ends an arm, dropping what it leaves before it yields
+[[nodiscard]] constexpr auto ends_arm(tag t) noexcept -> bool {
+    return t == tag::yield || t == tag::drops || t == tag::drop_temps || t == tag::drop_subject;
+}
 
 // Operands every module shares, so they need no instruction of their own
 #define FOREACH_UIR_WELL_KNOWN(X) \
@@ -300,6 +304,10 @@ enum : u32 {
     DO_WHILE = 1U << 1,
     UNWRAPS  = 1U << 2, // `while (x) |v|`
     HAS_COND = 1U << 3,
+
+    // drop_temps
+    TEMPS_END  = 1U << 0, // the statement or condition ends here, rather than being left early
+    TEMPS_KEPT = 1U << 1, // what is carried on is a temporary of whatever is around it
 
     // match
     MATCH_COMPTIME = 1U << 0,

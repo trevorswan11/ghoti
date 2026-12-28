@@ -656,7 +656,7 @@ auto generator::lower_node(ast::node_id id, const ast::binary_expr& node) -> ref
                                                     : stdx::none};
         return add_pl(
             op == token_type_t::BOOLEAN_AND ? tag::bool_and : tag::bool_or,
-            writer().ref_field(lhs).body_field(value_body(node.rhs)).inst_field(lhs_start),
+            writer().ref_field(lhs).body_field(runtime_body(node.rhs)).inst_field(lhs_start),
             id);
     }
     const auto lhs{expr(node.lhs)};
@@ -1086,18 +1086,27 @@ auto generator::value_body(ast::expr_handle h) -> std::vector<inst_id> {
     return body;
 }
 
+auto generator::runtime_body(ast::expr_handle h) -> std::vector<inst_id> {
+    std::vector<inst_id> body;
+    const body_guard     guard{*this, body};
+    yields(condition(h), h);
+    return body;
+}
+
 auto generator::arm_value(ast::stmt_handle arm, bool discarded) -> std::vector<inst_id> {
     std::vector<inst_id> body;
     const body_guard     guard{*this, body};
     const ast::node_id   id{arm};
     if (const auto expr_stmt{ast_.get_as_opt<ast::expr_stmt>(id)}) {
         if (discarded) {
+            const auto temps{open_temps(id)};
             statement_expr(expr_stmt->expression, id);
+            close_temps(temps);
             yields(to_ref(well_known::void_value), id);
             return body;
         }
 
-        yields(expr(expr_stmt->expression), id);
+        yields(condition(expr_stmt->expression), id);
         return body;
     }
     if (id.is<ast::block_stmt>()) {
@@ -1162,15 +1171,16 @@ auto generator::lower_node(ast::node_id id, const ast::if_expr& node) -> ref {
             tag::eval_branch, writer().body_field(comptime_arm).body_field(runtime_arm), id);
     }
 
-    const auto condition{expr(*node.condition)};
+    const auto tested{condition(*node.condition)};
+    const auto inst{node.payload_capture ? stdx::option<inst_id>{reserve(id)} : stdx::none};
     const auto captured_arm{
         [&](const stdx::option<ast::capture_t>& capture, ast::stmt_handle arm, u32 slot) {
-            if (!capture) { return arm_value(arm, statement); }
             std::vector<inst_id> body;
             const body_guard     guard{*this, body};
             const scope_guard    scoped{*this, scope_kind::BLOCK};
             const auto           height{defer_height()};
-            bind_capture(*capture, slot, id);
+            push_subject(*inst, slot, id);
+            if (capture) { bind_capture(*capture, slot, id); }
             auto inner{arm_value(arm, statement)};
             body.insert(body.end(), inner.begin(), inner.end());
             end_arm(body, height);
@@ -1179,6 +1189,10 @@ auto generator::lower_node(ast::node_id id, const ast::if_expr& node) -> ref {
     const auto void_arm{[&] {
         std::vector<inst_id> body;
         const body_guard     guard{*this, body};
+        const auto           height{defer_height()};
+        if (inst) { push_subject(*inst, 1, id); }
+        emit_defers(height, stdx::none);
+        forget_defers(height);
         yields(to_ref(well_known::void_value), id);
         return body;
     }};
@@ -1198,15 +1212,16 @@ auto generator::lower_node(ast::node_id id, const ast::if_expr& node) -> ref {
         const auto then_arm{captured_arm(node.payload_capture, node.consequence, 0)};
         const auto else_arm{node.alternate ? captured_arm(node.else_capture, *node.alternate, 1)
                                            : void_arm()};
-        return add_pl(tag::unwrap_branch,
-                      writer().ref_field(condition).body_field(then_arm).body_field(else_arm),
-                      id);
+        fill_pl(*inst,
+                tag::unwrap_branch,
+                writer().ref_field(tested).body_field(then_arm).body_field(else_arm));
+        return inst_ref(*inst);
     }
     const prunable_guard prunable{*this, node.comptime_condition};
     const auto           then_arm{arm_value(node.consequence, statement)};
     const auto else_arm{node.alternate ? arm_value(*node.alternate, statement) : void_arm()};
     return add_pl(node.comptime_condition ? tag::condbr_comptime : tag::condbr,
-                  writer().ref_field(condition).body_field(then_arm).body_field(else_arm),
+                  writer().ref_field(tested).body_field(then_arm).body_field(else_arm),
                   id);
 }
 
@@ -1346,6 +1361,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
         return target.is_place ? add_un(tag::load, target.value, 0, id) : target.value;
     }};
 
+    const auto temps{open_temps(id)};
     // `match (.{ a, b })` matches each value where it is, with no aggregate built from them
     const auto listed{ast_.get_as_opt<ast::initializer_expr>(ast::node_id{node.matcher})};
     const bool multi{listed && !listed->object_type && !listed->initializers.empty()};
@@ -1376,6 +1392,13 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
         }
     }
     const auto operand{multi ? stdx::option<ref>{} : stdx::option<ref>{subject(node.matcher)}};
+    {
+        std::vector<ref> tested;
+        for (const auto& [value, _] : subjects) { tested.emplace_back(value); }
+        if (operand) { tested.emplace_back(*operand); }
+        close_temps(temps, std::move(tested));
+    }
+    const auto inst{reserve(id)};
     u32        bits{0};
     if (node.is_comptime) { bits |= flags::MATCH_COMPTIME; }
     if (node.is_binding) { bits |= flags::MATCH_BINDING; }
@@ -1400,6 +1423,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
                                                empty_body->statements.empty()};
         const scope_guard scoped{*this, scope_kind::BLOCK};
         const auto        height{defer_height()};
+        push_subject(inst, static_cast<u32>(arms.size()), id);
         arm_record        record;
         pattern_slots     slots;
         // What the pattern's `|mut x|` captures bind, each copied where its body starts
@@ -1431,7 +1455,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
                 }
             }
         }
-        if (arm.guard) { record.guard = value_body(*arm.guard); }
+        if (arm.guard) { record.guard = runtime_body(*arm.guard); }
         if (copied.empty() || checks_destructuring) {
             record.body = arm_value(arm.dispatch, statement);
         } else {
@@ -1461,7 +1485,8 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
             .body_field(arm.guard)
             .body_field(arm.body);
     }
-    return add_pl(tag::match, record, id);
+    fill_pl(inst, tag::match, record);
+    return inst_ref(inst);
 }
 
 auto generator::lower_node(ast::node_id id, const ast::label_expr& node) -> ref {
@@ -1536,7 +1561,7 @@ auto generator::lower_node(ast::node_id id, const ast::while_loop_expr& node) ->
     {
         const body_guard guard{*this, cond};
         const step_scope clause{*this};
-        yields(expr(node.condition), id);
+        yields(condition(node.condition), id);
     }
     const auto inst{begin_loop(id, true)};
     const auto label{loop_label()};
@@ -1549,14 +1574,19 @@ auto generator::lower_node(ast::node_id id, const ast::while_loop_expr& node) ->
         const auto        height{defer_height()};
         {
             const body_guard guard{*this, body};
-            if (node.payload_capture) { bind_capture(*node.payload_capture, 0, id); }
+            if (node.payload_capture) {
+                push_subject(inst, 0, id);
+                bind_capture(*node.payload_capture, 0, id);
+            }
         }
         // The step reads the capture too, so a `continue` leaves dropping it to the step's end
         functions_.back().targets.back().repeat_height.emplace(defer_height());
         if (node.continuation) {
             const body_guard guard{*this, cont};
             const step_scope clause{*this};
+            const auto       temps{open_temps(id)};
             DISCARD(expr(*node.continuation));
+            close_temps(temps);
         }
         auto statements{block_in_current_scope(node.block)};
         body.insert(body.end(), statements.begin(), statements.end());
@@ -1569,10 +1599,18 @@ auto generator::lower_node(ast::node_id id, const ast::while_loop_expr& node) ->
         const scope_guard scoped{*this, scope_kind::BLOCK};
         const body_guard  guard{*this, otherwise};
         const auto        height{defer_height()};
+        if (node.payload_capture) { push_subject(inst, 1, id); }
         if (node.else_capture) { bind_capture(*node.else_capture, 1, id); }
         auto value{arm_value(*node.non_break)};
         otherwise.insert(otherwise.end(), value.begin(), value.end());
         end_arm(otherwise, height);
+    } else if (node.payload_capture) {
+        const body_guard guard{*this, otherwise};
+        const auto       height{defer_height()};
+        push_subject(inst, 1, id);
+        emit_defers(height, stdx::none);
+        forget_defers(height);
+        yields(to_ref(well_known::void_value), id);
     }
     functions_.back().targets.pop_back();
 
@@ -1599,7 +1637,7 @@ auto generator::lower_node(ast::node_id id, const ast::do_while_loop_expr& node)
     std::vector<inst_id> cond;
     {
         const body_guard guard{*this, cond};
-        yields(expr(node.condition), id);
+        yields(condition(node.condition), id);
     }
     u32 bits{flags::HAS_COND | flags::DO_WHILE};
     if (node.is_unrolled) { bits |= flags::UNROLL; }
@@ -1635,12 +1673,15 @@ auto generator::lower_node(ast::node_id id, const ast::infinite_loop_expr& node)
 
 auto generator::lower_node(ast::node_id id, const ast::for_loop_expr& node) -> ref {
     if (node.is_await) { return for_await(id, node); }
+    // Only what the loop walks lives as long as it does
+    const auto       temps{open_temps(id)};
     std::vector<ref> iterables;
     for (const auto iterable : node.iterables) {
         const auto bounds{ast_.get_as_opt<ast::range_expr>(iterable)};
         iterables.emplace_back(bounds ? range(ast::node_id{iterable}, *bounds, flags::FOR_RANGE)
                                       : expr(iterable));
     }
+    close_temps(temps, iterables, true);
     const auto inst{begin_loop(id, true)};
     const auto label{loop_label()};
 

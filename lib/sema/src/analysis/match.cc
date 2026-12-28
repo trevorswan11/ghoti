@@ -23,6 +23,7 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "drops.hh"
 #include "gir/instruction.hh"
 #include "index.hh"
 #include "module/sema/error.hh"
@@ -166,7 +167,8 @@ struct arm_rows {
 } // namespace
 
 auto match::capture_name(const ast::capture_t& capture) const -> std::string_view {
-    return a_.u_.source->ast.get_as<ast::identifier_expr>(*capture.payload).name;
+    const auto name{a_.u_.source->ast.get_as_opt<ast::identifier_expr>(*capture.payload)};
+    return name ? name->name : std::string_view{};
 }
 
 auto match::match_arms(inst_id inst) -> std::vector<match_arm> {
@@ -1406,7 +1408,8 @@ auto match::analyze_match(inst_id inst) -> result<operand> {
         }
     }
 
-    return emit_match(arms,
+    return emit_match(inst,
+                      arms,
                       rows,
                       tree,
                       {&subject, 1},
@@ -1723,8 +1726,14 @@ auto match::analyze_subjects_match(inst_id                       inst,
         if (const auto folded{TRY(fold_match(arms, rows, operand_refs, src))}) { return *folded; }
     }
 
-    return emit_match(
-        arms, rows, tree, subjects, src, binding_else(binding, arms), destructures(match_flags));
+    return emit_match(inst,
+                      arms,
+                      rows,
+                      tree,
+                      subjects,
+                      src,
+                      binding_else(binding, arms),
+                      destructures(match_flags));
 }
 
 auto match::fold_match(const std::vector<match_arm>&                arms,
@@ -2772,7 +2781,43 @@ auto match::arms_ruled_out(usize                                  count,
     return ruled_out;
 }
 
-auto match::emit_match(const std::vector<match_arm>&          arms,
+auto match::note_taken(inst_id                                inst,
+                       usize                                  arm,
+                       const std::vector<pattern::row_input>& rows,
+                       gsl::span<const match_subject>         subjects) -> result<void> {
+    analyzer::subject_scope scope{.construct = inst, .subjects = {}};
+    for (const auto& s : subjects) {
+        if (const auto value{as_inst(s.operand_ref)}) {
+            scope.subjects.emplace_back<analyzer::tested_subject>({.value = *value, .taken = {}});
+        }
+    }
+    // Nothing looks at these unless a subject is a temporary with something to drop
+    const auto kept{[&](const analyzer::tested_subject& s) { return a_.temps_.contains(s.value); }};
+    if (std::ranges::any_of(scope.subjects, kept)) {
+        for (const auto& row : rows) {
+            if (row.arm != arm) { continue; }
+            const auto note{[&](usize at, const pattern::node& node) -> result<void> {
+                const auto value{as_inst(subjects[at].operand_ref)};
+                auto       parts{TRY(drops{a_}.captured_parts(node))};
+                for (auto& subject : scope.subjects) {
+                    if (value != subject.value) { continue; }
+                    std::ranges::move(parts, std::back_inserter(subject.taken));
+                }
+                return {};
+            }};
+            if (row.root->kind != pattern::node_kind::SUBJECTS) {
+                TRY(note(0, *row.root));
+                continue;
+            }
+            for (const auto& c : row.root->children) { TRY(note(c.index, *c.pattern)); }
+        }
+    }
+    a_.subject_scopes_.emplace_back(std::move(scope));
+    return {};
+}
+
+auto match::emit_match(inst_id                                inst,
+                       const std::vector<match_arm>&          arms,
                        const std::vector<pattern::row_input>& rows,
                        const pattern::decision_tree&          tree,
                        gsl::span<const match_subject>         subjects,
@@ -2866,6 +2911,8 @@ auto match::emit_match(const std::vector<match_arm>&          arms,
         if (!reached[a]) { continue; }
         a_.switch_to(*m.bodies[a]);
         bind_slots(m, a);
+        TRY(note_taken(inst, a, rows, subjects));
+        const auto end_subjects{gsl::finally([&] { a_.subject_scopes_.pop_back(); })};
         // An arm a known subject never reaches keeps its type errors but runs no checks
         a_.untaken_ += ruled_out[a] ? 1 : 0;
         auto analyzed{a_.analyze_body(arms[a].body)};

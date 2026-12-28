@@ -360,6 +360,9 @@ auto compilation::require_fields(const unit& u, const source& use, types::type& 
         auto& twin{*ctx_.pool[key]};
         twin.resolve<types::type::data_t>(n->type->get_data());
         twin.copy_identity_from(*n->type);
+        // An element of a mutable array is a twin, and as move-only as the type it is one of
+        if (ctx_.move_only_types.contains(n->type)) { ctx_.move_only_types.insert(&twin); }
+        if (ctx_.drop_types.contains(n->type)) { ctx_.drop_types.insert(&twin); }
     }
 
     return {};

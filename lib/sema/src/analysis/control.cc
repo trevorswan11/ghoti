@@ -484,6 +484,9 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
     stdx::option<flow_result> flow;
     stdx::option<unwrap_shape> shape;
     const auto                 branch{runtime_branch()};
+    unwrap                     unwrapper{*this};
+    const auto                 subject{unwrapper.subject_scope(
+        inst, unwraps ? mod().data_of(cond_body.back()).un.operand : to_ref(well_known::none))};
 
     const bool has_cond{(loop_flags & flags::HAS_COND) != 0};
     const bool do_while{(loop_flags & flags::DO_WHILE) != 0};
@@ -541,7 +544,7 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
         const auto captured{
             TRY(unwrap{*this}.payload_capture(*unwrapping->payload_capture, *flow, *shape))};
         unwrap{*this}.bind_unwrapped(body, 0, captured);
-        return {};
+        return unwrapper.note_taken(unwrapping->payload_capture, *shape->output);
     }};
 
     switch_to(body_seg);
@@ -564,6 +567,7 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
             unwrap{*this}.bind_unwrapped(
                 else_body, 1, unwrap{*this}.residual_capture(*flow, *shape));
         }
+        if (flow) { TRY(unwrapper.note_taken(unwrapping->else_capture, *shape->residual)); }
 
         const auto out{TRY(analyze_body(else_body))};
         if (out.yielded && !terminated()) {

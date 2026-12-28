@@ -30,6 +30,8 @@ class match {
     explicit match(analyzer& a) noexcept : a_{a} {}
 
     [[nodiscard]] auto analyze_match(inst_id inst) -> result<operand>;
+    // The name a capture binds, empty for `|_|`
+    [[nodiscard]] auto capture_name(const ast::capture_t& capture) const -> std::string_view;
     // A capture's slot type, a `&v` or `^v` capture's checked against where it's reached
     [[nodiscard]] auto capture_type(const sema::pattern::capture_site& site, capture_access root)
         -> result<gsl::not_null<types::type*>>;
@@ -80,7 +82,6 @@ class match {
     void               warn_aliased_subjects(gsl::span<const match_subject>               subjects,
                                              const std::vector<sema::pattern::row_input>& rows);
     [[nodiscard]] auto match_arms(inst_id inst) -> std::vector<match_arm>;
-    [[nodiscard]] auto capture_name(const ast::capture_t& capture) const -> std::string_view;
     // A pattern's value as written, which must be known at compile time
     [[nodiscard]] auto pattern_operand(gsl::span<const inst_id> body, const source& src)
         -> result<operand>;
@@ -159,7 +160,13 @@ class match {
     [[nodiscard]] auto arms_ruled_out(usize                                        count,
                                       const std::vector<sema::pattern::row_input>& rows,
                                       const operand& scrutinee) -> std::vector<bool>;
-    [[nodiscard]] auto emit_match(const std::vector<match_arm>&                arms,
+    // Notes what arm `arm` captures by value of each temporary the match tests
+    [[nodiscard]] auto note_taken(inst_id                                inst,
+                                  usize                                  arm,
+                                  const std::vector<pattern::row_input>& rows,
+                                  gsl::span<const match_subject>         subjects) -> result<void>;
+    [[nodiscard]] auto emit_match(inst_id                                      inst,
+                                  const std::vector<match_arm>&                arms,
                                   const std::vector<sema::pattern::row_input>& rows,
                                   const sema::pattern::decision_tree&          tree,
                                   gsl::span<const match_subject>               subjects,

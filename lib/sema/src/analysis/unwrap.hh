@@ -40,6 +40,18 @@ class unwrap {
                                      std::string_view                    construct,
                                      const source&                       cond_src,
                                      const source& src) -> result<unwrap_shape>;
+    // Has the arms run until the guard ends drop what they leave of `tested`
+    [[nodiscard]] auto subject_scope(inst_id construct, ref tested) {
+        const auto value{as_inst(tested)};
+        a_.subject_scopes_.emplace_back<analyzer::subject_scope>(
+            {.construct = construct,
+             .subjects  = value ? std::vector{analyzer::tested_subject{*value, {}}}
+                                : std::vector<analyzer::tested_subject>{}});
+        return gsl::finally([this] { a_.subject_scopes_.pop_back(); });
+    }
+    // Notes whether the arm about to run takes what it unwraps, which is of type `captured`
+    [[nodiscard]] auto note_taken(const stdx::option<ast::capture_t>& capture,
+                                  types::type&                        captured) -> result<void>;
     // Binds an unwrapping capture's `bind` in `body` to `value`
     auto bind_unwrapped(gsl::span<const inst_id> body, u32 slot, const operand& value) -> void;
     // A `|v|` payload capture's slot, a copy or the address the `Flow` holds

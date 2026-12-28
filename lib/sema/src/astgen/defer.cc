@@ -53,9 +53,10 @@ auto generator::has_errdefers(usize height) const -> bool {
 
 auto generator::has_defers(usize height) const -> bool {
     const auto& defers{functions_.back().defers};
-    return std::ranges::any_of(defers.begin() + static_cast<idiff>(height),
-                               defers.end(),
-                               [](const defer_entry& entry) { return !entry.local; });
+    return std::ranges::any_of(
+        defers.begin() + static_cast<idiff>(height), defers.end(), [](const defer_entry& entry) {
+            return entry.kind == pending_kind::DEFER;
+        });
 }
 
 auto generator::never_drops(ast::explicit_type_id type) -> bool {
@@ -88,7 +89,83 @@ auto generator::push_drop(ref local) -> void {
     const auto& src{out_.src_of(*as_inst(local))};
     const auto  node{src.as_opt<ast::node_id>()};
     if (!node) { return; }
-    state.defers.emplace_back<defer_entry>({.stmt = *node, .visible_seq = seq_, .local = local});
+    state.defers.emplace_back<defer_entry>(
+        {.stmt = *node, .kind = pending_kind::LOCAL, .visible_seq = seq_, .made = local});
+}
+
+auto generator::push_subject(inst_id construct, u32 arm, ast::node_id at) -> void {
+    if (functions_.empty() || !functions_.back().allows_defer) { return; }
+    functions_.back().defers.emplace_back<defer_entry>({.stmt        = at,
+                                                        .kind        = pending_kind::SUBJECT,
+                                                        .visible_seq = seq_,
+                                                        .made        = inst_ref(construct),
+                                                        .arm         = arm});
+}
+
+namespace {
+
+// Whether `t` may make a value nothing names
+[[nodiscard]] constexpr auto makes_temporary(tag t) noexcept -> bool {
+    switch (t) {
+    case tag::call:
+    case tag::field_call:
+    case tag::init_struct:
+    case tag::init_array:
+    case tag::with_init:
+    case tag::array_lit:
+    case tag::unwrap:
+    case tag::await_future:
+    case tag::move:
+    case tag::closure:      return true;
+    default:                return false;
+    }
+}
+
+} // namespace
+
+auto generator::open_temps(ast::node_id at) -> stdx::option<temps_mark> {
+    if (functions_.empty() || !functions_.back().allows_defer) { return stdx::none; }
+    auto&      defers{functions_.back().defers};
+    const auto height{defers.size()};
+    const auto first{body_->size()};
+    const auto marker{add(tag::temps, {}, at)};
+    defers.emplace_back<defer_entry>(
+        {.stmt = at, .kind = pending_kind::TEMPS, .visible_seq = seq_, .made = marker});
+    return temps_mark{.marker = marker, .at = at, .height = height, .first = first};
+}
+
+auto generator::close_temps(const stdx::option<temps_mark>& mark,
+                            std::vector<ref>                carried,
+                            bool                            keeps) -> void {
+    if (!mark) { return; }
+    // A declaration's own drop was pushed since, and stays
+    auto& defers{functions_.back().defers};
+    defers.erase(defers.begin() + static_cast<idiff>(mark->height));
+    const auto begun{std::to_underlying(*as_inst(mark->marker))};
+    const auto made{std::views::iota(begun + 1, static_cast<u32>(out_.instruction_count()))};
+    if (std::ranges::any_of(made,
+                            [&](u32 i) { return makes_temporary(out_.tag_of(inst_id{i})); })) {
+        emit_drop_temps(mark->marker,
+                        std::move(carried),
+                        flags::TEMPS_END | (keeps ? flags::TEMPS_KEPT : 0U),
+                        mark->at);
+        return;
+    }
+    body_->erase(body_->begin() + static_cast<idiff>(mark->first));
+}
+
+auto generator::emit_drop_temps(ref marker, std::vector<ref> carried, u32 bits, ast::node_id at)
+    -> void {
+    std::erase_if(carried, [](ref r) { return !as_inst(r); });
+    DISCARD(add_pl(
+        tag::drop_temps, writer().ref_field(marker).refs_field(carried).u32_field(bits), at));
+}
+
+auto generator::condition(ast::expr_handle h) -> ref {
+    const auto mark{open_temps(ast::node_id{h})};
+    const auto value{expr(h)};
+    close_temps(mark, {value});
+    return value;
 }
 
 auto generator::emit_drops(std::vector<ref>&          locals,
@@ -130,14 +207,25 @@ auto generator::emit_defers(usize height, stdx::option<ref> residual, stdx::opti
     std::vector<ref>               locals;
     stdx::option<ast::node_id>     dropped_at;
     for (const auto& entry : pending | std::views::reverse) {
-        if (entry.local) {
+        if (entry.kind == pending_kind::LOCAL) {
             if (locals.empty()) { dropped_at.emplace(entry.stmt); }
-            locals.emplace_back(*entry.local);
+            locals.emplace_back(entry.made);
             continue;
         }
         if (entry.is_errdefer && !residual) { continue; }
         emit_drops(locals, carried, dropped_at);
-        emit_defer(entry, residual);
+        switch (entry.kind) {
+        case pending_kind::TEMPS:
+            emit_drop_temps(
+                entry.made, carried ? std::vector{*carried} : std::vector<ref>{}, 0, entry.stmt);
+            break;
+        case pending_kind::SUBJECT:
+            DISCARD(add_pl(tag::drop_subject,
+                           writer().ref_field(entry.made).u32_field(entry.arm),
+                           entry.stmt));
+            break;
+        default: emit_defer(entry, residual); break;
+        }
     }
     emit_drops(locals, carried, dropped_at);
 }
@@ -233,7 +321,7 @@ auto generator::check_uncopied_errdefers(usize height) -> void {
                                                static_cast<idiff>(height),
                                            functions_.back().defers.end());
     for (const auto& entry : pending) {
-        if (!entry.is_errdefer || entry.local ||
+        if (!entry.is_errdefer ||
             std::ranges::contains(functions_.back().copied_errdefers, entry.stmt.get_index())) {
             continue;
         }

@@ -86,6 +86,7 @@ constexpr auto PARAM_FLAGS{std::to_array<std::string_view>(
 constexpr auto RANGE_FLAGS{std::to_array<std::string_view>({"inclusive", "", "", "", "place"})};
 constexpr auto LOOP_FLAGS{
     std::to_array<std::string_view>({"unroll", "do_while", "unwraps", "has_cond"})};
+constexpr auto TEMPS_FLAGS{std::to_array<std::string_view>({"ends", "keeps"})};
 constexpr auto MATCH_FLAGS{
     std::to_array<std::string_view>({"comptime", "binding", "subjects", "capture", "unroll"})};
 constexpr auto PUBLIC_FLAGS{
@@ -220,6 +221,9 @@ constexpr std::array TYPE_OF{field{LIST, "operands", OPERAND_BODY_ITEMS}};
 constexpr std::array DEFERRED{field{BODY, "body"}};
 constexpr std::array RELEASE{field{BODY, "body"}};
 constexpr std::array DROPS{field{REF, "carried"}, field{REFS, "locals"}};
+constexpr std::array DROP_TEMPS{
+    field{REF, "temps"}, field{REFS, "carried"}, field{U32, "flags", {}, TEMPS_FLAGS}};
+constexpr std::array DROP_SUBJECT{field{REF, "of"}, field{U32, "arm"}};
 constexpr std::array PROBE{field{U32, "builtin", {}, {}, describe_builtin},
                            field{WORDS, "lowering_errors"},
                            field{BODY, "body"}};
@@ -391,6 +395,8 @@ auto schema_of(tag t) noexcept -> gsl::span<const field> {
     case tag::deferred:           return DEFERRED;
     case tag::release:            return RELEASE;
     case tag::drops:              return DROPS;
+    case tag::drop_temps:         return DROP_TEMPS;
+    case tag::drop_subject:       return DROP_SUBJECT;
     case tag::probe:              return PROBE;
     case tag::asm_expr:           return ASM;
     case tag::block:              return BLOCK;

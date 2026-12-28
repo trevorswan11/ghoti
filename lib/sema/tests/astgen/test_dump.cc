@@ -27,7 +27,7 @@ TEST_CASE("Locals are values, places, or comptime bodies") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %18 = func conv=AUTO
+        %23 = func conv=AUTO
             params {
                 %1 = param name="a", modifier=VALUE
                     type {
@@ -38,25 +38,26 @@ TEST_CASE("Locals are values, places, or comptime bodies") {
                 yield @i32_type
             }
             body {
-                %3 = int_value 1
-                %4 = add %1, %3
-                %5 = let_value name="b", init=%4
-                %6 = alloc_mut name="c", type=@i32_type
-                store %6, %5
-                %8 = load %6
-                %9 = int_value 2
-                %10 = add %8, %9
-                store %6, %10
-                %14 = const_local name="d"
+                %4 = int_value 1
+                %5 = add %1, %4
+                %6 = let_value name="b", init=%5
+                %8 = alloc_mut name="c", type=@i32_type
+                store %8, %6
+                %11 = load %8
+                %12 = int_value 2
+                %13 = add %11, %12
+                store %8, %13
+                %17 = const_local name="d"
                     value {
-                        %12 = int_value 3
-                        yield %12
+                        %15 = int_value 3
+                        yield %15
                     }
-                %15 = load %6
-                %16 = mul %15, %14
-                ret %16
+                %19 = load %8
+                %20 = mul %19, %17
+                %21 = drop_temps temps=%18, carried=(%20)
+                ret %20
             }
-        yield %18
+        yield %23
     }
 )");
 }
@@ -72,7 +73,7 @@ TEST_CASE("A labeled loop is the target of break and continue") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %25 = func conv=AUTO
+        %36 = func conv=AUTO
             params {
                 %1 = param name="n", modifier=VALUE
                     type {
@@ -83,42 +84,45 @@ TEST_CASE("A labeled loop is the target of break and continue") {
                 yield @i32_type
             }
             body {
-                %3 = alloc_mut name="i", type=@i32_type
-                %4 = int_value 0
-                store %3, %4
-                %9 = loop label="outer", flags=has_cond
+                %4 = alloc_mut name="i", type=@i32_type
+                %5 = int_value 0
+                store %4, %5
+                %12 = loop label="outer", flags=has_cond
                     cond {
-                        %6 = load %3
-                        %7 = cmp_lt %6, %1
-                        yield %7
+                        %9 = load %4
+                        %10 = cmp_lt %9, %1
+                        yield %10
                     }
                     body {
-                        %14 = load %3
-                        %15 = int_value 3
-                        %16 = cmp_eq %14, %15
-                        %21 = condbr cond=%16
+                        %20 = load %4
+                        %21 = int_value 3
+                        %22 = cmp_eq %20, %21
+                        %30 = condbr cond=%22
                             then {
-                                %18 = block
+                                %27 = block
                                     body {
-                                        break_to %9, @void_value
+                                        %24 = drop_temps temps=%23
+                                        %25 = drop_temps temps=%18
+                                        break_to %12, @void_value
                                     }
                                 yield @void_value
                             }
                             else {
                                 yield @void_value
                             }
-                        repeat %9
+                        repeat %12
                     }
                     cont {
-                        %10 = load %3
-                        %11 = int_value 1
-                        %12 = add %10, %11
-                        store %3, %12
+                        %14 = load %4
+                        %15 = int_value 1
+                        %16 = add %14, %15
+                        store %4, %16
                     }
-                %23 = load %3
-                ret %23
+                %33 = load %4
+                %34 = drop_temps temps=%32, carried=(%33)
+                ret %33
             }
-        yield %25
+        yield %36
     }
 )");
 }
@@ -156,59 +160,83 @@ decl#1 VALUE b CONSTANT
     }
 decl#2 VALUE c CONSTANT
     value {
-        %8 = func conv=AUTO
+        %10 = func conv=AUTO
             ret {
                 yield @bool_type
             }
             body {
+                %8 = drop_temps temps=%7
                 ret @bool_true
             }
-        yield %8
+        yield %10
     }
 decl#3 VALUE f CONSTANT
     value {
-        %36 = func conv=AUTO
+        %61 = func conv=AUTO
             ret {
                 yield @void_type
             }
             body {
-                %27 = block
+                %43 = block
                     body {
-                        %11 = decl_val decl#2
-                        %12 = call callee=%11
-                        %23 = condbr cond=%12
+                        %13 = temps
+                        %14 = temps
+                        %15 = decl_val decl#2
+                        %16 = call callee=%15
+                        %17 = drop_temps temps=%14, carried=(%16), flags=ends
+                        %36 = condbr cond=%16
                             then {
-                                %20 = block
+                                %33 = block
                                     body {
-                                        %13 = decl_val decl#1
-                                        %14 = call callee=%13
-                                        unused %14
-                                        %16 = decl_val decl#0
-                                        %17 = call callee=%16
-                                        unused %17
+                                        %18 = temps
+                                        %19 = drop_temps temps=%18
+                                        %20 = drop_temps temps=%13
+                                        %21 = temps
+                                        %22 = decl_val decl#1
+                                        %23 = call callee=%22
+                                        unused %23
+                                        %25 = drop_temps temps=%21, flags=ends
+                                        %26 = temps
+                                        %27 = decl_val decl#0
+                                        %28 = call callee=%27
+                                        unused %28
+                                        %30 = drop_temps temps=%26, flags=ends
                                         ret @void_value
+                                        %32 = drop_temps temps=%18, flags=ends
                                     }
                                 yield @void_value
                             }
                             else {
                                 yield @void_value
                             }
-                        %24 = decl_val decl#1
-                        %25 = call callee=%24
-                        unused %25
+                        %37 = drop_temps temps=%13, flags=ends
+                        %38 = temps
+                        %39 = decl_val decl#1
+                        %40 = call callee=%39
+                        unused %40
+                        %42 = drop_temps temps=%38, flags=ends
                     }
-                %28 = loop
+                %44 = temps
+                %45 = loop
                     body {
-                        %29 = decl_val decl#1
-                        %30 = call callee=%29
-                        unused %30
-                        break_to %28, @void_value
+                        %46 = temps
+                        %47 = drop_temps temps=%46
+                        %48 = temps
+                        %49 = decl_val decl#1
+                        %50 = call callee=%49
+                        unused %50
+                        %52 = drop_temps temps=%48, flags=ends
+                        break_to %45, @void_value
+                        %54 = drop_temps temps=%46, flags=ends
                     }
-                %33 = decl_val decl#0
-                %34 = call callee=%33
-                unused %34
+                %55 = drop_temps temps=%44, flags=ends
+                %56 = temps
+                %57 = decl_val decl#0
+                %58 = call callee=%57
+                unused %58
+                %60 = drop_temps temps=%56, flags=ends
             }
-        yield %36
+        yield %61
     }
 )");
 }
@@ -236,7 +264,7 @@ const f = fn(x: u8): u8 {
     }
 decl#1 VALUE f CONSTANT
     value {
-        %26 = func conv=AUTO, flags=has_errdefer
+        %34 = func conv=AUTO, flags=has_errdefer
             params {
                 %6 = param name="x", flags=comptime, modifier=VALUE
                     type {
@@ -247,34 +275,42 @@ decl#1 VALUE f CONSTANT
                 yield @u8_type
             }
             body {
-                %15 = const_local name="v"
+                %17 = const_local name="v"
                     value {
-                        %13 = unwrap operand=%6, kind=PROPAGATE
+                        %15 = unwrap operand=%6, kind=PROPAGATE
                             failure {
                                 %8 = residual
-                                %9 = decl_val decl#0
-                                %10 = call callee=%9, args=(%8)
-                                unused %10
+                                %9 = temps
+                                %10 = decl_val decl#0
+                                %11 = call callee=%10, args=(%8)
+                                unused %11
+                                %13 = drop_temps temps=%9, flags=ends
                                 ret_residual %8
                             }
-                        yield %13
+                        yield %15
                     }
-                %16 = ret_value %15
-                %17 = ret_failure %16
-                %18 = failure_is_set %17
-                %25 = condbr cond=%18
+                %18 = temps
+                %19 = ret_value %17
+                %20 = ret_failure %19
+                %21 = failure_is_set %20
+                %32 = condbr cond=%21
                     then {
-                        %19 = failure_residual %17
-                        %20 = decl_val decl#0
-                        %21 = call callee=%20, args=(%19)
-                        unused %21
-                        ret %16
+                        %22 = failure_residual %20
+                        %23 = drop_temps temps=%18, carried=(%19)
+                        %24 = temps
+                        %25 = decl_val decl#0
+                        %26 = call callee=%25, args=(%22)
+                        unused %26
+                        %28 = drop_temps temps=%24, flags=ends
+                        ret %19
                     }
                     else {
-                        ret %16
+                        %30 = drop_temps temps=%18, carried=(%19)
+                        ret %19
                     }
+                %33 = drop_temps temps=%18, flags=ends
             }
-        yield %26
+        yield %34
     }
 )");
 }
@@ -290,51 +326,61 @@ TEST_CASE("A closure captures what it writes by reference, the rest by value") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %31 = func conv=AUTO
+        %46 = func conv=AUTO
             ret {
                 yield @i32_type
             }
             body {
-                %1 = alloc_mut name="counted", type=@i32_type
-                %2 = int_value 0
-                store %1, %2
-                %4 = int_value 1
-                %5 = let_value name="seen", type=@i32_type, init=%4
-                %13 = func conv=AUTO
+                %2 = alloc_mut name="counted", type=@i32_type
+                %3 = int_value 0
+                store %2, %3
+                %6 = int_value 1
+                %7 = let_value name="seen", type=@i32_type, init=%6
+                %8 = temps
+                %17 = func conv=AUTO
                     ret {
                         yield @void_type
                     }
                     body {
-                        %8 = capture capture#0
-                        %9 = load %8
-                        %10 = capture capture#1
-                        %11 = add %9, %10
-                        store %8, %11
+                        %12 = capture capture#0
+                        %13 = load %12
+                        %14 = capture capture#1
+                        %15 = add %13, %14
+                        store %12, %15
                     }
-                %14 = closure func=%13, captures=[value=%1, by_ref=1, name="counted"; value=%5, by_ref=0, name="seen"]
-                %6 = let_value name="bump", init=%14
-                %22 = func conv=AUTO
+                %18 = closure func=%17, captures=[value=%2, by_ref=1, name="counted"; value=%7, by_ref=0, name="seen"]
+                %9 = let_value name="bump", init=%18
+                %19 = drop_temps temps=%8, flags=ends
+                %20 = temps
+                %31 = func conv=AUTO
                     ret {
                         yield @i32_type
                     }
                     body {
-                        %17 = capture capture#0
-                        %18 = int_value 5
-                        store %17, %18
-                        %20 = capture capture#0
-                        ret %20
+                        %24 = capture capture#0
+                        %25 = int_value 5
+                        store %24, %25
+                        %28 = capture capture#0
+                        %29 = drop_temps temps=%27, carried=(%28)
+                        ret %28
                     }
-                %23 = load %1
-                %24 = closure func=%22, captures=[value=%23, by_ref=8, name="counted"]
-                %15 = let_value name="copy", init=%24
-                %25 = call callee=%6
-                unused %25
-                %27 = call callee=%15
-                %28 = load %1
-                %29 = add %27, %28
-                ret %29
+                %32 = load %2
+                %33 = closure func=%31, captures=[value=%32, by_ref=8, name="counted"]
+                %21 = let_value name="copy", init=%33
+                %34 = drop_temps temps=%20, flags=ends
+                %35 = temps
+                %36 = call callee=%9
+                unused %36
+                %38 = drop_temps temps=%35, flags=ends
+                %39 = temps
+                %40 = call callee=%21
+                %41 = load %2
+                %42 = add %40, %41
+                %43 = drop_temps temps=%39, carried=(%42)
+                ret %42
+                %45 = drop_temps temps=%39, flags=ends
             }
-        yield %31
+        yield %46
     }
 )");
 }
@@ -348,7 +394,7 @@ TEST_CASE("A type constructor's members capture its comptime parameter") {
 };)",
               R"(decl#0 VALUE Box CONSTANT
     value {
-        %17 = func conv=AUTO
+        %22 = func conv=AUTO
             params {
                 %1 = param name="T", flags=comptime|comptime_written, modifier=VALUE
                     type {
@@ -359,33 +405,37 @@ TEST_CASE("A type constructor's members capture its comptime parameter") {
                 yield @type_type
             }
             body {
-                %3 = struct_decl captures=[value=%1, by_ref=0, name="T"], fields=[name="v"], decls=[decl#1]
+                %3 = temps
+                %4 = struct_decl captures=[value=%1, by_ref=0, name="T"], fields=[name="v"], decls=[decl#1]
                     fields[0].type {
-                        %14 = capture capture#0
-                        yield %14
+                        %17 = capture capture#0
+                        yield %17
                     }
-                ret %3
+                %19 = drop_temps temps=%3, carried=(%4)
+                ret %4
+                %21 = drop_temps temps=%3, flags=ends
             }
-        yield %17
+        yield %22
     }
-decl#1 VALUE get PUBLIC CONSTANT in %3
+decl#1 VALUE get PUBLIC CONSTANT in %4
     value {
-        %10 = func conv=AUTO
+        %13 = func conv=AUTO
             params {
-                %4 = param name="self", flags=self, modifier=VALUE
+                %5 = param name="self", flags=self, modifier=VALUE
             }
             ret {
-                %5 = capture capture#0
-                yield %5
+                %6 = capture capture#0
+                yield %6
             }
             body {
-                %7 = field_val object=%4, name="v"
-                %8 = drops carried=%7, locals=(%4)
-                ret %7
+                %9 = field_val object=%5, name="v"
+                %10 = drop_temps temps=%8, carried=(%9)
+                %11 = drops carried=%9, locals=(%5)
+                ret %9
             }
-        %11 = capture capture#0
-        %12 = closure func=%10, captures=[value=%11, by_ref=0, name="T"]
-        yield %12
+        %14 = capture capture#0
+        %15 = closure func=%13, captures=[value=%14, by_ref=0, name="T"]
+        yield %15
     }
 )");
 }
@@ -411,7 +461,7 @@ const area = fn(s: Shape): i32 {
     }
 decl#1 VALUE area CONSTANT
     value {
-        %29 = func conv=AUTO
+        %37 = func conv=AUTO
             params {
                 %6 = param name="s", modifier=VALUE
                     type {
@@ -423,43 +473,46 @@ decl#1 VALUE area CONSTANT
                 yield @i32_type
             }
             body {
-                %26 = match operand=%6, catch_all=1, arms=[patterns=(%11, %15); patterns=(%23)]
+                %10 = match operand=%6, catch_all=1, arms=[patterns=(%14, %18); patterns=(%29)]
                     arms[0].pattern_body {
-                        %10 = pat_capture name="r", slot=0, modifier=VALUE
-                        %11 = pat_call args=(%10)
+                        %13 = pat_capture name="r", slot=0, modifier=VALUE
+                        %14 = pat_call args=(%13)
                             callee {
-                                %8 = implicit_access "circle"
-                                yield %8
+                                %11 = implicit_access "circle"
+                                yield %11
                             }
-                        %14 = pat_capture name="r", slot=0, modifier=VALUE
-                        %15 = pat_call args=(%14)
+                        %17 = pat_capture name="r", slot=0, modifier=VALUE
+                        %18 = pat_call args=(%17)
                             callee {
-                                %12 = implicit_access "square"
-                                yield %12
+                                %15 = implicit_access "square"
+                                yield %15
                             }
-                        %16 = bind name="r", slot=0, modifier=VALUE
+                        %19 = bind name="r", slot=0, modifier=VALUE
                     }
                     arms[0].guard {
-                        %17 = int_value 0
-                        %18 = cmp_gt %16, %17
-                        yield %18
+                        %21 = int_value 0
+                        %22 = cmp_gt %19, %21
+                        yield %22
                     }
                     arms[0].body {
-                        %20 = mul %16, %16
-                        %22 = drops carried=%20, locals=(%16)
-                        yield %20
+                        %25 = mul %19, %19
+                        %27 = drops carried=%25, locals=(%19)
+                        %28 = drop_subject of=%10, arm=0
+                        yield %25
                     }
                     arms[1].pattern_body {
-                        %23 = pat_wildcard
+                        %29 = pat_wildcard
                     }
                     arms[1].body {
-                        %24 = int_value 0
-                        yield %24
+                        %31 = int_value 0
+                        %33 = drop_subject of=%10, arm=1
+                        yield %31
                     }
-                %27 = drops carried=%26, locals=(%6)
-                ret %26
+                %34 = drop_temps temps=%8, carried=(%10)
+                %35 = drops carried=%10, locals=(%6)
+                ret %10
             }
-        yield %29
+        yield %37
     }
 )");
 }
@@ -470,7 +523,7 @@ TEST_CASE("An unwrap capture splits into a payload and a residual body") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %12 = func conv=AUTO
+        %19 = func conv=AUTO
             params {
                 %1 = param name="x", modifier=VALUE
                     type {
@@ -481,21 +534,24 @@ TEST_CASE("An unwrap capture splits into a payload and a residual body") {
                 yield @u8_type
             }
             body {
-                %10 = unwrap_branch operand=%1
+                %5 = unwrap_branch operand=%1
                     then {
-                        %3 = bind name="v", slot=0, modifier=VALUE
-                        %5 = drops carried=%3, locals=(%3)
-                        yield %3
+                        %6 = bind name="v", slot=0, modifier=VALUE
+                        %9 = drops carried=%6, locals=(%6)
+                        %10 = drop_subject of=%5, arm=0
+                        yield %6
                     }
                     else {
-                        %6 = bind name="e", slot=1, modifier=VALUE
-                        %7 = int_value 0
-                        %9 = drops carried=%7, locals=(%6)
-                        yield %7
+                        %11 = bind name="e", slot=1, modifier=VALUE
+                        %13 = int_value 0
+                        %15 = drops carried=%13, locals=(%11)
+                        %16 = drop_subject of=%5, arm=1
+                        yield %13
                     }
-                ret %10
+                %17 = drop_temps temps=%3, carried=(%5)
+                ret %5
             }
-        yield %12
+        yield %19
     }
 )");
 }

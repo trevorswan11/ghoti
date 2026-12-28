@@ -147,4 +147,63 @@ TEST_CASE("What is lent of a value ends as the value is dropped") {
                  "    builtin.drop(move a);\n    return b.fd;\n};\n") == 1);
 }
 
+TEST_CASE("One variant's payload isn't written over another's that has something to drop") {
+    constexpr std::string_view EITHER{"const Either = union(enum) { file: File, n: u8 };\n"};
+    rejects(fmt::format("{}pub const run = fn(e: &mut Either): void {{ e.n = 1; }};\n", EITHER),
+            error::PAYLOAD_OVERWRITTEN,
+            1,
+            44);
+    accepts(fmt::format("{}pub const run = fn(e: &mut Either): void {{ e = .{{ .n = 1 }}; }};\n",
+                        EITHER));
+    accepts(fmt::format("{}pub const run = fn(): void {{\n    let mut e: Either = undefined;\n"
+                        "    e.n = 1;\n}};\n",
+                        EITHER));
+}
+
+TEST_CASE("An arm can't take a part out of a value whose own drop needs it") {
+    constexpr std::string_view OWN{
+        "const Own = struct { f: File };\n"
+        "impl Drop for Own { pub const drop = fn(&mut self): void { _ = self; }; }\n"
+        "const make = fn(): Own { return .{ .f = open(1) }; };\n"};
+    rejects(fmt::format("{}pub const run = fn(): void {{ match (make()) {{ .{{ .f = |x| }} => "
+                        "{{ _ = x; }} }} }};\n",
+                        OWN),
+            error::ILLEGAL_MOVE,
+            3,
+            29);
+    accepts(
+        fmt::format("{}pub const run = fn(): i32 {{ return match (make()) {{ .{{ .f = |&x| }} => "
+                    "x.fd }}; }};\n",
+                    OWN));
+}
+
+TEST_CASE("An element of a mutable array is as move-only as its type") {
+    rejects("pub const run = fn(files: &mut [2]File): i32 { return take(files[0]); };\n",
+            error::MOVE_ONLY_COPY,
+            0,
+            64);
+}
+
+TEST_CASE("A borrow of a temporary ends with its statement or its condition") {
+    const auto warnings{[](std::string_view body) {
+        return regions_of(fmt::format(
+            "const List = struct {{ items: []'self i32 }};\n"
+            "impl Drop for List {{ pub const drop = fn(&mut self): void {{ _ = self; }}; }}\n"
+            "const list = fn(items: []'static i32): List {{ return .{{ .items = items }}; }};\n"
+            "const ONE: [1]i32 = .{{ 1 }};\n{}",
+            body));
+    }};
+    const auto outlived{warnings("pub const run = fn(): i32 {\n    let mut n: i32 = 0;\n"
+                                 "    for (list(ONE[..]).items) |x| {\n        n += x;\n    }\n"
+                                 "    return n;\n};\n")};
+    helpers::check_errors<sema::diagnostic>(outlived.errors);
+    REQUIRE(outlived.warnings.size() == 1);
+    const auto& warning{*outlived.warnings.begin()};
+    CHECK(warning.get_error() == error::BORROW_OUTLIVED);
+    REQUIRE(warning.get_fixes().size() == 1);
+    CHECK(warning.get_fixes()[0].edits.size() == 2);
+    CHECK(warnings("pub const run = fn(): usize { return list(ONE[..]).items.len; };\n")
+              .warnings.empty());
+}
+
 } // namespace ghoti::tests
