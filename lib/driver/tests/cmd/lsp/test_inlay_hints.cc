@@ -160,6 +160,11 @@ TEST_CASE("ghoti lsp hints each value a scope drops, under the name it was given
         "        return held.fd;\n"
         "    }\n"
         "    return 0;\n"
+        "};\n"
+        "pub const block = fn(): i32 {\n"
+        "    let\n"
+        "        f=blk: { break :blk File{ .fd = 1 }; };\n"
+        "    return f.fd;\n"
         "};\n"};
     lsp_session session{{.initialization_options = {{"inlayHints",
                                                      {{"variableTypes", false},
@@ -168,7 +173,8 @@ TEST_CASE("ghoti lsp hints each value a scope drops, under the name it was given
                                                       {"drops", true}}}}}};
     session.open(URI, source);
     CHECK(hints_of(session, URI) ==
-          std::vector<std::string>{"7:1 drops y, x", "15:1 drops f?", "19:5 drops held"});
+          std::vector<std::string>{
+              "7:1 drops y, x", "15:1 drops f?", "19:5 drops held", "26:1 drops f"});
 }
 
 TEST_CASE("ghoti lsp hints only the range asked for") {

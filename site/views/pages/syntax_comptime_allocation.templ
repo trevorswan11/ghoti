@@ -142,7 +142,8 @@ pub const classify = fn(word: []u8): std.Option(Keyword) {
 	</pre>
 	<ul>
 		<li>The view has <code>get</code>, <code>contains_key</code> (<code>contains</code> on a set), <code>len</code>, <code>is_empty</code> and <code>iter</code>, and nothing that writes or frees</li>
-		<li>It works at compile time too, and on a map built at runtime, where it borrows the map's memory and the map must not change while it's in use</li>
+		<li><code>into_frozen()</code> gives the map up, so its memory is never freed, which is what a table built at compile time wants</li>
+		<li><code>frozen()</code> borrows the map instead, for one built at runtime. The map must outlive the view and not change while it's in use</li>
 		<li>A map built at compile time hashes with a seed from the build's compile-time seed, which the view keeps, so runtime lookups find what compile time stored</li>
 	</ul>
 	<h2>Compile-time entropy</h2>

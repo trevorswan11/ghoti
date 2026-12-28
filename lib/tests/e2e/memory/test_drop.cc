@@ -852,15 +852,6 @@ TEST_CASE("`!std.NeedsDrop` bounds a type with nothing to drop") {
                4));
 }
 
-TEST_CASE("A loop over a slice fills no array of values to drop, as the slice may be shorter") {
-    CHECK(logs(R"(
-        const f = fn(v: []u64): void { let mut o: [3]Tag = undefined; for (v, 0..) |x, i| {
-        o[i] = tag(x); } };
-        const run = fn(): void { let a = [_]u64{ 1, 2 }; f(a[..]); note(9); };
-    )",
-               9));
-}
-
 TEST_CASE("Unwrapping a plain value out of a temporary leaves the rest of it to be dropped") {
     CHECK(logs(R"(
         const Held = struct { n: u64, rest: Tag };

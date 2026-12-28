@@ -242,8 +242,10 @@ auto iteration::comptime_slice(ref               object_ref,
     const auto range{[&](usize length) -> result<std::pair<usize, usize>> {
         const auto lo{TRY(bound(lo_ref, 0))};
         auto       hi{TRY(bound(hi_ref, length))};
-        if (hi_ref && inclusive) { ++hi; }
-        if (lo > hi || hi > length) {
+        // The end itself is an item, so it is checked before the step past it could wrap
+        const bool past{hi_ref && inclusive && hi >= length};
+        if (hi_ref && inclusive && !past) { ++hi; }
+        if (past || lo > hi || hi > length) {
             return a_.comp_.report(
                 a_.u_,
                 src,

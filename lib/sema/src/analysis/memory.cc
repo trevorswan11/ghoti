@@ -1352,7 +1352,8 @@ auto analyzer::memory_element(const operand& object, ref index_ref, const source
     const auto small{number ? number->to_i128() : stdx::none};
     if (!small) { return comp_.needs_runtime(u_, src); }
     // A pointer reaches back to the start of what it points into, a slice only its own items
-    const auto first{element_pointer ? static_cast<i128>(view->offset) : i128{0}};
+    const auto unit{std::max<u64>(view->stride, 1)};
+    const auto first{element_pointer ? static_cast<i128>(view->offset / unit) : i128{0}};
     if (*small < -first || *small >= static_cast<i128>(view->len)) {
         return comp_.report(u_,
                             src,
@@ -1361,7 +1362,7 @@ auto analyzer::memory_element(const operand& object, ref index_ref, const source
     }
 
     auto from{*view};
-    if (*small < 0) { from.offset = static_cast<u64>(first + *small); }
+    if (*small < 0) { from.offset -= static_cast<u64>(-*small) * unit; }
     auto element{heap_bytes{*this}.view_element(from, *small < 0 ? 0 : static_cast<u64>(*small))};
     return stdx::option<comptime_place>{std::move(element)};
 }
@@ -2513,8 +2514,8 @@ auto analyzer::analyze_load(inst_id inst) -> result<operand> {
     const bool    discarded{std::to_underlying(after) < mod().instruction_count() &&
                             mod().tag_of(after) == tag::discard &&
                             mod().data_of(after).un.operand == inst_ref(inst)};
-    const auto& src{src_of(inst)};
-    auto        target{TRY(resolve(mod().data_of(inst).un.operand, src))};
+    const auto&   src{src_of(inst)};
+    auto          target{TRY(resolve(mod().data_of(inst).un.operand, src))};
     if (const auto comptime_slot{target.as_opt<comptime_place>()}) {
         return load_comptime(*comptime_slot);
     }

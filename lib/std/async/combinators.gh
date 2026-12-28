@@ -354,3 +354,74 @@ test race "hands on outputs that have something to release, each once" {
     }
     testing.expect_equal(dropped, 2)?;
 }
+
+/// Waits once before it is ready, and gives its output even when it is cancelled while it waits.
+@[testing] const Slow = struct {
+    value: Option(Counted),
+    waited: bool = false,
+};
+
+@[testing] impl Future for Slow {
+    const Output = Counted;
+
+    pub const poll = fn(&mut self, cx: &mut Context): Poll(Counted) {
+        if (!self.waited) {
+            self.waited = true;
+            cx.waker.wake();
+            return .pending;
+        }
+        return .ready(std.mem.replace(&mut self.value, .none).unwrap());
+    };
+
+    pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Counted)) {
+        if (!self.waited) {
+            self.waited = true;
+            cx.waker.wake();
+            return .pending;
+        }
+        return .ready(std.mem.replace(&mut self.value, .none));
+    };
+}
+
+test race "keeps an output that a cancelled future takes a while to give" {
+    let mut dropped: u32 = 0;
+    {
+        let out = std.async.block_on(
+            race(
+                Slow{ .value = .some(.{ .at = ^mut dropped }) },
+                ready(Counted{ .at = ^mut dropped }),
+            ),
+        );
+        testing.expect(out.0.is_some() and out.1.is_some())?;
+        testing.expect_equal(dropped, 0)?;
+    }
+    testing.expect_equal(dropped, 2)?;
+}
+
+test join "drops an output it has when the others are cancelled without one" {
+    let mut dropped: u32 = 0;
+    {
+        let mut woken = false;
+        let mut cx: Context = .{
+            .waker = .{
+                .ctx = @ptrCast(^mut opaque, ^mut woken),
+                .wake_fn = fn(at: ^mut opaque, _: usize): void {
+                    *@ptrCast(^mut bool, at) = true;
+                },
+            },
+        };
+        let mut both = join(ready(Counted{ .at = ^mut dropped }), after(5, 1));
+        testing.expect(!both.poll(&mut cx).is_ready())?;
+        loop {
+            match (both.poll_cancel(&mut cx)) {
+                .ready(|out|) => {
+                    testing.expect(out.is_none())?;
+                    break;
+                },
+                .pending => {},
+            }
+        }
+        testing.expect_equal(dropped, 0)?;
+    }
+    testing.expect_equal(dropped, 1)?;
+}

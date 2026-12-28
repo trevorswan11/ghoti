@@ -107,7 +107,10 @@ auto heap_bytes::byte_view(const ip::memory_value& memory, types::type& held)
 
     const auto pointee{types::pointee_of(held)};
     if (!pointee) { return stdx::none; }
-    const auto arr{pointee->get_data().as_opt<types::array>()};
+    // A raw pointer's items are what it points to, where a reference to an array views its items
+    const auto arr{held.get_kind() == types::type_kind::POINTER
+                       ? stdx::none
+                       : pointee->get_data().as_opt<types::array>()};
     auto&      elem{arr ? arr->underlying : *pointee};
     const auto stride{byte_size(elem)};
     if (stride == 0 || memory.offset > block->heap->len) { return stdx::none; }

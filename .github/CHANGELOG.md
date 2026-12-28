@@ -2653,6 +2653,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `a[lo..hi] = ...` for move-only items (`MOVE_ONLY_COPY`), which copied them
     - `undefined` as the start value of a global with something to drop. Use an `Option` that starts as `.none`
     - `undefined` stored in an item of an array, or through a reference, where the type has something to drop. `std.mem.replace` puts another value there
+    - An item with something to drop stored in an `undefined` array that isn't known to be filled by the time it goes, as from a slice, a `while`, or before a `?`. Collect them in an `ArrayList`
     - A closure that owns something as the value of a `dyn Fn` binding or field, which only points at it. Give the closure a `let` of its own
     - `Allocator.remap`, `Allocator.realloc` and `ArrayList.unused_capacity_slice` for items with something to release, as `alloc` is
 - Breaking: `continue` in the `else` of a loop that unwraps, as `while (next()) |x| { ... } else { ... }` does, is an error, since no turn is left to go on to

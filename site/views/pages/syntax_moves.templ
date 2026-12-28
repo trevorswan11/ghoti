@@ -42,6 +42,7 @@ templ SyntaxMovesPage() {
 				<li><code>a[0] = 1; a[1] = 2;</code> writes elements 0 and 1, and <code>pts[1].x</code> a field of element 1</li>
 				<li>A <code>for</code> over exactly <code>0..a.len</code> whose body writes <code>a[i]</code> before anything else, and never breaks out, writes every element. So does one that counts from <code>0..</code> beside an array or a range at least as long</li>
 				<li>Beside a slice it counts too, unless the items have something to drop. A slice shorter than the array leaves the rest <code>undefined</code>, with no error</li>
+				<li>Items with something to drop can't be stored in an array that might not get them all, since an array is dropped whole or not at all. Collect them in a <code>std.ArrayList</code></li>
 				<li>Reading <code>a[1]</code> needs element 1. Reading <code>a[k]</code> at a runtime index needs every element written on every path</li>
 				<li>An array written anywhere at a runtime index is tracked whole, which no element write defines: fill it whole, through a mutable borrow, by such a <code>for</code>, or start from <code>{ "@splat(undefined)" }</code></li>
 			</ul>

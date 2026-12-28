@@ -957,7 +957,8 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
             .address    = gir::value{at, elem},
             .pointee    = &elem,
             .is_mutable = base.is_mutable,
-            .alignment  = base.alignment,
+            .alignment  = TRY(arith{*this}.stepped_alignment(
+                base.alignment, arr->underlying, operand{index}, src)),
             .poly       = base.poly,
             .indirect   = base.indirect,
         };
@@ -984,7 +985,8 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
         return place{.address    = gir::value{at, elem},
                      .pointee    = &elem,
                      .is_mutable = writable_through(type),
-                     .alignment  = s->alignment,
+                     .alignment  = TRY(arith{*this}.stepped_alignment(
+                         s->alignment, s->underlying, operand{index}, src)),
                      .indirect   = true};
     }
 

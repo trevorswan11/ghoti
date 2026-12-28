@@ -406,6 +406,7 @@ TEST_CASE("The drops of a value's other parts count when one was moved out") {
         "    two.b = .{ .f = &last };\n"
         "    builtin.drop(move two.a);\n"
         "};\n")};
+    CHECK(found.errors.empty());
     REQUIRE(found.warnings.size() == 1);
     CHECK(found.warnings.begin()->get_error() == error::BORROW_OUTLIVED);
 }
@@ -419,6 +420,43 @@ TEST_CASE("A borrow used after a `yield` is of a local that is still there") {
                                 "};\n")};
     CHECK(found.errors.empty());
     CHECK(found.warnings.empty());
+}
+
+TEST_CASE("An array that isn't known to be filled can't be given items to drop") {
+    CHECK(
+        code_of("pub const run = fn(v: []i32): void { let mut o: [3]File = undefined; for (v, 0..) "
+                "|x, i| { o[i] = open(x); } };\n") == error::UNDROPPABLE_FIELD);
+    CHECK(code_of("pub const run = fn(n: usize): void { let mut o: [3]File = undefined; let mut i: "
+                  "usize = 0; while (i < n) : (i += 1) { o[i] = open(1); } };\n") ==
+          error::UNDROPPABLE_FIELD);
+    CHECK(code_of("pub const run = fn(): void { let mut o: [2]File = undefined; o[0] = open(1); "
+                  "};\n") == error::UNDROPPABLE_FIELD);
+    // A `?` partway leaves the ones before it
+    CHECK(code_of(
+              "const made = fn(ok: bool): builtin.Result(File, i32) { return if (ok) .ok(open(1)) "
+              "else .err(1); };\npub const run = fn(ok: bool): builtin.Result(i32, i32) { let mut "
+              "o: [2]File = undefined; for (0..2) |i| { o[i] = made(ok)?; } return .ok(o[0].fd); "
+              "};\n") == error::UNDROPPABLE_FIELD);
+    accepts("pub const run = fn(): i32 { let mut o: [2]File = undefined; for (0..2) |i| { o[i] = "
+            "open(1); } return o[0].fd; };\n");
+    accepts("pub const run = fn(): i32 { let mut o: [2]File = undefined; o[0] = open(1); o[1] = "
+            "open(2); return o[0].fd; };\n");
+}
+
+TEST_CASE("No derive is offered that would be refused, whatever an interface is called") {
+    mod::memory_loader loader;
+    loader.add(helpers::TEST_FILENAME,
+               "pub const Shared = interface { pub const at = fn(&self): i32; };\n"
+               "pub const Named = interface { pub const name = fn(&self): usize { return 7; }; };\n"
+               "impl Shared for i32 { pub const at = fn(&self): i32 { return *self; }; }\n"
+               "const Thing = struct { value: i32 };\n"
+               "const show = fn(x: impl Named): usize { return x.name(); };\n"
+               "pub const run = fn(t: Thing): usize { return show(t); };\n");
+    const auto found{
+        helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {.testing = true}, {})};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_error() == error::UNSATISFIED_BOUND);
+    CHECK(found.errors.begin()->get_fixes().empty());
 }
 
 } // namespace ghoti::tests

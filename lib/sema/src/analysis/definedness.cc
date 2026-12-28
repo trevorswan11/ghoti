@@ -151,6 +151,8 @@ struct binding_state {
     field_set written{};
     // The fields that nothing has to release here, which were released or hold nothing to
     field_set settled{};
+    // The last store of an item to drop in an array that doesn't hold them all yet
+    stdx::option<inst_id> partly{};
 
     [[nodiscard]] auto operator==(const binding_state&) const noexcept -> bool = default;
 };
@@ -239,7 +241,8 @@ using pending    = ankerl::unordered_dense::map<inst_id, flow_state>;
                 .moved   = why.moved,
                 .holed   = mine.holed || theirs.holed,
                 .written = std::move(written),
-                .settled = std::move(settled)};
+                .settled = std::move(settled),
+                .partly  = mine.partly ? mine.partly : theirs.partly};
     }
     return a;
 }
@@ -323,6 +326,9 @@ class definedness {
             if (local && (must_release(*site.type) || is_pack(inst_ref(site.local)))) {
                 track(site.local);
             }
+        }
+        if (!evaluated_ && !a_.comp_.ctx().must_release_types.empty()) {
+            note_released_items(body);
         }
         note_deferred_waits(body);
         if (tracked_.empty() && !copies_matter_ && a_.drop_sites_.empty()) { return; }
@@ -808,7 +814,14 @@ class definedness {
                 if (init) { settle_stored(inst_ref(inst), *init, state); }
             }
             return state;
-        case tag::move:         take_out(inst, d.un.operand, state); return state;
+        case tag::move:
+            if (const auto binding{tracked(d.un.operand)}) {
+                settled_as_moved_.insert_or_assign(inst,
+                                                   std::pair{*binding, state[*binding].settled});
+            }
+            take_out(inst, d.un.operand, state);
+            return state;
+        case tag::with_init:    check_replaced(inst); return state;
         // What a cancelled wait runs leaves the function, so it changes nothing after the wait
         case tag::await_future: {
             auto       rec{a_.record(inst)};
@@ -878,6 +891,7 @@ class definedness {
                        place && !is_undefined(d.bin.rhs)) {
                 owe(*place, state);
                 write_field(*place, state);
+                note_partly(inst, *place, state);
                 settle_stored(d.bin.lhs, d.bin.rhs, state);
             } else if (place && holds_drop(d.bin.lhs)) {
                 // The store dropped the field, so nothing is left there to drop again
@@ -1575,6 +1589,31 @@ class definedness {
         return field_place{.binding = *binding, .path = std::move(path)};
     }
 
+    // Notes the arrays with an item that some call releases on its own, now every local is tracked
+    auto note_released_items(gsl::span<const inst_id> body) -> void {
+        for (const auto inst : body) {
+            const auto t{mod_.tag_of(inst)};
+            if (is_nested_declaration(t)) { continue; }
+            if (t == tag::store) { note_indexed_write(mod_.data_of(inst).bin.lhs); }
+            if (t == tag::call || t == tag::field_call) {
+                for (const auto released : drops{a_}.released_by(inst)) {
+                    const auto place{field_place_of(released)};
+                    if (!place || std::ranges::none_of(place->path, [](const path_step& step) {
+                            return step.index.has_value();
+                        })) {
+                        continue;
+                    }
+                    note_indexed_write(released);
+                    released_items_.insert(place->binding);
+                }
+            }
+            each_operand(
+                inst,
+                [](ref) {},
+                [&](gsl::span<const inst_id> nested) { note_released_items(nested); });
+        }
+    }
+
     // Notes each array an element write reaches, by whether its index is known
     auto note_indexed_write(ref target) -> void {
         const auto place{field_place_of(target)};
@@ -1897,9 +1936,20 @@ class definedness {
     released_parts(const types::type&                                                     type,
                    field_path&                                                            at,
                    bool                                                                   inside,
+                   bool                                                                   by_item,
                    std::vector<std::pair<field_path, gsl::not_null<const types::type*>>>& out) const
         -> void {
         if (!must_release(type)) { return; }
+        // An array whose items are released one by one is judged by each
+        const auto items{by_item ? elements_of(type) : stdx::none};
+        if (items && items->len) {
+            for (usize i{0}; i < *items->len; ++i) {
+                at.emplace_back<path_step>({.index = i});
+                released_parts(*items->type, at, false, by_item, out);
+                at.pop_back();
+            }
+            return;
+        }
         const auto st{type.get_data().as_opt<types::struct_t>()};
         const bool marked{a_.comp_.ctx().must_release_types.contains(&type)};
         const bool splits{st && st->field_names.size() == st->fields.size() &&
@@ -1920,7 +1970,7 @@ class definedness {
         for (usize i{0}; i < st->fields.size(); ++i) {
             if (!st->fields[i]) { continue; }
             at.emplace_back<path_step>({.field = st->field_names[i]});
-            released_parts(*st->fields[i], at, false, out);
+            released_parts(*st->fields[i], at, false, by_item, out);
             at.pop_back();
         }
     }
@@ -1940,7 +1990,7 @@ class definedness {
         std::vector<std::pair<field_path, gsl::not_null<const types::type*>>> parts;
         auto                                                                  at{path};
         const bool own{!site.written && drops{a_}.releases_itself(site.local)};
-        released_parts(*site.type, at, own, parts);
+        released_parts(*site.type, at, own, binding && released_items_.contains(*binding), parts);
         for (const auto& [part, type] : parts) {
             const bool owed{!binding || (verdict_of(*binding, held, part) != verdict::NEVER &&
                                          !held.settled.contains(owed_leaves(*binding, part)))};
@@ -1983,6 +2033,54 @@ class definedness {
         if (held.written.contains(all_leaves(place.binding))) {
             held = {.settled = std::move(held.settled)};
         }
+    }
+
+    // Reports what `with` writes over that had to be released first
+    auto check_replaced(inst_id inst) -> void {
+        if (evaluated_ || a_.comp_.ctx().must_release_types.empty()) { return; }
+        auto       rec{a_.record(inst)};
+        const auto base{as_inst(*rec.ref_field())};
+        const auto type{base ? a_.type_owned(inst_ref(*base)) : stdx::none};
+        const auto st{type ? type->get_data().as_opt<types::struct_t>() : stdx::none};
+        if (!st) { return; }
+        const auto moved{settled_as_moved_.find(*base)};
+        for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+            const auto name{rec.str_field()};
+            rec.skip_ref();
+            const auto index{index_of(st->field_names, name)};
+            if (!index || !st->fields[*index] || !must_release(*st->fields[*index])) { continue; }
+            if (moved != settled_as_moved_.end()) {
+                const auto& [binding, settled]{moved->second};
+                if (settled.contains(owed_leaves(binding, {path_step{.field = name}}))) {
+                    continue;
+                }
+            }
+            if (!reported_.insert(inst).second) { return; }
+            drops{a_}.report_unreleased(*st->fields[*index],
+                                        {.made = mod_.src_of(inst), .is_overwritten = true});
+        }
+    }
+
+    // An array is dropped whole or not at all, so an item in one that isn't filled has no owner
+    auto note_partly(inst_id store, const field_place& place, bindings& state) -> void {
+        auto&      held{state[place.binding]};
+        const bool item{std::ranges::any_of(
+            place.path, [](const path_step& step) { return step.index || step.runtime_index(); })};
+        if (held.is == status::DEFINED || held.moved || !item) { return; }
+        if (holds_drop(mod_.data_of(store).bin.lhs)) { held.partly = store; }
+    }
+
+    // Reports the items an exit leaves in an array of `binding` that nothing drops
+    auto check_partly(usize binding, const binding_state& held) -> void {
+        if (!held.partly || held.moved || !reported_.insert(*held.partly).second) { return; }
+        DISCARD(a_.comp_.report(
+            a_.u_,
+            mod_.src_of(*held.partly),
+            sema::error::UNDROPPABLE_FIELD,
+            fmt::format("Nothing would drop this item where '{}' goes, as not all of its items are "
+                        "known to be written by then; collect them in a `std.ArrayList`, or give "
+                        "the array every item at once",
+                        name_of(binding))));
     }
 
     // A borrow of a field, which a writable one defines unless the field was moved out
@@ -2778,6 +2876,9 @@ class definedness {
                 end = end == how ? how : verdict::FLAG;
                 at  = site.at;
             }
+            if (!site.written && binding && left != left_.end() && how != verdict::ALWAYS) {
+                check_partly(*binding, left->second[*binding]);
+            }
             if (site.is_payload && how != verdict::NEVER) { report_payload(site); }
             if (how != verdict::FLAG) {
                 go_to(*site.branch, how == verdict::ALWAYS);
@@ -2924,6 +3025,10 @@ class definedness {
     // What each exit's locals hold as they are dropped, as the last walk over it found
     ankerl::unordered_dense::map<inst_id, bindings> left_;
     std::vector<flagged>                            flags_;
+    // What of each local moved by a `move` had nothing left to release then
+    ankerl::unordered_dense::map<inst_id, std::pair<usize, field_set>> settled_as_moved_;
+    // The locals with an array some of whose items are released on their own
+    ankerl::unordered_dense::set<usize> released_items_;
     // How many `unroll`s the walk is in, and whether it covers each of their turns
     u32  unrolling_{0};
     bool has_unrolled_{false};

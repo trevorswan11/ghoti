@@ -280,7 +280,7 @@ class hint_writer {
         }
         // The block a parameter or a capture is for, which starts after it with no statement
         // between
-        const auto opened_after{[&](source_location at) {
+        const auto               opened_after{[&](source_location at) {
             auto body{scopes.end()};
             for (auto s{scopes.begin()}; s != scopes.end(); ++s) {
                 const bool sooner{body == scopes.end() || s->span.start < body->span.start};
@@ -293,12 +293,24 @@ class hint_writer {
                 [&](std::string_view mark) { return between.contains(mark); })};
             return apart ? scopes.end() : body;
         }};
-        const auto note{[&](ast::node_id declared, std::string_view name) {
+        std::vector<source_span> taken_apart;
+        for (const auto id : tree_.nodes_of<ast::block_stmt>()) {
+            const auto            span{span_of(id)};
+            const source_location next{span.start.line, span.start.column + 1};
+            if (module_.source_between(span.start, next) != "{") { taken_apart.emplace_back(span); }
+        }
+        // Whether `at` names a parameter or a capture, which goes with the block after it
+        const auto opens{[&](source_location at) {
+            return std::ranges::none_of(taken_apart, [&](const source_span& span) {
+                return span.start <= at && at < span.end;
+            });
+        }};
+        const auto note{[&](ast::node_id declared, std::string_view name, bool is_statement) {
             const auto sometimes{module_.index.dropped(declared.get_index())};
             if (!sometimes) { return; }
             const auto at{tree_.location_of(declared)};
             // The innermost block is the one that starts last
-            auto inner{opened_after(at)};
+            auto inner{!is_statement && opens(at) ? opened_after(at) : scopes.end()};
             for (auto s{scopes.begin()}; s != scopes.end(); ++s) {
                 const bool holds{s->span.start <= at && at < s->span.end};
                 if (holds && (inner == scopes.end() || inner->span.start < s->span.start)) {
@@ -311,12 +323,12 @@ class hint_writer {
         for (const auto id : tree_.nodes_of<ast::decl_stmt>()) {
             const ast::node_id name{tree_.get_as<ast::decl_stmt>(id).name};
             if (const auto ident{tree_.get_as_opt<ast::identifier_expr>(name)}) {
-                note(id, ident->name);
+                note(id, ident->name, true);
             }
         }
         // A pattern's names are each declared where they are written
         for (const auto id : tree_.nodes_of<ast::identifier_expr>()) {
-            note(id, tree_.get_as<ast::identifier_expr>(id).name);
+            note(id, tree_.get_as<ast::identifier_expr>(id).name, false);
         }
         for (auto& [span, names] : scopes) {
             if (names.empty() || !in_range(span.end)) { continue; }

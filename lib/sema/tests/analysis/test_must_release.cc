@@ -440,4 +440,27 @@ TEST_CASE("A future holds what must be released though something larger shares i
         "comptime { @assert(@implements(@TypeOf(both()), builtin.MustRelease)); }\n");
 }
 
+TEST_CASE("`with` over a field that holds nothing to release is fine") {
+    constexpr std::string_view decls{
+        "const H = struct { task: Option(Task), n: i32 };\n"
+        "const end = fn(h: H): void { match (move h) { .{ .task = |t| } => { if (move t) |x| { "
+        "x.detach(); } } } };\n"};
+    judges("let h: H = .{ .task = .none, .n = 3 }; end(move h with .{ .task = .none });", decls);
+    judges(
+        "let h: H = .{ .task = .some(spawn(1)), .n = 3 }; end(@@move h with .{ .task = .none });",
+        decls);
+}
+
+TEST_CASE("The items of an array are released one by one") {
+    constexpr std::string_view decls{
+        "const rel = fn(@[releases] t: &mut Task): void { t.wait(); };\n"};
+    judges("let mut a = [_]Task{ spawn(1), spawn(2) }; a[0].wait(); rel(&mut a[1]);", decls);
+    judges("@@let mut a = [_]Task{ spawn(1), spawn(2) }; a[0].wait();", decls);
+    helpers::expect_accepted(fmt::format("{}{}const calc = fn(): i32 {{ let mut a = [_]Task{{ "
+                                         "spawn(1), spawn(2) }}; rel(&mut a[0]); "
+                                         "a[1].wait(); return 5; }};\npub const K = calc();\n",
+                                         PRELUDE,
+                                         decls));
+}
+
 } // namespace ghoti::tests

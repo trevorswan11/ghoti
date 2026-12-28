@@ -55,6 +55,12 @@ class arith {
     // A binary operator of an inferred cast and an untyped value, once its type is known
     [[nodiscard]] auto binary_as(inst_id inst, types::type& target, const source& src)
         -> result<operand>;
+    // What stepping `count` items of `item` leaves of `had`, none for the item's own alignment
+    [[nodiscard]] auto stepped_alignment(stdx::option<types::alignment> had,
+                                         types::type&                   item,
+                                         const operand&                 count,
+                                         const source&                  src)
+        -> result<stdx::option<types::alignment>>;
     // `p + n`'s type, keeping only the alignment the step leaves `p`'s address
     [[nodiscard]] auto stepped_pointer(types::type&   ptr_type,
                                        const operand& count,

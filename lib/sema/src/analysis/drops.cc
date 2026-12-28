@@ -1257,8 +1257,13 @@ auto drops::note_released(inst_id inst) -> void {
     for (const auto r : released_by(inst)) {
         const auto made{as_inst(r)};
         const auto held{made ? a_.values_.find(*made) : a_.values_.end()};
-        if (held == a_.values_.end()) { continue; }
-        if (const auto at{known_place(r)}) { settle_known(*at); }
+        const auto at{held == a_.values_.end() ? stdx::none
+                                               : held->second.as_opt<comptime_place>()};
+        if (at) {
+            settle_known(*at);
+        } else if (const auto part{known_place(r)}) {
+            settle_known(*part);
+        }
     }
 }
 
@@ -1271,6 +1276,14 @@ auto drops::known_place(ref named) const -> stdx::option<comptime_place> {
     auto                              at{*known};
     gsl::not_null<const types::type*> type{&a_.type_of(operand{at})};
     for (const auto name : path) {
+        if (const auto arr{type->get_data().as_opt<types::array>()}) {
+            u32 item{0};
+            std::from_chars(name.data(), name.data() + name.size(), item);
+            if (const auto len{arr->len.known()}; !len || item >= *len) { return stdx::none; }
+            type = &arr->underlying;
+            at.path.emplace_back(comptime_step{item, &arr->underlying});
+            continue;
+        }
         const auto st{type->get_data().as_opt<types::struct_t>()};
         const auto index{st ? index_of(st->field_names, name) : stdx::none};
         if (!index || !st->fields[*index]) { return stdx::none; }
@@ -1732,9 +1745,6 @@ auto drops::check_lent_closure(ref value, const types::type& to, const source& s
 auto drops::let_go_of(const place& replaced, const source& src) -> result<void> {
     auto& type{*replaced.pointee};
     if (!TRY(needed(type))) { return {}; }
-    if (TRY(comp::drops{a_.comp_}.must_release(type, true))) {
-        report_unreleased(type, {.made = src, .is_overwritten = true});
-    }
     return call_drop(replaced, src);
 }
 

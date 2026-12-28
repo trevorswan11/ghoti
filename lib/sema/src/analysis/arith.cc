@@ -1576,30 +1576,36 @@ auto arith::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
     return gir::value{a_.builder_.emit_load(slot, bool_type), bool_type};
 }
 
-auto arith::stepped_pointer(types::type& ptr_type, const operand& count, const source& src)
-    -> result<gsl::not_null<types::type*>> {
-    const auto pointer{ptr_type.get_data().as_opt<types::pointer>()};
-    if (!pointer || !pointer->alignment) { return &ptr_type; }
+auto arith::stepped_alignment(stdx::option<types::alignment> had,
+                              types::type&                   item,
+                              const operand&                 count,
+                              const source& src) -> result<stdx::option<types::alignment>> {
+    if (!had) { return stdx::option<types::alignment>{}; }
 
-    // Stepping `n` pointees keeps address & `n * @sizeOf(T)`'s alignment (or `@sizeOf(T)`)
-    auto& pointee{pointer->underlying};
-    TRY(a_.layout_ready(pointee, src));
+    // Stepping `n` items keeps address & `n * @sizeOf(T)`'s alignment (or `@sizeOf(T)`)
+    TRY(a_.layout_ready(item, src));
     const auto layout{a_.comp_.ctx().target_info.layout};
-    const u64  size{gir::size_of(pointee, layout)};
-    const u64  natural{gir::align_of(pointee, layout)};
+    const u64  size{gir::size_of(item, layout)};
     u64        step{size};
     if (const auto known{a_.comptime_value(count)}) {
         if (const auto n{int_of(a_.comp_.constants(), *known)}) {
             if (const auto by{n->to_u128()}) { step = static_cast<u64>(*by * size); }
         }
     }
-    const u64  had{std::to_underlying(*pointer->alignment)};
-    const u64  kept{step == 0 ? had : std::min(had, step & (~step + 1))};
-    const auto mut{ptr_type.get_key().get_mut()};
-    if (kept == natural) {
-        return &a_.comp_.ctx().get_pointer_like(*pointer, mut, pointee, stdx::none);
-    }
-    return &a_.comp_.ctx().get_pointer_like(*pointer, mut, pointee, types::alignment{kept});
+    const u64 whole{types::to_bytes(*had)};
+    const u64 kept{step == 0 ? whole : std::min(whole, step & (~step + 1))};
+    return kept == gir::align_of(item, layout)
+               ? stdx::option<types::alignment>{}
+               : stdx::option<types::alignment>{types::make_alignment(kept)};
+}
+
+auto arith::stepped_pointer(types::type& ptr_type, const operand& count, const source& src)
+    -> result<gsl::not_null<types::type*>> {
+    const auto pointer{ptr_type.get_data().as_opt<types::pointer>()};
+    if (!pointer || !pointer->alignment) { return &ptr_type; }
+    const auto kept{TRY(stepped_alignment(pointer->alignment, pointer->underlying, count, src))};
+    return &a_.comp_.ctx().get_pointer_like(
+        *pointer, ptr_type.get_key().get_mut(), pointer->underlying, kept);
 }
 
 } // namespace ghoti::sema::analysis

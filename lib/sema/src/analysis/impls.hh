@@ -174,6 +174,8 @@ class impls {
     [[nodiscard]] auto derived_fields_hold(impl_instance& applied) -> result<bool>;
     // The `Skip` marker that leaves a field out of a derive of `iface`
     // The type a module declares as `name` beside its interface
+    [[nodiscard]] auto shared_beside(const types::type& iface)
+        -> result<stdx::option<types::type&>>;
     [[nodiscard]] auto type_beside(const types::type& iface, std::string_view name)
         -> result<stdx::option<types::type&>>;
     [[nodiscard]] auto skip_marker_for(types::type& iface, const unit& u, const source& at)
