@@ -250,8 +250,8 @@ pub const SpawnError = enum : u8 {
     ///
     /// - `allocator` holds `f` and its result until joined (or until a detached thread exits and
     ///   frees them itself), so it must outlive the thread and be thread-safe.
-    /// - `f` and its return value must be `Send` and `Owned` because they cross thread boundaries
-    ///   and the thread may outlive its spawner.
+    /// - `f` and its return value must be `Send`, and borrow only what lives as long as the program,
+    ///   since the thread may outlive its spawner.
     /// - Shared state must be passed through globals or owned pointers.
     /// - A panic on any thread aborts the process.
     /// - Returning from the main thread exits the process regardless of other running threads.
@@ -259,14 +259,15 @@ pub const SpawnError = enum : u8 {
         allocator: Allocator,
         f: impl Fn(): auto,
         config: SpawnConfig = .{},
-    ): std.Result(Thread(std.meta.return_type(@TypeOf(f))), SpawnError) where
-        @TypeOf(f): std.Send + std.Owned,
-        std.meta.return_type(@TypeOf(f)): std.Send + std.Owned {
+    ): std.Result(
+        Thread(std.meta.return_type(@TypeOf(f))),
+        SpawnError
+    ) where @TypeOf(f): std.Send + 'static, std.meta.return_type(@TypeOf(f)): std.Send {
         return start(allocator, move f, config);
     };
 
-    /// Starts a thread running `f` without enforcing `Owned` bounds (used by `Scope`).
-    const start = fn(
+    /// Starts a thread running `f`, whatever it borrows (used by `Scope`).
+    pub(package) const start = fn(
         allocator: Allocator,
         f: impl Fn(): auto,
         config: SpawnConfig,
@@ -502,20 +503,9 @@ pub const SpawnError = enum : u8 {
         }
     }
 
-    test spawn "refuses a closure that borrows, or that can't cross to another thread" {
+    test spawn "refuses a closure that can't cross to another thread" {
         let n: u32 = 1;
         let at: ^u32 = ^n;
-        testing.expect_equal(
-            @compileErrors({
-                _ = spawn(
-                    testing.allocator,
-                    fn(): u32 |&n| {
-                        return n;
-                    },
-                );
-            }),
-            &.{ .unmet_bound },
-        )?;
         testing.expect_equal(
             @compileErrors({
                 _ = spawn(
@@ -728,30 +718,25 @@ pub const SpawnError = enum : u8 {
     ///
     /// `scope` joins every thread spawned on this handle before returning, ensuring borrowed
     /// references remain valid for the duration of each thread.
-    @[move_only] pub const Scope = struct {
+    /// `'env` is what the threads may borrow: whatever is declared outside the `scope` call.
+    @[move_only] pub const Scope = struct<'env> {
         /// Allocator for thread closures and results until the scope ends.
         allocator: Allocator,
         /// Head of the intrusive list of spawned threads (most recent first).
         newest: ^mut Header,
-        /// Unique identifier for this scope on the calling thread.
-        id: u64,
-        /// Enclosing scope on the same thread, or null.
-        outer: ^Scope,
 
         /// Spawns `f` on a new thread joined when the enclosing scope exits.
         ///
-        /// - `f` and its return value must be `Send`, but need not be `Owned`: `f` may borrow
-        ///   anything declared outside the `scope` call.
-        /// - Capturing locals or parameters of the function calling `spawn` by reference is
-        ///   rejected as `ILLEGAL_CLOSURE_ESCAPE` because they expire before the scope joins.
+        /// - `f` and its return value must be `Send`, and may borrow anything declared outside the
+        ///   `scope` call. Locals of its body are gone before the scope joins.
         /// - The returned handle can join the thread early; dropping it leaves the join to the
         ///   scope.
-        pub const spawn = fn(
-            &mut self,
-            @[escaping] f: impl Fn(): auto,
+        pub const spawn = fn<'s>(
+            &'s mut self,
+            f: impl Fn(): auto,
             config: SpawnConfig = .{},
-        ): std.Result(ScopedThread(std.meta.return_type(@TypeOf(f))), SpawnError) where
-            @TypeOf(f): std.Send,
+        ): std.Result(ScopedThread<'s>(std.meta.return_type(@TypeOf(f))), SpawnError) where
+            @TypeOf(f): std.Send + 'env,
             std.meta.return_type(@TypeOf(f)): std.Send {
             let thread = start(self.allocator, move f, config)?;
             let header = ^mut thread.shared.header;
@@ -761,7 +746,7 @@ pub const SpawnError = enum : u8 {
             let shared = thread.shared;
             // The scope joins the thread, so the handle that would detach it is let go
             std.mem.forget(move thread);
-            return .ok(.{ .shared = shared, .scope = self.id });
+            return .ok(.{ .shared = shared });
         };
 
         /// Joins any remaining unjoined threads in the scope and releases their headers.
@@ -778,33 +763,13 @@ pub const SpawnError = enum : u8 {
 
     /// Handle to a thread spawned inside a `Scope`, returning `R`.
     ///
-    /// Belongs to the calling thread and its enclosing `scope`. Calling any method after that
-    /// `scope` call returns panics because the thread's shared state has been freed.
-    @[move_only] pub const ScopedThread = fn(comptime R: type): type {
+    /// Belongs to the calling thread and to `'s`, the scope that joins it, which it can't outlive.
+    @[move_only] pub const ScopedThread = fn<'s>(comptime R: type): type {
         return struct {
             shared: ^mut Shared(R),
-            /// Identifier of the owning scope.
-            scope: u64,
-
-            /// Returns whether the owning scope is still active on the calling thread.
-            const in_scope = fn(&self): bool {
-                let mut at = innermost;
-                while (at != nullptr) : (at = at.outer) {
-                    if (at.id == self.scope) return true;
-                }
-                return false;
-            };
-
-            /// Panics if the owning scope has already exited (and freed `shared`).
-            const check = fn(&self): void {
-                if (!self.in_scope()) {
-                    @panic("a scoped thread's handle was used after its `scope` call returned");
-                }
-            };
 
             /// Blocks until the thread finishes and returns its result.
             pub const join = fn(self): R {
-                self.check();
                 let header = ^mut self.shared.header;
                 native.join(header.os_thread);
                 // Mark joined so scope cleanup frees the header without joining twice.
@@ -814,46 +779,19 @@ pub const SpawnError = enum : u8 {
 
             /// Returns whether the thread's closure has finished executing.
             pub const is_finished = fn(&self): bool {
-                self.check();
                 return self.shared.finished.load(.acquire);
             };
 
             /// Returns an `Unparker` handle that can wake this thread from `park`.
             pub const unparker = fn(&self): Unparker {
-                self.check();
                 self.shared.header.hold();
                 return .{ .header = ^mut self.shared.header };
             };
         };
     };
 
-    /// Innermost active `Scope` on the calling thread.
-    threadlocal let mut innermost: ^Scope = nullptr;
-
-    /// Monotonic counter used to assign unique IDs to scopes on this thread.
-    threadlocal let mut scopes_made: u64 = 0;
-
     // Holds a pointer into its scope, which expires when `scope` returns.
     impl(R: type) !std.Owned for ScopedThread(R) {}
-
-    /// Returns whether `T` contains a `ScopedThread` directly or nested within structs, unions,
-    /// or arrays (not behind pointers or slices).
-    const holds_scoped_thread = fn(comptime T: type): bool {
-        if comptime (@instanceOf(T, ScopedThread)) return true;
-        const info = @typeInfo(T);
-        if comptime (info == .struct) {
-            unroll for (info.struct.fields) |field| {
-                if comptime (holds_scoped_thread(field.type)) return true;
-            }
-        } else if comptime (info == .union) {
-            unroll for (info.union.fields) |field| {
-                if comptime (holds_scoped_thread(field.type)) return true;
-            }
-        } else if comptime (info == .array) {
-            return holds_scoped_thread(info.array.child);
-        }
-        return false;
-    };
 
     /// Runs `body` with a `Scope` for spawning borrowed threads, joining all of them before
     /// returning `body`'s result.
@@ -864,26 +802,14 @@ pub const SpawnError = enum : u8 {
     /// All spawned threads are joined on every exit path (including early returns and `?`),
     /// so they may safely borrow values declared outside the `scope` call.
     ///
-    /// `body` cannot return a `ScopedThread` (directly or nested in its result). Handles that
-    /// escape through captured variables or globals panic on subsequent method calls.
-    pub const scope = fn(
+    /// A `ScopedThread` can't leave `body`, by its result or by what it captured, as `'s` ends with
+    /// the call.
+    pub const scope = fn<'env>(
         allocator: Allocator,
-        body: impl Fn(s: &mut Scope): auto,
-    ): std.meta.return_type(@TypeOf(
-        body,
-    )) where (!holds_scoped_thread(std.meta.return_type(@TypeOf(body)))) {
-        scopes_made += 1;
-        let mut threads: Scope = .{
-            .allocator = allocator,
-            .newest = nullptr,
-            .id = scopes_made,
-            .outer = innermost,
-        };
-        innermost = ^threads;
-        defer {
-            threads.finish();
-            innermost = threads.outer;
-        }
+        body: impl Fn<'s>(s: &'s mut Scope<'env>): auto,
+    ): std.meta.return_type(@TypeOf(body)) {
+        let mut threads: Scope = .{ .allocator = allocator, .newest = nullptr };
+        defer threads.finish();
         return body(&mut threads);
     };
 
@@ -913,75 +839,6 @@ pub const SpawnError = enum : u8 {
         )?;
         testing.expect_equal(total.load(.relaxed), 4000)?;
         testing.expect_equal(left + right, 16)?;
-    }
-
-    test scope "refuses a body whose result holds a thread it started" {
-        const Kept = std.Result(ScopedThread(u32), SpawnError);
-        testing.expect(!@compiles({
-            _ = scope(
-                testing.allocator,
-                fn(s: &mut Scope): Kept {
-                    return s.spawn(fn(): u32 {
-                        return 7;
-                    });
-                },
-            );
-        }))?;
-        comptime testing.expect(holds_scoped_thread(Kept))?;
-        comptime testing.expect(holds_scoped_thread([2]std.Option(ScopedThread(void))))?;
-        comptime testing.expect(!holds_scoped_thread(std.Result(u32, SpawnError)))?;
-        // A pointer to a handle is not the handle itself.
-        comptime testing.expect(!holds_scoped_thread(^ScopedThread(u32)))?;
-    }
-
-    test scope "knows a handle that outlived it, which its methods panic on" {
-        let mut kept: std.Option(ScopedThread(u32)) = .none;
-        let mut inner_kept: std.Option(ScopedThread(u32)) = .none;
-        let mut seen: [3]bool = .{ false, false, false };
-        scope(
-            testing.allocator,
-            fn(s: &mut Scope): std.Result(void, SpawnError) |
-                &mut kept,
-                &mut inner_kept,
-                &mut seen,
-            | {
-                let outer = s.spawn(fn(): u32 {
-                    return 7;
-                })?;
-                seen[0] = outer.in_scope();
-                scope(
-                    testing.allocator,
-                    fn(t: &mut Scope): std.Result(void, SpawnError) |
-                        &mut inner_kept,
-                        &mut seen,
-                        &outer,
-                    | {
-                        // Handles from an enclosing scope remain valid inside nested scopes.
-                        seen[1] = outer.in_scope();
-                        inner_kept = .some(t.spawn(fn(): u32 {
-                            return 9;
-                        })?);
-                        return .ok;
-                    },
-                )?;
-                // The inner scope has exited while the outer scope is still active.
-                if (inner_kept) |&handle| seen[2] = !handle.in_scope();
-                kept = .some(move outer);
-                return .ok;
-            },
-        )?;
-        testing.expect_equal(seen, .{ true, true, true })?;
-        let handle = kept.unwrap();
-        testing.expect(!handle.in_scope(), "its scope has returned")?;
-
-        // A subsequent scope receives a new ID even if it reuses the same stack address.
-        scope(
-            testing.allocator,
-            fn(_: &mut Scope): void |&handle, &mut seen| {
-                seen[0] = handle.in_scope();
-            },
-        );
-        testing.expect(!seen[0], "a later scope isn't the one that ended")?;
     }
 
     test scope "returns what its body returned, after an early return too" {
@@ -1058,22 +915,8 @@ pub const SpawnError = enum : u8 {
         testing.expect_equal(n.load(.relaxed), 13)?;
     }
 
-    test Scope "refuses a borrow of the spawning function's own locals" {
+    test Scope "takes a borrow of what is declared outside it, that may cross threads" {
         let outside: u32 = 1;
-        testing.expect_equal(
-            @compileErrors({
-                scope(
-                    testing.allocator,
-                    fn(s: &mut Scope): void {
-                        let mut inside: u32 = 0;
-                        _ = s.spawn(fn(): void |&mut inside| {
-                            inside += 1;
-                        });
-                    },
-                );
-            }),
-            &.{ .illegal_closure_escape },
-        )?;
         testing.expect(@compiles({
             scope(
                 testing.allocator,
@@ -1084,7 +927,7 @@ pub const SpawnError = enum : u8 {
                 },
             );
         }))?;
-        // Scopes only relax `Owned`; captured values must still be `Send`.
+        // A scope lets a thread borrow, not take what may not cross to it
         let at: ^u32 = ^outside;
         testing.expect_equal(
             @compileErrors({

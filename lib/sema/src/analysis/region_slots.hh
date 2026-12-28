@@ -122,6 +122,8 @@ struct written_signature {
     // The impl around a method, whose own regions name its target's
     stdx::option<const impl_instance&> impl{};
     gsl::span<const param_binding>     bindings{};
+    // The values the names it takes from around it stand for
+    gsl::span<const ip::index> captures{};
     // Whether it is an interface's, whose associated types stand for ones that aren't known
     bool required{false};
 };
@@ -160,6 +162,13 @@ class region_slots {
     [[nodiscard]] static auto scope_of(const nominal& n) -> stdx::option<uir::region_scope_id>;
     [[nodiscard]] auto        signature_of(const instance& fn) -> signature_regions;
     [[nodiscard]] auto        signature_of(const written_signature& fn) -> signature_regions;
+    // Which arguments of `fn`'s `param`, an `impl Fn<'s>(x: &'s T)`, are lent for each call alone
+    [[nodiscard]] auto lent_per_call(const instance& fn, inst_id param, bool named_only)
+        -> std::vector<usize>;
+    // Keeps `given` until its body is known, which `check_given_functions` then goes by
+    auto check_later(given_function given) -> void;
+    // Warns of each function that lets what an argument of one call borrows leave it
+    auto check_given_functions() -> void;
     // The same, worked out once for each function, none for one only declared
     [[nodiscard]] auto known_signature(const instance& fn)
         -> stdx::option<const signature_regions&>;

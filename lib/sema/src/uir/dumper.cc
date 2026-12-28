@@ -187,11 +187,25 @@ class dumper {
                 }
             }
             fmt::format_to(std::back_inserter(out_), " declares=<{}>", declared);
-            for (const auto& bound : list.bounds) {
+        }
+        if (const auto needs{mod_.region_requirements_of(inst)}) {
+            for (const auto& bound : needs->regions) {
                 fmt::format_to(std::back_inserter(out_),
                                " where {}: {}",
                                mod_.region_name(bound.subject),
                                mod_.region_name(bound.outlives));
+            }
+            for (const auto& bound : needs->types) {
+                const auto subject{mod_.body(bound.subject)};
+                fmt::format_to(std::back_inserter(out_),
+                               " where {}: {}",
+                               subject.empty()
+                                   ? fmt::format("param {}", bound.param)
+                                   : fmt::format("%{}", std::to_underlying(subject.back())),
+                               mod_.region_name(bound.outlives));
+            }
+            for (const auto& region : needs->result) {
+                fmt::format_to(std::back_inserter(out_), " result: {}", mod_.region_name(region));
             }
         }
 

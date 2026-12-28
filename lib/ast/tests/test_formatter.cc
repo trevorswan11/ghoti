@@ -306,12 +306,12 @@ TEST_CASE("formatter lays out a function body with K&R braces") {
 }
 
 TEST_CASE("formatter keeps a parameter's attribute list ahead of it") {
-    round_trips("const keep = fn(@[escaping] f: impl Fn(): void, n: u32): void {};\n");
+    round_trips("const keep = fn(@[releases] f: impl Fn(): void, n: u32): void {};\n");
     round_trips("const Scope = struct {\n"
-                "    pub const spawn = fn(&mut self, @[escaping] f: impl Fn(): auto): void {};\n"
+                "    pub const spawn = fn(&mut self, @[releases] f: impl Fn(): auto): void {};\n"
                 "};\n");
-    CHECK(format_source("const keep = fn(@[ escaping ]f: impl Fn(): void): void {};") ==
-          "const keep = fn(@[escaping] f: impl Fn(): void): void {};\n");
+    CHECK(format_source("const keep = fn(@[ releases ]f: impl Fn(): void): void {};") ==
+          "const keep = fn(@[releases] f: impl Fn(): void): void {};\n");
 }
 
 TEST_CASE("formatter round-trips a comptime parameter modifier") {

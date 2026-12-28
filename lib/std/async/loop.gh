@@ -476,7 +476,7 @@ pub const Executor = interface {
         /// Runs `f` on the executor's blocking thread pool and returns a future for its result.
         /// Use this for OS calls or CPU-bound work that would otherwise stall the event loop.
         ///
-        /// - `f` and its return type must be `Send` and `Owned` (same bounds as `std.thread.spawn`).
+        /// - `f` and its return type must be `Send`, and borrow only what lives as long as the program.
         /// - Execution starts immediately, even before the returned future is polled.
         /// - Cancelling the future detaches the job; it runs to completion on its worker thread,
         ///   where its return value is released.
@@ -484,8 +484,8 @@ pub const Executor = interface {
             &self,
             f: impl Fn(): auto,
         ): std.Result(Blocking(@This(), std.meta.return_type(@TypeOf(f))), AllocError) where
-            @TypeOf(f): std.Send + std.Owned,
-            std.meta.return_type(@TypeOf(f)): std.Send + std.Owned {
+            @TypeOf(f): std.Send + 'static,
+            std.meta.return_type(@TypeOf(f)): std.Send {
             const R = std.meta.return_type(@TypeOf(f));
             let pool = self.blocking_pool()?;
             let shared = BlockingShared(R).create(pool.allocator())?;
@@ -1773,14 +1773,12 @@ test Executor "is what code is written against, and `Loop` is one" {
         const Output = void;
     }
 
-    /// `Send`/`Owned` reference wrapper for test state outliving spawned threads.
-    const Reach = fn<'r>(comptime T: type): type {
-        return struct { at: &'r T };
+    /// `Send` wrapper for a pointer to test state that outlives the threads given it.
+    const Reach = fn(comptime T: type): type {
+        return struct { at: ^T };
     };
 
     impl(T: type) std.Send for Reach(T) {}
-
-    impl(T: type) std.Owned for Reach(T) {}
 
     const await_handoff = async fn(ev: &Loop, handoff: &Handoff): void {
         Awaited{ .ev = ev, .handoff = handoff }.await;
@@ -1789,7 +1787,7 @@ test Executor "is what code is written against, and `Loop` is one" {
     test Loop "is woken in its poller by a thread that wakes the future it runs" {
         let mut ev = Loop.init(std.testing.allocator)?;
         let handoff: Handoff = .{};
-        let reach: Reach(Handoff) = .{ .at = &handoff };
+        let reach: Reach(Handoff) = .{ .at = ^handoff };
         let start = Instant.now();
         let waker = std.thread.spawn(
             std.testing.allocator,
@@ -1828,7 +1826,7 @@ test Executor "is what code is written against, and `Loop` is one" {
         let mut waking: std.ArrayList(std.Thread(void)) =
             .with_capacity(std.testing.allocator, THREADS)?;
         for (0..THREADS) |t| {
-            let share: Reach([]Handoff) = .{ .at = &handoffs };
+            let share: Reach([]Handoff) = .{ .at = ^handoffs };
             waking.push_assume_capacity(std.thread.spawn(
                 std.testing.allocator,
                 fn(): void |share, t| {
@@ -1974,7 +1972,7 @@ test Executor "is what code is written against, and `Loop` is one" {
             }
             calls.free_empty();
         }
-        let reach: Reach(std.sync.Semaphore) = .{ .at = gate };
+        let reach: Reach(std.sync.Semaphore) = .{ .at = ^*gate };
         for (0..CALLS) |_| {
             calls.push_assume_capacity(ev.blocking(fn(): u32 |reach| {
                 reach.at.acquire();
@@ -2003,7 +2001,7 @@ test Executor "is what code is written against, and `Loop` is one" {
         ev: &Loop,
         gate: &std.sync.Semaphore,
     ): std.Result(bool, AllocError) {
-        let reach: Reach(std.sync.Semaphore) = .{ .at = gate };
+        let reach: Reach(std.sync.Semaphore) = .{ .at = ^*gate };
         let held = ev.blocking(fn(): std.ArrayList(u32) |reach| {
             reach.at.acquire();
             let mut list: std.ArrayList(u32) = .new(std.testing.allocator);

@@ -287,10 +287,10 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
     }
 
     /// Spawns two threads that each wait until `slot` is non-zero and decrement it.
-    @[testing] const takers = fn(
-        run: &mut explorer.Run,
-        slot: &Slot,
-        filled: &CondVarOver(Explored),
+    @[testing] const takers = fn<'e>(
+        run: &mut explorer.Run<'e>,
+        slot: &'e Slot,
+        filled: &'e CondVarOver(Explored),
     ): void {
         for (0..2) |_| {
             _ = run.spawn(fn(): void |slot, filled| {

@@ -2683,3 +2683,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a function whose result type is computed, as `@TypeOf(x)` is, could return what another argument borrows with no warning
 - `@[invalidates]` on a method or a `&mut` parameter says that a call may move or release what the value holds, as growing a list does. Using what was borrowed from its contents afterwards warns under `-W regions`, and so does a function that does this to its own `&mut` parameter without saying so. `@[releases]` ends such borrows too. A borrow of the value itself stays good
     - std's containers, `Option.take` and `replace`, `std.mem.replace` and `swap`, `Drop.drop`, `Future.poll` and arena resets carry it. An impl has what its interface's method says
+- A region bounds a type or an `impl` parameter: `where T: 'a`, `where @TypeOf(f): std.Send + 'static` and `f: impl (Fn(): void + 'a)` ask that all it borrows outlives the region, and `: impl (I + 'a)` says what a result borrows
+    - `impl Fn<'s>(x: &'s T): auto` lends `x` for one call, so a function given for it may not return or keep what `x` borrows
+    - A closure that keeps an argument in something it captured, and one that returns what an argument borrows, are now followed to where they are called
+- `std.thread.spawn`, `Pool.spawn` and `Executor.blocking` ask `Send + 'static` where they asked `Send + Owned`, so a closure may capture a string literal or a reference to a global
+- A `ScopedThread` that leaves its scope, or a scoped thread that borrows a local of the body, is a `regions` warning (#1562). It no longer panics when it is used
+- Breaking: `@[escaping]` is gone. A parameter that is kept after its caller returns has a region bound instead
+- Breaking: `std.Static(T)` is gone, as a slice of a literal or a `&GLOBAL` needs no wrapper to cross to a thread

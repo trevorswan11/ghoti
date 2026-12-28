@@ -315,7 +315,6 @@ auto attributes::fold_attributes(gsl::span<const inst_id> body, const attribute_
         case attribute_kind::TESTING:      resolved.testing = true; break;
         case attribute_kind::TRACK_CALLER: resolved.track_caller = true; break;
         // A parameter takes it, which AstGen records on the parameter
-        case attribute_kind::ESCAPING:
         case attribute_kind::INVALIDATES:  break;
         case attribute_kind::NO_BUILTINS:  resolved.no_builtins = attribute_bool(item); break;
         case attribute_kind::TARGET_FEATURES:

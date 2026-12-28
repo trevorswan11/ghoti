@@ -337,6 +337,7 @@ auto compilation::run(bool keep) -> outcome {
     settle_probe_leftovers();
     comp::bounded_bodies{*this}.check_bounded_generics();
     comp::conformance{*this}.check_deferred_twins();
+    comp::region_slots{*this}.check_given_functions();
     // A type may first be resolved in a probe, whose warnings go nowhere
     for (usize i{0}; i < nominals_.size(); ++i) {
         const auto& n{*nominals_[i]};

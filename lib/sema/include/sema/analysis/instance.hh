@@ -133,6 +133,23 @@ struct required_call {
     gsl::not_null<const types::type*>              self_type;
 };
 
+// What a function written in a body gives back, or keeps, of what its parameters borrow
+struct literal_borrows {
+    // For each slot of the result, the regions of the signature it was given
+    std::vector<std::vector<u32>> returned;
+    // The captures it writes to, and the region of what each may keep
+    std::vector<std::pair<u32, u32>> kept;
+};
+
+// A function given to a parameter that lends some of its own arguments for one call at a time
+struct given_function {
+    gsl::not_null<const unit*>     owner;
+    source                         at;
+    gsl::not_null<const instance*> given;
+    std::vector<usize>             lent;    // the arguments it may keep no borrow of
+    std::vector<usize>             outside; // those among them that no result may borrow either
+};
+
 // A function's signature, and the GIR function its body is analyzed into
 struct instance {
     gsl::not_null<const unit*>  owner;
@@ -196,6 +213,12 @@ struct instance {
     bool sealed{false};
     // A `gen fn`'s, whose call makes its frame
     stdx::option<generator_info&> generator{};
+    // What the wrapper of a function with defaults calls
+    stdx::option<instance&> wraps{};
+    // Written in a body, so its own body can say what its signature leaves out
+    bool is_literal{false};
+    // What the body of such a one was found to do with what its parameters borrow
+    stdx::option<literal_borrows> borrows{};
 };
 
 // One `@[...]` entry with the operands of its arguments

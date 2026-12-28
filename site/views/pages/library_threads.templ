@@ -34,9 +34,8 @@ let result = doubled.join(); // 40` }
 		<li>Plain data has all three. A struct, union, tuple or array has what every part has, and a closure has what its captures have</li>
 		<li>A raw pointer is never <code>Send</code> or <code>Sync</code>. A reference or slice is never <code>Owned</code>. A struct with a <code>mut</code> field isn't <code>Sync</code></li>
 		<li><code>{ "impl Send for T {}" }</code> opts a type in, as a promise the compiler doesn't check, and <code>{ "impl !Send for T {}" }</code> opts one out. An impl written for a type is the whole answer for it: with <code>{ "impl(T: type) Owned for Box(T) where T: Owned {}" }</code>, a <code>{ "Box(&u8)" }</code> isn't <code>Owned</code></li>
-		<li><code>spawn</code> asks <code>{ "Send + Owned" }</code> of the closure and of what it returns. A closure that captures a reference or a raw pointer is <code>{ "UNMET_BOUND" }</code>, with a note naming the capture</li>
+		<li><code>spawn</code> asks <code>Send</code> of the closure and of what it returns, and <code>{ "'static" }</code> of the closure: what it borrows has to live as long as the program, as a global or a literal does. One that captures a raw pointer is <code>{ "UNMET_BOUND" }</code>, with a note naming the capture</li>
 		<li>Shared state reaches a spawned thread as a global it names, through an <code>{ "std.Arc" }</code>, or behind a pointer</li>
-		<li><code>{ "std.Static(T)" }</code> is a <code>T</code> that refers only to the program's own data, and is <code>Owned</code> whatever <code>T</code> is. <code>{ "Static([]u8).new(\"worker\")" }</code> takes a value known at compile time and nothing else, and <code>{ "get()" }</code> gives it back. It is how a thread is given, or returns, a slice of a literal or of a table built at compile time. A global's address goes in as <code>{ ".new(&TABLE)" }</code></li>
 		<li><code>{ "builtin.SourceLocation" }</code> is <code>Owned</code>, since the compiler only points one at the program's own text</li>
 	</ul>
 	<h2>Scoped Threads</h2>
@@ -59,11 +58,10 @@ std.thread.scope(allocator, fn(s: &mut std.thread.Scope): Result(void, std.threa
 		<li><code>{ "Scope.spawn" }</code> asks only <code>Send</code>, so its closure may capture by reference</li>
 		<li>It gives a <code>{ "ScopedThread(R)" }</code>, whose <code>{ "join()" }</code> waits early and returns the result. A handle that is dropped leaves its thread for the scope to join</li>
 		<li><code>{ "scope(allocator, body)" }</code> returns what its body returned. The allocator keeps each thread's closure and result until the scope ends</li>
-		<li>The body may not return a <code>ScopedThread</code>, alone or inside its result, since the scope has freed every thread by then. It joins the handle and returns what the thread made</li>
-		<li>A handle that leaves another way, through a variable the body captured or a global, panics where it is next used: its methods check that its scope is one the calling thread is still inside</li>
-		<li>What a scoped thread borrows has to be declared outside the <code>scope</code> call. A local of the body is gone when the body returns, which is before the scope joins, so a closure written there that captures one by reference is <code>{ "ILLEGAL_CLOSURE_ESCAPE" }</code></li>
+		<li>A <code>ScopedThread</code> can't leave the body, by its result or by a variable it captured, since the scope has freed every thread by then. The body joins the handle and returns what the thread made</li>
+		<li>What a scoped thread borrows has to be declared outside the <code>scope</code> call. A local of the body is gone when the body returns, which is before the scope joins, so a closure written there may not capture one by reference</li>
 	</ul>
-	<p>That last rule is the <code>{ "@[escaping]" }</code> attribute, which any function can put on a parameter it keeps after its caller has returned. A closure written in the calling function and passed there may not capture that function's own locals or parameters by reference. What the calling function captured itself, from further out, is fine. A function that hands its own parameter on to an escaping one marks it too, so the rule holds through wrappers.</p>
+	<p>Both rules are regions. <code>{ "Scope<'env>" }</code> names what its threads may borrow, and <code>spawn</code> bounds its closure by it: <code>{ "where @TypeOf(f): std.Send + 'env" }</code>. The body is an <code>{ "impl Fn<'s>(s: &'s mut Scope<'env>): auto" }</code>, whose <code>{ "'s" }</code> is one call's own, so nothing that borrows from <code>s</code> gets out of it. A function that hands its parameter on to <code>spawn</code> writes the same bound.</p>
 	<h2>A Pool of Workers</h2>
 	<p><code>{ "std.thread.Pool" }</code> keeps worker threads that run the closures handed to it, so that work doesn't pay for a thread each time.</p>
 	<pre>

@@ -1495,12 +1495,6 @@ auto analyzer::call_generic(generic_fn&                     g,
         p.skip_str().skip_body().skip_body();
         return (p.u32_field() & flags::PARAM_PACK) != 0;
     })};
-    // A closure handed to a parameter that outlives the call borrows nothing of this frame
-    for (const auto place : params_marked(m, g.func, flags::PARAM_ESCAPING)) {
-        if (place < args.size() && args[place].written) {
-            TRY(reject_escaping_borrow(*args[place].written, g.name));
-        }
-    }
     for (const auto place : params_marked(m, g.func, flags::PARAM_RELEASES)) {
         if (place < args.size() && args[place].written) {
             note_released_argument(*args[place].written);

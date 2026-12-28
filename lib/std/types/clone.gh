@@ -235,7 +235,6 @@ test Clone "takes every type a by-value use copies that borrows nothing" {
     let copy = duplicate(Plain, &plain)?;
     testing.expect(copy.a == 1 and copy.b)?;
     comptime testing.expect(@implements([4]u8, Clone))?;
-    comptime testing.expect(@implements(std.Static([]u8), Clone))?;
 }
 
 test Clone "is not met by a type that borrows until an impl says how" {

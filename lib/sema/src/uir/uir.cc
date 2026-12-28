@@ -88,7 +88,6 @@ constexpr auto PARAM_FLAGS{std::to_array<std::string_view>({"comptime",
                                                             "self",
                                                             "discarded",
                                                             "written",
-                                                            "escaping",
                                                             "releases",
                                                             "invalidates",
                                                             "ends_contents"})};
@@ -560,6 +559,17 @@ auto module_t::regions_declared_by(inst_id inst) const -> stdx::option<region_sc
 
 auto module_t::set_declared_regions(inst_id inst, region_scope_id scope) -> void {
     declared_regions_.insert_or_assign(inst, scope);
+}
+
+auto module_t::region_requirements_of(inst_id inst) const
+    -> stdx::option<const region_requirements&> {
+    const auto found{region_requirements_.find(inst)};
+    if (found == region_requirements_.end()) { return stdx::none; }
+    return found->second;
+}
+
+auto module_t::set_region_requirements(inst_id inst, region_requirements needs) -> void {
+    if (!needs.empty()) { region_requirements_.insert_or_assign(inst, std::move(needs)); }
 }
 
 auto module_t::regions_named_by(inst_id inst) const -> gsl::span<const region_ref> {

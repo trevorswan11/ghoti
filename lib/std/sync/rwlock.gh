@@ -609,7 +609,11 @@ test RwLockOver "is shared between threads only when its value can be" {
         };
     };
 
-    @[testing] const reader = fn(run: &mut explorer.Run, lock: &Explored, seen: &mut Seen): void {
+    @[testing] const reader = fn<'e>(
+        run: &mut explorer.Run<'e>,
+        lock: &'e Explored,
+        seen: &'e mut Seen,
+    ): void {
         _ = run.spawn(fn(): void |lock, mut seen| {
             lock.lock_shared();
             seen.readers += 1;
@@ -622,7 +626,11 @@ test RwLockOver "is shared between threads only when its value can be" {
         });
     };
 
-    @[testing] const writer = fn(run: &mut explorer.Run, lock: &Explored, seen: &mut Seen): void {
+    @[testing] const writer = fn<'e>(
+        run: &mut explorer.Run<'e>,
+        lock: &'e Explored,
+        seen: &'e mut Seen,
+    ): void {
         _ = run.spawn(fn(): void |lock, mut seen| {
             lock.lock();
             seen.writers += 1;

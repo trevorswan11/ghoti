@@ -783,7 +783,8 @@ auto generator::lower_impl(decl_id id, const ast::impl_stmt& impl) -> void {
         if (impl.interface_type) { iface = type_body(*impl.interface_type); }
         const auto target{type_body(impl.target_type)};
         const auto where{where_bodies(impl.where_clause)};
-        lower_region_bounds(impl.where_clause, impl.region_params, regions.scope);
+        out_.set_region_requirements(inst,
+                                     lower_region_bounds(impl.where_clause, impl.region_params));
 
         // A name the impl doesn't declare may be its target's member or its interface's item
         ++impl_depth_;

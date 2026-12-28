@@ -164,19 +164,23 @@ auto generator::given_regions(ref named, gsl::span<const ast::region_name> args,
 }
 
 auto generator::lower_region_bounds(const std::vector<ast::where_item>&   items,
-                                    const std::vector<ast::region_param>& own,
-                                    stdx::option<region_scope_id>         scope) -> void {
+                                    const std::vector<ast::region_param>& own)
+    -> region_requirements {
+    region_requirements needs;
     for (const auto& item : items) {
-        const auto outlived{[&] {
-            std::vector<region_ref> regions;
-            for (const auto& region : item.regions) {
-                if (const auto found{resolve_region(region, region_use::BOUND)}) {
-                    regions.emplace_back(*found);
-                }
+        std::vector<region_ref> outlived;
+        for (const auto& region : item.regions) {
+            if (const auto found{resolve_region(region, region_use::BOUND)}) {
+                outlived.emplace_back(*found);
             }
-            return regions;
-        }()};
-        if (!item.region) { continue; }
+        }
+        if (!item.region) {
+            for (const auto& region : outlived) {
+                needs.types.emplace_back<type_bound>(
+                    {.subject = out_.add_body(type_body(*item.subject)), .outlives = region});
+            }
+            continue;
+        }
 
         const auto declared{std::ranges::find_if(own, [&](const ast::region_param& param) {
             return param.region.name == item.region->name;
@@ -201,12 +205,12 @@ auto generator::lower_region_bounds(const std::vector<ast::where_item>&   items,
         }
 
         const auto subject{resolve_region(*item.region, region_use::BOUND)};
-        if (!subject || !scope) { continue; }
+        if (!subject) { continue; }
         for (const auto& region : outlived) {
-            out_.region_scope_at_mut(*scope).bounds.emplace_back<region_bound>(
-                {.subject = *subject, .outlives = region});
+            needs.regions.emplace_back<region_bound>({.subject = *subject, .outlives = region});
         }
     }
+    return needs;
 }
 
 } // namespace ghoti::sema::astgen

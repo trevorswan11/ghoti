@@ -461,24 +461,23 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
             };
         };
 
-        /// Scope for tasks that may borrow from the caller of `scope`.
-        pub const Scope = struct {
+        /// Scope for tasks that may borrow from the caller of `scope`: `'env` is whatever is
+        /// declared outside that call.
+        pub const Scope = struct<'env> {
             core: ^Core,
             /// Number of unfinished tasks belonging to this scope.
             pending: B.Word,
 
             /// Submits `f` as a task joined when the scope exits.
             ///
-            /// - `f` must be `Send`, but need not be `Owned`: it may borrow anything declared
-            ///   outside the `scope` call.
-            /// - Its return value must be `Send` and `Owned` because the task handle may outlive
-            ///   the scope.
+            /// - `f` and its return value must be `Send`, and may borrow anything declared outside
+            ///   the `scope` call. Locals of its body are gone before the scope waits.
             pub const spawn = fn(
                 &mut self,
-                @[escaping] f: impl Fn(): auto,
+                f: impl Fn(): auto,
             ): std.Result(TaskOver(std.meta.return_type(@TypeOf(f)), B), PoolError) where
-                @TypeOf(f): std.Send,
-                std.meta.return_type(@TypeOf(f)): std.Send + std.Owned {
+                @TypeOf(f): std.Send + 'env,
+                std.meta.return_type(@TypeOf(f)): std.Send {
                 return self.core.spawn(move f, ^self.pending);
             };
 
@@ -526,15 +525,16 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
 
         /// Submits `f` to the pool and returns a handle for its result.
         ///
-        /// - `f` and its return value must be `Send` and `Owned`, as with `std.thread.spawn`.
+        /// - `f` and its return value must be `Send`, and borrow only what lives as long as the
+        ///   program, as with `std.thread.spawn`.
         /// - Non-blocking: returns `.out_of_memory` on allocation failure or `.closed` during
         ///   shutdown.
         pub const spawn = fn(
             &self,
             f: impl Fn(): auto,
         ): std.Result(Task(std.meta.return_type(@TypeOf(f))), PoolError) where
-            @TypeOf(f): std.Send + std.Owned,
-            std.meta.return_type(@TypeOf(f)): std.Send + std.Owned {
+            @TypeOf(f): std.Send + 'static,
+            std.meta.return_type(@TypeOf(f)): std.Send {
             return self.core.spawn(move f, nullptr);
         };
 
@@ -543,9 +543,9 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
         ///
         /// On a pool worker, waiting cooperatively executes queued tasks, so tasks may open
         /// nested scopes.
-        pub const scope = fn(
+        pub const scope = fn<'env>(
             &self,
-            body: impl Fn(s: &mut Scope): auto,
+            body: impl Fn<'s>(s: &'s mut Scope<'env>): auto,
         ): std.meta.return_type(@TypeOf(body)) {
             let mut tasks: Scope = .{ .core = self.core, .pending = .new(0) };
             defer tasks.finish();
@@ -796,14 +796,13 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
     test Pool "has a worker run other tasks while it waits for one of them" {
         // Single worker: joining the inner task requires cooperative execution.
         let pool: Pool = .new(testing.allocator, .{ .max_threads = .some(1) })?;
-        let place: std.Static(&std.Option(Pool)) = .new(&NESTED);
         NESTED = .some(move pool);
         defer NESTED = .none;
-        let outer = NESTED.as_ref().unwrap().spawn(fn(): u64 |place| {
-            let inner = place.get().as_ref().unwrap().spawn(fn(): u64 {
+        let outer = NESTED.as_ref().unwrap().spawn(fn(): u64 {
+            let inner = NESTED.as_ref().unwrap().spawn(fn(): u64 {
                 return 20;
             }).unwrap();
-            let again = place.get().as_ref().unwrap().spawn(fn(): u64 {
+            let again = NESTED.as_ref().unwrap().spawn(fn(): u64 {
                 return 1;
             }).unwrap();
             return inner.join() * 2 + again.join() * 2;
@@ -852,14 +851,6 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
         comptime testing.expect(@implements(OsWorkers, Workers))?;
         // `Entry` contains only raw pointers and function pointers, so it is implicitly `Owned`.
         comptime testing.expect(@implements(Entry, std.Owned))?;
-        // Borrowing closures require `scope` and are rejected by `spawn`.
-        testing.expect(!@compiles({
-            let mut pool: Pool = .new(testing.allocator, .{}).unwrap();
-            let n: u32 = 1;
-            _ = pool.spawn(fn(): u32 |&n| {
-                return n;
-            });
-        }))?;
     }
 
     @[testing] const explorer = std.sync.testing;
@@ -869,11 +860,9 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
         const Virtual = PoolOver(VirtualWorkers);
 
         /// Shared pool reference passed into tasks during exploration tests.
-        const Reach = struct<'r> { pool: &'r Virtual };
+        const Reach = struct { pool: ^Virtual };
 
         impl std.Send for Reach {}
-
-        impl std.Owned for Reach {}
     }
 
     test PoolOver "runs each task once and ends its workers, in every order of their steps" {
@@ -922,7 +911,7 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
                     explorer.check(false, "no memory for the pool");
                     return;
                 }
-                let place: Reach = .{ .pool = &pool };
+                let place: Reach = .{ .pool = ^pool };
                 let outer = pool.spawn(fn(): u32 |place| {
                     let inner = place.pool.spawn(fn(): u32 {
                         return 20;

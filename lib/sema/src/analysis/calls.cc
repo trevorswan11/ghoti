@@ -806,14 +806,6 @@ auto calls::call_function(instance&            target,
         values.emplace_back(TRY(a_.resolve_value(args[i], src)));
     }
 
-    // A closure handed to a parameter that outlives the call borrows nothing of this frame
-    for (const auto place : params_marked(*target.owner->uir, target.func, flags::PARAM_ESCAPING)) {
-        const auto slot{slot_of_param(target, place)};
-        if (slot && *slot < args.size()) {
-            TRY(a_.reject_escaping_borrow(args[*slot], a_.comp_.callee_name(target)));
-        }
-    }
-
     a_.written_args_ = args;
     return a_.call_following_poly(target, std::move(values), src, through_member);
 }
@@ -849,6 +841,10 @@ auto calls::call_with(instance&            target,
         a_.callees_.try_emplace(*a_.calling_, &target);
     } else if (a_.calling_) {
         a_.callees_.insert_or_assign(*a_.calling_, &target);
+    }
+    // The last call a wrapper makes is the one it is there for
+    if (a_.fn_ && !a_.fn_->sealed && !target.comptime_only && is_default_wrapper(*a_.fn_)) {
+        a_.fn_->wraps.emplace(target);
     }
     if (target.env && a_.is_comptime()) { return a_.comp_.needs_runtime(a_.u_, src); }
     // A generator called at compile time is a frame whose body runs as it's resumed
