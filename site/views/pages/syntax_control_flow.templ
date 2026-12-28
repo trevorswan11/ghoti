@@ -271,7 +271,6 @@ const parse_digit = fn(file: &std.io.File): std.Result(u32, ParseError) { ... };
 
 const load = fn(path: [:0]u8): std.Result(u32, std.AnyError) {
     let file = std.io.File.open(path, .{})?;   // a std.io.Error
-    defer file.close();
     let digit = parse_digit(&file)?;           // a ParseError
     return .ok(digit);
 };

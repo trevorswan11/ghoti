@@ -1700,7 +1700,6 @@ test Executor "is what code is written against, and `Loop` is one" {
         pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
             {
                 let mut guard = self.handoff.waker.lock();
-                defer guard.unlock();
                 guard.get() = .some(cx.waker);
             }
             // Checked after storing the waker so `complete` cannot miss the wake.

@@ -1429,14 +1429,12 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
 
         const add = fn(&self, tag: u32): void {
             let mut guard = self.entries.lock();
-            defer guard.unlock();
             let at = self.len.fetch_add(1, .seq_cst);
             guard.get()[at] = tag;
         };
 
         const is = fn(&self, want: []u32): bool {
             let mut guard = self.entries.lock();
-            defer guard.unlock();
             return std.mem.eql(u32, guard.get()[..self.len.load(.seq_cst)], want);
         };
     };
@@ -1612,7 +1610,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
             {
                 let mut guard = self.handoff.waker.lock();
-                defer guard.unlock();
                 guard.get() = .some(cx.waker);
             }
             if (self.handoff.done.load(.seq_cst)) {

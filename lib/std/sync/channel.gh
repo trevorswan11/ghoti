@@ -195,7 +195,6 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
         /// Enqueues `value`, waiting for capacity according to `wait`.
         const put = fn(&self, value: T, wait: Wait): std.Result(void, SendError(T)) {
             let mut guard = self.queue.lock();
-            defer guard.unlock();
             loop {
                 if (guard.get().closed) return .err(.{ .value = move value, .reason = .closed });
                 if (!guard.get().is_full()) break;
@@ -222,7 +221,6 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
         /// Dequeues the oldest value, waiting for availability according to `wait`.
         const take = fn(&self, wait: Wait): std.Result(T, RecvError) {
             let mut guard = self.queue.lock();
-            defer guard.unlock();
             loop {
                 if (guard.get().count > 0) break;
                 // Drain any values queued before the channel closed.
@@ -246,7 +244,6 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
         const close = fn(&self): void {
             {
                 let mut guard = self.queue.lock();
-                defer guard.unlock();
                 guard.get().closed = true;
             }
             self.filled.notify_all();
@@ -260,7 +257,6 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
             let mut last = false;
             {
                 let mut guard = inner.queue.lock();
-                defer guard.unlock();
                 let queue = guard.get();
                 if (sender) queue.senders -= 1 else queue.receivers -= 1;
                 if ((queue.senders == 0 or queue.receivers == 0) and !queue.closed) {
@@ -282,25 +278,21 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
 
         const count_up = fn(&self, sender: bool): void {
             let mut guard = self.queue.lock();
-            defer guard.unlock();
             if (sender) guard.get().senders += 1 else guard.get().receivers += 1;
         };
 
         const len = fn(&self): usize {
             let mut guard = self.queue.lock();
-            defer guard.unlock();
             return guard.get().count;
         };
 
         const capacity = fn(&self): std.Option(usize) {
             let mut guard = self.queue.lock();
-            defer guard.unlock();
             return if (guard.get().bounded) .some(guard.get().slots) else .none;
         };
 
         const is_closed = fn(&self): bool {
             let mut guard = self.queue.lock();
-            defer guard.unlock();
             return guard.get().closed;
         };
     };

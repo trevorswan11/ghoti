@@ -338,7 +338,6 @@ impl(R: type, B: type) std.Drop for TaskOver(R, B) where B: Backend {
 
             const try_pop = fn(&self): ^mut Job(B) {
                 let mut guard = self.state.lock();
-                defer guard.unlock();
                 return guard.get().pop();
             };
 
@@ -346,7 +345,6 @@ impl(R: type, B: type) std.Drop for TaskOver(R, B) where B: Backend {
             /// worker should exit (pool closed and empty, or idle timeout exceeded above `min`).
             const next_job = fn(&self, worker: ^mut Worker): ^mut Job(B) {
                 let mut guard = self.state.lock();
-                defer guard.unlock();
                 loop {
                     let job = guard.get().pop();
                     if (job != nullptr) return job;
@@ -378,7 +376,6 @@ impl(R: type, B: type) std.Drop for TaskOver(R, B) where B: Backend {
                 let mut retired: ^mut Worker = nullptr;
                 {
                     let mut guard = self.state.lock();
-                    defer guard.unlock();
                     let state = guard.get();
                     if (state.closed) return .err(.closed);
                     state.push(job);
@@ -567,7 +564,6 @@ impl(R: type, B: type) std.Drop for TaskOver(R, B) where B: Backend {
         /// task executing on this pool.
         pub const wait_idle = fn(&self): void {
             let mut guard = self.core.state.lock();
-            defer guard.unlock();
             while (!guard.get().is_idle()) {
                 self.core.settled.wait(&mut guard);
             }
@@ -581,21 +577,18 @@ impl(R: type, B: type) std.Drop for TaskOver(R, B) where B: Backend {
         /// Returns the current number of live workers.
         pub const workers = fn(&self): usize {
             let mut guard = self.core.state.lock();
-            defer guard.unlock();
             return guard.get().workers;
         };
 
         /// Returns the current number of idle workers.
         pub const idle = fn(&self): usize {
             let mut guard = self.core.state.lock();
-            defer guard.unlock();
             return guard.get().idle;
         };
 
         /// Returns the current number of queued tasks.
         pub const queued = fn(&self): usize {
             let mut guard = self.core.state.lock();
-            defer guard.unlock();
             return guard.get().queued;
         };
     };
@@ -621,7 +614,6 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
         let mut retired: ^mut Worker = nullptr;
         {
             let mut guard = core.state.lock();
-            defer guard.unlock();
             guard.get().closed = true;
             core.work.notify_all();
             while (guard.get().workers > 0) {

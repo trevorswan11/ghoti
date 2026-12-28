@@ -7,7 +7,6 @@ templ LibraryAsyncIoPage() {
 		<code class="language-ghoti">
 			{ `pub const main = fn(): i32 {
     let mut ev = std.async.Loop.init(std.heap.page_allocator)!;
-    defer ev.deinit();
     let got = ev.run(fetch(&ev))!;
     return if (got.is_ok()) 0 else 1;
 };` }
@@ -21,14 +20,13 @@ templ LibraryAsyncIoPage() {
 		<li>A <code>{ "std.async.Group" }</code> owns the tasks it spawns. <code>{ "group.wait()" }</code> waits for all of them, and <code>{ "group.cancel()" }</code> cancels each one still running. A group is pinned: declare it where it stays, often as <code>{ "defer group.cancel().await" }</code></li>
 		<li><code>{ "std.async.Executor" }</code> is the interface a loop meets: <code>spawn</code>, <code>sleep</code>, <code>timeout</code>, <code>group</code>, <code>now</code>, <code>{ "ready_for" }</code> and <code>forget</code>. A function that takes <code>{ "ev: &impl std.async.Executor" }</code> runs on any of them. A loop's methods take <code>{ "&self" }</code>, so it is passed as <code>{ "&ev" }</code></li>
 		<li><code>{ "ev.blocking(f)" }</code> runs <code>f</code> on a thread of the loop's blocking pool and gives a future of what it returns, for a call that would otherwise stall every task. <code>f</code> and its result are <code>Send</code> and <code>Owned</code>. Cancelling the future lets go of the call, which runs to its end on its thread</li>
-		<li><code>{ "ev.deinit()" }</code> frees the loop. In a safe build it panics if a task is left that no handle or group finished</li>
+		<li>The loop frees what it holds at the end of its scope. In a safe build it panics if a task is left that no handle or group finished</li>
 	</ul>
 	<h2>Several Threads</h2>
 	<p><code>{ "std.async.ThreadedLoop" }</code> runs its tasks on worker threads. It is an <code>Executor</code> as <code>Loop</code> is, so a function written against the interface runs on either.</p>
 	<pre>
 		<code class="language-ghoti">
 			{ `let mut ev: std.async.ThreadedLoop = .init(allocator, .{})?;
-defer ev.deinit();
 
 let out = ev.run(serve(&ev))?;` }
 		</code>
@@ -72,7 +70,6 @@ let out = ev.run(serve(&ev))?;` }
 		<code class="language-ghoti">
 			{ `const echo_lines = async fn(conn: net.TcpStream): Result(void, Error) {
     let mut stream = conn;
-    defer stream.close();
     let mut space: [256]u8 = undefined;
     let mut reader = std.async.io.BufferedReader(net.TcpStream).init(&mut stream, space[..]);
     let mut line: [256]u8 = undefined;

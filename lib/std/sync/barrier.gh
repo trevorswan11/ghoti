@@ -47,7 +47,6 @@ pub const BarrierOver = fn(comptime B: type): type where B: Backend {
         /// releases all of them. Returns `true` for the single thread that completed the group.
         pub const wait = fn(&self): bool {
             let mut guard = self.round.lock();
-            defer guard.unlock();
             let number = guard.get().number;
             guard.get().arrived += 1;
             if (guard.get().arrived < self.size) {

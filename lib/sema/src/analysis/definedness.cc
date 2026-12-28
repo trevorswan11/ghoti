@@ -2189,6 +2189,8 @@ class definedness {
     // Settles each drop's branch by what its local holds there, with a flag where paths differ
     auto settle_drops(gsl::span<const inst_id> body) -> void {
         std::vector<std::pair<usize, usize>> asked; // a site, and the flag it asks
+        // What the last exit past each local does with it, which is the end of its scope
+        ankerl::unordered_dense::map<inst_id, std::pair<inst_id, verdict>> ends;
         for (usize i{0}; i < a_.drop_sites_.size(); ++i) {
             auto&      site{a_.drop_sites_[i]};
             auto       binding{tracked(inst_ref(site.local))};
@@ -2211,6 +2213,13 @@ class definedness {
                            : binding ? verdict_of(*binding, left->second[*binding], path)
                                      : verdict::ALWAYS};
             if (how == verdict::NEVER) { a_.undropped_.insert(site_key(site)); }
+            if (!site.written && mod_.tag_of(site.at) == tag::drops) {
+                auto& [at, end]{ends.try_emplace(site.local, site.at, how).first->second};
+                // The parts of one split up are dropped at one exit
+                const bool partly{at == site.at && end != how};
+                end = partly ? verdict::FLAG : how;
+                at  = site.at;
+            }
             if (site.is_payload && how != verdict::NEVER) { report_payload(site); }
             if (how != verdict::FLAG) {
                 go_to(*site.branch, how == verdict::ALWAYS);
@@ -2224,6 +2233,15 @@ class definedness {
                     {.binding = *binding,
                      .path    = std::move(path),
                      .slot    = make_flag(!a_.temps_.contains(order_[*binding]))});
+            }
+        }
+        if (a_.comp_.indexing(a_.u_)) {
+            for (const auto& [local, end] : ends) {
+                const auto t{mod_.tag_of(local)};
+                const auto node{a_.src_of(local).as_opt<ast::node_id>()};
+                const bool declared{t == tag::let_value || t == tag::alloc_mut};
+                if (!node || !declared || end.second == verdict::NEVER) { continue; }
+                a_.u_.source->index.note_dropped(node->get_index(), end.second == verdict::FLAG);
             }
         }
         if (flags_.empty()) { return; }

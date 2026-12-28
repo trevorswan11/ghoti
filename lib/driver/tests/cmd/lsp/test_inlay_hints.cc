@@ -104,6 +104,39 @@ TEST_CASE("ghoti lsp reads which inlay hints to show from initializationOptions"
                                     });
 }
 
+TEST_CASE("ghoti lsp hints what the end of a scope drops, when asked to") {
+    constexpr std::string_view source{
+        "const File = struct { fd: i32 };\n"
+        "impl builtin.Drop for File { pub const drop = fn(&mut self): void { self.fd = 0; }; }\n"
+        "const open = fn(fd: i32): File { return .{ .fd = fd }; };\n"
+        "pub const main = fn(): i32 {\n"
+        "    let a = open(1);\n"
+        "    let mut b = open(2);\n"
+        "    let gone = open(3);\n"
+        "    b.fd += 1;\n"
+        "    if (b.fd == 3) {\n"
+        "        let inner = open(4);\n"
+        "        builtin.drop(move a);\n"
+        "        _ = inner.fd;\n"
+        "    }\n"
+        "    builtin.drop(move gone);\n"
+        "    return b.fd;\n"
+        "};\n"};
+    lsp_session session{{.initialization_options = {{"inlayHints",
+                                                     {{"variableTypes", false},
+                                                      {"parameterNames", false},
+                                                      {"captureTypes", false},
+                                                      {"drops", true}}}}}};
+    session.open(URI, source);
+    CHECK(hints_of(session, URI) ==
+          std::vector<std::string>{"12:5 drops inner", "15:1 drops b, a?"});
+
+    // Off unless asked for
+    lsp_session plain;
+    plain.open(URI, source);
+    for (const auto& hint : hints_of(plain, URI)) { CHECK(!hint.contains("drops")); }
+}
+
 TEST_CASE("ghoti lsp hints only the range asked for") {
     lsp_session session;
     session.open(URI, SOURCE);

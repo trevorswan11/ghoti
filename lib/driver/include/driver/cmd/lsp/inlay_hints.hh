@@ -15,6 +15,7 @@ struct inlay_hint_kinds {
     bool capture_types{true};   // `captureTypes`: a `|v|` capture's or a pattern binding's type
     bool self_reference{false}; // `selfReference`: the `&` a method call takes its receiver by
     bool implicit_types{false}; // `implicitTypes`: the type a `.name` or `.{` stands for
+    bool drops{false};          // `drops`: the locals a `}` drops, in the order they go
 
     // `options` read over `base`, each key it leaves out keeping `base`'s choice
     [[nodiscard]] static auto from(json_view options, inlay_hint_kinds base) -> inlay_hint_kinds;

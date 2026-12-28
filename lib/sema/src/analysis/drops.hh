@@ -94,6 +94,8 @@ class drops {
     [[nodiscard]] auto gives_items(ref iterable, const types::type& item) const -> bool;
     // Drops the item an iterator gave a turn that never ran
     [[nodiscard]] auto drop_item(inst_id made, const source& src) -> result<void>;
+    // Warns of a `defer std.drop(move x)` in the scope of `x`, which drops it anyway
+    auto check_deferred(inst_id call) -> void;
     // Reports a call of `iface`'s `name` when that is a `drop`, which only the compiler calls
     [[nodiscard]] auto check_direct_call(const types::type& iface,
                                          std::string_view   name,

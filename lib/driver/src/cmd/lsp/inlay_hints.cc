@@ -9,6 +9,8 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
+#include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
@@ -80,6 +82,7 @@ class hint_writer {
         if (kinds_.variable_types || kinds_.capture_types) { declared_types(); }
         if (kinds_.parameter_names || kinds_.self_reference) { calls(); }
         if (kinds_.implicit_types) { implicit_types(); }
+        if (kinds_.drops) { drops(); }
 
         std::ranges::stable_sort(hints_, {}, &hint::at);
         auto out = json::array();
@@ -260,6 +263,56 @@ class hint_writer {
         }
     }
 
+    // `}` reads `} drops b, a`, with a `?` after one that is dropped only where nothing moved it
+    auto drops() -> void {
+        struct scope {
+            source_span                                          span;
+            std::vector<std::pair<source_location, std::string>> names{};
+        };
+        std::vector<scope> scopes;
+        for (const auto id : tree_.nodes_of<ast::block_stmt>()) {
+            scopes.emplace_back<scope>({.span = span_of(id)});
+        }
+        const auto note{[&](ast::node_id declared, std::string_view name) {
+            const auto sometimes{module_.index.dropped(declared.get_index())};
+            if (!sometimes) { return; }
+            const auto at{tree_.location_of(declared)};
+            // The innermost block is the one that starts last
+            auto inner{scopes.end()};
+            for (auto s{scopes.begin()}; s != scopes.end(); ++s) {
+                const bool holds{s->span.start <= at && at < s->span.end};
+                if (holds && (inner == scopes.end() || inner->span.start < s->span.start)) {
+                    inner = s;
+                }
+            }
+            if (inner == scopes.end()) { return; }
+            inner->names.emplace_back(at, fmt::format("{}{}", name, *sometimes ? "?" : ""));
+        }};
+        for (const auto id : tree_.nodes_of<ast::decl_stmt>()) {
+            const ast::node_id name{tree_.get_as<ast::decl_stmt>(id).name};
+            if (const auto ident{tree_.get_as_opt<ast::identifier_expr>(name)}) {
+                note(id, ident->name);
+            }
+        }
+        // A pattern's names are each declared where they are written
+        for (const auto id : tree_.nodes_of<ast::identifier_expr>()) {
+            note(id, tree_.get_as<ast::identifier_expr>(id).name);
+        }
+        for (auto& [span, names] : scopes) {
+            if (names.empty() || !in_range(span.end)) { continue; }
+            // Last declared goes first
+            std::ranges::sort(names, std::ranges::greater{}, &decltype(names)::value_type::first);
+            hints_.emplace_back<hint>(
+                {.at       = span.end,
+                 .label    = fmt::format("drops {}", fmt::join(names | std::views::values, ", ")),
+                 .kind     = stdx::none,
+                 .pad_left = true,
+                 .tooltip =
+                     "What goes as this scope ends, in order. One with a `?` goes only where "
+                     "nothing moved it first"});
+        }
+    }
+
     // `p.grow()` with `fn(&mut self)` reads `&mut p.grow()`
     auto self_reference(const ast::dot_expr& dot, const sema::declaration_ref& declaration)
         -> void {
@@ -355,6 +408,7 @@ auto inlay_hint_kinds::from(json_view options, inlay_hint_kinds base) -> inlay_h
     kinds.capture_types   = options.value("captureTypes", kinds.capture_types);
     kinds.self_reference  = options.value("selfReference", kinds.self_reference);
     kinds.implicit_types  = options.value("implicitTypes", kinds.implicit_types);
+    kinds.drops           = options.value("drops", kinds.drops);
     return kinds;
 }
 
