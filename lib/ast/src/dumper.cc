@@ -465,7 +465,11 @@ auto dumper::visit(node_id, const if_expr& if_expr) -> void {
     fmt::println(out_, "IfExpression");
     {
         const indent::guard g{indent_, false};
-        fmt::println(out_, "{}Comptime: {}", indent_.current_branch(), if_expr.comptime_condition);
+        fmt::println(out_,
+                     "{}Comptime: {}{}",
+                     indent_.current_branch(),
+                     if_expr.comptime_condition,
+                     if_expr.runs_at_runtime ? " (negated)" : "");
     }
 
     if (if_expr.condition) {

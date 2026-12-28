@@ -158,6 +158,7 @@ if (cached) |&mut v| { v += 1; } // cached is now .some = 2` }
 	</pre>
 	<ul>
 		<li>In the above example, the top block is the only statement evaluated, with the <code>else</code> branch and condition being completely dropped at runtime</li>
+		<li>Without a condition, <code>{ "if comptime { ... } else { ... }" }</code> takes its first arm in code that runs at compile time and the other in the program, and <code>{ "if !comptime { ... }" }</code> is the reverse, { "for" } code that only makes sense once the program runs</li>
 		<li>Statements inside the consequent of a conditional are still scoped as written, <code>comptime</code> will not hoist a branch into the outer scope</li>
 	</ul>
 	<h2>Compile-time Evaluation</h2>

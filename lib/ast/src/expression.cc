@@ -2323,10 +2323,26 @@ auto if_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::di
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
 
+    // `if !comptime a else b` is `if comptime b else a`
+    const bool negated{parser.peek_token_is(syntax::token_type_t::BANG)};
+    if (negated) {
+        auto missing{parser.peek_error(syntax::token_type_t::LPAREN)};
+        parser.advance();
+        if (!parser.peek_token_is(syntax::token_type_t::COMPTIME)) {
+            return stdx::err{std::move(missing)};
+        }
+    }
+
     bool comptime_condition{false};
     if (parser.peek_token_is(syntax::token_type_t::COMPTIME)) {
         comptime_condition = true;
         parser.advance();
+    }
+    if (negated && parser.peek_token_is(syntax::token_type_t::LPAREN)) {
+        return make_syntax_err("`if !comptime` takes no condition; to negate one, write "
+                               "`if comptime (!x)`",
+                               syntax::error::UNEXPECTED_TOKEN,
+                               parser.get_peek_token());
     }
 
     const auto errors_before{parser.recovered_errors()};
@@ -2385,7 +2401,8 @@ auto if_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syntax::di
                                     consequence,
                                     alternate.body,
                                     payload_capture,
-                                    alternate.capture);
+                                    alternate.capture,
+                                    negated);
 }
 
 auto index_expr::parse(ast::parser& parser, expr_handle array)

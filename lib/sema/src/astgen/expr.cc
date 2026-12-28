@@ -1165,7 +1165,7 @@ auto generator::bind_capture(const ast::capture_t& capture, u32 slot, source src
 auto generator::lower_node(ast::node_id id, const ast::if_expr& node) -> ref {
     const bool statement{std::exchange(statement_arms_, false)};
     if (node.is_evaluation_context_branch()) {
-        const auto           comptime_arm{arm_value(node.consequence, statement)};
+        auto                 comptime_arm{arm_value(node.consequence, statement)};
         std::vector<inst_id> runtime_arm;
         if (node.alternate) {
             runtime_arm = arm_value(*node.alternate, statement);
@@ -1173,6 +1173,7 @@ auto generator::lower_node(ast::node_id id, const ast::if_expr& node) -> ref {
             const body_guard guard{*this, runtime_arm};
             yields(to_ref(well_known::void_value), id);
         }
+        if (node.runs_at_runtime) { std::swap(comptime_arm, runtime_arm); }
         return add_pl(
             tag::eval_branch, writer().body_field(comptime_arm).body_field(runtime_arm), id);
     }

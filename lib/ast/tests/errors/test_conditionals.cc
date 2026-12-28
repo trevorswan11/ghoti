@@ -39,6 +39,13 @@ TEST_CASE("An `if` expression whose branch ends on `;` ends the statement it is 
     CHECK(tree.get_as<ast::block_stmt>(*block).statements.size() == 2);
 }
 
+TEST_CASE("`if !comptime` takes no condition, and `!` stands before nothing else") {
+    helpers::test_parser_fail("if !comptime (a) {};",
+                              syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, 0, 13});
+    helpers::test_parser_fail("if !a {};",
+                              syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, 0, 3});
+}
+
 TEST_CASE("Match without condition") {
     helpers::test_parser_fail(
         "match () { b => c, };",

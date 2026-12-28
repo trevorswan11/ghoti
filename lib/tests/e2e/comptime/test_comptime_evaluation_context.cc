@@ -70,6 +70,44 @@ TEST_CASE("a condition-less `if comptime` picks its arm from the evaluation cont
     )") == 0);
 }
 
+TEST_CASE("`if !comptime` picks the other arm of an `if comptime`") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        pub const here = fn(): i32 { return if !comptime 1 else 2; };
+        pub const tally = fn(): i32 {
+            let mut n: i32 = 10;
+            if !comptime { n += 5; }
+            return n;
+        };
+        pub const early = fn(): i32 {
+            if !comptime return 1;
+            return 2;
+        };
+        pub const chained = fn(more: bool): i32 {
+            return if (more) 3 else if !comptime 1 else 2;
+        };
+
+        test "context" {
+            comptime {
+                @assert(here() == 2);
+                @assert(tally() == 10);
+                @assert(early() == 2);
+                @assert(chained(false) == 2);
+            }
+            let mut no = false;
+            @expect(here() == 1);
+            @expect(tally() == 15);
+            @expect(early() == 1);
+            @expect(chained(no) == 1);
+            no = true;
+            @expect(chained(no) == 3);
+        }
+    )") == 0);
+    helpers::expect_compile_error(R"(
+        const f = fn(): i32 { return if !comptime true else 1; };
+        pub const main = fn(): i32 { return f(); };
+    )");
+}
+
 TEST_CASE("both arms of a condition-less `if comptime` are type checked") {
     helpers::expect_compile_error(R"(
         const f = fn(): i32 { return if comptime 1 else true; };

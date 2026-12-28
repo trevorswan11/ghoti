@@ -2672,3 +2672,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a field whose type an `if` picks lost its region when the arms name different ones, or one names none
 - Fixed: a program's own file at `sema/builtin.gh` was taken to be the prelude, and could read private fields
 - Comparing a pointer into a slice of a constant with the constant's own address at compile time is an error where it was always `false`, as only the program knows
+- `if !comptime { ... }` runs its arm only at run time, as the inverse of `if comptime { ... }`. It takes an `else` and a value arm like the other, and no condition: `if comptime (!x)` negates one

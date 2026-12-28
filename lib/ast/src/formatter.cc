@@ -2061,8 +2061,9 @@ auto formatter::visit(node_id id, const identifier_expr& node) -> syntax::doc_id
 
 auto formatter::visit(node_id id, const if_expr& node) -> syntax::doc_id {
     const auto head_clause{[&](const if_expr& n) -> syntax::doc_id {
-        std::vector<syntax::doc_id> head{
-            doc_manager_.text(n.comptime_condition ? "if comptime" : "if")};
+        std::vector<syntax::doc_id> head{doc_manager_.text(n.runs_at_runtime      ? "if !comptime"
+                                                           : n.comptime_condition ? "if comptime"
+                                                                                  : "if")};
         if (n.condition) {
             head.emplace_back(doc_manager_.concat(
                 {doc_manager_.text(" ("), format(*n.condition), doc_manager_.text(")")}));
