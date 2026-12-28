@@ -132,19 +132,22 @@ impl(T: type) std.Owned for ValueBox(T) where T: std.Owned {}
                 return if comptime (Terminated) self.allocator.dupeZ(T, self.items)
                     else self.allocator.dupe(T, self.items);
             } else {
-                let made = self.allocator.alloc(T, self.items.len)?;
+                let made = self.allocator.alloc_uninit(T, self.items.len)?;
                 let mut done = 0uz;
                 errdefer {
-                    for (made[..done]) |&mut item| {
+                    for (@sliceFromPtr(made, done)) |&mut item| {
                         std.release(item);
                     }
-                    self.allocator.free(made);
+                    self.allocator.free(@sliceFromPtr(made, self.items.len));
                 }
                 for (self.items, 0..) |&item, i| {
-                    made[i] = clone_.clone_item(T, item)?;
+                    *(made + i) = clone_.clone_item(T, item)?;
                     done += 1;
                 }
-                return .ok(.{ .items = made, .allocator = self.allocator });
+                return .ok(.{
+                    .items = @sliceFromPtr(made, self.items.len),
+                    .allocator = self.allocator,
+                });
             }
         };
     };

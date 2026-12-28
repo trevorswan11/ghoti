@@ -182,6 +182,9 @@ pub const Allocator = struct {
     /// A request for zero bytes (`len == 0`, or a zero-sized `T`) succeeds
     /// without calling the implementation. The slice points at an aligned
     /// address that must not be dereferenced.
+    ///
+    /// Assigning an item of the slice drops the one it replaces, and here that would be whatever the
+    /// memory held before. So a `T` with something to release is refused; use `alloc_uninit`.
     pub const alloc = fn(self, comptime T: type, len: usize): std.Result([]mut T, AllocError) {
         return self.alloc_with_ret_addr(T, len, @returnAddress());
     };
@@ -193,16 +196,35 @@ pub const Allocator = struct {
         len: usize,
         ret_addr: usize,
     ): std.Result([]mut T, AllocError) {
+        comptime require_plain(T);
+        return .ok(@sliceFromPtr(self.alloc_items(T, len, ret_addr)?, len));
+    };
+
+    /// Refuses a `T` whose assignment would drop what new memory never held.
+    const require_plain = fn(comptime T: type): void {
+        if comptime (@implements(T, std.NeedsDrop)) {
+            @compileError(
+                "`" ++ @typeName(T) ++
+                    "` has something to release, and assigning to an item of new memory would drop what was never there; use `alloc_uninit`, or a `std.ArrayList`",
+            );
+        }
+    };
+
+    /// Allocates room for `len` items, which hold nothing yet.
+    const alloc_items = fn(self, comptime T: type, len: usize, ret_addr: usize): std.Result(
+        ^mut T,
+        AllocError
+    ) {
         // Guard the byte-count multiply against overflow before it reaches the allocator.
         let .{ |size|, |size_overflowed| } = @mulWithOverflow(@sizeOf(T), len);
         if (size_overflowed) {
             return .err(.out_of_memory);
         }
         if (size == 0uz) {
-            return .ok(@sliceFromPtr(dangling(T), len));
+            return .ok(dangling(T));
         }
         return match (self.raw_alloc(size, .of(T), ret_addr)) {
-            .some(|raw|) => .ok(@sliceFromPtr(@ptrCast(^mut T, raw), len)),
+            .some(|raw|) => .ok(@ptrCast(^mut T, raw)),
             .none => .err(.out_of_memory),
         };
     };
@@ -215,7 +237,7 @@ pub const Allocator = struct {
         ^mut T,
         AllocError
     ) {
-        return .ok(self.alloc_with_ret_addr(T, len, @returnAddress())?.ptr);
+        return self.alloc_items(T, len, @returnAddress());
     };
 
     /// Allocates `layout.size` undefined bytes aligned to `layout.align`, for memory
@@ -629,6 +651,32 @@ test Allocator "crosses threads as a handle" {
         let items = @sliceFromPtr(raw, 3);
         defer a.free(items);
         testing.expect_equal(items, &.{ 0, 2, 4 })?;
+    }
+
+    const Owner = struct { at: ^mut u32 };
+
+    impl std.Drop for Owner {
+        pub const drop = fn(&mut self): void {
+            *self.at += 1;
+        };
+    }
+
+    test Allocator "alloc is refused for items that would drop what the memory held" {
+        let a = std.testing.allocator;
+        testing.expect_equal(
+            @compileErrors({
+                comptime Allocator.require_plain(Owner);
+            }),
+            &.{ .compile_error_reached },
+        )?;
+
+        let mut dropped: u32 = 0;
+        let raw = a.alloc_uninit(Owner, 2)?;
+        defer a.free(@sliceFromPtr(raw, 2));
+        for (0..2) |i| {
+            *(raw + i) = .{ .at = ^mut dropped };
+        }
+        testing.expect_equal(dropped, 0)?;
     }
 
     test Allocator "alloc_layout honours the layout's alignment" {

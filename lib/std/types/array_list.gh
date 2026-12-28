@@ -66,10 +66,8 @@ const AllocError = mem.AllocError;
 
         /// Creates a list with capacity for `n` elements using `allocator`.
         pub const with_capacity = fn(allocator: Allocator, n: usize): Result(Self) {
-            let mut buf = allocator.alloc(T, n)?;
-            buf.len = 0; // TODO(tcs): Should this be done by the allocator?
             return .ok(.{
-                .items = buf,
+                .items = @sliceFromPtr(allocator.alloc_uninit(T, n)?, 0),
                 .capacity = n,
                 .allocator = allocator,
             });
@@ -116,7 +114,8 @@ const AllocError = mem.AllocError;
                 return .ok(new_items);
             }
 
-            let new_memory = self.allocator.alloc(T, self.items.len)?;
+            let len = self.items.len;
+            let new_memory = @sliceFromPtr(self.allocator.alloc_uninit(T, len)?, len);
             @memcpy(new_memory, self.items);
             self.allocator.free(old_memory);
             self = .new(self.allocator);
@@ -142,8 +141,9 @@ const AllocError = mem.AllocError;
         /// Appends `item` to the end of the list, asserting that unused capacity is available.
         pub const push_assume_capacity = fn(&mut self, item: T): void {
             @assert(self.items.len < self.capacity);
+            // The slot holds nothing yet, so it is written through the pointer, which drops nothing
+            *(self.items.ptr + self.items.len) = move item;
             self.items.len += 1;
-            self.items[self.items.len - 1] = move item;
         };
 
         /// Inserts `item` at `index`, shifting subsequent elements right.
@@ -168,7 +168,7 @@ const AllocError = mem.AllocError;
             let old_len = self.items.len++;
             @assert(old_len < self.capacity);
             @memmove(self.items[index + 1..], self.items[index..old_len]);
-            self.items[index] = move item;
+            *(self.items.ptr + index) = move item;
         };
 
         /// Appends all elements from `items` to the end of the list.
@@ -217,7 +217,7 @@ const AllocError = mem.AllocError;
         pub const swap_remove = fn(&mut self, index: usize): T {
             @assert(index < self.items.len);
             let item = std.mem.read(&self.items[index]);
-            self.items[index] = std.mem.read(&self.items[self.items.len - 1]);
+            *(self.items.ptr + index) = std.mem.read(&self.items[self.items.len - 1]);
             self.items.len -= 1;
             return item;
         };
@@ -308,7 +308,8 @@ const AllocError = mem.AllocError;
             }
 
             // Only copy elements that are live
-            let new_mem = self.allocator.alloc(T, new_capacity)?;
+            let new_mem =
+                @sliceFromPtr(self.allocator.alloc_uninit(T, new_capacity)?, new_capacity);
             @memcpy(new_mem[..len], self.items);
             self.allocator.free(old_mem);
             self.items = new_mem[..len];

@@ -388,9 +388,8 @@ pub const swap_nonoverlapping = fn(comptime T: type, a: ^mut T, b: ^mut T, n: us
         "swap_nonoverlapping regions overlap",
     );
     for (0..n) |i| {
-        let tmp = a[i];
-        a[i] = b[i];
-        b[i] = tmp;
+        // Indexing would go through to the items' own, where `T` is a slice or an array
+        std.mem.swap(@refFromPtr(a + i), @refFromPtr(b + i));
     }
 };
 
@@ -403,6 +402,11 @@ test swap_nonoverlapping {
     testing.expect(eql(u32, buf[..], &.{ 5, 4, 6, 1, 2, 3 }))?;
     swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[0], 0);
     testing.expect(eql(u32, buf[..], &.{ 5, 4, 6, 1, 2, 3 }))?;
+
+    let mut words: [2][]u8 = .{ "one", "two" };
+    swap_nonoverlapping([]u8, ^mut words[0], ^mut words[1], 1);
+    testing.expect_equal(words[0], "two")?;
+    testing.expect_equal(words[1], "one")?;
 }
 
 /// Number of bytes `eql_bytes` compares per iteration.
