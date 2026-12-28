@@ -518,6 +518,10 @@ auto module_index::adopt_values(const module_index&                             
         const auto moved{now_at.find(node)};
         if (moved != now_at.end()) { keep_fuller(borrows_[moved->second], shown); }
     }
+    for (const auto& [node, sometimes] : older.dropped_) {
+        const auto moved{now_at.find(node)};
+        if (moved != now_at.end()) { dropped_.try_emplace(moved->second, sometimes); }
+    }
 }
 
 auto module_index::at(source_location target) const -> stdx::option<const occurrence&> {

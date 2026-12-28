@@ -35,7 +35,6 @@ impl(T: type, L: type) Relock for MutexGuard(T, L) where L: Lock {
 ///
 /// ```ghoti
 /// let mut guard = queue.lock();
-/// defer guard.unlock();
 /// while (guard.get().is_empty()) {
 ///     ready.wait(&mut guard);
 /// }

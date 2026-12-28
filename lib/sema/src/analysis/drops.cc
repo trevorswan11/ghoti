@@ -20,6 +20,7 @@
 #include <stdx/utility.hh>
 
 #include "ast/expression.hh"
+#include "ast/statement.hh"
 #include "conformance.hh"
 #include "generics.hh"
 #include "gir/instruction.hh"
@@ -960,6 +961,59 @@ auto drops::keep_borrowed(inst_id inst, place& slot) -> result<void> {
     a_.temp_scopes_.back().made.emplace_back(inst);
     a_.may_drop_ = true;
     return {};
+}
+
+auto drops::check_deferred(inst_id call) -> void {
+    const auto stmt{a_.mod().defer_holding(call)};
+    if (!stmt || !stmt->is<ast::defer_stmt>()) { return; }
+    const auto callee{a_.callees_.find(call)};
+    if (callee == a_.callees_.end() || !a_.comp_.is_prelude_source(*callee->second->owner) ||
+        callee->second->owner->uir->string(
+            callee->second->owner->uir->decl_at(callee->second->decl).name) != "drop") {
+        return;
+    }
+
+    // Only the statement itself, as a block may do more than drop
+    const auto& tree{a_.u_.source->ast};
+    const auto  deferred{ast::node_id{tree.get_as<ast::defer_stmt>(*stmt).deferred}};
+    const auto  written{tree.get_as_opt<ast::expr_stmt>(deferred)};
+    const auto  called{written ? tree.get_as_opt<ast::call_expr>(ast::node_id{written->expression})
+                               : stdx::none};
+    const auto  given{called && called->arguments.size() == 1
+                          ? called->arguments.front().as_opt<ast::expr_handle>()
+                          : stdx::none};
+    const auto  moved{given ? tree.get_as_opt<ast::move_expr>(ast::node_id{*given}) : stdx::none};
+    const auto  name{moved ? tree.get_as_opt<ast::identifier_expr>(ast::node_id{moved->rhs})
+                           : stdx::none};
+    if (!name) { return; }
+
+    // In a scope inside the local's, the `defer` drops it sooner than its own scope would
+    const auto declares{[&](ast::stmt_handle s) {
+        const auto decl{tree.get_as_opt<ast::decl_stmt>(ast::node_id{s})};
+        return decl &&
+               tree.get_as<ast::identifier_expr>(ast::node_id{decl->name}).name == name->name;
+    }};
+    const bool same_scope{
+        std::ranges::any_of(tree.nodes_of<ast::block_stmt>(), [&](ast::node_id id) {
+            const auto& block{tree.get_as<ast::block_stmt>(id)};
+            const auto  is_this{[&](ast::stmt_handle s) {
+                const ast::node_id at{s};
+                return at.get_kind() == stmt->get_kind() && at.get_index() == stmt->get_index();
+            }};
+            return std::ranges::any_of(block.statements, is_this) &&
+                   std::ranges::any_of(block.statements, declares);
+        })};
+    if (!same_scope) { return; }
+    const source_span whole{tree.location_of(*stmt), tree.end_location_of(*stmt)};
+    a_.comp_.report_warning(
+        a_.u_,
+        source{*stmt},
+        sema::error::REDUNDANT_DROP,
+        fmt::format("'{0}' is dropped at the end of its scope anyway; remove this `defer`, or "
+                    "write `std.drop(move {0})` where it should go sooner",
+                    name->name),
+        {},
+        {{.title = "Remove the `defer`", .edits = {fix_edit{.span = whole, .replacement = ""}}}});
 }
 
 auto drops::drop_item(inst_id made, const source& src) -> result<void> {

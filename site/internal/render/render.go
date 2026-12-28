@@ -31,6 +31,7 @@ var Nav = []NavSection{
 			{Title: "Compile-time Allocation", Slug: "syntax/comptime_allocation", Component: pages.SyntaxComptimeAllocationPage},
 			{Title: "Control Flow", Slug: "syntax/control_flow", Component: pages.SyntaxControlFlowPage},
 			{Title: "Declarations", Slug: "syntax/declarations", Component: pages.SyntaxDeclarationsPage},
+			{Title: "Drop", Slug: "syntax/drop", Component: pages.SyntaxDropPage},
 			{Title: "Enums", Slug: "syntax/enums", Component: pages.SyntaxEnumsPage},
 			{Title: "Functions", Slug: "syntax/functions", Component: pages.SyntaxFunctionsPage},
 			{Title: "Imports", Slug: "syntax/imports", Component: pages.SyntaxImportsPage},

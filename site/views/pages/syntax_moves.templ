@@ -158,19 +158,11 @@ std.mem.swap(&mut a, &mut b);` }
 				<li>A slice, a reference or a type that holds one isn't, since a copy still borrows the same data. Such a type implements <code>Clone</code> itself, and duplicates the data or shares it</li>
 				<li>A clone allocates from the allocator the original keeps. To copy a list to another allocator, make a new one there and use <code>extend_from_slice</code></li>
 				<li>Its own method may be simpler: <code>{ "shared.clone()" }</code> on a <code>{ "std.Arc" }</code> gives the handle itself, while <code>{ "x.clone()" }</code> through the bound gives a <code>Result</code></li>
-				<li><code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code> and <code>HashTable</code> are <code>Clone</code> when what they hold is <code>Clone</code> and <code>Deinit</code>, and clone it item by item. Their own <code>{ "clone()" }</code> also copies items that only borrow</li>
+				<li><code>ArrayList</code>, <code>HashMap</code>, <code>HashSet</code> and <code>HashTable</code> are <code>Clone</code> when what they hold is <code>Clone</code>, and clone it item by item</li>
 			</ul>
 		</li>
 		<li>
-			<code>std.Deinit</code> is how a value is released: <code>deinit(&amp;mut self)</code>, with a type that owns memory keeping the allocator it came from. Nothing calls it by itself, so a value is still released with <code>defer</code>
-			<ul>
-				<li>A container releases its items before its own memory, and the last <code>{ "std.Arc" }</code> releases its value. <code>clear</code>, <code>truncate</code> and <code>retain</code> release what they drop</li>
-				<li>Every type that is <code>Copy</code> and <code>Owned</code> has one that does nothing. A move-only type writes its own, or <code>{ "impl std.Deinit for T {}" }</code> where its body already has a <code>deinit</code> of this shape</li>
-				<li>A container of a move-only type that has none is an error, as what its items own would leak</li>
-				<li>A slice is left alone, since its type doesn't say who owns it</li>
-				<li><code>{ "@[derive(std.Deinit, std.Clone)]" }</code> goes field by field. A slice or a reference is marked <code>{ "@[mark(std.Borrowed)]" }</code>, and is then left alone and shared</li>
-				<li>A derived one is an error where the fields don't show what the type owns, as in <code>{ "@[move_only] struct { fd: i32 }" }</code></li>
-			</ul>
+			<a href="/syntax/drop"><code>std.Drop</code></a> is how a value is released, which happens by itself where its scope ends. Implementing it makes a type move-only
 		</li>
 		<li>
 			<code>{ "std.Box(T)" }</code> owns one value on the heap, and <code>{ "std.Box([]T)" }</code> a slice. A field, a map's key or a result that owns its bytes is a <code>{ "std.Box([]u8)" }</code>, since a plain <code>{ "[]mut u8" }</code> doesn't say who frees it
@@ -183,11 +175,11 @@ std.mem.swap(&mut a, &mut b);` }
 	</ul>
 	<pre>
 		<code class="language-ghoti">
-			{ `@[move_only] const Conn = struct {
-    fd: i32,
+			{ `const Conn = struct { fd: i32 };
 
-    pub const close = fn(&mut self): void { ... };
-};
+impl std.Drop for Conn {               // which makes it move-only
+    pub const drop = fn(&mut self): void { ... };
+}
 
 let a = open();
 let b = a;                   // error: 'a' is copied here, but 'Conn' is move-only

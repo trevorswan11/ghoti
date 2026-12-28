@@ -68,7 +68,6 @@ std.thread.scope(allocator, fn(s: &mut std.thread.Scope): Result(void, std.threa
 	<pre>
 		<code class="language-ghoti">
 			{ `let mut pool: std.thread.Pool = .new(allocator, .{})?;
-defer pool.deinit();
 
 let sum = pool.spawn(fn(): u64 {
     return heavy();
@@ -93,13 +92,13 @@ pool.scope(fn(s: &mut std.thread.Pool.Scope): std.Result(void, std.thread.PoolEr
 		<li><code>{ "scope(body)" }</code> waits for every task spawned on its <code>Scope</code> before it returns, so they may capture by reference what is declared outside the call. What such a task returns is still <code>Owned</code></li>
 		<li>Workers are started as tasks need them, up to <code>{ "max_threads" }</code>, which is one for each processor unless the config says. Those above <code>{ "min_threads" }</code> end after <code>{ "idle_timeout" }</code> with nothing to do. By default the two are the same, and the pool only grows</li>
 		<li>A worker that joins a task, or reaches the end of a scope, runs other queued tasks while it waits. So tasks may wait on each other's results whatever the size of the pool</li>
-		<li><code>{ "deinit()" }</code> stops taking work, runs everything already handed in and joins the workers. <code>{ "wait_idle()" }</code> waits for the same without closing the pool</li>
+		<li>At the end of its scope a pool stops taking work, runs everything already handed in and joins the workers. <code>{ "wait_idle()" }</code> waits for the same without closing the pool</li>
 		<li><code>{ "workers()" }</code>, <code>{ "idle()" }</code> and <code>{ "queued()" }</code> are counts as of now. The config also takes a <code>name</code>, which numbers the workers, and their <code>{ "stack_size" }</code></li>
 	</ul>
 	<h2>Parking</h2>
 	<ul>
 		<li><code>{ "std.thread.park()" }</code> blocks the calling thread until its <code>Unparker</code> is used. <code>{ "park_timeout(d)" }</code> also gives up after <code>d</code></li>
-		<li><code>{ "std.thread.current_unparker()" }</code> gives one for the calling thread, and <code>{ "handle.unparker()" }</code> one for a thread's handle. It is <code>Send</code> and <code>Sync</code>, move-only, copied with <code>{ "clone()" }</code> and let go with <code>{ "deinit()" }</code></li>
+		<li><code>{ "std.thread.current_unparker()" }</code> gives one for the calling thread, and <code>{ "handle.unparker()" }</code> one for a thread's handle. It is <code>Send</code> and <code>Sync</code>, move-only, and copied with <code>{ "clone()" }</code></li>
 		<li>An <code>{ "unpark()" }</code> that comes before the <code>park</code> makes that <code>park</code> return at once. Several before one <code>park</code> count as one</li>
 		<li><code>park</code> may return with no <code>unpark</code> at all, so a caller checks what it waits for in a loop</li>
 		<li>The main thread parks on state the program holds from the start, so parking never allocates. A thread that neither <code>spawn</code> nor the process started, such as one a C library made, has nothing to park on and panics</li>
@@ -107,14 +106,14 @@ pool.scope(fn(s: &mut std.thread.Pool.Scope): std.Result(void, std.thread.PoolEr
 	<h2>Sharing</h2>
 	<ul>
 		<li><code>{ "std.Atomic(T)" }</code> is a <code>T</code> that any number of threads read and write at once: <code>load</code>, <code>store</code>, <code>swap</code>, <code>{ "compare_exchange" }</code> and the <code>{ "fetch_*" }</code> family, each taking its memory order</li>
-		<li><code>{ "std.Arc(T)" }</code> is a handle to one value that every clone of the handle shares. The value stays until the last handle is let go, on whichever thread that is. <code>{ "Arc.new(allocator, value)" }</code>, <code>{ "clone()" }</code>, <code>{ "get()" }</code> giving a <code>{ "&T" }</code>, <code>{ "deinit()" }</code></li>
-		<li>The last <code>deinit</code> frees the value's memory and runs nothing on it. <code>{ "into_inner()" }</code> lets go and gives the value back if the handle was the last, to exactly one of the threads that let go at once</li>
+		<li><code>{ "std.Arc(T)" }</code> is a handle to one value that every clone of the handle shares. The value is dropped with the last handle, on whichever thread that is. <code>{ "Arc.new(allocator, value)" }</code> makes one, <code>{ "clone()" }</code> gives another handle, and <code>{ "get()" }</code> a <code>{ "&T" }</code></li>
+		<li><code>{ "into_inner()" }</code> lets go and gives the value back if the handle was the last, to exactly one of the threads that let go at once</li>
 		<li><code>{ "arc.downgrade()" }</code> gives a <code>{ "std.sync.Weak(T)" }</code>, which doesn't keep the value alive. Its <code>{ "upgrade()" }</code> gives an <code>Arc</code> back while any owner is left</li>
 		<li><code>{ "std.sync.futex" }</code> blocks a thread on an <code>{ "Atomic(u32)" }</code> until another thread wakes it: <code>{ "wait(word, expected, timeout)" }</code>, <code>{ "wake_one(word)" }</code> and <code>{ "wake_all(word)" }</code>. It is what locks are built on</li>
 		<li><code>{ "std.sync.RawMutex" }</code> is a lock with nothing inside it, for code that keeps what it guards somewhere else: <code>{ "lock()" }</code>, <code>{ "try_lock()" }</code> and <code>{ "unlock()" }</code>, all on a shared <code>{ "&self" }</code>. It is one word, taken and let go in one atomic step each when no other thread wants it. It isn't fair and isn't reentrant</li>
 		<li><code>{ "std.sync.Lock" }</code> is the interface those three calls make, and <code>{ "RawMutexOver(B)" }</code> is the same mutex over another <code>{ "std.sync.Backend" }</code>: an atomic word, a way to wait on it and a way to wake its waiters</li>
 		<li><code>{ "std.Mutex(T)" }</code> owns what it guards. <code>{ "lock()" }</code> waits its turn and gives a guard, <code>{ "try_lock()" }</code> gives one only if the lock is free, and <code>{ "guard.get()" }</code> is the value for as long as the guard holds the lock</li>
-		<li>A guard lets go with <code>{ "defer guard.unlock();" }</code>, written on the line after it is made. A second <code>unlock</code> does nothing, so an early one may come before the deferred one, and <code>get</code> after it panics where runtime safety is on. A guard stays on the thread that took the lock</li>
+		<li>A guard lets go of the lock at the end of its scope, and <code>{ "guard.unlock()" }</code> does it sooner. One made only to hold the lock is named with a <code>_</code>, as in <code>{ "let _guard = counter.lock();" }</code>. A guard stays on the thread that took the lock</li>
 		<li><code>{ "Mutex(T)" }</code> is <code>Send</code> and <code>Sync</code> when <code>T</code> is <code>Send</code>. A panic ends the process, so there is no poisoning</li>
 		<li><code>{ "std.sync.SpinLock" }</code> is a <code>Lock</code> with no OS under it, for a freestanding target and for sections of a few instructions. <code>{ "MutexOver(T, L)" }</code> is the mutex over any <code>Lock</code>, and <code>{ "SpinBackend" }</code> makes a spinning lock of anything written over a <code>Backend</code></li>
 	</ul>
@@ -122,8 +121,7 @@ pool.scope(fn(s: &mut std.thread.Pool.Scope): std.Result(void, std.thread.PoolEr
 		<code class="language-ghoti">
 			{ `let counter: std.Mutex(u64) = .new(0);
 
-let mut guard = counter.lock();
-defer guard.unlock();
+let mut guard = counter.lock();   // held to the end of the scope
 guard.get() += 1;` }
 		</code>
 	</pre>
@@ -134,7 +132,6 @@ guard.get() += 1;` }
 			{ `let config: std.RwLock(Config) = .new(defaults());
 
 let mut reading = config.read();
-defer reading.unlock();
 use(reading.get().limit);` }
 		</code>
 	</pre>
@@ -153,7 +150,6 @@ let ready: std.CondVar = .new();
 
 // The thread that takes
 let mut guard = queue.lock();
-defer guard.unlock();
 ready.wait_while(&mut guard, fn(items: &mut std.ArrayList(u32)): bool {
     return items.len == 0;
 });
@@ -208,14 +204,13 @@ defer slots.release();` }
 let .{ .sender = |mut jobs|, .receiver = |mut todo| } = move ends;
 
 let worker = std.thread.spawn(allocator, fn(): void |mut mine = move todo| {
-    defer mine.deinit();
     while (mine.recv()) |job| {
         run(job);
     }
 })?;
 
 jobs.send(first)?;
-jobs.deinit();
+std.drop(move jobs);   // the last sender, so the worker's loop ends
 worker.join();` }
 		</code>
 	</pre>
@@ -223,8 +218,8 @@ worker.join();` }
 		<li><code>{ "send(value)" }</code> waits for room while a bounded channel is full. When it fails, its error holds the value and the reason: <code>{ ".closed" }</code>, or <code>{ ".out_of_memory" }</code> from an unbounded channel</li>
 		<li><code>{ "recv()" }</code> waits for a value and gives <code>{ ".none" }</code> once the channel is closed and everything sent before that has been taken. A receiver is an <code>Iterator</code> whose <code>next</code> is <code>recv</code></li>
 		<li><code>{ "try_send" }</code> and <code>{ "try_recv" }</code> never wait, and <code>{ "send_timeout" }</code> and <code>{ "recv_timeout" }</code> wait at most a given time. Their errors say <code>{ ".full" }</code>, <code>{ ".empty" }</code>, <code>{ ".timed_out" }</code> or <code>{ ".closed" }</code></li>
-		<li><code>{ "clone()" }</code> gives another handle of the same kind, and <code>{ "deinit()" }</code> lets one go. The channel closes when the last sender or the last receiver is let go, and either end may <code>{ "close()" }</code> it sooner. A handle that is dropped with no <code>deinit</code> is never counted out, so the other side waits on</li>
-		<li>Values still in the channel when its last handle goes are released, as a container's items are</li>
+		<li><code>{ "clone()" }</code> gives another handle of the same kind. The channel closes when the last sender or the last receiver is dropped, and either end may <code>{ "close()" }</code> it sooner. <code>{ "std.drop(move sender)" }</code> lets one go before its scope ends</li>
+		<li>Values still in the channel when its last handle goes are dropped, as a container's items are</li>
 		<li><code>{ "len()" }</code>, <code>{ "capacity()" }</code> and <code>{ "is_closed()" }</code> say how things stand right now</li>
 		<li>The handles are <code>Send</code> and <code>Sync</code> when <code>T</code> is <code>Send</code>. A closure takes one with <code>{ "|mut mine = move handle|" }</code>, to be able to let it go</li>
 	</ul>

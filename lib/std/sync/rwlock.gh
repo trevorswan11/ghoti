@@ -343,7 +343,6 @@ test RawRwLockOver "is a `SharedLock`, shared between threads and never copied" 
 /// ```ghoti
 /// let config: std.RwLock(Config) = .new(defaults());
 /// let mut reading = config.read();
-/// defer reading.unlock();
 /// use(reading.get().limit);
 /// ```
 ///

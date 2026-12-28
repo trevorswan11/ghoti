@@ -2625,3 +2625,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `@[derive(std.Clone)]` copies the fields that a by-value use copies and clones the rest. It is refused for a type with a `drop` of its own
     - `HashMap.into_frozen` and `HashSet.into_frozen` give up a map or a set built at compile time and keep its table in a `const`
 - Breaking: a field whose memory is the value's own, by `'self`, is an error in a type without a `drop` to free it (`MISSING_DROP`). The fix that names `'self` is offered only where the type has one
+- `defer std.drop(move x)` in the scope that declares `x` warns as `redundant-drop`, with a fix that removes it (#1676). One in a scope inside that one, which drops `x` sooner, is left alone
+- The language server shows what each `}` drops, in order, with the inlay hint `drops`, off unless `inlayHints` asks for it. A `?` follows a name that is dropped only where nothing moved it first

@@ -175,6 +175,13 @@ class module_index {
     [[nodiscard]] auto claim(usize node, u32 pass, bool takes = false) -> bool;
 
     // A name typed in a generic's instance, which another instance could type differently
+    // Records that the end of its scope drops the local declared at `node`, or only `sometimes`
+    auto note_dropped(usize node, bool sometimes) -> void { dropped_.try_emplace(node, sometimes); }
+    // Whether the local declared at `node` is dropped only sometimes, none if it never is
+    [[nodiscard]] auto dropped(usize node) const -> stdx::option<bool> {
+        const auto found{dropped_.find(node)};
+        return found == dropped_.end() ? stdx::none : stdx::option<bool>{found->second};
+    }
     auto               note_per_instance(usize node) -> void { per_instance_.insert(node); }
     [[nodiscard]] auto per_instance(usize node) const -> bool {
         return per_instance_.contains(node);
@@ -190,6 +197,8 @@ class module_index {
     // Per constant's name node, the value it evaluated to
     ankerl::unordered_dense::map<usize, std::string> values_;
     ankerl::unordered_dense::set<usize>              per_instance_;
+    // Per local's declaration, whether something may move it before its scope drops it
+    ankerl::unordered_dense::map<usize, bool> dropped_;
     // Per type declaration's name node, its layout
     ankerl::unordered_dense::map<usize, shown_layout> layouts_;
     // Per `async fn` or `gen fn` declaration's name node, what a call gives

@@ -51,7 +51,7 @@ The server is `ghoti-lsp` in Zed's `lsp` settings. Everything under `settings` r
         "warnings": { "all": "error", "unused-mut": "ignore" },
         "c": { "includeDirs": ["vendor/include"], "defines": ["NDEBUG"] },
         "features": ["fast"],
-        "inlayHints": { "parameterNames": false, "implicitTypes": true },
+        "inlayHints": { "parameterNames": false, "implicitTypes": true, "drops": true },
         "workspace": { "exclude": ["build"], "fileCap": 2000 },
         "format": { "maxWidth": 120 }
       }

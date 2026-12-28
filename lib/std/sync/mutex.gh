@@ -10,7 +10,6 @@ const Lock = std.sync.Lock;
 /// ```ghoti
 /// let counter: std.Mutex(u64) = .new(0);
 /// let mut guard = counter.lock();
-/// defer guard.unlock();
 /// guard.get() += 1;
 /// ```
 ///
@@ -33,8 +32,7 @@ pub const MutexOver = fn(comptime T: type, comptime L: type): type where L: Lock
 
         /// Blocks until the lock is acquired and returns a guard providing access to the value.
         ///
-        /// Release via `defer guard.unlock();` immediately after acquiring. Dropping a guard
-        /// without calling `unlock` leaves the mutex locked permanently.
+        /// The guard lets go of the lock at the end of its scope, or sooner with `unlock`.
         pub const lock = fn(&self): Guard {
             self.raw.lock();
             return .{ .raw = ^self.raw, .value = ^mut self.value };

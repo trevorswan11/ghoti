@@ -1,0 +1,60 @@
+package pages
+
+templ SyntaxDropPage() {
+	<h1>Drop</h1>
+	<p>A value that owns something releases it when the value's scope ends. A list frees its memory, a guard unlocks, a file is closed, and nobody writes a line for it.</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `const count = fn(allocator: std.mem.Allocator, text: []u8): std.Result(usize, std.mem.AllocError) {
+    let mut words: std.ArrayList([]u8) = .new(allocator);
+    words.push(text)?;            // a failure here frees the list too
+    return .ok(words.items.len);
+};                                // and so does the end of the function` }
+		</code>
+	</pre>
+	<h2>Implementing It</h2>
+	<ul>
+		<li><code>std.Drop</code> has one method, <code>{ "drop(&mut self)" }</code>. A struct, a union or an enum implements it to release what its fields don't show, such as a file descriptor or memory behind a raw pointer</li>
+		<li>The fields are dropped after it, in the order they are declared. A type that only holds others with something to release needs no impl</li>
+		<li>Implementing it makes the type move-only, since a copy would be released twice. A type that holds one is move-only as well</li>
+		<li>Nothing calls <code>drop</code> by name. Release a value early with <code>{ "std.drop(move x)" }</code></li>
+		<li>A field whose memory is the value's own, by <code>'self</code>, needs a <code>drop</code> to free it, or it is <code>{ "MISSING_DROP" }</code></li>
+		<li><code>{ "@implements(T, std.NeedsDrop)" }</code> asks at compile time whether a type has something to release</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const Mapping = struct { at: ^mut u8, len: usize };
+
+impl std.Drop for Mapping {
+    pub const drop = fn(&mut self): void {
+        unmap(self.at, self.len);
+    };
+}` }
+		</code>
+	</pre>
+	<h2>When a Value Goes</h2>
+	<ul>
+		<li>Locals go at the end of their scope, the last declared first, on every way out: the end of the block, <code>return</code>, <code>break</code>, <code>continue</code> and a failing <code>?</code>. Each <code>defer</code> runs in the same order, where it was written</li>
+		<li>A value that was moved belongs to whoever took it, and isn't dropped here. Moved on some paths and not on others, it is dropped on the others</li>
+		<li>A by-value parameter belongs to the function that was called</li>
+		<li>Moving one field out leaves the rest to be dropped. A type with a <code>drop</code> of its own needs its fields, so there <code>{ "std.mem.replace" }</code> takes one and leaves another in its place</li>
+		<li>Assigning drops the value that was there, once the new one is worked out</li>
+		<li>A value no name was given goes at the end of its statement. In the condition of an <code>if</code>, a <code>while</code> or a <code>match</code> it goes before the body runs, but for the value that is tested</li>
+		<li>What an arm or a loop captures by value goes at the end of the arm or the turn</li>
+		<li>A closure drops what it took by <code>move</code>. A generator or a future let go of early runs its pending <code>defer</code>s and drops its locals. A future that would have to wait to stop panics, so await it or cancel it first</li>
+		<li>Compile time drops values in the same places</li>
+	</ul>
+	<h2>What Is Never Dropped</h2>
+	<ul>
+		<li>A global, a <code>threadlocal</code>, and anything left when the program exits or panics</li>
+		<li>What a raw pointer reaches. Assigning through one doesn't drop the old value either, which is how new memory is filled. <code>{ "std.mem.drop_in_place" }</code> and <code>{ "std.mem.drop_items" }</code> drop what is there</li>
+		<li>A value given to <code>{ "std.mem.forget(move x)" }</code>, which leaks it on purpose</li>
+	</ul>
+	<p><code>{ "Allocator.alloc(T, n)" }</code> is refused where <code>T</code> has something to release, since assigning to an item would drop whatever the memory held. <code>{ "alloc_uninit" }</code> gives a pointer to write through.</p>
+	<h2>Seeing It</h2>
+	<ul>
+		<li><code>{ "defer std.drop(move x)" }</code> beside the declaration of <code>x</code> is the warning <code>redundant-drop</code>, with a fix that removes it</li>
+		<li>The language server shows what each <code>{ "}" }</code> drops with the inlay hint <code>drops</code>, which is off until it is asked for. A name with a <code>?</code> goes only where nothing moved it first</li>
+		<li><code>{ "--emit-uir" }</code> writes out every drop</li>
+	</ul>
+}

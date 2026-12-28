@@ -113,6 +113,34 @@ TEST_CASE("A field is moved out of a type that only holds what it drops") {
             43);
 }
 
+TEST_CASE("A `defer` that only drops what its scope drops anyway warns, with a fix") {
+    const auto                 warned{[](std::string_view body) {
+        mod::memory_loader loader;
+        loader.add(helpers::TEST_FILENAME, fmt::format("{}{}", PRELUDE, body));
+        return helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {.testing = true}, {});
+    }};
+    constexpr std::string_view body{"pub const run = fn(): i32 {\n    let a = open(1);\n"
+                                    "    defer builtin.drop(move a);\n    return a.fd;\n};\n"};
+    const auto                 found{warned(body)};
+    helpers::check_errors<sema::diagnostic>(found.errors);
+    REQUIRE(found.warnings.size() == 1);
+    const auto& warning{*found.warnings.begin()};
+    CHECK(warning.get_error() == error::REDUNDANT_DROP);
+    REQUIRE(warning.get_fixes().size() == 1);
+    CHECK(helpers::edited(fmt::format("{}{}", PRELUDE, body), warning.get_fixes()[0].edits) ==
+          fmt::format("{}pub const run = fn(): i32 {{\n    let a = open(1);\n    \n"
+                      "    return a.fd;\n}};\n",
+                      PRELUDE));
+
+    // Sooner than its own scope would, or not only a drop
+    CHECK(warned("pub const run = fn(): void {\n    let a = open(1);\n    {\n"
+                 "        defer builtin.drop(move a);\n    }\n};\n")
+              .warnings.empty());
+    CHECK(warned("pub const run = fn(n: &mut i32): void {\n    let a = open(1);\n"
+                 "    defer {\n        n += 1;\n        builtin.drop(move a);\n    }\n};\n")
+              .warnings.empty());
+}
+
 TEST_CASE("Only the compiler calls `drop`") {
     constexpr auto DIRECT{error::DIRECT_DROP_CALL};
     rejects("pub const run = fn(): void { let mut a = open(1); a.drop(); };\n", DIRECT, 0, 56);
