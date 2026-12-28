@@ -2225,6 +2225,27 @@ class definedness {
         return stdx::none;
     }
 
+    // Whether an open range beside `iterables` counts `len` of them, or a slice's, however many
+    [[nodiscard]] auto counts_items(gsl::span<const ref> iterables, usize len) const -> bool {
+        return std::ranges::any_of(iterables, [&](ref walked) {
+            if (const auto made{as_inst(walked)}; made && mod_.tag_of(*made) == tag::range) {
+                auto       bounds{a_.record(*made)};
+                const auto lo{bounds.ref_field()};
+                const auto hi{bounds.ref_field()};
+                const auto first{lo ? constant_index(*lo) : usize{0}};
+                const auto end{hi ? constant_index(*hi) : stdx::none};
+                const bool inclusive{(bounds.u32_field() & flags::INCLUSIVE) != 0};
+                return !inclusive && first && end && *end >= *first && *end - *first == len;
+            }
+            const auto type{a_.type_owned(walked)};
+            const auto pointee{type ? types::pointee_of(*type) : stdx::none};
+            const auto held{pointee ? pointee : type};
+            if (!held) { return false; }
+            const auto arr{held->get_data().as_opt<types::array>()};
+            return arr ? arr->len.known() == len : held->get_kind() == types::type_kind::SLICE;
+        });
+    }
+
     // The array `store` writes at a counter of a range over its whole length
     [[nodiscard]] auto element_filled(inst_id                              store,
                                       gsl::span<const ref>                 iterables,
@@ -2242,13 +2263,14 @@ class definedness {
         const auto range{as_inst(iterables[counter->second])};
         if (!range || mod_.tag_of(*range) != tag::range) { return stdx::none; }
         auto       bounds{a_.record(*range)};
-        const auto lo{*bounds.ref_field()};
-        const auto hi{*bounds.ref_field()};
+        const auto lo{bounds.ref_field()};
+        const auto hi{bounds.ref_field()};
         const auto arr{a_.type_owned(array)};
         const auto shape{arr ? elements_of(*arr) : stdx::none};
         const bool inclusive{(bounds.u32_field() & flags::INCLUSIVE) != 0};
-        if (inclusive || constant_index(lo) != usize{0} || !shape || !shape->len ||
-            constant_index(hi) != shape->len) {
+        const bool from_zero{!lo || constant_index(*lo) == usize{0}};
+        if (inclusive || !from_zero || !shape || !shape->len ||
+            !(hi ? constant_index(*hi) == shape->len : counts_items(iterables, *shape->len))) {
             return stdx::none;
         }
 

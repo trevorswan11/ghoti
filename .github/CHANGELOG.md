@@ -2643,3 +2643,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `MOVE_ONLY_COPY` on a capture such as `|x|` offers to borrow instead, as `|&x|`
 - A field whose type an `if` picks, such as `if (Z) [:0]'r u8 else []'r u8`, takes its region from the arms when they agree
 - The types a package's `ghoti.gh` is checked against say how long their text lives, so a package no longer warns about them under `-W regions=warn`
+- Filling an array by a loop over a slice or an array, as in `for (v, 0..) |x, i| { out[i] = x; }`, no longer crashes the compiler (#1711). It counts as writing the whole array where what it walks is as long, or is a slice
