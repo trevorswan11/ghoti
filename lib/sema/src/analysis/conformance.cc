@@ -24,6 +24,7 @@
 #include "markers.hh"
 #include "members.hh"
 #include "module/sema/error.hh"
+#include "region_slots.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
@@ -890,6 +891,56 @@ auto comp::conformance::type_misfit(impl_instance&          applied,
     return stdx::none;
 }
 
+auto comp::conformance::check_regions(impl_instance&          applied,
+                                      const nominal&          iface,
+                                      const interface_method& method,
+                                      const unit&             u,
+                                      const source&           at) -> void {
+    const auto member{comp::impls{c_}.impl_member(applied, method.name, at)};
+    const auto ref{member && *member ? (*member)->as_opt<function_ref>() : stdx::none};
+    if (!ref || !ref->fn->bindings.empty()) { return; }
+    const auto&        fn{*ref->fn};
+    comp::region_slots regions{c_};
+    // The types were found to be the same, so only what the two say of them can differ
+    const auto given{regions.signature_of(fn)};
+    const auto required{regions.signature_of(comp::written_signature{
+        .owner     = iface.owner,
+        .func      = method.func,
+        .params    = {fn.params.begin(), fn.params.end()},
+        .result    = fn.generator ? fn.generator->type.get() : fn.return_type.get(),
+        .infers    = fn.infers_return || fn.generator,
+        .self_type = *applied.target,
+    })};
+    const auto misfit{comp::region_slots::unmet_requirement(given, required)};
+    if (!misfit) { return; }
+
+    const auto& m{*u.uir};
+    const auto  name{[&](usize param) {
+        record_reader rec{m, m.data_of(given.params[param].inst).pl.extra};
+        return rec.str_field();
+    }};
+    const auto  shown{c_.ctx_.type_display_name(*iface.type)};
+    c_.report_warning(
+        u,
+        at,
+        sema::error::UNDECLARED_OUTLIVES,
+        misfit->kept_by
+            ? fmt::format("`{}` keeps what `{}` borrows in `{}`, which `{}` doesn't say, so a call "
+                          "through it can't know",
+                          method.name,
+                          name(misfit->param),
+                          name(*misfit->kept_by),
+                          shown)
+            : fmt::format("The result of `{}` borrows from `{}`, which `{}` doesn't say, so a call "
+                          "through it can't know",
+                          method.name,
+                          name(misfit->param),
+                          shown),
+        {c_.located_note(*iface.owner,
+                         iface.owner->uir->src_of(method.func),
+                         fmt::format("`{}` declares `{}` here", shown, method.name))});
+}
+
 auto comp::conformance::check_written_twice(impl_instance& applied, const body_method& own)
     -> void {
     const auto& m{*own.owner->owner->uir};
@@ -1097,6 +1148,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
             continue;
         }
         if (written_decl && body) { check_written_twice(applied, *body); }
+        check_regions(applied, *iface, method, mu, method_src);
     }
 
     // Every required associated type is bound by the impl or defaulted by the interface

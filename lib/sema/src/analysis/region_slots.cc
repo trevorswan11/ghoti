@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <gsl/pointers>
@@ -22,6 +23,8 @@
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
 #include "syntax/builtins.hh"
+#include "types/conversions.hh"
+#include "types/kinds.hh"
 #include "types/type.hh"
 
 namespace ghoti::sema::analysis::comp {
@@ -44,6 +47,79 @@ struct func_record {
 
 [[nodiscard]] auto writes_through(const types::type& t) -> bool {
     return !t.is_constant() || t.is_poly();
+}
+
+// What a constructor written as `inst` is declared as, through aliases of it, empty when unknown
+[[nodiscard]] auto name_behind(const module_t& m, inst_id inst) -> std::string_view {
+    ankerl::unordered_dense::set<inst_id> seen;
+    while (seen.insert(inst).second) {
+        if (m.tag_of(inst) == tag::field_val) {
+            record_reader rec{m, m.data_of(inst).pl.extra};
+            return rec.skip_ref().str_field();
+        }
+        if (m.tag_of(inst) != tag::decl_val) { return {}; }
+        const auto& d{m.decl_at(decl_id{m.data_of(inst).un.aux})};
+        const auto  value{yielded(m, m.body(d.value_body))};
+        const auto  next{value ? as_inst(*value) : stdx::none};
+        const bool  alias{next &&
+                          (m.tag_of(*next) == tag::decl_val || m.tag_of(*next) == tag::field_val)};
+        if (!alias) { return m.string(d.name); }
+        inst = *next;
+    }
+    return {};
+}
+
+// The call of a constructor that a name such as `const Guard = MutexGuard(T, L)` stands for
+[[nodiscard]] auto alias_of(const module_t& m, inst_id name) -> stdx::option<ref> {
+    const auto& d{m.decl_at(decl_id{m.data_of(name).un.aux})};
+    if (!d.has(decl_flags::CONSTANT) || !d.value_body) { return stdx::none; }
+    const auto value{yielded(m, m.body(d.value_body))};
+    const auto made{value ? as_inst(*value) : stdx::none};
+    const bool calls{made && (m.tag_of(*made) == tag::call || m.tag_of(*made) == tag::field_call)};
+    return calls ? value : stdx::none;
+}
+
+// Whether a call of `name` is what made `n`, rather than one that only gives it back
+[[nodiscard]] auto names_maker(std::string_view name, const nominal& n) -> bool {
+    if (name.empty() || !n.creator) { return name.empty(); }
+    const auto& m{*n.creator->owner->uir};
+    return m.string(m.decl_at(n.creator->decl).name) == name;
+}
+
+// Whether `a.b.c` starts from what a builtin gives, as `@typeInfo(T).slice.child` does
+[[nodiscard]] auto is_computed(const module_t& m, inst_id inst) -> bool {
+    while (m.tag_of(inst) == tag::field_val) {
+        record_reader rec{m, m.data_of(inst).pl.extra};
+        const auto    object{as_inst(*rec.ref_field())};
+        if (!object) { return false; }
+        inst = *object;
+    }
+    return m.tag_of(inst) == tag::builtin;
+}
+
+// What a reference or a slice borrows
+[[nodiscard]] auto borrowed_by(const types::type& t) -> stdx::option<const types::type&> {
+    const auto& data{t.get_data()};
+    if (const auto borrow{data.as_opt<types::reference>()}) { return borrow->underlying; }
+    if (const auto view{data.as_opt<types::slice>()}) { return view->underlying; }
+    return stdx::none;
+}
+
+using type_set = ankerl::unordered_dense::set<gsl::not_null<const types::type*>>;
+
+// Whether a value of `t` has a `mut` field anywhere in it but in what was `seen`
+[[nodiscard]] auto holds_mut_field(const types::type& t, type_set& seen) -> bool {
+    if (!seen.insert(&t).second) { return false; }
+    const auto& data{t.get_data()};
+    if (const auto array{data.as_opt<types::array>()}) {
+        return holds_mut_field(array->underlying, seen);
+    }
+    const auto st{data.as_opt<types::struct_t>()};
+    if (st && st->has_mutable_field()) { return true; }
+    const auto un{data.as_opt<types::union_t>()};
+    const auto fields{st ? st->fields : un ? un->fields : decltype(st->fields){}};
+    return std::ranges::any_of(
+        fields, [&](const auto& field) { return field && holds_mut_field(*field, seen); });
 }
 
 [[nodiscard]] auto func_of(const module_t& m, inst_id func) -> func_record {
@@ -130,8 +206,58 @@ auto region_slots::argument_types(const nominal& n)
 auto region_slots::type_arguments(const nominal& n)
     -> std::vector<gsl::not_null<const types::type*>> {
     std::vector<gsl::not_null<const types::type*>> out;
-    for (const auto& type : argument_types(n)) {
+    // A type declared inside a constructed one reads that one's arguments
+    stdx::option<const nominal&> made{n};
+    while (made && !made->creator) {
+        made = made->enclosing ? stdx::option<const nominal&>{*made->enclosing} : stdx::none;
+    }
+    if (!made) { return out; }
+    for (const auto& type : argument_types(*made)) {
         if (type) { out.emplace_back(type.raw()); }
+    }
+    return out;
+}
+
+auto region_slots::parts_holding(const types::type& t, usize index)
+    -> std::vector<std::pair<gsl::not_null<const types::type*>, usize>> {
+    std::vector<std::pair<gsl::not_null<const types::type*>, usize>> out;
+    stdx::option<const types::type&>                                 at{t};
+    // Which of `inner`, one after the other, the slot lies in
+    const auto enter{[&](const auto& inner) {
+        at.reset();
+        for (const auto& part : inner) {
+            const auto count{slots_of(*part).size()};
+            if (index < count) {
+                at.emplace(*part);
+                return;
+            }
+            index -= count;
+        }
+    }};
+    while (at) {
+        out.emplace_back(at.raw(), index);
+        const auto& data{at->get_data()};
+        if (const auto array{data.as_opt<types::array>()}) {
+            at.emplace(array->underlying);
+        } else if (const auto pointee{borrowed_by(*at)}) {
+            if (index == 0) { break; }
+            --index;
+            at.emplace(*pointee);
+        } else if (const auto st{data.as_opt<types::struct_t>()}; st && st->is_anonymous) {
+            std::vector<gsl::not_null<const types::type*>> fields;
+            for (const auto& field : st->fields) {
+                if (field) { fields.emplace_back(field.raw()); }
+            }
+            enter(fields);
+        } else if (const auto n{c_.nominal_of(*at)}) {
+            const auto own{declared_count(*n) +
+                           (borrows_unnamed(*n) != hidden_borrow::NONE ? 1UZ : 0UZ)};
+            if (index < own) { break; }
+            index -= own;
+            enter(type_arguments(*n));
+        } else {
+            break;
+        }
     }
     return out;
 }
@@ -186,15 +312,11 @@ auto region_slots::add_slots(const types::type& t, std::vector<region_slot>& out
     using types::type_kind;
     const auto& data{t.get_data()};
     switch (t.get_kind()) {
-    case type_kind::REFERENCE:
-        out.emplace_back<region_slot>({.what = slot_kind::BORROW, .is_mutable = writes_through(t)});
-        return add_slots(data.as<types::reference>().underlying, out);
-    case type_kind::SLICE:
-        out.emplace_back<region_slot>({.what = slot_kind::BORROW, .is_mutable = writes_through(t)});
-        return add_slots(data.as<types::slice>().underlying, out);
-    case type_kind::ARRAY:  return add_slots(data.as<types::array>().underlying, out);
+    case type_kind::REFERENCE: return add_borrow(t, data.as<types::reference>().underlying, out);
+    case type_kind::SLICE:     return add_borrow(t, data.as<types::slice>().underlying, out);
+    case type_kind::ARRAY:     return add_slots(data.as<types::array>().underlying, out);
     case type_kind::STRUCT:
-    case type_kind::UNION:  break;
+    case type_kind::UNION:     break;
     case type_kind::CLOSURE:
         for (const auto& capture : data.as<types::closure_t>().captures) {
             add_slots(*capture.storage_type, out);
@@ -230,6 +352,19 @@ auto region_slots::add_slots(const types::type& t, std::vector<region_slot>& out
     for (const auto arg : type_arguments(*n)) { add_slots(*arg, out); }
 }
 
+auto region_slots::add_borrow(const types::type&        t,
+                              const types::type&        reached,
+                              std::vector<region_slot>& out) -> void {
+    const auto own{out.size()};
+    type_set   seen;
+    // A `mut` field is written through a read-only borrow too
+    out.emplace_back<region_slot>(
+        {.what       = slot_kind::BORROW,
+         .is_mutable = writes_through(t) || holds_mut_field(reached, seen)});
+    add_slots(reached, out);
+    out[own].reaches = static_cast<u32>(out.size() - own - 1);
+}
+
 auto region_slots::term_of(const unit& u, const uir::region_ref& region) -> region_term {
     switch (region.kind) {
     case uir::region_kind::STATIC: return {.what = term_kind::STATIC};
@@ -243,7 +378,10 @@ auto region_slots::term_of(const unit& u, const uir::region_ref& region) -> regi
 
 auto region_slots::fill(region_term::kind what, const types::type& t, std::vector<region_term>& out)
     -> void {
-    out.resize(out.size() + slots_of(t).size(), region_term{.what = what});
+    const auto count{slots_of(t).size()};
+    for (usize i{0}; i < count; ++i) {
+        out.emplace_back<region_term>({.what = what, .index = static_cast<u32>(i), .type = t});
+    }
 }
 
 auto region_slots::hold(const types::type& t, std::vector<region_term>& out) -> void {
@@ -304,6 +442,18 @@ auto region_slots::field_terms(const nominal& n, usize field) -> std::vector<reg
     rec.skip_str();
     if (t == tag::struct_decl) { rec.skip_u32(); }
     read_body({.u = n.owner, .self = n}, rec.body_field(), type, out);
+
+    // A computed field type may still be made of what the type's own arguments hold
+    const auto given{type_arguments(n)};
+    for (auto& term : out) {
+        if (term.what != term_kind::LOST || !term.type) { continue; }
+        for (const auto& [part, index] : parts_holding(*term.type, term.index)) {
+            if (std::ranges::contains(given, part)) {
+                term = {.what = term_kind::HELD, .index = static_cast<u32>(index), .type = *part};
+                break;
+            }
+        }
+    }
     return out;
 }
 
@@ -357,15 +507,32 @@ auto region_slots::read_nominal(const reading&            in,
 
     const auto declared{declared_count(n)};
     for (usize i{0}; i < declared; ++i) {
-        out.emplace_back(regions.size() == declared ? term_of(*in.u, regions[i]) : region_term{});
+        out.emplace_back(regions.size() == declared ? term_of(*in.u, regions[i])
+                         // A type takes all of its regions or none
+                         : declared == 1 ? region_term{.at = named}
+                                         : region_term{});
     }
-    if (borrows_unnamed(n) != hidden_borrow::NONE) { out.emplace_back(region_term{}); }
+    if (borrows_unnamed(n) != hidden_borrow::NONE) {
+        out.emplace_back<region_term>({.unnamed = true});
+    }
 
     // A type argument is written at its own place among those that are values
     if (const auto given{argument_types(n)}; !args.empty() && given.size() == args.size()) {
         for (usize i{0}; i < given.size(); ++i) {
             if (given[i]) { read(in, args[i], *given[i], out); }
         }
+        return;
+    }
+    // An alias of a constructor, `Result(T)` for `std.Result(T, Error)`, takes other arguments
+    if (!args.empty()) {
+        out.resize(start);
+        return fill(term_kind::LOST, *n.type, out);
+    }
+    // Beside a type nested in the same one, what that one's arguments hold is one and the same
+    if (!n.creator && n.enclosing && in.self &&
+        (in.self->type == n.enclosing->type ||
+         (in.self->enclosing && in.self->enclosing->type == n.enclosing->type))) {
+        for (const auto arg : type_arguments(n)) { hold(*arg, out); }
         return;
     }
     out.resize(start + slots_of(*n.type).size());
@@ -385,7 +552,8 @@ auto region_slots::read(const reading&            in,
     const auto& data{t.get_data()};
     const auto  borrow{[&] {
         const auto regions{m.regions_named_by(*inst)};
-        out.emplace_back(regions.empty() ? region_term{} : term_of(*in.u, regions.front()));
+        out.emplace_back(regions.empty() ? region_term{.at = *inst}
+                                         : term_of(*in.u, regions.front()));
     }};
     const auto  part{[&](bool second = false) {
         record_reader rec{m, m.data_of(*inst).pl.extra};
@@ -426,26 +594,46 @@ auto region_slots::read(const reading&            in,
         const auto n{c_.nominal_of(t)};
         if (!n) { break; }
         record_reader rec{m, m.data_of(*inst).pl.extra};
-        rec.skip_ref().skip_ref();
+        const auto    called{as_inst(*rec.ref_field())};
+        if (called && !names_maker(name_behind(m, *called), *n)) { break; }
+        rec.skip_ref();
         return read_nominal(in, *inst, *n, rec.refs_field(), out);
     }
     case tag::field_call: {
         const auto n{c_.nominal_of(t)};
         if (!n) { break; }
         record_reader rec{m, m.data_of(*inst).pl.extra};
-        rec.skip_ref().skip_str().skip_u32().skip_ref();
+        rec.skip_ref();
+        if (!names_maker(rec.str_field(), *n)) { break; }
+        rec.skip_u32().skip_ref();
         return read_nominal(in, *inst, *n, rec.refs_field(), out);
     }
     case tag::decl_val: {
-        if (const auto n{c_.nominal_of(t)}) { return read_nominal(in, *inst, *n, {}, out); }
+        const auto aliased{alias_of(m, *inst)};
+        const auto n{c_.nominal_of(t)};
+        if (n && (!aliased || !m.regions_named_by(*inst).empty())) {
+            return read_nominal(in, *inst, *n, {}, out);
+        }
+        if (aliased) {
+            const auto start{out.size()};
+            read(in, *aliased, t, out);
+            for (auto& term : gsl::span{out}.subspan(start)) { term.at.reset(); }
+            return;
+        }
         // An alias such as `const Text = []'static u8` says what its own type does
         const auto& d{m.decl_at(decl_id{m.data_of(*inst).un.aux})};
         if (!d.has(decl_flags::CONSTANT) || !d.value_body) { break; }
         const auto value{yielded(m, m.body(d.value_body))};
         if (!value || !as_inst(*value) || *value == written) { break; }
-        return read({.u = in.u}, *value, t, out);
+        const auto start{out.size()};
+        read({.u = in.u}, *value, t, out);
+        // Naming a region there would change every use of the alias
+        for (auto& term : gsl::span{out}.subspan(start)) { term.at.reset(); }
+        return;
     }
     case tag::field_val:
+        if (is_computed(m, *inst)) { break; }
+        [[fallthrough]];
     case tag::own_type:
         if (const auto n{c_.nominal_of(t)}) { return read_nominal(in, *inst, *n, {}, out); }
         break;
@@ -476,7 +664,14 @@ auto region_slots::read(const reading&            in,
         if (const auto n{c_.nominal_of(t)}; n && in.self && in.self->type == n->type) {
             return read_nominal(in, *inst, *n, {}, out);
         }
-        return hold(t, out);
+        {
+            const auto start{out.size()};
+            hold(t, out);
+            for (auto& term : gsl::span{out}.subspan(start)) {
+                term.outer = m.tag_of(*inst) == tag::capture;
+            }
+        }
+        return;
     default: break;
     }
     fill(term_kind::LOST, t, out);
@@ -504,26 +699,42 @@ class region_numbering {
 } // namespace
 
 auto region_slots::signature_of(const instance& fn) -> signature_regions {
+    const auto self{fn.self_type ? c_.nominal_of(*fn.self_type) : fn.scope};
+    return signature_of(written_signature{
+        .owner     = fn.owner,
+        .func      = fn.func,
+        .params    = {fn.params.begin(), fn.params.end()},
+        .result    = fn.generator ? fn.generator->type.get() : fn.return_type.get(),
+        .infers    = fn.infers_return || fn.generator,
+        .self      = self ? stdx::option<const nominal&>{*self} : stdx::none,
+        .self_type = fn.self_type ? stdx::option<const types::type&>{*fn.self_type} : stdx::none,
+        .impl      = fn.impl ? stdx::option<const impl_instance&>{*fn.impl} : stdx::none,
+        .bindings  = fn.bindings,
+    });
+}
+
+auto region_slots::signature_of(const written_signature& fn) -> signature_regions {
     signature_regions out;
     region_numbering  numbering{out};
     const auto&       m{*fn.owner->uir};
     const auto        written{func_of(m, fn.func)};
-    const auto&       ret{fn.generator ? *fn.generator->type : *fn.return_type};
+    const auto&       ret{*fn.result};
+    const auto&       self{fn.self};
     out.result_slots = slots_of(ret);
 
-    const auto self{fn.self_type ? c_.nominal_of(*fn.self_type) : stdx::option<nominal&>{fn.scope}};
     std::vector<std::vector<region_term>> param_terms(written.params.size());
     reading                               in{
         .u = fn.owner, .impl = fn.impl, .params = written.params, .param_terms = param_terms};
     if (self) { in.self = *self; }
 
-    // A closure takes its environment first, and a compile-time parameter takes no slot at all
-    usize gir{fn.env ? 1UZ : 0UZ};
+    // A compile-time parameter takes no slot at all
+    usize gir{0};
     for (usize i{0}; i < written.params.size(); ++i) {
         const bool runtime{i >= fn.bindings.size() || fn.bindings[i].has_slot};
         const auto param{param_of(m, written.params[i])};
         auto&      terms{param_terms[i]};
-        auto&      added{out.params.emplace_back()};
+        auto&      added{
+            out.params.emplace_back<signature_regions::parameter>({.inst = written.params[i]})};
         if (!runtime || gir >= fn.params.size()) { continue; }
         if (i < fn.bindings.size() && fn.bindings[i].pack_size) {
             // A pack borrows wherever any of its values does
@@ -539,11 +750,12 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
             continue;
         }
         const auto& type{*fn.params[gir++]};
+        added.type.emplace(type);
         added.slots = slots_of(type);
         if (param.is_self && fn.self_type) {
             if (type.get_kind() == types::type_kind::REFERENCE) {
                 const auto regions{m.regions_named_by(written.params[i])};
-                terms.emplace_back(regions.empty() ? region_term{}
+                terms.emplace_back(regions.empty() ? region_term{.at = written.params[i]}
                                                    : term_of(*fn.owner, regions.front()));
             }
             if (type.get_kind() != types::type_kind::POINTER) {
@@ -558,12 +770,20 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
     }
 
     std::vector<region_term> result;
-    if (fn.infers_return || fn.generator) {
+    if (fn.infers) {
         fill(term_kind::LOST, ret, result);
     } else {
         read_body(in, written.ret, ret, result);
     }
     result.resize(out.result_slots.size(), region_term{.what = term_kind::LOST});
+    const auto taken{[&](const region_term& term) {
+        return std::ranges::any_of(
+            out.regions, [&](const region_term& known) { return known.same_region(term); });
+    }};
+    // What a type hides has to come from an argument when no argument is of that type
+    for (auto& term : result) {
+        if (term.what == term_kind::HIDDEN && !taken(term)) { term = {}; }
+    }
 
     // What an unwritten result borrows from: the receiver, else every argument that borrows
     const bool has_self{!written.params.empty() && param_of(m, written.params.front()).is_self};
@@ -598,16 +818,81 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
         }
         return all;
     }};
+    // An associated type may borrow what `self` holds, but not the borrow of `self` this call takes
+    const auto held_by_arguments{[&] {
+        std::vector<u32> all;
+        for (const auto& param : out.params) {
+            const bool receiver{has_self && &param == &out.params.front() &&
+                                param.slots.size() > 1 &&
+                                param.slots.front().what == slot_kind::BORROW};
+            for (usize s{receiver ? 1UZ : 0UZ}; s < param.regions.size(); ++s) {
+                if (!std::ranges::contains(all, param.regions[s])) {
+                    all.emplace_back(param.regions[s]);
+                }
+            }
+        }
+        return all;
+    }};
+    // A computed type that some argument has or reaches too borrows what that argument does
+    const auto computed{[&](const region_term& term, const region_slot& slot) {
+        std::vector<std::vector<std::pair<gsl::not_null<const types::type*>, usize>>> held;
+        std::vector<u32>                                                              regions;
+        for (usize i{0}, at{0}; i < out.params.size() && at < fn.params.size(); ++i) {
+            const bool runtime{i >= fn.bindings.size() || fn.bindings[i].has_slot};
+            const bool packed{i < fn.bindings.size() && fn.bindings[i].pack_size};
+            if (packed) { at += *fn.bindings[i].pack_size; }
+            if (!runtime || packed) { continue; }
+            const auto& type{*fn.params[at++]};
+            for (usize s{0}; s < out.params[i].regions.size(); ++s) {
+                held.emplace_back(parts_holding(type, s));
+                regions.emplace_back(out.params[i].regions[s]);
+            }
+        }
+
+        // The largest part they share says the most
+        if (term.type) {
+            for (const auto& [part, index] : parts_holding(*term.type, term.index)) {
+                std::vector<u32> alike;
+                for (usize i{0}; i < held.size(); ++i) {
+                    if (std::ranges::any_of(held[i], [&](const auto& other) {
+                            return index == other.second &&
+                                   types::is_same_unqualified(*part, *other.first);
+                        })) {
+                        alike.emplace_back(regions[i]);
+                    }
+                }
+                if (!alike.empty()) { return alike; }
+            }
+        }
+        // Otherwise nothing was written for it
+        if (!fn.infers && slot.what != slot_kind::ERASED) { return borrowed_from(slot.is_mutable); }
+        return everything();
+    }};
     for (usize i{0}; i < result.size(); ++i) {
         const auto& slot{out.result_slots[i]};
-        out.result.emplace_back(result[i].what == term_kind::LOST ? everything()
+        out.result.emplace_back(result[i].what == term_kind::LOST ? computed(result[i], slot)
+                                : result[i].what == term_kind::HELD && !taken(result[i]) &&
+                                        (fn.required || (has_self && result[i].outer))
+                                    ? held_by_arguments()
                                 : result[i].what == term_kind::UNWRITTEN
                                     ? borrowed_from(slot.is_mutable)
                                     : std::vector{numbering.number(result[i])});
     }
 
+    out.result_terms = std::move(result);
+
     // `'b: 'a`, and through it whatever `'a` outlives
     out.outlives.resize(out.regions.size());
+
+    // What a borrow reaches is there for at least as long as the borrow
+    for (const auto& param : out.params) {
+        for (usize s{0}; s < param.slots.size(); ++s) {
+            for (usize i{s + 1}; i <= s + param.slots[s].reaches; ++i) {
+                if (param.regions[i] == param.regions[s]) { continue; }
+                out.outlives[param.regions[i]].emplace_back(param.regions[s]);
+            }
+        }
+    }
     const auto bound{
         [&](const unit& u, const uir::region_ref& longer, const uir::region_ref& shorter) {
             const auto find{[&](const uir::region_ref& region) {
@@ -652,6 +937,62 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
         }
     }
     return out;
+}
+
+auto region_slots::unmet_requirement(const signature_regions& given,
+                                     const signature_regions& required)
+    -> stdx::option<region_misfit> {
+    if (given.params.size() != required.params.size() ||
+        given.result.size() != required.result.size()) {
+        return stdx::none;
+    }
+    // Only what the requirement spells out can be gone against
+    const auto spelled{[](const region_term& term) {
+        return term.what != term_kind::LOST && term.what != term_kind::HELD &&
+               term.what != term_kind::HIDDEN;
+    }};
+    const auto reaches{[](const signature_regions& sig, u32 region, gsl::span<const u32> wanted) {
+        return std::ranges::any_of(wanted, [&](u32 to) { return sig.flows(region, to); });
+    }};
+    for (usize i{0}; i < given.params.size(); ++i) {
+        const auto& mine{given.params[i].regions};
+        const auto& theirs{required.params[i].regions};
+        if (mine.size() != theirs.size()) { return stdx::none; }
+        for (usize s{0}; s < mine.size(); ++s) {
+            for (usize r{0}; r < given.result.size(); ++r) {
+                if (given.result_terms[r].what == term_kind::LOST ||
+                    !spelled(required.result_terms[r])) {
+                    continue;
+                }
+                if (reaches(given, mine[s], given.result[r]) &&
+                    !reaches(required, theirs[s], required.result[r])) {
+                    return region_misfit{.param = i, .kept_by = stdx::none};
+                }
+            }
+        }
+
+        // What another argument the method may write to is said to keep
+        for (usize k{0}; k < given.params.size(); ++k) {
+            const auto& keeper{given.params[k]};
+            const bool  writes{!keeper.slots.empty() &&
+                               keeper.slots.front().what == slot_kind::BORROW &&
+                               keeper.slots.front().is_mutable};
+            if (k == i || !writes || keeper.regions.size() != required.params[k].regions.size()) {
+                continue;
+            }
+            for (usize s{0}; s < mine.size(); ++s) {
+                for (usize t{1}; t < keeper.regions.size(); ++t) {
+                    const auto into{required.params[k].regions[t]};
+                    if (spelled(required.regions[into]) && spelled(required.regions[theirs[s]]) &&
+                        given.flows(mine[s], keeper.regions[t]) &&
+                        !required.flows(theirs[s], into)) {
+                        return region_misfit{.param = i, .kept_by = k};
+                    }
+                }
+            }
+        }
+    }
+    return stdx::none;
 }
 
 auto region_slots::known_signature(const instance& fn) -> stdx::option<const signature_regions&> {

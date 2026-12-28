@@ -1713,6 +1713,8 @@ class analyzer {
     // The call instruction being analyzed, and the function each call reached
     stdx::option<inst_id>                                           calling_;
     ankerl::unordered_dense::map<inst_id, gsl::not_null<instance*>> callees_;
+    // The interface's method a call through `dyn` or a bound goes by, which no instance stands for
+    ankerl::unordered_dense::map<inst_id, required_call> required_calls_;
     // Whether a `move` is reading its operand, which may take a pinned value out of its place
     bool moving_{false};
     // The branch in front of each copy of an `errdefer` that may be skipped

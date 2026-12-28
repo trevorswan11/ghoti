@@ -854,10 +854,10 @@ pub const Executor = interface {
 
         /// Returns a future that waits for the in-flight overlapped call for `op`.
         /// Increments the loop's pending I/O count; the call must already be started.
-        pub const completed = fn(
-            &self,
-            op: &mut poller_impl.Completion,
-        ): poller_impl.Completed {
+        pub const completed = fn<'op>(
+            &'op self,
+            op: &'op mut poller_impl.Completion,
+        ): poller_impl.Completed<'op> {
             op.counted = true;
             self.poller.waiting += 1;
             return poller_impl.waiting_for(self, op);

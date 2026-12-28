@@ -667,7 +667,7 @@ auto parser::peek_error(syntax::token_type_t expected) -> syntax::diagnostic {
         const source_location after{current_token_.line,
                                     current_token_.column + current_token_.slice.size()};
         error.with_fix(fmt::format("Insert missing '{}'", spelling),
-                       {{.span = source_span::point(after), .replacement = std::string{spelling}}},
+                       {{.span = {after, after}, .replacement = std::string{spelling}}},
                        fix_applicability::MACHINE);
     }
     return error;

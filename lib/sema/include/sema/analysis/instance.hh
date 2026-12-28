@@ -120,6 +120,15 @@ struct generator_info {
     frame_kind kind{frame_kind::GEN};
 };
 
+// An interface's method as a call through `dyn` or a bound sees it, `self`'s type first
+struct required_call {
+    gsl::not_null<const unit*>                     owner;
+    inst_id                                        func;
+    std::vector<gsl::not_null<const types::type*>> params;
+    gsl::not_null<const types::type*>              result;
+    gsl::not_null<const types::type*>              self_type;
+};
+
 // A function's signature, and the GIR function its body is analyzed into
 struct instance {
     gsl::not_null<const unit*>  owner;

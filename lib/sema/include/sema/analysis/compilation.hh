@@ -479,7 +479,8 @@ class compilation {
                         const source&                src,
                         sema::error                  code,
                         std::string                  message,
-                        std::vector<diagnostic_note> notes = {}) -> void;
+                        std::vector<diagnostic_note> notes = {},
+                        std::vector<diagnostic_fix>  fixes = {}) -> void;
     // A `@compileLog` message, once a site and text however often the code holding it is analyzed
     auto report_log(const unit& u, const source& src, std::string message) -> void;
 

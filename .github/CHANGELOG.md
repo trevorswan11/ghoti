@@ -2579,3 +2579,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A borrow used or returned after what it borrows is gone warns, `BORROW_OUTLIVED`, in a new `-W` family `regions` (#1657). It follows a borrow through locals, fields, literals, closures and calls, whose signatures say what a result borrows from
     - It ends when the block declaring the value does, when the value is moved, and for what a union, `Option` or `Result` holds, when that is given another value
     - Any number of `&mut` to one value stays fine, and nothing behind a raw pointer is checked
+    - A body that returns or keeps a borrow its signature says nothing of is `UNDECLARED_OUTLIVES` (#1658), with a fix that names the region or adds the bound. Keeping a local's borrow where the caller sees it is `BORROW_OUTLIVED`
+    - What a borrow reaches is there for at least as long as the borrow, so `peek(&self): []u8` may return the parser's own `[]'r u8`
+    - An impl's method may not borrow for longer than its interface says, and a call through `dyn` or a bound goes by the interface
+    - A closure's result may borrow from what it captured, unless its signature names a region
+- Fixed: a fix that inserts text, such as "Insert missing `;`", replaced the character after it as well

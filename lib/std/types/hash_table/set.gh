@@ -257,14 +257,17 @@ const HashTable = table_.HashTable;
         /// Returns an iterator over the values in `self` but not in `other`.
         ///
         /// Neither set may change while the iterator is in use.
-        pub const difference = fn(&self, other: &Self): Difference(K, H) {
+        pub const difference = fn<'s>(&'s self, other: &'s Self): Difference<'s>(K, H) {
             return .{ .inner = self.table.iter(), .other = other };
         };
 
         /// Returns an iterator over the values in exactly one of `self` and `other`.
         ///
         /// Neither set may change while the iterator is in use.
-        pub const symmetric_difference = fn(&self, other: &Self): SymmetricDifference(K, H) {
+        pub const symmetric_difference = fn<'s>(&'s self, other: &'s Self): SymmetricDifference<'s>(
+            K,
+            H
+        ) {
             return .{ .first = self.difference(other), .second = other.difference(self) };
         };
 
@@ -272,7 +275,7 @@ const HashTable = table_.HashTable;
         /// set.
         ///
         /// Neither set may change while the iterator is in use.
-        pub const intersection = fn(&self, other: &Self): Intersection(K, H) {
+        pub const intersection = fn<'s>(&'s self, other: &'s Self): Intersection<'s>(K, H) {
             if (self.len() <= other.len()) {
                 return .{ .inner = self.table.iter(), .other = other };
             }
@@ -283,7 +286,7 @@ const HashTable = table_.HashTable;
         /// iterating over the larger set first.
         ///
         /// Neither set may change while the iterator is in use.
-        pub const @"union" = fn(&self, other: &Self): Union(K, H) {
+        pub const @"union" = fn<'s>(&'s self, other: &'s Self): Union<'s>(K, H) {
             if (self.len() >= other.len()) {
                 return .{ .first = self.iter(), .second = other.difference(self) };
             }
@@ -1050,12 +1053,12 @@ pub const VacantEntry = fn(comptime K: type): type {
 };
 
 /// Iterator over every value of a `HashSet`, from `HashSet.iter`.
-pub const Iter = fn(comptime K: type): type {
+pub const Iter = fn<'s>(comptime K: type): type {
     return struct {
-        inner: table_.Iter(K, &K),
+        inner: table_.Iter(K, &'s K),
 
         /// Returns the next value.
-        pub const next = fn(&mut self): Option(&K) {
+        pub const next = fn(&mut self): Option(&'s K) {
             return self.inner.next();
         };
 
@@ -1108,13 +1111,13 @@ pub const ExtractIf = fn(comptime K: type): type {
 };
 
 /// Iterator over the values of one `HashSet` missing from another, from `HashSet.difference`.
-pub const Difference = fn(comptime K: type, comptime H: type): type {
+pub const Difference = fn<'s>(comptime K: type, comptime H: type): type {
     return struct {
-        inner: table_.Iter(K, &K),
-        other: &HashSet(K, H),
+        inner: table_.Iter(K, &'s K),
+        other: &'s HashSet(K, H),
 
         /// Returns the next value not present in the other set.
-        pub const next = fn(&mut self): Option(&K) {
+        pub const next = fn(&mut self): Option(&'s K) {
             for (&mut self.inner) |value| {
                 if (!self.other.has_value(value)) return .some(value);
             }
@@ -1129,13 +1132,13 @@ impl(K: type, H: type) std.Iterator for Difference(K, H) {
 
 /// Iterator over the values in exactly one of two `HashSet`s, from
 /// `HashSet.symmetric_difference`.
-pub const SymmetricDifference = fn(comptime K: type, comptime H: type): type {
+pub const SymmetricDifference = fn<'s>(comptime K: type, comptime H: type): type {
     return struct {
-        first: Difference(K, H),
-        second: Difference(K, H),
+        first: Difference<'s>(K, H),
+        second: Difference<'s>(K, H),
 
         /// Returns the next value present in exactly one of the sets.
-        pub const next = fn(&mut self): Option(&K) {
+        pub const next = fn(&mut self): Option(&'s K) {
             if (self.first.next()) |value| return .some(value);
             return self.second.next();
         };
@@ -1147,13 +1150,13 @@ impl(K: type, H: type) std.Iterator for SymmetricDifference(K, H) {
 }
 
 /// Iterator over the values in both of two `HashSet`s, from `HashSet.intersection`.
-pub const Intersection = fn(comptime K: type, comptime H: type): type {
+pub const Intersection = fn<'s>(comptime K: type, comptime H: type): type {
     return struct {
-        inner: table_.Iter(K, &K),
-        other: &HashSet(K, H),
+        inner: table_.Iter(K, &'s K),
+        other: &'s HashSet(K, H),
 
         /// Returns the next value present in both sets.
-        pub const next = fn(&mut self): Option(&K) {
+        pub const next = fn(&mut self): Option(&'s K) {
             for (&mut self.inner) |value| {
                 if (self.other.has_value(value)) return .some(value);
             }
@@ -1167,13 +1170,13 @@ impl(K: type, H: type) std.Iterator for Intersection(K, H) {
 }
 
 /// Iterator over the values in either of two `HashSet`s, each once, from `HashSet.union`.
-pub const Union = fn(comptime K: type, comptime H: type): type {
+pub const Union = fn<'s>(comptime K: type, comptime H: type): type {
     return struct {
-        first: Iter(K),
-        second: Difference(K, H),
+        first: Iter<'s>(K),
+        second: Difference<'s>(K, H),
 
         /// Returns the next value present in either set.
-        pub const next = fn(&mut self): Option(&K) {
+        pub const next = fn(&mut self): Option(&'s K) {
             if (self.first.next()) |value| return .some(value);
             return self.second.next();
         };

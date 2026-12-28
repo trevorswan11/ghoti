@@ -836,7 +836,12 @@ auto calls::call_with(instance&            target,
     const usize receiver{std::exchange(a_.receiver_first_, false) ? 1U : 0U};
     const auto  arg_index{
         [&](usize i) { return std::max<usize>(written_position(target, i) - receiver, 1); }};
-    if (a_.calling_) { a_.callees_.insert_or_assign(*a_.calling_, &target); }
+    // Working out the call's types may run type constructors, which don't take its place
+    if (a_.calling_ && target.comptime_only) {
+        a_.callees_.try_emplace(*a_.calling_, &target);
+    } else if (a_.calling_) {
+        a_.callees_.insert_or_assign(*a_.calling_, &target);
+    }
     if (target.env && a_.is_comptime()) { return a_.comp_.needs_runtime(a_.u_, src); }
     // A generator called at compile time is a frame whose body runs as it's resumed
     if (target.generator && a_.is_comptime()) {

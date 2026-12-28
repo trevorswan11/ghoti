@@ -40,6 +40,9 @@ auto check_astgen_against(std::string_view                  input,
                           const std::vector<mock_file>&     imports,
                           gsl::span<const sema::diagnostic> expected) -> void;
 
+// `source` once `edits` are made in it
+[[nodiscard]] auto edited(std::string_view source, gsl::span<const fix_edit> edits) -> std::string;
+
 struct sema_test_context {
     stdx::box<mod::memory_loader> loader;
     mod::module_manager           manager;

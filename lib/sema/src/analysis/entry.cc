@@ -624,7 +624,8 @@ auto comp::entry::is_discardable(instance& fn) -> bool {
     const auto& m{*fn.owner->uir};
     const auto& d{m.decl_at(fn.decl)};
     if (!fn.attributes) {
-        if (d.attrs_body && lists_discardable(m, m.body(*d.attrs_body))) { return true; }
+        // A closure's declaration is the one around it, whose attributes aren't its own
+        if (!fn.env && d.attrs_body && lists_discardable(m, m.body(*d.attrs_body))) { return true; }
         if (std::to_underlying(fn.func) != 0 && m.tag_of(fn.func) == tag::func) {
             record_reader rec{m, m.data_of(fn.func).pl.extra};
             rec.skip_body().skip_body().skip_body().skip_u32().skip_u32();
