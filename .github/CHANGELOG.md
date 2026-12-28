@@ -2681,3 +2681,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a global `^dyn I` that starts as `nullptr` crashed the compiler
 - `Box(T).from_owned_ptr(allocator, ptr)` takes a value built where it is by way of `Allocator.create`, for one too large to move through the stack, and `into_owned_ptr()` gives it back (#1742)
 - Fixed: a function whose result type is computed, as `@TypeOf(x)` is, could return what another argument borrows with no warning
+- `@[invalidates]` on a method or a `&mut` parameter says that a call may move or release what the value holds, as growing a list does. Using what was borrowed from its contents afterwards warns under `-W regions`, and so does a function that does this to its own `&mut` parameter without saying so. `@[releases]` ends such borrows too. A borrow of the value itself stays good
+    - std's containers, `Option.take` and `replace`, `std.mem.replace` and `swap`, `Drop.drop`, `Future.poll` and arena resets carry it. An impl has what its interface's method says

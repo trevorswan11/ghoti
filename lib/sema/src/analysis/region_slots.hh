@@ -83,6 +83,15 @@ struct signature_regions {
         stdx::option<const types::type&> type{}; // none for a pack
         std::vector<region_slot>         slots{};
         std::vector<u32>                 regions{}; // one per slot
+        // Whether a call ends what was borrowed from inside the argument
+        bool ends_contents{false};
+        // Whether it may do so by writing, which reaches what the argument borrows to write too
+        bool invalidates{false};
+
+        auto mark(u32 bit) -> void {
+            ends_contents = true;
+            invalidates   = invalidates || bit == uir::flags::PARAM_INVALIDATES;
+        }
     };
 
     // By UIR parameter, `self` first

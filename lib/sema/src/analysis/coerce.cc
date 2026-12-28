@@ -257,6 +257,9 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
         const auto  name{mod().string(mod().data_of(*literal).str)};
         const auto& call_src{src_of(call_inst)};
         const auto& name_src{src_of(*literal)};
+        // An argument waiting for its type is its own call, not the one it is given to
+        const auto outer{std::exchange(calling_, call_inst)};
+        const auto restore{gsl::finally([&] { calling_ = outer; })};
 
         // `.tag(x)` builds the variant `tag` of a tagged union, as `.{ .tag = x }` does
         if (kind == types::type_kind::UNION) {

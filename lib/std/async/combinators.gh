@@ -43,7 +43,10 @@ const no_outputs = fn(comptime Fs: type): Outputs(Fs, true) {
 };
 
 /// Takes every output, leaving `.none` in their place.
-const take_outputs = fn(comptime Fs: type, outputs: &mut Outputs(Fs, true)): Outputs(Fs, true) {
+const take_outputs = fn(
+    comptime Fs: type,
+    @[invalidates] outputs: &mut Outputs(Fs, true),
+): Outputs(Fs, true) {
     return std.mem.replace(outputs, no_outputs(Fs));
 };
 
@@ -77,13 +80,13 @@ pub const Ready = fn(comptime T: type): type {
         /// What it gives, until it has.
         value: Option(T),
 
-        pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
+        @[invalidates] pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
             _ = cx;
             return .ready(std.mem.replace(&mut self.value, .none).unwrap());
         };
 
         /// Already ready before cancellation, so it still returns its value
-        pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
+        @[invalidates] pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
             _ = cx;
             return .ready(std.mem.replace(&mut self.value, .none));
         };
@@ -246,7 +249,7 @@ pub const Race = fn(comptime Fs: type): type {
         /// Set once a future completes or the race is cancelled; remaining futures are cancelled
         decided: bool,
 
-        pub const poll = fn(&mut self, cx: &mut Context): Poll(Outputs(Fs, true)) {
+        @[invalidates] pub const poll = fn(&mut self, cx: &mut Context): Poll(Outputs(Fs, true)) {
             unroll for (0..count(Fs)) |i| {
                 if (!self.decided) {
                     match (self.futures[i].poll(cx)) {
@@ -265,7 +268,10 @@ pub const Race = fn(comptime Fs: type): type {
         };
 
         /// Cancels each unfinished future; returns the output tuple if any future produced a value
-        pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Outputs(Fs, true))) {
+        @[invalidates] pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Outputs(
+            Fs,
+            true,
+        ))) {
             self.decided = true;
             if (!self.cancel_rest(cx)) return .pending;
             unroll for (0..count(Fs)) |i| {

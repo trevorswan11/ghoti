@@ -268,7 +268,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
         };
 
         /// Drains queued jobs and joins all pool threads.
-        pub const finish = fn(&mut self): void {
+        @[invalidates] pub const finish = fn(&mut self): void {
             self.pool = .none;
         };
     };

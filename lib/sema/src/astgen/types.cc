@@ -544,9 +544,11 @@ auto generator::interface_decl(const source& src, const ast::interface_expr& wri
         };
         {
             const body_guard guard{*this, record.signature};
-            yields(
-                lower_function(method.signature, ast_.get_as<ast::function_expr>(method.signature)),
-                method.signature);
+            yields(lower_function(method.signature,
+                                  ast_.get_as<ast::function_expr>(method.signature),
+                                  stdx::none,
+                                  method.attributes),
+                   method.signature);
         }
         const auto& signature{ast_.get_as<ast::function_expr>(method.signature)};
         check_releases(method.attributes,
@@ -663,12 +665,21 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
     if (param.attributes && param.attributes->find(ast::attribute_kind::ESCAPING)) {
         bits |= flags::PARAM_ESCAPING;
     }
-    check_releases(param.attributes,
-                   param.explicit_type.transform([](auto type) { return type.get_modifier(); }),
-                   true);
+    // What `@TypeOf(x)` is shows only once it is evaluated
+    const auto call{param.explicit_type &&
+                            param.explicit_type->get_kind() == ast::explicit_type_kind::CALL
+                        ? ast_.get_as_opt<ast::call_expr>(*param.explicit_type)
+                        : stdx::none};
+    const bool computed{call && ast::node_id{call->function}.get_builtin()};
+    if (!computed) {
+        check_releases(param.attributes,
+                       param.explicit_type.transform([](auto type) { return type.get_modifier(); }),
+                       true);
+    }
     if (param.attributes && param.attributes->find(ast::attribute_kind::RELEASES)) {
         bits |= flags::PARAM_RELEASES;
     }
+    bits |= ending_flags(param.attributes);
 
     const auto added{add_pl(tag::param,
                             writer()
@@ -788,9 +799,10 @@ auto generator::write_where(
     for (const auto& [subject, bound] : bodies) { record.body_field(subject).body_field(bound); }
 }
 
-auto generator::lower_function(ast::node_id                        id,
-                               const ast::function_expr&           fn,
-                               stdx::option<const ast::decl_stmt&> decl) -> ref {
+auto generator::lower_function(ast::node_id                             id,
+                               const ast::function_expr&                fn,
+                               stdx::option<const ast::decl_stmt&>      decl,
+                               const stdx::option<ast::attribute_list>& member) -> ref {
     // An `async gen fn` both yields and awaits
     const bool generator{fn.kind == ast::function_kind::GEN ||
                          fn.kind == ast::function_kind::ASYNC_GEN};
@@ -840,12 +852,14 @@ auto generator::lower_function(ast::node_id                        id,
         const body_guard guard{*this, params};
         if (fn.self) {
             const auto name{name_of(fn.self->name)};
+            const auto ends{ending_flags(fn.attributes) |
+                            (decl ? ending_flags(decl->attributes) : 0U) | ending_flags(member)};
             const auto added{add_pl(tag::param,
                                     writer()
                                         .str_field(name)
                                         .body_field({})
                                         .body_field({})
-                                        .u32_field(flags::PARAM_SELF)
+                                        .u32_field(flags::PARAM_SELF | ends)
                                         .u32_field(static_cast<u32>(fn.self->modifier.get_raw())),
                                     fn.self->name)};
             if (fn.self->region) { name_region(added, *fn.self->region); }

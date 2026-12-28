@@ -637,6 +637,8 @@ auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& s
     const auto  object{TRY(resolve(object_ref, call_src))};
     const auto  owner{receiver_type(object)};
     ASSERT(owner, "a call waits for its result type only with a receiver type");
+    const auto outer{std::exchange(calling_, inst)};
+    const auto restore{gsl::finally([&] { calling_ = outer; })};
 
     const auto  found{TRY(comp::impls{comp_}.impls_by_result(*owner, name, wanted, call_src))};
     const auto& ctx{comp_.ctx()};

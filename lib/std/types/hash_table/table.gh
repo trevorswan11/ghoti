@@ -136,7 +136,7 @@ pub const HashTable = fn(comptime T: type): type {
         ///
         /// `hasher` is called if entries need to be moved or copied to a new table.
         /// This must return the same hash value that each entry was inserted with.
-        pub const entry = fn(
+        @[invalidates] pub const entry = fn(
             &mut self,
             hash: u64,
             eq: impl Fn(item: &T): bool,
@@ -170,7 +170,7 @@ pub const HashTable = fn(comptime T: type): type {
         ///
         /// `hasher` is called if entries need to be moved or copied to a new table.
         /// This must return the same hash value that each entry was inserted with.
-        pub const insert_unique = fn(
+        @[invalidates] pub const insert_unique = fn(
             &mut self,
             hash: u64,
             value: T,
@@ -181,12 +181,12 @@ pub const HashTable = fn(comptime T: type): type {
         };
 
         /// Releases every element, keeping the allocation.
-        pub const clear = fn(&mut self): void {
+        @[invalidates] pub const clear = fn(&mut self): void {
             self.raw.clear();
         };
 
         /// Shrinks the allocation as far as the elements allow.
-        pub const shrink_to_fit = fn(
+        @[invalidates] pub const shrink_to_fit = fn(
             &mut self,
             hasher: impl Fn(item: &T): u64,
         ): Result(void, AllocError) {
@@ -195,7 +195,7 @@ pub const HashTable = fn(comptime T: type): type {
 
         /// Shrinks the allocation to fit at least `min_capacity` elements, never below `len`.
         /// Does nothing if the capacity is already smaller.
-        pub const shrink_to = fn(
+        @[invalidates] pub const shrink_to = fn(
             &mut self,
             min_capacity: usize,
             hasher: impl Fn(item: &T): u64,
@@ -209,7 +209,7 @@ pub const HashTable = fn(comptime T: type): type {
         ///
         /// `hasher` is called if entries need to be moved or copied to a new table.
         /// This must return the same hash value that each entry was inserted with.
-        pub const reserve = fn(
+        @[invalidates] pub const reserve = fn(
             &mut self,
             additional: usize,
             hasher: impl Fn(item: &T): u64,
@@ -271,7 +271,7 @@ pub const HashTable = fn(comptime T: type): type {
         /// Retains only the elements specified by the predicate.
         ///
         /// In other words, releases all elements `e` such that `f(&e)` returns `false`.
-        pub const retain = fn(&mut self, f: impl Fn(item: &mut T): bool): void {
+        @[invalidates] pub const retain = fn(&mut self, f: impl Fn(item: &mut T): bool): void {
             for (self.raw.iter()) |buck| {
                 if (f(buck.as_ref())) continue;
                 std.mem.drop_in_place(buck.as_ref());
@@ -283,7 +283,7 @@ pub const HashTable = fn(comptime T: type): type {
         ///
         /// Stopping early leaves the elements not yet returned in the table. The table must not
         /// change while the iterator is in use.
-        pub const drain = fn(&mut self): Drain(T) {
+        @[invalidates] pub const drain = fn(&mut self): Drain(T) {
             return .{ .inner = self.raw.extract_if(), .table = ^mut self.raw };
         };
 
@@ -298,7 +298,7 @@ pub const HashTable = fn(comptime T: type): type {
         /// Use `retain()` with a negated predicate if you do not need the returned iterator.
         ///
         /// The table must not change while the iterator is in use, except through it.
-        pub const extract_if = fn(&mut self): ExtractIf(T) {
+        @[invalidates] pub const extract_if = fn(&mut self): ExtractIf(T) {
             return self.raw.extract_if();
         };
 
@@ -341,7 +341,8 @@ impl(T: type) std.Clone for HashTable(T) where T: std.Clone, (clone_.is_item(T))
 };
 
 /// Inserts `0..n`.
-@[testing] const fill = fn(table: &mut HashTable(u64), n: usize): Result(void, AllocError) {
+@[testing]
+const fill = fn(@[invalidates] table: &mut HashTable(u64), n: usize): Result(void, AllocError) {
     for (0..n) |k| {
         let key = @intCast(u64, k);
         _ = table.insert_unique(hash_of(key), key, hash_u64)?;
@@ -369,7 +370,7 @@ impl(T: type) std.Clone for HashTable(T) where T: std.Clone, (clone_.is_item(T))
 
 /// Returns the entry for `key`, reserving space if needed.
 @[testing] const entry_of = fn(
-    table: &mut HashTable(KeyValue),
+    @[invalidates] table: &mut HashTable(KeyValue),
     key: u64,
 ): Result(Entry(KeyValue), AllocError) {
     let eq = fn(item: &KeyValue): bool {

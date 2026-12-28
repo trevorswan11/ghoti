@@ -17,9 +17,11 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "dyn.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
+#include "sema/analysis/helpers.hh"
 #include "sema/analysis/instance.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
@@ -734,6 +736,15 @@ auto region_slots::read(const reading&            in,
 
 namespace {
 
+// Notes in `out` which arguments a call of `func` ends the contents of, as its attributes say
+auto mark_ending(const module_t& m, inst_id func, signature_regions& out) -> void {
+    for (const auto bit : {flags::PARAM_ENDS_CONTENTS, flags::PARAM_INVALIDATES}) {
+        for (const auto place : params_marked(m, func, bit)) {
+            if (place < out.params.size()) { out.params[place].mark(bit); }
+        }
+    }
+}
+
 // Which of `params` the instruction `root` reads, in the bodies it runs too
 [[nodiscard]] auto params_read(const module_t& m, inst_id root, gsl::span<const inst_id> params)
     -> std::vector<usize> {
@@ -791,7 +802,7 @@ class region_numbering {
 
 auto region_slots::signature_of(const instance& fn) -> signature_regions {
     const auto self{fn.self_type ? c_.nominal_of(*fn.self_type) : fn.scope};
-    return signature_of(written_signature{
+    auto       out{signature_of(written_signature{
         .owner     = fn.owner,
         .func      = fn.func,
         .params    = {fn.params.begin(), fn.params.end()},
@@ -801,7 +812,18 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
         .self_type = fn.self_type ? stdx::option<const types::type&>{*fn.self_type} : stdx::none,
         .impl      = fn.impl ? stdx::option<const impl_instance&>{*fn.impl} : stdx::none,
         .bindings  = fn.bindings,
-    });
+    })};
+
+    // An impl's method says what its interface's does
+    const auto iface{fn.impl && fn.impl->interface ? c_.nominal_of(*fn.impl->interface)
+                                                   : stdx::none};
+    if (!iface) { return out; }
+    const auto name{fn.owner->uir->string(fn.owner->uir->decl_at(fn.decl).name)};
+    for (const auto& method : comp::dyn{c_}.interface_methods(*iface)) {
+        if (method.name != name) { continue; }
+        mark_ending(*iface->owner->uir, method.func, out);
+    }
+    return out;
 }
 
 auto region_slots::signature_of(const written_signature& fn) -> signature_regions {
@@ -875,6 +897,8 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     for (auto& term : result) {
         if (term.what == term_kind::HIDDEN && !taken(term)) { term = {}; }
     }
+
+    mark_ending(m, fn.func, out);
 
     // What an unwritten result borrows from: the receiver, else every argument that borrows
     const bool has_self{!written.params.empty() && param_of(m, written.params.front()).is_self};
