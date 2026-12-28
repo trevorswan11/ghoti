@@ -907,6 +907,15 @@ auto arith::compare_pointers(const binary_info& info,
         const bool  addresses{(ld.is<ip::address_value>() && rd.is<ip::address_value>()) ||
                               (ld.is<ip::memory_value>() && rd.is<ip::memory_value>()) ||
                               (ld.is<u64>() && rd.is<u64>())};
+        const auto  l_dyn{ld.as_opt<ip::dyn_value>()};
+        const auto  r_dyn{rd.as_opt<ip::dyn_value>()};
+        // A `dyn` is where its object is, whichever table comes with it
+        if (l_dyn && r_dyn) {
+            const bool equal{l_dyn->data_symbol == r_dyn->data_symbol &&
+                             l_dyn->object == r_dyn->object};
+            return operand{pool.intern(equal == (info.kind == instruction_kind::EQ),
+                                       a_.builtin(types::type_kind::BOOL))};
+        }
         const auto  l_at{ld.as_opt<ip::address_value>()};
         const auto  r_at{rd.as_opt<ip::address_value>()};
         // The elements of a slice of a constant are a copy, which doesn't say where they are

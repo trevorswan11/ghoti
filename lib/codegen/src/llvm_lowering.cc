@@ -1301,11 +1301,13 @@ auto llvm_lowering::lower_global(const gir::global_decl& g) -> llvm::GlobalVaria
             init = const_callable(*fn_symbol, g.init_value->type, g_type);
         }
 
-        // A `dyn` is a pair of symbols, built as a constant struct, and an address is its symbol's
+        // A `dyn` is a pair of symbols, built as a constant struct, or null in both words, and an
+        // address is its symbol's
         if (const auto at{g.init_value->data.as_opt<ip::index>()};
             at && !constants().is_type(*at) &&
             (constants().value_at(*at).data.is<ip::dyn_value>() ||
-             constants().value_at(*at).data.is<ip::address_value>())) {
+             constants().value_at(*at).data.is<ip::address_value>() ||
+             constants().value_at(*at).data.is<ip::nullptr_value>())) {
             init = const_to_llvm(*at, g_type);
         }
         auto* init_v{init ? nullptr : lower_value(*g.init_value, g.type)};
@@ -2279,6 +2281,15 @@ namespace {
     return llvm::ConstantInt::get(llvm::Type::getInt1Ty(v->getContext()), 0);
 }
 
+// Which word of a two-word pointer says where it points: a `^dyn I`'s object, a `^dyn Fn`'s code
+[[nodiscard]] auto address_word(stdx::option<const types::type&> t) -> stdx::option<unsigned> {
+    if (!t) { return stdx::none; }
+    if (types::is_fat_callable(*t)) { return 1U; }
+    const auto pointee{types::pointee_of(*t)};
+    if (pointee && pointee->get_kind() == types::type_kind::DYN) { return 0U; }
+    return stdx::none;
+}
+
 } // namespace
 
 auto llvm_lowering::emit_binary(const gir::instruction& inst) -> llvm::Value* {
@@ -2403,15 +2414,14 @@ auto llvm_lowering::emit_comparison(const gir::instruction& inst) -> llvm::Value
     auto*      rhs{as_int_operand(lower_value(inst.operands[1], peer_ty), peer_ty)};
     ASSERT(lhs && rhs, "Comparison operands must lower to non-null LLVM values");
 
-    // A `^fn(...)` is null exactly when its code half is
-    const auto callable_code{[&](llvm::Value* v) -> llvm::Value* {
-        const bool fat{(op0_ty && types::is_fat_callable(*op0_ty)) ||
-                       (op1_ty && types::is_fat_callable(*op1_ty))};
-        if (!fat || !v->getType()->isStructTy()) { return v; }
-        return builder_.CreateExtractValue(v, {1U}, "callable.code");
+    // Two-word pointers are the same, or null, by the word that says where they point
+    const auto word{address_word(address_word(op0_ty) ? op0_ty : op1_ty)};
+    const auto address{[&](llvm::Value* v) -> llvm::Value* {
+        if (!word || !v->getType()->isStructTy()) { return v; }
+        return builder_.CreateExtractValue(v, {*word}, "ptr.word");
     }};
-    lhs = callable_code(lhs);
-    rhs = callable_code(rhs);
+    lhs = address(lhs);
+    rhs = address(rhs);
 
     const bool is_flt{is_float_type(inst, lhs)};
     const bool is_sgn{is_signed_type(constants(), inst)};
@@ -2486,6 +2496,14 @@ auto llvm_lowering::emit_cast(const gir::instruction& inst) -> llvm::Value* {
     ASSERT(val && target_ty, "Cast operand and target type must be valid");
     // Every value cast to `u0` is 0; whether it fit was checked before the cast
     if (is_zero_bit_int(inst.type)) { return llvm::ConstantAggregateZero::get(target_ty); }
+
+    // A two-word pointer cast to one word, or to an integer, is where it points
+    const bool to_word{inst.kind == gir::instruction_kind::INT_FROM_PTR ||
+                       (inst.kind == gir::instruction_kind::PTR_CAST && target_ty->isPointerTy())};
+    if (const auto word{address_word(inst.operands[0].type)};
+        word && to_word && val->getType()->isStructTy()) {
+        val = builder_.CreateExtractValue(val, {*word}, "ptr.word");
+    }
 
     auto* src_ty{val->getType()};
     switch (inst.kind) {

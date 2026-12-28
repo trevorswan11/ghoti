@@ -51,6 +51,27 @@ const ValueBox = fn(comptime T: type): type {
             return .ok(.{ .ptr = ptr, .allocator = allocator });
         };
 
+        /// Takes ownership of the value at `ptr`, which came from `allocator.create`.
+        ///
+        /// It takes a value too large for the stack, which `new` would move there first:
+        ///
+        /// ```ghoti
+        /// let ptr = allocator.create(Big)?;
+        /// Big.init(ptr);
+        /// let big: std.Box(Big) = .from_owned_ptr(allocator, ptr);
+        /// ```
+        pub const from_owned_ptr = fn(allocator: Allocator, ptr: ^mut T): Self {
+            return .{ .ptr = ptr, .allocator = allocator };
+        };
+
+        /// Gives up ownership of the value where it is. The caller must drop it, then destroy its
+        /// memory with the box's allocator.
+        pub const into_owned_ptr = fn(self): ^mut T {
+            let ptr = self.ptr;
+            std.mem.forget(move self);
+            return ptr;
+        };
+
         /// Returns a reference to the value.
         pub const get = fn(&mut? self): &mut? T {
             return &mut? *self.ptr;
@@ -207,6 +228,40 @@ test Box "owns one value, and gives it back" {
     testing.expect_equal(number.into_inner(), 5)?;
     testing.expect_equal(*copy.get(), 5)?;
     std.drop(move copy);
+}
+
+test Box "takes a value built where it is, and gives it back" {
+    let alloc = testing.allocator;
+    let mut released: u32 = 0;
+    {
+        let ptr = alloc.create(Counted)?;
+        ptr.id = 1;
+        ptr.at = ^mut released;
+        let mut one: Box(Counted) = .from_owned_ptr(alloc, ptr);
+        testing.expect_equal(one.get().id, 1)?;
+        testing.expect_equal(released, 0)?;
+    }
+    testing.expect_equal(released, 1)?;
+
+    let two: Box(Counted) = .new(alloc, .{ .id = 2, .at = ^mut released })?;
+    let ptr = two.into_owned_ptr();
+    testing.expect_equal(released, 1)?;
+    std.drop(Box(Counted).from_owned_ptr(alloc, ptr));
+    testing.expect_equal(released, 3)?;
+}
+
+test Box "takes a value too large for the stack" {
+    const Big = struct {
+        bytes: [32 * 1024 * 1024]u8,
+        last: u8,
+    };
+
+    let ptr = testing.allocator.create(Big)?;
+    ptr.bytes[0] = 7;
+    ptr.last = 9;
+    let mut big: Box(Big) = .from_owned_ptr(testing.allocator, ptr);
+    testing.expect_equal(big.get().bytes[0], 7)?;
+    testing.expect_equal(big.get().last, 9)?;
 }
 
 test Box "releases what it holds" {

@@ -275,6 +275,9 @@ pub const mem_forget = fn(value: auto): void {
 
 /// Drops the value at `place` where it is, leaving nothing there. For memory that isn't dropped on
 /// its own, like what a raw pointer reaches, which must not be dropped or read again.
+///
+/// The type has to be known here, so a `&mut dyn I` is refused. An interface can declare a method
+/// that does this in its default body, where `self` is the type itself.
 pub const mem_drop_in_place = fn(place: &mut auto): void {
     const T = @typeInfo(@TypeOf(place)).reference.child;
     if comptime (@implements(T, MustRelease)) {
@@ -282,6 +285,18 @@ pub const mem_drop_in_place = fn(place: &mut auto): void {
             "a value that must be released can't be dropped where it is; take it out " ++
                 "with `std.mem.read` and release it",
         );
+    }
+    const info = @typeInfo(T);
+    if comptime (info == .internal or info == .opaque) {
+        // Only a type with a size says what it has to release, which a `dyn` and an `opaque` hide
+        if comptime (!@compiles({
+            _ = @sizeOf(T);
+        })) {
+            @compileError(
+                "`" ++ @typeName(T) ++ "` doesn't say what it has to release; drop it where its " ++
+                    "own type is known, as in a method of the interface with a default body",
+            );
+        }
     }
     if comptime (@implements(T, NeedsDrop)) {
         __ghoti_drop(place);

@@ -2673,3 +2673,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a program's own file at `sema/builtin.gh` was taken to be the prelude, and could read private fields
 - Comparing a pointer into a slice of a constant with the constant's own address at compile time is an error where it was always `false`, as only the program knows
 - `if !comptime { ... }` runs its arm only at run time, as the inverse of `if comptime { ... }`. It takes an `else` and a value arm like the other, and no condition: `if comptime (!x)` negates one
+- Fixed: comparing a `^dyn I` with `nullptr`, testing one as a condition, or `@refFromPtr` of one in a safe build crashed the compiler, comparing two said they were equal whatever they pointed at, and `@intFromPtr` of one was wrong. A `^dyn I` is where its object is, and null when that is (#1740)
+- Calling a method through a null `^dyn I` panics in a safe build, as it does through a `^T`
+- Breaking: `@ptrCast` of a pointer with no vtable to a `^dyn I` is an error, where calling through the result crashed. A pointer to a type that implements the interface converts to it with no cast
+- Breaking: `std.mem.drop_in_place` of a `&mut dyn I`, or of an `opaque`, is an error where it did nothing, since what they hold has to be released by its own type (#1741). A method with a default body on the interface can do it
+- Breaking: `@sizeOf` and `@alignOf` of a `dyn I` are errors, where they were 0 and 1. `Allocator.destroy` of a `^mut dyn I` freed nothing because of it, and is an error too
+- Fixed: a global `^dyn I` that starts as `nullptr` crashed the compiler
+- `Box(T).from_owned_ptr(allocator, ptr)` takes a value built where it is by way of `Allocator.create`, for one too large to move through the stack, and `into_owned_ptr()` gives it back (#1742)
