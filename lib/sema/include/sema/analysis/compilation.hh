@@ -201,6 +201,9 @@ class compilation {
 
     // Puts the function's body on the work queue
     auto request_body(instance& fn) -> void;
+    // Requests the bodies of the functions in `value` that so far only a probe reached
+    auto reach_again(const operand& value) -> void;
+    auto reach_again(std::string_view symbol) -> void;
     // Whether calls to `fn` run only at compile time, since its signature holds types
     [[nodiscard]] auto settle_comptime_only(instance& fn, const unit& u, const source& use)
         -> result<bool>;
@@ -922,6 +925,8 @@ class compilation {
     std::vector<probe> probes_;
     // The globals and vtables made in a probe, whose functions only the probe has analyzed
     ankerl::unordered_dense::set<std::string_view> probe_made_;
+    // The functions only probes have analyzed, by symbol, which each new use analyzes again
+    function_names probe_reached_;
     // The allocations made before the innermost speculation began
     u32  speculation_allocs_{0};
     u32  speculation_floor_{0};

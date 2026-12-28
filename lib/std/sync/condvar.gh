@@ -10,7 +10,7 @@ const MutexGuard = std.sync.MutexGuard;
 /// Interface for lock guards that can be temporarily released and re-acquired by a `CondVar`.
 /// Implemented by `MutexGuard`.
 pub const Relock = interface {
-    /// Temporarily releases the underlying lock while keeping the guard marked held.
+    /// Releases the underlying lock until `retake`, during which the guard protects nothing.
     pub const release = fn(&mut self): void;
     /// Re-acquires the underlying lock.
     pub const retake = fn(&mut self): void;

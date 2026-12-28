@@ -36,12 +36,13 @@ impl std.Drop for Mapping {
 	<ul>
 		<li>Locals go at the end of their scope, the last declared first, on every way out: the end of the block, <code>return</code>, <code>break</code>, <code>continue</code> and a failing <code>?</code>. Each <code>defer</code> runs in the same order, where it was written</li>
 		<li>A value that was moved belongs to whoever took it, and isn't dropped here. Moved on some paths and not on others, it is dropped on the others</li>
-		<li>A by-value parameter belongs to the function that was called</li>
+		<li>A by-value parameter belongs to the function that was called, and so does each value of a pack</li>
 		<li>Moving one field out leaves the rest to be dropped. A type with a <code>drop</code> of its own needs its fields, so there <code>{ "std.mem.replace" }</code> takes one and leaves another in its place</li>
 		<li>Assigning drops the value that was there, once the new one is worked out</li>
 		<li>A value no name was given goes at the end of its statement. In the condition of an <code>if</code>, a <code>while</code> or a <code>match</code> it goes before the body runs, but for the value that is tested</li>
 		<li>What an arm or a loop captures by value goes at the end of the arm or the turn</li>
 		<li>A closure drops what it took by <code>move</code>. A generator or a future let go of early runs its pending <code>defer</code>s and drops its locals. A future that would have to wait to stop panics, so await it or cancel it first</li>
+		<li>A generator or a future that has started must not move, since its body may point into it. Let go of one early with <code>{ "_ = x" }</code>, which drops it where it is</li>
 		<li>Compile time drops values in the same places</li>
 	</ul>
 	<h2>What Is Never Dropped</h2>
@@ -84,7 +85,7 @@ const send = fn(path: []u8): std.Result(void, Error) {
 	</ul>
 	<h2>Seeing It</h2>
 	<ul>
-		<li><code>{ "defer std.drop(move x)" }</code> beside the declaration of <code>x</code> is the warning <code>redundant-drop</code>, with a fix that removes it</li>
+		<li><code>{ "defer std.drop(move x)" }</code> right after the declaration of <code>x</code> is the warning <code>redundant-drop</code>, with a fix that removes it</li>
 		<li>The language server shows what each <code>{ "}" }</code> drops with the inlay hint <code>drops</code>, which is off until it is asked for. A name with a <code>?</code> goes only where nothing moved it first</li>
 		<li><code>{ "--emit-uir" }</code> writes out every drop</li>
 	</ul>

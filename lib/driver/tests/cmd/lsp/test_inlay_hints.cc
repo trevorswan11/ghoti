@@ -137,6 +137,46 @@ TEST_CASE("ghoti lsp hints what the end of a scope drops, when asked to") {
     for (const auto& hint : hints_of(plain, URI)) { CHECK(!hint.contains("drops")); }
 }
 
+TEST_CASE("ghoti lsp hints each value a scope drops, under the name it was given") {
+    constexpr std::string_view source{
+        "const File = struct { fd: i32 };\n"
+        "impl builtin.Drop for File { pub const drop = fn(&mut self): void { self.fd = 0; }; }\n"
+        "const Two = struct { x: File, y: File };\n"
+        "const two = fn(): Two { return .{ .x = .{ .fd = 1 }, .y = .{ .fd = 2 } }; };\n"
+        "pub const apart = fn(): i32 {\n"
+        "    let .{ .x = |x|, .y = |y| } = two();\n"
+        "    return x.fd + y.fd;\n"
+        "};\n"
+        "pub const given = fn(f: File, c: bool): i32 {\n"
+        "    if (c) {\n"
+        "        builtin.drop(move f);\n"
+        "        return 1;\n"
+        "    } else {\n"
+        "        return 2;\n"
+        "    }\n"
+        "};\n"
+        "pub const some = fn(o: builtin.Option(File)): i32 {\n"
+        "    if (move o) |held| {\n"
+        "        return held.fd;\n"
+        "    }\n"
+        "    return 0;\n"
+        "};\n"
+        "pub const block = fn(): i32 {\n"
+        "    let\n"
+        "        f=blk: { break :blk File{ .fd = 1 }; };\n"
+        "    return f.fd;\n"
+        "};\n"};
+    lsp_session session{{.initialization_options = {{"inlayHints",
+                                                     {{"variableTypes", false},
+                                                      {"parameterNames", false},
+                                                      {"captureTypes", false},
+                                                      {"drops", true}}}}}};
+    session.open(URI, source);
+    CHECK(hints_of(session, URI) ==
+          std::vector<std::string>{
+              "7:1 drops y, x", "15:1 drops f?", "19:5 drops held", "26:1 drops f"});
+}
+
 TEST_CASE("ghoti lsp hints only the range asked for") {
     lsp_session session;
     session.open(URI, SOURCE);

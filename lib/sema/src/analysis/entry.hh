@@ -83,6 +83,8 @@ class entry {
     [[nodiscard]] auto is_discardable(instance& fn) -> bool;
     // Whether a call to `fn` releases the value it is called on
     [[nodiscard]] auto is_releasing(const instance& fn) -> bool;
+    // The arguments a call of `fn` releases, by its marks or its interface's
+    [[nodiscard]] auto released_slots(const instance& fn) -> std::vector<usize>;
     // Whether `fn` is `@[testing]` or written in a test or such a function, so it may end a test
     [[nodiscard]] static auto is_testing(const instance& fn) -> bool;
     // Whether `fn` is `@[track_caller]`, so a call passes it the caller's location last

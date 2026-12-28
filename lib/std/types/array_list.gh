@@ -49,7 +49,16 @@ pub const ArrayList = fn(comptime T: type): type {
 
         /// Returns the unused capacity at the end of the allocation as a slice.
         /// Callers may write into this slice and then advance `items.len` to include them.
+        ///
+        /// A `T` with something to release is refused, since assigning to an unused item would drop
+        /// what the memory held before; use `push_assume_capacity`.
         pub const unused_capacity_slice = fn(&mut self): []mut T {
+            if comptime (@implements(T, std.NeedsDrop)) {
+                @compileError(
+                    "`" ++ @typeName(T) ++
+                        "` has something to release, and assigning to unused capacity would drop what was never there; use `push_assume_capacity`",
+                );
+            }
             if (self.items.len == self.capacity) return &.{};
             return self.allocated()[self.items.len..];
         };
@@ -103,7 +112,9 @@ pub const ArrayList = fn(comptime T: type): type {
                 self.forget_all();
                 return .ok(old_memory);
             }
-            if (self.allocator.remap(old_memory, self.items.len)) |new_items| {
+            let moved =
+                self.allocator.remap_with_ret_addr(old_memory, self.items.len, @returnAddress());
+            if (moved) |new_items| {
                 self.forget_all();
                 return .ok(new_items);
             }
@@ -301,7 +312,8 @@ pub const ArrayList = fn(comptime T: type): type {
             @assert(new_capacity > 0 and new_capacity >= self.items.len);
             let len = self.items.len;
             let old_mem = self.allocated();
-            if (self.allocator.remap(old_mem, new_capacity)) |new_mem| {
+            let moved = self.allocator.remap_with_ret_addr(old_mem, new_capacity, @returnAddress());
+            if (moved) |new_mem| {
                 self.items = new_mem[..len];
                 self.capacity = new_capacity;
                 return .ok;

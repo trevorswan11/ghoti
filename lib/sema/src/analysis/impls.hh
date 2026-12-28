@@ -94,6 +94,8 @@ class impls {
     [[nodiscard]] auto written_for(types::type& target, types::type& iface) -> result<bool>;
     // Whether `entry`'s target is `n`, asked before its `where` clause or interface matter
     [[nodiscard]] auto targets(const impl_entry& entry, nominal& n) -> result<bool>;
+    // Whether `fn` is written for no type in particular: a blanket impl's or an interface's default
+    [[nodiscard]] auto is_for_any(const instance& fn) -> bool;
     // Whether `entry` targets a declared struct, union or enum, or a constructor of one
     [[nodiscard]] auto targets_nominal(const impl_entry& entry) -> bool;
     // Compares the impls of each interface once all are registered: one whose pattern another's
@@ -170,10 +172,12 @@ class impls {
         -> const impl_entry&;
     // Whether every field of a derived impl's target implements the derived interface
     [[nodiscard]] auto derived_fields_hold(impl_instance& applied) -> result<bool>;
-    // The `Skip` marker that leaves a field out of a derive of `iface`
+    [[nodiscard]] auto shared_beside(const types::type& iface)
+        -> result<stdx::option<types::type&>>;
     // The type a module declares as `name` beside its interface
     [[nodiscard]] auto type_beside(const types::type& iface, std::string_view name)
         -> result<stdx::option<types::type&>>;
+    // The `Skip` marker that leaves a field out of a derive of `iface`
     [[nodiscard]] auto skip_marker_for(types::type& iface, const unit& u, const source& at)
         -> result<gsl::not_null<types::type*>>;
     // Resolves each default `impl` leaves to its interface, queueing the generic ones

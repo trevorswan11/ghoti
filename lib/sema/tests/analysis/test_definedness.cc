@@ -1010,4 +1010,31 @@ pub const f = fn(from: &P): i32 {
 )");
 }
 
+TEST_CASE("A `for` fills an array only when everything it walks is long enough") {
+    const std::string_view loop{GENERATE("for (*a, *b, 0..) |x, y, i| { o[i] = x + y; }",
+                                         "for (*b, 0..3) |y, i| { o[i] = y; }",
+                                         "for (v, 5..7, 0..) |x, _, i| { o[i] = x; }")};
+    CAPTURE(loop);
+    mod::memory_loader loader;
+    loader.add(helpers::TEST_FILENAME,
+               fmt::format("pub const f = fn(a: &[3]u8, b: &[2]u8, v: []u8): [3]u8 {{\n    let mut "
+                           "o: [3]u8 = undefined;\n    {}\n    _ = a; _ = b; _ = v;\n    return "
+                           "o;\n}};\n",
+                           loop));
+    const auto found{
+        helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {.testing = true}, {})};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_error() == sema::error::READ_OF_UNDEFINED);
+}
+
+TEST_CASE("A `for` fills an array beside a constant, a string or a range of its length") {
+    const std::string_view walked{GENERATE("KNOWN", "\"abc\"", "5u8..=7u8", "8u8..5u8")};
+    CAPTURE(walked);
+    helpers::expect_accepted(
+        fmt::format("const KNOWN: [3]u8 = .{{ 1, 2, 3 }};\npub const f = fn(): [3]u8 {{\n    let "
+                    "mut o: [3]u8 = undefined;\n    for ({}, 0..) |x, i| {{ o[i] = @intCast(x); "
+                    "}}\n    return o;\n}};\npub const k = fn(): u8 {{ return KNOWN[0]; }};\n",
+                    walked));
+}
+
 } // namespace ghoti::tests

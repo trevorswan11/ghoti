@@ -6,6 +6,7 @@
 
 #include "ast/ast.hh"
 #include "ast/id.hh"
+#include "ast/span.hh"
 #include "module/module.hh"
 #include "module/sema/index.hh"
 #include "support/diagnostic.hh"
@@ -26,7 +27,7 @@ namespace ghoti::lsp {
     -> stdx::option<ast::node_id>;
 
 // The text an expression covers
-[[nodiscard]] auto expression_span(const ast::AST& tree, ast::node_id node) -> source_span;
+using ast::expression_span;
 
 // What analysis typed a name as
 [[nodiscard]] auto type_of(const mod::module_t& module, const sema::index::occurrence& name)

@@ -656,4 +656,216 @@ TEST_CASE("A field of an immutable binding with a `mut` field is read at compile
     )") == 5);
 }
 
+TEST_CASE("A struct whose field was moved out drops only the rest when it is written over") {
+    CHECK(logs(R"(
+        const run = fn(): void { let mut p = pair(); take(move p.a); p = .{
+        .a = tag(3), .n = 0, .b = tag(4) }; note(9); };
+    )",
+               512'934));
+    CHECK(logs(R"(
+        const run = fn(): void { let mut p = pair(); take(move p.a); p = undefined; note(9);
+        };
+    )",
+               5'129));
+    CHECK(logs(R"(
+        const run = fn(): void { let mut t = .{ tag(1), tag(2) }; take(move t.0); t = .{
+        tag(3), tag(4) }; note(9); };
+    )",
+               512'934));
+}
+
+TEST_CASE("A field set to `undefined` is dropped once") {
+    CHECK(logs(R"(
+        const run = fn(): void { let mut p = pair(); p.a = undefined; p.a = tag(7); note(9);
+        };
+    )",
+               1'972));
+    CHECK(logs(R"(
+        const run = fn(): void { let mut p = pair(); p.a = undefined; note(9); };
+    )",
+               192));
+}
+
+TEST_CASE("`with` drops the fields it replaces") {
+    CHECK(logs(R"(
+        const run = fn(): void { let p = pair(); let q = move p with .{ .a = tag(3) };
+        note(9); _ = &q; };
+    )",
+               1'932));
+}
+
+TEST_CASE("Taking a value apart reads its plain fields in any order") {
+    CHECK(logs(R"(
+        const run = fn(): void { let .{ .a = |x|, .n = |n| } = pair(); note(n + 9); _ = &x;
+        };
+    )",
+               912));
+    CHECK(logs(R"(
+        const run = fn(): void { let .{ .a = |x|, .b = |&y| } = pair(); note(y.id + 6);
+        _ = &x; };
+    )",
+               812));
+}
+
+TEST_CASE("Each turn of an `unroll` drops what that turn left") {
+    CHECK(logs(R"(
+        const go = fn(comptime skip: i32): void { unroll for (0..3) |i| {
+        let t = tag(@intCast(u64, i) + 1); if comptime (i == skip) { builtin.drop(move t); }
+        } };
+        const run = fn(): void { go(0); go(2); go(7); };
+    )",
+               123'123'123));
+    CHECK(logs(R"(
+        const go = fn(comptime skip: i32): void { let t = tag(1); unroll for (0..3) |i| {
+        if comptime (i == skip) { take(move t); } } note(9); };
+        const run = fn(): void { go(0); go(7); };
+    )",
+               51'991));
+    CHECK(logs(R"(
+        const go = fn(comptime skip: i32): void { unroll for (0..3) |i| {
+        let t = tag(@intCast(u64, i) + 1); _ = &t; if comptime (i == skip) { return; } } };
+        const run = fn(): void { go(1); };
+    )",
+               12));
+    CHECK(logs(R"(
+        const go = fn(comptime skip: i32): void { unroll for (0..3) |i| { let p = pair();
+        if comptime (i == skip) { take(move p.a); } } };
+        const run = fn(): void { go(1); };
+    )",
+               1'251'212));
+}
+
+TEST_CASE("A pack drops the values it was given, unless it hands them on") {
+    CHECK(logs(R"(
+        const pk = fn(vs...): void {};
+        const run = fn(): void { let t = tag(3); pk(move t); note(9); };
+    )",
+               39));
+    CHECK(logs(R"(
+        const g = fn(vs...): void {}; const pk = fn(vs...): void { g(vs...); note(9); };
+        const run = fn(): void { let t = tag(3); pk(move t); };
+    )",
+               39));
+    CHECK(logs(R"(
+        const pk = fn(vs...): void { unroll for (0..vs.len) |i| { note(vs[i].id + 4); } };
+        const run = fn(): void { pk(tag(1), tag(2)); };
+    )",
+               5'612));
+    CHECK(logs(R"(
+        const pk = fn(vs...): @TypeOf(vs) { return vs; };
+        const run = fn(): void { let t = pk(tag(1), tag(2)); note(9); _ = &t; };
+    )",
+               912));
+    CHECK(logs(R"(
+        const D = struct { n: ^mut u64 }; impl Drop for D {
+        pub const drop = fn(&mut self): void { *self.n += 5; }; }
+        const g = fn(vs...): void {}; const pk = fn(vs...): void { g(vs...); };
+        const k = fn(): u64 { let mut n: u64 = 0; let d: D = .{ .n = ^mut n }; pk(move d);
+        return n; }; const K = k();
+        const run = fn(): void { note(K); note(k()); };
+    )",
+               55));
+}
+
+TEST_CASE("A parameter named `_` is dropped as any other") {
+    CHECK(logs(R"(
+        const ignore = fn(_: Tag, n: u64): void { note(n); };
+        const run = fn(): void { let t = tag(1); ignore(move t, 2); note(9); };
+    )",
+               219));
+}
+
+TEST_CASE("A capture a loop makes again is dropped in the turns that keep it") {
+    CHECK(logs(R"(
+        const run = fn(): void { for (1..3) |i| { match (some(i)) { .some(|t|) => {
+        if (i == 1) { take(move t); } }, .none => {} } } };
+    )",
+               512));
+    CHECK(logs(R"(
+        const run = fn(): void { for (1..3) |i| { if (some(i)) |t| { if (i == 1) {
+        take(move t); } } } };
+    )",
+               512));
+}
+
+TEST_CASE("A `Result` drops the variant its method leaves behind") {
+    CHECK(logs(R"(
+        const f = fn(): builtin.Result(u64, Tag) { return .err(tag(1)); };
+        const run = fn(): void { note(f().unwrap_or(3)); _ = f().ok_value();
+        note(f().map_or(4, fn(n: u64): u64 { return n; })); };
+    )",
+               13'114));
+}
+
+TEST_CASE("A closure that owns something is returned, and drops it at compile time too") {
+    CHECK(logs(R"(
+        const mk = fn(t: Tag): impl Fn(): u64 { return fn(): u64 |move t| { return t.id; };
+        };
+        const run = fn(): void { let f = mk(tag(1)); note(f() + 4); };
+    )",
+               51));
+    CHECK(logs(R"(
+        const D = struct { n: ^mut u64 }; impl Drop for D {
+        pub const drop = fn(&mut self): void { *self.n += 5; }; } const k = fn(): u64 {
+        let mut n: u64 = 0; { let d: D = .{ .n = ^mut n }; let _f = fn(): void |move d| {
+        _ = &d; }; } return n; }; const K = k();
+        const run = fn(): void { note(K); note(k()); };
+    )",
+               55));
+}
+
+TEST_CASE("A generator moved once it has finished is dropped") {
+    CHECK(logs(R"(
+        const h = gen fn(): u64 { yield 4; }; const st = fn(): auto { let mut g = h();
+        while (g.next()) |_| {} return move g; };
+        const run = fn(): void { let g = st(); _ = &g; note(1); };
+    )",
+               1));
+}
+
+TEST_CASE("A union with no tag runs its own `drop`") {
+    CHECK(logs(R"(
+        const U = extern union { a: u32, b: f32 }; impl Drop for U {
+        pub const drop = fn(&mut self): void { note(3); }; }
+        const run = fn(): void { { let u: U = .{ .a = 1 }; note(@as(u64, u.a)); } note(9); };
+    )",
+               139));
+}
+
+TEST_CASE("An interface of another module may be called `Drop`") {
+    CHECK(logs(R"(
+        const m = struct { pub const Drop = interface { pub const at = fn(&self): i32; }; };
+        const S = struct { n: i32 }; impl m.Drop for S { pub const at = fn(&self): i32 {
+        return self.n; }; }
+        const run = fn(): void { let a: S = .{ .n = 1 }; let b = a;
+        note(@intCast(u64, b.n + a.at())); };
+    )",
+               2));
+}
+
+TEST_CASE("`!std.NeedsDrop` bounds a type with nothing to drop") {
+    CHECK(logs(R"(
+        const pl = fn(comptime T: type, v: T): void where T: !builtin.NeedsDrop { _ = v;
+        note(4); };
+        const run = fn(): void { pl(u8, 3); };
+    )",
+               4));
+}
+
+TEST_CASE("Unwrapping a plain value out of a temporary leaves the rest of it to be dropped") {
+    CHECK(logs(R"(
+        const Held = struct { n: u64, rest: Tag };
+        impl builtin.Unwrappable for Held {
+            const Output = u64;
+            const Residual = void;
+            pub const branch = fn(&mut? self): builtin.Flow(&mut? u64, void) {
+                return .{ .continue = &mut? self.n };
+            };
+        }
+        const held = fn(): Held { return .{ .n = 4, .rest = tag(1) }; };
+        const run = fn(): void { note(held()!); note(9); };
+    )",
+               419));
+}
+
 } // namespace ghoti::tests

@@ -2625,7 +2625,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `@[derive(std.Clone)]` copies the fields that a by-value use copies and clones the rest. It is refused for a type with a `drop` of its own
     - `HashMap.into_frozen` and `HashSet.into_frozen` give up a map or a set built at compile time and keep its table in a `const`
 - Breaking: a field whose memory is the value's own, by `'self`, is an error in a type without a `drop` to free it (`MISSING_DROP`). The fix that names `'self` is offered only where the type has one
-- `defer std.drop(move x)` in the scope that declares `x` warns as `redundant-drop`, with a fix that removes it (#1676). One in a scope inside that one, which drops `x` sooner, is left alone
+- `defer std.drop(move x)` right after the declaration of `x` warns as `redundant-drop`, with a fix that removes it (#1676). Anywhere else it changes when `x` goes, and is left alone
 - The language server shows what each `}` drops, in order, with the inlay hint `drops`, off unless `inlayHints` asks for it. A `?` follows a name that is dropped only where nothing moved it first
 - `@[must_release]` on a struct, union or enum makes it an error to let one of its values go (#1652): each is moved on or released on every path, through scope ends, overwrites, `_ =`, `return`, `break`, `?`, `.await` and `yield`. The error, `UNRELEASED_VALUE`, says how the type is released and offers a `defer` where one would do
     - It implies `@[move_only]`, spreads to whatever holds such a value, and takes a condition so that a container can follow its items. `std.MustRelease` asks whether a type is one
@@ -2636,16 +2636,31 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `std.Thread` and `Pool`'s tasks are joined or detached, `std.async.Task` is awaited, cancelled or detached, and `Blocking` awaited or detached. A group is waited for or cancelled, and what that gives is awaited
     - The futures that wait for the kernel are awaited, and so is each future or stream that waits on one
     - `BufferedWriter`, in `std.io` and `std.async.io`, is given up by `finish()`, which returns the error of its last write, or by `discard()`
-    - `ArrayList`, `Box`, `HashMap`, `HashSet` and `HashTable` follow their items. A container of such items is emptied, then released with `free_empty()`. Adding to one is by `push_assume_capacity`, since a `push` that fails would have to release the item
+    - `ArrayList`, `HashTable` and the values of a `HashMap` may be such items. A container of such items is emptied, then released with `free_empty()`. Adding to one is by `push_assume_capacity`, since a `push` that fails would have to release the item
 - Breaking: `std.process.env_var` returns a `std.Box([]u8)`, which frees itself, rather than a slice to free by hand
 - A type may hold an `ArrayList` of its own kind, as a tree does. A list of items with no size is refused where it grows
 - Unwrapping a type of your own that holds more than it gives is an error where the rest would never be dropped (`ILLEGAL_MOVE`)
 - `MOVE_ONLY_COPY` on a capture such as `|x|` offers to borrow instead, as `|&x|`
 - A field whose type an `if` picks, such as `if (Z) [:0]'r u8 else []'r u8`, takes its region from the arms when they agree
 - The types a package's `ghoti.gh` is checked against say how long their text lives, so a package no longer warns about them under `-W regions=warn`
-- Filling an array by a loop over a slice or an array, as in `for (v, 0..) |x, i| { out[i] = x; }`, no longer crashes the compiler (#1711). It counts as writing the whole array where what it walks is as long, or is a slice
-- `@compiles` and `@compileErrors` give the same answer each time they are asked about a block that declares a function (#1712). Asked again, they used to miss the errors in its body
+- Filling an array by a loop over a slice or an array, as in `for (v, 0..) |x, i| { out[i] = x; }`, no longer crashes the compiler (#1711). It counts as writing the whole array where everything it walks is at least as long. A slice may be shorter, so it counts only for items with nothing to drop
+- `@compiles` and `@compileErrors` give the same answer each time they are asked about a block that reaches a function (#1712), one it declares, or one behind a `&dyn` or a type constructor. Asked again, they used to miss the errors in its body
 - Breaking: `p[i]` on a raw pointer is always the item `i` after `p`, the same as `*(p + i)` (#1713). It used to look through a pointer to a slice or an array and index that one value, which is written `(*p)[i]` now. References still look through
     - Where the item's type doesn't fit and the looked-through one would, the error offers the rewrite. Code that only compares the result, or reads its `len`, changes meaning without an error
     - Slicing a raw pointer at compile time follows the same rule, as it did at run time
 - Indexing a reference to a slice at compile time gives an item, as at run time, rather than the slice
+- Breaking: what would leave a value without an owner, or give it two, is an error rather than a leak or a second release
+    - `a[lo..hi] = ...` for move-only items (`MOVE_ONLY_COPY`), which copied them
+    - `undefined` as the start value of a global with something to drop. Use an `Option` that starts as `.none`
+    - `undefined` stored in an item of an array, or through a reference, where the type has something to drop. `std.mem.replace` puts another value there
+    - An item with something to drop stored in an `undefined` array that isn't known to be filled by the time it goes, as from a slice, a `while`, or before a `?`. Collect them in an `ArrayList`
+    - A closure that owns something as the value of a `dyn Fn` binding or field, which only points at it. Give the closure a `let` of its own
+    - `Allocator.remap`, `Allocator.realloc` and `ArrayList.unused_capacity_slice` for items with something to release, as `alloc` is
+- Breaking: `continue` in the `else` of a loop that unwraps, as `while (next()) |x| { ... } else { ... }` does, is an error, since no turn is left to go on to
+- Breaking: `HashMap.frozen()` and `HashSet.frozen()` borrow the map, so returning the view of a local one warns. `into_frozen()` gives one that lasts
+- Dropping a generator, a future or a stream that started and then moved panics in safe builds, as resuming one does. `_ = x` lets go of one where it is
+- `File.close` must have its result looked at, or let the file close itself by going out of scope
+- `T: !std.NeedsDrop` bounds a type with nothing to drop
+- Fixed: a future that keeps a value which isn't `Send` across an `.await` was taken to be `Send` when something larger shared its memory in the frame
+- Fixed: a function literal in a constant of a type constructor failed to link when `@compiles` was the first to read it
+- Generators take less memory, as the slot each `yield` builds its value in is no longer kept in the frame

@@ -1,8 +1,10 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include <ankerl/unordered_dense.h>
+#include <gsl/pointers>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
@@ -51,8 +53,8 @@ enum class copy_bar : u8 {
 // Whether `t` is a struct with a `mut` field or holds one by value, so it changes behind `&t`
 [[nodiscard]] auto holds_mutable_field(const type& t) noexcept -> bool;
 
-// Gives `frame` the layout its split body made, once
-auto settle_frame(type& frame, type& layout) -> void;
+// Gives `frame` the layout its split body made and the types it keeps, once
+auto settle_frame(type& frame, type& layout, std::vector<gsl::not_null<type*>> kept = {}) -> void;
 // What `frame` is laid out as, settling it first when it has a way to
 [[nodiscard]] auto frame_layout(const type& frame) -> stdx::option<type&>;
 

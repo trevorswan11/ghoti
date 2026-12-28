@@ -291,4 +291,30 @@ TEST_CASE("`builtin.CompileError` has one variant for each code, in the compiler
                     magic_enum::enum_count<error>()));
 }
 
+TEST_CASE("A probe finds the same functions broken however it reaches them (#1712)") {
+    const std::string_view probe{GENERATE("{ _ = measure(&odd); }",
+                                          "{ _ = ^Box(u32, u8).go; }",
+                                          "{ const f = made(u32, u8); _ = ^f; }")};
+    CAPTURE(probe);
+    helpers::expect_accepted(fmt::format(
+        R"(const Shape = interface {{ pub const area = fn(&self): u8; }};
+const Odd = fn(comptime T: type): type {{ return struct {{ side: T }}; }};
+impl(T: type) Shape for Odd(T) {{ pub const area = fn(&self): u8 {{ return self.side; }}; }}
+const measure = fn(s: &dyn Shape): u8 {{ return s.area(); }};
+const Box = fn(comptime S: type, comptime T: type): type {{
+    return struct {{ pub const go = fn(s: S): T {{ return s; }}; }};
+}};
+const made = fn(comptime S: type, comptime T: type): fn(s: S): T {{
+    return fn(s: S): T {{ return s; }};
+}};
+pub const run = fn(): void {{
+    let odd: Odd(u32) = .{{ .side = 1 }};
+    _ = &odd;
+    comptime @assert(!@compiles({0}));
+    comptime @assert(!@compiles({0}));
+}};
+)",
+        probe));
+}
+
 } // namespace ghoti::tests

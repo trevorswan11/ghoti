@@ -242,3 +242,35 @@ test collect "gathers a stream made from an iterator into a list" {
 test take "ends the stream it took from, wherever it's cancelled" {
     std.testing.cancel_at_each(taken);
 }
+
+@[testing] const Logged = struct { id: u32, log: ^mut u32 };
+
+@[testing] impl std.Drop for Logged {
+    pub const drop = fn(&mut self): void {
+        *self.log = *self.log * 10 + self.id;
+    };
+}
+
+@[testing] const logged = async gen fn(log: ^mut u32): Logged {
+    yield .{ .id = 1, .log = log };
+    yield .{ .id = 2, .log = log };
+};
+
+@[testing] const log_each = async fn(log: ^mut u32): void {
+    for (logged(log)) |item| .await {
+        *log = *log * 10 + item.id + 4;
+    }
+};
+
+@[testing] const log_all = fn(): u32 {
+    let mut log: u32 = 0;
+    std.async.block_on(log_each(^mut log));
+    return log;
+};
+
+@[testing] const LOGGED = log_all();
+
+test Next "a `for` loop drops each item as its turn ends, at compile time too" {
+    testing.expect_equal(log_all(), 5162)?;
+    testing.expect_equal(LOGGED, 5162)?;
+}

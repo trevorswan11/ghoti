@@ -42,7 +42,7 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
 
         /// Returns a read-only view of the table that can be stored in a `const`.
         /// The table must not be modified while the view is in use.
-        pub const frozen = fn(&self): FrozenTable(T) {
+        pub const frozen = fn<'t>(&'t self): FrozenTable<'t>(T) {
             return .{
                 .ctrl = self.table.ctrl,
                 .bucket_mask = self.table.bucket_mask,
@@ -145,7 +145,7 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
 
         /// Marks all table buckets as empty, releasing each element.
         pub const clear = fn(&mut self): void {
-            self.release_all();
+            self.drop_all();
             self.table.clear();
         };
 
@@ -163,6 +163,11 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
                 }
                 return;
             }
+            self.drop_all();
+        };
+
+        /// Drops every element, which a `T` that must be released doesn't let happen.
+        const drop_all = fn(&self): void {
             if comptime (@implements(T, std.NeedsDrop)) {
                 for (self.iter()) |slot| {
                     std.mem.drop_in_place(slot.as_ref());
@@ -2285,8 +2290,9 @@ impl std.Iterator for FullBucketsIndices {
     const Item = usize;
 }
 
-/// A read-only view of a table, supporting read-only lookups and iteration only.
-pub const FrozenTable = fn(comptime T: type): type {
+/// A read-only view of a table, supporting read-only lookups and iteration only. The table it is
+/// borrowed from must outlive it, for `'t`.
+pub const FrozenTable = fn<'t>(comptime T: type): type {
     return struct {
         ctrl: ^u8, // must not be mutable so that this can be kept in a const declaration
         bucket_mask: usize,
@@ -2320,8 +2326,17 @@ pub const FrozenTable = fn(comptime T: type): type {
             return self.items;
         };
 
+        /// The same view for a table that nothing will ever free, which lasts as long as anything.
+        pub const outliving = fn(&self): FrozenTable<'static>(T) {
+            return .{
+                .ctrl = self.ctrl,
+                .bucket_mask = self.bucket_mask,
+                .items = self.items,
+            };
+        };
+
         /// Returns an iterator over every element in no particular order.
-        pub const iter = fn(&self): FrozenIter(T) {
+        pub const iter = fn(&self): FrozenIter<'t>(T) {
             return .{ .table = *self, .index = 0 };
         };
     };
@@ -2339,9 +2354,9 @@ test FrozenTable "is shared between threads as its elements are" {
 }
 
 /// Iterates a `FrozenTable`'s elements by walking its control bytes.
-pub const FrozenIter = fn(comptime T: type): type {
+pub const FrozenIter = fn<'t>(comptime T: type): type {
     return struct {
-        table: FrozenTable(T),
+        table: FrozenTable<'t>(T),
         index: usize,
 
         pub const next = fn(&mut self): Option(&T) {

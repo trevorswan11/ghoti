@@ -20,6 +20,7 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "conformance.hh"
+#include "drops.hh"
 #include "entry.hh"
 #include "gir/instruction.hh"
 #include "impls.hh"
@@ -124,11 +125,21 @@ auto comp::dyn::interface_methods(const nominal& iface) -> std::vector<interface
 }
 
 auto comp::dyn::vtable_for(impl_instance& applied) -> result<std::string_view> {
-    if (applied.vtable) { return std::string_view{*applied.vtable}; }
-    if (const auto made{c_.sealed_vtables_.find(&applied)}; made != c_.sealed_vtables_.end()) {
-        return std::string_view{made->second};
-    }
     const auto iface{c_.nominal_of(*applied.interface)};
+    // One made before gives its methods to whoever asks now, if only a probe had them
+    const auto reuse{[&](std::string_view symbol) -> result<std::string_view> {
+        if (c_.probe_reached_.empty()) { return symbol; }
+        for (const auto& method : interface_methods(*iface)) {
+            const auto member{TRY(comp::impls{c_}.impl_member(
+                applied, method.name, applied.entry->owner->uir->src_of(applied.entry->inst)))};
+            if (member) { c_.reach_again(*member); }
+        }
+        return symbol;
+    }};
+    if (applied.vtable) { return reuse(*applied.vtable); }
+    if (const auto made{c_.sealed_vtables_.find(&applied)}; made != c_.sealed_vtables_.end()) {
+        return reuse(made->second);
+    }
 
     // Every method goes in the vtable, so each one's body is analyzed now
     const auto& impl_unit{*applied.entry->owner}; // The coercion asking may be in another module
@@ -860,6 +871,8 @@ auto dyn_objects::call_dyn(inst_id              call,
             fmt::format("`{}` is a sealed interface method and is not callable here", name));
     }
 
+    TRY(drops{a_}.check_direct_call(*iface->type, name, src));
+
     // A `dyn` built at compile time keeps its object, so the call goes straight to the impl
     if (const auto held{comptime_dyn_object(object)}) {
         const auto& pool{a_.comp_.constants()};
@@ -887,6 +900,10 @@ auto dyn_objects::call_dyn(inst_id              call,
     record_reader rec{m, m.data_of(slot->func).pl.extra};
     const auto    params{params_of(m, rec.body_field())};
     const auto    ret{rec.body_field()};
+    // Its `self` isn't among the arguments
+    for (const auto place : params_marked(m, slot->func, flags::PARAM_RELEASES)) {
+        if (place > 0 && place <= args.size()) { a_.note_released_argument(args[place - 1]); }
+    }
 
     // The method's `self`, if it takes one
     using self_modifier = ast::type_modifier::modifier;

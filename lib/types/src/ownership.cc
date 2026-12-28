@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <fmt/format.h>
 #include <gsl/pointers>
@@ -135,6 +136,9 @@ auto must_release(const must_release_set& marked, const type& t, bool frames) ->
             if (at.get_kind() != type_kind::FRAME) { return EACH_KEPT(at, each); }
             if (!settles(at)) { return; }
             if (const auto layout{frame_layout(at)}) { each(*layout); }
+            for (const auto kept : at.get_data().as<types::frame_t>().storage->kept) {
+                each(*kept);
+            }
         });
 }
 
@@ -161,10 +165,11 @@ auto move_only_root(const move_only_set& marked, const type& t) noexcept
     return *at;
 }
 
-auto settle_frame(type& frame, type& layout) -> void {
+auto settle_frame(type& frame, type& layout, std::vector<gsl::not_null<type*>> kept) -> void {
     auto& storage{*frame.get_data().as<types::frame_t>().storage};
     ASSERT(!storage.layout, "a frame is laid out once");
     storage.layout = layout;
+    storage.kept   = std::move(kept);
 }
 
 auto frame_layout(const type& frame) -> stdx::option<type&> {

@@ -566,6 +566,16 @@ auto lists_attribute(const module_t& m, gsl::span<const inst_id> attrs, ast::att
     });
 }
 
+auto slot_of_param(const instance& fn, usize place) -> stdx::option<usize> {
+    if (fn.bindings.empty()) { return place; }
+    if (place >= fn.bindings.size() || !fn.bindings[place].has_slot) { return stdx::none; }
+    usize slot{0};
+    for (usize i{0}; i < place; ++i) {
+        if (fn.bindings[i].has_slot) { ++slot; }
+    }
+    return slot;
+}
+
 auto params_marked(const module_t& m, inst_id func, u32 mark) -> std::vector<usize> {
     std::vector<usize> places;
     if (std::to_underlying(func) == 0 || m.tag_of(func) != tag::func) { return places; }
@@ -629,6 +639,25 @@ auto comp::entry::is_releasing(const instance& fn) -> bool {
                 [](const module_t& m, gsl::span<const inst_id> attrs) {
                     return lists_attribute(m, attrs, ast::attribute_kind::RELEASES);
                 });
+}
+
+auto comp::entry::released_slots(const instance& fn) -> std::vector<usize> {
+    std::vector<usize> slots;
+    const auto         add{[&](const module_t& m, inst_id func) {
+        for (const auto place : params_marked(m, func, flags::PARAM_RELEASES)) {
+            const auto slot{slot_of_param(fn, place)};
+            if (slot && !std::ranges::contains(slots, *slot)) { slots.emplace_back(*slot); }
+        }
+    }};
+    add(*fn.owner->uir, fn.func);
+    const auto iface{fn.impl && fn.impl->interface ? c_.nominal_of(*fn.impl->interface)
+                                                   : stdx::none};
+    if (!iface) { return slots; }
+    const auto name{fn.owner->uir->string(fn.owner->uir->decl_at(fn.decl).name)};
+    for (const auto& method : comp::dyn{c_}.interface_methods(*iface)) {
+        if (method.name == name) { add(*iface->owner->uir, method.func); }
+    }
+    return slots;
 }
 
 template <typename Lists>

@@ -26,6 +26,20 @@ namespace ghoti::sema::analysis {
 // Drops values where they go out of scope, each behind a branch the move check settles
 class drops {
   public:
+    // A value that must be released by hand, where it is let go of
+    struct let_go {
+        source               made;   // what it is bound to or made by
+        std::string_view     name{}; // the local that holds it, if one does
+        stdx::option<source> exit{}; // what leaves its scope
+        bool                 is_overwritten{false};
+        bool                 is_captured{false}; // by value, by a closure
+        // Whether nothing else takes or releases it, so a `defer` could
+        bool never_released{false};
+        // The part of the local it is, as `.a.b`
+        std::string part{};
+    };
+
+  public:
     explicit drops(analyzer& a) noexcept : a_{a} {}
 
     // Drops the locals an exit leaves, last declared first
@@ -101,18 +115,6 @@ class drops {
     [[nodiscard]] auto drop_item(inst_id made, const source& src) -> result<void>;
     // Warns of a `defer std.drop(move x)` in the scope of `x`, which drops it anyway
     auto check_deferred(inst_id call) -> void;
-    // A value that must be released by hand, where it is let go of
-    struct let_go {
-        source               made;   // what it is bound to or made by
-        std::string_view     name{}; // the local that holds it, if one does
-        stdx::option<source> exit{}; // what leaves its scope
-        bool                 is_overwritten{false};
-        bool                 is_captured{false}; // by value, by a closure
-        // Whether nothing else takes or releases it, so a `defer` could
-        bool never_released{false};
-        // The part of the local it is, as `.a.b`
-        std::string part{};
-    };
     // The call outside every generic that led to this body's instance, none for a plain function
     [[nodiscard]] auto first_use() const -> stdx::option<const instance_use&>;
     // Reports that `type`, which must be released by hand, is let go of
@@ -124,6 +126,8 @@ class drops {
     [[nodiscard]] auto left_apart(const types::type&               type,
                                   std::vector<analyzer::part_path> taken,
                                   bool apart) const -> stdx::option<const types::type&>;
+    // The compile-time memory `named` is in
+    [[nodiscard]] auto known_place(ref named) const -> stdx::option<comptime_place>;
     // Remembers what the call at `inst` released of compile-time memory
     auto note_released(inst_id inst) -> void;
     // Remembers that the compile-time value at `at` was released
@@ -151,6 +155,20 @@ class drops {
     [[nodiscard]] auto needed(types::type& type) -> result<bool>;
     // Whether something bound by the end of `inst` has something to drop
     [[nodiscard]] auto may_drop(inst_id inst) -> result<bool>;
+    // The local that `named` is or is a part of, and the path to it there
+    [[nodiscard]] auto part_of(ref named) const
+        -> std::pair<stdx::option<inst_id>, analyzer::part_path>;
+    // The values of `pack`, which whoever takes them drops
+    [[nodiscard]] auto take_pack(pack_ref pack) -> result<std::vector<operand>>;
+    // Refuses to bind a closure that owns something to a `dyn Fn`, which only points at it
+    [[nodiscard]] auto check_lent_closure(ref value, const types::type& to, const source& src)
+        -> result<void>;
+    // Drops what a `with` replaces, at run time and at compile time
+    [[nodiscard]] auto let_go_of(const place& replaced, const source& src) -> result<void>;
+    [[nodiscard]] auto let_go_of(ip::index replaced, types::type& type, const source& src)
+        -> result<void>;
+    // Refuses a store of `undefined` over something its owner would go on to drop
+    [[nodiscard]] auto check_emptied(inst_id store, const operand& value) -> result<void>;
     // Notes where the instructions of `inst` end, for a flag that changes there
     auto note_emitted(inst_id inst) -> void;
 
@@ -227,7 +245,7 @@ class drops {
     auto mark_released(nominal& n) -> void;
     // Whether `n` is `@[must_release]` with no condition
     [[nodiscard]] static auto always_released(const nominal& n) -> bool;
-    [[nodiscard]] auto is_drop(const types::type& iface) -> bool;
+    [[nodiscard]] auto        is_drop(const types::type& iface) -> bool;
     // Remembers that `n` implements `Drop`, once its fields are known
     [[nodiscard]] auto mark(nominal& n) -> result<void>;
     // Reports an instance its type's impl of `Drop` leaves out by a `where` clause

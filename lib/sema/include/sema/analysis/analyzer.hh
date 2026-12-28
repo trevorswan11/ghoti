@@ -288,26 +288,27 @@ class analyzer {
 
     // One value an exit may drop: a local, or a part of one something moved another part out of
     struct drop_site {
-        inst_id                         at;
-        inst_id                         local;
-        // What is dropped there, which may have to be released by hand
-        gsl::not_null<const types::type*> type;
-        part_path                       path{};
-        // What an assignment writes over, in place of a local's own part
-        stdx::option<ref> written{};
-        // Whether that is one variant of a union, whose other payload nothing could drop in time
-        bool is_payload{false};
         // For a value a destructuring takes apart: dropped whole before that, and what's left after
         enum class state : u8 {
             ANY,
             WHOLE,
             APART,
         };
+
+        inst_id at;
+        inst_id local;
+        // What is dropped there, which may have to be released by hand
+        gsl::not_null<const types::type*> type;
+        part_path                         path{};
+        // What an assignment writes over, in place of a local's own part
+        stdx::option<ref> written{};
+        // Whether that is one variant of a union, whose other payload nothing could drop in time
+        bool  is_payload{false};
         state when{state::ANY};
         // What the value taken apart still holds there that must be released by hand
         stdx::option<const types::type&> let_go{};
-        stdx::option<gir::segment&>     segment{};
-        stdx::option<gir::instruction&> branch{};
+        stdx::option<gir::segment&>      segment{};
+        stdx::option<gir::instruction&>  branch{};
     };
 
     // A statement or a condition being analyzed, and the values it made that nothing took yet
@@ -1704,10 +1705,10 @@ class analyzer {
     std::vector<propagation>                                              propagations_;
     ankerl::unordered_dense::map<inst_id, stdx::option<returned_failure>> failures_;
     // The loops being unrolled into a runtime body, innermost last
-    std::vector<unrolled_loop>                      unrolling_;
+    std::vector<unrolled_loop> unrolling_;
     // The move-only type each instruction had in some turn of an unrolled loop
     ankerl::unordered_dense::map<inst_id, gsl::not_null<const types::type*>> unrolled_owners_;
-    ankerl::unordered_dense::map<inst_id, mem_view> mem_views_;
+    ankerl::unordered_dense::map<inst_id, mem_view>                          mem_views_;
     // The length of each runtime slice whose bounds are known, which a range copy checks
     ankerl::unordered_dense::map<inst_id, u64> known_slice_lengths_;
     // The runtime references a written `&` made in this body, by temporary
@@ -1815,14 +1816,16 @@ class analyzer {
     std::vector<drop_site> drop_sites_;
     // The temporary arrays a `for` gives the items of away, and the slot counting those given
     ankerl::unordered_dense::map<inst_id, gir::value> given_items_;
-    std::vector<temp_scope>    temp_scopes_;
-    std::vector<subject_scope> subject_scopes_;
+    std::vector<temp_scope>                           temp_scopes_;
+    std::vector<subject_scope>                        subject_scopes_;
     std::vector<copied_capture>                       copied_captures_;
     // Every temporary kept where a drop can find it, and which of them each `drop_temps` drops
     ankerl::unordered_dense::set<inst_id>                       temps_;
     ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> dropped_temps_;
     // The drops no path reaches with a value, by the exit and the local
-    ankerl::unordered_dense::set<u64> undropped_;
+    ankerl::unordered_dense::map<u64, std::vector<part_path>> undropped_;
+    // The packs whose values something took at compile time
+    ankerl::unordered_dense::set<u32> taken_packs_;
     // Where each instruction's code ended, kept once something may need a drop flag
     ankerl::unordered_dense::map<inst_id, std::vector<emission>> emitted_after_;
     // The parts of each local something in the body moves out, found the first time one is dropped

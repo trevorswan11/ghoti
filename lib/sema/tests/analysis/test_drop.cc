@@ -352,4 +352,111 @@ TEST_CASE("A vector filled lane by lane holds a value") {
                              "    return v;\n};\n");
 }
 
+namespace {
+
+// The code of the one error analysis reports for `body`
+[[nodiscard]] auto code_of(std::string_view body) -> error {
+    mod::memory_loader loader;
+    loader.add(helpers::TEST_FILENAME, fmt::format("{}{}", PRELUDE, body));
+    const auto found{
+        helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {.testing = true}, {})};
+    REQUIRE(found.errors.size() == 1);
+    return found.errors.begin()->get_error();
+}
+
+} // namespace
+
+TEST_CASE("What would leave a value without an owner, or give it two, is refused") {
+    CHECK(code_of("pub const run = fn(): void { let mut a: [2]File = .{ open(1), open(2) }; a[0] = "
+                  "undefined; };\n") == error::ILLEGAL_MOVE);
+    CHECK(code_of("pub const run = fn(r: &mut File): void { r = undefined; };\n") ==
+          error::ILLEGAL_MOVE);
+    CHECK(
+        code_of(
+            "pub const run = fn(a: &mut [2]File): void { a[0..2] = .{ open(5), open(6) }; };\n") ==
+        error::MOVE_ONLY_COPY);
+    CHECK(
+        code_of(
+            "let mut held: File = undefined;\npub const run = fn(): void { held = open(1); };\n") ==
+        error::UNDROPPABLE_FIELD);
+    CHECK(code_of("pub const run = fn(): i32 { let f = open(1); let g: dyn Fn(): i32 = fn(): i32 "
+                  "|move f| { return f.fd; }; return g(); };\n") == error::ILLEGAL_MOVE);
+    CHECK(code_of("pub const run = fn(d: &mut dyn Drop): void { d.drop(); };\n") ==
+          error::DIRECT_DROP_CALL);
+    CHECK(code_of("pub const run = fn(yes: bool): File { return blk: { let a = open(1); if (yes) { "
+                  "break :blk a; } _ = take(a); break :blk open(2); }; };\n") ==
+          error::MOVE_ONLY_COPY);
+}
+
+TEST_CASE("`continue` has no turn to go on to in the `else` of a loop that unwraps") {
+    CHECK(code_of("const next = fn(): builtin.Option(i32) { return .none; };\n"
+                  "pub const run = fn(): void { outer: while (next()) |v| { _ = v; } else { "
+                  "continue :outer; } };\n") == error::ILLEGAL_CONTROL_FLOW);
+}
+
+TEST_CASE("The drops of a value's other parts count when one was moved out") {
+    const auto found{regions_of(
+        "const Guard = struct<'r> { f: &'r File };\n"
+        "impl Drop for Guard { pub const drop = fn(&mut self): void { _ = self.f.fd; }; }\n"
+        "const Pair = struct<'r> { a: Guard<'r>, b: Guard<'r> };\n"
+        "pub const run = fn(): void {\n"
+        "    let first = open(1);\n"
+        "    let mut two: Pair = .{ .a = .{ .f = &first }, .b = .{ .f = &first } };\n"
+        "    let last = open(2);\n"
+        "    two.b = .{ .f = &last };\n"
+        "    builtin.drop(move two.a);\n"
+        "};\n")};
+    CHECK(found.errors.empty());
+    REQUIRE(found.warnings.size() == 1);
+    CHECK(found.warnings.begin()->get_error() == error::BORROW_OUTLIVED);
+}
+
+TEST_CASE("A borrow used after a `yield` is of a local that is still there") {
+    const auto found{regions_of("pub const count = gen fn(): i32 {\n"
+                                "    let f = open(4);\n"
+                                "    let r = &f;\n"
+                                "    yield r.fd;\n"
+                                "    yield r.fd + 1;\n"
+                                "};\n")};
+    CHECK(found.errors.empty());
+    CHECK(found.warnings.empty());
+}
+
+TEST_CASE("An array that isn't known to be filled can't be given items to drop") {
+    CHECK(
+        code_of("pub const run = fn(v: []i32): void { let mut o: [3]File = undefined; for (v, 0..) "
+                "|x, i| { o[i] = open(x); } };\n") == error::UNDROPPABLE_FIELD);
+    CHECK(code_of("pub const run = fn(n: usize): void { let mut o: [3]File = undefined; let mut i: "
+                  "usize = 0; while (i < n) : (i += 1) { o[i] = open(1); } };\n") ==
+          error::UNDROPPABLE_FIELD);
+    CHECK(code_of("pub const run = fn(): void { let mut o: [2]File = undefined; o[0] = open(1); "
+                  "};\n") == error::UNDROPPABLE_FIELD);
+    // A `?` partway leaves the ones before it
+    CHECK(code_of(
+              "const made = fn(ok: bool): builtin.Result(File, i32) { return if (ok) .ok(open(1)) "
+              "else .err(1); };\npub const run = fn(ok: bool): builtin.Result(i32, i32) { let mut "
+              "o: [2]File = undefined; for (0..2) |i| { o[i] = made(ok)?; } return .ok(o[0].fd); "
+              "};\n") == error::UNDROPPABLE_FIELD);
+    accepts("pub const run = fn(): i32 { let mut o: [2]File = undefined; for (0..2) |i| { o[i] = "
+            "open(1); } return o[0].fd; };\n");
+    accepts("pub const run = fn(): i32 { let mut o: [2]File = undefined; o[0] = open(1); o[1] = "
+            "open(2); return o[0].fd; };\n");
+}
+
+TEST_CASE("No derive is offered that would be refused, whatever an interface is called") {
+    mod::memory_loader loader;
+    loader.add(helpers::TEST_FILENAME,
+               "pub const Shared = interface { pub const at = fn(&self): i32; };\n"
+               "pub const Named = interface { pub const name = fn(&self): usize { return 7; }; };\n"
+               "impl Shared for i32 { pub const at = fn(&self): i32 { return *self; }; }\n"
+               "const Thing = struct { value: i32 };\n"
+               "const show = fn(x: impl Named): usize { return x.name(); };\n"
+               "pub const run = fn(t: Thing): usize { return show(t); };\n");
+    const auto found{
+        helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {.testing = true}, {})};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_error() == error::UNSATISFIED_BOUND);
+    CHECK(found.errors.begin()->get_fixes().empty());
+}
+
 } // namespace ghoti::tests

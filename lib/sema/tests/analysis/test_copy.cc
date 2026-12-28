@@ -358,7 +358,7 @@ const Value = interface : builtin.Copy { pub const get = fn(&self): i32; };
                      "    return sum;\n};"),
                 error::BODY_EXCEEDS_BOUNDS,
                 5,
-                4);
+                14);
         rejects(with("const Eat = interface { pub const eat = fn(self): i32; };\n"
                      "const twice = fn(comptime T: type, x: T): i32 where T: Eat {\n"
                      "    let first = x.eat();\n    return first + x.eat();\n};"),

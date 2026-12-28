@@ -481,13 +481,25 @@ pub const SpawnError = enum : u8 {
             fn(): void {},
             .{ .stack_size = std.math.max_int(usize) / 4 },
         );
-        testing.expect(no_stack.err_value().is_some())?;
+        match (move no_stack) {
+            .ok(|thread|) => {
+                thread.join();
+                testing.fail("a thread started on a stack nothing could map")?;
+            },
+            .err => {},
+        }
 
         let mut failing: testing.FailingAllocator(.{ .fail_index = .some(0) }) = .{
             .internal_allocator = testing.allocator,
         };
         let no_packet = spawn(failing.allocator(), fn(): void {});
-        testing.expect_equal(no_packet.err_value(), .some(.out_of_memory))?;
+        match (move no_packet) {
+            .ok(|thread|) => {
+                thread.join();
+                testing.fail("a thread started with no memory for its result")?;
+            },
+            .err(|e|) => testing.expect_equal(e, .out_of_memory)?,
+        }
     }
 
     test spawn "refuses a closure that borrows, or that can't cross to another thread" {

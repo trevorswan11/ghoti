@@ -15,6 +15,7 @@
 #include <stdx/types.hh>
 
 #include "arith.hh"
+#include "ast/span.hh"
 #include "bounds.hh"
 #include "callables.hh"
 #include "calls.hh"
@@ -1323,11 +1324,14 @@ auto analyzer::index_through_fix(const types::type& from,
         const auto  node{fits ? src_of(*at).as_opt<ast::node_id>() : stdx::none};
         const auto  index{node ? tree.get_as_opt<ast::index_expr>(*node) : stdx::none};
         if (!index) { continue; }
-        const auto start{tree.location_of(index->array)};
-        const auto end{tree.end_location_of(index->array)};
+        const ast::node_id object_node{index->array};
+        const bool         wrapped{tree.paren_depth_of(object_node) != 0};
+        // Parentheses further in would leave the edit inside them
+        if (!wrapped && ast::starts_in_parens(tree, object_node)) { continue; }
+        const auto [start, end]{ast::expression_span(tree, object_node)};
         return diagnostic_fix{
             .title = "Index what the pointer points to, as `(*p)[i]`",
-            .edits = {fix_edit{.span = {start, start}, .replacement = "(*"},
+            .edits = {fix_edit{.span = {start, start}, .replacement = wrapped ? "*(" : "(*"},
                       fix_edit{.span = {end, end}, .replacement = ")"}},
         };
     }
@@ -1480,6 +1484,7 @@ auto analyzer::stored_pointee(const ip::address_value& address, types::type& typ
 
 auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::value> {
     const auto typed{TRY(concrete(op, src))};
+    comp_.reach_again(typed);
     if (const auto value{typed.as_opt<gir::value>()}) { return *value; }
     if (const auto slot{typed.as_opt<slot_value>()}) {
         TRY(require_runtime(src));

@@ -361,4 +361,106 @@ TEST_CASE("The attributes are refused where they say nothing") {
               15);
 }
 
+TEST_CASE("A method that takes `self` apart releases each part itself") {
+    judges("let u: U = .{ .a = spawn(1) }; u.done();",
+           "@[must_release] const U = struct { a: Task, pub const done = fn(self): void { let a = "
+           "move self.a; a.detach(); }; };\n");
+    judges("let u: U = .{ .a = spawn(1) }; u.done();",
+           "@[must_release] const U = union(enum) { a: Task, b: i32, pub const done = fn(self): "
+           "void { match (move self) { .a(|t|) => t.detach(), .b => {} } }; };\n");
+    CHECK(error_of("@[must_release] const U = union(enum) { a: Task, b: i32, pub const done = "
+                   "fn(self): void {}; };\npub const run = fn(): void { let u: U = .{ .a = "
+                   "spawn(1) }; u.done(); };\n")
+              .get_error() == error::UNRELEASED_VALUE);
+}
+
+TEST_CASE("Only a type's own method releases it by taking `self`") {
+    CHECK(error_of("const Eat = interface { pub const eat = fn(self): void; };\n"
+                   "impl(T: type) Eat for T { pub const eat = fn(self): void {}; }\n"
+                   "pub const run = fn(): void { let t = spawn(1); t.eat(); };\n")
+              .get_error() == error::UNRELEASED_VALUE);
+}
+
+TEST_CASE("A `@[releases]` parameter counts however the function is called") {
+    constexpr std::string_view decls{
+        "const Rel = interface { pub const rel = fn(&self, @[releases] t: &mut Task): void; };\n"
+        "const R = struct { n: i32, pub const own = fn(&self, @[releases] t: &mut Task): void { "
+        "t.wait(); }; };\n"
+        "impl Rel for R { pub const rel = fn(&self, t: &mut Task): void { t.wait(); }; }\n"};
+    judges("let r: R = .{ .n = 1 }; let mut t = spawn(1); r.own(&mut t);", decls);
+    judges("let r: R = .{ .n = 1 }; let mut t = spawn(1); r.rel(&mut t);", decls);
+    judges("let r: R = .{ .n = 1 }; let d: &dyn Rel = &r; let mut t = spawn(1); d.rel(&mut t);",
+           decls);
+}
+
+TEST_CASE("Writing a plain field of a released value owes nothing") {
+    judges("let mut t = spawn(1); t.wait(); t.id = 0;");
+    judges("let mut t = spawn(1); t.wait(); let id = &mut t.id; id = 4;");
+}
+
+TEST_CASE("A field released at compile time is seen to be") {
+    helpers::expect_accepted(fmt::format(
+        "{}const P = struct {{ a: Task, b: i32 }};\nconst calc = fn(): i32 {{ let mut p: P = .{{ "
+        ".a = spawn(1), .b = 2 }}; p.a.wait(); return p.b; }};\npub const K = calc();\n",
+        PRELUDE));
+}
+
+TEST_CASE("`Option` and `Result` let go of nothing that must be released") {
+    const auto found{error_of("const some = fn(): Option(Task) { return .some(spawn(1)); };\n"
+                              "pub const run = fn(): void { let t = some().unwrap_or(spawn(2)); "
+                              "t.detach(); };\n")};
+    CHECK(found.get_error() == error::UNRELEASED_VALUE);
+    // It is for the caller to fix, on the line after the 9 of the prelude and the declaration
+    REQUIRE(found.get_span());
+    CHECK(found.get_span()->start.line == 10);
+}
+
+TEST_CASE("A generator that hands on what must be released holds none of it") {
+    judges("for (made()) |t| { t.detach(); }",
+           "const made = gen fn(): Task { yield spawn(1); yield spawn(2); };\n");
+}
+
+TEST_CASE("A future holds what must be released though something larger shares its memory") {
+    helpers::expect_accepted(
+        "@[must_release] const W = struct { done: bool = false };\n"
+        "const Poll = builtin.Poll;\nconst Option = builtin.Option;\n"
+        "impl builtin.Future for W {\n    const Output = void;\n"
+        "    pub const poll = fn(&mut self, _: &mut builtin.Context): Poll(void) { return .ready; "
+        "};\n"
+        "    pub const poll_cancel = fn(&mut self, _: &mut builtin.Context): Poll(Option(void)) { "
+        "return .ready(.none); };\n}\n"
+        "const V = struct { words: [8]u64 };\n"
+        "impl builtin.Future for V {\n    const Output = void;\n"
+        "    pub const poll = fn(&mut self, _: &mut builtin.Context): Poll(void) { return .ready; "
+        "};\n"
+        "    pub const poll_cancel = fn(&mut self, _: &mut builtin.Context): Poll(Option(void)) { "
+        "return .ready(.none); };\n}\n"
+        "const both = async fn(): void { { let w: W = .{}; w.await; } { let v: V = .{ .words = "
+        "@splat(1) }; v.await; } };\n"
+        "comptime { @assert(@implements(@TypeOf(both()), builtin.MustRelease)); }\n");
+}
+
+TEST_CASE("`with` over a field that holds nothing to release is fine") {
+    constexpr std::string_view decls{
+        "const H = struct { task: Option(Task), n: i32 };\n"
+        "const end = fn(h: H): void { match (move h) { .{ .task = |t| } => { if (move t) |x| { "
+        "x.detach(); } } } };\n"};
+    judges("let h: H = .{ .task = .none, .n = 3 }; end(move h with .{ .task = .none });", decls);
+    judges(
+        "let h: H = .{ .task = .some(spawn(1)), .n = 3 }; end(@@move h with .{ .task = .none });",
+        decls);
+}
+
+TEST_CASE("The items of an array are released one by one") {
+    constexpr std::string_view decls{
+        "const rel = fn(@[releases] t: &mut Task): void { t.wait(); };\n"};
+    judges("let mut a = [_]Task{ spawn(1), spawn(2) }; a[0].wait(); rel(&mut a[1]);", decls);
+    judges("@@let mut a = [_]Task{ spawn(1), spawn(2) }; a[0].wait();", decls);
+    helpers::expect_accepted(fmt::format("{}{}const calc = fn(): i32 {{ let mut a = [_]Task{{ "
+                                         "spawn(1), spawn(2) }}; rel(&mut a[0]); "
+                                         "a[1].wait(); return 5; }};\npub const K = calc();\n",
+                                         PRELUDE,
+                                         decls));
+}
+
 } // namespace ghoti::tests

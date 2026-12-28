@@ -37,9 +37,9 @@ class generators {
     [[nodiscard]] auto prelude_instance(std::string_view ctor_name,
                                         std::initializer_list<gsl::not_null<types::type*>> args,
                                         const source& src) -> result<gsl::not_null<types::type*>>;
-    // `yield x` in a `gen fn`, which suspends until it's resumed or cancelled
     // Drops the frame's parameters when it is cancelled before its first step
     [[nodiscard]] auto analyze_gen_start(inst_id inst) -> result<operand>;
+    // `yield x` in a `gen fn`, which suspends until it's resumed or cancelled
     [[nodiscard]] auto analyze_gen_yield(inst_id inst) -> result<operand>;
     // A generator's body ends: it records that it finished and gives `.none`
     auto finish_generator() -> void;

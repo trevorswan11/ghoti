@@ -249,8 +249,8 @@ auto comp::generators::settle_on_demand(instance& fn) -> void {
 }
 
 auto comp::generators::analyze_generator(instance& fn, gir::function& constructor) -> result<void> {
-    auto&       gen{*fn.generator};
-    auto&       own_frame{*gen.frame->get_data().as<types::frame_t>().storage};
+    auto& gen{*fn.generator};
+    auto& own_frame{*gen.frame->get_data().as<types::frame_t>().storage};
     own_frame.analyzing = true;
     const auto  done{gsl::finally([&] { own_frame.analyzing = false; })};
     const auto& src{fn.owner->uir->src_of(fn.func)};
@@ -353,7 +353,7 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
     if (gen.frame->get_data().as<types::frame_t>().storage->layout) {
         return stdx::err{stop::POISON};
     }
-    types::settle_frame(*gen.frame, split.layout);
+    types::settle_frame(*gen.frame, split.layout, split.shared);
 
     // Hover shows what a call of a declared, non-generic one gives
     const auto& declared{fn.owner->uir->decl_at(fn.decl)};
@@ -536,7 +536,7 @@ auto generators::analyze_await_future(inst_id inst) -> result<operand> {
     // A variable holding a reference awaits what it refers to
     if (found.pointee->get_kind() == types::type_kind::REFERENCE && !found.pointee->is_constant()) {
         auto& referent{*types::pointee_of(*found.pointee)};
-        found = place{.address = a_.load(found), .pointee = &referent, .is_mutable = true};
+        found    = place{.address = a_.load(found), .pointee = &referent, .is_mutable = true};
         borrowed = true;
     }
     const auto future{found};

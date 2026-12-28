@@ -72,7 +72,10 @@ constexpr std::string_view RUNTIME{R"(
         }
         loop {
             match (running.poll_cancel(&mut cx)) {
-                .ready(|out|) => return out,
+                .ready(|out|) => {
+                    builtin.retire(move running);
+                    return out;
+                },
                 .pending => {},
             }
         }

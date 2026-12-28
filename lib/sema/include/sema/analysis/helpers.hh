@@ -64,6 +64,8 @@ namespace ghoti::sema::analysis {
 [[nodiscard]] auto lists_discardable(const module_t& m, gsl::span<const inst_id> attrs) -> bool;
 // The places among `func`'s parameters of those marked `mark`, as `@[escaping]` marks them
 [[nodiscard]] auto params_marked(const module_t& m, inst_id func, u32 mark) -> std::vector<usize>;
+// The argument slot a function's parameter takes, by its place among those written
+[[nodiscard]] auto slot_of_param(const instance& fn, usize place) -> stdx::option<usize>;
 // Whether `fn` is the wrapper a declaration gets for a call that leaves its defaults off
 [[nodiscard]] auto is_default_wrapper(const instance& fn) -> bool;
 // Whether an attribute list holds `kind`, whatever its arguments

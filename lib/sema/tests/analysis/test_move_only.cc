@@ -457,7 +457,7 @@ TEST_CASE("A by-value `for` over a move-only array copies it, whatever kind of b
     rejects("pub const f = fn(cs: [2]Conn): i32 {\n    let mut t: i32 = 0;\n"
             "    for (cs) |c| { t += take(move c); }\n    return t;\n};\n",
             2,
-            4);
+            14);
     accepts(R"(pub const f = fn(cs: [2]Conn): i32 {
     let mut t: i32 = 0;
     for (cs) |&c| { t += look(c); }
@@ -485,11 +485,11 @@ TEST_CASE("A by-value `for` over a slice of move-only values copies each one out
     rejects("pub const f = fn(cs: []Conn): i32 {\n    let mut t: i32 = 0;\n"
             "    for (cs) |c| { t += take(move c); }\n    return t;\n};\n",
             2,
-            4);
+            14);
     rejects("pub const f = fn(ps: []Pair): i32 {\n    let mut t: i32 = 0;\n"
             "    for (ps, 0..) |p, i| { t += p.n + @intCast(i32, i); }\n    return t;\n};\n",
             2,
-            4);
+            19);
     accepts(R"(pub const f = fn(cs: []Conn, ns: []i32): i32 {
     let mut t: i32 = 0;
     for (cs) |&c| { t += look(c); }

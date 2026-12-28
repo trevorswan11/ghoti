@@ -19,6 +19,7 @@
 #include <stdx/utility.hh>
 
 #include "attributes.hh"
+#include "drops.hh"
 #include "gir/instruction.hh"
 #include "index.hh"
 #include "module/sema/error.hh"
@@ -237,6 +238,7 @@ auto initializers::init_struct(inst_id inst, types::type& type, const source& sr
         const auto value{TRY(a_.resolve_value(value_ref, src))};
         const auto stored{
             TRY(a_.coerce_to(value, st.type_at(index), src, {.what = use_site::kind::STORE}))};
+        TRY(drops{a_}.check_lent_closure(value_ref, st.type_at(index), src));
         return a_.checked_field(type, index, stored, src);
     }};
 
@@ -363,7 +365,7 @@ auto initializers::positional_operands(inst_id inst, const source& src)
 auto initializers::spread_values(ref spread_ref, const source& src)
     -> result<std::vector<operand>> {
     const auto value{TRY(a_.resolve_value(spread_ref, src))};
-    if (const auto pack{value.as_opt<pack_ref>()}) { return a_.packs_[pack->index]; }
+    if (const auto pack{value.as_opt<pack_ref>()}) { return drops{a_}.take_pack(*pack); }
 
     const auto tuple{tuples{a_}.indexed_tuple(value)};
     if (!tuple) {
@@ -390,7 +392,7 @@ auto initializers::pack_tuple_type(pack_ref pack, const source& src)
 
 auto initializers::pack_tuple(pack_ref pack, const source& src) -> result<operand> {
     auto& type{*TRY(pack_tuple_type(pack, src))};
-    return build_fields(type, a_.packs_[pack.index], src);
+    return build_fields(type, TRY(drops{a_}.take_pack(pack)), src);
 }
 
 auto initializers::build_fields(types::type&             type,
@@ -554,6 +556,10 @@ auto initializers::analyze_with_init(inst_id inst) -> result<operand> {
         for (usize i{0}; i < entries.size(); ++i) {
             elements[indices[i]] = TRY(a_.require_comptime(TRY(replacement(i)), src));
         }
+        for (const auto at : indices) {
+            const auto old{TRY(a_.comptime_field(whole, st->field_names[at], src))};
+            TRY(drops{a_}.let_go_of(TRY(a_.require_comptime(old, src)), st->type_at(at), src));
+        }
         for (usize i{0}; i < st->fields.size(); ++i) {
             if (elements[i]) { continue; }
             const auto kept{TRY(a_.comptime_field(whole, st->field_names[i], src))};
@@ -582,6 +588,10 @@ auto initializers::analyze_with_init(inst_id inst) -> result<operand> {
         const auto at{a_.builder_.emit_get_element_ptr(
             gir::value{slot, type}, {a_.usize_constant(indices[i])}, field_type)};
         const auto value{TRY(a_.as_runtime(TRY(replacement(i)), src))};
+        TRY(drops{a_}.let_go_of(place{.address    = gir::value{at, field_type},
+                                      .pointee    = &field_type,
+                                      .is_mutable = true},
+                                src));
         a_.builder_.emit_store(gir::value{at, field_type}, value);
     }
     return gir::value{a_.builder_.emit_load(gir::value{slot, type}, type), type};

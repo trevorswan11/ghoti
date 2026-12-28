@@ -175,6 +175,8 @@ struct jump_target {
     usize                          defer_height{0};
     // What a `continue` leaves, less than a `break` when the step still reads the captures
     stdx::option<usize> repeat_height{};
+    // Whether the `else` of a loop that unwraps is being lowered, where no turn is left to go on to
+    bool unwrapped_none{false};
 };
 
 // A region list in scope, and what takes it out again
@@ -333,6 +335,27 @@ class generator {
         std::vector<u32> loops;
     };
 
+    // Whether a region bounds another rather than saying where a borrow lives
+    enum class region_use : u8 {
+        BORROW,
+        BOUND,
+    };
+
+    // How a declaration's attributes say its type's values are released
+    struct ownership_marks {
+        bool                           move_only{false};    // `@[move_only]`
+        bool                           must_release{false}; // `@[must_release]`, with no condition
+        stdx::option<ast::expr_handle> released_when{};     // the condition of one that has it
+    };
+
+    // Where a statement's temporaries begin, and what was pending there
+    struct temps_mark {
+        ref          marker;
+        ast::node_id at;
+        usize        height;
+        usize        first; // the marker's place in its body
+    };
+
   private:
     // regions.cc: region lists, and the regions types name
     // Puts `params` in scope while alive, checking their names and then their bounds
@@ -349,11 +372,6 @@ class generator {
     auto report_unused_regions(stdx::option<region_scope_id> scope) -> void;
     // Whether one of `types` may hold a raw pointer, whose region no type can name
     [[nodiscard]] auto may_hold_pointer(gsl::span<const inst_id> type) const -> bool;
-    // Whether a region bounds another rather than saying where a borrow lives
-    enum class region_use : u8 {
-        BORROW,
-        BOUND,
-    };
     [[nodiscard]] auto resolve_region(const ast::region_name& region,
                                       region_use              use = region_use::BORROW)
         -> stdx::option<region_ref>;
@@ -564,12 +582,6 @@ class generator {
     // What an errdefer captures: the residual, or in an `async fn` an `Option` of it
     [[nodiscard]] auto captured_residual(ref residual, ast::node_id at) -> ref;
     [[nodiscard]] auto await_expr(ast::node_id id, const ast::await_expr& node) -> ref;
-    // How a declaration's attributes say its type's values are released
-    struct ownership_marks {
-        bool                           move_only{false};    // `@[move_only]`
-        bool                           must_release{false}; // `@[must_release]`, with no condition
-        stdx::option<ast::expr_handle> released_when{};     // the condition of one that has it
-    };
     // What marks a declaration has, reporting each that can't apply to it
     [[nodiscard]] auto marks_of(const ast::decl_stmt& decl) -> ownership_marks;
     // Reports a `@[releases]` on something that can't release the value it is given
@@ -609,13 +621,6 @@ class generator {
                     stdx::option<ast::node_id> at) -> void;
     // Has the innermost scope drop `local` once its type is known to need it
     auto push_drop(ref local) -> void;
-    // Where a statement's temporaries begin, and what was pending there
-    struct temps_mark {
-        ref          marker;
-        ast::node_id at;
-        usize        height;
-        usize        first; // the marker's place in its body
-    };
     // Whether `inst` may make a value nothing names
     [[nodiscard]] auto may_make_temporary(inst_id inst) const -> bool;
     // Begins a statement or a condition, whose temporaries go as `close_temps` ends it
@@ -809,7 +814,7 @@ class generator {
     stdx::option<binding> pending_own_type_;      // that declaration's name, when it is a body's
     bool                  pending_pinned_{false}; // the struct it initializes is `@[pinned]`
     ownership_marks       pending_marks_;         // the marks of the aggregate being lowered next
-    bool pending_declared_{false};  // the struct it initializes is `@[layout(.declared)]`
+    bool pending_declared_{false}; // the struct it initializes is `@[layout(.declared)]`
     // The interfaces the aggregate being lowered next derives, and those a function's returns do
     std::vector<ast::expr_handle> pending_derives_;
     std::vector<ast::expr_handle> pending_fn_derives_;
@@ -828,13 +833,13 @@ class generator {
     std::vector<step_frame> step_frames_;
     // the next `if` or `match` is a statement, whose arms have no value
     bool  statement_arms_{false};
-    usize prunable_depth_{0};  // inside arms `comptime` may prune
-    usize impl_depth_{0};      // inside an `impl`
+    usize prunable_depth_{0}; // inside arms `comptime` may prune
+    usize impl_depth_{0};     // inside an `impl`
     // The region lists around what is being lowered, innermost last
     std::vector<region_scope_id> region_scopes_;
     // Whether a field's type is being lowered, the one place that may borrow from `'self`
-    bool  in_field_type_{false};
-    bool  reading_len_{false}; // lowering the object of a `.len`
+    bool in_field_type_{false};
+    bool reading_len_{false}; // lowering the object of a `.len`
     // The scope depth a `@TypeOf` operand starts at, whose names outside it are only typed
     stdx::option<usize> typing_depth_;
     u32                 param_reads_{0}; // reads of the current function's own parameters

@@ -225,7 +225,7 @@ const __ghoti_drop = fn(place: &mut auto): void {
                 __ghoti_drop(&mut @field(place, field.name));
             }
         }
-    } else if comptime (info == .union) {
+    } else if comptime (info == .union and info.union.tagged) {
         let tag = @tagName(*place);
         unroll for (info.union.fields) |field| {
             if comptime (field.type != void and @implements(field.type, NeedsDrop)) {
@@ -347,7 +347,7 @@ pub const Option = fn(comptime T: type): type {
 
         /// Returns the contained `.some` value, panicking if the option is `.none`.
         pub const unwrap = fn(self): T {
-            return match (self) {
+            return match (move self) {
                 .some(|s|) => s,
                 .none => @panic("called `unwrap` on an empty Option"),
             };
@@ -355,7 +355,7 @@ pub const Option = fn(comptime T: type): type {
 
         /// Returns the contained `.some` value, panicking with `msg` if the option is `.none`.
         pub const expect = fn(self, msg: []u8): T {
-            return match (self) {
+            return match (move self) {
                 .some(|s|) => s,
                 .none => @panic(msg),
             };
@@ -363,7 +363,7 @@ pub const Option = fn(comptime T: type): type {
 
         /// Returns the contained `.some` value or a provided default.
         pub const unwrap_or = fn(self, default: T): T {
-            return match (self) {
+            return match (move self) {
                 .some(|s|) => s,
                 .none => default,
             };
@@ -371,7 +371,7 @@ pub const Option = fn(comptime T: type): type {
 
         /// Returns the contained `.some` value, or computes a fallback using `func` if `.none`.
         pub const unwrap_or_else = fn(self, func: impl Fn(): T): T {
-            return match (self) {
+            return match (move self) {
                 .some(|s|) => s,
                 .none => func(),
             };
@@ -379,7 +379,7 @@ pub const Option = fn(comptime T: type): type {
 
         /// Applies `func` to the contained `.some` value, keeping `.none` as `.none`.
         pub const map = fn(self, func: impl Fn(val: T): auto): Option(return_type(@TypeOf(func))) {
-            return match (self) {
+            return match (move self) {
                 .some(|s|) => .some(func(s)),
                 .none => .none,
             };
@@ -391,7 +391,7 @@ pub const Option = fn(comptime T: type): type {
             default: auto,
             func: impl Fn(val: T): auto,
         ): return_type(@TypeOf(func)) {
-            return match (self) {
+            return match (move self) {
                 .some(|s|) => func(s),
                 .none => default,
             };
@@ -403,7 +403,7 @@ pub const Option = fn(comptime T: type): type {
             default: impl Fn(): auto,
             func: impl Fn(val: T): auto,
         ): return_type(@TypeOf(func)) {
-            return match (self) {
+            return match (move self) {
                 .some(|s|) => func(s),
                 .none => default(),
             };
@@ -420,7 +420,7 @@ pub const Option = fn(comptime T: type): type {
 
         /// Returns `.none` if `self` is `.none`; otherwise calls `func` and returns its result.
         pub const and_then = fn(self, func: impl Fn(val: T): auto): return_type(@TypeOf(func)) {
-            return match (self) {
+            return match (move self) {
                 .some(|s|) => func(s),
                 .none => .none,
             };
@@ -428,7 +428,7 @@ pub const Option = fn(comptime T: type): type {
 
         /// Returns `self` if `.some`; otherwise calls `func` and returns the resulting option.
         pub const or_else = fn(self, func: impl Fn(): @This()): @This() {
-            return match (self) {
+            return match (move self) {
                 .some(|s|) => .some(s),
                 .none => func(),
             };
@@ -445,7 +445,7 @@ pub const Option = fn(comptime T: type): type {
 
         /// Converts to `Result`, mapping `.some(v)` to `.ok(v)` and `.none` to `.err(err)`.
         pub const ok_or = fn(self, err: auto): Result(T, @TypeOf(err)) {
-            return match (self) {
+            return match (move self) {
                 .some(|s|) => .ok(s),
                 .none => .err(err),
             };
@@ -456,7 +456,7 @@ pub const Option = fn(comptime T: type): type {
             self,
             func: impl Fn(): auto,
         ): Result(T, return_type(@TypeOf(func))) {
-            return match (self) {
+            return match (move self) {
                 .some(|s|) => .ok(s),
                 .none => .err(func()),
             };
@@ -500,7 +500,7 @@ pub const Option = fn(comptime T: type): type {
 
         /// Flattens one level of nesting, converting `Option(Option(U))` to `Option(U)`.
         pub const flatten = fn(self): T {
-            return match (self) {
+            return match (move self) {
                 .some(|inner|) => inner,
                 .none => .none,
             };
@@ -607,6 +607,9 @@ impl(F: type, T: type) Iterator for Generator(F, T) {
 // One let go of early runs the `defer`s pending where it stopped, and drops its locals.
 impl(F: type, T: type) Drop for Generator(F, T) {
     pub const drop = fn(&mut self): void {
+        @cfg (safety) {
+            check_dropped(^self.frame, self.started_at);
+        }
         _ = @resume(^mut self.frame, true);
     };
 }
@@ -740,6 +743,23 @@ pub const AsyncFrame = fn(comptime Frame: type, comptime T: type): type {
 
 const wake_nothing = fn(_: ^mut opaque, _: usize): void {};
 
+@cfg (safety) {
+    // The state a finished frame is left in, or one whose body `take` moved away.
+    const FINISHED: u32 = 0xffff_ffff;
+
+    // Letting go of a frame that began and hasn't ended runs more of its body, which may hold
+    // addresses into where the frame was.
+    const check_dropped = fn(frame: ^auto, started_at: usize): void {
+        if comptime return;
+        let begun = started_at != 0 and *@ptrCast(^u32, frame) != FINISHED;
+        if (begun and started_at != @intFromPtr(frame)) {
+            @panic(
+                "a generator, future or stream was dropped after it started and then moved; let go of it where it is, with `_ = x`",
+            );
+        }
+    };
+}
+
 /// Cancels the `future` or stream a scope lets go of. One that would have to wait to stop can't be
 /// let go of quietly.
 const stop_dropped = fn(future: &mut auto): void {
@@ -754,12 +774,18 @@ const stop_dropped = fn(future: &mut auto): void {
 
 impl(F: type, T: type) Drop for AsyncFrame(F, T) {
     pub const drop = fn(&mut self): void {
+        @cfg (safety) {
+            check_dropped(^self.frame, self.started_at);
+        }
         stop_dropped(self);
     };
 }
 
 impl(F: type, T: type) Drop for AsyncGenerator(F, T) {
     pub const drop = fn(&mut self): void {
+        @cfg (safety) {
+            check_dropped(^self.frame, self.started_at);
+        }
         stop_dropped(self);
     };
 }
@@ -888,7 +914,7 @@ impl(S: type) Future for CancelStream(S) where S: Stream {
 /// Returns a future that cancels `stream` and runs its pending `defer`s.
 /// Called when leaving a `for (s) |x| .await` loop.
 pub const cancel_stream = fn(
-    stream: &mut auto,
+    @[releases] stream: &mut auto,
 ): CancelStream(@typeInfo(@TypeOf(stream)).reference.child) {
     return .{ .stream = stream };
 };
@@ -1116,8 +1142,8 @@ const ForNext = fn<'s>(comptime Cs: type): type {
                 if (self.got[i].is_none()) {
                     match (self.cursors[i].poll_item(cx)) {
                         .ready(|item|) => {
-                            let .some(|value|) = item else return .ready(.none);
-                            self.got[i] = .some(value);
+                            let .some(|value|) = move item else return .ready(.none);
+                            self.got[i] = .some(move value);
                         },
                         .pending => return .pending,
                     }
@@ -1128,7 +1154,7 @@ const ForNext = fn<'s>(comptime Cs: type): type {
             unroll for (0..@typeInfo(Cs).struct.fields.len) |i| {
                 (*slots)[i] = mem_replace(&mut self.got[i], .none).unwrap();
             }
-            return .ready(.some(items));
+            return .ready(.some(move items));
         };
 
         /// Stops waiting; the items already taken this pass are dropped.
@@ -1255,7 +1281,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
 
         /// Converts to `Option`, returning `.some(v)` for `.ok(v)` and `.none` for `.err`.
         pub const ok_value = fn(self): Option(T) {
-            return match (self) {
+            return match (move self) {
                 .ok(|v|) => .some(v),
                 .err => .none,
             };
@@ -1263,7 +1289,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
 
         /// Converts to `Option`, returning `.some(e)` for `.err(e)` and `.none` for `.ok`.
         pub const err_value = fn(self): Option(E) {
-            return match (self) {
+            return match (move self) {
                 .ok => .none,
                 .err(|e|) => .some(e),
             };
@@ -1271,7 +1297,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
 
         /// Returns the contained `.ok` value, panicking if the result is `.err`.
         pub const unwrap = fn(self): T {
-            return match (self) {
+            return match (move self) {
                 .ok(|v|) => v,
                 .err => @panic("called `unwrap` on an error Result"),
             };
@@ -1279,7 +1305,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
 
         /// Returns the contained `.ok` value, panicking with `msg` if the result is `.err`.
         pub const expect = fn(self, msg: []u8): T {
-            return match (self) {
+            return match (move self) {
                 .ok(|v|) => v,
                 .err => @panic(msg),
             };
@@ -1287,7 +1313,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
 
         /// Returns the contained `.err` value, panicking if the result is `.ok`.
         pub const unwrap_err = fn(self): E {
-            return match (self) {
+            return match (move self) {
                 .ok => @panic("called `unwrap_err` on a successful Result"),
                 .err(|e|) => e,
             };
@@ -1295,7 +1321,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
 
         /// Returns the contained `.err` value, panicking with `msg` if the result is `.ok`.
         pub const expect_err = fn(self, msg: []u8): E {
-            return match (self) {
+            return match (move self) {
                 .ok => @panic(msg),
                 .err(|e|) => e,
             };
@@ -1303,7 +1329,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
 
         /// Returns the contained `.ok` value, or `default` if the result is `.err`.
         pub const unwrap_or = fn(self, default: T): T {
-            return match (self) {
+            return match (move self) {
                 .ok(|v|) => v,
                 .err => default,
             };
@@ -1311,7 +1337,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
 
         /// Returns the contained `.ok` value, or calls `func` with the error on `.err`.
         pub const unwrap_or_else = fn(self, func: impl Fn(err: E): T): T {
-            return match (self) {
+            return match (move self) {
                 .ok(|v|) => v,
                 .err(|e|) => func(e),
             };
@@ -1323,7 +1349,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             default: auto,
             func: impl Fn(val: T): auto,
         ): return_type(@TypeOf(func)) {
-            return match (self) {
+            return match (move self) {
                 .ok(|v|) => func(v),
                 .err => default,
             };
@@ -1335,7 +1361,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             default: impl Fn(err: E): auto,
             func: impl Fn(val: T): auto,
         ): return_type(@TypeOf(func)) {
-            return match (self) {
+            return match (move self) {
                 .ok(|v|) => func(v),
                 .err(|e|) => default(e),
             };
@@ -1361,7 +1387,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
 
         /// Calls `func` with the contained `.ok` value and returns its result, propagating `.err`.
         pub const and_then = fn(self, func: impl Fn(val: T): auto): return_type(@TypeOf(func)) {
-            return match (self) {
+            return match (move self) {
                 .ok(|v|) => func(v),
                 .err(|e|) => .err(e),
             };
@@ -1369,7 +1395,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
 
         /// Returns `.ok` unchanged, or calls `func` with the error and returns its result.
         pub const or_else = fn(self, func: impl Fn(err: E): auto): return_type(@TypeOf(func)) {
-            return match (self) {
+            return match (move self) {
                 .ok(|v|) => .ok(v),
                 .err(|e|) => func(e),
             };
@@ -1385,7 +1411,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
 
         /// Flattens one level of nesting, converting `Result(Result(U, E), E)` to `Result(U, E)`.
         pub const flatten = fn(self): T {
-            return match (self) {
+            return match (move self) {
                 .ok(|inner|) => inner,
                 .err(|e|) => .err(e),
             };
@@ -1395,7 +1421,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             self,
             func: impl Fn(val: T): auto,
         ): Result(return_type(@TypeOf(func)), E) {
-            return match (self) {
+            return match (move self) {
                 .ok(|happy|) => .ok(func(happy)),
                 .err(|sad|) => .err(sad),
             };
@@ -1405,7 +1431,7 @@ pub const Result = fn(comptime T: type, comptime E: type): type {
             self,
             func: impl Fn(err: E): auto,
         ): Result(T, return_type(@TypeOf(func))) {
-            return match (self) {
+            return match (move self) {
                 .ok(|happy|) => .ok(happy),
                 .err(|sad|) => .err(func(sad)),
             };
@@ -1459,7 +1485,7 @@ pub const Order = enum {
 
     /// Swaps `.lt` and `.gt`, leaving `.eq` unchanged.
     pub const reverse = fn(self): Order {
-        return match (self) {
+        return match (move self) {
             .gt => .lt,
             .lt => .gt,
             .eq => .eq,

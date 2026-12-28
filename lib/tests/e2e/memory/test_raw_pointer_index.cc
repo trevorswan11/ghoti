@@ -49,4 +49,39 @@ TEST_CASE("A reference to a slice indexes the slice at compile time too") {
     )") == 0);
 }
 
+TEST_CASE("A pointer into a constant slices the items from there on, as it does at run time") {
+    CHECK(helpers::compile_and_run(R"(
+        const ROWS = [_][2]i32{ .{ 1, 2 }, .{ 3, 4 }, .{ 5, 6 } };
+        const P = ^ROWS[0];
+        const K = P[1..3][1][0];
+        const V: [][2]i32 = ROWS[..];
+        const R = &V;
+        const L = R[0].len;
+        pub const main = fn(): i32 { return if (R[1][0] == 3) K * 10 + @intCast(i32, L) else 1; };
+    )") == 52);
+}
+
+TEST_CASE("An index through a raw pointer may step back, and keeps the pointer's alignment") {
+    CHECK(helpers::compile_and_run(R"(
+        const back = fn(): i32 {
+            let mut rows = [_][2]i32{ .{ 1, 2 }, .{ 3, 4 } };
+            let p = ^mut rows[1];
+            let i: isize = -1;
+            p[i][0] = 5;
+            return p[i][0] + rows[0][1];
+        };
+        const K = back();
+        const ROWS = [_][2]i32{ .{ 1, 2 }, .{ 3, 4 } };
+        const V: [][2]i32 = ROWS[..];
+        const L = V.ptr[0..2][1][1];
+        pub const main = fn(): i32 {
+            let mut bytes: [24]u8 = @splat(0);
+            let p = @ptrCast(^align(1) mut [2]u32, ^mut bytes[1]);
+            p[1] = .{ 7, 8 };
+            if (p[1][1] != 8 or bytes[9] != 7) { return 1; }
+            return if (K == back()) K * 10 + L else 2;
+        };
+    )") == 74);
+}
+
 } // namespace ghoti::tests

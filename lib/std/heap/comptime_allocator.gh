@@ -273,3 +273,30 @@ test ComptimeAllocator "a HashSet built at compile time is a const searched at r
     testing.expect(!small_primes.contains(&nine))?;
     testing.expect_equal(small_primes.len(), 25uz)?;
 }
+
+@[testing] const neighbors_of = fn(comptime allocator: std.mem.Allocator): u32 {
+    if comptime {
+        let words = allocator.alloc(u32, 4).unwrap();
+        defer allocator.free(words);
+        for (0u32..4) |i| {
+            words[i] = i + 5;
+        }
+        let at = words.ptr + 2;
+        let back: isize = -1;
+        @assert(at[back] == 6 and *(at - 1) == 6 and at[-2] == 5);
+
+        let rows = allocator.alloc([2]u32, 3).unwrap();
+        defer allocator.free(rows);
+        for (0u32..3) |i| {
+            rows[i] = .{ i, i + 10 };
+        }
+        let row = rows.ptr + 1;
+        return row[0][1] * 100 + row[back][0] * 10 + row[0..2][1][1];
+    }
+    return 0;
+};
+
+test ComptimeAllocator "indexes back from a pointer by items, whatever they are" {
+    const FOUND = neighbors_of(std.heap.comptime_allocator);
+    testing.expect_equal(FOUND, 1112)?;
+}

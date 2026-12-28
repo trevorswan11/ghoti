@@ -53,11 +53,15 @@ pub const cancel_at_each = fn(make: auto): void {
     let mut whole: Cleanups = .{};
     let mut first = make(&mut whole);
     let polls = drive(&mut first, .none);
+    std.async.retire_in_place(&mut first);
+    std.mem.forget(move first);
     if (whole.entered != whole.left) @panic("a finished run left a cleanup unrun");
     for (0..polls) |at| {
         let mut cleanups: Cleanups = .{};
         let mut future = make(&mut cleanups);
         _ = drive(&mut future, .some(at));
+        std.async.retire_in_place(&mut future);
+        std.mem.forget(move future);
         if (cleanups.entered != cleanups.left) {
             @panic("a cancelled run left a cleanup unrun");
         }
@@ -100,13 +104,47 @@ pub const cancel_stream_at_each = fn(make: impl Fn(cleanups: &mut Cleanups): aut
     let mut whole: Cleanups = .{};
     let mut first = make(&mut whole);
     let polls = drive_stream(&mut first, .none);
+    std.async.retire_in_place(&mut first);
+    std.mem.forget(move first);
     if (whole.entered != whole.left) @panic("a finished stream left a cleanup unrun");
     for (0..polls) |at| {
         let mut cleanups: Cleanups = .{};
         let mut stream = make(&mut cleanups);
         _ = drive_stream(&mut stream, .some(at));
+        std.async.retire_in_place(&mut stream);
+        std.mem.forget(move stream);
         if (cleanups.entered != cleanups.left) {
             @panic("a cancelled stream left a cleanup unrun");
         }
     }
 };
+
+@[testing] const Holds = struct {
+    items: @TypeOf(two_items()),
+
+    const two_items = gen fn(): u32 {
+        yield 1;
+        yield 2;
+    };
+};
+
+@[testing] impl std.async.Future for Holds {
+    const Output = u32;
+
+    pub const poll = fn(&mut self, cx: &mut std.async.Context): std.async.Poll(u32) {
+        _ = cx;
+        return .ready(self.items.next().unwrap());
+    };
+
+    pub const poll_cancel = fn(&mut self, cx: &mut std.async.Context): std.async.Poll(Option(u32)) {
+        _ = cx;
+        return .ready(.none);
+    };
+}
+
+test cancel_at_each "lets go of a future that keeps a generator it hasn't finished" {
+    cancel_at_each(fn(c: &mut Cleanups): Holds {
+        _ = c;
+        return .{ .items = Holds.two_items() };
+    });
+}

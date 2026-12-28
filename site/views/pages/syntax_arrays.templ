@@ -143,7 +143,7 @@ let mut a: &[]&^mut T; // Analogous slice type` }
 		<li>
 			Indexing may be done on an array, a slice, a reference to either, or a raw pointer
 			<ul>
-				<li><code>p[i]</code> on a raw pointer is always the item <code>i</code> after it, the same as <code>*(p + i)</code>, and <code>p[a..b]</code> is a slice of those items. Neither is checked against a length</li>
+				<li><code>p[i]</code> on a raw pointer is always the item <code>i</code> after it, the same as <code>*(p + i)</code>, and <code>p[a..b]</code> is a slice of those items. Neither is checked against a length at run time. At compile time both stay within the array <code>p</code> points into</li>
 				<li>What a pointer to an array or a slice points to is indexed as <code>(*p)[i]</code>. A reference looks through on its own: <code>r[i]</code></li>
 			</ul>
 		</li>
