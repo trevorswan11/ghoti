@@ -53,9 +53,10 @@ const run_both = async fn(ev: &mut Loop): Result(usize, Error) {
     let mut listener: net.TcpListener = .bind(ev, net.Address.localhost(0))?;
     let addr = listener.local_address()?;
     let server = ev.spawn(serve(ev, &mut listener))!;
+    // It borrows `listener`, so it has stopped before this function returns
+    defer _ = server.cancel().await;
     // A client that hangs gives up after five seconds
     let lines = std.async.timeout(ev, .from_secs(5), talk(ev, addr)).await;
-    _ = move server.cancel().await;
     return lines.ok_or(Error.timed_out).flatten();
 };
 

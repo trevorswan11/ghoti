@@ -64,12 +64,13 @@ const write_formatted = fn(
     let mut f = move stream?;
     let mut scratch: [512]u8 = undefined;
     let mut buffered: std.io.BufferedWriter(StdStream) = .{ .inner = &mut f, .buf = scratch[..] };
+    errdefer buffered.discard();
     std.fmt.format(&mut buffered, fmt, args...)?;
     if comptime (newline) {
         let w: &mut dyn std.io.Writer = &mut buffered;
         w.write_byte('\n')?;
     }
-    buffered.flush()?;
+    buffered.finish()?;
     return .ok;
 };
 

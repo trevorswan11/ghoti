@@ -314,33 +314,38 @@ test OnceCellOver "is shared between threads when its value can be, and releases
 
     test Once "runs once for many threads, each of which finds it finished" {
         const THREADS = testing.scaled(8, 32);
-        let mut running: [THREADS]std.Option(std.Thread(u64)) = @splat(.none);
-        for (0..THREADS) |i| {
-            running[i] = .some(std.thread.spawn(
-                testing.allocator,
-                fn(): u64 {
-                    STARTED.call(fn(): void {
-                        std.time.sleep(.from_millis(2));
-                        _ = starts.fetch_add(1, .seq_cst);
-                    });
-                    // Initialization is guaranteed complete before `call` returns to any thread.
-                    if (starts.load(.seq_cst) == 1) {
-                        _ = after.fetch_add(1, .relaxed);
-                    }
-                    return *TABLE.get_or_init(fn(): u64 {
-                        std.time.sleep(.from_millis(2));
-                        return std.thread.current_id();
-                    });
-                },
-                .{ .stack_size = 64 * 1024 },
-            )?);
+        let mut running: std.ArrayList(std.Thread(u64)) =
+            .with_capacity(testing.allocator, THREADS)?;
+        for (0..THREADS) |_| {
+            running.push_assume_capacity(
+                // Initialization is guaranteed complete before `call` returns to any thread.
+                std.thread.spawn(
+                    testing.allocator,
+                    fn(): u64 {
+                        STARTED.call(fn(): void {
+                            std.time.sleep(.from_millis(2));
+                            _ = starts.fetch_add(1, .seq_cst);
+                        });
+
+                        if (starts.load(.seq_cst) == 1) {
+                            _ = after.fetch_add(1, .relaxed);
+                        }
+                        return *TABLE.get_or_init(fn(): u64 {
+                            std.time.sleep(.from_millis(2));
+                            return std.thread.current_id();
+                        });
+                    },
+                    .{ .stack_size = 64 * 1024 },
+                ).unwrap(),
+            );
         }
-        let mut first: u64 = 0;
-        for (0..THREADS) |i| {
-            let seen = (std.mem.replace(&mut running[i], .none).unwrap()).join();
-            if (i == 0) first = seen;
-            testing.expect_equal(seen, first)?;
+        let first = running.pop().unwrap().join();
+        let mut same = true;
+        while (running.pop()) |handle| {
+            same = handle.join() == first and same;
         }
+        running.free_empty();
+        testing.expect(same)?;
         testing.expect_equal(starts.load(.relaxed), 1)?;
         testing.expect_equal(after.load(.relaxed), THREADS)?;
         testing.expect(STARTED.is_done())?;

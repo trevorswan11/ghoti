@@ -35,7 +35,8 @@ pub const Box = fn(comptime T: type): type {
     }
 };
 
-@[move_only] const ValueBox = fn(comptime T: type): type {
+@[move_only, must_release(@implements(T, std.MustRelease))]
+const ValueBox = fn(comptime T: type): type {
     return struct {
         ptr: ^mut T,
         /// Where the value's memory comes from.
@@ -73,7 +74,10 @@ pub const Box = fn(comptime T: type): type {
 
 impl(T: type) std.Drop for ValueBox(T) {
     pub const drop = fn(&mut self): void {
-        std.mem.drop_in_place(@refFromPtr(self.ptr));
+        // A value that must be released is taken out by `into_inner`, which leaves no box to drop
+        if comptime (!@implements(T, std.MustRelease)) {
+            std.mem.drop_in_place(@refFromPtr(self.ptr));
+        }
         self.allocator.destroy(self.ptr);
     };
 }
@@ -87,7 +91,8 @@ impl(T: type) std.Sync for ValueBox(T) where T: std.Sync {}
 
 impl(T: type) std.Owned for ValueBox(T) where T: std.Owned {}
 
-@[move_only] const SliceBox = fn(comptime T: type, comptime Terminated: bool): type {
+@[move_only, must_release(@implements(T, std.MustRelease))]
+const SliceBox = fn(comptime T: type, comptime Terminated: bool): type {
     return struct {
         /// The slice itself, which goes with the box.
         pub items: Items,
@@ -143,7 +148,10 @@ impl(T: type) std.Owned for ValueBox(T) where T: std.Owned {}
 
 impl(T: type, Z: bool) std.Drop for SliceBox(T, Z) {
     pub const drop = fn(&mut self): void {
-        std.mem.drop_items(self.items);
+        // Items that must be released are taken out through `into_list`
+        if comptime (!@implements(T, std.MustRelease)) {
+            std.mem.drop_items(self.items);
+        }
         self.allocator.free(self.items);
     };
 }
@@ -179,6 +187,16 @@ impl(T: type, Z: bool) Equivalent(SliceBox(T, Z)) for []T where T: Equatable {
     pub const drop = fn(&mut self): void {
         *self.at += self.id;
     };
+}
+
+/// A type that holds boxed values of its own kind, which decide whether the box must be released
+@[testing] const Tree = struct { kids: Box([]Tree) };
+
+test Box "of a type that holds one asks what must be released only once" {
+    comptime testing.expect(!@implements(Tree, std.MustRelease))?;
+    comptime testing.expect(@implements(Tree, std.NeedsDrop))?;
+    let tree: Tree = .{ .kids = .from_owned_slice(testing.allocator, &.{}) };
+    testing.expect_equal(tree.kids.items.len, 0)?;
 }
 
 test Box "owns one value, and gives it back" {

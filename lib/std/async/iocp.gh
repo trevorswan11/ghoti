@@ -61,7 +61,7 @@ impl std.Send for Completion {}
 
 /// Future that completes when the overlapped call for `op` finishes.
 /// The call must already be started so a completion notification is guaranteed.
-pub const Completed = struct<'op> {
+@[must_release] pub const Completed = struct<'op> {
     ev: &'op Loop,
     op: &'op mut Completion,
 

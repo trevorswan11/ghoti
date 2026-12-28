@@ -206,9 +206,8 @@ pub const SpawnError = enum : u8 {
 
     /// Handle to a spawned thread returning `R`.
     ///
-    /// Move-only and returned inside a `Result` so callers join or detach each thread explicitly;
-    /// dropping it detaches the thread.
-    @[move_only] pub const Thread = fn(comptime R: type): type {
+    /// Returned inside a `Result`, and an error to let go of without joining or detaching it.
+    @[must_release] pub const Thread = fn(comptime R: type): type {
         return struct {
             shared: ^mut Shared(R),
             handle: native.Native,
@@ -217,7 +216,6 @@ pub const SpawnError = enum : u8 {
             pub const join = fn(self): R {
                 let shared = self.shared;
                 let handle = self.handle;
-                std.mem.forget(move self);
                 native.join(handle);
                 defer shared.header.release();
                 return shared.take();
@@ -226,7 +224,8 @@ pub const SpawnError = enum : u8 {
             /// Detaches the thread so it runs independently; its return value is discarded.
             /// Remaining detached threads terminate when the process exits.
             pub const detach = fn(self): void {
-                _ = self;
+                native.detach(self.handle);
+                self.shared.header.release();
             };
 
             /// Returns whether the thread's closure has finished executing.
@@ -241,14 +240,6 @@ pub const SpawnError = enum : u8 {
             };
         };
     };
-
-    // Detaching on drop lets the thread finish and self-clean.
-    impl(R: type) std.Drop for Thread(R) {
-        pub const drop = fn(&mut self): void {
-            native.detach(self.handle);
-            self.shared.header.release();
-        };
-    }
 
     // The handle only exposes the result, so it is Send/Sync when R is Send.
     impl(R: type) std.Send for Thread(R) where R: std.Send {}
@@ -450,8 +441,7 @@ pub const SpawnError = enum : u8 {
         let alloc = testing.allocator;
         tally.store(0, .relaxed);
 
-        let mut running: std.ArrayList(Thread(void)) = .new(alloc);
-        running.reserve(THREADS)?;
+        let mut running: std.ArrayList(Thread(void)) = .with_capacity(alloc, THREADS)?;
         for (0..THREADS) |_| {
             running.push_assume_capacity(spawn(
                 alloc,
@@ -461,11 +451,12 @@ pub const SpawnError = enum : u8 {
                     }
                 },
                 .{ .stack_size = 64 * 1024 },
-            )?);
+            ).unwrap());
         }
         while (running.pop()) |thread| {
             thread.join();
         }
+        running.free_empty();
         testing.expect_equal(tally.load(.relaxed), THREADS * EACH)?;
     }
 
@@ -490,7 +481,7 @@ pub const SpawnError = enum : u8 {
             fn(): void {},
             .{ .stack_size = std.math.max_int(usize) / 4 },
         );
-        testing.expect(no_stack.is_err())?;
+        testing.expect(no_stack.err_value().is_some())?;
 
         let mut failing: testing.FailingAllocator(.{ .fail_index = .some(0) }) = .{
             .internal_allocator = testing.allocator,
@@ -537,12 +528,39 @@ pub const SpawnError = enum : u8 {
             &.{ .unmet_bound },
         )?;
         testing.expect(@compiles({
-            _ = spawn(
+            std.mem.forget(spawn(
                 testing.allocator,
                 fn(): u32 |n| {
                     return n;
                 },
+            ));
+        }))?;
+    }
+
+    test Thread "has to be joined or detached" {
+        const go = fn(): std.Result(Thread(u32), SpawnError) {
+            return spawn(
+                testing.allocator,
+                fn(): u32 {
+                    return 1;
+                },
             );
+        };
+
+        comptime testing.expect(@implements(Thread(u32), std.MustRelease))?;
+        testing.expect_equal(
+            @compileErrors({
+                let t = go().unwrap();
+                _ = t.is_finished();
+            }),
+            &.{ .unreleased_value },
+        )?;
+        testing.expect(@compiles({
+            let t = go().unwrap();
+            _ = t.join();
+        }))?;
+        testing.expect(@compiles({
+            go().unwrap().detach();
         }))?;
     }
 
@@ -575,13 +593,14 @@ pub const SpawnError = enum : u8 {
                 return 3;
             },
         )?;
-        testing.expect(!waiter.is_finished())?;
+        let early = waiter.is_finished();
         signal.store(1, .release);
         std.sync.futex.wake_all(&signal);
         while (!waiter.is_finished()) {
             std.atomic.spin_loop_hint();
         }
         testing.expect_equal(waiter.join(), 3)?;
+        testing.expect(!early)?;
     }
 
     /// Allocator wrapper that counts live allocations so tests can wait for detached threads
@@ -1167,6 +1186,8 @@ pub const SpawnError = enum : u8 {
                 main.unpark();
             },
         )?;
+        // Joined after this thread was woken by it
+        errdefer waker.join();
         scope(
             testing.allocator,
             fn(s: &mut Scope): std.Result(void, SpawnError) |&woken| {
@@ -1220,8 +1241,8 @@ pub const SpawnError = enum : u8 {
         )?;
         let began = std.time.Instant.now();
         park_timeout(.from_secs(600));
-        testing.expect(began.elapsed() < Duration.from_secs(300))?;
         waker.join();
+        testing.expect(began.elapsed() < Duration.from_secs(300))?;
     }
 
     /// OS thread identifier. Unique among live threads; may be reused after a thread exits.

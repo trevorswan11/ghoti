@@ -364,8 +364,8 @@ test BufferedReader "a line longer than its output comes back in parts" {
 }
 
 /// Wraps a `Writer` with an internal buffer to coalesce small writes.
-/// Call `flush` before dropping to write any remaining buffered bytes.
-pub const BufferedWriter = fn<'io>(comptime W: type): type where W: Writer {
+/// `finish` it to write any remaining buffered bytes, whose failure would otherwise be lost.
+@[must_release] pub const BufferedWriter = fn<'io>(comptime W: type): type where W: Writer {
     return struct {
         inner: &'io mut W,
         buf: []'io mut u8,
@@ -390,6 +390,16 @@ pub const BufferedWriter = fn<'io>(comptime W: type): type where W: Writer {
             self.len = 0;
             return self.inner.write_all(self.buf[..held]).await;
         };
+
+        /// Writes out what is still buffered, and gives up the writer.
+        pub const finish = async fn(self): Result(void, Error) {
+            return self.flush().await;
+        };
+
+        /// Gives up the writer without writing what it still holds, as when an earlier write failed.
+        pub const discard = fn(self): void {
+            _ = &self;
+        };
     };
 };
 
@@ -412,11 +422,12 @@ impl(W: type) Writer for BufferedWriter(W) where W: Writer {
     let mut sink: Sink = .{ .step = 64 };
     let mut space: [8]u8 = undefined;
     let mut writer = BufferedWriter(Sink).init(&mut sink, space[..]);
+    errdefer writer.discard();
     _ = writer.write("ab").await?;
     _ = writer.write("cd").await?;
     let before = sink.writes;
     _ = writer.write("efghij").await?;
-    writer.flush().await?;
+    writer.finish().await?;
     return .ok(
         before == 0 and sink.writes == 2 and std.mem.eql(u8, sink.got[..sink.len], "abcdefghij"),
     );

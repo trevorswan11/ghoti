@@ -138,25 +138,29 @@ test wake "lets through one waiter for one pass, and the rest when all are woken
     const WAITERS = 6;
     passes.store(0, .relaxed);
     through.store(0, .relaxed);
-    let mut waiting: [WAITERS]std.Option(std.Thread(void)) = @splat(.none);
-    for (0..WAITERS) |i| {
-        waiting[i] =
-            .some(std.thread.spawn(testing.allocator, take_pass, .{ .stack_size = 64 * 1024 })?);
+    let mut waiting: std.ArrayList(std.Thread(void)) = .with_capacity(testing.allocator, WAITERS)?;
+    for (0..WAITERS) |_| {
+        waiting.push_assume_capacity(std.thread.spawn(testing.allocator, take_pass, .{
+            .stack_size = 64 * 1024,
+        }).unwrap());
     }
 
     passes.store(1, .release);
     wake_one(&passes);
-    testing.expect(settles_at(1), "one pass let one waiter through")?;
+    let one = settles_at(1);
     // Waiters woken spuriously must find no remaining permit.
     std.time.sleep(.from_millis(20));
-    testing.expect_equal(through.load(.seq_cst), 1)?;
+    let still_one = through.load(.seq_cst) == 1;
 
     passes.store(WAITERS - 1, .release);
     wake_all(&passes);
-    testing.expect(settles_at(WAITERS), "a pass each let every waiter through")?;
-    for (0..WAITERS) |i| {
-        (std.mem.replace(&mut waiting[i], .none).unwrap()).join();
+    let all = settles_at(WAITERS);
+    while (waiting.pop()) |handle| {
+        handle.join();
     }
+    waiting.free_empty();
+    testing.expect(one and still_one, "one pass let one waiter through")?;
+    testing.expect(all, "a pass each let every waiter through")?;
     testing.expect_equal(passes.load(.relaxed), 0)?;
 }
 
@@ -173,8 +177,10 @@ test wait "ends when another thread changes the word and wakes it" {
         },
     )?;
     // Timeout is far longer than the test duration, so only `wake_all` should return here.
+    let mut timed_out = false;
     while (ready.load(.acquire) == 0) {
-        testing.expect_equal(wait(&ready, 0, .some(.from_secs(600))), WaitResult.woken)?;
+        if (wait(&ready, 0, .some(.from_secs(600))) != WaitResult.woken) timed_out = true;
     }
     waker.join();
+    testing.expect(!timed_out)?;
 }

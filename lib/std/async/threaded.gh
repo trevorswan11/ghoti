@@ -812,7 +812,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     impl std.Send for ThreadedSleep {}
 
     /// Future returned by `ThreadedLoop.ready_for`
-    pub const ThreadedReadyFor = struct {
+    @[must_release] pub const ThreadedReadyFor = struct {
         io: ^Io,
         fd: i32,
         interest: Interest,
@@ -862,7 +862,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         const iocp = std.async.iocp;
 
         /// Future returned by `ThreadedLoop.completed` for an in-flight overlapped operation.
-        pub const ThreadedCompleted = struct<'op> {
+        @[must_release] pub const ThreadedCompleted = struct<'op> {
             io: ^Io,
             op: &'op mut iocp.Completion,
 
@@ -948,7 +948,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     ///
     /// Pinned in place because tasks hold pointers back to the group (typically paired with
     /// `defer group.cancel().await`).
-    @[pinned] pub const ThreadedGroup = struct {
+    @[pinned, must_release] pub const ThreadedGroup = struct {
         core: ^Core,
         lock: std.sync.RawMutex,
         /// Intrusive list of unfinished tasks that have been polled at least once.
@@ -988,12 +988,12 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         };
 
         /// Returns a future waiting for all tasks (including any spawned while waiting).
-        pub const wait = fn(&mut self): ThreadedGroupWait {
+        @[releases] pub const wait = fn(&mut self): ThreadedGroupWait {
             return .{ .group = ^*self, .cancelling = false };
         };
 
         /// Returns a future that cancels all tasks and waits for them to stop.
-        pub const cancel = fn(&mut self): ThreadedGroupWait {
+        @[releases] pub const cancel = fn(&mut self): ThreadedGroupWait {
             return .{ .group = ^*self, .cancelling = true };
         };
 
@@ -1100,7 +1100,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     impl(F: type) std.Send for InGroup(F) where F: std.Send {}
 
     /// Future returned by `ThreadedGroup.wait` and `cancel`
-    pub const ThreadedGroupWait = struct {
+    @[must_release] pub const ThreadedGroupWait = struct {
         group: ^ThreadedGroup,
         cancelling: bool,
         /// Whether `cancel_all` has already been called.
@@ -1244,9 +1244,8 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             // Self-wakes during polling must cause the task to be re-queued.
             let first = core.spawn(Turns{ .seen = .{ .at = ^mut seen }, .turns = 1, .value = 1 });
             let second = core.spawn(Turns{ .seen = .{ .at = ^mut other }, .turns = 1, .value = 2 });
-            let .ok(|one|) = move first else return;
-            let .ok(|two|) = move second else return;
-            total = core.wait(move one) + core.wait(move two);
+            // The explorer never runs out of memory
+            total = core.wait(first.unwrap()) + core.wait(second.unwrap());
             // Hangs if workers fail to exit, failing the explored schedule.
             Virtual.destroy(core);
             explorer.check(
@@ -1353,14 +1352,15 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             Real.create(testing.allocator, .{ .threads = .some(4), .stack_size = 256 * 1024 })?;
         defer Real.destroy(core);
         testing.expect_equal(core.workers(), 4)?;
-        let mut tasks: [TASKS]Option(Task(u64)) = @splat(.none);
+        let mut tasks: std.ArrayList(Task(u64)) = .with_capacity(testing.allocator, TASKS)?;
         for (0..TASKS) |i| {
-            tasks[i] = .some(core.spawn(add_up(i, 100))?);
+            tasks.push_assume_capacity(core.spawn(add_up(i, 100)).unwrap());
         }
         let mut total: u64 = 0;
-        for (0..TASKS) |i| {
-            total += core.wait(std.mem.replace(&mut tasks[i], .none).unwrap());
+        while (tasks.pop()) |task| {
+            total += core.wait(move task);
         }
+        tasks.free_empty();
         // Each task adds up `i .. i + 100`
         testing.expect_equal(total, TASKS * 4950 + 100 * (TASKS * (TASKS - 1) / 2))?;
     }
@@ -1403,14 +1403,17 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         let double = ev.spawn(async fn(): u64 {
             return 21 * 2;
         }())?;
+        errdefer double.detach();
         ev.sleep(Duration.from_millis(5)).await;
         let late = ev.timeout(Duration.from_millis(1), ev.sleep(Duration.from_millis(200))).await;
         let mut tasks = ev.group();
+        errdefer tasks.cancel().await;
         tasks.spawn(async fn(): void {}())?;
         tasks.wait().await;
         let hashed = ev.blocking(fn(): u64 {
             return 100;
         })?;
+        errdefer hashed.detach();
         return .ok(double.await + hashed.await + @intFromBool(late.is_none()));
     };
 
@@ -1451,8 +1454,11 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
 
     const three_naps = async fn(ev: &ThreadedLoop, order: &Order): std.Result(u32, AllocError) {
         let a = ev.spawn(nap(ev, 120, order, 3))?;
+        errdefer _ = a.cancel().await;
         let b = ev.spawn(nap(ev, 20, order, 1))?;
+        errdefer _ = b.cancel().await;
         let c = ev.spawn(nap(ev, 70, order, 2))?;
+        errdefer _ = c.cancel().await;
         return .ok(a.await + b.await * 10 + c.await * 100);
     };
 
@@ -1478,18 +1484,25 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     const fan_out = async fn(ev: &ThreadedLoop, count: u64): std.Result(u64, AllocError) {
         let mut total: u64 = 0;
         let mut at: u64 = 0;
-        // Spawn in fixed-size batches to bound stack usage.
+        let mut batch: std.ArrayList(Task(u64)) = .with_capacity(testing.allocator, 32)?;
+        errdefer {
+            while (batch.pop()) |task| {
+                _ = task.cancel().await;
+            }
+            batch.free_empty();
+        }
+        // Spawn in fixed-size batches to bound how many tasks there are at once.
         while (at < count) {
-            let mut batch: [32]Option(Task(u64)) = @splat(.none);
             let size = @min(32, count - at);
             for (0..size) |i| {
-                batch[i] = .some(ev.spawn(add_some(ev, at + i))?);
+                batch.push_assume_capacity(ev.spawn(add_some(ev, at + i))?);
             }
-            for (0..size) |i| {
-                total += std.mem.replace(&mut batch[i], .none).unwrap().await;
+            while (batch.pop()) |task| {
+                total += task.await;
             }
             at += size;
         }
+        batch.free_empty();
         return .ok(total);
     };
 
@@ -1513,6 +1526,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         done: &std.Atomic(u32),
     ): std.Result(usize, AllocError) {
         let mut tasks = ev.group();
+        errdefer tasks.cancel().await;
         for (0..8) |i| {
             tasks.spawn(count_up(ev, done, 5 + i))?;
         }
@@ -1574,6 +1588,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         polls: &std.Atomic(u32),
     ): std.Result(Option(u32), AllocError) {
         let task = ev.spawn(busy(stop, polls))?;
+        errdefer _ = task.cancel().await;
         // Wait until the worker is actively polling `busy` before cancelling.
         while (polls.load(.relaxed) < 50) {
             ev.sleep(Duration.from_millis(1)).await;
@@ -1643,6 +1658,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         on_root: &Handoff,
     ): std.Result(void, AllocError) {
         let task = ev.spawn(Awaited{ .ev = ev, .handoff = on_task })?;
+        errdefer _ = task.cancel().await;
         // Exercises waking both a worker-polled task and the `run`-thread root future.
         Awaited{ .ev = ev, .handoff = on_root }.await;
         task.await;
@@ -1665,8 +1681,9 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
                 root_reach.at.complete();
             },
         )?;
-        ev.run(await_task_and_root(&ev, &on_task, &on_root))??;
+        let ran = ev.run(await_task_and_root(&ev, &on_task, &on_root));
         outside.join();
+        ran??;
         // With no timers or I/O registered, only these two wakes could finish the run.
         testing.expect(start.elapsed() >= Duration.from_millis(40))?;
         testing.expect_equal(ev.io.outside.load(.seq_cst), 0)?;
@@ -1687,6 +1704,8 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
                 _ = seen.fetch_add(1, .seq_cst);
             }
         }(ev, ticks, &stop))?;
+        // It borrows `stop`, so it can't go on running once this function has returned
+        errdefer _ = ticking.cancel().await;
         let slow = ev.blocking(fn(): u64 {
             std.time.sleep(.from_millis(40));
             return 42;
@@ -1753,11 +1772,13 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         )).map_err(fn(_: AllocError): std.io.Error {
             return .no_space;
         })?;
+        errdefer _ = writing.cancel().await;
         let reading = ev.spawn(pipe_reader(
             &mut pipe.reader,
         )).map_err(fn(_: AllocError): std.io.Error {
             return .no_space;
         })?;
+        errdefer _ = reading.cancel().await;
         writing.await?;
         return reading.await;
     };
@@ -1830,6 +1851,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         )).map_err(fn(_: AllocError): std.io.Error {
             return .no_space;
         })?;
+        errdefer _ = server.cancel().await;
         let mut matched: usize = 0;
         for (0..clients) |i| {
             let calling = ev.spawn(call(

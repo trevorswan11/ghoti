@@ -50,7 +50,8 @@ pub const ExtractIf = raw.RawExtractIf;
 /// require a hash value and equality function to be explicitly passed in as
 /// arguments. The method will then iterate over the elements with the given
 /// hash and call the equality function on each of them, until a match is found.
-@[move_only] pub const HashTable = fn(comptime T: type): type {
+@[move_only, must_release(@implements(T, std.MustRelease))]
+pub const HashTable = fn(comptime T: type): type {
     return struct {
         raw: RawTable(T),
         /// Where the table's memory comes from. It must not change while the table holds any.
@@ -61,6 +62,12 @@ pub const ExtractIf = raw.RawExtractIf;
         /// Creates an empty table that allocates from `allocator` once it needs to.
         pub const new = fn(allocator: Allocator): Self {
             return .{ .raw = .new(), .allocator = allocator };
+        };
+
+        /// Frees the memory of a table whose elements were all taken out, which panics if any is
+        /// left. A table of elements that must be released goes away only through here.
+        pub const free_empty = fn(self): void {
+            if (self.len() != 0) @panic("a table was freed as empty while it still held elements");
         };
 
         /// Creates a table with room for at least `cap` elements without reallocating.

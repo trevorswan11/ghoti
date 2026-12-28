@@ -45,7 +45,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 /// It is a logic error for a key to be modified in such a way that the key's
 /// hash, as determined by the `Hashable` trait, or its equality, as determined by
 /// the `Equatable` trait, changes while it is in the map.
-@[move_only] pub const HashMap = fn(
+pub const HashMap = fn(
     comptime K: type,
     comptime V: type,
     comptime H: type = std.hash.Rapidhash,
@@ -187,6 +187,12 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             };
 
             return self.table.find(self.hash(q), eq);
+        };
+
+        /// Frees the memory of a map whose entries were all taken out, which panics if any is left.
+        /// A map of what must be released goes away only through here.
+        pub const free_empty = fn(self): void {
+            (move self.table).free_empty();
         };
 
         /// Returns the number of entries the map can hold without reallocating.
@@ -447,6 +453,42 @@ impl(K: type, V: type, H: type) std.Clone for HashMap(
     V,
     H
 ) where K: Hashable + std.Clone, V: std.Clone, H: Hasher, (clone_.is_item(KeyValue(K, V))) {}
+
+/// A handle that must be released, whose release `log` counts
+@[testing, must_release] const Lease = struct<'l> {
+    log: &'l mut u32,
+    id: u32,
+
+    const end = fn(self): void {
+        self.log += self.id;
+    };
+};
+
+test HashMap "of what must be released is emptied and freed by hand" {
+    comptime testing.expect(@implements(HashMap(u32, Lease), std.MustRelease))?;
+    comptime testing.expect(!@implements(HashMap(u32, u32), std.MustRelease))?;
+    let mut ended: u32 = 0;
+    let mut leases: HashMap(u32, Lease) = .new(testing.allocator);
+    for (1..=3) |id| {
+        // The room is made before there is anything to release
+        match (leases.entry(id).unwrap()) {
+            .vacant(|slot|) => {
+                _ = slot.insert(.{ .log = &mut ended, .id = id });
+            },
+            .occupied => unreachable,
+        }
+    }
+    let first = leases.remove(&1u32);
+    for (leases.drain()) |pair| {
+        let .{ _, |lease| } = move pair;
+        lease.end();
+    }
+    leases.free_empty();
+    if (move first) |lease| {
+        lease.end();
+    }
+    testing.expect_equal(ended, 6)?;
+}
 
 test HashMap "is never copied" {
     comptime testing.expect(!@implements(HashMap(u32, u32), std.Copy))?;

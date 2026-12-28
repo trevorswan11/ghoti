@@ -310,25 +310,30 @@ test SpinBackend "makes of the mutex a lock that spins" {
         const THREADS = testing.scaled(8, 32);
         const EACH = testing.scaled(20000, 500000);
         tally = 0;
-        let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
-        for (0..THREADS) |i| {
-            running[i] = .some(std.thread.spawn(
-                testing.allocator,
-                fn(): void {
-                    for (0..EACH) |_| {
-                        guarded.lock();
-                        // Non-atomic read-modify-write that loses updates without mutual exclusion.
-                        let seen = tally;
-                        tally = seen + 1;
-                        guarded.unlock();
-                    }
-                },
-                .{ .stack_size = 64 * 1024 },
-            )?);
+        let mut running: std.ArrayList(std.Thread(void)) =
+            .with_capacity(testing.allocator, THREADS)?;
+        for (0..THREADS) |_| {
+            running.push_assume_capacity(
+                // Non-atomic read-modify-write that loses updates without mutual exclusion.
+                std.thread.spawn(
+                    testing.allocator,
+                    fn(): void {
+                        for (0..EACH) |_| {
+                            guarded.lock();
+
+                            let seen = tally;
+                            tally = seen + 1;
+                            guarded.unlock();
+                        }
+                    },
+                    .{ .stack_size = 64 * 1024 },
+                ).unwrap(),
+            );
         }
-        for (0..THREADS) |i| {
-            (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        while (running.pop()) |handle| {
+            handle.join();
         }
+        running.free_empty();
         testing.expect_equal(tally, THREADS * EACH)?;
         testing.expect(!guarded.is_locked())?;
     }
@@ -466,9 +471,10 @@ test SpinBackend "makes of the mutex a lock that spins" {
         const THREADS = testing.scaled(4, 16);
         const EACH = testing.scaled(20000, 500000);
         tally = 0;
-        let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
+        let mut running: std.ArrayList(std.Thread(void)) =
+            .with_capacity(testing.allocator, THREADS)?;
         for (0..THREADS) |i| {
-            running[i] = .some(std.thread.spawn(
+            running.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
                 fn(): void {
                     for (0..EACH) |_| {
@@ -479,11 +485,12 @@ test SpinBackend "makes of the mutex a lock that spins" {
                     }
                 },
                 .{ .stack_size = 64 * 1024 },
-            )?);
+            ).unwrap());
         }
-        for (0..THREADS) |i| {
-            (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        while (running.pop()) |handle| {
+            handle.join();
         }
+        running.free_empty();
         testing.expect_equal(tally, THREADS * EACH)?;
     }
 
