@@ -94,6 +94,9 @@ auto compilation::local_function_of(const unit&                u,
     for (const auto& known : local_fns_) {
         if (known.unit_index == u.index && known.inst == inst && known.enclosing == enclosing &&
             std::ranges::equal(known.captures, captures)) {
+            // Each probe analyzes the bodies it reaches, as what an earlier one found is gone
+            const auto item{known.fn.as_opt<function_ref>()};
+            if (item && probing()) { request_body(*item->fn); }
             return known.fn;
         }
     }

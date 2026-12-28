@@ -122,4 +122,51 @@ TEST_CASE("what only a probe uses stays out of the program, broken bodies includ
     )") == 10);
 }
 
+TEST_CASE("A block asked about twice gives one answer, at compile time and at run time (#1712)") {
+    CHECK(helpers::compile_and_run(R"(
+        const fits = fn(comptime S: type, comptime T: type): bool {
+            return @compiles({ const f = fn(s: S): T { return s; }; _ = ^f; });
+        };
+        const errors = fn(comptime S: type, comptime T: type): usize {
+            return @compileErrors({ const f = fn(s: S): T { return s; }; _ = ^f; }).len;
+        };
+        const captures = fn(comptime S: type, comptime T: type): bool {
+            return @compiles({
+                let n: u32 = 1;
+                let f = fn(s: S): T |n| { _ = n; return s; };
+                _ = f(1);
+            });
+        };
+        const generic = fn(comptime S: type, comptime T: type): bool {
+            return @compiles({ const f = fn(s: auto): T { return s; }; _ = f(@as(S, 1)); });
+        };
+        const NARROW = fits(u32, u8) or captures(u32, u8) or generic(u32, u8) or errors(u32, u8) != 1;
+        const WIDE = fits(u8, u32) and captures(u8, u32) and generic(u8, u32) and errors(u8, u32) == 0;
+        pub const main = fn(): i32 {
+            if (NARROW or !WIDE) return 1;
+            if (fits(u32, u8) or captures(u32, u8) or generic(u32, u8)) return 2;
+            if (errors(u32, u8) != 1 or errors(u8, u32) != 0) return 3;
+            return if (fits(u8, u32) and captures(u8, u32) and generic(u8, u32)) 0 else 4;
+        };
+    )") == 0);
+}
+
+TEST_CASE("A blanket impl's `where` and other code get one answer from `@compiles` (#1712)") {
+    CHECK(helpers::compile_and_run(R"(
+        const fits = fn(comptime S: type, comptime T: type): bool {
+            return @compiles({ const f = fn(s: S): T { return s; }; _ = ^f; });
+        };
+        const From = fn(comptime S: type): type {
+            return interface { pub const convert = fn(value: S): @This(); };
+        };
+        impl(S: type, T: type) From(S) for T where (fits(S, T)) {
+            pub const convert = fn(value: S): T { return value; };
+        }
+        pub const main = fn(): i32 {
+            if (!@implements(u32, From(u8)) or @implements(u8, From(u32))) return 1;
+            return if (fits(u8, u32) and !fits(u32, u8)) 0 else 2;
+        };
+    )") == 0);
+}
+
 } // namespace ghoti::tests
