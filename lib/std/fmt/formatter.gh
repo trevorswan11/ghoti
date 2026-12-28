@@ -13,13 +13,13 @@ const Spec = fmt.Spec;
 const Error = fmt.Error;
 
 /// Holds the destination writer and format spec for a single formatted value.
-pub const Formatter = struct {
+pub const Formatter = struct<'w> {
     pub spec: Spec,
-    w: &mut dyn Writer,
+    w: &'w mut dyn Writer,
     /// Current nesting depth for `{:#?}` builders; each level adds 4 spaces of indentation.
     depth: usize = 0,
 
-    pub const new = fn(w: &mut dyn Writer, spec: Spec): Formatter {
+    pub const new = fn(w: &'w mut dyn Writer, spec: Spec): Formatter {
         return .{ .spec = spec, .w = w };
     };
 
@@ -118,17 +118,17 @@ pub const Formatter = struct {
     };
 
     /// Returns a builder for structs as `.{ .a = 1, .b = 2 }`, or multi-line under `{:#?}`.
-    pub const debug_struct = fn(&mut self): DebugStruct {
+    pub const debug_struct = fn<'f>(&'f mut self): DebugStruct<'f, 'w> {
         return .{ .f = self };
     };
 
     /// Returns a builder for lists as `[a, b, c]`, or multi-line under `{:#?}`.
-    pub const debug_list = fn(&mut self): DebugList {
+    pub const debug_list = fn<'f>(&'f mut self): DebugList<'f, 'w> {
         return .{ .f = self };
     };
 
     /// Returns a builder for tuples as `.{ a, b, c }`, or multi-line under `{:#?}`.
-    pub const debug_tuple = fn(&mut self): DebugTuple {
+    pub const debug_tuple = fn<'f>(&'f mut self): DebugTuple<'f, 'w> {
         return .{ .f = self };
     };
 
@@ -141,8 +141,8 @@ pub const Formatter = struct {
 };
 
 /// Adapts a `&mut dyn Writer` to `impl Writer` for use with `std.fmt.format`.
-const DynSink = struct {
-    w: &mut dyn Writer,
+const DynSink = struct<'w> {
+    w: &'w mut dyn Writer,
 };
 
 impl Writer for DynSink {
@@ -154,8 +154,8 @@ impl Writer for DynSink {
 
 /// Builder that formats struct fields using the parent formatter's spec.
 /// Records the first write error and returns it from `finish` so `field` calls can be chained.
-pub const DebugStruct = struct {
-    f: &mut Formatter,
+pub const DebugStruct = struct<'f, 'w> {
+    f: &'f mut Formatter<'w>,
     fields: usize = 0,
     failed: std.Option(Error) = .none,
 
@@ -221,8 +221,8 @@ pub const field_at = fn(s: &mut DebugStruct, name: []u8, v: &auto): void {
 
 /// Builder that formats list elements using the parent formatter's spec.
 /// Records the first write error and returns it from `finish` so `entry` calls can be chained.
-pub const DebugList = struct {
-    f: &mut Formatter,
+pub const DebugList = struct<'f, 'w> {
+    f: &'f mut Formatter<'w>,
     entries: usize = 0,
     failed: std.Option(Error) = .none,
 
@@ -267,8 +267,8 @@ pub const DebugList = struct {
 
 /// Builder that formats tuple elements using the parent formatter's spec.
 /// Records the first write error and returns it from `finish` so `entry` calls can be chained.
-pub const DebugTuple = struct {
-    f: &mut Formatter,
+pub const DebugTuple = struct<'f, 'w> {
+    f: &'f mut Formatter<'w>,
     entries: usize = 0,
     failed: std.Option(Error) = .none,
 

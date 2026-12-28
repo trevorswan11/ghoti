@@ -77,6 +77,17 @@ struct place_base {
     bool within{false};
 };
 
+// What a field's own type says of the memory a slot of it borrows
+enum class memory : u8 {
+    OWNED,  // the value's, by `'self`
+    STATIC, // the program's
+};
+
+struct kept_slot {
+    memory   of;
+    loan_set loans; // what reading it borrows
+};
+
 struct lent_place {
     gsl::not_null<const types::type*> type;
     // The local it was named by, then those a borrow it goes through may refer to
@@ -87,6 +98,8 @@ struct lent_place {
     bool                  raw{false}; // reached through a raw pointer, which nothing checks
     // How many steps lead to the innermost union whose payload it lies in
     stdx::opt_size payload{};
+    // The slots whose memory a field's type settles
+    std::vector<stdx::option<kept_slot>> owned{};
 };
 
 struct loan {
@@ -97,7 +110,8 @@ struct loan {
     // The signature's region of a borrow the caller made, which nothing here ends
     stdx::option<u32> region{};
     // What is lent, whose slots the place's are
-    stdx::option<const types::type&> type{};
+    stdx::option<const types::type&>     type{};
+    std::vector<stdx::option<kept_slot>> owned{};
 };
 
 enum class ending_kind : u8 {
@@ -266,6 +280,7 @@ class borrow_check {
         if (const auto pointer{p.type->get_data().as_opt<types::pointer>()}) {
             p.raw  = true;
             p.type = &pointer->underlying;
+            p.owned.clear();
             for (auto& base : p.bases) {
                 base.path.emplace_back(THROUGH);
                 base.slots.assign(slot_count(*p.type), stdx::none);
@@ -292,6 +307,7 @@ class borrow_check {
     // Goes through the borrow in the place's first slot, to `reached`
     auto enter_borrow(lent_place& p, const types::type& reached, std::string_view step) -> void {
         const auto loans{first_slot(p)};
+        if (!p.owned.empty()) { p.owned.erase(p.owned.begin()); }
         for (auto& base : p.bases) {
             base.path.emplace_back(step);
             if (!base.slots.empty()) { base.slots.erase(base.slots.begin()); }
@@ -303,6 +319,11 @@ class borrow_check {
             // A call may give a borrow of only a part of what it was lent
             lent.within = lent.within || !lays_out(loans_[id].type, reached);
             if (lent.within) { lent.slots.clear(); }
+            const auto& owned{loans_[id].owned};
+            for (usize i{0}; !lent.within && i < owned.size(); ++i) {
+                if (p.owned.size() < owned.size()) { p.owned.resize(owned.size()); }
+                if (owned[i] && !p.owned[i]) { p.owned[i] = owned[i]; }
+            }
             lent.slots.resize(count);
             p.bases.emplace_back(std::move(lent));
         }
@@ -335,7 +356,20 @@ class borrow_check {
         if (!index || *index >= fields.size() || !fields[*index]) { return stdx::none; }
         const auto& type{*fields[*index]};
 
-        const auto from{slots_within(*p.type, *index)};
+        const auto                           from{slots_within(*p.type, *index)};
+        const auto                           own{owned_within(*p.type, *index)};
+        std::vector<stdx::option<kept_slot>> owned;
+        for (usize i{0}; i < from.size(); ++i) {
+            auto& slot{owned.emplace_back()};
+            if (i < own.size() && own[i]) {
+                const bool holds{*own[i] == memory::OWNED};
+                slot.emplace(
+                    kept_slot{*own[i], holds ? holder_loans(p, static_cast<u32>(i)) : loan_set{}});
+            } else if (from[i] && *from[i] < p.owned.size()) {
+                slot = p.owned[*from[i]];
+            }
+        }
+        p.owned = std::move(owned);
         for (auto& base : p.bases) {
             if (un && !un->is_untagged) { p.payload = base.path.size(); }
             base.path.emplace_back(names[*index]);
@@ -381,6 +415,35 @@ class borrow_check {
                                  : stdx::option<u32>{static_cast<u32>(found - own.begin())});
         }
         return out;
+    }
+
+    // Whose memory each slot of `owner`'s field `index` is, where its type settles that
+    [[nodiscard]] auto owned_within(const types::type& owner, usize index)
+        -> std::vector<stdx::option<memory>> {
+        using kind = comp::region_term::kind;
+        const auto                        n{a_.comp_.nominal_of(owner)};
+        std::vector<stdx::option<memory>> out;
+        if (!n) { return out; }
+        for (const auto& term : regions_.field_terms(*n, index)) {
+            out.emplace_back(term.what == kind::SELF     ? stdx::option<memory>{memory::OWNED}
+                             : term.what == kind::STATIC ? stdx::option<memory>{memory::STATIC}
+                                                         : stdx::none);
+        }
+        return out;
+    }
+
+    // What reading memory that the value at `p` owns borrows
+    [[nodiscard]] auto holder_loans(const lent_place& p, u32 slot) -> loan_set {
+        if (p.through) { return p.raw || p.via.empty() ? loan_set{} : p.via.back(); }
+        // A by-value `self` has given the value to the function, which may take it apart
+        const auto root{p.bases.front().root};
+        if (mod_.tag_of(root) == tag::param) {
+            auto rec{a_.record(root)};
+            rec.skip_str().skip_body().skip_body();
+            if ((rec.u32_field() & flags::PARAM_SELF) != 0) { return {}; }
+        }
+        constexpr u32 OWN_PARTS{1U << 31U};
+        return lend(p, now_, OWN_PARTS | slot);
     }
 
     [[nodiscard]] auto element_of(lent_place p) -> stdx::option<lent_place> {
@@ -466,6 +529,9 @@ class borrow_check {
     // The loans each slot of the value at `p` may carry
     [[nodiscard]] auto loans_at(const lent_place& p) -> slot_loans {
         slot_loans out(slot_count(*p.type));
+        for (usize i{0}; i < out.size() && i < p.owned.size(); ++i) {
+            if (p.owned[i]) { out[i] = p.owned[i]->loans; }
+        }
         for (const auto& base : p.bases) {
             const auto held{held_by(base.root)};
             if (!held) { continue; }
@@ -500,7 +566,8 @@ class borrow_check {
                                        .of      = own,
                                        .through = p.through,
                                        .payload = p.payload,
-                                       .type    = *p.type});
+                                       .type    = *p.type,
+                                       .owned   = p.owned});
         }
         // Made again in a loop's next turn, it is a new one
         state_.ended.erase(known->second);
@@ -616,6 +683,7 @@ class borrow_check {
 
     // Whether anything goes on after `inst`
     [[nodiscard]] auto step(inst_id inst, tag t) -> bool {
+        now_ = inst;
         const auto& d{mod_.data_of(inst)};
         switch (t) {
         case tag::alloc_mut: hold(inst, {}); return true;
@@ -647,8 +715,10 @@ class borrow_check {
             if (const auto p{place_of(inst_ref(inst))}) { use_way(inst, *p); }
             return true;
         case tag::move: {
-            const auto p{place_of(d.un.operand)};
+            auto p{place_of(d.un.operand)};
             if (!p) { return true; }
+            // Memory taken along with what owned it borrows nothing
+            p->owned.clear();
             made_.insert_or_assign(inst, use_place_value(inst, *p));
             if (p->through) { return true; }
             const auto& own{p->bases.front()};
@@ -855,6 +925,10 @@ class borrow_check {
             }
             const auto to{slots_within(type, *index)};
             const auto laid{laid_out(value, *field)};
+            const auto own{owned_within(type, *index)};
+            for (usize s{0}; s < own.size() && s < laid.size(); ++s) {
+                if (own[s]) { check_given(*own[s], laid[s], stdx::none); }
+            }
             for (usize s{0}; s < to.size() && s < laid.size(); ++s) {
                 if (to[s] && *to[s] < out.size()) { add_loans(out[*to[s]], laid[s]); }
             }
@@ -902,6 +976,58 @@ class borrow_check {
         }
     }
 
+    // The fix asking the caller for what lives as long as the program
+    [[nodiscard]] auto static_fixes(stdx::option<u32> region) -> std::vector<diagnostic_fix> {
+        std::vector<diagnostic_fix> fixes;
+        if (!region) { return fixes; }
+        if (auto fix{
+                declaring_fix(sig_->regions[*region], {.what = comp::region_term::kind::STATIC})}) {
+            fixes.emplace_back(std::move(*fix));
+        }
+        return fixes;
+    }
+
+    // Whether the signature lets what `region` borrows live as long as the program
+    [[nodiscard]] auto may_be_static(u32 region) const -> bool {
+        using kind = comp::region_term::kind;
+        const auto& term{sig_->regions[region]};
+        if (term.what != kind::UNWRITTEN && term.what != kind::DECLARED) { return true; }
+        if (term.unnamed) { return true; }
+        for (u32 i{0}; i < sig_->regions.size(); ++i) {
+            if (sig_->regions[i].what == kind::STATIC && sig_->flows(region, i)) { return true; }
+        }
+        return false;
+    }
+
+    // A field given memory that ends before what its type says it is does
+    auto check_given(memory of, const loan_set& loans, stdx::option<inst_id> holder) -> void {
+        const bool owned{of == memory::OWNED};
+        for (const auto id : loans) {
+            const auto& lent{loans_[id]};
+            // A value's own memory may go back into it, and an argument may hand its over
+            if (owned && (lent.region || (holder && *holder == lent.of.root))) { continue; }
+            if (lent.region ? may_be_static(*lent.region) : lent.through) { continue; }
+            if (level_ == sema::warning_level::ALLOW || !reported_.insert(id).second) { continue; }
+            const auto                   name{a_.record(lent.of.root).str_field()};
+            std::vector<diagnostic_note> notes;
+            notes.emplace_back(a_.comp_.located_note(
+                a_.u_, mod_.src_of(lent.made), fmt::format("`{}` is borrowed here", name)));
+            a_.comp_.report_warning(
+                a_.u_,
+                mod_.src_of(now_),
+                sema::error::UNDECLARED_OUTLIVES,
+                owned ? fmt::format("This is memory the value owns, by the field's `'self`, and it "
+                                    "is given a borrow of `{}`; allocate it, or name a region for "
+                                    "the field",
+                                    name)
+                      : fmt::format("This lives as long as the program, by the field's `'static`, "
+                                    "and it is given what `{}` borrows, which may not",
+                                    name),
+                std::move(notes),
+                static_fixes(owned ? stdx::none : lent.region));
+        }
+    }
+
     // Whether the body may treat what `region` borrows as if it were `wanted`
     [[nodiscard]] auto is_declared(u32 region, u32 wanted) const -> bool {
         // A type computed some way, or that names no region, says nothing to go against
@@ -936,6 +1062,7 @@ class borrow_check {
         -> void {
         const auto held{loans_at(p)};
         for (usize i{0}; i < loans.size() && i < held.size(); ++i) {
+            if (i < p.owned.size() && p.owned[i]) { continue; }
             stdx::option<u32> wanted;
             for (const auto known : held[i]) {
                 if (const auto region{loans_[known].region}) { wanted = region; }
@@ -1005,6 +1132,9 @@ class borrow_check {
             });
         }
         check_kept(at, *p, loans);
+        for (usize i{0}; i < loans.size() && i < p->owned.size(); ++i) {
+            if (p->owned[i]) { check_given(p->owned[i]->of, loans[i], p->bases.front().root); }
+        }
         write(*p, loans);
     }
 
@@ -1519,60 +1649,12 @@ class borrow_check {
                                 std::move(fixes));
     }
 
-    // Where the type that left `term` unwritten may name its region
-    [[nodiscard]] auto site_of(const comp::region_term& term) const
-        -> stdx::option<sema::region_site> {
-        using site = sema::region_site::kind;
-        if (term.what != comp::region_term::kind::UNWRITTEN || !term.at) { return stdx::none; }
-        const auto& tree{a_.u_.source->ast};
-        const auto& src{mod_.src_of(*term.at)};
-        const auto  span{a_.comp_.span_of(a_.u_, src)};
-        switch (mod_.tag_of(*term.at)) {
-        case tag::param:
-        case tag::ref_type:           return sema::region_site{site::BORROW, span};
-        case tag::slice_type:
-        case tag::slice_type_aligned: return sema::region_site{site::SLICE, span};
-        case tag::call:
-        case tag::field_call:         {
-            const auto call{src.visit([&](const auto& id) -> stdx::option<const ast::call_expr&> {
-                return tree.get_as_opt<ast::call_expr>(id);
-            })};
-            if (!call) { return stdx::none; }
-            return sema::region_site{
-                site::NAMED, {span.start, tree.end_location_of(ast::node_id{call->function})}};
-        }
-        default: return sema::region_site{site::NAMED, span};
-        }
-    }
-
     // The name `term` is written with, without its `'`
     [[nodiscard]] static auto name_of(const comp::region_term& term) -> std::string_view {
         using kind = comp::region_term::kind;
         if (term.what == kind::STATIC) { return "static"; }
         if (term.what != kind::DECLARED) { return {}; }
         return term.owner->uir->region_scope_at(term.scope).declared[term.index].name;
-    }
-
-    // A name no list around the function declares yet
-    [[nodiscard]] auto fresh_region() const -> std::string {
-        std::vector<std::string_view> used;
-        const auto                    note{[&](const module_t& m, auto scope) {
-            if (!scope) { return; }
-            for (const auto& region : m.region_scope_at(*scope).declared) {
-                used.emplace_back(region.name);
-            }
-        }};
-        const auto&                   fn{*a_.fn_};
-        note(mod_, mod_.regions_declared_by(fn.func));
-        const auto self{fn.self_type ? a_.comp_.nominal_of(*fn.self_type) : fn.scope};
-        if (self) { note(*self->owner->uir, comp::region_slots::scope_of(*self)); }
-        if (fn.impl) {
-            const auto& entry{*fn.impl->entry};
-            note(*entry.owner->uir, entry.owner->uir->regions_declared_by(entry.inst));
-        }
-        std::string name{"a"};
-        while (std::ranges::contains(used, name) && name.back() != 'z') { ++name.back(); }
-        return name;
     }
 
     // The fix making the signature say that `from` lives as long as `wanted`
@@ -1594,15 +1676,20 @@ class borrow_check {
         }
 
         const bool fresh{longer.empty() && shorter.empty()};
-        const auto name{fresh ? fresh_region() : std::string{longer.empty() ? shorter : longer}};
+        const auto name{fresh ? comp::region_slots::fresh_region(a_.u_, a_.fn_->func, "a")
+                              : std::string{longer.empty() ? shorter : longer}};
         std::vector<sema::region_site> sites;
         for (const auto* term : {&from, &wanted}) {
             if (!name_of(*term).empty()) { continue; }
-            const auto site{site_of(*term)};
+            const auto site{comp::region_slots::site_of(a_.u_, *term)};
             if (!site) { return stdx::none; }
             sites.emplace_back(*site);
         }
-        return sema::name_region_fix(*a_.u_.source, *node, *written, sites, name, fresh);
+        const sema::region_list list{.declared = written->region_params,
+                                     .start    = a_.u_.source->ast.location_of(*node),
+                                     .keyword  = "fn"};
+        return sema::name_region_fix(
+            *a_.u_.source, sites, name, fresh ? stdx::option<sema::region_list>{list} : stdx::none);
     }
 
     auto report(u32 id, inst_id at, stdx::option<ending> how) -> void {
@@ -1673,7 +1760,9 @@ class borrow_check {
     pending                                      breaks_;
     pending                                      repeats_;
     stdx::option<inst_id>                        next_;
-    ankerl::unordered_dense::set<u32>            reported_;
+    // The instruction being walked
+    inst_id                           now_{};
+    ankerl::unordered_dense::set<u32> reported_;
 };
 
 auto analyzer::check_borrows(gsl::span<const inst_id> body) -> void {

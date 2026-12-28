@@ -17,7 +17,7 @@ pub const PoolError = enum {
 };
 
 /// Configuration options for creating a thread pool.
-pub const PoolConfig = struct {
+pub const PoolConfig = struct<'r> {
     /// Maximum concurrent worker threads (at least 1). Defaults to the CPU count.
     pub max_threads: std.Option(usize) = .none,
     /// Minimum worker threads kept alive when idle. Defaults to `max_threads`.
@@ -26,7 +26,7 @@ pub const PoolConfig = struct {
     /// Duration a worker above `min_threads` waits for work before exiting.
     pub idle_timeout: Duration = .from_secs(10),
     /// Optional worker name prefix; workers are named `<name>-0`, `<name>-1`, etc.
-    pub name: std.Option([]u8) = .none,
+    pub name: std.Option([]'r u8) = .none,
     /// Stack size in bytes for each worker thread.
     pub stack_size: usize = 16 * 1024 * 1024,
 };
@@ -296,7 +296,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
         };
 
         /// State shared by the pool handle, workers, and scopes.
-        const Core = struct {
+        const Core = struct<'r> {
             state: std.sync.MutexOver(State, std.sync.RawMutexOver(B)),
             /// Signaled when new tasks arrive or the pool closes.
             work: std.sync.CondVarOver(B),
@@ -306,7 +306,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
             max: usize,
             min: usize,
             idle_timeout: Duration,
-            name: std.Option([]u8),
+            name: std.Option([]'r u8),
             stack_size: usize,
 
             /// Worker thread entry loop.
@@ -855,7 +855,7 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {}
         const Virtual = PoolOver(VirtualWorkers);
 
         /// Shared pool reference passed into tasks during exploration tests.
-        const Reach = struct { pool: &Virtual };
+        const Reach = struct<'r> { pool: &'r Virtual };
 
         impl std.Send for Reach {}
 

@@ -197,13 +197,13 @@ pub const Address = union(enum) {
     };
 
     /// A listening TCP socket that accepts incoming connections
-    @[move_only] pub const TcpListenerOn = fn(comptime E: type): type where E: Io {
+    @[move_only] pub const TcpListenerOn = fn<'ev>(comptime E: type): type where E: Io {
         return struct {
-            ev: &E,
+            ev: &'ev E,
             fd: Handle,
 
             /// Binds to `addr` and begins listening immediately
-            pub const bind = fn(ev: &E, addr: Address): Result(TcpListenerOn(E), Error) {
+            pub const bind = fn(ev: &'ev E, addr: Address): Result(TcpListenerOn(E), Error) {
                 let fd = bound(addr, sys.SOCK_STREAM)?;
                 errdefer _ = sys.close(fd);
                 sys.listen(fd, 128).map_err(Error.from_os)?;
@@ -245,9 +245,9 @@ pub const Address = union(enum) {
     pub const TcpListener = TcpListenerOn(Loop);
 
     /// A TCP connection
-    @[move_only] pub const TcpStreamOn = fn(comptime E: type): type where E: Io {
+    @[move_only] pub const TcpStreamOn = fn<'ev>(comptime E: type): type where E: Io {
         return struct {
-            ev: &E,
+            ev: &'ev E,
             fd: Handle,
 
             /// Connects to `addr`
@@ -333,12 +333,12 @@ pub const Address = union(enum) {
     };
 
     /// A UDP socket for sending and receiving datagrams
-    @[move_only] pub const UdpSocketOn = fn(comptime E: type): type where E: Io {
+    @[move_only] pub const UdpSocketOn = fn<'ev>(comptime E: type): type where E: Io {
         return struct {
-            ev: &E,
+            ev: &'ev E,
             fd: Handle,
 
-            pub const bind = fn(ev: &E, addr: Address): Result(UdpSocketOn(E), Error) {
+            pub const bind = fn(ev: &'ev E, addr: Address): Result(UdpSocketOn(E), Error) {
                 return .ok(.{ .ev = ev, .fd = bound(addr, sys.SOCK_DGRAM)? });
             };
 
@@ -425,14 +425,14 @@ pub const Address = union(enum) {
     };
 
     /// A listening TCP socket that accepts incoming connections
-    @[move_only] pub const TcpListenerOn = fn(comptime E: type): type where E: Io {
+    @[move_only] pub const TcpListenerOn = fn<'ev>(comptime E: type): type where E: Io {
         return struct {
-            ev: &E,
+            ev: &'ev E,
             s: Socket,
             family: u16,
 
             /// Binds to `addr` and begins listening immediately
-            pub const bind = fn(ev: &E, addr: Address): Result(TcpListenerOn(E), Error) {
+            pub const bind = fn(ev: &'ev E, addr: Address): Result(TcpListenerOn(E), Error) {
                 let s = bound_socket(ev, addr, sys.SOCK_STREAM)?;
                 errdefer sys.close_socket(s);
                 sys.listen(s, 128).map_err(Error.from_os)?;
@@ -477,9 +477,9 @@ pub const Address = union(enum) {
     pub const TcpListener = TcpListenerOn(Loop);
 
     /// A TCP connection
-    @[move_only] pub const TcpStreamOn = fn(comptime E: type): type where E: Io {
+    @[move_only] pub const TcpStreamOn = fn<'ev>(comptime E: type): type where E: Io {
         return struct {
-            ev: &E,
+            ev: &'ev E,
             s: Socket,
 
             /// Connects to `addr`
@@ -559,12 +559,12 @@ pub const Address = union(enum) {
     };
 
     /// A UDP socket for sending and receiving datagrams
-    @[move_only] pub const UdpSocketOn = fn(comptime E: type): type where E: Io {
+    @[move_only] pub const UdpSocketOn = fn<'ev>(comptime E: type): type where E: Io {
         return struct {
-            ev: &E,
+            ev: &'ev E,
             s: Socket,
 
-            pub const bind = fn(ev: &E, addr: Address): Result(UdpSocketOn(E), Error) {
+            pub const bind = fn(ev: &'ev E, addr: Address): Result(UdpSocketOn(E), Error) {
                 return .ok(.{ .ev = ev, .s = bound_socket(ev, addr, sys.SOCK_DGRAM)? });
             };
 

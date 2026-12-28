@@ -254,7 +254,7 @@ TEST_CASE("a shared session that analyzes two impls of one interface keeps inher
     )"));
     constexpr std::string_view impl_body{R"(
         import "reader.gh" as reader;
-        pub const {0} = struct {{ pub data: []mut u8, pub pos: usize = 0 }};
+        pub const {0} = struct<'r> {{ pub data: []'r mut u8, pub pos: usize = 0 }};
         impl reader.Reader for {0} {{
             const Error = u8;
             pub const read = fn(&mut self, buf: []mut u8): reader.Result(usize, Error) {{

@@ -173,7 +173,8 @@ test Hashable "an anonymous struct hashes its fields in order" {
     comptime testing.expect(!@implements(@TypeOf(.{ .x = 1.5 }), Hashable))?;
 }
 
-@[testing, derive(std.cmp.Equatable, Hashable)] const Pair = struct { first: []u8, second: []u8 };
+@[testing, derive(std.cmp.Equatable, Hashable)]
+const Pair = struct<'r> { first: []'r u8, second: []'r u8 };
 
 test Hashable "a slice writes its length, then its items" {
     const ab: []u8 = "ab";

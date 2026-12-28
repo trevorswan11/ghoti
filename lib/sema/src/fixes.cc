@@ -413,25 +413,25 @@ namespace {
 } // namespace
 
 auto name_region_fix(const mod::module_t&         m,
-                     ast::node_id                 id,
-                     const ast::function_expr&    fn,
                      gsl::span<const region_site> sites,
                      std::string_view             name,
-                     bool                         declares) -> stdx::option<diagnostic_fix> {
+                     stdx::option<region_list>    list) -> stdx::option<diagnostic_fix> {
     std::vector<fix_edit> edits;
-    if (declares && !fn.region_params.empty()) {
-        const auto& last{fn.region_params.back()};
+    if (list && !list->declared.empty()) {
+        const auto& last{list->declared.back()};
         const auto  end{(last.bounds.empty() ? last.region : last.bounds.back()).span().end};
         edits.emplace_back<fix_edit>(
             {.span = just_at(end), .replacement = fmt::format(", '{}", name)});
-    } else if (declares) {
-        const auto start{m.ast.location_of(id)};
-        const auto written{m.source_between(start, m.ast.end_location_of(id))};
-        const auto keyword{written.find("fn")};
-        const auto open{written.find('(')};
-        if (keyword == std::string_view::npos || open < keyword) { return stdx::none; }
-        edits.emplace_back<fix_edit>({.span = just_at({start.line, start.column + keyword + 2}),
-                                      .replacement = fmt::format("<'{}>", name)});
+    } else if (list) {
+        // A keyword's line holds what may come before it, as in `packed struct` or `async fn`
+        constexpr usize LONGEST_PREFIX{32};
+        const auto&     start{list->start};
+        const auto written{m.source_between(start, {start.line, start.column + LONGEST_PREFIX})};
+        const auto at{written.find(list->keyword)};
+        if (at == std::string_view::npos) { return stdx::none; }
+        const source_location after{start.line, start.column + at + list->keyword.size()};
+        edits.emplace_back<fix_edit>(
+            {.span = just_at(after), .replacement = fmt::format("<'{}>", name)});
     }
     for (const auto& site : sites) {
         const auto at{region_goes_at(m, site)};

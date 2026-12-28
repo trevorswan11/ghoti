@@ -44,6 +44,7 @@
 #include "impls.hh"
 #include "module/sema/error.hh"
 #include "module/stdlib.hh"
+#include "region_slots.hh"
 #include "revision.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/c_header.hh"
@@ -310,6 +311,13 @@ auto compilation::run(bool keep) -> outcome {
     settle_probe_leftovers();
     comp::bounded_bodies{*this}.check_bounded_generics();
     comp::conformance{*this}.check_deferred_twins();
+    // A type may first be resolved in a probe, whose warnings go nowhere
+    for (usize i{0}; i < nominals_.size(); ++i) {
+        const auto& n{*nominals_[i]};
+        if (!n.sealed && n.state == nominal_state::RESOLVED) {
+            comp::region_slots{*this}.check_fields(n);
+        }
+    }
     report_unused();
     report_hidden_modules();
     // A frame still suspended once analysis ends can't be resumed by anything

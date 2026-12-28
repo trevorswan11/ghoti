@@ -86,9 +86,9 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     const close_fd = close;
 
     /// One end of a pipe
-    @[move_only] pub const PipeEndOn = fn(comptime E: type): type where E: Io {
+    @[move_only] pub const PipeEndOn = fn<'ev>(comptime E: type): type where E: Io {
         return struct {
-            ev: &E,
+            ev: &'ev E,
             fd: Handle,
 
             /// Closes this pipe end. No read or write may be in progress.
@@ -120,10 +120,10 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     }
 
     /// A unidirectional pipe: bytes written to `writer` are read from `reader`
-    pub const PipeOn = fn(comptime E: type): type where E: Io {
+    pub const PipeOn = fn<'ev>(comptime E: type): type where E: Io {
         return struct {
-            pub reader: PipeEndOn(E),
-            pub writer: PipeEndOn(E),
+            pub reader: PipeEndOn<'ev>(E),
+            pub writer: PipeEndOn<'ev>(E),
         };
     };
 
@@ -232,9 +232,9 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     const close_fd = close;
 
     /// One end of a pipe
-    @[move_only] pub const PipeEndOn = fn(comptime E: type): type where E: Io {
+    @[move_only] pub const PipeEndOn = fn<'ev>(comptime E: type): type where E: Io {
         return struct {
-            ev: &E,
+            ev: &'ev E,
             h: Handle,
 
             /// Closes this pipe end. No read or write may be in progress.
@@ -269,10 +269,10 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     }
 
     /// A unidirectional pipe: bytes written to `writer` are read from `reader`
-    pub const PipeOn = fn(comptime E: type): type where E: Io {
+    pub const PipeOn = fn<'ev>(comptime E: type): type where E: Io {
         return struct {
-            pub reader: PipeEndOn(E),
-            pub writer: PipeEndOn(E),
+            pub reader: PipeEndOn<'ev>(E),
+            pub writer: PipeEndOn<'ev>(E),
         };
     };
 

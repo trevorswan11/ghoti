@@ -262,9 +262,9 @@ test parse_int_literal "rejects malformed literals" {
     )?;
 }
 
-const Sign = struct {
+const Sign = struct<'r> {
     negative: bool,
-    digits: []u8,
+    digits: []'r u8,
 };
 
 /// Strips a leading `+`, or `-` for signed `T`.

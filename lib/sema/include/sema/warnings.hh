@@ -43,6 +43,7 @@ inline constexpr std::array WARNINGS{
     warning_info{error::UNDECLARED_OUTLIVES,
                  "regions",
                  "a body that returns or keeps a borrow its signature says nothing of"},
+    warning_info{error::MISSING_REGION, "regions", "a field that borrows and names no region"},
 };
 
 // The family that stands for every warning

@@ -324,7 +324,7 @@ pub const Decimal = fn(comptime T: type): type {
 
 const ShiftCutoff = struct {
     delta: u8,
-    cutoff: []u8,
+    cutoff: []'static u8,
 };
 
 /// For each shift `i`, the digits `2^i` adds and the leading digits of `5^i`, generated with

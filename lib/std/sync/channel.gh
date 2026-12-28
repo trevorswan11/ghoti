@@ -66,7 +66,7 @@ const Block = fn(comptime T: type): type {
 const Queue = fn(comptime T: type): type {
     return struct {
         bounded: bool,
-        ring: []mut T,
+        ring: []'self mut T,
         /// Index of the oldest element in the ring buffer or head block.
         head: usize,
         count: usize,

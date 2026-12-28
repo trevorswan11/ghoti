@@ -153,9 +153,9 @@ pub const TaskCore = struct {
 };
 
 /// Common type-erased header at the start of every task allocation
-const TaskHeader = struct {
+const TaskHeader = struct<'ev> {
     core: TaskCore,
-    ev: &Loop,
+    ev: &'ev Loop,
     /// Slot referenced by this task's wakers while the task is alive.
     slot: ^mut Slot,
     /// Polls the task (or polls cancellation once cancelling); returns `true` when finished
@@ -176,9 +176,9 @@ const TaskHeader = struct {
 };
 
 /// Heap-allocated task state: header, future, and optional output
-const TaskBox = fn(comptime F: type): type {
+const TaskBox = fn<'ev>(comptime F: type): type {
     return struct {
-        header: TaskHeader,
+        header: TaskHeader<'ev>,
         future: F,
         output: Option(OutputOf(F)) = .none,
 
@@ -334,9 +334,9 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
     impl(R: type) std.Send for BlockingReach(R) {}
 
     /// Future returned by `Executor.blocking`, resolving to the worker thread's return value.
-    @[move_only] pub const Blocking = fn(comptime E: type, comptime R: type): type {
+    @[move_only] pub const Blocking = fn<'ev>(comptime E: type, comptime R: type): type {
         return struct {
-            ev: &E,
+            ev: &'ev E,
             shared: ^mut BlockingShared(R),
             /// Whether `ev.expect_wake()` has been called for this future.
             expecting: bool = false,
@@ -1006,8 +1006,8 @@ test Loop "one over the OS can't be made at compile time" {
 }
 
 /// Future returned by `Loop.ready_for`
-pub const ReadyFor = struct {
-    ev: &Loop,
+pub const ReadyFor = struct<'ev> {
+    ev: &'ev Loop,
     fd: i32,
     interest: Interest,
     armed: bool = false,
@@ -1221,8 +1221,8 @@ test Task "a detached task runs on and frees itself" {
 
 @cfg (testing) {
     /// Completes immediately after storing its waker in `kept`.
-    const KeepWaker = struct {
-        kept: &mut Option(Waker),
+    const KeepWaker = struct<'r> {
+        kept: &'r mut Option(Waker),
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
             self.kept = .some(cx.waker);
@@ -1348,14 +1348,14 @@ impl(T: type) std.async.Future for CancelTask(T) {
 /// Collection of tasks managed together; outputs are discarded.
 /// Call `wait` to await completion or `cancel` to stop all tasks.
 /// Pinned in place because each task holds a pointer back to the group.
-@[pinned] pub const Group = struct {
-    ev: &Loop,
+@[pinned] pub const Group = struct<'ev> {
+    ev: &'ev Loop,
     head: Option(^mut TaskHeader) = .none,
     count: usize = 0,
     /// Waker for the task waiting on the group to become empty
     waiter: Option(Waker) = .none,
 
-    pub const init = fn(ev: &Loop): Group {
+    pub const init = fn(ev: &'ev Loop): Group {
         return .{ .ev = ev };
     };
 
@@ -1470,8 +1470,8 @@ test Group "waits and cancels at compile time too" {
 }
 
 /// Future returned by `Group.wait` and `Group.cancel`
-pub const GroupWait = struct {
-    group: &mut Group,
+pub const GroupWait = struct<'g, 'ev> {
+    group: &'g mut Group<'ev>,
     cancelling: bool,
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
@@ -1499,8 +1499,8 @@ impl std.async.Future for GroupWait {
 }
 
 /// Future returned by `sleep`
-@[pinned] pub const Sleep = struct {
-    ev: &Loop,
+@[pinned] pub const Sleep = struct<'ev> {
+    ev: &'ev Loop,
     duration: Duration,
     timer: Timer,
     started: bool = false,
@@ -1705,9 +1705,9 @@ test Executor "is what code is written against, and `Loop` is one" {
     };
 
     /// Waits for a `Handoff`, telling its loop that the wake comes from outside
-    const Awaited = struct {
-        ev: &Loop,
-        handoff: &Handoff,
+    const Awaited = struct<'ev> {
+        ev: &'ev Loop,
+        handoff: &'ev Handoff,
         expecting: bool = false,
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
@@ -1739,8 +1739,8 @@ test Executor "is what code is written against, and `Loop` is one" {
     }
 
     /// `Send`/`Owned` reference wrapper for test state outliving spawned threads.
-    const Reach = fn(comptime T: type): type {
-        return struct { at: &T };
+    const Reach = fn<'r>(comptime T: type): type {
+        return struct { at: &'r T };
     };
 
     impl(T: type) std.Send for Reach(T) {}

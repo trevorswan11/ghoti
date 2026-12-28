@@ -90,13 +90,13 @@ const by_width = fn(
 
 /// Cursor over float text that skips `_` digit separators.
 /// `parse_float` rejects `_` up front, so separators only appear in `parse_float_literal` input.
-pub const Stream = struct {
-    pub s: []u8,
+pub const Stream = struct<'r> {
+    pub s: []'r u8,
     pub offset: usize = 0,
     /// Number of `_` separators skipped so far.
     underscores: usize = 0,
 
-    pub const new = fn(s: []u8): Stream {
+    pub const new = fn(s: []'r u8): Stream {
         return .{ .s = s };
     };
 

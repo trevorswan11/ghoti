@@ -301,11 +301,11 @@ test Deinit "reaches an item that couldn't be stored" {
     testing.expect_equal(released, 111)?;
 }
 
-@[testing, move_only, derive(Deinit)] const User = struct {
+@[testing, move_only, derive(Deinit)] const User = struct<'r> {
     name: std.ArrayList(u8),
     id: u32,
     owner: Owner,
-    @[mark(std.Borrowed)] team: []u8,
+    @[mark(std.Borrowed)] team: []'r u8,
 };
 
 @[testing, derive(Deinit)] const Shape = union(enum) {

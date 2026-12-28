@@ -27,7 +27,7 @@ const List = struct<'r> {
     pub const push = fn(&mut self, p: &'r i32): void { self.last = .some(p); };
     pub const get = fn(&self): Option(&'r i32) { return self.last; };
 };
-const Unit = union(enum) { num: usize, text: []u8 };
+const Unit = union<'r>(enum) { num: usize, text: []'r u8 };
 const id = fn(p: &i32): &i32 { return p; };
 const pick = fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = y; return x; };
 const read = fn(p: &i32): void { _ = p; };

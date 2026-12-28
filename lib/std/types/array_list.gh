@@ -15,7 +15,7 @@ const AllocError = mem.AllocError;
 @[move_only] pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
     return struct {
         /// Backing storage for the list's elements. Intended to be accessed directly.
-        pub items: []mut T = &.{},
+        pub items: []'self mut T = &.{},
         /// Total number of elements `items` is allocated to hold.
         pub capacity: usize = 0,
         /// Where the list's memory comes from. It must not change while the list holds any.
@@ -339,16 +339,13 @@ impl(T: type) std.Clone for ArrayList(
     T
 ) where T: std.Clone + std.Deinit, (@sizeOf(T) > 0 and clone_.is_item(T)) {}
 
-// An `ArrayList` owns its buffer, so it is `Owned` whenever its element type is.
-impl(T: type) std.Owned for ArrayList(T) where T: std.Owned, (@sizeOf(T) > 0) {}
-
 test ArrayList "is never copied, nor is what holds one" {
     comptime testing.expect(!@implements(ArrayList(u8), std.Copy))?;
     comptime testing.expect(!@implements(std.Option(ArrayList(u8)), std.Copy))?;
 }
 
 /// Test element type containing a reference, since slices cannot hold references directly.
-@[testing] const Borrower = struct { at: &u8 };
+@[testing] const Borrower = struct<'r> { at: &'r u8 };
 
 test ArrayList "crosses threads and outlives its maker as its items do" {
     comptime testing.expect(@implements(ArrayList(u8), std.Send))?;

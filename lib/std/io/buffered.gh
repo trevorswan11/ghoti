@@ -7,10 +7,10 @@ const Error = std.io.Error;
 
 /// Buffers writes to `Inner` (a `Writer`) in `buf`, flushing when `buf` fills or `flush` is
 /// called. Call `flush` before the writer goes out of scope to avoid losing buffered data.
-pub const BufferedWriter = fn(comptime Inner: type): type {
+pub const BufferedWriter = fn<'io>(comptime Inner: type): type {
     return struct {
-        pub inner: &mut Inner,
-        pub buf: []mut u8,
+        pub inner: &'io mut Inner,
+        pub buf: []'io mut u8,
         pub len: usize = 0,
 
         /// Writes all buffered bytes to the inner writer.

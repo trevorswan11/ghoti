@@ -12,6 +12,7 @@
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/instance.hh"
 #include "sema/analysis/nominal.hh"
+#include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
 #include "types/type.hh"
 
@@ -63,6 +64,8 @@ struct region_term {
     stdx::option<inst_id> at{};
     // Whether it stands for fields that name no region, which a signature can't name either
     bool unnamed{false};
+    // Whether its type declares others too, which naming this one alone would leave out
+    bool partial{false};
     // Whether it is a name from around the declaration, as an interface's associated type is
     bool outer{false};
 
@@ -131,6 +134,14 @@ class region_slots {
     [[nodiscard]] auto field_terms(const nominal& n, usize field) -> std::vector<region_term>;
     // What each slot of `n` is, in the words of its own declaration
     [[nodiscard]] auto own_terms(const nominal& n) -> std::vector<region_term>;
+    // Where in `u` the type that left `term` unwritten may name its region
+    [[nodiscard]] static auto site_of(const unit& u, const region_term& term)
+        -> stdx::option<sema::region_site>;
+    // A name for `inst`'s list that no list around it or inside it has, `first` when it is free
+    [[nodiscard]] static auto fresh_region(const unit& u, inst_id inst, std::string_view first)
+        -> std::string;
+    // Warns of each field of `n` that borrows and doesn't say from what
+    auto check_fields(const nominal& n) -> void;
     // How many regions `n` declares, before what its type arguments hold
     [[nodiscard]] static auto declared_count(const nominal& n) -> usize;
     // The list declaring them, which a type constructor may hold for the struct it returns
