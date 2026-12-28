@@ -105,9 +105,11 @@ const Queue = fn(comptime T: type): type {
         const push = fn(&mut self, value: T): void {
             if (self.bounded) {
                 let at = (self.head + self.count) % self.ring.len;
-                self.ring[at] = move value;
+                // An empty slot holds nothing to drop
+                *(self.ring.ptr + at) = move value;
             } else {
-                self.last.items[self.last_used] = move value;
+                let slot = ^mut self.last.items[self.last_used];
+                *slot = move value;
                 self.last_used += 1;
             }
             self.count += 1;
@@ -167,7 +169,8 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
         ): std.Result(^mut Self, AllocError) {
             let inner = allocator.create(Self)?;
             errdefer allocator.destroy(inner);
-            let ring: []mut T = if (bound) |n| allocator.alloc(T, n)? else &.{};
+            let ring: []mut T =
+                if (bound) |n| @sliceFromPtr(allocator.alloc_uninit(T, n)?, n) else &.{};
             *inner = .{
                 .queue = .new(.{
                     .bounded = bound.is_some(),

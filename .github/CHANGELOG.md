@@ -2615,3 +2615,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `&mut @field(x, name)` was refused at compile time when an `unroll` named the field
 - Fixed: a `match` or an `if` on a variable captured by reference was refused as a copy when its type is move-only
 - Fixed: a vector filled lane by lane in a loop was reported as read before it held a value
+- Breaking: `Allocator.alloc(T, n)` is refused for a `T` that has something to release, since assigning to an item of new memory would drop whatever the memory held. `alloc_uninit(T, n)` gives a pointer to write through, which drops nothing (#1674)
+- Fixed: `std.mem.swap_nonoverlapping` couldn't swap items that are slices, and swapped the insides of ones that are arrays
