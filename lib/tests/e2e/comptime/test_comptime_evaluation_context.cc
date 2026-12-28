@@ -106,6 +106,18 @@ TEST_CASE("`if !comptime` picks the other arm of an `if comptime`") {
         const f = fn(): i32 { return if !comptime true else 1; };
         pub const main = fn(): i32 { return f(); };
     )");
+
+    // The compile-time arm is only checked where something evaluates it
+    CHECK(helpers::compile_and_run(R"(
+        const f = fn(): i32 { return if !comptime 1 else true; };
+        pub const main = fn(): i32 { return f(); };
+    )") == 1);
+    CHECK(helpers::raised(R"(
+        const f = fn(): i32 { return if !comptime 1 else true; };
+        const known = f();
+        pub const main = fn(): i32 { return known; };
+    )",
+                          sema::error::RETURN_TYPE_MISMATCH));
 }
 
 TEST_CASE("both arms of a condition-less `if comptime` are type checked") {
