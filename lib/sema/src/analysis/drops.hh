@@ -48,15 +48,64 @@ class drops {
     [[nodiscard]] auto is_taken_apart(inst_id local) const -> bool;
     // Drops the local `_ = x` names
     [[nodiscard]] auto drop_discarded(inst_id inst) -> result<void>;
+    // Drops what the closure `value` refers to captured by value, giving whether it is one
+    [[nodiscard]] auto drop_captures(const operand& value, const source& src) -> result<bool>;
+    // Whether `fn` takes an argument by value that has something to drop
+    [[nodiscard]] auto owns_arguments(const instance& fn) -> result<bool>;
+
+    // Gives what an immutable binding holds memory to be dropped in, when it has something to drop
+    [[nodiscard]] auto own_known(const operand& value) -> result<operand>;
+    // Leaves out of a destructuring's hidden local what `let` just took from it
+    [[nodiscard]] auto take_apart_known(inst_id let) -> result<void>;
+    // The same for each name an arm's pattern binds
+    [[nodiscard]] auto own_captures(gsl::span<const inst_id> pattern) -> result<void>;
+    // Forgets the temporaries `inst` takes, before it runs or once its call has said how
+    [[nodiscard]] auto take_known(inst_id inst, bool called) -> result<void>;
+    // Reads what leaves with `value` out of the locals about to be dropped, and leaves it out there
+    [[nodiscard]] auto keep_known(ref value) -> result<void>;
+    // Leaves the local `named` holding nothing, if it has something to drop
+    [[nodiscard]] auto leave_known(ref named) -> result<void>;
+    // Drops what `taken` leaves of the compile-time value at `at`, then leaves nothing there
+    [[nodiscard]] auto drop_known(const comptime_place&            at,
+                                  std::vector<analyzer::part_path> taken,
+                                  const source&                    src) -> result<void>;
+    [[nodiscard]] auto vacate(const comptime_place& at, const source& src) -> result<void>;
+    // Drops what a compile-time assignment at `inst` writes over
+    [[nodiscard]] auto replace_known(inst_id inst, const comptime_place& at, const operand& value)
+        -> result<void>;
+    // Whether the code is only asked for a type, which takes nothing
+    [[nodiscard]] auto only_asks() const -> bool;
+    // Whether what `inst` made is a type, which nothing drops
+    [[nodiscard]] auto names_type(inst_id inst) const -> bool;
+    // Whether `inst` takes the value `r` it is given, rather than only borrowing or reading it
+    [[nodiscard]] auto takes(inst_id inst, ref r) const -> bool;
     // The parts `node` captures by value that have something to drop
     [[nodiscard]] auto captured_parts(const pattern::node& node)
         -> result<std::vector<analyzer::part_path>>;
     // Calls the function that drops a value of `slot`'s type where it is
     [[nodiscard]] auto call_drop(const place& slot, const source& src) -> result<void>;
+    // The same for the items of the array in `slot` from `first` on
+    [[nodiscard]] auto drop_items_from(const place& slot, gir::value first, const source& src)
+        -> result<void>;
+    // Leaves the array `iterable` without the item at `at`, which a compile-time `for` gave away
+    [[nodiscard]] auto give_known_item(ref iterable, const types::type& item, usize at)
+        -> result<void>;
+    // Whether a `for` over `iterable` gives its items away, as it does those of a temporary array
+    [[nodiscard]] auto gives_items(ref iterable, const types::type& item) const -> bool;
+    // Drops the item an iterator gave a turn that never ran
+    [[nodiscard]] auto drop_item(inst_id made, const source& src) -> result<void>;
     // Reports a call of `iface`'s `name` when that is a `drop`, which only the compiler calls
     [[nodiscard]] auto check_direct_call(const types::type& iface,
                                          std::string_view   name,
                                          const source&      src) -> result<void>;
+    // What a field or an element is read out of, and its name there
+    struct part_step {
+        ref              object;
+        std::string_view name;
+    };
+    [[nodiscard]] auto step_into(inst_id part) const -> stdx::option<part_step>;
+    // The local a chain of field reads such as `p.a.b` starts from
+    [[nodiscard]] auto root_of(ref part) const -> stdx::option<inst_id>;
     // Whether a local of `type` is dropped by its scope
     [[nodiscard]] auto needed(types::type& type) -> result<bool>;
     // Whether something bound by the end of `inst` has something to drop
@@ -72,7 +121,9 @@ class drops {
     [[nodiscard]] auto drop_local(inst_id inst, ref local) -> result<void>;
     [[nodiscard]] auto drop_part(const place& slot, drop_site site, const source& src)
         -> result<void>;
-    [[nodiscard]] auto drop_at_comptime(inst_id local) -> result<void>;
+    [[nodiscard]] auto drop_known_parts(const comptime_place&            at,
+                                        std::vector<analyzer::part_path> taken,
+                                        const source&                    src) -> result<void>;
     // Reads what an exit takes with it out of the locals about to be dropped
     auto settle_carried(gsl::span<const ref> carried) -> result<void>;
     // Drops what `taken` leaves of the value at `slot`, whose variant decides what that is
@@ -118,6 +169,8 @@ class drops {
     [[nodiscard]] auto is_drop(const types::type& iface) -> bool;
     // Remembers that `n` implements `Drop`, once its fields are known
     [[nodiscard]] auto mark(nominal& n) -> result<void>;
+    // Reports an instance its type's impl of `Drop` leaves out by a `where` clause
+    [[nodiscard]] auto check_covered(types::type& type) -> result<void>;
     // Reports an impl of `Drop` for something that can't have one
     auto check_impl(const impl_entry& entry) -> void;
 

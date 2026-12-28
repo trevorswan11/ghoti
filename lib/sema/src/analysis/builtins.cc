@@ -432,7 +432,13 @@ auto analyzer::probe_errors(gsl::span<const inst_id> body, std::vector<sema::err
     auto       bound{values_};
     auto       failed{failed_};
     auto       outer_jump{std::exchange(jump_, {})};
+    auto       outer_sites{std::exchange(drop_sites_, {})};
+    auto       outer_temps{std::exchange(temps_, {})};
+    auto       outer_scopes{std::exchange(temp_scopes_, {})};
     const auto restore{gsl::finally([&] {
+        drop_sites_  = std::move(outer_sites);
+        temps_       = std::move(outer_temps);
+        temp_scopes_ = std::move(outer_scopes);
         values_ = std::move(bound);
         failed_ = std::move(failed);
         jump_   = std::move(outer_jump);

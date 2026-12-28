@@ -118,6 +118,8 @@ struct generator_info {
     // Its body failed, which already reported why
     bool       failed{false};
     frame_kind kind{frame_kind::GEN};
+    // Its body drops its parameters when it is cancelled before its first step
+    bool drops_at_start{false};
 };
 
 // An interface's method as a call through `dyn` or a bound sees it, `self`'s type first

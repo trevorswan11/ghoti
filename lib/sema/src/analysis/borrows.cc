@@ -855,13 +855,16 @@ class borrow_check {
                 whole.emplace_back(shape_of(r));
             },
             [](auto) {});
+        // What a cancelled frame runs leaves the function, so nothing after sees it
+        const bool leaves{t == tag::await_future || t == tag::gen_start};
         flow_state out{state_};
         each_operand(
             inst,
             [](ref) {},
             [&](gsl::span<const inst_id> nested) {
                 const auto before{state_};
-                out    = join(std::move(out), walk(nested, before).state);
+                auto       ended{walk(nested, before).state};
+                if (!leaves) { out = join(std::move(out), std::move(ended)); }
                 state_ = before;
             });
         state_ = std::move(*out);

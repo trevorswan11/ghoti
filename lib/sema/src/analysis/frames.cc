@@ -11,6 +11,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "drops.hh"
 #include "generators.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -67,6 +68,11 @@ auto compilation::make_frame(instance&              fn,
     return id;
 }
 
+auto comp::frames::owns_arguments(const continuation& frame, const unit& caller) -> result<bool> {
+    analyzer at{c_, caller};
+    return analysis::drops{at}.owns_arguments(*frame.fn);
+}
+
 auto comp::frames::resume_frame(u32            id,
                                 resume_request request,
                                 const unit&    caller,
@@ -84,7 +90,7 @@ auto comp::frames::resume_frame(u32            id,
     }
     case continuation::state::FRESH:
         // One cancelled before its first resume stops at once
-        if (request.cancelling) {
+        if (request.cancelling && !TRY(owns_arguments(frame, caller))) {
             frame.at = continuation::state::FINISHED;
             frame.args.clear();
             --c_.live_frames_;
@@ -119,7 +125,7 @@ auto comp::frames::resume_frame(u32            id,
 #endif
             {
                 analyzer body{c, *frame.fn->owner, *frame.fn};
-                body.enter_frame(*frame.gen, frame.request.context);
+                body.enter_frame(*frame.gen, frame.request.context, frame.request.cancelling);
                 const auto& at{frame.fn->owner->uir->src_of(frame.fn->func)};
                 auto        output{body.eval_call(frame.args)};
                 frame.handed =

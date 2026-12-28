@@ -2602,4 +2602,16 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `f(a(), b()?)` drops what `a` returned when `b` fails, and a literal drops the fields it already has
     - A `match`, an `if (x) |v|` or a destructuring drops the parts of a temporary or moved value that nothing captured. A part can't be captured by value out of a type that implements `Drop` itself
     - `std.mem.forget(move x)` lets go of a value without dropping it
+    - A closure drops what it captured by `move` (#1673). A generator let go of early runs its pending `defer`s and drops its locals, so `gen.deinit()` isn't needed. A future drops what it holds, and one dropped while it is still waiting panics
+    - Compile time drops values where run time does
 - Fixed: an element of a `mut` array could be copied out though its type is `@[move_only]`
+- Fixed: a field of an immutable binding couldn't be read at compile time when its type has a `mut` field
+- Fixed: an `async fn` that failed through `?` ran its `defer`s a second time when it was cancelled afterwards
+- Breaking: `Option` and `Result` methods that hand the value on, like `unwrap`, `expect`, `map`, `ok_or` and `and_then`, take `self` by value, and `unwrap_or` takes its default by value. An option that owns something is given up by `move o` or `o.take()`
+- Breaking: capturing something move-only by value in a `match`, an `if` or a `while` is an error where the value tested stays behind a reference, a pointer or a field, since that copied it. Capture it by reference, as `|&x|`
+- Breaking: `Generator.deinit` is gone, since a generator let go of early runs its `defer`s by itself
+- Fixed: testing the result of a call that is known at compile time could turn off the move and borrow checks for the rest of the function
+- Fixed: a cancelled `.await` was taken to have ended the function's locals on the way past it, which warned about borrows of them
+- Fixed: `&mut @field(x, name)` was refused at compile time when an `unroll` named the field
+- Fixed: a `match` or an `if` on a variable captured by reference was refused as a copy when its type is move-only
+- Fixed: a vector filled lane by lane in a loop was reported as read before it held a value

@@ -224,10 +224,13 @@ class analyzer {
     // Analyzes a `gen fn`'s body to suspend at each `yield`, taking its frame and the flag first
     auto generate(generator_info& gen) noexcept -> void { generating_ = gen; }
     // Evaluates a frame's body at compile time, suspending at each `yield` and pending `.await`
-    auto enter_frame(generator_info& gen, stdx::option<ip::index> context) noexcept -> void {
-        generating_    = gen;
-        frame_body_    = true;
-        frame_context_ = context;
+    // `cancelling` says its first step is to stop
+    auto enter_frame(generator_info& gen, stdx::option<ip::index> context, bool cancelling) noexcept
+        -> void {
+        generating_       = gen;
+        frame_body_       = true;
+        frame_context_    = context;
+        frame_cancelling_ = cancelling;
     }
     // `builtin.Option(held)`
     [[nodiscard]] auto option_type(types::type& held, const source& src)
@@ -307,6 +310,8 @@ class analyzer {
     struct temp_scope {
         inst_id              marker;
         std::vector<inst_id> made;
+        // Whether it runs at compile time, which code around it that doesn't has no part in
+        bool known{false};
     };
 
     // What a `match`, an `if (x) |v|` or a `while (x) |v|` tests, as one arm of it runs
@@ -314,6 +319,12 @@ class analyzer {
         inst_id value;
         // The parts of it the arm captured by value, which are the captures' to drop
         std::vector<part_path> taken;
+    };
+    // A name arm `arm` of `construct` binds to a copy of something behind a reference
+    struct copied_capture {
+        inst_id          construct;
+        u32              arm;
+        std::string_view name;
     };
     struct subject_scope {
         inst_id                     construct;
@@ -610,8 +621,12 @@ class analyzer {
     auto check_definedness(gsl::span<const inst_id> body, bool evaluated = false) -> void;
     // Warns where a borrow is used after what it borrows has ended
     auto check_borrows(gsl::span<const inst_id> body) -> void;
+    // Whether a test of `tested` leaves it where it is, so capturing a part by value copies that
+    [[nodiscard]] auto stays_where_it_is(ref tested) const -> bool;
     // The type of the value an instruction made, or of what a binding holds
     [[nodiscard]] auto type_held(ref r) const -> stdx::option<const types::type&>;
+    // The same once a body is analyzed, where a move-only type any `unroll` turn gave it counts
+    [[nodiscard]] auto type_owned(ref r) const -> stdx::option<const types::type&>;
     // Notes what the function's result borrows from, for hover
     auto note_borrows() -> void;
     // Checks that `named` is a type declaring as many regions as `inst` gives it
@@ -741,6 +756,8 @@ class analyzer {
     local_constant_address(ref operand_ref, ip::index known, types::type& type, const source& src)
         -> result<stdx::option<operand>>;
     // `&x`, `&mut x`, `^x` or `^mut x` of the value `operand_ref` names
+    // What `&x` or `^x` takes the address of
+    [[nodiscard]] auto addressed_operand(ref operand_ref, const source& src) -> result<operand>;
     [[nodiscard]] auto reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
         -> result<operand>;
     // Whether `&mut` of what `operand_ref` names may write through, for a lenient `ref_of`
@@ -1668,6 +1685,8 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, stdx::option<returned_failure>> failures_;
     // The loops being unrolled into a runtime body, innermost last
     std::vector<unrolled_loop>                      unrolling_;
+    // The move-only type each instruction had in some turn of an unrolled loop
+    ankerl::unordered_dense::map<inst_id, gsl::not_null<const types::type*>> unrolled_owners_;
     ankerl::unordered_dense::map<inst_id, mem_view> mem_views_;
     // The length of each runtime slice whose bounds are known, which a range copy checks
     ankerl::unordered_dense::map<inst_id, u64> known_slice_lengths_;
@@ -1772,8 +1791,11 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, std::vector<gsl::not_null<gir::instruction*>>> releases_;
     // The branch in front of each value an exit may drop, which the move check settles
     std::vector<drop_site> drop_sites_;
+    // The temporary arrays a `for` gives the items of away, and the slot counting those given
+    ankerl::unordered_dense::map<inst_id, gir::value> given_items_;
     std::vector<temp_scope>    temp_scopes_;
     std::vector<subject_scope> subject_scopes_;
+    std::vector<copied_capture>                       copied_captures_;
     // Every temporary kept where a drop can find it, and which of them each `drop_temps` drops
     ankerl::unordered_dense::set<inst_id>                       temps_;
     ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> dropped_temps_;

@@ -99,7 +99,7 @@ TEST_CASE("A generator gives the same values at compile time as at runtime") {
                                                COUNT_TO)) == 36);
 }
 
-TEST_CASE("`deinit` at compile time runs the defers pending at the `yield`") {
+TEST_CASE("Dropping a generator at compile time runs the defers pending at the `yield`") {
     CHECK(helpers::compile_and_run(R"(
         const guarded = gen fn(cleaned: &mut u32): u32 {
             defer cleaned += 1;
@@ -110,7 +110,7 @@ TEST_CASE("`deinit` at compile time runs the defers pending at the `yield`") {
             let mut cleaned: u32 = 0;
             let mut g = guarded(&mut cleaned);
             let v = g.next().unwrap();
-            g.deinit();
+            builtin.drop(move g);
             return v + cleaned * 10;
         };
         const GOT: u32 = first_only();

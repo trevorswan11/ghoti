@@ -138,7 +138,8 @@ class match {
     // Binds each name an arm's patterns capture to what `lookup` gives for it
     template <typename Lookup> void bind_arm_names(const match_arm& arm, Lookup&& lookup);
     // The value of a runtime match that runs entirely at compile time to a number or `bool`
-    [[nodiscard]] auto fold_match(const std::vector<match_arm>&                arms,
+    [[nodiscard]] auto fold_match(inst_id                                      inst,
+                                  const std::vector<match_arm>&                arms,
                                   const std::vector<sema::pattern::row_input>& rows,
                                   gsl::span<const ref>                         operand_refs,
                                   const source& src) -> result<stdx::option<operand>>;
@@ -149,7 +150,9 @@ class match {
                                       types::type&                  type,
                                       const source&                 src) -> result<operand>;
     // A `match` at compile time, which analyzes only the arm it takes
-    [[nodiscard]] auto run_match(const std::vector<match_arm>&                 arms,
+    [[nodiscard]] auto run_match(inst_id                                       inst,
+                                 gsl::span<const ref>                          subjects,
+                                 const std::vector<match_arm>&                 arms,
                                  const std::vector<sema::pattern::row_input>&  rows,
                                  gsl::span<const operand>                      scrutinees,
                                  const source&                                 src,
@@ -160,11 +163,16 @@ class match {
     [[nodiscard]] auto arms_ruled_out(usize                                        count,
                                       const std::vector<sema::pattern::row_input>& rows,
                                       const operand& scrutinee) -> std::vector<bool>;
+    // Notes what arm `arm` captures by value from behind a reference, which copies it
+    auto note_copied(inst_id                                inst,
+                     usize                                  arm,
+                     const std::vector<pattern::row_input>& rows,
+                     gsl::span<const ref>                   subjects) -> void;
     // Notes what arm `arm` captures by value of each temporary the match tests
     [[nodiscard]] auto note_taken(inst_id                                inst,
                                   usize                                  arm,
                                   const std::vector<pattern::row_input>& rows,
-                                  gsl::span<const match_subject>         subjects) -> result<void>;
+                                  gsl::span<const ref>                   subjects) -> result<void>;
     [[nodiscard]] auto emit_match(inst_id                                      inst,
                                   const std::vector<match_arm>&                arms,
                                   const std::vector<sema::pattern::row_input>& rows,

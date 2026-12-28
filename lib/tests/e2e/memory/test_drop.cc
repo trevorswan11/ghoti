@@ -299,4 +299,361 @@ TEST_CASE("The memory functions neither drop twice nor leave anything out") {
     CHECK(logs("const run = fn(): void { let a = tag(1); builtin.drop(move a); note(9); };", 19));
 }
 
+TEST_CASE("A closure drops what it captured by `move`, however often it was called") {
+    CHECK(logs(
+        "const run = fn(): void { let a = tag(1); let f = fn(): u64 |move a| { return a.id; }; "
+        "note(f() + 4); note(f() + 5); };",
+        561));
+    CHECK(logs(
+        "const run = fn(): void { let a = tag(1); let _f = fn(): u64 |move a| { return a.id; }; "
+        "note(9); };",
+        91));
+    CHECK(logs(
+        "const call = fn(f: auto): void { note(f() + 4); };\n"
+        "const run = fn(): void { let a = tag(1); let f = fn(): u64 |move a| { return a.id; }; "
+        "call(move f); note(9); };",
+        519));
+    CHECK(
+        logs("const call = fn(f: dyn Fn(): u64): void { note(f() + 4); };\n"
+             "const run = fn(): void { let a = tag(1); call(fn(): u64 |move a| { return a.id; }); "
+             "note(9); };",
+             519));
+    CHECK(logs("const run = fn(): void { let a = tag(1); let f = fn(): u64 |&a| { return a.id; }; "
+               "note(f() + 4); note(9); };",
+               591));
+}
+
+TEST_CASE("A generator drops what it holds, wherever it is let go of") {
+    constexpr std::string_view COUNT{R"(const count = gen fn(t: Tag): u64 {
+        let a = tag(2);
+        defer note(5);
+        yield t.id + a.id + 4;
+        let b = tag(3);
+        yield b.id + 5;
+    };
+)"};
+    CHECK(logs(fmt::format("{}const run = fn(): void {{ {{ let _g = count(tag(1)); }} note(9); }};",
+                           COUNT),
+               19));
+    CHECK(logs(fmt::format("{}const run = fn(): void {{ {{ let mut g = count(tag(1)); "
+                           "note(g.next()!); }} note(9); }};",
+                           COUNT),
+               75'219));
+    CHECK(logs(fmt::format("{}const run = fn(): void {{ for (count(tag(1))) |n| {{ note(n); }} "
+                           "note(9); }};",
+                           COUNT),
+               7'835'219));
+    CHECK(logs(
+        fmt::format("{}const run = fn(): void {{ for (count(tag(1))) |n| {{ note(n); break; }} "
+                    "note(9); }};",
+                    COUNT),
+        75'219));
+    CHECK(logs(R"(const each = gen fn(): Tag { yield tag(1); yield tag(2); };
+    const run = fn(): void { for (each()) |t| { note(t.id + 4); } note(9); };)",
+               51'629));
+}
+
+TEST_CASE("A future drops what it holds, finished, unstarted or awaited") {
+    constexpr std::string_view POLLED{R"(const wake = fn(_: ^mut opaque, _: usize): void {};
+    const poll = fn(future: &mut auto): u64 {
+        let mut at: u8 = 0;
+        let mut cx: builtin.Context = .{ .waker = .{ .ctx = @ptrCast(^mut at), .wake_fn = wake } };
+        return match (future.poll(&mut cx)) { .ready(|n|) => n, .pending => 0 };
+    };
+    const work = async fn(t: Tag): u64 { let a = tag(2); return t.id + a.id + 4; };
+    const outer = async fn(t: Tag): u64 {
+        let n = work(move t).await;
+        note(n);
+        return 8;
+    };
+)"};
+    CHECK(logs(fmt::format("{}const run = fn(): void {{ {{ let _w = work(tag(1)); }} note(9); }};",
+                           POLLED),
+               19));
+    CHECK(logs(fmt::format("{}const run = fn(): void {{ {{ let mut w = work(tag(1)); "
+                           "note(poll(&mut w)); }} note(9); }};",
+                           POLLED),
+               2'179));
+    CHECK(logs(fmt::format("{}const run = fn(): void {{ let mut o = outer(tag(1)); "
+                           "note(poll(&mut o)); }};",
+                           POLLED),
+               2'178));
+    CHECK(logs(fmt::format("{}const run = fn(): void {{ let mut w = work(tag(1)); "
+                           "let mut t = w.take(); note(poll(&mut t)); }};",
+                           POLLED),
+               217));
+
+    // One of the program's own, awaited where it is made and by name
+    constexpr std::string_view READY{R"(const Ready = struct {
+        t: Tag,
+        pub const poll = fn(&mut self, _: &mut builtin.Context): builtin.Poll(u64) {
+            return .{ .ready = self.t.id };
+        };
+        pub const poll_cancel = fn(
+            &mut self,
+            _: &mut builtin.Context,
+        ): builtin.Poll(builtin.Option(u64)) {
+            _ = self;
+            return .{ .ready = .none };
+        };
+    };
+    impl builtin.Future for Ready { const Output = u64; }
+    const both = async fn(): u64 {
+        let m = (Ready{ .t = tag(1) }).await;
+        note(8);
+        let r: Ready = .{ .t = tag(2) };
+        let n = r.await;
+        note(9);
+        return m + n;
+    };
+)"};
+    CHECK(logs(fmt::format("{}{}const run = fn(): void {{ let mut b = both(); "
+                           "note(poll(&mut b)); }};",
+                           POLLED,
+                           READY),
+               18'293));
+}
+
+TEST_CASE("A future hands its output on once") {
+    CHECK(logs(R"(const wake = fn(_: ^mut opaque, _: usize): void {};
+    const make = async fn(): Tag { let _a = tag(2); return tag(1); };
+    const run = fn(): void {
+        let mut at: u8 = 0;
+        let mut cx: builtin.Context = .{ .waker = .{ .ctx = @ptrCast(^mut at), .wake_fn = wake } };
+        let mut m = make();
+        match (m.poll(&mut cx)) { .ready(|t|) => note(t.id + 4), .pending => {} }
+        note(9);
+    };)",
+               2'519));
+}
+
+TEST_CASE("A `for` with `.await` drops each item, and what it never reached") {
+    constexpr std::string_view WALKED{R"(const wake = fn(_: ^mut opaque, _: usize): void {};
+    const each = async gen fn(): Tag { yield tag(1); yield tag(2); };
+    const run = fn(): void {
+        let mut at: u8 = 0;
+        let mut cx: builtin.Context = .{ .waker = .{ .ctx = @ptrCast(^mut at), .wake_fn = wake } };
+        let mut w = walk();
+        _ = w.poll(&mut cx).is_ready();
+        note(9);
+    };
+)"};
+    CHECK(logs(fmt::format("{}const walk = async fn(): void {{ for (each()) |t| .await {{ "
+                           "note(t.id + 4); }} }};",
+                           WALKED),
+               51'629));
+    CHECK(logs(fmt::format("{}const walk = async fn(): void {{ for (each(), 0..) |_, i| .await {{ "
+                           "note(@intCast(u64, i) + 5); }} }};",
+                           WALKED),
+               51'629));
+    CHECK(
+        logs(fmt::format(
+                 "{}const walk = async fn(): void {{ let all = [_]Tag{{ tag(1), tag(2), "
+                 "tag(3) }}; for (move all, each()) |t, _| .await {{ if (t.id == 2) break; }} }};",
+                 WALKED),
+             112'239));
+}
+
+namespace {
+
+// The same, with the log in the values, so that a body logs alike at compile time
+constexpr std::string_view EITHER_WAY{R"(
+const Drop = builtin.Drop;
+const Log = ^mut u64;
+const note = fn(log: Log, id: u64): void { *log = *log * 10 + id; };
+const Tag = struct { log: Log, id: u64, pub const peek = fn(&self): u64 { return self.id; }; };
+impl Drop for Tag { pub const drop = fn(&mut self): void { note(self.log, self.id); }; }
+const tag = fn(log: Log, id: u64): Tag { return .{ .log = log, .id = id }; };
+const take = fn(t: Tag): void { note(t.log, t.id + 4); };
+const Pair = struct { a: Tag, b: Tag };
+const pair = fn(log: Log): Pair { return .{ .a = tag(log, 1), .b = tag(log, 2) }; };
+const some = fn(log: Log, id: u64): builtin.Option(Tag) { return .some(tag(log, id)); };
+const fails = fn(yes: bool): builtin.Option(u64) { return if (yes) .none else .some(1); };
+const kept = fn(log: Log): Tag { let a = tag(log, 1); let _b = tag(log, 2); return a; };
+const Two = struct { Tag, Tag };
+const two = fn(log: Log): Two { return .{ tag(log, 1), tag(log, 2) }; };
+const first = fn(log: Log): Tag { return pair(log).a; };
+const second = fn(log: Log): builtin.Option(Tag) { return .some(pair(log).b); };
+const Own = struct { log: Log, t: Tag, u: Tag };
+impl Drop for Own { pub const drop = fn(&mut self): void { note(self.log, 3); }; }
+const Keep = struct { pub const wrap = fn(t: Tag): builtin.Option(Tag) { return .some(t); }; };
+const Held = struct { t: Tag, u: Tag,
+    pub const wrapped = fn(self): builtin.Option(Tag) { return Keep.wrap(self.t); };
+};
+const Down = struct { log: Log, n: u64, pub const next = fn(&mut self): builtin.Option(Tag) {
+    if (self.n == 0) return .none;
+    self.n -= 1;
+    return .some(tag(self.log, self.n + 1));
+}; };
+impl builtin.Iterator for Down { const Item = Tag; }
+const down = fn(log: Log, n: u64): Down { return .{ .log = log, .n = n }; };
+const seen = fn(p: &mut Pair): builtin.Option(&mut Pair) { return .some(p); };
+const through = fn(p: &mut Pair): builtin.Option(u64) { let q = seen(p)?; return .some(q.b.id); };
+const total = fn(): u64 { let mut log: u64 = 0; run(^mut log); return log; };
+)"};
+
+[[nodiscard]] auto logs_either_way(std::string_view body, u64 expected) -> bool {
+    return helpers::compile_and_run(fmt::format(
+               "{}const run = fn(l: Log): void {{ {} }};\nconst KNOWN = total();\n"
+               "pub const main = fn(): i32 {{ return if (KNOWN != {}) 1 else if (total() != {}) 2 "
+               "else 7; }};\n",
+               EITHER_WAY,
+               body,
+               expected,
+               expected)) == 7;
+}
+
+} // namespace
+
+TEST_CASE("Values are dropped at compile time where they are at run time") {
+    CHECK(logs_either_way("let _a = tag(l, 1); let mut _b = tag(l, 2); note(l, 9);", 921));
+    CHECK(
+        logs_either_way("let a = tag(l, 1); let _b = tag(l, 2); take(move a); note(l, 9);", 5'192));
+    CHECK(logs_either_way("let mut a = tag(l, 1); a = tag(l, 2); note(l, 9);", 192));
+    CHECK(logs_either_way("let c = kept(l); note(l, c.id + 8);", 291));
+    CHECK(logs_either_way("let p = pair(l); take(move p.a); note(l, 9);", 5'192));
+    CHECK(logs_either_way("let n = tag(l, 3).peek(); note(l, n + 6);", 39));
+    CHECK(logs_either_way("_ = tag(l, 3); let a = tag(l, 1); _ = a; note(l, 9);", 319));
+    CHECK(logs_either_way("if (some(l, 1)) |t| { note(l, t.id + 4); } note(l, 9);", 519));
+    CHECK(logs_either_way("match (pair(l)) { .{ .a = |x| } => note(l, x.id + 4) } note(l, 9);",
+                          5'129));
+    CHECK(logs_either_way("for (0..3) |i| { let _a = tag(l, 1 + i); if (i == 1) { break; } }", 12));
+    CHECK(logs_either_way("let mut a = tag(l, 1); let _b = builtin.mem_replace(&mut a, tag(l, 2)); "
+                          "note(l, 9);",
+                          912));
+    CHECK(logs_either_way("let .{ .b = |y| } = pair(l); note(l, y.id + 7);", 921));
+    CHECK(logs_either_way("let go = fn(log: Log): builtin.Option(Pair) { return .some(.{ .a = "
+                          "tag(log, 1), .b = tag(log, fails(true)?) }); }; _ = go(l); note(l, 9);",
+                          19));
+}
+
+TEST_CASE("What an arm takes is dropped by whoever it was handed to") {
+    CHECK(logs_either_way(
+        "match (some(l, 1)) { .some(|t|) => take(move t), .none => {} } note(l, 9);", 519));
+    CHECK(logs_either_way("match (some(l, 1)) { .some(|mut t|) => { t.id += 1; take(move t); }, "
+                          ".none => {} } note(l, 9);",
+                          629));
+    CHECK(logs_either_way("if (some(l, 1)) |mut t| { t.id += 1; } note(l, 9);", 29));
+    CHECK(logs_either_way("let t = match (some(l, 1)) { .some(|t|) => blk: { break :blk t; }, "
+                          ".none => tag(l, 2) }; note(l, 9); _ = &t;",
+                          91));
+}
+
+TEST_CASE("A loop drops each item its iterator gives, however it is captured") {
+    CHECK(logs_either_way("for (down(l, 2)) |_| { note(l, 5); } note(l, 9);", 52'519));
+    CHECK(logs_either_way("for (down(l, 2)) |_| { break; } note(l, 9);", 29));
+    CHECK(logs_either_way("for (down(l, 2)) |t| { note(l, t.id + 4); } note(l, 9);", 62'519));
+    CHECK(logs_either_way("for (down(l, 2)) |t| { take(move t); } note(l, 9);", 62'519));
+    CHECK(logs_either_way("for (down(l, 2)) |&t| { note(l, t.id + 4); } note(l, 9);", 62'519));
+    CHECK(logs_either_way("for (down(l, 2), 0..) |_, i| { if (i == 0) { continue; } note(l, 5); } "
+                          "note(l, 9);",
+                          2'519));
+    // The second ends first, and what the first gave that turn goes too
+    CHECK(
+        logs_either_way("for (down(l, 2), down(l, 1)) |_, _| { note(l, 5); } note(l, 9);", 52'119));
+}
+
+TEST_CASE("An option hands its value on once") {
+    CHECK(logs_either_way("let _t = some(l, 1).unwrap(); note(l, 9);", 91));
+    CHECK(logs_either_way("let o = some(l, 1); let _t = o.unwrap(); note(l, 9);", 91));
+    CHECK(logs_either_way("let _r = some(l, 1).ok_or(4u8); note(l, 9);", 91));
+    CHECK(logs_either_way("let mut o = some(l, 1); let _t = o.take(); note(l, 9);", 91));
+    CHECK(logs_either_way("let _o = some(l, 1).map(fn(t: Tag): u64 { return t.id; }); note(l, 9);",
+                          19));
+    CHECK(logs_either_way("let _o = some(l, 1).filter(fn(t: &Tag): bool { return t.id == 2; }); "
+                          "note(l, 9);",
+                          19));
+    CHECK(logs_either_way("let _o = some(l, 1).filter(fn(t: &Tag): bool { return t.id == 1; }); "
+                          "note(l, 9);",
+                          91));
+}
+
+TEST_CASE("A `?` that gives a reference drops nothing behind it") {
+    CHECK(logs_either_way("let mut p = pair(l); note(l, through(&mut p).unwrap()); note(l, 9);",
+                          2'912));
+}
+
+TEST_CASE("Leaving with a part of a temporary drops the rest of it") {
+    CHECK(logs_either_way("let _t = first(l); note(l, 9);", 291));
+    CHECK(logs_either_way("let _t = second(l); note(l, 9);", 192));
+    CHECK(logs_either_way("let h: Held = .{ .t = tag(l, 1), .u = tag(l, 2) }; "
+                          "let _o = h.wrapped(); note(l, 9);",
+                          291));
+}
+
+TEST_CASE("A tuple or an array taken apart drops each element once") {
+    CHECK(logs_either_way("let .{ |a|, _ } = two(l); note(l, a.id + 8);", 912));
+    CHECK(logs_either_way("let .{ |a|, _ } = two(l); take(move a); note(l, 9);", 5'192));
+    CHECK(logs_either_way("let .{ _, |mut b| } = two(l); b.id += 1; note(l, 9);", 931));
+    CHECK(logs_either_way("let .{ |a|, _ } = [_]Tag{ tag(l, 1), tag(l, 2) }; take(move a);", 512));
+    CHECK(logs_either_way("let .{ _, .{ |a|, _ } } = @as(struct { Tag, Two }, .{ tag(l, 4), "
+                          "two(l) }); take(move a); note(l, 9);",
+                          51'942));
+    CHECK(logs_either_way("let go = fn(log: Log): builtin.Option(Tag) { let o: builtin.Option(Two) "
+                          "= .some(two(log)); let .{ |a|, _ } = move o?; return .some(move a); }; "
+                          "let _t = go(l); note(l, 9);",
+                          291));
+}
+
+TEST_CASE("A `for` that takes the items of an array drops each once, at compile time too") {
+    constexpr std::string_view three{"let xs = [_]Tag{ tag(l, 1), tag(l, 2), tag(l, 3) }; "};
+    const auto                 run{[&](std::string_view loop, u64 expected) {
+        CHECK(logs_either_way(fmt::format("{}{} note(l, 9);", three, loop), expected));
+    }};
+    run("for (move xs) |x| { _ = &x; }", 1'239);
+    run("for (move xs) |x| { take(move x); }", 5'129);
+    run("for (move xs, 0..) |x, i| { _ = &x; if (i == 1) break; }", 1'239);
+    run("for (move xs, 0..) |x, i| { _ = &x; if (i == 1) return; }", 123);
+    run("for (move xs) |_| {}", 1'239);
+}
+
+TEST_CASE("The fields of a type with its own drop go after it, at compile time too") {
+    CHECK(logs_either_way("let _o: Own = .{ .log = l, .t = tag(l, 1), .u = tag(l, 2) }; "
+                          "note(l, 9);",
+                          9'312));
+}
+
+TEST_CASE("Each turn of an `unroll` drops by the type it has") {
+    CHECK(logs(R"(const Mixed = struct { builtin.Option(Tag), builtin.Option(u64) };
+    const pass = fn(from: &mut Mixed, to: &mut Mixed): void {
+        unroll for (0..2) |i| {
+            match (builtin.mem_replace(&mut from[i], .none)) {
+                .some(|v|) => to[i] = .some(move v),
+                .none => {},
+            }
+        }
+    };
+    const run = fn(): void {
+        let mut a: Mixed = .{ .some(tag(1)), .some(2) };
+        let mut b: Mixed = .{ .some(tag(3)), .none };
+        pass(&mut a, &mut b);
+        note(9);
+    };)",
+               391));
+}
+
+TEST_CASE("The address of a field `unroll` names is of the field, at compile time too") {
+    CHECK(helpers::compile_and_run(R"(
+        const Counts = struct { a: i32, b: i32 };
+        const bump = fn(c: &mut Counts): void {
+            unroll for (@typeInfo(Counts).struct.fields) |field| {
+                let at = &mut @field(c, field.name);
+                at += 3;
+            }
+        };
+        const read = fn(): i32 { let mut c: Counts = .{ .a = 1, .b = 2 }; bump(&mut c); return c.a * c.b; };
+        const KNOWN = read();
+        pub const main = fn(): i32 { return if (KNOWN == read()) KNOWN else 1; };
+    )") == 20);
+}
+
+TEST_CASE("A field of an immutable binding with a `mut` field is read at compile time") {
+    CHECK(helpers::compile_and_run(R"(
+        const Counter = struct { mut n: i32, id: i32 };
+        const read = fn(): i32 { let c: Counter = .{ .n = 1, .id = 4 }; return c.id + c.n; };
+        const KNOWN = read();
+        pub const main = fn(): i32 { return KNOWN; };
+    )") == 5);
+}
+
 } // namespace ghoti::tests

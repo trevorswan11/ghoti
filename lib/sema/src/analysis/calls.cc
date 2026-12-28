@@ -686,6 +686,10 @@ auto calls::argument_for(const types::type& param, ref arg, const use_site& site
         a_.note_borrowed_argument(arg);
         return *borrowed;
     }
+    // A `dyn Fn` points at the closure it is made from, which stays the caller's
+    if (const auto fn{param.get_data().as_opt<types::function>()}; fn && fn->erased) {
+        a_.note_borrowed_argument(arg);
+    }
     return a_.resolve_value(arg, src);
 }
 

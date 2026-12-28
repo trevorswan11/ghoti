@@ -1395,7 +1395,8 @@ auto match::analyze_match(inst_id inst) -> result<operand> {
         const auto root{holds_alias(rows)
                             ? TRY(comptime_scrutinee(*operand_ref, subject.given, src))
                             : stdx::none};
-        return run_match(arms, rows, {&scrutinee, 1}, src, binding, {&root, 1});
+        return run_match(
+            inst, {&*operand_ref, 1}, arms, rows, {&scrutinee, 1}, src, binding, {&root, 1});
     }
 
     const auto tree{pattern::compile(rows, type, a_.comp_.ptr_bits())};
@@ -1403,7 +1404,7 @@ auto match::analyze_match(inst_id inst) -> result<operand> {
 
     // A capture that may write through the scrutinee keeps the match at runtime
     if (!subject.through_ref && !holds_mutable_alias(rows)) {
-        if (const auto folded{TRY(fold_match(arms, rows, {&*operand_ref, 1}, src))}) {
+        if (const auto folded{TRY(fold_match(inst, arms, rows, {&*operand_ref, 1}, src))}) {
             return *folded;
         }
     }
@@ -1708,7 +1709,7 @@ auto match::analyze_subjects_match(inst_id                       inst,
                                    ? TRY(comptime_scrutinee(s.operand_ref, s.given, s.src))
                                    : stdx::none);
         }
-        return run_match(arms, rows, scrutinees, src, binding, roots);
+        return run_match(inst, operand_refs, arms, rows, scrutinees, src, binding, roots);
     }
 
     std::vector<pattern::subject> columns;
@@ -1723,7 +1724,9 @@ auto match::analyze_subjects_match(inst_id                       inst,
     const bool through_ref{
         std::ranges::any_of(subjects, [](const match_subject& s) { return s.through_ref; })};
     if (!through_ref && !holds_mutable_alias(rows)) {
-        if (const auto folded{TRY(fold_match(arms, rows, operand_refs, src))}) { return *folded; }
+        if (const auto folded{TRY(fold_match(inst, arms, rows, operand_refs, src))}) {
+            return *folded;
+        }
     }
 
     return emit_match(inst,
@@ -1736,7 +1739,8 @@ auto match::analyze_subjects_match(inst_id                       inst,
                       destructures(match_flags));
 }
 
-auto match::fold_match(const std::vector<match_arm>&                arms,
+auto match::fold_match(inst_id                                      inst,
+                       const std::vector<match_arm>&                arms,
                        const std::vector<sema::pattern::row_input>& rows,
                        gsl::span<const ref>                         operand_refs,
                        const source& src) -> result<stdx::option<operand>> {
@@ -1753,7 +1757,7 @@ auto match::fold_match(const std::vector<match_arm>&                arms,
                                                  : stdx::none);
             scrutinees.emplace_back(scrutinee);
         }
-        return run_match(arms, rows, scrutinees, src, false, roots);
+        return run_match(inst, operand_refs, arms, rows, scrutinees, src, false, roots);
     }()};
     a_.comp_.abandon(before);
 
@@ -2288,7 +2292,9 @@ auto match::known_match(const pattern::node&                                 nod
     return true;
 }
 
-auto match::run_match(const std::vector<match_arm>&                 arms,
+auto match::run_match(inst_id                                       inst,
+                      gsl::span<const ref>                          subjects,
+                      const std::vector<match_arm>&                 arms,
                       const std::vector<pattern::row_input>&        rows,
                       gsl::span<const operand>                      scrutinees,
                       const source&                                 src,
@@ -2344,6 +2350,14 @@ auto match::run_match(const std::vector<match_arm>&                 arms,
             if (found == bound_names.end()) { return unrolled_constant(arm, name); }
             return operand{found->second};
         });
+        if (a_.is_comptime()) {
+            TRY(drops{a_}.own_captures(arm.pattern_body));
+            // The prelude takes a part of what it tests without writing `move`
+            if (a_.comp_.is_prelude_source(a_.u_) &&
+                !TRY(drops{a_}.captured_parts(*row.root)).empty()) {
+                for (const auto subject : subjects) { TRY(drops{a_}.leave_known(subject)); }
+            }
+        }
 
         // A guard that fails moves on to the next row
         if (!arm.guard.empty()) {
@@ -2362,6 +2376,8 @@ auto match::run_match(const std::vector<match_arm>&                 arms,
             if (!TRY(a_.known_bool(passed, src))) { continue; }
         }
 
+        TRY(note_taken(inst, row.arm, rows, subjects));
+        const auto end_subjects{gsl::finally([&] { a_.subject_scopes_.pop_back(); })};
         const auto out{TRY(a_.analyze_body(arm.body))};
         if (a_.jump_ || (!a_.is_comptime() && a_.terminated())) { return a_.void_value(); }
         return out.yielded.value_or(a_.void_value());
@@ -2781,13 +2797,44 @@ auto match::arms_ruled_out(usize                                  count,
     return ruled_out;
 }
 
+auto match::note_copied(inst_id                                inst,
+                        usize                                  arm,
+                        const std::vector<pattern::row_input>& rows,
+                        gsl::span<const ref>                   subjects) -> void {
+    const auto note{[&](usize at, const pattern::node& node) -> void {
+        if (!a_.stays_where_it_is(subjects[at])) { return; }
+        const auto walk{[&](this const auto& self, const pattern::node& part) -> void {
+            for (const auto& site : part.captures) {
+                const auto name{capture_name(site.capture)};
+                if (!name.empty() && site.capture.modifier.is_value()) {
+                    a_.copied_captures_.emplace_back<analyzer::copied_capture>(
+                        {.construct = inst, .arm = static_cast<u32>(arm), .name = name});
+                }
+            }
+            for (const auto& child : part.children) {
+                if (child.pattern) { self(*child.pattern); }
+            }
+        }};
+        walk(node);
+    }};
+    for (const auto& row : rows) {
+        if (row.arm != arm) { continue; }
+        if (row.root->kind != pattern::node_kind::SUBJECTS) {
+            note(0, *row.root);
+            continue;
+        }
+        for (const auto& c : row.root->children) { note(c.index, *c.pattern); }
+    }
+}
+
 auto match::note_taken(inst_id                                inst,
                        usize                                  arm,
                        const std::vector<pattern::row_input>& rows,
-                       gsl::span<const match_subject>         subjects) -> result<void> {
+                       gsl::span<const ref>                   subjects) -> result<void> {
+    note_copied(inst, arm, rows, subjects);
     analyzer::subject_scope scope{.construct = inst, .subjects = {}};
-    for (const auto& s : subjects) {
-        if (const auto value{as_inst(s.operand_ref)}) {
+    for (const auto s : subjects) {
+        if (const auto value{as_inst(s)}) {
             scope.subjects.emplace_back<analyzer::tested_subject>({.value = *value, .taken = {}});
         }
     }
@@ -2797,7 +2844,7 @@ auto match::note_taken(inst_id                                inst,
         for (const auto& row : rows) {
             if (row.arm != arm) { continue; }
             const auto note{[&](usize at, const pattern::node& node) -> result<void> {
-                const auto value{as_inst(subjects[at].operand_ref)};
+                const auto value{as_inst(subjects[at])};
                 auto       parts{TRY(drops{a_}.captured_parts(node))};
                 for (auto& subject : scope.subjects) {
                     if (value != subject.value) { continue; }
@@ -2826,6 +2873,8 @@ auto match::emit_match(inst_id                                inst,
                        bool                                   destructures) -> result<operand> {
     TRY(a_.require_runtime(src));
     const auto merge{a_.new_segment()};
+    std::vector<ref> tested;
+    for (const auto& s : subjects) { tested.emplace_back(s.operand_ref); }
 
     // Which value each capture is under, the only one when a match has one
     const auto        under{[&](const pattern::row_input& row) {
@@ -2911,7 +2960,7 @@ auto match::emit_match(inst_id                                inst,
         if (!reached[a]) { continue; }
         a_.switch_to(*m.bodies[a]);
         bind_slots(m, a);
-        TRY(note_taken(inst, a, rows, subjects));
+        TRY(note_taken(inst, a, rows, tested));
         const auto end_subjects{gsl::finally([&] { a_.subject_scopes_.pop_back(); })};
         // An arm a known subject never reaches keeps its type errors but runs no checks
         a_.untaken_ += ruled_out[a] ? 1 : 0;

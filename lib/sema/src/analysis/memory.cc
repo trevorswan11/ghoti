@@ -1819,8 +1819,10 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     if (is_comptime()) {
         // A value with a `mut` field is written where it is bound, so it gets memory of its own
         const auto known{comptime_value(value)};
-        if (known && !comp_.constants().is_type(*known) &&
-            TRY(comp_.holds_mutable_field(u_, src, type_of(value)))) {
+        const bool own_memory{known && !comp_.constants().is_type(*known) &&
+                              (TRY(comp_.holds_mutable_field(u_, src, type_of(value))) ||
+                               TRY(drops{*this}.needed(type_of(value))))};
+        if (own_memory) {
             auto bound{comp_.new_alloc({.type                = type_of(value),
                                         .contents            = {.whole = *known, .parts = {}},
                                         .frame               = frame_,
@@ -2294,6 +2296,12 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
         }
 
         if (!known) { return stdx::err{known.error()}; }
+        const auto lhs_slot{as_inst(d.bin.lhs)};
+        const bool declares{lhs_slot && mod().tag_of(*lhs_slot) == tag::alloc_mut &&
+                            same_node(src_of(*lhs_slot), src)};
+        if (is_comptime() && !declares) {
+            TRY(drops{*this}.replace_known(inst, *comptime_slot, *known));
+        }
         TRY(store_comptime(*comptime_slot, *known, src));
         // The store that types an untyped `comptime let mut` is where its name's type is known
         const auto lhs_inst{as_inst(d.bin.lhs)};
@@ -2518,7 +2526,11 @@ auto analyzer::analyze_move(inst_id inst) -> result<operand> {
 
     note_moved(from);
     // An immutable binding is its value, which has no storage of its own to leave undefined
-    if (mod().tag_of(*as_inst(from)) != tag::alloc_mut) { return resolve_value(from, src); }
+    if (mod().tag_of(*as_inst(from)) != tag::alloc_mut) {
+        const auto value{TRY(resolve_value(from, src))};
+        if (is_comptime()) { TRY(drops{*this}.leave_known(from)); }
+        return value;
+    }
     const auto target{TRY(resolve(from, src))};
     auto       taken{TRY(analyze_load(inst))};
     if (const auto memory{target.as_opt<comptime_place>()}) {
@@ -2579,7 +2591,12 @@ auto analyzer::analyze_part_move(inst_id inst, ref part) -> result<operand> {
     auto root{as_inst(part)};
     while (mod().tag_of(*root) == tag::field_ptr) { root = as_inst(*record(*root).ref_field()); }
     auto taken{TRY(analyze_load(inst))};
-    if (mod().tag_of(*root) != tag::alloc_mut) { return taken; }
+    if (mod().tag_of(*root) != tag::alloc_mut) {
+        if (const auto memory{target.as_opt<comptime_place>()}) {
+            TRY(drops{*this}.vacate(*memory, src));
+        }
+        return taken;
+    }
     if (const auto memory{target.as_opt<comptime_place>()}) {
         const auto gone{comp_.constants().intern(ip::undefined_value{}, type_of(operand{*memory}))};
         TRY(store_comptime(*memory, operand{gone}, src));

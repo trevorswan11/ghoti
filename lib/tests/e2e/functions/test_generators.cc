@@ -76,7 +76,7 @@ TEST_CASE("an `@[align(n)]` local kept across a `yield` stays aligned in the fra
     )") == 6);
 }
 
-TEST_CASE("`deinit` at a `yield` runs the pending defers once, as finishing does") {
+TEST_CASE("Dropping a generator at a `yield` runs the pending defers once, as finishing does") {
     CHECK(helpers::compile_and_run(R"(
         const counted = gen fn(log: ^mut i32): i32 {
             defer *log += 100;
@@ -93,18 +93,16 @@ TEST_CASE("`deinit` at a `yield` runs the pending defers once, as finishing does
             let mut a = counted(^mut dropped);
             _ = a.next();
             _ = a.next();
-            a.deinit();
-            a.deinit();
+            builtin.drop(move a);
 
             let mut finished: i32 = 0;
             let mut b = counted(^mut finished);
             while (b.next()) |_| {}
-            b.deinit();
+            builtin.drop(move b);
 
             let mut unstarted: i32 = 0;
             let mut c = counted(^mut unstarted);
-            c.deinit();
-            if (c.next().is_some()) { return 1; }
+            builtin.drop(move c);
             return dropped + finished + unstarted; // 110 + 110 + 0
         };
     )") == 220);

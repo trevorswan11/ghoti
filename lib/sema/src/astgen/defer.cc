@@ -14,6 +14,7 @@
 #include "module/sema/error.hh"
 #include "sema/astgen/internal.hh"
 #include "sema/uir/uir.hh"
+#include "syntax/builtins.hh"
 #include "syntax/token_type.hh"
 
 namespace ghoti::sema::astgen {
@@ -123,6 +124,15 @@ namespace {
 
 } // namespace
 
+auto generator::may_make_temporary(inst_id inst) const -> bool {
+    const auto t{out_.tag_of(inst)};
+    if (t != tag::builtin) { return makes_temporary(t); }
+    // Any other builtin gives back what it was given, or something nothing drops
+    const auto which{static_cast<syntax::builtin_t>(
+        record_reader{out_, out_.data_of(inst).pl.extra}.u32_field())};
+    return which == syntax::builtin_t::RESUME || which == syntax::builtin_t::CALL;
+}
+
 auto generator::open_temps(ast::node_id at) -> stdx::option<temps_mark> {
     if (functions_.empty() || !functions_.back().allows_defer) { return stdx::none; }
     auto&      defers{functions_.back().defers};
@@ -143,8 +153,7 @@ auto generator::close_temps(const stdx::option<temps_mark>& mark,
     defers.erase(defers.begin() + static_cast<idiff>(mark->height));
     const auto begun{std::to_underlying(*as_inst(mark->marker))};
     const auto made{std::views::iota(begun + 1, static_cast<u32>(out_.instruction_count()))};
-    if (std::ranges::any_of(made,
-                            [&](u32 i) { return makes_temporary(out_.tag_of(inst_id{i})); })) {
+    if (std::ranges::any_of(made, [&](u32 i) { return may_make_temporary(inst_id{i}); })) {
         emit_drop_temps(mark->marker,
                         std::move(carried),
                         flags::TEMPS_END | (keeps ? flags::TEMPS_KEPT : 0U),

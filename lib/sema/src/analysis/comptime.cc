@@ -1,4 +1,5 @@
 #include "sema/analysis/comptime.hh"
+#include "drops.hh"
 
 #include <algorithm>
 #include <bit>
@@ -537,7 +538,10 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
         // A parameter the body writes lives in compile-time memory
         record_reader p{record(param)};
         p.skip_str().skip_body().skip_body();
-        if ((p.u32_field() & flags::PARAM_WRITTEN) != 0) {
+        const bool written{(p.u32_field() & flags::PARAM_WRITTEN) != 0};
+        const bool dropped{!comp_.constants().is_type(args[arg]) &&
+                           TRY(drops{*this}.needed(type_of(operand{args[arg]})))};
+        if (written || dropped) {
             const auto index{args[arg++]};
             auto&      type{type_of(operand{index})};
             values_.insert_or_assign(param,

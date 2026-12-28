@@ -27,6 +27,9 @@ class frames {
     auto tear_down_frames() -> void;
 
   private:
+    // Whether the frame still owns an argument with something to drop, as one not started does
+    [[nodiscard]] auto owns_arguments(const continuation& frame, const unit& caller)
+        -> result<bool>;
     // Ends what the frame running now allocated, once its body has ended
     auto end_frame_allocs() -> void;
 

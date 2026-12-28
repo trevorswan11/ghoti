@@ -364,7 +364,7 @@ class definedness {
     }
 
     [[nodiscard]] auto move_only(ref r) -> bool {
-        const auto type{a_.type_held(r)};
+        const auto type{a_.type_owned(r)};
         return type && move_only_type(*type);
     }
 
@@ -614,6 +614,11 @@ class definedness {
             // A call runs the closure it calls where it is
             if (t == tag::call && *a_.record(next).ref_field() == made) { return true; }
             if (t == tag::builtin && reads_tag_only(next, made)) { return true; }
+            // A test takes only what its captures do, which is judged there
+            if ((t == tag::match || t == tag::unwrap_branch) &&
+                *a_.record(next).ref_field() == made) {
+                return true;
+            }
             const bool calls{t == tag::call || t == tag::field_call};
             return calls && a_.borrowed_args_.contains(analyzer::borrowed_key(next, made));
         });
@@ -663,6 +668,14 @@ class definedness {
         }
         if (t == tag::drop_temps) {
             settle_part(inst, state);
+            // An exit takes what it carries before the rest is dropped
+            auto rec{a_.record(inst)};
+            rec.skip_ref();
+            const auto carried{rec.refs_field()};
+            if ((rec.u32_field() & flags::TEMPS_END) == 0) {
+                take_parts(inst, carried, state);
+                for (const auto part : drops{a_}.parts_of(carried)) { exiting_.insert(part); }
+            }
             left_.insert_or_assign(inst, state);
             return state;
         }
@@ -705,26 +718,27 @@ class definedness {
             DISCARD(walk(rec.body_field(), state));
             return state;
         }
+        case tag::gen_start: {
+            DISCARD(walk(a_.record(inst).body_field(), state));
+            return state;
+        }
+        case tag::elem_val: {
+            take_apart(inst, state);
+            return state;
+        }
         case tag::field_val: {
             // Only the end of a chain such as `p.a.b` is read
             const auto next{rest_.empty() ? stdx::none : stdx::option<inst_id>{rest_.front()}};
             const bool goes_on{next && mod_.tag_of(*next) == tag::field_val &&
                                *a_.record(*next).ref_field() == inst_ref(inst)};
             // Destructuring takes each part it names out of its hidden local
-            const auto root{goes_on ? stdx::none : root_of(inst_ref(inst))};
-            if (root && holds_drop(inst_ref(inst)) && drops{a_}.is_taken_apart(*root)) {
-                if (const auto binding{tracked(inst_ref(*root))}) {
-                    state[*binding].is    = status::UNDEFINED;
-                    state[*binding].cause = inst;
-                    state[*binding].holed = true;
-                }
-                return state;
-            }
+            if (!goes_on && take_apart(inst, state)) { return state; }
             const auto place{goes_on ? stdx::none : field_place_of(inst_ref(inst))};
             if (place && state[place->binding].holed) { read_field(*place, inst, state); }
             return state;
         }
         case tag::load: {
+            if (take_apart(inst, state)) { return state; }
             const auto binding{tracked(d.un.operand)};
             const bool reads{use == load_use::READ || use == load_use::LEAVE};
             if (const auto place{binding ? stdx::none : field_place_of(d.un.operand)}) {
@@ -812,10 +826,16 @@ class definedness {
             return join(std::move(out), known == true ? flow_state{} : walk(else_body, state));
         }
         case tag::unwrap_branch: {
-            auto rec{a_.record(inst)};
-            rec.skip_ref();
-            auto out{walk(rec.body_field(), state)};
-            return join(std::move(out), walk(rec.body_field(), state));
+            auto       rec{a_.record(inst)};
+            const auto tested{*rec.ref_field()};
+            const bool borrowed{a_.stays_where_it_is(tested)};
+            const auto payload{rec.body_field()};
+            const auto residual{rec.body_field()};
+            for (const auto body : {payload, residual}) {
+                check_captured_copies(body, [&](inst_id) { return borrowed; });
+            }
+            auto out{walk(payload, state)};
+            return join(std::move(out), walk(residual, state));
         }
         case tag::eval_branch: {
             auto       rec{a_.record(inst)};
@@ -953,7 +973,10 @@ class definedness {
                 if (r == assigned || r == callee || r == handed_on_ || !move_only(r)) { return; }
                 if (names_capture(r)) {
                     // What a load reads is judged where the load is used
-                    const bool lent{t == tag::load || r == receiver || t == tag::await_future ||
+                    // A test copies only what its captures take by value, which is judged there
+                    const bool tests{t == tag::match || t == tag::unwrap_branch};
+                    const bool lent{tests || t == tag::load || r == receiver ||
+                                    t == tag::await_future ||
                                     (t == tag::builtin && reads_tag_only(inst, r)) ||
                                     a_.borrowed_args_.contains(analyzer::borrowed_key(inst, r))};
                     if (!lent) { copy(inst, r, r); }
@@ -961,7 +984,8 @@ class definedness {
                 }
                 if (!names_value(r)) { return; }
                 // A hidden binding a destructuring made is taken apart once, piece by piece
-                if (is_hidden(a_.record(*as_inst(r)).str_field())) { return; }
+                const auto name{a_.record(*as_inst(r)).str_field()};
+                if (name.empty() || is_hidden(name)) { return; }
                 if (r == receiver || t == tag::await_future) { return; }
                 if (a_.borrowed_args_.contains(analyzer::borrowed_key(inst, r))) { return; }
                 if (leaves_with(inst, r) || returned_.contains(inst)) {
@@ -1045,7 +1069,7 @@ class definedness {
             }
 
             // Each item of a slice is copied out of the memory the slice views
-            const auto type{a_.type_held(walked)};
+            const auto type{a_.type_owned(walked)};
             const auto viewed{type ? type->get_data().as_opt<types::slice>() : stdx::none};
             if (viewed && move_only_type(viewed->underlying)) {
                 copy_of(inst, ref{}, viewed->underlying);
@@ -1124,7 +1148,7 @@ class definedness {
 
     // Reports a copy of the move-only value `value`, read from `from`, at `at`
     auto copy(inst_id at, ref from, ref value, std::vector<diagnostic_fix> fixes = {}) -> void {
-        copy_of(at, from, *a_.type_held(value), std::move(fixes));
+        copy_of(at, from, *a_.type_owned(value), std::move(fixes));
     }
 
     // Reports a copy of a move-only `type`, read from `from`, at `at`
@@ -1299,7 +1323,7 @@ class definedness {
 
         // A bounded body's receiver moves only since nothing says its type can be copied
         const auto  whole{inst_ref(order_[binding])};
-        const auto& type{*a_.type_held(whole)};
+        const auto& type{*a_.type_owned(whole)};
         const auto  root{types::move_only_root(marked_, type)};
         if (root && root->get_kind() == types::type_kind::STAND_IN &&
             mod_.tag_of(*held.cause) == tag::field_call) {
@@ -1390,12 +1414,28 @@ class definedness {
     [[nodiscard]] auto layout_of(usize binding) -> const layout& {
         const auto [found, fresh]{layouts_.try_emplace(binding)};
         if (!fresh) { return found->second; }
-        const auto type{a_.type_held(inst_ref(order_[binding]))};
+        const auto type{a_.type_owned(inst_ref(order_[binding]))};
         field_path at;
         if (!type || !splits(binding, *type, at) || !lay_out(binding, *type, at, found->second)) {
             found->second.clear();
         }
         return found->second;
+    }
+
+    // What an array or a vector is made of
+    struct elements {
+        gsl::not_null<const types::type*> type;
+        stdx::option<usize>               len;
+    };
+
+    [[nodiscard]] static auto elements_of(const types::type& type) -> stdx::option<elements> {
+        if (const auto arr{type.get_data().as_opt<types::array>()}) {
+            return elements{.type = &arr->underlying, .len = arr->len.known()};
+        }
+        if (const auto vec{type.get_data().as_opt<types::vector>()}) {
+            return elements{.type = &vec->underlying, .len = vec->len.known()};
+        }
+        return stdx::none;
     }
 
     // Whether the part at `at` is tracked by its parts rather than whole
@@ -1404,7 +1444,7 @@ class definedness {
         if (const auto st{type.get_data().as_opt<types::struct_t>()}) {
             return !st->fields.empty() && st->field_names.size() == st->fields.size();
         }
-        if (!type.get_data().is<types::array>()) { return false; }
+        if (!elements_of(type)) { return false; }
         // Only an array every write reaches at a known index is tracked by its elements
         const auto noted{[&](const auto& arrays) {
             const auto found{arrays.find(binding)};
@@ -1420,18 +1460,18 @@ class definedness {
         const auto part{out.size()};
         out.emplace_back();
         if (!splits(binding, type, at)) {
-            out[part].whole_array = type.get_data().is<types::array>();
+            out[part].whole_array = elements_of(type).has_value();
             return part;
         }
 
-        if (const auto arr{type.get_data().as_opt<types::array>()}) {
+        if (const auto arr{elements_of(type)}) {
             at.emplace_back<path_step>({.index = usize{0}});
-            const auto element{lay_out(binding, arr->underlying, at, out)};
+            const auto element{lay_out(binding, *arr->type, at, out)};
             at.pop_back();
             if (!element) { return stdx::none; }
             // Too many leaves to number, or an unknown count of them, is an array tracked whole
             const auto each{out[*element].size};
-            const auto len{arr->len.known()};
+            const auto len{arr->len};
             if (!len || (each != 0 && *len > std::numeric_limits<usize>::max() / each)) {
                 out.resize(part + 1);
                 out[part].whole_array = true;
@@ -1719,7 +1759,7 @@ class definedness {
 
     // Whether `r` is move-only or reaches a move-only value that calling a method would copy
     [[nodiscard]] auto lends_move_only(ref r) -> bool {
-        const auto type{a_.type_held(r)};
+        const auto type{a_.type_owned(r)};
         const auto pointee{type ? types::pointee_of(*type) : stdx::none};
         return type && move_only_type(pointee ? *pointee : *type);
     }
@@ -1729,7 +1769,7 @@ class definedness {
         const auto inst{as_inst(taken)};
         if (!inst) { return; }
         const auto t{mod_.tag_of(*inst)};
-        const auto type{a_.type_held(taken)};
+        const auto type{a_.type_owned(taken)};
         if (const auto pointee{types::pointee_of(*type)}) { return copy_of(at, ref{}, *pointee); }
         if (names_value(taken) || t == tag::alloc_mut) {
             if (is_hidden(a_.record(*inst).str_field())) { return; }
@@ -1893,11 +1933,11 @@ class definedness {
         auto       bounds{a_.record(*range)};
         const auto lo{*bounds.ref_field()};
         const auto hi{*bounds.ref_field()};
-        const auto arr{a_.type_held(array)};
-        const auto shape{arr ? arr->get_data().as_opt<types::array>() : stdx::none};
+        const auto arr{a_.type_owned(array)};
+        const auto shape{arr ? elements_of(*arr) : stdx::none};
         const bool inclusive{(bounds.u32_field() & flags::INCLUSIVE) != 0};
-        if (inclusive || constant_index(lo) != usize{0} || !shape || !shape->len.known() ||
-            constant_index(hi) != shape->len.known()) {
+        if (inclusive || constant_index(lo) != usize{0} || !shape || !shape->len ||
+            constant_index(hi) != shape->len) {
             return stdx::none;
         }
 
@@ -1956,18 +1996,41 @@ class definedness {
         flow_state out;
         for (u32 i{0}; i < arms; ++i) {
             rec.skip_refs();
+            const auto copied{[&](inst_id bound) {
+                const auto name{a_.record(bound).str_field()};
+                return std::ranges::any_of(a_.copied_captures_, [&](const auto& c) {
+                    return c.construct == inst && c.arm == i && c.name == name;
+                });
+            }};
+            const auto pattern{rec.body_field()};
+            check_captured_copies(pattern, copied);
             // What an arm captures is new each time the arm is taken, as in a loop's next turn
             auto taken{state};
-            bind_anew(rec.body_field(), taken);
+            bind_anew(pattern, taken);
             auto guarded{walk(rec.body_field(), std::move(taken))};
             out = join(std::move(out), walk(rec.body_field(), std::move(guarded)));
         }
         return out;
     }
 
+    // Reports each move-only value the names at the front of `body` copy, as `copied` tells
+    template <typename Copied>
+    auto check_captured_copies(gsl::span<const inst_id> body, const Copied& copied) -> void {
+        for (const auto bound : body) {
+            if (mod_.tag_of(bound) != tag::bind) { continue; }
+            auto rec{a_.record(bound)};
+            rec.skip_str().skip_u32();
+            const auto by{static_cast<ast::type_modifier::modifier>(rec.u32_field())};
+            if (by == ast::type_modifier::modifier::VALUE && copied(bound) &&
+                move_only(inst_ref(bound))) {
+                copy(bound, ref{}, inst_ref(bound));
+            }
+        }
+    }
+
     // Whether the value `r` has something to drop
     [[nodiscard]] auto holds_drop(ref r) const -> bool {
-        const auto type{a_.type_held(r)};
+        const auto type{a_.type_owned(r)};
         return type && types::needs_drop(a_.comp_.ctx().drop_types, *type);
     }
 
@@ -2011,6 +2074,19 @@ class definedness {
         left_.insert_or_assign(inst, state);
     }
 
+    // Marks the hidden local a destructuring takes `part` out of, whether it does
+    auto take_apart(inst_id part, bindings& state) const -> bool {
+        const drops apart{a_};
+        const auto  root{apart.root_of(inst_ref(part))};
+        if (!root || !holds_drop(inst_ref(part)) || !apart.is_taken_apart(*root)) { return false; }
+        if (const auto binding{tracked(inst_ref(*root))}) {
+            state[*binding].is    = status::UNDEFINED;
+            state[*binding].cause = part;
+            state[*binding].holed = true;
+        }
+        return true;
+    }
+
     // Takes the part `part` of the local `root` out, unless the local's own drop needs it whole
     auto leave_with_part(inst_id part, ref root, bindings& state) -> void {
         for (auto at{stdx::option<inst_id>{part}}; at && inst_ref(*at) != root;) {
@@ -2019,7 +2095,7 @@ class definedness {
                 return copy(part, ref{}, inst_ref(part));
             }
             const auto object{*a_.record(*at).ref_field()};
-            const auto type{a_.type_held(object)};
+            const auto type{a_.type_owned(object)};
             if (type && marked_.contains(type.raw())) {
                 if (!reported_.insert(part).second) { return; }
                 DISCARD(a_.comp_.report(
@@ -2060,35 +2136,6 @@ class definedness {
             "to drop; assign the whole union, as `u = .{ .name = value }`"));
     }
 
-    // Whether `inst` takes the value `r` it is given, rather than only borrowing or reading it
-    [[nodiscard]] auto takes(inst_id inst, ref r) const -> bool {
-        const auto t{mod_.tag_of(inst)};
-        const auto lent{
-            [&] { return a_.borrowed_args_.contains(analyzer::borrowed_key(inst, r)); }};
-        switch (t) {
-        case tag::store:        return mod_.data_of(inst).bin.rhs == r;
-        case tag::let_value:
-        case tag::ret:
-        case tag::ret_value:
-        case tag::break_to:
-        case tag::yield:
-        case tag::gen_yield:
-        case tag::init_struct:
-        case tag::init_array:
-        case tag::with_init:
-        case tag::array_lit:
-        case tag::unwrap:
-        case tag::await_future:
-        case tag::closure:      return true;
-        case tag::call:         return *a_.record(inst).ref_field() != r && !lent();
-        case tag::field_call:
-            return *a_.record(inst).ref_field() == r ? takes_by_value(inst) : !lent();
-        // A builtin gives back what it was given, or only looks at it
-        case tag::builtin: return holds_drop(inst_ref(inst));
-        default:           return false;
-        }
-    }
-
     // Hands on each temporary `inst` takes, through a literal that only now gets its type
     auto take_temps(inst_id inst, bindings& state) -> void {
         if (a_.temps_.empty()) { return; }
@@ -2097,11 +2144,18 @@ class definedness {
         each_operand(
             inst,
             [&](ref r) {
-                if (takes(inst, r)) { given.emplace_back(r); }
+                if (temps.takes(inst, r)) { given.emplace_back(r); }
             },
             [](auto) {});
         if (given.empty() || temps.passes_on(inst)) { return; }
-        for (const auto part : temps.parts_of(given)) {
+        take_parts(inst, given, state);
+    }
+
+    // Takes each temporary that `given` hands to `inst`, or the field of one
+    auto take_parts(inst_id inst, gsl::span<const ref> given, bindings& state) -> void {
+        for (const auto part : drops{a_}.parts_of(given)) {
+            // Taken already, as the exit dropped the rest
+            if (exiting_.contains(part)) { continue; }
             if (const auto binding{a_.temps_.contains(part) ? tracked(inst_ref(part))
                                                             : stdx::none}) {
                 state[*binding] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
@@ -2281,6 +2335,8 @@ class definedness {
     u32                                   comptime_depth_;
     // The `errdefer` copies whose value has been handed on, as the last walk over each found
     ankerl::unordered_dense::set<inst_id> skipped_;
+    // The parts of temporaries that an exit took before it dropped the rest
+    ankerl::unordered_dense::set<inst_id> exiting_;
     // What ends the innermost body being walked that leaves the function
     stdx::option<inst_id> exit_;
     // What each exit's locals hold as they are dropped, as the last walk over it found

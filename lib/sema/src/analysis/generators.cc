@@ -22,6 +22,7 @@
 #include "ast/expression.hh"
 #include "ast/statement.hh"
 #include "conformance.hh"
+#include "drops.hh"
 #include "entry.hh"
 #include "frames.hh"
 #include "gir/builder.hh"
@@ -319,6 +320,8 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
         return gir::measured{.size  = gir::size_of(type, layout),
                              .align = gir::align_of(type, layout)};
     }};
+    // A drop nothing reaches would give the frame values that are never made
+    body.clear_unreachable();
     // What the body places stays in its frame, and it returns no result slot of its own
     gir::place_results(body, {.result_slot = false});
     const auto split{gir::split(
@@ -326,7 +329,8 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
         resume,
         sema::context_frame_types{c_.ctx_},
         [&](gir::builder& b) { return emit_finished(b, gen); },
-        measure)};
+        measure,
+        gen.drops_at_start ? gir::start_mode::RUNS : gir::start_mode::FINISHES)};
     if (holds_frame(split.layout, *gen.frame)) {
         gen.failed = true;
         const auto name{fn.source_name.empty() ? fn.symbol : fn.source_name};
@@ -408,6 +412,30 @@ auto generators::mark_finished() -> void {
     store_finished(a_.builder_, a_.comp_, *a_.gir_fn_->get_params().front());
 }
 
+auto generators::analyze_gen_start(inst_id inst) -> result<operand> {
+    const auto cancel_body{a_.record(inst).body_field()};
+    if (!a_.generating_) { return a_.void_value(); }
+    if (a_.is_comptime()) {
+        if (!a_.frame_body_ || !a_.frame_cancelling_) { return a_.void_value(); }
+        DISCARD(TRY(a_.analyze_body(cancel_body)));
+        a_.jump_ = jump{.what = jump::kind::RETURN, .target = {}, .value = a_.void_value()};
+        a_.frame_cancelled_ = true;
+        return a_.void_value();
+    }
+    if (!TRY(drops{a_}.owns_arguments(*a_.fn_))) { return a_.void_value(); }
+
+    a_.generating_->drops_at_start = true;
+    const auto& cancelling{*a_.gir_fn_->get_params()[1]};
+    const auto  cancel{a_.new_segment()};
+    const auto  go{a_.new_segment()};
+    DISCARD(a_.builder_.emit_cond_goto(gir::value{cancelling.id, cancelling.type}, cancel, go));
+    a_.switch_to(cancel);
+    DISCARD(TRY(a_.analyze_body(cancel_body)));
+    if (!a_.terminated()) { finish_generator(); }
+    a_.switch_to(go);
+    return a_.void_value();
+}
+
 auto generators::analyze_gen_yield(inst_id inst) -> result<operand> {
     auto        rec{a_.record(inst)};
     const auto& src{a_.src_of(inst)};
@@ -478,11 +506,17 @@ auto generators::analyze_await_future(inst_id inst) -> result<operand> {
 
     // A future is polled in its place, through a reference, or from a frame slot when it's fresh
     auto&      ctx{a_.comp_.ctx()};
+    bool       borrowed{false};
     const auto locate{[&] -> result<place> {
-        if (in_place) { return a_.settle(TRY(a_.address_of(operand_ref, src))); }
+        if (in_place) {
+            auto at{a_.settle(TRY(a_.address_of(operand_ref, src)))};
+            borrowed = at.indirect;
+            return at;
+        }
         const auto value{TRY(a_.resolve_value(operand_ref, src))};
         auto&      type{a_.type_of(value)};
         if (type.get_kind() == types::type_kind::REFERENCE && !type.is_constant()) {
+            borrowed = true;
             return place{.address    = TRY(a_.as_runtime(value, src)),
                          .pointee    = &*types::pointee_of(type),
                          .is_mutable = true};
@@ -494,8 +528,11 @@ auto generators::analyze_await_future(inst_id inst) -> result<operand> {
     if (found.pointee->get_kind() == types::type_kind::REFERENCE && !found.pointee->is_constant()) {
         auto& referent{*types::pointee_of(*found.pointee)};
         found = place{.address = a_.load(found), .pointee = &referent, .is_mutable = true};
+        borrowed = true;
     }
     const auto future{found};
+    // One awaited by value ends with its `.await`, whichever way that goes
+    const bool drops_future{!borrowed && TRY(drops{a_}.needed(*future.pointee))};
     auto&      future_type{*future.pointee};
     const auto dyn{future_type.get_data().as_opt<types::dyn_t>()};
     const auto dyn_output{dyn ? future_output_of(*dyn, src) : stdx::none};
@@ -605,6 +642,7 @@ auto generators::analyze_await_future(inst_id inst) -> result<operand> {
         DISCARD(a_.builder_.emit_goto(done));
 
         a_.switch_to(dropped);
+        if (drops_future) { TRY(drops{a_}.call_drop(future, src)); }
         DISCARD(TRY(a_.analyze_body(cancel_body)));
         if (!a_.terminated()) {
             mark_finished();
@@ -613,6 +651,7 @@ auto generators::analyze_await_future(inst_id inst) -> result<operand> {
     }
 
     a_.switch_to(done);
+    if (drops_future) { TRY(drops{a_}.call_drop(future, src)); }
     return operand{a_.load(place{.address = arrived, .pointee = &*output, .is_mutable = false})};
 }
 
@@ -863,6 +902,7 @@ auto generators::comptime_await(ref                      operand_ref,
     auto place{TRY(a_.memory_receiver(operand_ref, src))};
     if (!place || !in_place) {
         const auto value{TRY(a_.require_comptime(TRY(a_.resolve_value(operand_ref, src)), src))};
+        TRY(drops{a_}.leave_known(operand_ref));
         place = a_.comp_.new_alloc({.type                = a_.type_of(operand{value}),
                                     .contents            = {.whole = value, .parts = {}},
                                     .frame               = a_.frame_,
@@ -921,9 +961,16 @@ auto generators::comptime_await(ref                      operand_ref,
         return un->payload.empty() ? pool.intern(ip::void_value{}, output) : un->payload.front();
     }};
 
+    // One awaited by value ends with its `.await`, whichever way that goes
+    const auto end_future{[&] -> result<void> {
+        return refers ? result<void>{} : drops{a_}.drop_known(*place, {}, src);
+    }};
     // A pending poll suspends to poll again, or to cancel once the resume says so
     while (!a_.frame_cancelling_ || cleanup) {
-        if (const auto got{ready_payload(TRY(poll("poll")))}) { return operand{*got}; }
+        if (const auto got{ready_payload(TRY(poll("poll")))}) {
+            TRY(end_future());
+            return operand{*got};
+        }
         DISCARD(TRY(comptime_suspend(pending, {}, cleanup)));
     }
 
@@ -934,6 +981,7 @@ auto generators::comptime_await(ref                      operand_ref,
             DISCARD(TRY(comptime_suspend(pending, {}, true)));
             continue;
         }
+        TRY(end_future());
         const auto outcome{known_as<ip::union_value>(pool, *stopped)};
         if (outcome && outcome->active_field == "some") {
             return operand{outcome->payload.front()};

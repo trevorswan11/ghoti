@@ -56,8 +56,7 @@ TEST_CASE("A type with something to drop is move-only") {
             error::MOVE_ONLY_COPY,
             2,
             4);
-    rejects(
-        "pub const run = fn(t: Two): i32 { let n = take(t.a); return n; };\n",
+    rejects("pub const run = fn(t: Two): i32 { let n = take(t.a); return n; };\n",
             error::MOVE_ONLY_COPY,
             0,
             48);
@@ -77,12 +76,14 @@ TEST_CASE("Only a struct, a union or an enum implements `Drop`, for every instan
     constexpr auto DROP{"{ pub const drop = fn(&mut self): void { _ = self; }; }"};
     rejects("impl !Drop for Two {}\n", ILLEGAL, 0, 0);
     rejects("impl builtin.NeedsDrop for Two {}\n", ILLEGAL, 0, 0);
-    rejects(fmt::format("const Box = fn(comptime T: type): type {{ return struct {{ v: T }}; }};\n"
-                        "impl(T: type) Drop for Box(T) where T: builtin.Copy {}\n",
-                        DROP),
-            ILLEGAL,
-            1,
-            0);
+    rejects(
+        fmt::format("const Box = fn(comptime T: type): type {{ return struct {{ v: T }}; }};\n"
+                    "impl(T: type) Drop for Box(T) where T: builtin.Copy {}\n"
+                    "pub const run = fn(): void {{ let _b: Box(File) = .{{ .v = open(1) }}; }};\n",
+                    DROP),
+        ILLEGAL,
+        1,
+        0);
     accepts(fmt::format("const Fd = enum : i32 {{ none = -1, _ }};\nimpl Drop for Fd {}\n", DROP));
     accepts(fmt::format("const D = Drop;\nconst Own = struct {{ n: u8 }};\nimpl D for Own {}\n"
                         "comptime {{ if (@implements(Own, builtin.Copy)) @compileError(\"\"); }}\n",
@@ -204,6 +205,69 @@ TEST_CASE("A borrow of a temporary ends with its statement or its condition") {
     CHECK(warning.get_fixes()[0].edits.size() == 2);
     CHECK(warnings("pub const run = fn(): usize { return list(ONE[..]).items.len; };\n")
               .warnings.empty());
+}
+
+TEST_CASE("What a cancelled wait drops is still lent on the way past it") {
+    const auto found{
+        regions_of("const wait = async fn(): i32 { return 1; };\n"
+                   "const Reader = struct<'r> { from: &'r mut File };\n"
+                   "pub const run = async fn(): i32 {\n    let mut f = open(1);\n"
+                   "    let r: Reader = .{ .from = &mut f };\n    let n = wait().await;\n"
+                   "    return r.from.fd + n;\n};\n")};
+    helpers::check_errors<sema::diagnostic>(found.errors);
+    CHECK(found.warnings.empty());
+}
+
+TEST_CASE("Capturing a part by value from behind a reference copies it") {
+    constexpr auto COPY{error::MOVE_ONLY_COPY};
+    rejects("pub const run = fn(o: &builtin.Option(File)): i32 {\n"
+            "    return match (o) { .some(|f|) => f.fd, .none => 0 };\n};\n",
+            COPY,
+            1,
+            30);
+    rejects("pub const run = fn(o: &builtin.Option(File)): i32 {\n"
+            "    if (o) |f| return f.fd;\n    return 0;\n};\n",
+            COPY,
+            1,
+            12);
+    rejects("const Slot = struct { file: builtin.Option(File) };\n"
+            "pub const run = fn(s: &Slot): i32 {\n"
+            "    return match (s.file) { .some(|f|) => f.fd, .none => 0 };\n};\n",
+            COPY,
+            2,
+            35);
+    rejects("pub const run = fn(): i32 {\n    let o: builtin.Option(File) = .some(open(1));\n"
+            "    let go = fn(): i32 |&o| { if (o) |f| return f.fd; return 0; };\n"
+            "    return go();\n};\n",
+            COPY,
+            2,
+            38);
+    // By reference each is read where it is
+    accepts("const Slot = struct { file: builtin.Option(File) };\n"
+            "pub const run = fn(s: &mut Slot, o: &builtin.Option(File)): i32 {\n"
+            "    let go = fn(): i32 |&s| { if (s.file) |&f| return f.fd; return 0; };\n"
+            "    if (o) |&f| return f.fd + go();\n"
+            "    return match (s.file) { .some(|&f|) => f.fd, .none => 0 };\n};\n");
+}
+
+TEST_CASE("Testing a value known at compile time leaves the move checks on") {
+    helpers::expect_diagnostics("const Side = union(enum) { a: u32, b: u32 };\n"
+                                "const side = fn(): Side { return .{ .a = 4 }; };\n"
+                                "const bump = fn(n: &mut u32): void { n += 1; };\n"
+                                "@[move_only] const Held = struct { v: u32 };\n"
+                                "pub const run = fn(n: &mut u32): u32 {\n"
+                                "    let h: Held = .{ .v = 1 };\n"
+                                "    match (side()) { .a(|_|) => bump(n), .b => {} }\n"
+                                "    let k = move h;\n"
+                                "    return h.v + k.v;\n};\n",
+                                sema::diagnostic{error::READ_OF_UNDEFINED, std::pair{8UZ, 12UZ}});
+}
+
+TEST_CASE("A vector filled lane by lane holds a value") {
+    helpers::expect_accepted("pub const run = fn(from: []bool): @Vector(4, bool) {\n"
+                             "    let mut v: @Vector(4, bool) = undefined;\n"
+                             "    for (0..4) |i| {\n        v[i] = from[i];\n    }\n"
+                             "    return v;\n};\n");
 }
 
 } // namespace ghoti::tests
