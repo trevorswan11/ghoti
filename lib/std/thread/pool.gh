@@ -166,18 +166,17 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
 
 /// Handle to a task submitted to a pool over backend `B`, returning `R`.
 ///
-/// - `join` waits for completion and returns the result; `detach` drops the handle while
-///   allowing the task to run to completion.
+/// - `join` waits for completion and returns the result; `detach` gives up the handle while
+///   the task runs to completion. One of the two has to be called.
 /// - Calling `join` from a pool worker cooperatively runs other queued tasks while waiting.
 /// - A panic inside the task aborts the process.
-@[move_only] pub const TaskOver = fn(comptime R: type, comptime B: type): type where B: Backend {
+@[must_release] pub const TaskOver = fn(comptime R: type, comptime B: type): type where B: Backend {
     return struct {
         shared: ^mut Shared(R, B),
 
         /// Blocks until the task completes and returns its result.
         pub const join = fn(self): R {
             let shared = self.shared;
-            std.mem.forget(move self);
             shared.job.wait();
             if comptime (R == void) {
                 shared.job.release();
@@ -191,7 +190,7 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
 
         /// Releases the handle while allowing the task to run to completion.
         pub const detach = fn(self): void {
-            _ = self;
+            self.shared.job.release();
         };
 
         /// Returns whether the task has completed.
@@ -205,13 +204,6 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
 impl(R: type, B: type) std.Send for TaskOver(R, B) where R: std.Send, B: Backend {}
 
 impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend {}
-
-// Dropping a task handle detaches it.
-impl(R: type, B: type) std.Drop for TaskOver(R, B) where B: Backend {
-    pub const drop = fn(&mut self): void {
-        self.shared.job.release();
-    };
-}
 
 /// Thread pool parameterized over a `Workers` backend `W`.
 ///
@@ -671,18 +663,47 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
     test Pool "runs what it is handed and gives each result to its handle" {
         let mut pool: Pool = .new(testing.allocator, .{ .max_threads = .some(4) })?;
         const TASKS = testing.scaled(64, 4096);
-        let mut tasks: [TASKS]std.Option(Task(usize)) = @splat(.none);
+        let mut tasks: std.ArrayList(Task(usize)) = .with_capacity(testing.allocator, TASKS)?;
         for (0..TASKS) |i| {
-            tasks[i] = .some(pool.spawn(fn(): usize |i| {
+            tasks.push_assume_capacity(pool.spawn(fn(): usize |i| {
                 return i * 2;
-            })?);
+            }).unwrap());
         }
         let mut total: usize = 0;
-        for (0..TASKS) |i| {
-            total += (std.mem.replace(&mut tasks[i], .none).unwrap()).join();
+        while (tasks.pop()) |handle| {
+            total += handle.join();
         }
+        tasks.free_empty();
         testing.expect_equal(total, TASKS * (TASKS - 1))?;
         testing.expect(pool.workers() >= 1 and pool.workers() <= 4)?;
+    }
+
+    test Task "has to be joined or detached, and so does a list of them be emptied" {
+        comptime testing.expect(@implements(Task(u32), std.MustRelease))?;
+        comptime testing.expect(@implements(std.ArrayList(Task(u32)), std.MustRelease))?;
+        comptime testing.expect(!@implements(std.ArrayList(u32), std.MustRelease))?;
+        testing.expect_equal(
+            @compileErrors({
+                let mut pool = Pool.new(testing.allocator, .{}).unwrap();
+                let task = pool.spawn(fn(): void {}).unwrap();
+                _ = task.is_finished();
+            }),
+            &.{ .unreleased_value },
+        )?;
+        testing.expect_equal(
+            @compileErrors({
+                let mut tasks: std.ArrayList(Task(u32)) = .new(testing.allocator);
+                _ = tasks.items.len;
+            }),
+            &.{ .unreleased_value },
+        )?;
+        testing.expect(@compiles({
+            let mut tasks: std.ArrayList(Task(u32)) = .new(testing.allocator);
+            while (tasks.pop()) |task| {
+                task.detach();
+            }
+            tasks.free_empty();
+        }))?;
     }
 
     @[testing] let ran: Atomic(u32) = .new(0);
@@ -765,10 +786,11 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
             return 5;
         })?;
         std.drop(move pool);
-        testing.expect_equal(ran.load(.relaxed), TASKS)?;
         // Task handles remain valid after the pool is gone, once their task has finished.
-        testing.expect(kept.is_finished())?;
+        let finished = kept.is_finished();
         testing.expect_equal(kept.join(), 5)?;
+        testing.expect(finished)?;
+        testing.expect_equal(ran.load(.relaxed), TASKS)?;
     }
 
     test Pool "has a worker run other tasks while it waits for one of them" {
@@ -875,11 +897,10 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
                 let second = pool.spawn(fn(): u32 {
                     return 2;
                 });
-                let .ok(|one|) = move first else return;
-                let .ok(|two|) = move second else return;
                 most = @max(most, pool.workers());
-                runs[0] += one.join();
-                runs[1] += two.join();
+                // The explorer never runs out of memory
+                runs[0] += first.unwrap().join();
+                runs[1] += second.unwrap().join();
                 // A leaked worker causes the drop to block forever and fail the schedule.
                 std.drop(move pool);
                 explorer.check(runs[0] == 1 and runs[1] == 2, "a task ran twice or not at all");

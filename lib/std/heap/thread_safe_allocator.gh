@@ -94,9 +94,9 @@ test ThreadSafeAllocator "lets threads share an allocator with no lock of its ow
     shared_fixed = .new(&mut shared_buffer);
     shared_safe = .new(shared_fixed.allocator());
 
-    let mut running: [THREADS]std.Option(std.Thread(usize)) = @splat(.none);
-    for (0..THREADS) |i| {
-        running[i] = .some(std.thread.spawn(
+    let mut running: std.ArrayList(std.Thread(usize)) = .with_capacity(testing.allocator, THREADS)?;
+    for (0..THREADS) |_| {
+        running.push_assume_capacity(std.thread.spawn(
             testing.allocator,
             fn(): usize {
                 let a = shared_safe.allocator();
@@ -108,12 +108,13 @@ test ThreadSafeAllocator "lets threads share an allocator with no lock of its ow
                 }
                 return got;
             },
-        )?);
+        ).unwrap());
     }
     let mut total = 0uz;
-    for (0..THREADS) |i| {
-        total += (std.mem.replace(&mut running[i], .none).unwrap()).join();
+    while (running.pop()) |handle| {
+        total += handle.join();
     }
+    running.free_empty();
     // Without synchronization, concurrent bump allocations would race on `end_index`.
     testing.expect_equal(total, THREADS * EACH)?;
     testing.expect_equal(shared_fixed.end_index, THREADS * EACH * SIZE)?;

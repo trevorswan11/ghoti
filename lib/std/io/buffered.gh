@@ -6,8 +6,8 @@ const Result = std.Result;
 const Error = std.io.Error;
 
 /// Buffers writes to `Inner` (a `Writer`) in `buf`, flushing when `buf` fills or `flush` is
-/// called. Call `flush` before the writer goes out of scope to avoid losing buffered data.
-pub const BufferedWriter = fn<'io>(comptime Inner: type): type {
+/// called. `finish` it to write out the rest, whose failure would otherwise be lost.
+@[must_release] pub const BufferedWriter = fn<'io>(comptime Inner: type): type {
     return struct {
         pub inner: &'io mut Inner,
         pub buf: []'io mut u8,
@@ -19,6 +19,16 @@ pub const BufferedWriter = fn<'io>(comptime Inner: type): type {
             let pending = self.len;
             self.len = 0;
             return self.inner.write_all(self.buf[..pending]);
+        };
+
+        /// Writes out what is still buffered, and gives up the writer.
+        pub const finish = fn(self): Result(void, Error) {
+            return self.flush();
+        };
+
+        /// Gives up the writer without writing what it still holds, as when an earlier write failed.
+        pub const discard = fn(self): void {
+            _ = &self;
         };
     };
 };
@@ -40,6 +50,33 @@ impl(Inner: type) std.io.Writer for BufferedWriter(Inner) {
     };
 }
 
+test BufferedWriter "has to be finished or discarded" {
+    const over = fn<'s>(
+        sink: &'s mut std.io.FixedBufferStream,
+        buf: []'s mut u8,
+    ): BufferedWriter<'s>(std.io.FixedBufferStream) {
+        return .{ .inner = sink, .buf = buf };
+    };
+
+    let mut backing: [4]u8 = undefined;
+    let mut scratch: [4]u8 = undefined;
+    let mut sink: std.io.FixedBufferStream = .{ .buf = backing[..] };
+    testing.expect_equal(
+        @compileErrors({
+            let w = over(&mut sink, scratch[..]);
+            _ = w.len;
+        }),
+        &.{ .unreleased_value },
+    )?;
+    testing.expect(@compiles({
+        let w = over(&mut sink, scratch[..]);
+        _ = w.finish();
+    }))?;
+    testing.expect(@compiles({
+        over(&mut sink, scratch[..]).discard();
+    }))?;
+}
+
 test BufferedWriter "holds writes until flushed or full" {
     let mut backing: [32]u8 = undefined;
     let mut sink: std.io.FixedBufferStream = .{ .buf = backing[..] };
@@ -48,6 +85,7 @@ test BufferedWriter "holds writes until flushed or full" {
         .inner = &mut sink,
         .buf = scratch[..],
     };
+    errdefer buffered.discard();
     let w: &mut dyn std.io.Writer = &mut buffered;
 
     testing.expect_equal(w.write_all("abc"), .ok)?;
@@ -64,4 +102,9 @@ test BufferedWriter "holds writes until flushed or full" {
     testing.expect_equal(w.write_all("xy"), .ok)?;
     testing.expect_equal(w.write_all("0123456789"), .ok)?;
     testing.expect_equal(backing[..sink.pos], "abcdefghixy0123456789")?;
+
+    // Finishing writes the rest
+    testing.expect_equal(w.write_all("z"), .ok)?;
+    testing.expect_equal(buffered.finish(), .ok)?;
+    testing.expect_equal(backing[..sink.pos], "abcdefghixy0123456789z")?;
 }

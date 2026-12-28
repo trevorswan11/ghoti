@@ -18,7 +18,8 @@ let result = doubled.join(); // 40` }
 		<li><code>{ "spawn(allocator, f, config)" }</code> gives a <code>{ "Result(std.Thread(R), SpawnError)" }</code>, where <code>R</code> is what <code>f</code> returns</li>
 		<li>The allocator keeps the closure and its result until the thread is joined. A detached thread frees them itself when it ends, so the allocator has to outlive the thread and be safe to use from it</li>
 		<li><code>{ "join()" }</code> waits for the thread and returns its result. <code>{ "detach()" }</code> lets it run on with no one waiting, and drops what it returns. <code>{ "is_finished()" }</code> asks whether its closure has returned</li>
-		<li>The handle is move-only, and <code>spawn</code>'s result must be used, so a thread is joined or detached. A named handle is joined as <code>{ "t.join()" }</code>, which moves it</li>
+		<li>A handle has to be joined or detached on every path, or it is <code>{ "UNRELEASED_VALUE" }</code>. Where something may fail in between, <code>{ "errdefer t.detach();" }</code> covers it</li>
+		<li>An <code>{ "ArrayList(std.Thread(R))" }</code> holds several, and has to be emptied: take each out with <code>{ "pop()" }</code>, join it, and then <code>{ "free_empty()" }</code> the list. Make room first and add them with <code>{ "push_assume_capacity" }</code>, since a <code>push</code> that failed would have a handle left over</li>
 		<li><code>{ "SpawnConfig" }</code> holds the stack size, 16 MiB unless set, and a name for the OS to show</li>
 		<li><code>{ "SpawnError" }</code> is <code>{ ".out_of_memory" }</code>, <code>{ ".limit_reached" }</code> or <code>{ ".unexpected" }</code></li>
 		<li>A panic on any thread ends the process, and so does the main thread returning</li>

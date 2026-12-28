@@ -157,6 +157,12 @@ const bucket_mask_to_capacity = bucket_.bucket_mask_to_capacity;
 
         /// Releases all live elements in preparation for clearing or freeing the table.
         const release_all = fn(&self): void {
+            if comptime (@implements(T, std.MustRelease)) {
+                if (self.len() != 0) {
+                    @panic("a table let go of items that must be released; take them out first");
+                }
+                return;
+            }
             if comptime (@implements(T, std.NeedsDrop)) {
                 for (self.iter()) |slot| {
                     std.mem.drop_in_place(slot.as_ref());

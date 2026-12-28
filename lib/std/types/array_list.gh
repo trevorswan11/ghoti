@@ -10,8 +10,12 @@ const AllocError = mem.AllocError;
 @[testing] const math = std.math;
 
 /// A contiguous, growable list of items in memory.
+///
+/// One whose items must be released, such as an `ArrayList(std.async.Task(u32))`, must be released
+/// too: take the items out with `pop` or `swap_remove`, then `free_empty` it.
 // TODO(tcs): Support void?
-@[move_only] pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
+@[move_only, must_release(@implements(T, std.MustRelease))]
+pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
     return struct {
         /// Backing storage for the list's elements. Intended to be accessed directly.
         pub items: []'self mut T = &.{},
@@ -106,6 +110,12 @@ const AllocError = mem.AllocError;
             self.allocator.free(old_memory);
             self.forget_all();
             return .ok(new_memory);
+        };
+
+        /// Frees the memory of a list whose items were all taken out, which panics if any is left.
+        /// A list of items that must be released goes away only through here.
+        pub const free_empty = fn(self): void {
+            if (self.items.len != 0) @panic("a list was freed as empty while it still held items");
         };
 
         /// Leaves the list empty, without memory, for when something else owns what it held.
@@ -320,7 +330,10 @@ const AllocError = mem.AllocError;
 
 impl(T: type) std.Drop for ArrayList(T) where (@sizeOf(T) > 0) {
     pub const drop = fn(&mut self): void {
-        std.mem.drop_items(self.items);
+        // Items that must be released were taken out before this, as `free_empty` checks
+        if comptime (!@implements(T, std.MustRelease)) {
+            std.mem.drop_items(self.items);
+        }
         self.allocator.free(self.allocated());
     };
 }
@@ -330,6 +343,41 @@ impl(T: type) std.Drop for ArrayList(T) where (@sizeOf(T) > 0) {
 impl(
     T: type
 ) std.Clone for ArrayList(T) where T: std.Clone, (@sizeOf(T) > 0 and clone_.is_item(T)) {}
+
+/// A handle that must be released, whose release `log` counts
+@[testing, must_release] const Lease = struct<'l> {
+    log: &'l mut usize,
+    id: usize,
+
+    const end = fn(self): void {
+        self.log += self.id;
+    };
+};
+
+test ArrayList "of what must be released is emptied and freed by hand" {
+    let mut ended: usize = 0;
+    let mut leases: ArrayList(Lease) = .with_capacity(testing.allocator, 3)?;
+    for (1..=3) |id| {
+        leases.push_assume_capacity(.{ .log = &mut ended, .id = id });
+    }
+    while (leases.pop()) |lease| {
+        lease.end();
+    }
+    leases.free_empty();
+    testing.expect_equal(ended, 6)?;
+
+    // Neither clearing a list nor pushing where that may fail could release an item
+    testing.expect(!@compiles({
+        let mut more: ArrayList(Lease) = .new(testing.allocator);
+        more.clear();
+        more.free_empty();
+    }))?;
+    testing.expect(!@compiles({
+        let mut more: ArrayList(Lease) = .new(testing.allocator);
+        more.push(.{ .log = &mut ended, .id = 1 }).unwrap();
+        more.free_empty();
+    }))?;
+}
 
 test ArrayList "is never copied, nor is what holds one" {
     comptime testing.expect(!@implements(ArrayList(u8), std.Copy))?;

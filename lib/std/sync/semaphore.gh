@@ -147,9 +147,10 @@ test SemaphoreOver "counts at compile time, and is shared between threads" {
         const PERMITS = 3;
         inside.store(0, .relaxed);
         most.store(0, .relaxed);
-        let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
-        for (0..THREADS) |i| {
-            running[i] = .some(std.thread.spawn(
+        let mut running: std.ArrayList(std.Thread(void)) =
+            .with_capacity(testing.allocator, THREADS)?;
+        for (0..THREADS) |_| {
+            running.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
                 fn(): void {
                     for (0..testing.scaled(200, 20000)) |_| {
@@ -162,13 +163,14 @@ test SemaphoreOver "counts at compile time, and is shared between threads" {
                     }
                 },
                 .{ .stack_size = 64 * 1024 },
-            )?);
+            ).unwrap());
         }
         // Threads block until the initial batch of permits is released.
         doors.release(PERMITS);
-        for (0..THREADS) |i| {
-            (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        while (running.pop()) |handle| {
+            handle.join();
         }
+        running.free_empty();
         testing.expect(most.load(.relaxed) <= PERMITS)?;
         testing.expect(most.load(.relaxed) > 0)?;
         testing.expect_equal(doors.available(), PERMITS)?;

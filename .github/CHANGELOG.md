@@ -2632,3 +2632,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `@[releases]` marks a method that releases through `&mut self`, an interface's method, or a `&mut` parameter
     - A future or generator that holds such a value where it waits must be released too, as must one with a `defer` that waits. `std.async.retire` lets go of a future polled by hand to its end
     - An `async fn` given such a value starts its body even when it is cancelled before its first poll, so that the body releases it
+- Breaking: std's handles whose release waits or can fail must be released (#1653), so letting one go no longer compiles
+    - `std.Thread` and `Pool`'s tasks are joined or detached, `std.async.Task` is awaited, cancelled or detached, and `Blocking` awaited or detached. A group is waited for or cancelled, and what that gives is awaited
+    - The futures that wait for the kernel are awaited, and so is each future or stream that waits on one
+    - `BufferedWriter`, in `std.io` and `std.async.io`, is given up by `finish()`, which returns the error of its last write, or by `discard()`
+    - `ArrayList`, `Box`, `HashMap`, `HashSet` and `HashTable` follow their items. A container of such items is emptied, then released with `free_empty()`. Adding to one is by `push_assume_capacity`, since a `push` that fails would have to release the item

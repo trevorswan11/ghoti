@@ -168,9 +168,10 @@ test MutexOver "releases what its value owns" {
             let mut guard = shared.lock();
             guard.get() = 0;
         }
-        let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
-        for (0..THREADS) |i| {
-            running[i] = .some(std.thread.spawn(
+        let mut running: std.ArrayList(std.Thread(void)) =
+            .with_capacity(testing.allocator, THREADS)?;
+        for (0..THREADS) |_| {
+            running.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
                 fn(): void {
                     for (0..EACH) |_| {
@@ -179,11 +180,12 @@ test MutexOver "releases what its value owns" {
                     }
                 },
                 .{ .stack_size = 64 * 1024 },
-            )?);
+            ).unwrap());
         }
-        for (0..THREADS) |i| {
-            (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        while (running.pop()) |handle| {
+            handle.join();
         }
+        running.free_empty();
         let mut guard = shared.lock();
         testing.expect_equal(*guard.get(), THREADS * EACH)?;
     }

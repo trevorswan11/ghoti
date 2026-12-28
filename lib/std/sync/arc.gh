@@ -338,9 +338,10 @@ test Arc "is shared between threads as far as its value allows" {
         const ROUNDS = 2000;
         let mut shared: Arc(std.Atomic(u64)) = .new(testing.allocator, .new(0))?;
 
-        let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
-        for (0..THREADS) |i| {
-            running[i] = .some(std.thread.spawn(
+        let mut running: std.ArrayList(std.Thread(void)) =
+            .with_capacity(testing.allocator, THREADS)?;
+        for (0..THREADS) |_| {
+            running.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
                 fn(): void |mut mine = shared.clone()| {
                     for (0..ROUNDS) |_| {
@@ -354,11 +355,12 @@ test Arc "is shared between threads as far as its value allows" {
                     }
                 },
                 .{ .stack_size = 64 * 1024 },
-            )?);
+            ).unwrap());
         }
-        for (0..THREADS) |i| {
-            (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        while (running.pop()) |handle| {
+            handle.join();
         }
+        running.free_empty();
         testing.expect_equal(shared.get().load(.relaxed), THREADS * ROUNDS)?;
         testing.expect_equal(shared.strong_count(), 1)?;
         testing.expect_equal(shared.weak_count(), 0)?;
@@ -368,28 +370,32 @@ test Arc "is shared between threads as far as its value allows" {
         const THREADS = 8;
         // The last thread to drop its handle frees the control block via the shared allocator.
         let shared: Arc(u32) = .new(testing.allocator, 77)?;
-        let mut running: [THREADS]std.Option(std.Thread(std.Option(u32))) = @splat(.none);
+        let mut running: std.ArrayList(std.Thread(std.Option(u32))) =
+            .with_capacity(testing.allocator, THREADS)?;
         for (0..THREADS) |i| {
             let given_out: std.Option(Arc(u32)) = .some(shared.clone());
-            running[i] = .some(std.thread.spawn(
+            running.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
                 fn(): std.Option(u32) |mut mine = move given_out| {
                     return mine.take()?.into_inner();
                 },
                 .{ .stack_size = 64 * 1024 },
-            )?);
+            ).unwrap());
         }
         let mut given: u32 = 0;
+        let mut total: u32 = 0;
         if (shared.into_inner()) |value| {
-            testing.expect_equal(value, 77)?;
             given += 1;
+            total += value;
         }
-        for (0..THREADS) |i| {
-            if ((std.mem.replace(&mut running[i], .none).unwrap()).join()) |value| {
-                testing.expect_equal(value, 77)?;
+        while (running.pop()) |handle| {
+            if (handle.join()) |value| {
                 given += 1;
+                total += value;
             }
         }
+        running.free_empty();
         testing.expect_equal(given, 1)?;
+        testing.expect_equal(total, 77)?;
     }
 }

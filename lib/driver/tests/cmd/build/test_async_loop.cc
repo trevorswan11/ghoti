@@ -75,7 +75,7 @@ TEST_CASE("Dropping a loop panics in safe builds when a task was never finished 
         };
 
         const leak = async fn(ev: &mut std.async.Loop): void {
-            _ = ev.spawn(nap(ev))!;
+            std.mem.forget(ev.spawn(nap(ev))!);
         };
 
         pub const main = fn(): void {

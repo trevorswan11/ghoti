@@ -35,7 +35,7 @@ const HashTable = table_.HashTable;
 /// It is a logic error for an item to be modified in such a way that the
 /// item's hash, as determined by the `Hashable` trait, or its equality, as
 /// determined by the `Equatable` trait, changes while it is in the set.
-@[move_only] pub const HashSet = fn(
+pub const HashSet = fn(
     comptime K: type,
     comptime H: type = std.hash.Rapidhash,
 ): type where K: Hashable, H: Hasher {
@@ -169,6 +169,12 @@ const HashTable = table_.HashTable;
             };
 
             return self.table.find_bucket_index(self.hash(value), eq).is_some();
+        };
+
+        /// Frees the memory of a set whose entries were all taken out, which panics if any is left.
+        /// A set of what must be released goes away only through here.
+        pub const free_empty = fn(self): void {
+            (move self.table).free_empty();
         };
 
         /// Returns the number of values the set can hold without reallocating.

@@ -332,7 +332,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
     impl(R: type) std.Send for BlockingReach(R) {}
 
     /// Future returned by `Executor.blocking`, resolving to the worker thread's return value.
-    @[move_only] pub const Blocking = fn<'ev>(comptime E: type, comptime R: type): type {
+    @[must_release] pub const Blocking = fn<'ev>(comptime E: type, comptime R: type): type {
         return struct {
             ev: &'ev E,
             shared: ^mut BlockingShared(R),
@@ -368,6 +368,23 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
                 }
             };
 
+            /// Lets the job run to its end on its thread, where its result is dropped.
+            pub const detach = fn(self): void {
+                if (self.shared == nullptr) return;
+                self.shared.lock.lock();
+                if (!self.shared.done) {
+                    self.shared.abandoned = true;
+                    self.shared.waker = .none;
+                    self.shared.lock.unlock();
+                    _ = self.settle();
+                    return;
+                }
+                self.shared.lock.unlock();
+                let shared = self.settle();
+                std.mem.drop_in_place(&mut shared.result);
+                BlockingShared(R).destroy(shared);
+            };
+
             /// Abandons the job immediately; returns `.some(result)` if it had already finished.
             pub const poll_cancel = fn(&mut self, _: &mut Context): Poll(Option(R)) {
                 if (self.shared == nullptr) return .ready(.none);
@@ -395,25 +412,6 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
 
     impl(E: type, R: type) std.async.Future for Blocking(E, R) {
         const Output = R;
-    }
-
-    // Same as cancellation: an in-flight job continues and frees its own result on completion.
-    impl(E: type, R: type) std.Drop for Blocking(E, R) {
-        pub const drop = fn(&mut self): void {
-            if (self.shared == nullptr) return;
-            self.shared.lock.lock();
-            if (!self.shared.done) {
-                self.shared.abandoned = true;
-                self.shared.waker = .none;
-                self.shared.lock.unlock();
-                _ = self.settle();
-                return;
-            }
-            self.shared.lock.unlock();
-            let shared = self.settle();
-            std.mem.drop_in_place(&mut shared.result);
-            BlockingShared(R).destroy(shared);
-        };
     }
 
     // Executor is accessed via `&E` (`Sync`); `shared` is lock-protected and `R` is `Send`.
@@ -923,8 +921,11 @@ impl !std.Sync for Loop {}
 
 @[testing] const spawn_three = async fn(ev: &Loop, log: &mut Log): std.Result(u32, AllocError) {
     let a = ev.spawn(nap(ev, 30, log, 3))?;
+    errdefer a.detach();
     let b = ev.spawn(nap(ev, 10, log, 1))?;
+    errdefer b.detach();
     let c = ev.spawn(nap(ev, 20, log, 2))?;
+    errdefer c.detach();
     return .ok(a.await + b.await * 10 + c.await * 100);
 };
 
@@ -1003,7 +1004,7 @@ test Loop "one over the OS can't be made at compile time" {
 }
 
 /// Future returned by `Loop.ready_for`
-pub const ReadyFor = struct<'ev> {
+@[must_release] pub const ReadyFor = struct<'ev> {
     ev: &'ev Loop,
     fd: i32,
     interest: Interest,
@@ -1044,7 +1045,7 @@ impl std.async.Future for ReadyFor {
 /// Handle to a task spawned by `Loop.spawn`.
 /// Awaiting returns its output; cancelling cancels the task.
 /// Must be awaited, cancelled, or detached to free the task.
-@[move_only] pub const Task = fn(comptime T: type): type {
+@[must_release] pub const Task = fn(comptime T: type): type {
     return struct {
         core: ^mut TaskCore,
         output: ^mut Option(T),
@@ -1097,7 +1098,10 @@ impl std.async.Future for ReadyFor {
 
         /// Detaches the task so it frees itself on completion; its output is discarded
         pub const detach = fn(self): void {
-            _ = self;
+            // One polled by hand to its end is gone already
+            if (self.core == nullptr) return;
+            let let_go = self.core.detach;
+            let_go(self.core);
         };
     };
 };
@@ -1155,16 +1159,6 @@ impl(T: type) std.Send for Task(T) where T: std.Send {}
 // Operations require ownership or `&mut`, so `&Task(T)` exposes no unsynchronized mutation.
 impl(T: type) std.Sync for Task(T) where T: std.Send {}
 
-// Dropping a `Task` detaches it so it continues running and frees itself on completion.
-impl(T: type) std.Drop for Task(T) {
-    pub const drop = fn(&mut self): void {
-        // One awaited or cancelled is gone already
-        if (self.core == nullptr) return;
-        let let_go = self.core.detach;
-        let_go(self.core);
-    };
-}
-
 impl(T: type) std.async.Future for Task(T) {
     const Output = T;
 }
@@ -1179,6 +1173,7 @@ impl(T: type) std.async.Future for Task(T) {
 
 @[testing] const cancel_one = async fn(ev: &Loop, log: &mut Log): std.Result(bool, AllocError) {
     let slow = ev.spawn(nap_with_cleanup(ev, 50, log, 5))?;
+    errdefer slow.detach();
     sleep(ev, Duration.from_millis(10)).await;
     return .ok(slow.cancel().await.is_none());
 };
@@ -1196,6 +1191,7 @@ test Task "cancelling a task runs its cleanups and gives nothing" {
     log: &mut Log,
 ): std.Result(Option(u32), AllocError) {
     let quick = ev.spawn(nap(ev, 5, log, 7))?;
+    errdefer quick.detach();
     sleep(ev, Duration.from_millis(10)).await;
     return .ok(quick.cancel().await);
 };
@@ -1251,6 +1247,7 @@ test Task "a detached task runs on and frees itself" {
     first.await;
     // Long enough that coarse real-clock sleeps do not finish before the stale wake fires.
     let second = ev.spawn(nap(ev, 300, log, 9))?;
+    errdefer second.detach();
     sleep(ev, Duration.from_millis(1)).await;
     // Reuses the first task's slot; the stale wake must not wake this task early.
     if (*kept) |stale| stale.wake();
@@ -1294,10 +1291,11 @@ test Loop "hands a finished task's slot to the next, and asks for more only when
     // Exceeding `SLOT_BLOCK` concurrent tasks allocates a second block.
     let mut tasks: Group = .init(&mut ev);
     for (0..SLOT_BLOCK + 1) |_| {
-        tasks.spawn(tick(&mut ev))?;
+        tasks.spawn(tick(&mut ev)).unwrap();
     }
-    testing.expect(ev.blocks.next != nullptr)?;
+    let grew = ev.blocks.next != nullptr;
     ev.run(tasks.wait())?;
+    testing.expect(grew)?;
     testing.expect_equal(ev.tasks, 0)?;
 }
 
@@ -1318,6 +1316,51 @@ test Loop "hands a finished task's slot to the next, and asks for more only when
 
 test Task "a stale waker is ignored at compile time too" {
     testing.expect_equal(STALE, 1)?;
+}
+
+test Task "has to be awaited, cancelled or detached, as a group has to be waited for" {
+    comptime testing.expect(@implements(Task(u32), std.MustRelease))?;
+    comptime testing.expect(@implements(Group, std.MustRelease))?;
+    comptime testing.expect(@implements(GroupWait, std.MustRelease))?;
+    comptime testing.expect(@implements(ReadyFor, std.MustRelease))?;
+    comptime testing.expect(!@implements(Sleep, std.MustRelease))?;
+    testing.expect_equal(
+        @compileErrors({
+            let ev = Loop.init_virtual(testing.allocator);
+            let task = ev.spawn(tick(&ev)).unwrap();
+            _ = &task;
+        }),
+        &.{ .unreleased_value },
+    )?;
+    testing.expect(@compiles({
+        let ev = Loop.init_virtual(testing.allocator);
+        ev.spawn(tick(&ev)).unwrap().detach();
+        _ = ev.run(ev.spawn(tick(&ev)).unwrap());
+        _ = ev.run(ev.spawn(tick(&ev)).unwrap().cancel());
+    }))?;
+    testing.expect_equal(
+        @compileErrors({
+            let ev = Loop.init_virtual(testing.allocator);
+            let mut tasks: Group = .init(&ev);
+            _ = tasks.len();
+        }),
+        &.{ .unreleased_value },
+    )?;
+    // What `wait` gives has to be waited for as well
+    testing.expect_equal(
+        @compileErrors({
+            let ev = Loop.init_virtual(testing.allocator);
+            let mut tasks: Group = .init(&ev);
+            let waiting = tasks.wait();
+            _ = &waiting;
+        }),
+        &.{ .unreleased_value },
+    )?;
+    testing.expect(@compiles({
+        let ev = Loop.init_virtual(testing.allocator);
+        let mut tasks: Group = .init(&ev);
+        _ = ev.run(tasks.wait());
+    }))?;
 }
 
 /// Future returned by `Task.cancel`
@@ -1346,7 +1389,7 @@ impl(T: type) std.async.Future for CancelTask(T) {
 /// Collection of tasks managed together; outputs are discarded.
 /// Call `wait` to await completion or `cancel` to stop all tasks.
 /// Pinned in place because each task holds a pointer back to the group.
-@[pinned] pub const Group = struct<'ev> {
+@[pinned, must_release] pub const Group = struct<'ev> {
     ev: &'ev Loop,
     head: Option(^mut TaskHeader) = .none,
     count: usize = 0,
@@ -1375,12 +1418,12 @@ impl(T: type) std.async.Future for CancelTask(T) {
     };
 
     /// Returns a future that waits for all tasks (including any spawned while waiting)
-    pub const wait = fn(&mut self): GroupWait {
+    @[releases] pub const wait = fn(&mut self): GroupWait {
         return .{ .group = self, .cancelling = false };
     };
 
     /// Returns a future that cancels all tasks and waits for them to stop
-    pub const cancel = fn(&mut self): GroupWait {
+    @[releases] pub const cancel = fn(&mut self): GroupWait {
         return .{ .group = self, .cancelling = true };
     };
 
@@ -1414,6 +1457,7 @@ impl(T: type) std.async.Future for CancelTask(T) {
 
 @[testing] const group_wait = async fn(ev: &Loop, log: &mut Log): std.Result(usize, AllocError) {
     let mut tasks: Group = .init(ev);
+    errdefer tasks.cancel().await;
     tasks.spawn(nap(ev, 20, log, 2))?;
     tasks.spawn(nap(ev, 10, log, 1))?;
     let started = tasks.len();
@@ -1465,7 +1509,7 @@ test Group "waits and cancels at compile time too" {
 }
 
 /// Future returned by `Group.wait` and `Group.cancel`
-pub const GroupWait = struct<'g, 'ev> {
+@[must_release] pub const GroupWait = struct<'g, 'ev> {
     group: &'g mut Group<'ev>,
     cancelling: bool,
 
@@ -1648,11 +1692,13 @@ test timeout "runs at compile time too" {
     let double = ev.spawn(async fn(): u32 {
         return 21 * 2;
     }())?;
+    errdefer double.detach();
     ev.sleep(Duration.from_millis(5)).await;
     log.add(1);
     let late = ev.timeout(Duration.from_millis(1), ev.sleep(Duration.from_millis(50))).await;
     if (late.is_none()) log.add(2);
     let mut tasks = ev.group();
+    errdefer tasks.cancel().await;
     tasks.spawn(async fn(seen: &mut Log): void {
         seen.add(3);
     }(log))?;
@@ -1752,8 +1798,8 @@ test Executor "is what code is written against, and `Loop` is one" {
                 reach.at.complete();
             },
         )?;
+        defer waker.join();
         ev.run(await_handoff(&mut ev, &handoff))?;
-        waker.join();
         // With no timers or I/O registered, only the external wake could end `run`.
         testing.expect(start.elapsed() >= Duration.from_millis(20))?;
         testing.expect_equal(ev.outside.load(.seq_cst), 0)?;
@@ -1761,6 +1807,7 @@ test Executor "is what code is written against, and `Loop` is one" {
 
     const await_all = async fn(ev: &Loop, handoffs: []Handoff): std.Result(usize, AllocError) {
         let mut tasks: Group = .init(ev);
+        errdefer tasks.cancel().await;
         for (handoffs) |&handoff| {
             tasks.spawn(await_handoff(ev, handoff))?;
         }
@@ -1778,10 +1825,11 @@ test Executor "is what code is written against, and `Loop` is one" {
         for (handoffs) |&mut handoff| {
             handoff = .{};
         }
-        let mut waking: [THREADS]Option(std.Thread(void)) = @splat(.none);
+        let mut waking: std.ArrayList(std.Thread(void)) =
+            .with_capacity(std.testing.allocator, THREADS)?;
         for (0..THREADS) |t| {
             let share: Reach([]Handoff) = .{ .at = &handoffs };
-            waking[t] = .some(std.thread.spawn(
+            waking.push_assume_capacity(std.thread.spawn(
                 std.testing.allocator,
                 fn(): void |share, t| {
                     let mine = (*share.at)[t * EACH..(t + 1) * EACH];
@@ -1791,12 +1839,14 @@ test Executor "is what code is written against, and `Loop` is one" {
                     }
                 },
                 .{ .stack_size = 64 * 1024 },
-            )?);
+            ).unwrap());
         }
-        testing.expect_equal(ev.run(await_all(&mut ev, handoffs))??, THREADS * EACH)?;
-        for (0..THREADS) |t| {
-            (std.mem.replace(&mut waking[t], .none).unwrap()).join();
+        let started = ev.run(await_all(&mut ev, handoffs));
+        while (waking.pop()) |thread| {
+            thread.join();
         }
+        waking.free_empty();
+        testing.expect_equal(started??, THREADS * EACH)?;
         testing.expect_equal(ev.tasks, 0)?;
         testing.expect_equal(ev.outside.load(.seq_cst), 0)?;
     }
@@ -1818,8 +1868,9 @@ test Executor "is what code is written against, and `Loop` is one" {
             },
         )?;
         // Spawn new tasks reusing the stale waker's slot while the other thread wakes it.
-        ev.run(spawn_many(&mut ev, 100))??;
+        let ran = ev.run(spawn_many(&mut ev, 100));
         caller.join();
+        ran??;
         testing.expect_equal(ev.tasks, 0)?;
     }
 }
@@ -1859,6 +1910,37 @@ test Executor "is what code is written against, and `Loop` is one" {
         testing.expect(pool.workers() <= 1)?;
     }
 
+    test Blocking "has to be awaited or detached" {
+        comptime testing.expect(@implements(Blocking(Loop, u32), std.MustRelease))?;
+        testing.expect_equal(
+            @compileErrors({
+                let ev = Loop.init(testing.allocator).unwrap();
+                let call = ev.blocking(fn(): void {}).unwrap();
+                _ = &call;
+            }),
+            &.{ .unreleased_value },
+        )?;
+        testing.expect(@compiles({
+            let ev = Loop.init(testing.allocator).unwrap();
+            ev.blocking(fn(): void {}).unwrap().detach();
+            _ = ev.run(ev.blocking(fn(): void {}).unwrap());
+        }))?;
+    }
+
+    test Blocking "that is detached drops its result where it was made" {
+        let mut ev = Loop.init(testing.allocator)?;
+        for (0..2) |i| {
+            let call = ev.blocking(fn(): std.ArrayList(u32) |i| {
+                if (i == 0) std.time.sleep(.from_millis(5));
+                let mut list: std.ArrayList(u32) = .new(testing.allocator);
+                list.push(1).unwrap();
+                return list;
+            })?;
+            if (i == 1) std.time.sleep(.from_millis(5));
+            call.detach();
+        }
+    }
+
     /// Exercises blocking calls returning values and `void` through `Executor`.
     const sum_blocking = async fn(ev: &impl Executor, count: u64): std.Result(u64, AllocError) {
         let mut total: u64 = 0;
@@ -1884,10 +1966,17 @@ test Executor "is what code is written against, and `Loop` is one" {
         gate: &std.sync.Semaphore,
     ): std.Result(usize, AllocError) {
         const CALLS = 6;
-        let mut calls: [CALLS]Option(Blocking(Loop, u32)) = @splat(.none);
+        let mut calls: std.ArrayList(Blocking(Loop, u32)) =
+            .with_capacity(std.testing.allocator, CALLS)?;
+        errdefer {
+            while (calls.pop()) |call| {
+                call.detach();
+            }
+            calls.free_empty();
+        }
         let reach: Reach(std.sync.Semaphore) = .{ .at = gate };
-        for (0..CALLS) |i| {
-            calls[i] = .some(ev.blocking(fn(): u32 |reach| {
+        for (0..CALLS) |_| {
+            calls.push_assume_capacity(ev.blocking(fn(): u32 |reach| {
                 reach.at.acquire();
                 return 1;
             })?);
@@ -1897,9 +1986,10 @@ test Executor "is what code is written against, and `Loop` is one" {
         let most = (ev.blocking_pool()?).workers();
         gate.release(CALLS);
         let mut total: u32 = 0;
-        for (0..CALLS) |i| {
-            total += (std.mem.replace(&mut calls[i], .none).unwrap()).await;
+        while (calls.pop()) |call| {
+            total += call.await;
         }
+        calls.free_empty();
         return .ok(most * 100 + total);
     };
 
@@ -1943,6 +2033,7 @@ test Executor "is what code is written against, and `Loop` is one" {
         let quick = ev.blocking(fn(): u32 {
             return 5;
         })?;
+        errdefer quick.detach();
         ev.sleep(Duration.from_millis(30)).await;
         // Cancelling after completion still yields the call's result.
         let cancelled = timeout(ev, Duration.ZERO, move quick);

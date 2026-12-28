@@ -209,9 +209,10 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
         const WAITERS = testing.scaled(5, 60);
         open = false;
         passed = 0;
-        let mut waiting: [WAITERS]std.Option(std.Thread(void)) = @splat(.none);
-        for (0..WAITERS) |i| {
-            waiting[i] = .some(std.thread.spawn(
+        let mut waiting: std.ArrayList(std.Thread(void)) =
+            .with_capacity(testing.allocator, WAITERS)?;
+        for (0..WAITERS) |_| {
+            waiting.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
                 fn(): void {
                     gate.lock();
@@ -222,16 +223,17 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
                     gate.unlock();
                 },
                 .{ .stack_size = 64 * 1024 },
-            )?);
+            ).unwrap());
         }
         std.time.sleep(.from_millis(5));
         gate.lock();
         open = true;
         gate.unlock();
         opened.notify_all();
-        for (0..WAITERS) |i| {
-            (std.mem.replace(&mut waiting[i], .none).unwrap()).join();
+        while (waiting.pop()) |handle| {
+            handle.join();
         }
+        waiting.free_empty();
         testing.expect_equal(passed, WAITERS)?;
         gate.lock();
         // A zero timeout checks without blocking and leaves the lock held.

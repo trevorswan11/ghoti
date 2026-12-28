@@ -555,9 +555,10 @@ test RwLockOver "is shared between threads only when its value can be" {
             guard.get() = .{ .low = 0, .high = 0 };
         }
         torn.store(0, .relaxed);
-        let mut running: [READERS + WRITERS]std.Option(std.Thread(void)) = @splat(.none);
-        for (0..WRITERS) |i| {
-            running[i] = .some(std.thread.spawn(
+        let mut running: std.ArrayList(std.Thread(void)) =
+            .with_capacity(testing.allocator, READERS + WRITERS)?;
+        for (0..WRITERS) |_| {
+            running.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
                 fn(): void {
                     for (0..EACH) |_| {
@@ -567,10 +568,10 @@ test RwLockOver "is shared between threads only when its value can be" {
                     }
                 },
                 .{ .stack_size = 64 * 1024 },
-            )?);
+            ).unwrap());
         }
-        for (WRITERS..READERS + WRITERS) |i| {
-            running[i] = .some(std.thread.spawn(
+        for (WRITERS..READERS + WRITERS) |_| {
+            running.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
                 fn(): void {
                     for (0..EACH) |_| {
@@ -581,11 +582,12 @@ test RwLockOver "is shared between threads only when its value can be" {
                     }
                 },
                 .{ .stack_size = 64 * 1024 },
-            )?);
+            ).unwrap());
         }
-        for (0..READERS + WRITERS) |i| {
-            (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        while (running.pop()) |handle| {
+            handle.join();
         }
+        running.free_empty();
         testing.expect_equal(torn.load(.relaxed), 0)?;
         let mut guard = pair.read();
         testing.expect_equal(guard.get().low, WRITERS * EACH)?;

@@ -985,13 +985,16 @@ test GeneralPurposeAllocator "takes no lock, and holds none, with `thread_safe` 
 test GeneralPurposeAllocator "many threads allocate and free at once" {
     const THREADS = 8;
     shared_gpa = .{};
-    let mut running: [THREADS]std.Option(std.Thread(bool)) = @splat(.none);
-    for (0..THREADS) |i| {
-        running[i] = .some(std.thread.spawn(testing.allocator, churn)?);
+    let mut running: std.ArrayList(std.Thread(bool)) = .with_capacity(testing.allocator, THREADS)?;
+    for (0..THREADS) |_| {
+        running.push_assume_capacity(std.thread.spawn(testing.allocator, churn).unwrap());
     }
-    for (0..THREADS) |i| {
-        testing.expect((std.mem.replace(&mut running[i], .none).unwrap()).join())?;
+    let mut intact = true;
+    while (running.pop()) |handle| {
+        intact = handle.join() and intact;
     }
+    running.free_empty();
+    testing.expect(intact)?;
     // Safety checks ran on every operation; verify no allocations leaked.
     testing.expect(!shared_gpa.finish())?;
 }

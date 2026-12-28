@@ -680,11 +680,15 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
         const RECEIVERS = testing.scaled(3, 8);
         const EACH = testing.scaled(2000, 100000);
         let mut ends = bounded(u64, testing.allocator, 8)?;
-        let mut sending: [SENDERS]std.Option(std.Thread(void)) = @splat(.none);
-        let mut taking: [RECEIVERS]std.Option(std.Thread(u64)) = @splat(.none);
+        let mut sending: std.ArrayList(std.Thread(void)) =
+            .with_capacity(testing.allocator, SENDERS)?;
+        let mut taking = std.ArrayList(std.Thread(u64)).with_capacity(
+            testing.allocator,
+            RECEIVERS,
+        ).unwrap();
         for (0..RECEIVERS) |i| {
             let receiver = ends.receiver.clone();
-            taking[i] = .some(std.thread.spawn(
+            taking.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
                 fn(): u64 |move mut receiver| {
                     let mut sum: u64 = 0;
@@ -694,11 +698,11 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
                     return sum;
                 },
                 .{ .stack_size = 64 * 1024 },
-            )?);
+            ).unwrap());
         }
         for (0..SENDERS) |i| {
             let sender = ends.sender.clone();
-            sending[i] = .some(std.thread.spawn(
+            sending.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
                 fn(): void |move mut sender| {
                     for (1..EACH + 1) |value| {
@@ -706,18 +710,20 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
                     }
                 },
                 .{ .stack_size = 64 * 1024 },
-            )?);
+            ).unwrap());
         }
         // After dropping the main thread's handles, the channel closes when the last sender exits.
         std.drop(move ends.sender);
         std.drop(move ends.receiver);
-        for (0..SENDERS) |i| {
-            (std.mem.replace(&mut sending[i], .none).unwrap()).join();
+        while (sending.pop()) |handle| {
+            handle.join();
         }
+        sending.free_empty();
         let mut total: u64 = 0;
-        for (0..RECEIVERS) |i| {
-            total += (std.mem.replace(&mut taking[i], .none).unwrap()).join();
+        while (taking.pop()) |handle| {
+            total += handle.join();
         }
+        taking.free_empty();
         testing.expect_equal(total, SENDERS * (EACH * (EACH + 1) / 2))?;
     }
 
@@ -735,12 +741,14 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
             },
         )?;
         let mut next: u32 = 0;
+        let mut in_order = true;
         while (ends.receiver.recv()) |value| {
-            testing.expect_equal(value, next)?;
+            in_order = in_order and value == next;
             next += 1;
         }
-        testing.expect_equal(next, 500)?;
         feeder.join();
+        testing.expect(in_order)?;
+        testing.expect_equal(next, 500)?;
     }
 
     test Receiver "gives up a timed wait for a value that doesn't come, as a sender does for room" {

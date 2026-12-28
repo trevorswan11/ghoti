@@ -651,6 +651,7 @@ pub const Address = union(enum) {
         let addr = listener.local_address()?;
         testing.expect_not_equal(addr.port(), 0)?;
         let server = ev.spawn(echo_one(&mut listener))?;
+        errdefer _ = server.cancel().await;
 
         let mut client = TcpStream.connect(ev, addr).await?;
         client.write_all("ping pong").await?;
@@ -690,6 +691,7 @@ pub const Address = union(enum) {
         let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
         let addr = listener.local_address()?;
         let server = ev.spawn(count_lines(&mut listener, 2))?;
+        errdefer _ = server.cancel().await;
         send_lines(ev, addr, "one\ntwo\n").await?;
         send_lines(ev, addr, "three\n").await?;
         return .ok(server.await?);

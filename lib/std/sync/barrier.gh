@@ -95,29 +95,34 @@ test BarrierOver "holds no one back when it is for one thread or none" {
         const ROUNDS = testing.scaled(50, 5000);
         arrived.store(0, .relaxed);
         early.store(0, .relaxed);
-        let mut running: [THREADS]std.Option(std.Thread(u32)) = @splat(.none);
-        for (0..THREADS) |i| {
-            running[i] = .some(std.thread.spawn(
-                testing.allocator,
-                fn(): u32 {
-                    let mut led: u32 = 0;
-                    for (0..ROUNDS) |round| {
-                        _ = arrived.fetch_add(1, .seq_cst);
-                        if (gate.wait()) led += 1;
-                        // No thread may pass generation `round` before all threads have arrived.
-                        if (arrived.load(.seq_cst) < (round + 1) * THREADS) {
-                            _ = early.fetch_add(1, .relaxed);
+        let mut running: std.ArrayList(std.Thread(u32)) =
+            .with_capacity(testing.allocator, THREADS)?;
+        for (0..THREADS) |_| {
+            running.push_assume_capacity(
+                // No thread may pass generation `round` before all threads have arrived.
+                std.thread.spawn(
+                    testing.allocator,
+                    fn(): u32 {
+                        let mut led: u32 = 0;
+                        for (0..ROUNDS) |round| {
+                            _ = arrived.fetch_add(1, .seq_cst);
+                            if (gate.wait()) led += 1;
+
+                            if (arrived.load(.seq_cst) < (round + 1) * THREADS) {
+                                _ = early.fetch_add(1, .relaxed);
+                            }
                         }
-                    }
-                    return led;
-                },
-                .{ .stack_size = 64 * 1024 },
-            )?);
+                        return led;
+                    },
+                    .{ .stack_size = 64 * 1024 },
+                ).unwrap(),
+            );
         }
         let mut leaders: u32 = 0;
-        for (0..THREADS) |i| {
-            leaders += (std.mem.replace(&mut running[i], .none).unwrap()).join();
+        while (running.pop()) |handle| {
+            leaders += handle.join();
         }
+        running.free_empty();
         testing.expect_equal(leaders, ROUNDS)?;
         testing.expect_equal(early.load(.relaxed), 0)?;
     }
