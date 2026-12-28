@@ -7,6 +7,7 @@
 
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
+#include <gsl/pointers>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/types.hh>
@@ -89,13 +90,17 @@ struct definition {
     usize index;
 };
 
+using functions_by_name =
+    ankerl::unordered_dense::map<std::string_view, gsl::not_null<const function*>>;
+
 class function_verifier {
   public:
     function_verifier(const module_t&                                       mod,
                       const function&                                       fn,
+                      const functions_by_name&                              functions,
                       const ankerl::unordered_dense::set<std::string_view>& symbols,
                       std::vector<violation>&                               out)
-        : mod_{mod}, fn_{fn}, symbols_{symbols}, out_{out} {}
+        : mod_{mod}, fn_{fn}, functions_{functions}, symbols_{symbols}, out_{out} {}
 
     auto run() -> void {
         if (fn_.get_segments().empty()) { return; }
@@ -466,14 +471,9 @@ class function_verifier {
             }
         }
         if (!inst.callee_name) { return; }
-        const auto callee{[&] -> stdx::option<const function&> {
-            for (const auto f : mod_.get_functions()) {
-                if (f->get_name() == *inst.callee_name) { return *f; }
-            }
-            return stdx::none;
-        }()};
-        if (!callee) { return; }
-        const auto sig{signature_of(callee->get_type())};
+        const auto callee{functions_.find(*inst.callee_name)};
+        if (callee == functions_.end()) { return; }
+        const auto sig{signature_of(callee->second->get_type())};
         if (!sig) { return; }
 
         const auto args{inst.operands.size()};
@@ -498,6 +498,7 @@ class function_verifier {
   private:
     const module_t&                                       mod_;
     const function&                                       fn_;
+    const functions_by_name&                              functions_;
     const ankerl::unordered_dense::set<std::string_view>& symbols_;
     std::vector<violation>&                               out_;
     std::vector<bool>                                     reachable_;
@@ -515,7 +516,9 @@ auto verify(const module_t& mod) -> std::vector<violation> {
     std::vector<violation>                         found;
     ankerl::unordered_dense::set<std::string_view> symbols;
     ankerl::unordered_dense::set<std::string_view> defined;
+    functions_by_name                              functions;
     for (const auto fn : mod.get_functions()) {
+        functions.try_emplace(fn->get_name(), fn);
         symbols.insert(fn->get_name());
         // Modules may each declare one `extern` symbol, but only one function may define it
         if (fn->get_linkage() != linkage::EXTERN && !defined.insert(fn->get_name()).second) {
@@ -538,7 +541,9 @@ auto verify(const module_t& mod) -> std::vector<violation> {
     }
     symbols.insert(extern_globals.begin(), extern_globals.end());
 
-    for (const auto fn : mod.get_functions()) { function_verifier{mod, *fn, symbols, found}.run(); }
+    for (const auto fn : mod.get_functions()) {
+        function_verifier{mod, *fn, functions, symbols, found}.run();
+    }
     return found;
 }
 

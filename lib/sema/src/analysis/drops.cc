@@ -614,6 +614,13 @@ auto drops::take_known(inst_id inst, bool called) -> result<void> {
     const auto t{a_.mod().tag_of(inst)};
     // What a call or a builtin does with a value is known once it is analyzed
     if ((t == tag::call || t == tag::field_call || t == tag::builtin) != called) { return {}; }
+    // Most code has nothing it could take: no temporary made so far, and no local it leaves empty
+    const bool in_prelude{a_.comp_.is_prelude_source(a_.u_)};
+    const bool made{!a_.temps_.empty() ||
+                    std::ranges::any_of(a_.temp_scopes_,
+                                        [](const auto& scope) { return !scope.made.empty(); })};
+    if (!made && !in_prelude && t != tag::field_call) { return {}; }
+
     std::vector<ref> given;
     uir::each_operand(
         a_.mod(),
@@ -628,9 +635,10 @@ auto drops::take_known(inst_id inst, bool called) -> result<void> {
         TRY(leave_known(*a_.record(inst).ref_field()));
     }
     // The prelude hands values on without writing `move`
-    if (a_.comp_.is_prelude_source(a_.u_)) {
+    if (in_prelude) {
         for (const auto r : given) { TRY(keep_known(r)); }
     }
+    if (!made) { return {}; }
     for (const auto part : parts_of(given)) {
         for (auto& scope : a_.temp_scopes_) { std::erase(scope.made, part); }
         // A temporary taken is a plain value again
