@@ -469,7 +469,13 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
     safety_scopes_.emplace_back();
     // `@setEval*Limit` scopes over the rest of the body it is written in
     const auto saved_limits{comp_.limits()};
+    const auto temps{temp_scopes_.size()};
     const auto pop_scope{gsl::finally([&] {
+        // A path that ends inside a statement never reaches where its temporaries end
+        if (temp_scopes_.size() > temps) {
+            temp_scopes_.erase(temp_scopes_.begin() + static_cast<idiff>(temps),
+                               temp_scopes_.end());
+        }
         body_hints_.pop_back();
         safety_scopes_.pop_back();
         comp_.limits() = saved_limits;
@@ -542,7 +548,9 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         if (mod().tag_of(inst) == tag::str) { continue; }
         if (mod().tag_of(inst) == tag::yield) {
             const auto& d{mod().data_of(inst)};
-            return flow{.yielded = TRY(resolve(d.un.operand, src_of(inst)))};
+            const auto  yielded{TRY(resolve(d.un.operand, src_of(inst)))};
+            if (may_drop_ && !is_comptime()) { drops{*this}.note_emitted(inst); }
+            return flow{.yielded = yielded};
         }
 
         if (!is_comptime()) { arith{*this}.start_bool_ops(inst); }
@@ -555,7 +563,7 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             const auto at{std::ranges::find(body, inst)};
             const auto rest{body.subspan(static_cast<usize>(at - body.begin()) + 1)};
             hintless_body_ = !std::ranges::all_of(
-                rest, [&](inst_id after) { return mod().tag_of(after) == tag::yield; });
+                rest, [&](inst_id after) { return ends_arm(mod().tag_of(after)); });
         }
 
         const auto reached{comp_.compile_errors_reached()};
@@ -599,6 +607,11 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         // A memory builtin's buffer view sits on its argument, which was typed as itself
         if (comp_.indexing(u_) && mod().tag_of(inst) != tag::mem_view) {
             lsp_index{*this}.note_type(inst, *value);
+        }
+        if (!temp_scopes_.empty()) {
+            const auto at{static_cast<usize>(std::ranges::find(body, inst) - body.begin())};
+            value = drops{*this}.keep_unused(body, at, std::move(*value));
+            if (!value) { return stdx::err{value.error()}; }
         }
         values_.insert_or_assign(inst, std::move(*value));
         if (!is_comptime() && TRY(drops{*this}.may_drop(inst))) { drops{*this}.note_emitted(inst); }
@@ -719,6 +732,9 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::eval_branch:      return analyze_eval_branch(inst);
     case tag::release:          return analyze_release(inst);
     case tag::drops:            return drops{*this}.analyze_drops(inst);
+    case tag::temps:            return drops{*this}.begin_temps(inst);
+    case tag::drop_temps:       return drops{*this}.analyze_drop_temps(inst);
+    case tag::drop_subject:     return drops{*this}.analyze_drop_subject(inst);
     case tag::unreachable:      return analyze_unreachable(inst);
     // The parser reported what it could not read
     case tag::poison:           comp_.note_unreadable(); return stdx::err{stop::POISON};

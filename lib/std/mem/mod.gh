@@ -821,6 +821,10 @@ test swap {
 
 pub const read = builtin.mem_read;
 
+/// Lets go of a value without dropping it, leaking what it owns. For a value whose memory
+/// something else has already taken over.
+pub const forget = builtin.mem_forget;
+
 import "token_iterator.gh" as token_iterator;
 
 pub const DelimiterType = enum { sequence, any, scalar };

@@ -60,6 +60,7 @@ constexpr std::array PROBES{
     probe{"mem_replace", "", "@TypeOf({})"},
     probe{"mem_swap", "", "@TypeOf({})"},
     probe{"mem_read", "", "@TypeOf({})"},
+    probe{"mem_forget", "", "@TypeOf({})"},
     probe{"drop", "", "@TypeOf({})"},
 };
 

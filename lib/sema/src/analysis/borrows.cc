@@ -561,7 +561,7 @@ class borrow_check {
         if (p.through) { out = p.via.back(); }
         const auto& own{p.bases.front()};
         // A temporary lives as long as what it is lent to needs
-        if (!is_local(mod_.tag_of(own.root)) || (p.through && !p.payload)) { return out; }
+        if (!ends(own.root) || (p.through && !p.payload)) { return out; }
         const auto key{(u64{std::to_underlying(at)} << 32U) | part};
         const auto [known, fresh]{loan_ids_.try_emplace(key, static_cast<u32>(loans_.size()))};
         if (fresh) {
@@ -576,6 +576,11 @@ class borrow_check {
         state_.ended.erase(known->second);
         add_loans(out, {known->second});
         return out;
+    }
+
+    // Whether `root` goes away while the function runs, as a local does and a kept temporary
+    [[nodiscard]] auto ends(inst_id root) const -> bool {
+        return is_local(mod_.tag_of(root)) || a_.temps_.contains(root);
     }
 
     auto end_loans(ending how, const auto& which) -> void {
@@ -802,7 +807,10 @@ class borrow_check {
             targets_.pop_back();
             return arrive(inst, {std::move(out), take(breaks_, inst)});
         }
-        case tag::drops:   drop(inst); return true;
+        case tag::drops:        drop(inst); return true;
+        case tag::drop_temps:   drop_temps(inst); return true;
+        case tag::temps:
+        case tag::drop_subject: return true;
         case tag::release: {
             const auto after{state_};
             auto       out{walk(a_.record(inst).body_field(), state_)};
@@ -874,14 +882,22 @@ class borrow_check {
         rec.skip_ref();
         for (const auto local : rec.refs_field()) {
             const auto type{type_of(local)};
-            const auto root{*as_inst(local)};
-            if (!type || !types::needs_drop(drops, *type)) { continue; }
-            const auto key{(u64{std::to_underlying(inst)} << 32U) | std::to_underlying(root)};
-            if (a_.undropped_.contains(key)) { continue; }
-            if (const auto p{place_of(local)}) { read_dropped(inst, *p); }
-            end_loans({ending_kind::DROPPED, root},
-                      [&](const loan& l) { return !l.through && l.of.root == root; });
+            if (type && types::needs_drop(drops, *type)) { drop_one(inst, *as_inst(local)); }
         }
+    }
+
+    auto drop_temps(inst_id inst) -> void {
+        const auto dropped{a_.dropped_temps_.find(inst)};
+        if (dropped == a_.dropped_temps_.end()) { return; }
+        for (const auto temp : dropped->second) { drop_one(inst, temp); }
+    }
+
+    auto drop_one(inst_id at, inst_id root) -> void {
+        const auto key{(u64{std::to_underlying(at)} << 32U) | std::to_underlying(root)};
+        if (a_.undropped_.contains(key)) { return; }
+        if (const auto p{place_of(inst_ref(root))}) { read_dropped(at, *p); }
+        end_loans({ending_kind::DROPPED, at},
+                  [&](const loan& l) { return !l.through && l.of.root == root; });
     }
 
     // A type's own drop reads all it borrows, and one that only holds others what they do
@@ -1783,7 +1799,9 @@ class borrow_check {
     auto report(u32 id, inst_id at, stdx::option<ending> how) -> void {
         if (level_ == sema::warning_level::ALLOW || !reported_.insert(id).second) { return; }
         const auto&                  lent{loans_[id]};
-        const auto                   name{fmt::format("`{}`", a_.record(lent.of.root).str_field())};
+        const bool                   temporary{!is_local(mod_.tag_of(lent.of.root))};
+        const auto name{temporary ? std::string{"the temporary"}
+                                  : fmt::format("`{}`", a_.record(lent.of.root).str_field())};
         auto                         message{[&] {
             if (!how) {
                 return fmt::format("This returns a borrow of {}, which ends with the function; "
@@ -1799,6 +1817,11 @@ class borrow_check {
             case ending_kind::MOVED:
                 return fmt::format("This uses a borrow of {} after {} was moved", name, name);
             case ending_kind::DROPPED:
+                if (temporary) {
+                    return std::string{
+                        "This uses a borrow of a value nothing names, which was dropped as the "
+                        "statement or the condition that made it ended; bind it with `let` first"};
+                }
                 return fmt::format("This uses a borrow of {} after {} was dropped, as its scope "
                                    "ends; hand on {} itself, or declare it further out",
                                    name,
@@ -1823,13 +1846,33 @@ class borrow_check {
                             how->why == ending_kind::MOVED ? "moved" : "given another value")));
         } else {
             notes.emplace_back(a_.comp_.located_note(
-                a_.u_, mod_.src_of(lent.of.root), fmt::format("{} is declared here", name)));
+                a_.u_,
+                mod_.src_of(lent.of.root),
+                fmt::format("{} is {} here", name, temporary ? "made" : "declared")));
         }
         a_.comp_.report_warning(a_.u_,
                                 mod_.src_of(at),
                                 sema::error::BORROW_OUTLIVED,
                                 std::move(message),
-                                std::move(notes));
+                                std::move(notes),
+                                temporary && how ? let_fixes(lent.of.root, how->at)
+                                                 : std::vector<diagnostic_fix>{});
+    }
+
+    // The fix that names the temporary `made` before what ends it at `ended`
+    [[nodiscard]] auto let_fixes(inst_id made, inst_id ended) const -> std::vector<diagnostic_fix> {
+        const auto& m{*a_.u_.source};
+        const auto  value{a_.comp_.span_of(a_.u_, mod_.src_of(made))};
+        const auto  whole{a_.comp_.span_of(a_.u_, mod_.src_of(ended))};
+        const auto  before{m.source_between({whole.start.line, 0}, whole.start)};
+        // Only what starts a line has a place for a statement in front of it
+        if (before.find_first_not_of(" \t") != std::string_view::npos) { return {}; }
+        return {{.title = "Bind it with `let` first",
+                 .edits = {{.span        = {whole.start, whole.start},
+                            .replacement = fmt::format("let held = {};\n{}",
+                                                       m.source_between(value.start, value.end),
+                                                       before)},
+                           {.span = value, .replacement = "held"}}}};
     }
 
   private:

@@ -579,9 +579,8 @@ auto analyzer::hint_inst_of(gsl::span<const inst_id> body) const -> stdx::option
         // A branch written as a block is that block alone, while a nested block statement is
         // followed by the rest of its body and leads nothing
         if (t == tag::block) {
-            const bool alone{std::ranges::all_of(body.subspan(i + 1), [&](inst_id after) {
-                return mod().tag_of(after) == tag::yield;
-            })};
+            const bool alone{std::ranges::all_of(
+                body.subspan(i + 1), [&](inst_id after) { return ends_arm(mod().tag_of(after)); })};
             if (!alone) { return stdx::none; }
             auto rec{record(inst)};
             rec.skip_str();

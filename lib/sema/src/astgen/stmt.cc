@@ -21,7 +21,20 @@ namespace ghoti::sema::astgen {
 
 auto generator::stmt(ast::stmt_handle h) -> bool {
     const step_scope scope{*this};
-    return stmt_inner(h);
+    const auto       id{ast::node_id{h}};
+    // What the statement makes and names nothing by is gone as it ends
+    const bool makes_values{
+        id.any<ast::expr_stmt,
+               ast::discard_stmt,
+               ast::break_stmt,
+               ast::return_stmt,
+               ast::yield_stmt>() ||
+        (id.is<ast::decl_stmt>() &&
+         !ast_.get_as<ast::decl_stmt>(id).has_modifier(ast::decl_modifiers::COMPTIME))};
+    const auto temps{makes_values ? open_temps(id) : stdx::none};
+    const bool diverged{stmt_inner(h)};
+    close_temps(temps);
+    return diverged;
 }
 
 auto generator::close_step_frame() -> void {

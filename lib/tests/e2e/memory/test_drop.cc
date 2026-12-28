@@ -16,13 +16,15 @@ constexpr std::string_view LOGGED{R"(
 const Drop = builtin.Drop;
 let mut LOG: u64 = 0;
 const note = fn(id: u64): void { LOG = LOG * 10 + id; };
-const Tag = struct { id: u64 };
+const Tag = struct { id: u64, pub const peek = fn(&self): u64 { return self.id; }; };
 impl Drop for Tag {
     pub const drop = fn(&mut self): void { note(self.id); };
 }
 const tag = fn(id: u64): Tag { return .{ .id = id }; };
 const take = fn(t: Tag): void { note(t.id + 4); };
 const Pair = struct { a: Tag, n: u64, b: Tag };
+const pair = fn(): Pair { return .{ .a = tag(1), .n = 0, .b = tag(2) }; };
+const some = fn(id: u64): builtin.Option(Tag) { return .some(tag(id)); };
 const Fault = enum { bad };
 const fails = fn(yes: bool): builtin.Result(u64, Fault) { return if (yes) .err(.bad) else .ok(1); };
 )"};
@@ -174,14 +176,127 @@ TEST_CASE("A type's own drop runs before its fields are dropped") {
 }
 
 TEST_CASE("What an arm or a loop captures by value is dropped as it ends") {
-    CHECK(logs(R"(const some = fn(id: u64): builtin.Option(Tag) { return .some(tag(id)); };
-    const run = fn(): void {
+    CHECK(logs(R"(const run = fn(): void {
         if (some(1)) |t| { note(t.id + 4); }
         note(9);
         let kept = if (some(2)) |t| t else tag(3);
         note(8);
     };)",
                51'982));
+}
+
+TEST_CASE("An assignment drops what was there, once its value is worked out") {
+    CHECK(logs("const run = fn(): void { let mut a = tag(1); a = tag(2); note(9); };", 192));
+    CHECK(logs("const run = fn(): void { let mut a = tag(1); take(move a); a = tag(2); };", 512));
+    CHECK(logs("const run = fn(): void { let mut a: Tag = undefined; a = tag(2); note(9); };", 92));
+    CHECK(logs("const run = fn(): void { let mut p = pair(); p.a = tag(3); note(9); };", 1'932));
+    CHECK(logs("const set = fn(t: &mut Tag): void { t = tag(7); note(9); };\n"
+               "const run = fn(): void { let mut a = tag(1); set(&mut a); };",
+               197));
+    CHECK(
+        logs("const run = fn(): void { let mut a: [2]Tag = .{ tag(1), tag(2) }; a[1] = tag(5); };",
+             215));
+    // Nothing is known of what a raw pointer leads to
+    CHECK(logs("const run = fn(): void { let mut a = tag(1); let p = ^mut a; *p = tag(2); };", 2));
+    CHECK(logs(R"(const one = fn(yes: bool): void {
+        let mut a = tag(1);
+        if (yes) { take(move a); }
+        a = tag(2);
+    };
+    const run = fn(): void { one(true); one(false); };)",
+               51'212));
+}
+
+TEST_CASE("A value nothing names is dropped as its statement ends") {
+    CHECK(logs("const run = fn(): void { _ = tag(3); note(9); };", 39));
+    CHECK(logs("const run = fn(): void { let a = tag(1); _ = a; note(9); };", 19));
+    CHECK(logs("const run = fn(): void { let n = tag(3).peek(); note(n + 6); };", 39));
+    CHECK(logs("const run = fn(): void { let t = pair().a; note(9); };", 291));
+    CHECK(logs("const run = fn(): void { let n = pair().b.id; note(n + 6); };", 128));
+    CHECK(logs("const run = fn(): void { take(some(1)!); _ = some(2)!; note(9); };", 5'129));
+}
+
+TEST_CASE("What a condition makes is dropped before its body runs") {
+    CHECK(logs("const run = fn(): void { if (tag(3).peek() == 3) { note(9); } };", 39));
+    CHECK(logs("const run = fn(): void { match (tag(3).peek()) { 3 => note(9), _ => {} } };", 39));
+    CHECK(logs("const run = fn(): void { let mut n: u64 = 1; while (tag(n).peek() < 3) { n += 1; "
+               "note(9); } };",
+               19'293));
+    CHECK(
+        logs("const run = fn(): void { if (LOG == 0 and tag(3).peek() == 3) { note(9); } };", 39));
+}
+
+TEST_CASE("A failure halfway drops what was already made") {
+    constexpr std::string_view CALL{
+        "const three = fn(a: Tag, n: u64, b: Tag): void { note(a.id + n + b.id); };\n"
+        "const go = fn(yes: bool): builtin.Result(void, Fault) {\n"
+        "    three(tag(1), fails(yes)?, tag(2));\n    return .ok({});\n};\n"
+        "const run = fn(): void { _ = go(true); note(9); _ = go(false); };"};
+    CHECK(logs(CALL, 19'421));
+    CHECK(logs(R"(const go = fn(yes: bool): builtin.Result(Pair, Fault) {
+        return .ok(.{ .a = tag(1), .n = fails(false)?, .b = second(yes)? });
+    };
+    const second = fn(yes: bool): builtin.Result(Tag, Fault) {
+        return if (yes) .err(.bad) else .ok(tag(2));
+    };
+    const run = fn(): void { _ = go(true); note(9); _ = go(false); };)",
+               1'912));
+    CHECK(logs(R"(const go = fn(): builtin.Result(void, Fault) {
+        let p: Pair = .{ .a = tag(1), .n = fails(true)?, .b = tag(2) };
+        note(p.n);
+        return .ok({});
+    };
+    const run = fn(): void { _ = go(); };)",
+               1));
+}
+
+TEST_CASE("The parts of a tested value no arm took are dropped as the arm ends") {
+    CHECK(logs("const run = fn(): void { if (some(1)) |_| { note(9); } note(8); };", 918));
+    CHECK(logs("const run = fn(): void { if (some(1)) |&t| { note(t.id + 4); } note(8); };", 518));
+    CHECK(logs(
+        "const run = fn(): void { match (pair()) { .{ .a = |x| } => note(x.id + 4) } note(8); };",
+        5'128));
+    CHECK(logs("const run = fn(): void { let p = pair(); match (move p) { .{ .b = |x| } => "
+               "take(move x) } note(8); };",
+               6'218));
+    CHECK(logs(R"(const Shape = union(enum) { both: Pair, one: Tag, none: void };
+    const go = fn(s: Shape): void {
+        match (move s) {
+            .both(.{ .a = |x| }) => note(x.id + 5),
+            .one(|x|) => note(x.id + 5),
+            .none => note(7),
+        }
+    };
+    const run = fn(): void { go(.{ .both = pair() }); go(.{ .one = tag(3) }); go(.none); };)",
+               612'837));
+    CHECK(logs(R"(const Bad = struct { t: Tag };
+    const go = fn(yes: bool): builtin.Result(u64, Bad) {
+        return if (yes) .err(.{ .t = tag(4) }) else .ok(1);
+    };
+    const run = fn(): void {
+        if (go(true)) |n| { note(n); } else { note(9); }
+        if (go(true)) |n| { note(n); } else |e| { note(e.t.id + 1); }
+        while (go(true)) |n| { note(n); }
+    };)",
+               94'544));
+}
+
+TEST_CASE("Taking a value apart leaves the rest to its scope") {
+    CHECK(logs("const run = fn(): void { let .{ .a = |x|, .b = |y| } = pair(); note(9); };", 921));
+    CHECK(logs("const run = fn(): void { let .{ .b = |y| } = pair(); note(9); };", 921));
+    CHECK(logs("const run = fn(): void { let .some(|t|) = some(3) else return; note(9); };", 93));
+}
+
+TEST_CASE("The memory functions neither drop twice nor leave anything out") {
+    CHECK(logs("const run = fn(): void { let mut a = tag(1); let b = builtin.mem_replace(&mut a, "
+               "tag(2)); note(9); };",
+               912));
+    CHECK(logs("const run = fn(): void { let mut a = tag(1); let mut b = tag(2); "
+               "builtin.mem_swap(&mut a, &mut b); note(9); };",
+               912));
+    CHECK(logs("const run = fn(): void { let a = tag(1); builtin.mem_forget(move a); note(9); };",
+               9));
+    CHECK(logs("const run = fn(): void { let a = tag(1); builtin.drop(move a); note(9); };", 19));
 }
 
 } // namespace ghoti::tests

@@ -22,6 +22,7 @@
 #include "attributes.hh"
 #include "callables.hh"
 #include "decls.hh"
+#include "drops.hh"
 #include "gir/checks.hh"
 #include "gir/function.hh"
 #include "gir/instruction.hh"
@@ -2425,6 +2426,7 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
     const auto known{comptime_value(value)};
     if (!known || !known_is<ip::undefined_value>(comp_.constants(), *known)) {
         const auto runtime{TRY(as_runtime(stored, src))};
+        if (!initializes) { TRY(drops{*this}.drop_replaced(inst, destination)); }
         if (destination.packed) {
             packed{*this}.packed_store(destination, runtime);
         } else if (const auto& lane{destination.lane}) {
@@ -2438,6 +2440,10 @@ auto analyzer::analyze_store(inst_id inst) -> result<operand> {
             builder_.emit_store(destination.address, runtime).align = destination.alignment;
         }
     } else {
+        // `x = undefined` lets go of what `x` held, except where the prelude forgets a value
+        if (!initializes && !comp_.is_prelude_source(u_)) {
+            TRY(drops{*this}.drop_replaced(inst, destination));
+        }
         poison_storage(destination);
     }
 
@@ -2740,6 +2746,7 @@ auto analyzer::analyze_discard(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     const auto  value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
     if (value.is<merge_ref>() || value.is<cast_ref>()) { DISCARD(TRY(concrete(value, src))); }
+    TRY(drops{*this}.drop_discarded(inst));
     return void_value();
 }
 

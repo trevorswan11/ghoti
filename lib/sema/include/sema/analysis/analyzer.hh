@@ -288,8 +288,36 @@ class analyzer {
         inst_id                         at;
         inst_id                         local;
         part_path                       path{};
+        // What an assignment writes over, in place of a local's own part
+        stdx::option<ref> written{};
+        // Whether that is one variant of a union, whose other payload nothing could drop in time
+        bool is_payload{false};
+        // For a value a destructuring takes apart: dropped whole before that, and what's left after
+        enum class state : u8 {
+            ANY,
+            WHOLE,
+            APART,
+        };
+        state                           when{state::ANY};
         stdx::option<gir::segment&>     segment{};
         stdx::option<gir::instruction&> branch{};
+    };
+
+    // A statement or a condition being analyzed, and the values it made that nothing took yet
+    struct temp_scope {
+        inst_id              marker;
+        std::vector<inst_id> made;
+    };
+
+    // What a `match`, an `if (x) |v|` or a `while (x) |v|` tests, as one arm of it runs
+    struct tested_subject {
+        inst_id value;
+        // The parts of it the arm captured by value, which are the captures' to drop
+        std::vector<part_path> taken;
+    };
+    struct subject_scope {
+        inst_id                     construct;
+        std::vector<tested_subject> subjects;
     };
 
     // A comptime `break`, `continue` or `return` unwinding to what consumes it
@@ -1744,6 +1772,11 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, std::vector<gsl::not_null<gir::instruction*>>> releases_;
     // The branch in front of each value an exit may drop, which the move check settles
     std::vector<drop_site> drop_sites_;
+    std::vector<temp_scope>    temp_scopes_;
+    std::vector<subject_scope> subject_scopes_;
+    // Every temporary kept where a drop can find it, and which of them each `drop_temps` drops
+    ankerl::unordered_dense::set<inst_id>                       temps_;
+    ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> dropped_temps_;
     // The drops no path reaches with a value, by the exit and the local
     ankerl::unordered_dense::set<u64> undropped_;
     // Where each instruction's code ended, kept once something may need a drop flag

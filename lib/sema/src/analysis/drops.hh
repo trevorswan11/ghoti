@@ -1,15 +1,21 @@
 #pragma once
 
 #include <string_view>
+#include <vector>
 
 #include <gsl/pointers>
+#include <gsl/span>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
+
+#include "gir/instruction.hh"
 
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
+#include "sema/pattern.hh"
 #include "sema/uir/uir.hh"
 #include "types/type.hh"
 
@@ -22,6 +28,29 @@ class drops {
 
     // Drops the locals an exit leaves, last declared first
     [[nodiscard]] auto analyze_drops(inst_id inst) -> result<operand>;
+    // Begins the temporaries of the statement or condition at `inst`
+    [[nodiscard]] auto begin_temps(inst_id inst) -> result<operand>;
+    [[nodiscard]] auto analyze_drop_temps(inst_id inst) -> result<operand>;
+    // Drops what an arm left of the value its construct tests
+    [[nodiscard]] auto analyze_drop_subject(inst_id inst) -> result<operand>;
+    // Keeps what `body[at]` made where a drop finds it, when something may leave before it is used
+    [[nodiscard]] auto keep_unused(gsl::span<const inst_id> body, usize at, operand value)
+        -> result<operand>;
+    // Remembers that the temporary `inst` lives in `slot`, which something borrows
+    [[nodiscard]] auto keep_borrowed(inst_id inst, place& slot) -> result<void>;
+    // Drops what an assignment at `inst` is about to write over
+    [[nodiscard]] auto drop_replaced(inst_id inst, const place& slot) -> result<void>;
+    // Whether `inst` holds what it is given only until its own type is known
+    [[nodiscard]] auto passes_on(inst_id inst) const -> bool;
+    // The instructions `values` are built from, through literals still waiting for a type
+    [[nodiscard]] auto parts_of(gsl::span<const ref> values) const -> std::vector<inst_id>;
+    // Whether `local` is what a destructuring takes apart
+    [[nodiscard]] auto is_taken_apart(inst_id local) const -> bool;
+    // Drops the local `_ = x` names
+    [[nodiscard]] auto drop_discarded(inst_id inst) -> result<void>;
+    // The parts `node` captures by value that have something to drop
+    [[nodiscard]] auto captured_parts(const pattern::node& node)
+        -> result<std::vector<analyzer::part_path>>;
     // Calls the function that drops a value of `slot`'s type where it is
     [[nodiscard]] auto call_drop(const place& slot, const source& src) -> result<void>;
     // Reports a call of `iface`'s `name` when that is a `drop`, which only the compiler calls
@@ -45,7 +74,26 @@ class drops {
         -> result<void>;
     [[nodiscard]] auto drop_at_comptime(inst_id local) -> result<void>;
     // Reads what an exit takes with it out of the locals about to be dropped
-    auto settle_carried(ref carried) -> result<void>;
+    auto settle_carried(gsl::span<const ref> carried) -> result<void>;
+    // Drops what `taken` leaves of the value at `slot`, whose variant decides what that is
+    [[nodiscard]] auto drop_rest(const place&                     slot,
+                                 std::vector<analyzer::part_path> taken,
+                                 const source&                    src) -> result<void>;
+    // Emits a drop of `slot` behind a branch for the move check to settle
+    [[nodiscard]] auto emit_guarded(const place& slot, drop_site site, const source& src)
+        -> result<void>;
+    // Opens a branch for the move check to settle, giving the segment that goes on after it
+    [[nodiscard]] auto open_guard(drop_site site) -> gir::segment_id;
+    auto               close_guard(gir::segment_id after) -> void;
+    // Whether the part of a `type` at `path` has something to drop
+    [[nodiscard]] auto part_drops(const types::type& type, const analyzer::part_path& path) const
+        -> bool;
+    // Whether `inst` makes a value of its own, rather than naming one that lives somewhere
+    [[nodiscard]] auto makes_own(inst_id inst) const -> bool;
+    // Whether the scope that made it still has to drop what `body[at]` made
+    [[nodiscard]] auto outlives_use(gsl::span<const inst_id> body, usize at) const -> bool;
+    // Whether `lhs` is reached through a raw pointer, which may point at nothing yet
+    [[nodiscard]] auto through_raw(ref lhs) const -> bool;
     // Whether `type` drops its field `name` on its own, so another part may be moved out
     [[nodiscard]] auto drops_field(const types::type& type, std::string_view name) const -> bool;
     // The end of what is emitted so far

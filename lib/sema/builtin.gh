@@ -239,8 +239,9 @@ pub const mem_replace = fn(
     place: &mut auto,
     value: @typeInfo(@TypeOf(place)).reference.child,
 ): @typeInfo(@TypeOf(place)).reference.child {
-    let old = *place;
-    *place = move value;
+    let slot = ^mut *place;
+    let old = mem_read(place);
+    *slot = move value;
     return old;
 };
 
@@ -250,11 +251,21 @@ pub const mem_read = fn(place: &auto): @typeInfo(@TypeOf(place)).reference.child
     return *place;
 };
 
+/// Lets go of `value` without dropping it, so what it owns is leaked unless something else still
+/// refers to it.
+pub const mem_forget = fn(value: auto): void {
+    let mut kept = move value;
+    // Here in the prelude alone, writing `undefined` over a value drops nothing
+    kept = undefined;
+};
+
 /// Exchanges the values of `a` and `b`.
 pub const mem_swap = fn(a: &mut auto, b: @TypeOf(a)): void {
-    let held = *a;
-    *a = *b;
-    *b = move held;
+    let first = ^mut *a;
+    let second = ^mut *b;
+    let held = mem_read(a);
+    *first = mem_read(b);
+    *second = move held;
 };
 
 /// Interface implemented by enclosing function return types to construct an early-return

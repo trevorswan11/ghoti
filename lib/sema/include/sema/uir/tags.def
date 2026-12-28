@@ -123,6 +123,9 @@ UIR_TAG(condbr_comptime, PL)
 UIR_TAG(eval_branch, PL)          // `if comptime a else b`
 UIR_TAG(release, PL)              // a one-expression `errdefer`, skipped once what it hands on is gone
 UIR_TAG(drops, PL)                // the locals a scope's exit drops, last declared first
+UIR_TAG(temps, NONE)              // where a statement's or a condition's temporaries begin
+UIR_TAG(drop_temps, PL)           // drops the temporaries made since, but for what is carried on
+UIR_TAG(drop_subject, PL)         // drops what an arm left of the value its construct tests
 UIR_TAG(unwrap_branch, PL)        // `if (x) |v| a else |e| b`
 UIR_TAG(break_to, BIN)            // lhs: the target block or loop, rhs: the value
 UIR_TAG(repeat, UN)               // `continue`; operand: the target loop

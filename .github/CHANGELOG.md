@@ -2597,3 +2597,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A type with something to drop is move-only. `std.NeedsDrop` asks whether one is, and an `extern` or `packed` type or a union with no tag can't hold one, which is `UNDROPPABLE_FIELD`
     - Calling `x.drop()` is `DIRECT_DROP_CALL`. `std.drop(move x)` drops a value early
     - What is borrowed from a value ends as it is dropped, so returning `list.items` of a local `list` is `BORROW_OUTLIVED`
+    - An assignment drops what it writes over, once its value is worked out (#1672), except through a raw pointer, which may lead to memory that holds nothing yet. Writing one variant's payload over a union with something to drop is `PAYLOAD_OVERWRITTEN`: assign the whole union
+    - `_ = x` drops `x` there and then. A value nothing names is dropped at the end of its statement, or of the condition of an `if`, `while` or `match`, before the body runs. A body that borrows from one is `BORROW_OUTLIVED`, with a fix that binds it with `let`
+    - `f(a(), b()?)` drops what `a` returned when `b` fails, and a literal drops the fields it already has
+    - A `match`, an `if (x) |v|` or a destructuring drops the parts of a temporary or moved value that nothing captured. A part can't be captured by value out of a type that implements `Drop` itself
+    - `std.mem.forget(move x)` lets go of a value without dropping it
+- Fixed: an element of a `mut` array could be copied out though its type is `@[move_only]`

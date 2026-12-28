@@ -149,12 +149,22 @@ struct used_before_declaration {
 
 using lookup_result = stdx::variant<stdx::monostate, lookup_hit, used_before_declaration>;
 
+// What an exit runs as it leaves a scope
+enum class pending_kind : u8 {
+    DEFER,   // a `defer` or an `errdefer`
+    LOCAL,   // drops a local
+    TEMPS,   // drops the temporaries of an unfinished statement or condition
+    SUBJECT, // drops what an arm left of the value tested
+};
+
 struct defer_entry {
     ast::node_id      stmt;
+    pending_kind      kind{pending_kind::DEFER};
     bool              is_errdefer{false};
     u64               visible_seq{0}; // bindings declared after the defer stay out of its copies
     stdx::option<ref> cursors{};      // a `for (...) |x| .await`'s cursors, ended on the way out
-    stdx::option<ref> local{};        // a local its scope drops, in place of a `defer`
+    ref               made{};         // the local, the `temps` or the construct to drop from
+    u32               arm{0};         // which arm of the construct is being left
 };
 
 // Where a `break` or `continue` can land
@@ -532,6 +542,8 @@ class generator {
     [[nodiscard]] auto pattern(ast::node_id id, pattern_slots& slots) -> ref;
     // A body yielding the expression's value
     [[nodiscard]] auto value_body(ast::expr_handle h) -> std::vector<inst_id>;
+    // The same for one the program runs, which drops its temporaries before it yields
+    [[nodiscard]] auto runtime_body(ast::expr_handle h) -> std::vector<inst_id>;
     // Reserves a loop and makes it the innermost jump target, taking any pending label
     [[nodiscard]] auto begin_loop(ast::node_id id, bool is_loop) -> inst_id;
     [[nodiscard]] auto loop_label() const -> std::string_view;
@@ -585,6 +597,24 @@ class generator {
                     stdx::option<ast::node_id> at) -> void;
     // Has the innermost scope drop `local` once its type is known to need it
     auto push_drop(ref local) -> void;
+    // Where a statement's temporaries begin, and what was pending there
+    struct temps_mark {
+        ref          marker;
+        ast::node_id at;
+        usize        height;
+        usize        first; // the marker's place in its body
+    };
+    // Begins a statement or a condition, whose temporaries go as `close_temps` ends it
+    [[nodiscard]] auto open_temps(ast::node_id at) -> stdx::option<temps_mark>;
+    // `carried` goes on past the end, and with `keeps` is a temporary of whatever is around it
+    auto close_temps(const stdx::option<temps_mark>& mark,
+                     std::vector<ref>                carried = {},
+                     bool                            keeps   = false) -> void;
+    // An operand whose other temporaries are gone before what tests it goes on
+    [[nodiscard]] auto condition(ast::expr_handle h) -> ref;
+    // Has every exit of arm `arm` of `construct` drop what the arm leaves of its subject
+    auto push_subject(inst_id construct, u32 arm, ast::node_id at) -> void;
+    auto emit_drop_temps(ref marker, std::vector<ref> carried, u32 bits, ast::node_id at) -> void;
     // How many defers and locals to drop are pending, which ends the scope opened here
     [[nodiscard]] auto defer_height() const noexcept -> usize {
         return functions_.empty() ? 0 : functions_.back().defers.size();

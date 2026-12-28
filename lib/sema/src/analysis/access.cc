@@ -18,6 +18,7 @@
 #include "attributes.hh"
 #include "bounded_bodies.hh"
 #include "bounds.hh"
+#include "drops.hh"
 #include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
@@ -247,6 +248,7 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
     }())};
     auto&      type{*value.type};
     auto       slot{spill(value, type, to_entry)};
+    if (inst && !binding && !scratch_) { TRY(drops{*this}.keep_borrowed(*inst, slot)); }
     // A slot stored where it is first used only dominates that use, so only an entry slot is kept
     if (binding && !scratch_ && (to_entry || !op.is<gir::value>())) {
         // A by-value parameter is the function's own copy, as writable as a `let mut`
