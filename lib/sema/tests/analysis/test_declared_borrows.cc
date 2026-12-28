@@ -206,6 +206,13 @@ TEST_CASE("A field whose type a condition picks takes its region from the arms")
     CHECK(of("fn<'a>(t: Text<'a>(true)): [:0]'a u8 { return t.t; }").empty());
     CHECK(of("fn<'a, 'b>(t: Text<'a>(false), u: []'b u8): []'b u8 { _ = u; return t.t; }") ==
           std::vector{error::UNDECLARED_OUTLIVES});
+
+    // Arms that name different regions, or none, are told apart by the one the instance took
+    const std::string_view other{GENERATE("[]'static u8", "[]u8")};
+    CHECK(warned(fmt::format("const T = fn<'r>(comptime Z: bool): type {{ return struct {{ t: if "
+                             "(Z) {} else []'r u8 }}; }};\npub const f = fn<'a, 'b>(t: "
+                             "T<'a>(false), u: []'b u8): []'b u8 {{ _ = u; return t.t; }};\n",
+                             other)) == std::vector{error::UNDECLARED_OUTLIVES});
 }
 
 TEST_CASE("A fix picks a region that nothing around the type or inside it declares") {

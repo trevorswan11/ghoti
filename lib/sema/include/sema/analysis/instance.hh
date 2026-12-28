@@ -120,6 +120,8 @@ struct generator_info {
     frame_kind kind{frame_kind::GEN};
     // Its body drops its parameters when it is cancelled before its first step
     bool drops_at_start{false};
+    // A closure over compile-time memory makes it, so no program ever resumes one
+    bool only_comptime{false};
 };
 
 // An interface's method as a call through `dyn` or a bound sees it, `self`'s type first

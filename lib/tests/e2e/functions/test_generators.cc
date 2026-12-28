@@ -332,4 +332,21 @@ TEST_CASE("a `gen fn` names the type it yields") {
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("A `gen fn` closure over compile-time memory runs only there") {
+    CHECK(helpers::compile_and_run(R"(
+        const step = fn(at: ^mut i32): void {
+            let g = gen fn(): i32 |at| { yield *at; };
+            let mut it = g();
+            *at = it.next()! + 1;
+        };
+        const total = fn(): i32 {
+            let mut n: i32 = 3;
+            step(^mut n);
+            return n;
+        };
+        const known = total();
+        pub const main = fn(): i32 { return known; };
+    )") == 4);
+}
+
 } // namespace ghoti::tests

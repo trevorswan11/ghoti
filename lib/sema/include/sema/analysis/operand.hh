@@ -33,6 +33,8 @@ struct unit {
     u32                            index;
     // Added mid-analysis, as a math kernel is, so its symbols are always qualified
     bool late{false};
+    // The prelude's source opened as a file of its own, as an editor does
+    bool is_prelude_file{false};
 };
 
 struct instance;

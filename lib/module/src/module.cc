@@ -436,6 +436,14 @@ auto module_manager::find_loaded_library_module(std::string_view             nam
     return find_loaded_library_module(name);
 }
 
+auto module_manager::in_library(std::string_view name, const std::filesystem::path& path) const
+    -> bool {
+    const auto root{library_path(name)};
+    if (!root) { return false; }
+    const auto rel{path.lexically_relative(root->parent_path())};
+    return !rel.empty() && *rel.begin() != "..";
+}
+
 auto module_manager::add_library_module(std::string_view name, const std::filesystem::path& path)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();

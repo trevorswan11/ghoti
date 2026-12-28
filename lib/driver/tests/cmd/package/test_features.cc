@@ -133,6 +133,16 @@ TEST_CASE("A feature nothing declares is refused, on the command line and in cod
     CHECK(refused({}).contains("the package declares no feature 'wyde'; did you mean 'wide'?"));
 }
 
+TEST_CASE("A package's features say nothing about the ones the standard library asks for") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"features_std"};
+    dir.write("ghoti.gh", MANIFEST);
+    dir.write("main.gh",
+              "import std;\n"
+              "pub const main = fn(): i32 { return std.math.max(4i32, 3); };\n");
+    CHECK(ran(dir, {}) == 4);
+}
+
 TEST_CASE("A manifest's features name each other and nothing else") {
     const auto refused{[](std::string_view fields) {
         const tempdir dir{"features_manifest"};

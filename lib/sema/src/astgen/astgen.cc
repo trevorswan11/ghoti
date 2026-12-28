@@ -316,6 +316,7 @@ auto generator::marks_of(const ast::decl_stmt& decl) -> ownership_marks {
                    ast::attribute_spec_of(kind).name);
             continue;
         }
+        if (!marks.at) { marks.at.emplace(location_of(marked->name)); }
         if (kind == attribute_kind::MOVE_ONLY) {
             marks.move_only = true;
         } else if (marked->args.empty()) {

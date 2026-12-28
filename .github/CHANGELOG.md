@@ -2664,3 +2664,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a future that keeps a value which isn't `Send` across an `.await` was taken to be `Send` when something larger shared its memory in the frame
 - Fixed: a function literal in a constant of a type constructor failed to link when `@compiles` was the first to read it
 - Generators take less memory, as the slot each `yield` builds its value in is no longer kept in the frame
+- Breaking: `@[move_only]` or `@[must_release]` on a function that writes no type in a `return` is an error, where it did nothing. A type the function names first takes the mark itself
+- Fixed: a container with nothing in it, of items with something to drop, couldn't be let go of at compile time
+- Fixed: a package that imports `std` failed to build when it reached a feature that only std knows, as `feature.stress`
+- Fixed: a `gen fn` closure run at compile time over compile-time memory left the program with a call to nothing
+- Fixed: a `[]mut` view of a compile-time array couldn't be stored in an array or a field
+- Fixed: a field whose type an `if` picks lost its region when the arms name different ones, or one names none
+- Fixed: a program's own file at `sema/builtin.gh` was taken to be the prelude, and could read private fields
+- Comparing a pointer into a slice of a constant with the constant's own address at compile time is an error where it was always `false`, as only the program knows

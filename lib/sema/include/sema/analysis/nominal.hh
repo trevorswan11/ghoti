@@ -72,6 +72,8 @@ struct nominal {
     // A built struct's field defaults, by field
     std::vector<stdx::option<ip::index>> synthetic_defaults{};
     release_state                        release{release_state::SETTLED};
+    // Which arm each `if` in its field types took
+    ankerl::unordered_dense::map<inst_id, bool> picked_arms{};
     // A frozen analysis made it, so an analysis layered over that one must not write it
     bool sealed{false};
 };

@@ -1176,4 +1176,57 @@ TEST_CASE("A frozen byte-addressed block is read and moved through at compile ti
     CHECK(run.int_value("in_byte") == 17);
 }
 
+TEST_CASE("A mutable slice of an array views it at compile time wherever it is stored") {
+    const auto run{helpers::analyze_accepted(R"(
+        const work = fn(): i32 {
+            let mut a = [_]i32{ 1, 2 };
+            let mut views = [_][]mut i32{&mut a};
+            views[0][1] = 5;
+            let mut one: [1][]mut i32 = undefined;
+            one[0] = &mut a;
+            one[0][0] = 3;
+            return a[0] * 10 + a[1];
+        };
+        const got = work();
+    )")};
+    CHECK(run.int_value("got") == 35);
+}
+
+TEST_CASE("A `&mut` capture walks an empty mutable slice at compile time") {
+    const auto run{helpers::analyze_accepted(R"(
+        const count = fn(items: []mut i32): i32 {
+            let mut n: i32 = 7;
+            for (items) |&mut item| {
+                *item = 0;
+                n += 1;
+            }
+            return n;
+        };
+        const none = fn(): i32 {
+            let items: []mut i32 = &.{};
+            return count(items);
+        };
+        const got = none();
+    )")};
+    CHECK(run.int_value("got") == 7);
+}
+
+TEST_CASE("Whether a copy of a constant is at an address isn't answered at compile time") {
+    CHECK(helpers::raised(R"(
+        const N = [_]i32{ 1, 2 };
+        const same = N[0..2].ptr == ^N[0];
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    helpers::expect_accepted(R"(
+        const N = [_]i32{ 1, 2 };
+        const M = [_]i32{ 1, 2 };
+        const p = ^N[0];
+        comptime {
+            @assert(p == ^N[0]);
+            @assert(^N[0] != ^N[1]);
+            @assert(^N[0] != ^M[0]);
+        }
+    )");
+}
+
 } // namespace ghoti::tests

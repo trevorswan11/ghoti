@@ -907,8 +907,24 @@ auto arith::compare_pointers(const binary_info& info,
         const bool  addresses{(ld.is<ip::address_value>() && rd.is<ip::address_value>()) ||
                               (ld.is<ip::memory_value>() && rd.is<ip::memory_value>()) ||
                               (ld.is<u64>() && rd.is<u64>())};
+        const auto  l_at{ld.as_opt<ip::address_value>()};
+        const auto  r_at{rd.as_opt<ip::address_value>()};
+        // The elements of a slice of a constant are a copy, which doesn't say where they are
+        const bool one_copied{l_at && r_at && l_at->symbol.empty() != r_at->symbol.empty()};
+        const bool differ{one_copied && !l_at->pointee.empty() && !r_at->pointee.empty() &&
+                          l_at->pointee.front() != r_at->pointee.front()};
+        if (one_copied && !differ) {
+            return a_.comp_.report(a_.u_,
+                                   src,
+                                   sema::error::COMPTIME_EVALUATION_FAILED,
+                                   "Whether these point to the same place is only known when the "
+                                   "program runs, as one of them is into a copy of a constant");
+        }
         if (l_null || r_null || addresses) {
-            const bool equal{l_null || r_null ? l_null == r_null : ld == rd};
+            const bool named{l_at && r_at && !l_at->symbol.empty()};
+            const bool equal{l_null || r_null ? l_null == r_null
+                             : named ? l_at->symbol == r_at->symbol && l_at->path == r_at->path
+                                     : ld == rd};
             return operand{pool.intern(equal == (info.kind == instruction_kind::EQ),
                                        a_.builtin(types::type_kind::BOOL))};
         }

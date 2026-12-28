@@ -346,6 +346,8 @@ class generator {
         bool                           move_only{false};    // `@[move_only]`
         bool                           must_release{false}; // `@[must_release]`, with no condition
         stdx::option<ast::expr_handle> released_when{};     // the condition of one that has it
+        // The attribute, for a function whose `return` turns out to write no type for it to mark
+        stdx::option<source_location> at{};
     };
 
     // Where a statement's temporaries begin, and what was pending there
@@ -822,6 +824,7 @@ class generator {
     bool                          derives_returned_{false}; // a `return` took the function's
     ownership_marks               pending_fn_marks_; // the marks of the function being lowered next
     ownership_marks returned_marks_; // what the function being lowered marks its result with
+    bool            marked_result_{false}; // whether one of its `return`s wrote a type to mark
     stdx::option<std::string_view> pending_label_; // a label waiting for the loop it names
     // The locals whose initializers are being lowered, named before they are bound
     std::vector<std::pair<std::string_view, source_location>> initializing_;

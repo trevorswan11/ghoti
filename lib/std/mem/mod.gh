@@ -307,7 +307,10 @@ pub const eql = fn(comptime T: type, a: []T, b: []T): bool where T: std.cmp.Part
     }
     if (a.len != b.len) return false;
     if (a.len == 0) return true;
-    if (@typeInfo(T) != .float and a.ptr == b.ptr) return true;
+    // Known contents are compared as quickly as their addresses, which may not be known
+    if comptime {} else {
+        if (@typeInfo(T) != .float and a.ptr == b.ptr) return true;
+    }
 
     for (a, b) |&a_elem, &b_elem| {
         if (a_elem != b_elem) return false;

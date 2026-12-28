@@ -331,6 +331,7 @@ auto compilation::comptime_copy(const instance&                fn,
         const auto copy{declared.as_opt<function_ref>()};
         ASSERT(copy, "a function's copy under a new symbol is a function too");
         if (holds) { copy->fn->comptime_only = true; }
+        if (holds && copy->fn->generator) { copy->fn->generator->only_comptime = true; }
         // A global may hold the copy, so its body is always emitted
         const_functions_.emplace(symbol, copy->fn);
     }
@@ -396,6 +397,7 @@ auto compilation::declare_comptime_closure(const unit&                        u,
         defer_body(*fn->fn);
         fn->fn->comptime_env = std::move(env);
         fn->fn->env_frame    = frame;
+        if (fn->fn->generator) { fn->fn->generator->only_comptime = true; }
     } else if (const auto g{declared.as_opt<generic_ref>()}) {
         g->fn->comptime_env = std::move(env);
         g->fn->env_frame    = frame;

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -106,6 +107,27 @@ compilation::compilation(sema::context& ctx, const program& prog, analyze_option
     prelude_unit_.emplace(add_unit(builtin_mod, prelude_->uir).index);
 }
 
+namespace {
+
+// Whether `path` is the prelude's own file, by its name and by what only the prelude declares
+[[nodiscard]] auto is_prelude_file(const std::filesystem::path& path, const module_t& uir) -> bool {
+    if (path.filename() != "builtin.gh" || path.parent_path().filename() != "sema") {
+        return false;
+    }
+    constexpr std::array DECLARED{std::string_view{"Option"},
+                                  std::string_view{"Generator"},
+                                  std::string_view{"AsyncFrame"},
+                                  std::string_view{"Drop"},
+                                  std::string_view{"Copy"}};
+    return std::ranges::all_of(DECLARED, [&](std::string_view name) {
+        return std::ranges::any_of(uir.root_namespace().decls, [&](decl_id id) {
+            return uir.string(uir.decl_at(id).name) == name;
+        });
+    });
+}
+
+} // namespace
+
 compilation::compilation(sema::context&     ctx,
                          const program&     prog,
                          analyze_options    opts,
@@ -166,8 +188,11 @@ compilation::compilation(sema::context&     ctx,
 }
 
 auto compilation::add_unit(mod::module_t& source, const module_t& uir, bool late) -> const unit& {
-    const auto u{arena_.make<unit>(unit{
-        .source = &source, .uir = &uir, .index = static_cast<u32>(units_.size()), .late = late})};
+    const auto u{arena_.make<unit>(unit{.source          = &source,
+                                        .uir             = &uir,
+                                        .index           = static_cast<u32>(units_.size()),
+                                        .late            = late,
+                                        .is_prelude_file = is_prelude_file(source.path, uir)})};
     units_.emplace_back(u);
     decls_.emplace_back(uir.decls().size());
     return *u;
@@ -1035,11 +1060,20 @@ auto compilation::settle_comptime_only(instance& fn, const unit& u, const source
                           types::is_comptime_numeric(constants().type_at(*b.value).get_kind());
                });
     }};
+    // Nor has a generator or a future whose frame only compile time makes
+    const auto comptime_frame{[&](const nominal& n) {
+        return n.creator && std::ranges::any_of(n.creator->bindings, [&](const param_binding& b) {
+                   if (!b.value || !constants().is_type(*b.value)) { return false; }
+                   const auto gen{
+                       comp::generators{*this}.generator_of(constants().type_at(*b.value))};
+                   return gen && gen->only_comptime;
+               });
+    }};
     const auto holding{[&](types::type& type) -> result<bool> {
         const auto n{nominal_of(type)};
         if (n && n->state == nominal_state::DECLARED) { TRY(require_fields(u, use, type)); }
         return holds_types(type) || types::is_comptime_numeric(type.get_kind()) ||
-               (n && untyped_instance(*n));
+               (n && (untyped_instance(*n) || comptime_frame(*n)));
     }};
     bool       only{TRY(holding(*fn.return_type))};
     for (usize i{0}; i < fn.params.size() && !only; ++i) {
