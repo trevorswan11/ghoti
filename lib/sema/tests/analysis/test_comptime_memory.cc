@@ -1227,6 +1227,23 @@ TEST_CASE("Whether a copy of a constant is at an address isn't answered at compi
         const same = N[0..2].ptr == ^N[0];
     )",
                           sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::raised(R"(
+        const N = [_]i32{ 1, 2 };
+        const differ = ^N[0] != N[0..2].ptr;
+    )",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+
+    // Where the first items differ, the two can't be one place
+    helpers::expect_accepted(R"(
+        const N = [_]i32{ 1, 2 };
+        const M = [_]i32{ 3, 4 };
+        comptime {
+            @assert(!(N[..].ptr == ^M[0]));
+            @assert(!(^M[0] == N[..].ptr));
+            @assert(N[..].ptr != ^M[0]);
+            @assert(^M[0] != N[..].ptr);
+        }
+    )");
     helpers::expect_accepted(R"(
         const N = [_]i32{ 1, 2 };
         const M = [_]i32{ 1, 2 };
