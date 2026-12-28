@@ -35,6 +35,7 @@ pub const Owned = builtin.Owned;
 pub const Copy = builtin.Copy;
 pub const Drop = builtin.Drop;
 pub const NeedsDrop = builtin.NeedsDrop;
+pub const MustRelease = builtin.MustRelease;
 pub const drop = builtin.drop;
 
 test {

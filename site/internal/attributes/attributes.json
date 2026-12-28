@@ -173,6 +173,33 @@
             ]
         },
         {
+            "name": "must_release",
+            "signature": "must_release(bool = true)",
+            "min_args": 0,
+            "max_args": 1,
+            "targets": [
+                "decl",
+                "fn_decl"
+            ],
+            "doc": [
+                "Makes a struct, union or enum one whose values may not be let go of: each has to be moved away or released before its scope ends, or it is an error. For a value whose release has to wait or can fail, which `std.Drop` can't do quietly. It makes the type move-only too, and a type that holds such a value must be released as well. With a condition, only the instances it holds for are marked. On a function that returns a type, it marks the aggregate the function returns."
+            ]
+        },
+        {
+            "name": "releases",
+            "signature": "releases",
+            "min_args": 0,
+            "max_args": 0,
+            "targets": [
+                "fn_decl",
+                "fn",
+                "param"
+            ],
+            "doc": [
+                "Says that a method releases the `@[must_release]` value it is called on through `&mut self`, which stays defined. On a `&mut` parameter, that the function releases what it is given for it. A method taking `self` by value needs no mark. On an interface's method, every impl's has it."
+            ]
+        },
+        {
             "name": "move_only",
             "signature": "move_only",
             "min_args": 0,

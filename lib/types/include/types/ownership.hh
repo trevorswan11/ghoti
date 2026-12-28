@@ -22,6 +22,13 @@ using drop_set = ankerl::unordered_dense::set<const type*>;
 // Whether `t` implements `Drop` or holds a value that does, so its scope has something to drop
 [[nodiscard]] auto needs_drop(const drop_set& drops, const type& t) noexcept -> bool;
 
+// The types declared `@[must_release]`, or whose condition for it holds
+using must_release_set = ankerl::unordered_dense::set<const type*>;
+
+// Whether `t` is in `marked` or holds such a value, in a frame too if `frames` may be laid out
+[[nodiscard]] auto must_release(const must_release_set& marked, const type& t, bool frames = true)
+    -> bool;
+
 // What keeps a type itself from being copied, whatever it holds
 enum class copy_bar : u8 {
     MARKED,        // declared `@[move_only]`

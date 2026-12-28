@@ -153,7 +153,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
 
                 const destroy = fn(header: ^mut Header): void {
                     let task = @fieldParentPtr(@This(), "header", header);
-                    std.mem.drop_in_place(&mut task.future);
+                    std.async.retire_in_place(&mut task.future);
                     std.mem.drop_in_place(&mut task.output);
                     header.owner.allocator.destroy(task);
                 };
@@ -254,6 +254,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             AllocError
         ) where @TypeOf(future): std.Send, OutputOf(@TypeOf(future)): std.Send {
             const F = @TypeOf(future);
+            errdefer std.async.retire(move future);
             let task = self.allocator.create(Box(F))?;
             self.lock.lock();
             let taken = self.take_slot();
@@ -293,6 +294,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         /// Intended for non-worker threads waiting on tasks.
         pub const wait = fn(&self, future: auto): OutputOf(@TypeOf(future)) {
             let mut running = move future;
+            defer std.async.retire(move running);
             let mut parked: Parked(B) = .{ .woken = .new(1) };
             let mut cx: Context = .{
                 .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut parked), .wake_fn = Parked(B).wake },
@@ -632,6 +634,8 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         ) {
             let io = self.io;
             let mut running = move future;
+            // Polled to its end by then, unless waiting for it failed
+            defer std.async.retire(move running);
             let mut cx: Context = .{
                 .waker = .{ .ctx = @ptrCast(^mut opaque, io), .wake_fn = Io.wake_root },
             };

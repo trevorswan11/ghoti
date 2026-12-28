@@ -296,21 +296,52 @@ auto generator::keeps_declared_layout(const ast::decl_stmt& decl) -> bool {
            name_of(ast_.get_as<ast::implicit_access_expr>(arg).member) == "declared";
 }
 
-auto generator::marks_move_only(const ast::decl_stmt& decl) -> bool {
-    const auto marked{decl.attributes ? decl.attributes->find(ast::attribute_kind::MOVE_ONLY)
-                                      : stdx::none};
-    if (!marked) { return false; }
+auto generator::marks_of(const ast::decl_stmt& decl) -> ownership_marks {
+    using ast::attribute_kind;
+    ownership_marks marks;
+    if (!decl.attributes) { return marks; }
     const bool is_tuple{decl.value && decl.value->is<ast::struct_expr>() &&
                         ast_.get_as<ast::struct_expr>(*decl.value).is_tuple()};
-    if (decl.value && !is_tuple &&
-        decl.value->any<ast::struct_expr, ast::union_expr, ast::enum_expr, ast::function_expr>()) {
-        return true;
+    const bool applies{
+        decl.value && !is_tuple &&
+        decl.value->any<ast::struct_expr, ast::union_expr, ast::enum_expr, ast::function_expr>()};
+    for (const auto kind : {attribute_kind::MOVE_ONLY, attribute_kind::MUST_RELEASE}) {
+        const auto marked{decl.attributes->find(kind)};
+        if (!marked) { continue; }
+        if (!applies) {
+            report(location_of(marked->name),
+                   sema::error::ILLEGAL_ATTRIBUTE,
+                   "Attribute '{}' applies to a struct, union or enum declaration, or to a "
+                   "function that returns one",
+                   ast::attribute_spec_of(kind).name);
+            continue;
+        }
+        if (kind == attribute_kind::MOVE_ONLY) {
+            marks.move_only = true;
+        } else if (marked->args.empty()) {
+            marks.must_release = true;
+        } else {
+            marks.released_when.emplace(marked->args.front());
+        }
     }
+    return marks;
+}
+
+auto generator::check_releases(const stdx::option<ast::attribute_list>& on,
+                               stdx::option<ast::type_modifier>         given,
+                               bool                                     is_param) -> void {
+    const auto marked{on ? on->find(ast::attribute_kind::RELEASES) : stdx::none};
+    if (!marked || (given && given->is_mutable_ref())) { return; }
     report(location_of(marked->name),
            sema::error::ILLEGAL_ATTRIBUTE,
-           "Attribute 'move_only' applies to a struct, union or enum declaration, or to a "
-           "function that returns one");
-    return false;
+           "Attribute 'releases' goes on {}",
+           is_param ? "a parameter taken by `&mut`, whose argument stays the caller's"
+                    : "a method that takes `&mut self`; one that takes `self` by value releases it "
+                      "without saying so");
+}
+
+auto generator::release_condition(const ownership_marks& marks) -> std::vector<inst_id> {
+    return marks.released_when ? value_body(*marks.released_when) : std::vector<inst_id>{};
 }
 
 auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> void {
@@ -343,7 +374,7 @@ auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> voi
         const auto       value{*decl.value};
         ref              result{};
         if (initializes_fn) {
-            pending_fn_move_only_ = marks_move_only(decl);
+            pending_fn_marks_ = marks_of(decl);
             const auto& fn{ast_.get_as<ast::function_expr>(value)};
             // A module-level declaration's derives are impls of the module's own
             result = out_.decl_at(id).owner ? lower_deriving_function(value, fn, decl)
@@ -351,14 +382,14 @@ auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> voi
         } else {
             if (is_aggregate_value(value)) { pending_type_name_ = name_of(decl.name); }
             pending_pinned_    = pins_struct(decl);
-            pending_move_only_ = marks_move_only(decl);
+            pending_marks_     = marks_of(decl);
             pending_declared_  = keeps_declared_layout(decl);
             if (out_.decl_at(id).owner) { pending_derives_ = nested_derives(decl); }
             result = expr(value);
             pending_derives_.clear();
             pending_type_name_ = {};
             pending_pinned_    = false;
-            pending_move_only_ = false;
+            pending_marks_     = {};
             pending_declared_  = false;
         }
         yields(result, value);
@@ -1022,7 +1053,10 @@ auto generator::lower_attributes(const stdx::option<ast::attribute_list>& attrib
         std::vector<ref> args;
         args.reserve(item.args.size());
         const auto reads_before{param_reads_};
-        for (const auto arg : item.args) { args.emplace_back(expr(arg)); }
+        // A condition for `@[must_release]` is the marked type's, which lowers it with its fields
+        if (item.kind != ast::attribute_kind::MUST_RELEASE) {
+            for (const auto arg : item.args) { args.emplace_back(expr(arg)); }
+        }
         const u32 bits{param_reads_ != reads_before ? flags::ATTR_READS_PARAMS : 0U};
         DISCARD(
             add_pl(tag::attribute,

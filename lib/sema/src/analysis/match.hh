@@ -168,6 +168,9 @@ class match {
                      usize                                  arm,
                      const std::vector<pattern::row_input>& rows,
                      gsl::span<const ref>                   subjects) -> void;
+    // The variants the rows before `row` take whatever they hold
+    [[nodiscard]] static auto covered_before(const std::vector<pattern::row_input>& rows,
+                                             const pattern::row_input& row) -> std::vector<usize>;
     // Notes what arm `arm` captures by value of each temporary the match tests
     [[nodiscard]] auto note_taken(inst_id                                inst,
                                   usize                                  arm,

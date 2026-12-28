@@ -55,6 +55,7 @@ struct excluded_values {
 // The folded result of an `@[...]` list on a declaration or function literal
 struct resolved_attributes {
     bool                           discardable{false};
+    bool                           releases{false}; // `@[releases]`
     stdx::option<ast::inline_mode> inlining{};
     bool                           naked{false};
     bool                           cold{false};    // `@branchHint(.cold)` opens the body

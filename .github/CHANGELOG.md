@@ -2627,3 +2627,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Breaking: a field whose memory is the value's own, by `'self`, is an error in a type without a `drop` to free it (`MISSING_DROP`). The fix that names `'self` is offered only where the type has one
 - `defer std.drop(move x)` in the scope that declares `x` warns as `redundant-drop`, with a fix that removes it (#1676). One in a scope inside that one, which drops `x` sooner, is left alone
 - The language server shows what each `}` drops, in order, with the inlay hint `drops`, off unless `inlayHints` asks for it. A `?` follows a name that is dropped only where nothing moved it first
+- `@[must_release]` on a struct, union or enum makes it an error to let one of its values go (#1652): each is moved on or released on every path, through scope ends, overwrites, `_ =`, `return`, `break`, `?`, `.await` and `yield`. The error, `UNRELEASED_VALUE`, says how the type is released and offers a `defer` where one would do
+    - It implies `@[move_only]`, spreads to whatever holds such a value, and takes a condition so that a container can follow its items. `std.MustRelease` asks whether a type is one
+    - `@[releases]` marks a method that releases through `&mut self`, an interface's method, or a `&mut` parameter
+    - A future or generator that holds such a value where it waits must be released too, as must one with a `defer` that waits. `std.async.retire` lets go of a future polled by hand to its end
+    - An `async fn` given such a value starts its body even when it is cancelled before its first poll, so that the body releases it

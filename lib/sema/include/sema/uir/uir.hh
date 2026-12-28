@@ -278,13 +278,15 @@ enum : u32 {
     AGG_PINNED = 1U << 3, // struct_decl only: `@[pinned]`, never copied out of a place
     AGG_MOVE_ONLY = 1U << 4, // `@[move_only]`, never copied implicitly
     AGG_DECLARED  = 1U << 5, // struct_decl only: `@[layout(.declared)]`, fields in declared order
+    AGG_MUST_RELEASE = 1U << 6, // `@[must_release]`, an error to let go of
 
     // tuple_type, beside `AGG_EXTERN`: its last element spreads a pack, `struct { Ts... }`
     TUPLE_SPREAD = 1U << 1,
 
     // enum_decl
-    NON_EXHAUSTIVE = 1U << 0,
-    ENUM_MOVE_ONLY = 1U << 1, // `@[move_only]`
+    NON_EXHAUSTIVE    = 1U << 0,
+    ENUM_MOVE_ONLY    = 1U << 1, // `@[move_only]`
+    ENUM_MUST_RELEASE = 1U << 2, // `@[must_release]`
 
     // param
     PARAM_COMPTIME         = 1U << 0,
@@ -294,6 +296,7 @@ enum : u32 {
     PARAM_DISCARDED        = 1U << 4,
     PARAM_WRITTEN          = 1U << 5,
     PARAM_ESCAPING         = 1U << 6,
+    PARAM_RELEASES         = 1U << 7,
 
     // slice, range
     INCLUSIVE = 1U << 0,

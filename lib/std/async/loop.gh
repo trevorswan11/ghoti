@@ -211,7 +211,7 @@ const TaskBox = fn<'ev>(comptime F: type): type {
         const destroy = fn(header: ^mut TaskHeader): void {
             let task = @fieldParentPtr(Self, "header", header);
             header.ev.give_back(header.slot);
-            std.mem.drop_in_place(&mut task.future);
+            std.async.retire_in_place(&mut task.future);
             std.mem.drop_in_place(&mut task.output);
             header.ev.alloc.destroy(task);
         };
@@ -573,6 +573,8 @@ pub const Executor = interface {
         let mut cx: Context = .{
             .waker = .{ .ctx = @ptrCast(^mut opaque, @constCast(^*self)), .wake_fn = wake_main },
         };
+        // Polled to its end by then, unless waiting for it failed
+        defer std.async.retire(move future);
         self.main_woken.store(true, .seq_cst);
         loop {
             if (self.main_woken.swap(false, .seq_cst)) {
@@ -660,6 +662,7 @@ pub const Executor = interface {
         future: F,
         owner: Option(^mut Group),
     ): std.Result(^mut TaskBox(F), AllocError) {
+        errdefer std.async.retire(move future);
         let slot = self.take_slot()?;
         let task = match (self.alloc.create(TaskBox(F))) {
             .ok(|made|) => made,

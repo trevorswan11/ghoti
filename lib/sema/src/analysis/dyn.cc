@@ -880,6 +880,9 @@ auto dyn_objects::call_dyn(inst_id              call,
     if (named != methods.end() && lists_discardable(m, named->attrs)) {
         a_.discardable_calls_.insert(call);
     }
+    if (named != methods.end() && lists_attribute(m, named->attrs, ast::attribute_kind::RELEASES)) {
+        a_.releasing_calls_.insert(call);
+    }
 
     record_reader rec{m, m.data_of(slot->func).pl.extra};
     const auto    params{params_of(m, rec.body_field())};

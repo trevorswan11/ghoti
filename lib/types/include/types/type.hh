@@ -511,6 +511,10 @@ struct frame_storage {
     stdx::option<type&> layout{};
     // Splits the body when its layout is first asked for
     std::function<void()> on_demand{};
+    // Whether a `defer` of its body waits, so stopping it may take more polls
+    bool stops_late{false};
+    // Whether its body is being analyzed, which can't be asked for its own layout
+    bool analyzing{false};
 };
 
 struct frame_t {

@@ -77,12 +77,19 @@ constexpr auto FN_FLAGS{std::to_array<std::string_view>({"variadic",
 constexpr auto ATTR_FLAGS{std::to_array<std::string_view>({"reads_params"})};
 constexpr auto IMPL_FLAGS{std::to_array<std::string_view>({"derived", "negative"})};
 constexpr auto AGG_FLAGS{std::to_array<std::string_view>(
-    {"extern", "packed", "opaque", "pinned", "move_only", "declared"})};
+    {"extern", "packed", "opaque", "pinned", "move_only", "declared", "must_release"})};
 constexpr auto TUPLE_FLAGS{std::to_array<std::string_view>({"extern", "spread"})};
 constexpr auto AWAIT_FLAGS{std::to_array<std::string_view>({"", "", "", "", "place", "cleanup"})};
-constexpr auto ENUM_FLAGS{std::to_array<std::string_view>({"non_exhaustive", "move_only"})};
-constexpr auto PARAM_FLAGS{std::to_array<std::string_view>(
-    {"comptime", "comptime_written", "pack", "self", "discarded", "written", "escaping"})};
+constexpr auto ENUM_FLAGS{
+    std::to_array<std::string_view>({"non_exhaustive", "move_only", "must_release"})};
+constexpr auto PARAM_FLAGS{std::to_array<std::string_view>({"comptime",
+                                                            "comptime_written",
+                                                            "pack",
+                                                            "self",
+                                                            "discarded",
+                                                            "written",
+                                                            "escaping",
+                                                            "releases"})};
 constexpr auto RANGE_FLAGS{std::to_array<std::string_view>({"inclusive", "", "", "", "place"})};
 constexpr auto LOOP_FLAGS{
     std::to_array<std::string_view>({"unroll", "do_while", "unwraps", "has_cond"})};
@@ -155,7 +162,8 @@ constexpr std::array STRUCT_DECL{field{U32, "flags", {}, AGG_FLAGS},
                                  field{LIST, "captures", CAPTURE_ITEMS},
                                  field{LIST, "fields", STRUCT_FIELD_ITEMS},
                                  field{LIST, "decls", DECL_ITEMS},
-                                 field{LIST, "derives", DERIVE_ITEMS}};
+                                 field{LIST, "derives", DERIVE_ITEMS},
+                                 field{BODY, "released_when"}};
 constexpr std::array UNION_DECL{field{U32, "flags", {}, AGG_FLAGS},
                                 field{U32, "tag", {}, {}, describe_union_tag},
                                 field{BODY, "tag_type"},
@@ -163,13 +171,15 @@ constexpr std::array UNION_DECL{field{U32, "flags", {}, AGG_FLAGS},
                                 field{LIST, "captures", CAPTURE_ITEMS},
                                 field{LIST, "fields", UNION_FIELD_ITEMS},
                                 field{LIST, "decls", DECL_ITEMS},
-                                field{LIST, "derives", DERIVE_ITEMS}};
+                                field{LIST, "derives", DERIVE_ITEMS},
+                                field{BODY, "released_when"}};
 constexpr std::array ENUM_DECL{field{U32, "flags", {}, ENUM_FLAGS},
                                field{BODY, "underlying"},
                                field{LIST, "captures", CAPTURE_ITEMS},
                                field{LIST, "values", ENUM_VALUE_ITEMS},
                                field{LIST, "decls", DECL_ITEMS},
-                               field{LIST, "derives", DERIVE_ITEMS}};
+                               field{LIST, "derives", DERIVE_ITEMS},
+                               field{BODY, "released_when"}};
 constexpr std::array INTERFACE_DECL{field{LIST, "captures", CAPTURE_ITEMS},
                                     field{BODY, "header"},
                                     field{LIST, "assoc_types", ASSOC_ITEMS},

@@ -201,6 +201,12 @@ pub const drop = fn(value: auto): void {
 /// Determined solely by the compiler and cannot be implemented manually.
 pub const NeedsDrop = interface {};
 
+/// Interface for types that are `@[must_release]` or hold a value that is, so that letting one of
+/// their values go is an error.
+///
+/// Determined solely by the compiler and cannot be implemented manually.
+pub const MustRelease = interface {};
+
 /// Drops the value at `place` where it is, leaving nothing there. The compiler calls it wherever a
 /// value goes out of scope.
 const __ghoti_drop = fn(place: &mut auto): void {
@@ -270,7 +276,14 @@ pub const mem_forget = fn(value: auto): void {
 /// Drops the value at `place` where it is, leaving nothing there. For memory that isn't dropped on
 /// its own, like what a raw pointer reaches, which must not be dropped or read again.
 pub const mem_drop_in_place = fn(place: &mut auto): void {
-    if comptime (@implements(@typeInfo(@TypeOf(place)).reference.child, NeedsDrop)) {
+    const T = @typeInfo(@TypeOf(place)).reference.child;
+    if comptime (@implements(T, MustRelease)) {
+        @compileError(
+            "a value that must be released can't be dropped where it is; take it out " ++
+                "with `std.mem.read` and release it",
+        );
+    }
+    if comptime (@implements(T, NeedsDrop)) {
         __ghoti_drop(place);
     }
 };
@@ -751,6 +764,21 @@ impl(F: type, T: type) Drop for AsyncGenerator(F, T) {
     };
 }
 
+/// Lets go of a `future` or stream that was polled by hand until it finished, or that never began.
+/// One still waiting panics, as it has to be cancelled and waited for.
+pub const retire = fn(future: auto): void {
+    retire_in_place(&mut future);
+};
+
+/// Lets go of the `future` or stream where it is, as `retire` does.
+pub const retire_in_place = fn(future: &mut auto): void {
+    const F = @typeInfo(@TypeOf(future)).reference.child;
+    if comptime (!@implements(F, Future) and !@implements(F, Stream)) {
+        @compileError("only a future or a stream is retired; release any other value");
+    }
+    __ghoti_drop(future);
+};
+
 /// Asynchronous sequence of items produced across polls, as returned by an `async gen fn`.
 pub const Stream = interface {
     Item: type;
@@ -1163,7 +1191,9 @@ impl(Cs: type) Future for ForEnd(Cs) {
 
 /// Creates a future that finalizes `cursors` when exiting a `for (...) |x| .await` loop.
 // NOLINTNEXTLINE(unused) used by sema
-const for_end = fn(cursors: &mut auto): ForEnd(@typeInfo(@TypeOf(cursors)).reference.child) {
+const for_end = fn(
+    @[releases] cursors: &mut auto,
+): ForEnd(@typeInfo(@TypeOf(cursors)).reference.child) {
     return .{ .cursors = cursors, .ended = @splat(false) };
 };
 

@@ -566,7 +566,7 @@ auto lists_attribute(const module_t& m, gsl::span<const inst_id> attrs, ast::att
     });
 }
 
-auto escaping_params(const module_t& m, inst_id func) -> std::vector<usize> {
+auto params_marked(const module_t& m, inst_id func, u32 mark) -> std::vector<usize> {
     std::vector<usize> places;
     if (std::to_underlying(func) == 0 || m.tag_of(func) != tag::func) { return places; }
     record_reader rec{m, m.data_of(func).pl.extra};
@@ -574,7 +574,7 @@ auto escaping_params(const module_t& m, inst_id func) -> std::vector<usize> {
     for (usize i{0}; i < params.size(); ++i) {
         record_reader param{m, m.data_of(params[i]).pl.extra};
         param.skip_str().skip_body().skip_body();
-        if ((param.u32_field() & flags::PARAM_ESCAPING) != 0) { places.emplace_back(i); }
+        if ((param.u32_field() & mark) != 0) { places.emplace_back(i); }
     }
     return places;
 }
@@ -620,21 +620,35 @@ auto comp::entry::is_discardable(instance& fn) -> bool {
     if (!fn.attributes && !fn.sealed && !fn.analyzed && !fn.comptime_only && !fn.bindings.empty()) {
         DISCARD(c_.analyze_body(fn));
     }
+    return says(fn, &sema::resolved_attributes::discardable, lists_discardable);
+}
 
-    if (fn.attributes && fn.attributes->discardable) { return true; }
+auto comp::entry::is_releasing(const instance& fn) -> bool {
+    return says(fn,
+                &sema::resolved_attributes::releases,
+                [](const module_t& m, gsl::span<const inst_id> attrs) {
+                    return lists_attribute(m, attrs, ast::attribute_kind::RELEASES);
+                });
+}
+
+template <typename Lists>
+auto comp::entry::says(const instance& fn,
+                       bool sema::resolved_attributes::* resolved,
+                       const Lists&                      lists) -> bool {
+    if (fn.attributes && (*fn.attributes).*resolved) { return true; }
     const auto& m{*fn.owner->uir};
     const auto& d{m.decl_at(fn.decl)};
     if (!fn.attributes) {
         // A closure's declaration is the one around it, whose attributes aren't its own
-        if (!fn.env && d.attrs_body && lists_discardable(m, m.body(*d.attrs_body))) { return true; }
+        if (!fn.env && d.attrs_body && lists(m, m.body(*d.attrs_body))) { return true; }
         if (std::to_underlying(fn.func) != 0 && m.tag_of(fn.func) == tag::func) {
             record_reader rec{m, m.data_of(fn.func).pl.extra};
             rec.skip_body().skip_body().skip_body().skip_u32().skip_u32();
-            if (lists_discardable(m, rec.body_field())) { return true; }
+            if (lists(m, rec.body_field())) { return true; }
         }
     }
 
-    // An impl's method is discardable when its interface's member is
+    // An impl's method has what its interface's member says
     if (!d.owner || m.tag_of(*d.owner) != tag::impl_decl) { return false; }
     const auto name{m.string(d.name)};
     for (const auto& [key, applied] : c_.impl_instances_) {
@@ -646,9 +660,7 @@ auto comp::entry::is_discardable(instance& fn) -> bool {
         const auto n{c_.nominal_of(*applied->interface)};
         if (!n) { continue; }
         for (const auto& method : comp::dyn{c_}.interface_methods(*n)) {
-            if (method.name == name && lists_discardable(*n->owner->uir, method.attrs)) {
-                return true;
-            }
+            if (method.name == name && lists(*n->owner->uir, method.attrs)) { return true; }
         }
     }
 

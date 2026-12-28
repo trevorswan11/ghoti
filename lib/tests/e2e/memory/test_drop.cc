@@ -601,7 +601,7 @@ TEST_CASE("A `for` that takes the items of an array drops each once, at compile 
         CHECK(logs_either_way(fmt::format("{}{} note(l, 9);", three, loop), expected));
     }};
     run("for (move xs) |x| { _ = &x; }", 1'239);
-    run("for (move xs) |x| { take(move x); }", 5'129);
+    run("for (move xs) |x| { take(move x); }", 5'162'739);
     run("for (move xs, 0..) |x, i| { _ = &x; if (i == 1) break; }", 1'239);
     run("for (move xs, 0..) |x, i| { _ = &x; if (i == 1) return; }", 123);
     run("for (move xs) |_| {}", 1'239);

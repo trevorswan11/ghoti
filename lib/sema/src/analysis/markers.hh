@@ -18,11 +18,12 @@ namespace ghoti::sema::analysis::comp {
 
 // `builtin`'s interfaces the compiler answers from what a type is made of
 enum class marker : u8 {
-    SEND,  // may be moved to another thread
-    SYNC,  // a `&T` may be used from two threads at once
-    OWNED, // holds no reference, so it can outlive what made it
-    COPY,  // copied by a by-value use, which no impl can say
-    DROPS, // has something to release as it goes away, which no impl says of it by this name
+    SEND,         // may be moved to another thread
+    SYNC,         // a `&T` may be used from two threads at once
+    OWNED,        // holds no reference, so it can outlive what made it
+    COPY,         // copied by a by-value use, which no impl can say
+    DROPS,        // has something to release as it goes away, which no impl says of it by this name
+    MUST_RELEASE, // is an error to let go of, which only `@[must_release]` says
 };
 
 class markers {
@@ -82,8 +83,8 @@ class markers {
     // What keeps `target` from being copied, by what it is or by what it holds
     [[nodiscard]] auto copy_obstacle(types::type& target, inquiry& q)
         -> result<stdx::option<std::string>>;
-    // What keeps `target` from having something to drop
-    [[nodiscard]] auto drop_obstacle(types::type& target, inquiry& q)
+    // What keeps `target` from having something to drop, or from being released by hand
+    [[nodiscard]] auto drop_obstacle(types::type& target, marker what, inquiry& q)
         -> result<stdx::option<std::string>>;
     // Resolves the fields of everything `target` holds by value, which a copy would copy too
     [[nodiscard]] auto resolve_held(types::type& target) -> result<void>;

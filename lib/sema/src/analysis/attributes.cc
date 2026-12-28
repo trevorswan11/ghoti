@@ -307,6 +307,7 @@ auto attributes::fold_attributes(gsl::span<const inst_id> body, const attribute_
                 if (mode != ast::inline_mode::DEFAULT) { resolved.inlining = mode; }
             }
             break;
+        case attribute_kind::RELEASES:     resolved.releases = true; break;
         case attribute_kind::NAKED:        resolved.naked = attribute_bool(item); break;
         case attribute_kind::ALIGN:        resolved.alignment = attribute_alignment(item); break;
         case attribute_kind::DEPRECATED:   check_deprecation_message(item); break;
@@ -322,7 +323,8 @@ auto attributes::fold_attributes(gsl::span<const inst_id> body, const attribute_
         // AstGen expands a derive into impls and marks a pinned struct, so they never reach here
         case attribute_kind::DERIVE:
         case attribute_kind::PINNED:
-        case attribute_kind::MOVE_ONLY: break;
+        case attribute_kind::MOVE_ONLY:
+        case attribute_kind::MUST_RELEASE: break;
         // AstGen keeps a `.declared` struct's order; the other layouts have their own syntax
         case attribute_kind::LAYOUT:
             if (const auto variant{attribute_variant(item, item.args.front(), "StructLayout")};

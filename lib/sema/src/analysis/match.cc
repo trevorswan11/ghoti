@@ -2827,6 +2827,21 @@ auto match::note_copied(inst_id                                inst,
     }
 }
 
+auto match::covered_before(const std::vector<pattern::row_input>& rows,
+                           const pattern::row_input&              row) -> std::vector<usize> {
+    std::vector<usize> covered;
+    for (const auto& earlier : rows) {
+        if (&earlier == &row) { break; }
+        const auto& root{*earlier.root};
+        const bool  whole{root.children.empty() || !root.children.front().pattern ||
+                          root.children.front().pattern->kind == pattern::node_kind::WILDCARD};
+        if (!earlier.guarded && root.kind == pattern::node_kind::VARIANT && whole) {
+            covered.emplace_back(root.index);
+        }
+    }
+    return covered;
+}
+
 auto match::note_taken(inst_id                                inst,
                        usize                                  arm,
                        const std::vector<pattern::row_input>& rows,
@@ -2846,9 +2861,11 @@ auto match::note_taken(inst_id                                inst,
             const auto note{[&](usize at, const pattern::node& node) -> result<void> {
                 const auto value{as_inst(subjects[at])};
                 auto       parts{TRY(drops{a_}.captured_parts(node))};
+                const auto left{TRY(drops{a_}.left_by(node, covered_before(rows, row)))};
                 for (auto& subject : scope.subjects) {
                     if (value != subject.value) { continue; }
                     std::ranges::move(parts, std::back_inserter(subject.taken));
+                    if (left) { subject.let_go = left; }
                 }
                 return {};
             }};

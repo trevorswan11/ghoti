@@ -290,6 +290,8 @@ class analyzer {
     struct drop_site {
         inst_id                         at;
         inst_id                         local;
+        // What is dropped there, which may have to be released by hand
+        gsl::not_null<const types::type*> type;
         part_path                       path{};
         // What an assignment writes over, in place of a local's own part
         stdx::option<ref> written{};
@@ -301,7 +303,9 @@ class analyzer {
             WHOLE,
             APART,
         };
-        state                           when{state::ANY};
+        state when{state::ANY};
+        // What the value taken apart still holds there that must be released by hand
+        stdx::option<const types::type&> let_go{};
         stdx::option<gir::segment&>     segment{};
         stdx::option<gir::instruction&> branch{};
     };
@@ -319,6 +323,8 @@ class analyzer {
         inst_id value;
         // The parts of it the arm captured by value, which are the captures' to drop
         std::vector<part_path> taken;
+        // What the arm leaves in it that must be released by hand, if anything
+        stdx::option<const types::type&> let_go{};
     };
     // A name arm `arm` of `construct` binds to a copy of something behind a reference
     struct copied_capture {
@@ -613,6 +619,10 @@ class analyzer {
     // Records that the call being analyzed borrows `arg` for a `&T` parameter, copying nothing
     auto note_borrowed_argument(ref arg) -> void {
         if (calling_) { borrowed_args_.insert(borrowed_key(*calling_, arg)); }
+    }
+    // Records that the call being analyzed releases what `arg` points at
+    auto note_released_argument(ref arg) -> void {
+        if (calling_) { released_args_[*calling_].emplace_back(arg); }
     }
     [[nodiscard]] static auto borrowed_key(inst_id call, ref arg) noexcept -> u64 {
         return (u64{std::to_underlying(call)} << 32U) | std::to_underlying(arg);
@@ -1819,6 +1829,10 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, ast::type_modifier::modifier> receiver_uses_;
     // The `dyn` calls whose interface method is `@[discardable]`
     ankerl::unordered_dense::set<inst_id> discardable_calls_;
+    // The `dyn` calls whose interface method is `@[releases]`
+    ankerl::unordered_dense::set<inst_id> releasing_calls_;
+    // What each call is given for a parameter that is `@[releases]`
+    ankerl::unordered_dense::map<inst_id, std::vector<ref>> released_args_;
     // References to `@[testing]` functions by name, and the callee a call is resolving
     ankerl::unordered_dense::map<inst_id, std::string> testing_refs_;
     stdx::option<inst_id>                              resolving_callee_;

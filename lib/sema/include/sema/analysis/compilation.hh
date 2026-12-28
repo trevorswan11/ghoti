@@ -953,6 +953,8 @@ class compilation {
     usize                                         drop_impls_seen_{0};
     // Whether each type asked about so far has something to drop
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, bool> needs_drop_;
+    // Whether a condition for `@[must_release]` was met while still being evaluated itself
+    bool release_cycle_{false};
     // The targets of the impls being matched right now, whose lists are short of them until then
     std::vector<gsl::not_null<const types::type*>> matching_targets_;
     // How often an impl was passed over because its target was still resolving

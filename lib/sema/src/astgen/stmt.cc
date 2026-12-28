@@ -186,7 +186,7 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
         std::vector<inst_id> value;
         {
             const body_guard guard{*this, value};
-            pending_fn_move_only_ = marks_move_only(decl);
+            pending_fn_marks_ = marks_of(decl);
             yields(lower_deriving_function(*decl.value, *initializes_fn, decl), value_node);
         }
         fill_pl(inst,
@@ -203,7 +203,7 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
             const auto       initializer{*decl.value};
             ref              result{};
             if (const auto fn{ast_.get_as_opt<ast::function_expr>(initializer)}) {
-                pending_fn_move_only_ = marks_move_only(decl);
+                pending_fn_marks_     = marks_of(decl);
                 result                = lower_deriving_function(initializer, *fn, decl);
             } else {
                 if (initializer.any<ast::struct_expr,
@@ -218,7 +218,7 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
                 }
                 // A type declared in a body takes its attributes as a module's does
                 pending_pinned_    = pins_struct(decl);
-                pending_move_only_ = marks_move_only(decl);
+                pending_marks_     = marks_of(decl);
                 pending_declared_  = keeps_declared_layout(decl);
                 pending_derives_   = nested_derives(decl);
                 result             = expr(initializer);
@@ -226,7 +226,7 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
                 pending_type_name_ = {};
                 pending_own_type_.reset();
                 pending_pinned_    = false;
-                pending_move_only_ = false;
+                pending_marks_     = {};
                 pending_declared_  = false;
             }
             yields(result, initializer);
@@ -409,17 +409,17 @@ auto generator::await_value(ast::node_id id, place_result future) -> ref {
 }
 
 auto generator::return_stmt(ast::node_id id, const ast::return_stmt& node) -> void {
-    // A `@[move_only]` function that returns a type marks the aggregate it returns
+    // A `@[move_only]` or `@[must_release]` function marks the aggregate it returns
     const bool returns_aggregate{
         node.expression &&
         node.expression->any<ast::struct_expr, ast::union_expr, ast::enum_expr>()};
-    pending_move_only_ = move_only_returns_ && returns_aggregate;
+    if (returns_aggregate) { pending_marks_ = returned_marks_; }
     if (returns_aggregate && !returned_derives_.empty()) {
         pending_derives_  = returned_derives_;
         derives_returned_ = true;
     }
     const auto value{node.expression ? expr(*node.expression) : to_ref(well_known::void_value)};
-    pending_move_only_ = false;
+    pending_marks_ = {};
     pending_derives_.clear();
     if (!in_function()) {
         report(location_of(id),

@@ -822,11 +822,16 @@ auto calls::call_function(instance&            target,
     }
 
     // A closure handed to a parameter that outlives the call borrows nothing of this frame
-    for (const auto place : escaping_params(*target.owner->uir, target.func)) {
+    for (const auto place : params_marked(*target.owner->uir, target.func, flags::PARAM_ESCAPING)) {
         const auto slot{slot_of_param(target, place)};
         if (slot && *slot < args.size()) {
             TRY(a_.reject_escaping_borrow(args[*slot], a_.comp_.callee_name(target)));
         }
+    }
+
+    for (const auto place : params_marked(*target.owner->uir, target.func, flags::PARAM_RELEASES)) {
+        const auto slot{slot_of_param(target, place)};
+        if (slot && *slot < args.size()) { a_.note_released_argument(args[*slot]); }
     }
 
     return a_.call_following_poly(target, std::move(values), src, through_member);
