@@ -24,10 +24,6 @@ pub(mod) const Poller = struct {
         _ = self;
     };
 
-    pub const deinit = fn(&mut self): void {
-        _ = self;
-    };
-
     pub const arm = fn(
         &mut self,
         fd: i32,

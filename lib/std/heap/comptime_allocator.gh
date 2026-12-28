@@ -67,7 +67,7 @@ const sum_of_squares = fn(allocator: std.mem.Allocator, n: usize): std.Result(us
     for (list.items) |item| {
         total += item;
     }
-    list.deinit();
+    std.drop(move list);
     return .ok(total);
 };
 
@@ -114,17 +114,16 @@ test ComptimeAllocator "create and destroy" {
 
 @[testing] const joined = fn(allocator: std.mem.Allocator): std.Result([]u8, std.AnyError) {
     let parts: [3][]u8 = .{ "a", "bc", "def" };
-    return .ok(std.mem.join(u8, allocator, "/", parts[..])?.items);
+    return .ok(std.mem.join(u8, allocator, "/", parts[..])?.into_owned_slice());
 };
 
 @[testing] const duped = fn(allocator: std.mem.Allocator): std.Result([:0]u8, std.AnyError) {
     let mut plain = allocator.dupe(u8, "hey")?;
-    defer plain.deinit();
-    return .ok(allocator.dupeZ(u8, plain.items)?.items);
+    return .ok(allocator.dupeZ(u8, plain.items)?.into_owned_slice());
 };
 
 @[testing] const printed = fn(allocator: std.mem.Allocator): std.Result([]u8, std.AnyError) {
-    return .ok(std.fmt.alloc_print(allocator, "{} + {} = {}", 2, 40, 42)?.items);
+    return .ok(std.fmt.alloc_print(allocator, "{} + {} = {}", 2, 40, 42)?.into_owned_slice());
 };
 
 test ComptimeAllocator "std's allocating functions run at compile time" {
@@ -156,7 +155,7 @@ const squares_kept = fn(allocator: std.mem.Allocator, n: u32): std.Result(u64, s
     }
     let seven: u32 = 7;
     total += *map.get(&seven).unwrap() * 1000;
-    map.deinit();
+    std.drop(move map);
     return .ok(total);
 };
 
@@ -167,7 +166,7 @@ const distinct = fn(allocator: std.mem.Allocator, values: []u32): std.Result(usi
         _ = set.insert(v)?;
     }
     let n = set.len();
-    set.deinit();
+    std.drop(move set);
     return .ok(n);
 };
 
@@ -191,7 +190,9 @@ const value_of = fn(allocator: std.mem.Allocator, key: u32): std.Result(&u64, st
         _ = map.insert(i, @as(u64, i) * 100)?;
     }
     // The map is only made at compile time, whose memory a `const` keeps
-    return .ok(map.get(&key).unwrap()); // NOLINT(regions)
+    let found: ^u64 = ^*map.get(&key).unwrap();
+    std.mem.forget(move map);
+    return .ok(@refFromPtr(found));
 };
 
 test ComptimeAllocator "a value in a HashMap's table is kept in a const" {
@@ -224,7 +225,7 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
     _ = map.insert("while", .while)?;
     _ = map.insert("fn", .fn)?;
     _ = map.insert("return", .return)?;
-    return .ok(map.frozen()); // NOLINT(regions)
+    return .ok((move map).into_frozen());
 };
 
 @[testing] const KEYWORDS = keywords_of(std.heap.comptime_allocator).unwrap();
@@ -261,7 +262,7 @@ test ComptimeAllocator "a HashMap built at compile time is a const searched at r
             _ = set.insert(n)?;
         }
     }
-    return .ok(set.frozen());
+    return .ok((move set).into_frozen());
 };
 
 test ComptimeAllocator "a HashSet built at compile time is a const searched at runtime" {

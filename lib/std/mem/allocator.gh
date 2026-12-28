@@ -540,10 +540,10 @@ test Allocator "crosses threads as a handle" {
 
             let mut d = a.dupe(u8, "ghoti")?;
             sites.dupe = self.last_alloc;
-            d.deinit();
+            std.drop(move d);
             let mut z = a.dupeZ(u8, "ghoti")?;
             sites.dupeZ = self.last_alloc;
-            z.deinit();
+            std.drop(move z);
 
             let layout: Layout = .from_size_align(24uz + variant, 16);
             let l = a.alloc_layout(layout)?;
@@ -630,12 +630,12 @@ test Allocator "crosses threads as a handle" {
         let a = state.allocator();
         let mut z = a.dupeZ(u8, "abc")?;
         testing.expect_equal(state.allocated_bytes, 4uz)?;
-        z.deinit();
+        std.drop(move z);
         testing.expect_equal(state.freed_bytes, 4uz)?;
 
         let mut empty = a.dupeZ(u8, "")?;
         testing.expect_equal(empty.items.len, 0uz)?;
-        empty.deinit();
+        std.drop(move empty);
         testing.expect(
             state.allocated_bytes == state.freed_bytes,
             "empty dupeZ still owns its terminator",
@@ -738,9 +738,8 @@ test Allocator "crosses threads as a handle" {
         let empty: []u8 = "";
         let mut d = a.dupe(u8, empty)?;
         testing.expect_equal(d.items.len, 0uz)?;
-        d.deinit();
 
-        let r = a.realloc(d.items, 0uz)?;
+        let r = a.realloc(d.into_owned_slice(), 0uz)?;
         testing.expect_equal(r.len, 0uz)?;
 
         testing.expect(!state.has_induced_failure, "nothing reached the implementation")?;

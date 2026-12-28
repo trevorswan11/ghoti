@@ -2617,3 +2617,11 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a vector filled lane by lane in a loop was reported as read before it held a value
 - Breaking: `Allocator.alloc(T, n)` is refused for a `T` that has something to release, since assigning to an item of new memory would drop whatever the memory held. `alloc_uninit(T, n)` gives a pointer to write through, which drops nothing (#1674)
 - Fixed: `std.mem.swap_nonoverlapping` couldn't swap items that are slices, and swapped the insides of ones that are arrays
+- Breaking: std's types release themselves (#1675). `ArrayList`, `Box`, the hash tables, `Arc`, `Weak`, channels, lock guards, `File`, sockets, pipes, `Pool`, the event loops, `ArenaAllocator` and `GeneralPurposeAllocator` implement `std.Drop`. Delete each `defer x.deinit()`, and write an early one as `std.drop(move x)`
+    - `std.Deinit`, `@[derive(std.Deinit)]`, `std.release`, `std.Borrowed` and `std.needs_deinit` are gone. `@implements(T, std.NeedsDrop)` asks whether a type has something to release, and `std.mem.drop_in_place` and `std.mem.drop_items` drop what raw memory holds
+    - A guard's `unlock(self)` takes the guard, so `is_held` is gone. `close(self)` on a file, a socket and a pipe end takes it and returns the error that going out of scope ignores
+    - `std.io.stdin`, `stdout` and `stderr` give a `std.io.StdStream`, which is never closed, in place of a `std.io.File`
+    - `GeneralPurposeAllocator.finish` replaces its `deinit` and still says whether anything leaked. One that goes out of scope reports its leaks too
+    - `@[derive(std.Clone)]` copies the fields that a by-value use copies and clones the rest. It is refused for a type with a `drop` of its own
+    - `HashMap.into_frozen` and `HashSet.into_frozen` give up a map or a set built at compile time and keep its table in a `const`
+- Breaking: a field whose memory is the value's own, by `'self`, is an error in a type without a `drop` to free it (`MISSING_DROP`). The fix that names `'self` is offered only where the type has one

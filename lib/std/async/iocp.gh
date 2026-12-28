@@ -123,13 +123,6 @@ pub(mod) const Poller = struct {
         return .{ .port = .none };
     };
 
-    pub const deinit = fn(&mut self): void {
-        if (self.port) |port| {
-            _ = win32.close(port);
-            win32.winsock_end();
-        }
-    };
-
     /// Wakes an in-progress (or subsequent) `wait` call. Safe to call from any thread.
     pub const nudge = fn(&self): void {
         if (self.port) |port| win32.post(port);
@@ -192,3 +185,12 @@ pub(mod) const Poller = struct {
         return .ok;
     };
 };
+
+impl std.Drop for Poller {
+    pub const drop = fn(&mut self): void {
+        if (self.port) |port| {
+            _ = win32.close(port);
+            win32.winsock_end();
+        }
+    };
+}

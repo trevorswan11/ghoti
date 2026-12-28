@@ -37,13 +37,13 @@ pub const MutexOver = fn(comptime T: type, comptime L: type): type where L: Lock
         /// without calling `unlock` leaves the mutex locked permanently.
         pub const lock = fn(&self): Guard {
             self.raw.lock();
-            return .{ .raw = ^self.raw, .value = ^mut self.value, .held = true };
+            return .{ .raw = ^self.raw, .value = ^mut self.value };
         };
 
         /// Attempts to acquire the lock without blocking, returning a guard on success.
         pub const try_lock = fn(&self): std.Option(Guard) {
             if (!self.raw.try_lock()) return .none;
-            return .some(.{ .raw = ^self.raw, .value = ^mut self.value, .held = true });
+            return .some(.{ .raw = ^self.raw, .value = ^mut self.value });
         };
 
         /// Returns a mutable reference to the inner value without locking (safe via `&mut self`).
@@ -53,7 +53,7 @@ pub const MutexOver = fn(comptime T: type, comptime L: type): type where L: Lock
 
         /// Consumes the mutex and returns its inner value.
         pub const into_inner = fn(self): T {
-            return std.mem.read(&self.value);
+            return move self.value;
         };
     };
 };
@@ -62,12 +62,6 @@ pub const MutexOver = fn(comptime T: type, comptime L: type): type where L: Lock
 impl(T: type, L: type) std.Sync for MutexOver(T, L) where T: std.Send, L: Lock + std.Sync {}
 
 impl(T: type, L: type) std.Send for MutexOver(T, L) where T: std.Send, L: Lock + std.Send {}
-
-impl(T: type, L: type) std.Deinit for MutexOver(T, L) where T: std.Deinit, L: Lock {
-    pub const deinit = fn(&mut self): void {
-        self.value.deinit();
-    };
-}
 
 /// RAII-style guard representing a held `MutexOver(T, L)`.
 ///
@@ -78,29 +72,18 @@ impl(T: type, L: type) std.Deinit for MutexOver(T, L) where T: std.Deinit, L: Lo
     return struct {
         pub(mod) raw: ^L,
         value: ^mut T,
-        pub(mod) held: bool,
 
         /// Type of the protected value.
         pub const Value = T;
 
         /// Returns a mutable reference to the protected value while the guard is held.
         pub const get = fn(&mut self): &mut T {
-            if (@runtimeSafety() and !self.held) {
-                @panic("a guard was asked for its value after it let go of the lock");
-            }
             return @refFromPtr(self.value);
         };
 
-        /// Releases the lock if this guard still holds it.
-        pub const unlock = fn(&mut self): void {
-            if (!self.held) return;
-            self.held = false;
-            self.raw.unlock();
-        };
-
-        /// Returns whether this guard still holds the lock.
-        pub const is_held = fn(&self): bool {
-            return self.held;
+        /// Releases the lock now, before the guard's scope ends.
+        pub const unlock = fn(self): void {
+            _ = self;
         };
     };
 };
@@ -113,9 +96,9 @@ impl(T: type, L: type) std.Sync for MutexGuard(T, L) where T: std.Sync, L: Lock 
 // Guards borrow the mutex that created them.
 impl(T: type, L: type) !std.Owned for MutexGuard(T, L) where L: Lock {}
 
-impl(T: type, L: type) std.Deinit for MutexGuard(T, L) where L: Lock {
-    pub const deinit = fn(&mut self): void {
-        self.unlock();
+impl(T: type, L: type) std.Drop for MutexGuard(T, L) where L: Lock {
+    pub const drop = fn(&mut self): void {
+        self.raw.unlock();
     };
 }
 
@@ -124,16 +107,11 @@ impl(T: type, L: type) std.Deinit for MutexGuard(T, L) where L: Lock {
 test MutexOver "gives its value to one guard at a time" {
     let counter: Spun = .new(40);
     let mut guard = counter.lock();
-    testing.expect(guard.is_held())?;
     guard.get() += 2;
     testing.expect(counter.try_lock().is_none(), "the lock is held")?;
     guard.unlock();
-    testing.expect(!guard.is_held())?;
-    // Repeated `unlock` is safe (matches explicit unlock followed by `defer`).
-    guard.unlock();
 
     let mut second = testing.expect_some(counter.try_lock())?;
-    defer second.unlock();
     testing.expect_equal(*second.get(), 42)?;
 }
 
@@ -172,10 +150,9 @@ test MutexOver "releases what its value owns" {
     let mut names: MutexOver(std.ArrayList(u32), std.sync.SpinLock) = .new(.new(testing.allocator));
     {
         let mut guard = names.lock();
-        defer guard.unlock();
         guard.get().push(7)?;
     }
-    names.deinit();
+    std.drop(move names);
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -191,7 +168,6 @@ test MutexOver "releases what its value owns" {
         const EACH = testing.scaled(10000, 250000);
         {
             let mut guard = shared.lock();
-            defer guard.unlock();
             guard.get() = 0;
         }
         let mut running: [THREADS]std.Option(std.Thread(void)) = @splat(.none);
@@ -201,7 +177,6 @@ test MutexOver "releases what its value owns" {
                 fn(): void {
                     for (0..EACH) |_| {
                         let mut guard = shared.lock();
-                        defer guard.unlock();
                         guard.get() += 1;
                     }
                 },
@@ -212,7 +187,6 @@ test MutexOver "releases what its value owns" {
             (std.mem.replace(&mut running[i], .none).unwrap()).join();
         }
         let mut guard = shared.lock();
-        defer guard.unlock();
         testing.expect_equal(*guard.get(), THREADS * EACH)?;
     }
 
@@ -226,7 +200,6 @@ test MutexOver "releases what its value owns" {
                     _ = s.spawn(fn(): void |&total| {
                         for (0..EACH) |_| {
                             let mut guard = total.lock();
-                            defer guard.unlock();
                             guard.get() += 1;
                         }
                     })?;
@@ -235,7 +208,6 @@ test MutexOver "releases what its value owns" {
             },
         )?;
         let mut guard = total.lock();
-        defer guard.unlock();
         testing.expect_equal(*guard.get(), 4 * EACH)?;
     }
 
@@ -250,13 +222,11 @@ test MutexOver "releases what its value owns" {
             fn(run: &mut explorer.Run): void |&counter| {
                 {
                     let mut guard = counter.lock();
-                    defer guard.unlock();
                     guard.get() = 0;
                 }
                 for (0..2) |_| {
                     _ = run.spawn(fn(): void |&counter| {
                         let mut guard = counter.lock();
-                        defer guard.unlock();
                         let seen = *guard.get();
                         explorer.pause();
                         guard.get() = seen + 1;
@@ -270,13 +240,11 @@ test MutexOver "releases what its value owns" {
                     guard.unlock();
                 } else {
                     let mut guard = counter.lock();
-                    defer guard.unlock();
                     guard.get() += 1;
                 }
             },
         )?;
         let mut guard = counter.lock();
-        defer guard.unlock();
         testing.expect_equal(*guard.get(), 3)?;
     }
 }

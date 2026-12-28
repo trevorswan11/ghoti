@@ -3,10 +3,33 @@ import std;
 
 const Result = std.Result;
 const Error = std.io.Error;
-const File = std.io.File;
+
+/// One of the process's standard streams, as `stdin`, `stdout` and `stderr` give.
+///
+/// The process owns the stream rather than any value of this type, so unlike a `std.io.File` it is
+/// copied freely and never closed.
+pub const StdStream = struct { handle: std.os.Handle };
+
+impl std.io.Reader for StdStream {
+    const Error = std.io.Error;
+    pub const read = fn(&mut self, buf: []mut u8): Result(usize, Error) {
+        return std.os.read(self.handle, buf).map_err(Error.from_os);
+    };
+}
+
+impl std.io.Writer for StdStream {
+    const Error = std.io.Error;
+    pub const write = fn(&mut self, bytes: []u8): Result(usize, Error) {
+        return std.os.write(self.handle, bytes).map_err(Error.from_os);
+    };
+}
+
+impl std.Send for StdStream {}
+
+impl std.Sync for StdStream {}
 
 /// Returns the standard output stream (infallible on POSIX).
-pub const stdout = fn(): Result(File, Error) {
+pub const stdout = fn(): Result(StdStream, Error) {
     return match (std.os.stdout()) {
         .ok(|h|) => .ok(.{ .handle = h }),
         .err(|e|) => .err(.from_os(e)),
@@ -14,7 +37,7 @@ pub const stdout = fn(): Result(File, Error) {
 };
 
 /// Returns the standard input stream (infallible on POSIX).
-pub const stdin = fn(): Result(File, Error) {
+pub const stdin = fn(): Result(StdStream, Error) {
     return match (std.os.stdin()) {
         .ok(|h|) => .ok(.{ .handle = h }),
         .err(|e|) => .err(.from_os(e)),
@@ -22,7 +45,7 @@ pub const stdin = fn(): Result(File, Error) {
 };
 
 /// Returns the standard error stream (infallible on POSIX).
-pub const stderr = fn(): Result(File, Error) {
+pub const stderr = fn(): Result(StdStream, Error) {
     return match (std.os.stderr()) {
         .ok(|h|) => .ok(.{ .handle = h }),
         .err(|e|) => .err(.from_os(e)),
@@ -33,14 +56,14 @@ const FmtError = std.fmt.Error;
 
 /// Formats `fmt` with `args` into `stream`, optionally followed by a newline.
 const write_formatted = fn(
-    stream: Result(File, Error),
+    stream: Result(StdStream, Error),
     comptime newline: bool,
     comptime fmt: []u8,
     args...,
 ): Result(void, FmtError) {
     let mut f = move stream?;
     let mut scratch: [512]u8 = undefined;
-    let mut buffered: std.io.BufferedWriter(File) = .{ .inner = &mut f, .buf = scratch[..] };
+    let mut buffered: std.io.BufferedWriter(StdStream) = .{ .inner = &mut f, .buf = scratch[..] };
     std.fmt.format(&mut buffered, fmt, args...)?;
     if comptime (newline) {
         let w: &mut dyn std.io.Writer = &mut buffered;

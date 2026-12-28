@@ -28,6 +28,7 @@ pub const CountingWriter = counting.CountingWriter;
 
     pub const File = file.File;
 
+    pub const StdStream = stdio.StdStream;
     pub const stdout = stdio.stdout;
     pub const stdin = stdio.stdin;
     pub const stderr = stdio.stderr;

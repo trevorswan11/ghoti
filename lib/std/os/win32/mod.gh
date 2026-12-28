@@ -1006,8 +1006,8 @@ pub const socket = fn(family: u16, kind: u32): R(Socket) {
     return if (s == INVALID_SOCKET) .err(wsa_errno()) else .ok(s);
 };
 
-pub const close_socket = fn(s: Socket): void {
-    _ = closesocket(s);
+pub const close_socket = fn(s: Socket): R(void) {
+    return if (closesocket(s) == SOCKET_ERROR) .err(wsa_errno()) else .ok;
 };
 
 pub const bind = fn(s: Socket, addr: ^opaque, len: u32): R(void) {

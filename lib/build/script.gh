@@ -48,7 +48,6 @@ pub const Run = struct {
             path,
             .{ .access = .write, .create = true, .truncate = true },
         )?;
-        defer file.close();
         return file.write_all(contents);
     };
 

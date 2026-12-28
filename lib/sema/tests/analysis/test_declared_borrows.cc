@@ -42,9 +42,14 @@ pub const List = struct {
     items: []'self mut u8,
 
     pub const all = fn(&self): []u8 { return self.items; };
-    pub const take = fn(self): []mut u8 { return self.items; };
+    pub const take = fn(self): []mut u8 {
+        let items = self.items;
+        builtin.mem_forget(move self);
+        return items;
+    };
     pub const cut = fn(&mut self): void { self.items = self.items[1..]; };
 };
+impl builtin.Drop for List { pub const drop = fn(&mut self): void { _ = self; }; }
 const made = fn(items: []mut u8): List { return .{ .items = items }; };
 const text = fn(s: []u8): void { _ = s; };
 )"};
@@ -56,9 +61,9 @@ const text = fn(s: []u8): void { _ = s; };
 } // namespace
 
 TEST_CASE("A field that borrows and names no region warns, and either fix settles it") {
-    const auto [source,
-                declared,
-                owned]{GENERATE(table<std::string_view, std::string_view, std::string_view>({
+    const auto [plain,
+                plain_declared,
+                plain_owned]{GENERATE(table<std::string_view, std::string_view, std::string_view>({
         {"pub const S = struct { p: &i32 }; pub let s: S = undefined;",
          "pub const S = struct<'r> { p: &'r i32 }; pub let s: S = undefined;",
          "pub const S = struct { p: &'self i32 }; pub let s: S = undefined;"},
@@ -87,17 +92,34 @@ TEST_CASE("A field that borrows and names no region warns, and either fix settle
          "pub const L = fn(comptime T: type): type { return struct { p: []'self T }; }; pub let s: "
          "L(u8) = undefined;"},
     }))};
-    CAPTURE(source);
-    CHECK(warned(source) == std::vector{error::MISSING_REGION});
+    CAPTURE(plain);
+    // Only a type with a `drop` can own memory, so only one is offered `'self`
+    const auto unowned{analyzed(plain)};
+    helpers::check_errors<sema::diagnostic>(unowned.errors);
+    REQUIRE(unowned.warnings.size() == 1);
+    CHECK(unowned.warnings.begin()->get_error() == error::MISSING_REGION);
+    REQUIRE(unowned.warnings.begin()->get_fixes().size() == 1);
+    CHECK(helpers::edited(plain, unowned.warnings.begin()->get_fixes()[0].edits) == plain_declared);
+    CHECK(warned(plain_declared).empty());
+
+    const auto dropped{[&](std::string_view program) {
+        const bool generic{plain.contains("L(u8)")};
+        return fmt::format("{} impl{} builtin.Drop for {} {{ pub const drop = fn(&mut self): void "
+                           "{{ _ = self; }}; }}",
+                           program,
+                           generic ? "(T: type)" : "",
+                           generic ? "L(T)" : "S");
+    }};
+    const auto source{dropped(plain)};
     const auto found{analyzed(source)};
     helpers::check_errors<sema::diagnostic>(found.errors);
     REQUIRE(found.warnings.size() == 1);
     const auto& fixes{found.warnings.begin()->get_fixes()};
     REQUIRE(fixes.size() == 2);
-    CHECK(helpers::edited(source, fixes[0].edits) == declared);
-    CHECK(helpers::edited(source, fixes[1].edits) == owned);
-    CHECK(warned(declared).empty());
-    CHECK(warned(owned).empty());
+    CHECK(helpers::edited(source, fixes[0].edits) == dropped(plain_declared));
+    CHECK(helpers::edited(source, fixes[1].edits) == dropped(plain_owned));
+    CHECK(warned(dropped(plain_declared)).empty());
+    CHECK(warned(dropped(plain_owned)).empty());
 }
 
 TEST_CASE("A field of a type parameter, a raw pointer or a value needs no region") {
@@ -222,6 +244,17 @@ const List = fn(comptime T: type): type { return struct { items: []'self mut T, 
 const Deep = struct { rows: []'self []'self u8, one: &'self i32 };
 const Word = struct<'r> { text: []'r u8 };
 const Mixed = struct<'r> { own: []'self u8, lent: []'r u8 };
+const Rows = struct { p: [2][]'self u8 };
+const Tupled = struct { p: struct { []'self u8, i32 } };
+const Lent = struct { p: [2][]'self []u8 };
+const Half = struct { p: struct { []'self u8, []u8 } };
+impl(T: type) builtin.Drop for List(T) { pub const drop = fn(&mut self): void { _ = self; }; }
+impl builtin.Drop for Deep { pub const drop = fn(&mut self): void { _ = self; }; }
+impl builtin.Drop for Mixed { pub const drop = fn(&mut self): void { _ = self; }; }
+impl builtin.Drop for Rows { pub const drop = fn(&mut self): void { _ = self; }; }
+impl builtin.Drop for Tupled { pub const drop = fn(&mut self): void { _ = self; }; }
+impl builtin.Drop for Lent { pub const drop = fn(&mut self): void { _ = self; }; }
+impl builtin.Drop for Half { pub const drop = fn(&mut self): void { _ = self; }; }
 comptime {
     @assert(@implements(List(u8), Owned));
     @assert(@implements(List(List(u8)), Owned));
@@ -229,10 +262,10 @@ comptime {
     @assert(!@implements(List([]u8), Owned));
     @assert(!@implements(List(Word), Owned));
     @assert(!@implements(Mixed, Owned));
-    @assert(@implements(struct { p: [2][]'self u8 }, Owned));
-    @assert(@implements(struct { p: struct { []'self u8, i32 } }, Owned));
-    @assert(!@implements(struct { p: [2][]'self []u8 }, Owned));
-    @assert(!@implements(struct { p: struct { []'self u8, []u8 } }, Owned));
+    @assert(@implements(Rows, Owned));
+    @assert(@implements(Tupled, Owned));
+    @assert(!@implements(Lent, Owned));
+    @assert(!@implements(Half, Owned));
 }
 )");
 }

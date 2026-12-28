@@ -182,8 +182,8 @@ TEST_CASE("A `&dyn I` field needs one region, and one held by value its own") {
     helpers::check_errors<sema::diagnostic>(inner.errors);
     REQUIRE(inner.warnings.size() == 1);
     const auto& fixes{inner.warnings.begin()->get_fixes()};
-    REQUIRE(fixes.size() == 2);
-    for (const auto& fix : fixes) { CHECK(warned(helpers::edited(argument, fix.edits)).empty()); }
+    REQUIRE(fixes.size() == 1);
+    CHECK(warned(helpers::edited(argument, fixes[0].edits)).empty());
 }
 
 } // namespace ghoti::tests

@@ -218,6 +218,16 @@ TEST_CASE("What a cancelled wait drops is still lent on the way past it") {
     CHECK(found.warnings.empty());
 }
 
+TEST_CASE("Memory a value says is its own needs a `drop` to free it") {
+    helpers::expect_diagnostics("pub const List = struct { items: []'self mut u8 };\n"
+                                "pub let LIST: List = undefined;\n",
+                                sema::diagnostic{error::MISSING_DROP, std::pair{0UZ, 17UZ}});
+    helpers::expect_accepted("pub const List = struct { items: []'self mut u8 };\n"
+                             "impl builtin.Drop for List {\n"
+                             "    pub const drop = fn(&mut self): void { _ = self; };\n}\n"
+                             "pub let LIST: List = undefined;\n");
+}
+
 TEST_CASE("Capturing a part by value from behind a reference copies it") {
     constexpr auto COPY{error::MOVE_ONLY_COPY};
     rejects("pub const run = fn(o: &builtin.Option(File)): i32 {\n"

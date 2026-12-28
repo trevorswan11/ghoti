@@ -184,10 +184,10 @@ const Shared = struct<'r> {
     count: usize,
 
     /// Decision log for the current schedule; the first `known` entries are fixed.
-    path: []'self mut Choice,
+    path: std.Box([]Choice),
     at: usize,
     known: usize,
-    trace: []'self mut Step,
+    trace: std.Box([]Step),
     steps: usize,
     preemptions: u32,
     spurious: u32,
@@ -229,7 +229,7 @@ const Shared = struct<'r> {
         if (count <= 1 or self.draining) return 0;
         let mut taken: usize = 0;
         if (self.at < self.known) {
-            let decided = self.path[self.at];
+            let decided = self.path.items[self.at];
             taken = decided.taken;
             if (taken >= count or (decided.count != 0 and decided.count != count)) {
                 self.fail(.bad_schedule, "the schedule doesn't fit what the threads did");
@@ -238,7 +238,7 @@ const Shared = struct<'r> {
         } else if (self.options.mode == .random) {
             taken = self.random.below(usize, count);
         }
-        self.path[self.at] = .{ .taken = @intCast(u8, taken), .count = @intCast(u8, count) };
+        self.path.items[self.at] = .{ .taken = @intCast(u8, taken), .count = @intCast(u8, count) };
         self.at += 1;
         return taken;
     };
@@ -246,11 +246,11 @@ const Shared = struct<'r> {
     /// Advances depth-first to the next unexplored schedule. Returns false when exhausted.
     const advance = fn(&mut self): bool {
         let mut len = self.at;
-        while (len > 0 and self.path[len - 1].taken + 1 == self.path[len - 1].count) {
+        while (len > 0 and self.path.items[len - 1].taken + 1 == self.path.items[len - 1].count) {
             len -= 1;
         }
         if (len == 0) return false;
-        self.path[len - 1].taken += 1;
+        self.path.items[len - 1].taken += 1;
         self.known = len;
         return true;
     };
@@ -384,8 +384,8 @@ const Shared = struct<'r> {
     };
 
     const record = fn(&mut self, id: usize, op: Op): void {
-        if (self.steps < self.trace.len) {
-            self.trace[self.steps] = .{ .thread = @intCast(u8, id), .op = op };
+        if (self.steps < self.trace.items.len) {
+            self.trace.items[self.steps] = .{ .thread = @intCast(u8, id), .op = op };
         }
     };
 
@@ -475,16 +475,18 @@ const Shared = struct<'r> {
     const add = fn(&mut self, f: impl Fn(): void): std.Option(usize) {
         if (self.count == MAX_THREADS) @panic("an exploration runs at most `MAX_THREADS` threads");
         let id = self.count;
-        let carried: Carried(@TypeOf(f)) = .{ .value = move f };
+        let carried: Carried(std.Option(@TypeOf(f))) = .{ .value = .some(move f) };
         let place: Carried(^mut Shared) = .{ .value = ^mut *self };
         let started = std.thread.spawn(
             self.allocator,
-            fn(): void |move carried, place, id| {
+            fn(): void |move mut carried, place, id| {
                 let shared = place.value;
                 active = shared;
                 me = id;
                 take(&shared.baton, @intCast(u32, id));
-                carried.value();
+                if (carried.value) |&run| (*run)();
+                // What `f` holds is let go while this thread still has its turn
+                carried.value = .none;
                 shared.finish(id);
             },
             .{ .stack_size = self.options.stack_size },
@@ -493,7 +495,9 @@ const Shared = struct<'r> {
             self.fail(.spawn_failed, "the OS gave no thread to run on");
             return .none;
         }
-        self.threads[id] = .{
+        // The slot holds nothing yet, so nothing in it is dropped
+        let slot = ^mut self.threads[id];
+        *slot = .{
             .status = .runnable,
             .word = 0,
             .target = 0,
@@ -513,7 +517,7 @@ const Shared = struct<'r> {
         let mut scratch: [32]u8 = @splat(0);
         let mut filled: usize = 0;
         for (0..self.at) |i| {
-            if (self.path[i].taken == 0) continue;
+            if (self.path.items[i].taken == 0) continue;
             let written = self.pair(&mut scratch, i);
             if (filled + written.len + 1 > text.len) return .none;
             if (filled > 0) {
@@ -527,7 +531,7 @@ const Shared = struct<'r> {
     };
 
     const pair = fn<'a>(&self, scratch: &'a mut [32]u8, i: usize): []'a u8 {
-        return std.fmt.buf_print(scratch[..], "{}.{}", i, self.path[i].taken).unwrap_or("");
+        return std.fmt.buf_print(scratch[..], "{}.{}", i, self.path.items[i].taken).unwrap_or("");
     };
 
     /// Parses a schedule string from `describe` into `self.path`. Returns false if malformed.
@@ -541,11 +545,11 @@ const Shared = struct<'r> {
             let .some(|dot|) = std.mem.find(u8, .scalar, entry, '.') else return false;
             let .ok(|index|) = std.fmt.parse_int(usize, entry[..dot], 10) else return false;
             let .ok(|taken|) = std.fmt.parse_int(u8, entry[dot + 1..], 10) else return false;
-            if (index >= self.path.len or index < self.known) return false;
+            if (index >= self.path.items.len or index < self.known) return false;
             for (self.known..index) |i| {
-                self.path[i] = .{ .taken = 0, .count = 0 };
+                self.path.items[i] = .{ .taken = 0, .count = 0 };
             }
-            self.path[index] = .{ .taken = taken, .count = 0 };
+            self.path.items[index] = .{ .taken = taken, .count = 0 };
             self.known = index + 1;
         }
         return true;
@@ -563,7 +567,7 @@ const Shared = struct<'r> {
         let mut scratch: [32]u8 = @splat(0);
         let mut first = true;
         for (0..self.at) |i| {
-            if (self.path[i].taken == 0) continue;
+            if (self.path.items[i].taken == 0) continue;
             _ = std.io.eprint("{}{}", if (first) "" else ",", self.pair(&mut scratch, i));
             first = false;
         }
@@ -574,11 +578,15 @@ const Shared = struct<'r> {
                 failure.abandoned,
             );
         }
-        let end = @min(self.steps, self.trace.len);
+        let end = @min(self.steps, self.trace.items.len);
         let start = if (end > SHOWN_STEPS) end - SHOWN_STEPS else 0;
         _ = std.io.eprint("  the last steps, as thread:step:");
         for (start..end) |i| {
-            _ = std.io.eprint(" {}:{}", self.trace[i].thread, @tagName(self.trace[i].op));
+            _ = std.io.eprint(
+                " {}:{}",
+                self.trace.items[i].thread,
+                @tagName(self.trace.items[i].op),
+            );
         }
         _ = std.io.eprintln("");
     };
@@ -856,12 +864,12 @@ pub const explore = fn(
         .fits = true,
     };
     let .ok(|shared|) = allocator.create(Shared) else return .err(no_memory);
-    let .ok(|path|) = allocator.alloc(Choice, 2 * options.max_steps + MAX_THREADS) else {
+    let .ok(|choices|) = allocator.alloc(Choice, 2 * options.max_steps + MAX_THREADS) else {
         allocator.destroy(shared);
         return .err(no_memory);
     }
+    let path: std.Box([]Choice) = .from_owned_slice(allocator, choices);
     let .ok(|trace|) = allocator.alloc(Step, options.max_steps + 1) else {
-        allocator.free(path);
         allocator.destroy(shared);
         return .err(no_memory);
     }
@@ -871,10 +879,10 @@ pub const explore = fn(
         .options = options,
         .threads = undefined,
         .count = 0,
-        .path = path,
+        .path = move path,
         .at = 0,
         .known = 0,
-        .trace = trace,
+        .trace = .from_owned_slice(allocator, trace),
         .steps = 0,
         .preemptions = 0,
         .spurious = 0,
@@ -949,8 +957,9 @@ pub const explore = fn(
         }
     }
     let .some(|kind|) = outcome else {
-        allocator.free(trace);
-        allocator.free(path);
+        // Its thread records were only made as far as threads were started, and each was taken
+        std.mem.drop_in_place(&mut shared.path);
+        std.mem.drop_in_place(&mut shared.trace);
         allocator.destroy(shared);
         return .ok(.{ .schedules = schedules });
     }
@@ -971,8 +980,9 @@ pub const explore = fn(
     if (options.report) shared.report(&failure);
     // Keep internal records allocated while abandoned threads still reference them.
     if (abandoned == 0) {
-        allocator.free(trace);
-        allocator.free(path);
+        // Its thread records were only made as far as threads were started, and each was taken
+        std.mem.drop_in_place(&mut shared.path);
+        std.mem.drop_in_place(&mut shared.trace);
         allocator.destroy(shared);
     }
     return .err(failure);

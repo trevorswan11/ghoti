@@ -234,9 +234,13 @@ pub const Address = union(enum) {
                 }
             };
 
-            /// Closes the listener. Must not be called while an `accept` is in flight.
-            pub const close = fn(&mut self): void {
-                fd_ops.close(self.ev, self.fd);
+            /// Closes the listener now and returns the error the OS gives, which going out of scope
+            /// ignores.
+            @[discardable] pub const close = fn(self): Result(void, Error) {
+                let ev = self.ev;
+                let fd = self.fd;
+                std.mem.forget(move self);
+                return fd_ops.close(ev, fd);
             };
         };
     };
@@ -282,9 +286,13 @@ pub const Address = union(enum) {
                 return local_of(self.fd);
             };
 
-            /// Closes the connection. Must not be called while a read or write is in flight.
-            pub const close = fn(&mut self): void {
-                fd_ops.close(self.ev, self.fd);
+            /// Closes the connection now and returns the error the OS gives, which going out of scope
+            /// ignores.
+            @[discardable] pub const close = fn(self): Result(void, Error) {
+                let ev = self.ev;
+                let fd = self.fd;
+                std.mem.forget(move self);
+                return fd_ops.close(ev, fd);
             };
         };
     };
@@ -292,21 +300,21 @@ pub const Address = union(enum) {
     /// TCP stream bound to a `Loop`.
     pub const TcpStream = TcpStreamOn(Loop);
 
-    impl(E: type) std.Deinit for TcpListenerOn(E) where E: Io {
-        pub const deinit = fn(&mut self): void {
-            self.close();
+    impl(E: type) std.Drop for TcpListenerOn(E) where E: Io {
+        pub const drop = fn(&mut self): void {
+            fd_ops.close(self.ev, self.fd);
         };
     }
 
-    impl(E: type) std.Deinit for TcpStreamOn(E) where E: Io {
-        pub const deinit = fn(&mut self): void {
-            self.close();
+    impl(E: type) std.Drop for TcpStreamOn(E) where E: Io {
+        pub const drop = fn(&mut self): void {
+            fd_ops.close(self.ev, self.fd);
         };
     }
 
-    impl(E: type) std.Deinit for UdpSocketOn(E) where E: Io {
-        pub const deinit = fn(&mut self): void {
-            self.close();
+    impl(E: type) std.Drop for UdpSocketOn(E) where E: Io {
+        pub const drop = fn(&mut self): void {
+            fd_ops.close(self.ev, self.fd);
         };
     }
 
@@ -370,9 +378,13 @@ pub const Address = union(enum) {
                 }
             };
 
-            /// Closes the socket. Must not be called while a send or receive is in flight.
-            pub const close = fn(&mut self): void {
-                fd_ops.close(self.ev, self.fd);
+            /// Closes the socket now and returns the error the OS gives, which going out of scope
+            /// ignores.
+            @[discardable] pub const close = fn(self): Result(void, Error) {
+                let ev = self.ev;
+                let fd = self.fd;
+                std.mem.forget(move self);
+                return fd_ops.close(ev, fd);
             };
         };
     };
@@ -390,7 +402,7 @@ pub const Address = union(enum) {
     /// Creates an overlapped socket associated with `ev`, closing it if association fails
     const loop_socket = fn(ev: &impl Io, family: u16, kind: u32): Result(Socket, Error) {
         let s = sys.socket(family, kind).map_err(Error.from_os)?;
-        errdefer sys.close_socket(s);
+        errdefer _ = sys.close_socket(s);
         ev.associate(sys.socket_handle(s))?;
         return .ok(s);
     };
@@ -398,7 +410,7 @@ pub const Address = union(enum) {
     /// Creates an overlapped socket associated with `ev` and bound to `addr`
     const bound_socket = fn(ev: &impl Io, addr: Address, kind: u32): Result(Socket, Error) {
         let s = loop_socket(ev, family_of(addr), kind)?;
-        errdefer sys.close_socket(s);
+        errdefer _ = sys.close_socket(s);
         let sa = Sockaddr.of(addr);
         sys.bind(s, sa.ptr(), sa.len).map_err(Error.from_os)?;
         return .ok(s);
@@ -434,7 +446,7 @@ pub const Address = union(enum) {
             /// Binds to `addr` and begins listening immediately
             pub const bind = fn(ev: &'ev E, addr: Address): Result(TcpListenerOn(E), Error) {
                 let s = bound_socket(ev, addr, sys.SOCK_STREAM)?;
-                errdefer sys.close_socket(s);
+                errdefer _ = sys.close_socket(s);
                 sys.listen(s, 128).map_err(Error.from_os)?;
                 return .ok(.{ .ev = ev, .s = s, .family = family_of(addr) });
             };
@@ -447,7 +459,7 @@ pub const Address = union(enum) {
             /// Waits for the next connection
             pub const accept = async fn(&mut self): Result(TcpStreamOn(E), Error) {
                 let into = loop_socket(self.ev, self.family, sys.SOCK_STREAM)?;
-                errdefer sys.close_socket(into);
+                errdefer _ = sys.close_socket(into);
                 // `AcceptEx` writes local and remote addresses here, each with 16 extra reserved bytes.
                 let mut addresses: [288]u8 = undefined;
                 let mut op: iocp.Completion = .{ .handle = sys.socket_handle(self.s) };
@@ -466,9 +478,12 @@ pub const Address = union(enum) {
                 }
             };
 
-            /// Closes the listener. Must not be called while an `accept` is in flight.
-            pub const close = fn(&mut self): void {
-                sys.close_socket(self.s);
+            /// Closes the listener now and returns the error the OS gives, which going out of scope
+            /// ignores.
+            @[discardable] pub const close = fn(self): Result(void, Error) {
+                let s = self.s;
+                std.mem.forget(move self);
+                return sys.close_socket(s).map_err(Error.from_os);
             };
         };
     };
@@ -490,7 +505,7 @@ pub const Address = union(enum) {
                     .ipv6 => Address.v6(@splat(0), 0),
                 };
                 let s = bound_socket(ev, here, sys.SOCK_STREAM)?;
-                errdefer sys.close_socket(s);
+                errdefer _ = sys.close_socket(s);
                 let sa = Sockaddr.of(addr);
                 let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
                 sys.start_connect(s, sa.ptr(), sa.len, ^mut op.overlapped).map_err(Error.from_os)?;
@@ -508,9 +523,12 @@ pub const Address = union(enum) {
                 return local_of(self.s);
             };
 
-            /// Closes the connection. Must not be called while a read or write is in flight.
-            pub const close = fn(&mut self): void {
-                sys.close_socket(self.s);
+            /// Closes the connection now and returns the error the OS gives, which going out of scope
+            /// ignores.
+            @[discardable] pub const close = fn(self): Result(void, Error) {
+                let s = self.s;
+                std.mem.forget(move self);
+                return sys.close_socket(s).map_err(Error.from_os);
             };
         };
     };
@@ -518,21 +536,21 @@ pub const Address = union(enum) {
     /// TCP stream bound to a `Loop`.
     pub const TcpStream = TcpStreamOn(Loop);
 
-    impl(E: type) std.Deinit for TcpListenerOn(E) where E: Io {
-        pub const deinit = fn(&mut self): void {
-            self.close();
+    impl(E: type) std.Drop for TcpListenerOn(E) where E: Io {
+        pub const drop = fn(&mut self): void {
+            _ = sys.close_socket(self.s);
         };
     }
 
-    impl(E: type) std.Deinit for TcpStreamOn(E) where E: Io {
-        pub const deinit = fn(&mut self): void {
-            self.close();
+    impl(E: type) std.Drop for TcpStreamOn(E) where E: Io {
+        pub const drop = fn(&mut self): void {
+            _ = sys.close_socket(self.s);
         };
     }
 
-    impl(E: type) std.Deinit for UdpSocketOn(E) where E: Io {
-        pub const deinit = fn(&mut self): void {
-            self.close();
+    impl(E: type) std.Drop for UdpSocketOn(E) where E: Io {
+        pub const drop = fn(&mut self): void {
+            _ = sys.close_socket(self.s);
         };
     }
 
@@ -598,9 +616,12 @@ pub const Address = union(enum) {
                 return .ok(.{ .len = n, .from = sa.address() });
             };
 
-            /// Closes the socket. Must not be called while a send or receive is in flight.
-            pub const close = fn(&mut self): void {
-                sys.close_socket(self.s);
+            /// Closes the socket now and returns the error the OS gives, which going out of scope
+            /// ignores.
+            @[discardable] pub const close = fn(self): Result(void, Error) {
+                let s = self.s;
+                std.mem.forget(move self);
+                return sys.close_socket(s).map_err(Error.from_os);
             };
         };
     };
@@ -613,7 +634,6 @@ pub const Address = union(enum) {
     /// Accepts one connection and echoes received bytes until the client closes its write half
     @[testing] const echo_one = async fn(listener: &mut TcpListener): Result(usize, Error) {
         let mut conn = listener.accept().await?;
-        defer conn.close();
         let mut buf: [64]u8 = undefined;
         let mut total: usize = 0;
         loop {
@@ -628,13 +648,11 @@ pub const Address = union(enum) {
 
     @[testing] const echo_client = async fn(ev: &Loop): Result(bool, EchoError) {
         let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
-        defer listener.close();
         let addr = listener.local_address()?;
         testing.expect_not_equal(addr.port(), 0)?;
         let server = ev.spawn(echo_one(&mut listener))?;
 
         let mut client = TcpStream.connect(ev, addr).await?;
-        defer client.close();
         client.write_all("ping pong").await?;
         client.shutdown_write()?;
         let mut got: [64]u8 = undefined;
@@ -649,7 +667,6 @@ pub const Address = union(enum) {
         let mut lines: usize = 0;
         for (0..n, listener.incoming()) |_, accepted| .await {
             let mut conn = move accepted?;
-            defer conn.close();
             let mut space: [8]u8 = undefined;
             let mut reader = std.async.io.BufferedReader(TcpStream).init(&mut conn, space[..]);
             let mut line: [16]u8 = undefined;
@@ -664,7 +681,6 @@ pub const Address = union(enum) {
     @[testing]
     const send_lines = async fn(ev: &Loop, addr: Address, text: []u8): Result(void, Error) {
         let mut client = TcpStream.connect(ev, addr).await?;
-        defer client.close();
         client.write_all(text).await?;
         client.shutdown_write()?;
         return .ok;
@@ -672,7 +688,6 @@ pub const Address = union(enum) {
 
     @[testing] const lines_over_tcp = async fn(ev: &Loop): Result(usize, EchoError) {
         let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
-        defer listener.close();
         let addr = listener.local_address()?;
         let server = ev.spawn(count_lines(&mut listener, 2))?;
         send_lines(ev, addr, "one\ntwo\n").await?;
@@ -688,7 +703,6 @@ pub const Address = union(enum) {
 
     test TcpListener "takes connections from `incoming`, and their lines from `lines`" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         testing.expect_equal(ev.run(lines_over_tcp(&mut ev))??, 3)?;
     }
 
@@ -696,7 +710,6 @@ pub const Address = union(enum) {
     @[testing] const dial_at_compile_time = fn(): u32 {
         if comptime {
             let mut ev = std.async.Loop.init_virtual(std.heap.comptime_allocator);
-            defer ev.deinit();
             let made = ev.run(TcpStream.connect(&mut ev, Address.localhost(80)));
             return if (made.is_ok()) 1 else 2;
         } else {
@@ -715,7 +728,6 @@ pub const Address = union(enum) {
 
     test TcpStream "echoes over loopback" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         testing.expect(ev.run(echo_client(&mut ev))??)?;
     }
 
@@ -730,19 +742,15 @@ pub const Address = union(enum) {
 
     test TcpStream "a connection nothing listens for is refused" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         testing.expect_equal(ev.run(refused(&mut ev))?, .err(.connection_refused))?;
     }
 
     /// Verifies that a timed-out read leaves `buf` intact and a later read receives late data
     @[testing] const cancelled_read = async fn(ev: &Loop): Result(bool, Error || testing.Failure) {
         let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
-        defer listener.close();
         let addr = listener.local_address()?;
         let mut client = TcpStream.connect(ev, addr).await?;
-        defer client.close();
         let mut server = listener.accept().await?;
-        defer server.close();
 
         let mut buf: [8]u8 = @splat(0xaa);
         let timed_out =
@@ -758,15 +766,12 @@ pub const Address = union(enum) {
 
     test TcpStream "a read cancelled by a timeout leaves its buffer, and a later read gets the data" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         testing.expect(ev.run(cancelled_read(&mut ev))??)?;
     }
 
     @[testing] const udp_round = async fn(ev: &Loop): Result(bool, Error) {
         let mut a = UdpSocket.bind(ev, Address.localhost(0))?;
-        defer a.close();
         let mut b = UdpSocket.bind(ev, Address.localhost(0))?;
-        defer b.close();
         let to = b.local_address()?;
         _ = a.send_to("datagram", to).await?;
         let mut buf: [32]u8 = undefined;
@@ -780,7 +785,6 @@ pub const Address = union(enum) {
 
     test UdpSocket "sends a datagram over loopback" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         testing.expect(ev.run(udp_round(&mut ev))??)?;
     }
 }

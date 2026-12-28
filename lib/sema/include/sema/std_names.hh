@@ -104,6 +104,7 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"mem_swap", "std.mem.swap"},
     std_name{"mem_read", "std.mem.read"},
     std_name{"mem_forget", "std.mem.forget"},
+    std_name{"mem_drop_in_place", "std.mem.drop_in_place"},
 };
 
 // The std path of the `builtin` declaration `name`, if it has one

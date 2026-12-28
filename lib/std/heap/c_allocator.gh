@@ -259,7 +259,6 @@ test CAllocator "oversized requests fail cleanly" {
 
 test CAllocator "backs an arena" {
     let mut arena = std.heap.ArenaAllocator.new(std.heap.c_allocator);
-    defer arena.deinit();
     let a = arena.allocator();
     for (0uz..64uz) |i| {
         let buf = a.alloc(u64, i + 1uz)?;

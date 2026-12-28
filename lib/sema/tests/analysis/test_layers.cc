@@ -183,7 +183,6 @@ TEST_CASE("A program analyzed over a frozen std layer matches a flat analysis") 
             const Error = std.mem.AllocError;
             pub const run = fn(allocator: std.mem.Allocator): std.Result(usize, Error) {
                 let mut points: std.ArrayList(Point) = .new(allocator);
-                defer points.deinit();
                 points.push(.{ .x = 1, .y = 2 })?;
                 let n: i32 = 3;
                 let same = points.items[0] == Point{ .x = 1, .y = 2 };
@@ -368,7 +367,6 @@ TEST_CASE("A test build's tests over a frozen std layer match a flat analysis") 
             @expect(half(4) == 2);
             let allocator = std.testing.allocator;
             let mut list: std.ArrayList(u32) = .new(allocator);
-            defer list.deinit();
             list.push(half(6))?;
             @expect(list.items.len == 1);
         }

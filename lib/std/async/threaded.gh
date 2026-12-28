@@ -78,7 +78,9 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         mut tasks: usize,
         mut closed: bool,
         /// Join handles for spawned workers, in startup order.
-        mut handles: []'self mut std.Option(W.Handle),
+        mut handles: ^mut std.Option(W.Handle),
+        /// How many `handles` there is room for.
+        room: usize,
         mut started: usize,
         name: std.Option([]'r u8),
         stack_size: usize,
@@ -151,6 +153,8 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
 
                 const destroy = fn(header: ^mut Header): void {
                     let task = @fieldParentPtr(@This(), "header", header);
+                    std.mem.drop_in_place(&mut task.future);
+                    std.mem.drop_in_place(&mut task.output);
                     header.owner.allocator.destroy(task);
                 };
             };
@@ -165,9 +169,9 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             let count = @max(config.threads.unwrap_or(W.default_threads()), 1);
             let core = allocator.create(Self)?;
             errdefer allocator.destroy(core);
-            let handles = allocator.alloc(std.Option(W.Handle), count)?;
+            let handles = allocator.alloc_uninit(Option(W.Handle), count)?;
             for (0..count) |i| {
-                handles[i] = .none;
+                *(handles + i) = .none;
             }
             *core = .{
                 .lock = .new(),
@@ -180,6 +184,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
                 .tasks = 0,
                 .closed = false,
                 .handles = handles,
+                .room = count,
                 .started = 0,
                 .name = config.name,
                 .stack_size = config.stack_size,
@@ -196,7 +201,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
                 let .some(|handle|) = move worker else {
                     // Proceed with fewer workers as long as at least the first started.
                     if (i == 0) {
-                        allocator.free(handles);
+                        allocator.free(@sliceFromPtr(handles, count));
                         return .err(.out_of_memory);
                     }
                     break;
@@ -227,7 +232,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
                 block = next;
             }
             let allocator = core.allocator;
-            allocator.free(core.handles);
+            allocator.free(@sliceFromPtr(core.handles, core.room));
             allocator.destroy(core);
         };
 
@@ -554,7 +559,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     ///
     /// ```ghoti
     /// let mut ev: std.async.ThreadedLoop = .init(allocator, .{})?;
-    /// defer ev.deinit();
     /// let out = ev.run(serve(&ev))?;
     /// ```
     ///
@@ -578,7 +582,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             errdefer allocator.destroy(io);
             // Initialize fields in place so `errdefer` tears down already-created resources on err.
             io.poller = event_loop.Poller.init(allocator)?;
-            errdefer io.poller.deinit();
+            errdefer std.mem.drop_in_place(&mut io.poller);
             io.blocking = std.thread.Pool.new(
                 allocator,
                 .{
@@ -587,7 +591,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
                     .name = .some("blocking"),
                 },
             )?;
-            errdefer io.blocking.deinit();
+            errdefer std.mem.drop_in_place(&mut io.blocking);
             let core = Core.create(
                 allocator,
                 .{
@@ -604,18 +608,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             io.outside = .new(0);
             io.allocator = allocator;
             return .ok(.{ .core = core, .io = io });
-        };
-
-        /// Joins in-flight blocking calls, stops and joins worker threads, and frees loop state.
-        /// All tasks must have finished.
-        pub const deinit = fn(&mut self): void {
-            let io = std.mem.replace(&mut self.io, nullptr);
-            if (io == nullptr) return;
-            // Drain blocking calls before destroying workers since they may wake tasks on finish.
-            io.blocking.deinit();
-            Core.destroy(std.mem.replace(&mut self.core, nullptr));
-            io.poller.deinit();
-            io.allocator.destroy(io);
         };
 
         /// Returns the current time on the OS monotonic clock.
@@ -743,6 +735,19 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             return .ok(&self.io.blocking);
         };
     };
+
+    impl std.Drop for ThreadedLoop {
+        /// Joins in-flight blocking calls, stops and joins worker threads, and frees loop state.
+        /// All tasks must have finished.
+        pub const drop = fn(&mut self): void {
+            let io = self.io;
+            // Drain blocking calls before destroying workers since they may wake tasks on finish.
+            std.mem.drop_in_place(&mut io.blocking);
+            Core.destroy(self.core);
+            std.mem.drop_in_place(&mut io.poller);
+            io.allocator.destroy(io);
+        };
+    }
 
     impl Executor for ThreadedLoop {
         const Sleep = ThreadedSleep;
@@ -1053,8 +1058,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
                 if (self.check_in(cx)) return self.stop(cx);
                 match (self.inner.poll(cx)) {
                     .ready(|out|) => {
-                        let mut left = move out;
-                        std.release(&mut left);
+                        std.drop(move out);
                         self.check_out();
                         return .ready;
                     },
@@ -1074,8 +1078,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             const stop = fn(&mut self, cx: &mut Context): Poll(void) {
                 match (self.inner.poll_cancel(cx)) {
                     .ready(|out|) => {
-                        let mut left = move out;
-                        std.release(&mut left);
+                        std.drop(move out);
                         self.check_out();
                         return .ready;
                     },
@@ -1412,12 +1415,10 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         comptime testing.expect(@implements(ThreadedLoop, std.Sync))?;
         comptime testing.expect(!@implements(ThreadedLoop, std.Copy))?;
         let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
-        defer ev.deinit();
         testing.expect_equal(ev.workers(), 4)?;
         testing.expect_equal(ev.run(on_any(&ev))??, 143)?;
 
         let mut single = event_loop.Loop.init(testing.allocator)?;
-        defer single.deinit();
         testing.expect_equal(single.run(on_any(&single))??, 143)?;
     }
 
@@ -1455,7 +1456,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
 
     test ThreadedLoop "fires timers set on its workers in the order of their deadlines" {
         let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
-        defer ev.deinit();
         let order: Order = .{};
         let start = Instant.now();
         testing.expect_equal(ev.run(three_naps(&ev, &order))??, 3 + 10 + 200)?;
@@ -1494,7 +1494,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     test ThreadedLoop "runs many tasks across its workers and gives each handle its output" {
         const TASKS = testing.scaled(256, 20000);
         let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
-        defer ev.deinit();
         // Each task adds up `i .. i + 50`
         testing.expect_equal(
             ev.run(fan_out(&ev, TASKS))??,
@@ -1542,7 +1541,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
 
     test ThreadedLoop "waits for a group's tasks, and stops the ones still running on a cancel" {
         let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
-        defer ev.deinit();
         let done: std.Atomic(u32) = .new(0);
         testing.expect_equal(ev.run(group_waits(&ev, &done))??, 800)?;
         testing.expect_equal(done.load(.seq_cst), 8)?;
@@ -1583,7 +1581,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
 
     test ThreadedLoop "cancels a task that another worker is polling at that moment" {
         let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
-        defer ev.deinit();
         for (0..testing.scaled(20, 200)) |_| {
             let stop: std.Atomic(bool) = .new(false);
             let polls: std.Atomic(u32) = .new(0);
@@ -1653,7 +1650,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
 
     test ThreadedLoop "is woken by a thread of its own, for a task and for the future it runs" {
         let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
-        defer ev.deinit();
         let on_task: Handoff = .{};
         let on_root: Handoff = .{};
         let reach: Reach(Handoff) = .{ .at = @constCast(^on_task) };
@@ -1703,7 +1699,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     test ThreadedLoop "runs a blocking call on its own pool, apart from the workers" {
         let mut ev: ThreadedLoop =
             .init(testing.allocator, .{ .threads = .some(1), .stack_size = 256 * 1024 })?;
-        defer ev.deinit();
         let ticks: std.Atomic(u32) = .new(0);
         // Blocking inline on the sole worker would have left `ticks` at zero.
         testing.expect_equal(ev.run(block_and_tick(&ev, &ticks))??, 42)?;
@@ -1714,7 +1709,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         comptime testing.expect(@implements(ThreadedSleep, std.Send))?;
         comptime testing.expect(@implements(ThreadedReadyFor, std.Send))?;
         let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
-        defer ev.deinit();
         let start = Instant.now();
         let late = ev.run(ev.timeout(Duration.from_millis(5), ev.sleep(Duration.from_secs(60))))?;
         testing.expect(late.is_none())?;
@@ -1728,14 +1722,13 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     const Stream = net.TcpStreamOn(ThreadedLoop);
 
     const pipe_writer = async fn(
-        end: &mut std.async.fd.PipeEndOn(ThreadedLoop),
+        end: std.async.fd.PipeEndOn(ThreadedLoop),
         count: u32,
     ): std.Result(void, std.io.Error) {
         for (0..count) |i| {
             let line: [4]u8 = .{ 'a' + @intCast(u8, i % 26), 'b', 'c', '\n' };
-            std.async.io.Writer.write_all(end, line[..]).await?;
+            std.async.io.Writer.write_all(&mut end, line[..]).await?;
         }
-        end.close();
         return .ok;
     };
 
@@ -1752,10 +1745,9 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
 
     const through_pipe = async fn(ev: &ThreadedLoop, count: u32): std.Result(usize, std.io.Error) {
         let mut pipe = std.async.fd.pipe(ev)?;
-        defer pipe.reader.close();
         // Concurrent writer and reader tasks may run on different workers.
         let writing = ev.spawn(pipe_writer(
-            &mut pipe.writer,
+            move pipe.writer,
             count,
         )).map_err(fn(_: AllocError): std.io.Error {
             return .no_space;
@@ -1773,7 +1765,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         comptime testing.expect(@implements(std.async.fd.PipeEndOn(ThreadedLoop), std.Send))?;
         comptime testing.expect(!@implements(std.async.fd.PipeEnd, std.Send))?;
         let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
-        defer ev.deinit();
         const LINES = testing.scaled(200, 20000);
         testing.expect_equal(ev.run(through_pipe(&ev, LINES))??, LINES * 4)?;
     }
@@ -1781,7 +1772,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     /// Echoes all received bytes until the peer closes its write half.
     const echo = async fn(conn: Stream): std.Result(usize, std.io.Error) {
         let mut stream = move conn;
-        defer stream.close();
         let mut total: usize = 0;
         let mut buf: [128]u8 = @splat(0);
         while (stream.read(buf[..]).await?) |n| {
@@ -1814,7 +1804,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         tag: u8,
     ): std.Result(bool, std.io.Error) {
         let mut stream = Stream.connect(ev, to).await?;
-        defer stream.close();
         let sent: [5]u8 = .{ 'h', 'e', 'y', ' ', tag };
         std.async.io.Writer.write_all(&mut stream, sent[..]).await?;
         stream.shutdown_write()?;
@@ -1832,7 +1821,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         clients: usize,
     ): std.Result(usize, std.io.Error) {
         let mut listener = Listener.bind(ev, net.Address.localhost(0))?;
-        defer listener.close();
         let at = listener.local_address()?;
         let server = ev.spawn(serve(
             ev,
@@ -1860,7 +1848,6 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         comptime testing.expect(@implements(Stream, std.Send))?;
         comptime testing.expect(!@implements(net.TcpStream, std.Send))?;
         let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
-        defer ev.deinit();
         const CLIENTS = testing.scaled(6, 200);
         testing.expect_equal(ev.run(echo_round(&ev, CLIENTS))??, CLIENTS * 1000 + CLIENTS * 5)?;
     }

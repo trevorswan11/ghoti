@@ -1133,9 +1133,22 @@ auto region_slots::check_fields(const nominal& n) -> void {
     const bool made{n.creator && n.creator->owner.get() == n.owner.get() && !declares};
     const auto list{list_of(made ? n.creator->func : n.inst)};
 
+    const bool drops{c_.ctx().drop_types.contains(n.type)};
     for (usize i{0}; i < names.size(); ++i) {
         stdx::option<inst_id> last;
         for (const auto& term : field_terms(n, i)) {
+            // Only the type itself could free what it says is its own
+            if (term.what == term_kind::SELF && !drops) {
+                DISCARD(c_.report(
+                    u,
+                    u.uir->src_of(n.inst),
+                    sema::error::MISSING_DROP,
+                    fmt::format("Field `{}` is memory the value owns, by its `'self`, and nothing "
+                                "frees it; implement `std.Drop` for the type, hold a `std.Box`, or "
+                                "hold a raw pointer if someone else frees it",
+                                names[i])));
+                break;
+            }
             // One type's regions are all missing together
             if (term.what != term_kind::UNWRITTEN || !term.at || last == term.at) { continue; }
             last = term.at;
@@ -1154,6 +1167,8 @@ auto region_slots::check_fields(const nominal& n) -> void {
                  {std::pair{name, known ? stdx::none : list},
                   std::pair{other, stdx::option<sema::region_list>{}}}) {
                 if (sites.empty() || (!known && region != other && !list)) { continue; }
+                // Only a type with a `drop` can own memory
+                if (region == other && !callback && !drops) { continue; }
                 if (auto fix{sema::name_region_fix(*u.source, sites, region, declared_in)}) {
                     fixes.emplace_back(std::move(*fix));
                 }
@@ -1169,8 +1184,9 @@ auto region_slots::check_fields(const nominal& n) -> void {
                                        names[i])
                          : fmt::format("Field `{0}` borrows, and doesn't say from what; declare "
                                        "a region for it, as in `struct<'r> {{ {0}: &'r T }}`, or "
-                                       "name `'self` for memory the value owns",
-                                       names[i]),
+                                       "{1} for memory the value owns",
+                                       names[i],
+                                       drops ? "name `'self`" : "hold a `std.Box`"),
                 {},
                 std::move(fixes));
         }

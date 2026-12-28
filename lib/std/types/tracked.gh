@@ -1,0 +1,242 @@
+//! Items that count their drops, run through every method of the containers that hold them.
+import std;
+
+@[testing] const testing = std.testing;
+@[testing] const Hashable = std.hash.Hashable;
+@[testing] const Hasher = std.hash.Hasher;
+@[testing] const ArrayList = std.ArrayList;
+@[testing] const HashMap = std.HashMap;
+@[testing] const HashSet = std.HashSet;
+@[testing] const Drop = std.Drop;
+
+/// How often each item made was dropped, by the order they were made in.
+@[testing] const Tally = struct {
+    made: usize = 0,
+    drops: [256]u8 = @splat(0),
+
+    const item = fn(&mut self, key: u32): Item {
+        self.made += 1;
+        return .{ .key = key, .index = self.made - 1, .tally = ^mut *self };
+    };
+};
+
+/// Equal to another by `key` alone, so that a map can be given one it already holds.
+@[testing] const Item = struct { key: u32, index: usize, tally: ^mut Tally };
+
+@[testing] impl std.Drop for Item {
+    pub const drop = fn(&mut self): void {
+        self.tally.drops[self.index] += 1;
+    };
+}
+
+@[testing] impl std.cmp.PartialEquatable for Item {
+    pub const eq = fn(&self, other: &Item): bool {
+        return self.key == other.key;
+    };
+}
+
+@[testing] impl std.cmp.Equatable for Item {}
+
+@[testing] impl Hashable for Item {
+    pub const hash = fn(&self, hasher: &mut impl Hasher): void {
+        self.key.hash(hasher);
+    };
+}
+
+@[testing] impl std.Clone for Item {
+    pub const clone = fn(&self): std.Result(Item, std.mem.AllocError) {
+        return .ok(self.tally.item(self.key));
+    };
+}
+
+/// Checks that `count` items are gone, each dropped once.
+@[testing] const expect_gone = fn(tally: &Tally, count: usize): testing.Check {
+    let mut dropped: usize = 0;
+    for (tally.drops[..tally.made]) |n| {
+        testing.expect(n < 2, "an item was dropped twice")?;
+        dropped += n;
+    }
+    testing.expect_equal(dropped, count)?;
+    return .ok;
+};
+
+test ArrayList "drops each item once through every method that takes one out" {
+    let mut tally: Tally = .{};
+    {
+        let mut list: std.ArrayList(Item) = .new(testing.allocator);
+        for (0..12) |i| {
+            list.push(tally.item(@intCast(u32, i)))?;
+        }
+        list.insert(3, tally.item(50))?;
+        expect_gone(&tally, 0)?;
+
+        testing.expect_equal(list.remove(3).key, 50)?;
+        expect_gone(&tally, 1)?;
+        testing.expect_equal(list.swap_remove(0).key, 0)?;
+        testing.expect_equal(list.pop().unwrap().key, 10)?;
+        expect_gone(&tally, 3)?;
+        // Assigning to an item drops the one that was there
+        list.items[0] = tally.item(60);
+        expect_gone(&tally, 4)?;
+        list.truncate(8);
+        expect_gone(&tally, 6)?;
+        list.shrink_to_fit()?;
+        list.reserve(40)?;
+        expect_gone(&tally, 6)?;
+
+        let copy = list.clone()?;
+        testing.expect_equal(copy.items.len, 8)?;
+        std.drop(move copy);
+        expect_gone(&tally, 14)?;
+
+        let boxed = list.into_box()?;
+        testing.expect_equal(list.items.len, 0)?;
+        let mut back = boxed.into_list();
+        expect_gone(&tally, 14)?;
+        back.clear();
+        expect_gone(&tally, 22)?;
+        back.push(tally.item(70))?;
+        back.clear_and_free();
+        back.push(tally.item(71))?;
+    }
+    expect_gone(&tally, tally.made)?;
+}
+
+test HashMap "drops each key and value once through every method that takes one out" {
+    let mut tally: Tally = .{};
+    {
+        let mut map: std.HashMap(Item, Item) = .new(testing.allocator);
+        // Growing moves what the table holds, and drops none of it
+        for (0..20) |i| {
+            _ = map.insert(tally.item(@intCast(u32, i)), tally.item(100))?;
+        }
+        expect_gone(&tally, 0)?;
+
+        // The key it already has stays, and the one given goes, as does the old value
+        _ = map.insert(tally.item(4), tally.item(101))?;
+        expect_gone(&tally, 2)?;
+        let probe = tally.item(4);
+        testing.expect_equal(map.get(&probe).unwrap().key, 101)?;
+        testing.expect_equal(map.remove(&probe).unwrap().key, 101)?;
+        expect_gone(&tally, 4)?;
+        testing.expect(map.remove(&probe).is_none())?;
+        std.drop(move probe);
+        expect_gone(&tally, 5)?;
+
+        // Refused, so both come back and go here
+        testing.expect(map.try_insert(tally.item(5), tally.item(102))?.is_err())?;
+        expect_gone(&tally, 7)?;
+        _ = map.entry(tally.item(5))?.or_insert(tally.item(103));
+        expect_gone(&tally, 9)?;
+        _ = map.entry(tally.item(90))?.insert(tally.item(104));
+        expect_gone(&tally, 9)?;
+        match (map.entry(tally.item(91))?) {
+            .occupied => {},
+            .vacant(|vacant|) => testing.expect_equal(vacant.into_key().key, 91)?,
+        }
+        expect_gone(&tally, 10)?;
+
+        map.retain(fn(key: &Item, _: &mut Item): bool {
+            return key.key != 6;
+        });
+        expect_gone(&tally, 12)?;
+        map.shrink_to_fit()?;
+        expect_gone(&tally, 12)?;
+
+        let made = tally.made;
+        let copy = map.clone()?;
+        testing.expect_equal(tally.made, made + 2 * map.len())?;
+        std.drop(move copy);
+        expect_gone(&tally, 12 + 2 * map.len())?;
+
+        // Stopped after one, which leaves the rest in the map
+        let gone = 12 + 2 * map.len();
+        let held = map.len();
+        for (map.drain()) |_| {
+            break;
+        }
+        testing.expect_equal(map.len(), held - 1)?;
+        expect_gone(&tally, gone + 2)?;
+        for (map.drain()) |_| {}
+        testing.expect(map.is_empty())?;
+        expect_gone(&tally, gone + 2 * held)?;
+        _ = map.insert(tally.item(1), tally.item(2))?;
+    }
+    expect_gone(&tally, tally.made)?;
+}
+
+test HashSet "drops each value once through every method that takes one out" {
+    let mut tally: Tally = .{};
+    {
+        let mut set: std.HashSet(Item) = .new(testing.allocator);
+        for (0..10) |i| {
+            testing.expect(set.insert(tally.item(@intCast(u32, i)))?)?;
+        }
+        testing.expect(!set.insert(tally.item(3))?)?;
+        expect_gone(&tally, 1)?;
+        // Hands back the one it held
+        testing.expect_equal(set.replace(tally.item(3))?.unwrap().index, 3)?;
+        expect_gone(&tally, 2)?;
+        let probe = tally.item(3);
+        testing.expect(set.remove(&probe))?;
+        testing.expect(set.take(&probe).is_none())?;
+        std.drop(move probe);
+        expect_gone(&tally, 4)?;
+        set.clear();
+        expect_gone(&tally, 13)?;
+        testing.expect(set.insert(tally.item(8))?)?;
+    }
+    expect_gone(&tally, tally.made)?;
+}
+
+test Drop "reaches an item that couldn't be stored" {
+    let mut tally: Tally = .{};
+    let mut failing: testing.FailingAllocator(.{ .fail_index = .some(0uz) }) = .new(
+        testing.allocator,
+    );
+    let alloc = failing.allocator();
+    let mut list: std.ArrayList(Item) = .new(alloc);
+    testing.expect(list.push(tally.item(1)).is_err())?;
+    testing.expect(list.insert(0, tally.item(2)).is_err())?;
+    let mut map: std.HashMap(u32, Item) = .new(alloc);
+    testing.expect(map.insert(1, tally.item(3)).is_err())?;
+    testing.expect(std.Box(Item).new(alloc, tally.item(4)).is_err())?;
+    testing.expect(std.Arc(Item).new(alloc, tally.item(5)).is_err())?;
+    expect_gone(&tally, 5)?;
+}
+
+test Drop "goes with the last owner, or with whoever takes the value out" {
+    let mut tally: Tally = .{};
+    let alloc = testing.allocator;
+
+    let first: std.Arc(Item) = .new(alloc, tally.item(1))?;
+    let second = first.clone();
+    std.drop(move first);
+    expect_gone(&tally, 0)?;
+    std.drop(move second);
+    expect_gone(&tally, 1)?;
+
+    let boxed: std.Box(Item) = .new(alloc, tally.item(2))?;
+    let taken = boxed.into_inner();
+    expect_gone(&tally, 1)?;
+    std.drop(move taken);
+    expect_gone(&tally, 2)?;
+
+    // Sent and never received
+    {
+        let mut ends = std.sync.channel.unbounded_over(Item, std.sync.SpinBackend, alloc)?;
+        testing.expect(ends.sender.send(tally.item(3)).is_ok())?;
+        testing.expect(ends.sender.send(tally.item(4)).is_ok())?;
+        testing.expect_equal(ends.receiver.recv().unwrap().key, 3)?;
+        expect_gone(&tally, 3)?;
+    }
+    expect_gone(&tally, 4)?;
+
+    let locked: std.sync.MutexOver(Item, std.sync.SpinLock) = .new(tally.item(5));
+    let mut guard = locked.lock();
+    guard.get() = tally.item(6);
+    expect_gone(&tally, 5)?;
+    guard.unlock();
+    std.drop(move locked);
+    expect_gone(&tally, 6)?;
+}

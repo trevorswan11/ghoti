@@ -151,11 +151,14 @@ pub const SpawnError = enum : u8 {
             /// Set once the closure has returned and `result` has been written.
             finished: Atomic(bool),
             result: Slot(R),
+            /// Set once `take` has handed `result` on, so freeing the packet leaves it alone.
+            taken: bool,
             name: [NAME_MAX + 1]u8,
             has_name: bool,
 
             /// Moves the result out after the thread has been joined.
-            const take = fn(&self): R {
+            const take = fn(&mut self): R {
+                self.taken = true;
                 if comptime (R == noreturn) {
                     @panic("a thread whose closure never returns was joined");
                 } else if comptime (R != void) {
@@ -186,6 +189,7 @@ pub const SpawnError = enum : u8 {
                 } else {
                     shared.result = packet.f();
                 }
+                std.mem.drop_in_place(&mut packet.f);
                 shared.finished.store(true, .release);
                 current = nullptr;
                 shared.header.release();
@@ -193,6 +197,7 @@ pub const SpawnError = enum : u8 {
 
             const free = fn(whole: ^mut opaque): void {
                 let packet = @ptrCast(^mut Self, whole);
+                if (!packet.shared.taken) std.mem.drop_in_place(&mut packet.shared.result);
                 // Spawned threads always have a valid allocator for their packet.
                 packet.shared.header.allocator.unwrap().destroy(packet);
             };
@@ -210,16 +215,18 @@ pub const SpawnError = enum : u8 {
 
             /// Blocks until the thread finishes and returns its closure's result.
             pub const join = fn(self): R {
-                native.join(self.handle);
-                defer self.shared.header.release();
-                return self.shared.take();
+                let shared = self.shared;
+                let handle = self.handle;
+                std.mem.forget(move self);
+                native.join(handle);
+                defer shared.header.release();
+                return shared.take();
             };
 
             /// Detaches the thread so it runs independently; its return value is discarded.
             /// Remaining detached threads terminate when the process exits.
             pub const detach = fn(self): void {
-                native.detach(self.handle);
-                self.shared.header.release();
+                _ = self;
             };
 
             /// Returns whether the thread's closure has finished executing.
@@ -236,9 +243,10 @@ pub const SpawnError = enum : u8 {
     };
 
     // Detaching on drop lets the thread finish and self-clean.
-    impl(R: type) std.Deinit for Thread(R) {
-        pub const deinit = fn(&mut self): void {
-            std.mem.read(self).detach();
+    impl(R: type) std.Drop for Thread(R) {
+        pub const drop = fn(&mut self): void {
+            native.detach(self.handle);
+            self.shared.header.release();
         };
     }
 
@@ -294,6 +302,7 @@ pub const SpawnError = enum : u8 {
                 },
                 .finished = .new(false),
                 .result = undefined,
+                .taken = false,
                 .name = @splat(0),
                 .has_name = false,
             },
@@ -305,6 +314,7 @@ pub const SpawnError = enum : u8 {
             packet.shared.has_name = true;
         }
 
+        errdefer std.mem.drop_in_place(&mut packet.f);
         let made = native.spawn(Packet(F, R), @ptrCast(^mut opaque, packet), config.stack_size)?;
         return .ok(.{ .shared = ^mut packet.shared, .handle = made });
     };
@@ -370,9 +380,7 @@ pub const SpawnError = enum : u8 {
                 alloc,
                 move mut sent,
             | {
-                defer sent.deinit();
                 let mut made: std.ArrayList(u32) = .new(alloc);
-                errdefer made.deinit();
                 for (sent.items) |n| {
                     made.push(n * n)?;
                 }
@@ -380,7 +388,6 @@ pub const SpawnError = enum : u8 {
             },
         )?;
         let mut back = squares.join()?;
-        defer back.deinit();
         testing.expect_equal(back.items, &.{ 16, 25 })?;
     }
 
@@ -444,7 +451,6 @@ pub const SpawnError = enum : u8 {
         tally.store(0, .relaxed);
 
         let mut running: std.ArrayList(Thread(void)) = .new(alloc);
-        defer running.deinit();
         running.reserve(THREADS)?;
         for (0..THREADS) |_| {
             running.push_assume_capacity(spawn(
@@ -721,7 +727,10 @@ pub const SpawnError = enum : u8 {
             header.os_thread = thread.handle;
             header.next = self.newest;
             self.newest = header;
-            return .ok(.{ .shared = thread.shared, .scope = self.id });
+            let shared = thread.shared;
+            // The scope joins the thread, so the handle that would detach it is let go
+            std.mem.forget(move thread);
+            return .ok(.{ .shared = shared, .scope = self.id });
         };
 
         /// Joins any remaining unjoined threads in the scope and releases their headers.
@@ -792,15 +801,6 @@ pub const SpawnError = enum : u8 {
 
     /// Monotonic counter used to assign unique IDs to scopes on this thread.
     threadlocal let mut scopes_made: u64 = 0;
-
-    // The enclosing scope joins and frees the thread regardless of how the handle is dropped.
-    impl(R: type) std.Deinit for ScopedThread(R) {
-        const TRIVIAL: bool = true;
-
-        pub const deinit = fn(&mut self): void {
-            _ = self;
-        };
-    }
 
     // Holds a pointer into its scope, which expires when `scope` returns.
     impl(R: type) !std.Owned for ScopedThread(R) {}
@@ -1075,7 +1075,7 @@ pub const SpawnError = enum : u8 {
 
     /// Handle for waking a specific thread from `park`, usable from any thread.
     ///
-    /// Move-only; use `clone` to create additional handles and `deinit` to release them.
+    /// Move-only; use `clone` to create additional handles each of which is released on its own.
     /// Remains safe to call after the target thread has exited (becoming a no-op).
     @[move_only] pub const Unparker = struct {
         header: ^mut Header,
@@ -1091,12 +1091,6 @@ pub const SpawnError = enum : u8 {
             self.header.hold();
             return .{ .header = self.header };
         };
-
-        /// Releases this handle. Safe to call multiple times.
-        pub const deinit = fn(&mut self): void {
-            let header = std.mem.replace(&mut self.header, nullptr);
-            if (header) header.release();
-        };
     };
 
     // Cloning only increments a reference count, so no allocation is performed.
@@ -1106,7 +1100,11 @@ pub const SpawnError = enum : u8 {
         };
     }
 
-    impl std.Deinit for Unparker {}
+    impl std.Drop for Unparker {
+        pub const drop = fn(&mut self): void {
+            self.header.release();
+        };
+    }
 
     // Unparking performs a single atomic swap and optional futex wake.
     impl std.Send for Unparker {}
@@ -1150,7 +1148,6 @@ pub const SpawnError = enum : u8 {
 
     test park "returns at once after an unpark that came first" {
         let mut me = current_unparker();
-        defer me.deinit();
         me.unpark();
         me.unpark();
         park();
@@ -1163,11 +1160,9 @@ pub const SpawnError = enum : u8 {
     test park "waits for an unpark from another thread" {
         let woken: Atomic(u32) = .new(0);
         let mut me = current_unparker();
-        defer me.deinit();
         let waker = spawn(
             testing.allocator,
             fn(): void |mut main = me.clone()| {
-                defer main.deinit();
                 std.time.sleep(.from_millis(5));
                 main.unpark();
             },
@@ -1181,7 +1176,6 @@ pub const SpawnError = enum : u8 {
                     }
                 })?;
                 let mut theirs = sleeper.unparker();
-                defer theirs.deinit();
                 woken.store(1, .release);
                 theirs.unpark();
                 return .ok;
@@ -1202,14 +1196,13 @@ pub const SpawnError = enum : u8 {
         let mut copy = theirs.clone();
         testing.expect_equal(done.join(), 4)?;
         theirs.unpark();
-        theirs.deinit();
-        theirs.deinit();
+        std.drop(move theirs);
         copy.unpark();
         // Generic code bounded by `Clone` can duplicate the handle too.
         let mut bounded = std.Clone.clone(&copy)?;
         testing.expect(bounded.header == copy.header)?;
-        bounded.deinit();
-        copy.deinit();
+        std.drop(move bounded);
+        std.drop(move copy);
         comptime testing.expect(@implements(Unparker, std.Clone))?;
         comptime testing.expect(@implements(Unparker, std.Send))?;
         comptime testing.expect(@implements(Unparker, std.Sync))?;
@@ -1218,11 +1211,9 @@ pub const SpawnError = enum : u8 {
 
     test park_timeout "ends early when the thread is unparked" {
         let mut me = current_unparker();
-        defer me.deinit();
         let waker = spawn(
             testing.allocator,
             fn(): void |mut main = me.clone()| {
-                defer main.deinit();
                 std.time.sleep(.from_millis(5));
                 main.unpark();
             },

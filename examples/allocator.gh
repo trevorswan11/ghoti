@@ -5,7 +5,6 @@ pub const main = fn(): std.Result(void, std.mem.AllocError || std.fmt.Error) {
 
     let mut gpa: std.heap.GeneralPurposeAllocator(.{}) = .{};
     let allocator = gpa.allocator();
-    defer _ = gpa.deinit();
 
     let mem = allocator.alloc(i32, 10)?;
     defer allocator.free(mem); // Comment me out to see a leak!

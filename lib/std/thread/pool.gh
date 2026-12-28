@@ -133,6 +133,8 @@ const Shared = fn(comptime R: type, comptime B: type): type where B: Backend {
     return struct {
         job: Job(B),
         result: R,
+        /// Set once the handle has handed `result` on, so freeing the packet leaves it alone.
+        taken: bool,
     };
 };
 
@@ -151,10 +153,12 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
             } else {
                 packet.shared.result = packet.f();
             }
+            std.mem.drop_in_place(&mut packet.f);
         };
 
         const free = fn(whole: ^mut opaque): void {
             let packet = @ptrCast(^mut Self, whole);
+            if (!packet.shared.taken) std.mem.drop_in_place(&mut packet.shared.result);
             packet.shared.job.allocator.destroy(packet);
         };
     };
@@ -173,11 +177,13 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
         /// Blocks until the task completes and returns its result.
         pub const join = fn(self): R {
             let shared = self.shared;
+            std.mem.forget(move self);
             shared.job.wait();
             if comptime (R == void) {
                 shared.job.release();
             } else {
                 let result = std.mem.read(&shared.result);
+                shared.taken = true;
                 shared.job.release();
                 return result;
             }
@@ -185,7 +191,7 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
 
         /// Releases the handle while allowing the task to run to completion.
         pub const detach = fn(self): void {
-            self.shared.job.release();
+            _ = self;
         };
 
         /// Returns whether the task has completed.
@@ -201,9 +207,9 @@ impl(R: type, B: type) std.Send for TaskOver(R, B) where R: std.Send, B: Backend
 impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend {}
 
 // Dropping a task handle detaches it.
-impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
-    pub const deinit = fn(&mut self): void {
-        std.mem.read(self).detach();
+impl(R: type, B: type) std.Drop for TaskOver(R, B) where B: Backend {
+    pub const drop = fn(&mut self): void {
+        self.shared.job.release();
     };
 }
 
@@ -211,7 +217,6 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
 ///
 /// ```ghoti
 /// let mut pool: std.thread.Pool = .new(allocator, .{})?;
-/// defer pool.deinit();
 ///
 /// let sum = pool.spawn(fn(): u64 {
 ///     return heavy();
@@ -222,7 +227,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
 /// - Workers spawn lazily up to `max_threads`; workers above `min_threads` exit after
 ///   `idle_timeout` without work.
 /// - Tasks execute in FIFO order on the next available worker.
-/// - `deinit` drains all previously submitted tasks before returning.
+/// - Dropping it drains all previously submitted tasks before returning.
 /// - `allocator` backs the pool, workers, and tasks until handles drop, so it must outlive
 ///   them and be thread-safe.
 @[move_only] pub const PoolOver = fn(comptime W: type): type where W: Workers {
@@ -448,6 +453,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
                     .free_whole = Packet(F, R, B).free,
                 };
                 packet.f = move f;
+                packet.shared.taken = false;
                 if (pending != nullptr) {
                     _ = pending.fetch_add(1, .acq_rel);
                 }
@@ -457,6 +463,7 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
                         if (pending != nullptr) {
                             _ = pending.fetch_sub(1, .acq_rel);
                         }
+                        std.mem.drop_in_place(&mut packet.f);
                         self.allocator.destroy(packet);
                         return .err(refused);
                     },
@@ -591,33 +598,6 @@ impl(R: type, B: type) std.Deinit for TaskOver(R, B) where B: Backend {
             defer guard.unlock();
             return guard.get().queued;
         };
-
-        /// Rejects new submissions, executes all queued tasks, and joins every worker thread.
-        /// Idempotent; safe to call multiple times. Must not be called from a task on this pool.
-        pub const deinit = fn(&mut self): void {
-            let core = std.mem.replace(&mut self.core, nullptr);
-            if (core == nullptr) return;
-            if (helper) |mine| {
-                if (mine.pool == @ptrCast(^opaque, core)) {
-                    @panic(
-                        "a pool was let go from one of its own tasks, which would wait for itself",
-                    );
-                }
-            }
-            let mut retired: ^mut Worker = nullptr;
-            {
-                let mut guard = core.state.lock();
-                defer guard.unlock();
-                guard.get().closed = true;
-                core.work.notify_all();
-                while (guard.get().workers > 0) {
-                    core.settled.wait(&mut guard);
-                }
-                retired = std.mem.replace(&mut guard.get().retired, nullptr);
-            }
-            core.reap(retired);
-            core.allocator.destroy(core);
-        };
     };
 };
 
@@ -626,7 +606,33 @@ impl(W: type) std.Send for PoolOver(W) where W: Workers {}
 
 impl(W: type) std.Sync for PoolOver(W) where W: Workers {}
 
-impl(W: type) std.Deinit for PoolOver(W) where W: Workers {}
+impl(W: type) std.Drop for PoolOver(W) where W: Workers {
+    /// Rejects new submissions, executes all queued tasks, and joins every worker thread.
+    /// Must not happen in a task on this pool.
+    pub const drop = fn(&mut self): void {
+        let core = self.core;
+        if (helper) |mine| {
+            if (mine.pool == @ptrCast(^opaque, core)) {
+                @panic(
+                    "a pool was let go from one of its own tasks, which would wait for itself",
+                );
+            }
+        }
+        let mut retired: ^mut Worker = nullptr;
+        {
+            let mut guard = core.state.lock();
+            defer guard.unlock();
+            guard.get().closed = true;
+            core.work.notify_all();
+            while (guard.get().workers > 0) {
+                core.settled.wait(&mut guard);
+            }
+            retired = std.mem.replace(&mut guard.get().retired, nullptr);
+        }
+        core.reap(retired);
+        core.allocator.destroy(core);
+    };
+}
 
 @cfg (std.thread.SUPPORTED) {
     /// Default `Workers` implementation backed by OS threads via `std.thread.spawn`.
@@ -672,7 +678,6 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {}
 
     test Pool "runs what it is handed and gives each result to its handle" {
         let mut pool: Pool = .new(testing.allocator, .{ .max_threads = .some(4) })?;
-        defer pool.deinit();
         const TASKS = testing.scaled(64, 4096);
         let mut tasks: [TASKS]std.Option(Task(usize)) = @splat(.none);
         for (0..TASKS) |i| {
@@ -696,7 +701,6 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {}
             testing.allocator,
             .{ .max_threads = .some(3), .name = .some("crew"), .stack_size = 256 * 1024 },
         )?;
-        defer pool.deinit();
         testing.expect_equal(pool.workers(), 0)?;
         ran.store(0, .relaxed);
         // Each task blocks its worker until released by the test.
@@ -729,7 +733,6 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {}
                 .stack_size = 256 * 1024,
             },
         )?;
-        defer pool.deinit();
         ran.store(0, .relaxed);
         for (0..4) |_| {
             (pool.spawn(fn(): void {
@@ -757,7 +760,7 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {}
         testing.expect_equal(pool.workers(), 1)?;
     }
 
-    test Pool "runs everything it was handed before `deinit` returns, and nothing after" {
+    test Pool "runs everything it was handed before it is dropped, and nothing after" {
         ran.store(0, .relaxed);
         let mut pool: Pool = .new(testing.allocator, .{ .max_threads = .some(2) })?;
         const TASKS = testing.scaled(200, 20000);
@@ -769,26 +772,24 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {}
         let kept = pool.spawn(fn(): u32 {
             return 5;
         })?;
-        pool.deinit();
+        std.drop(move pool);
         testing.expect_equal(ran.load(.relaxed), TASKS)?;
-        // Task handles remain valid after `deinit` once their task has finished.
+        // Task handles remain valid after the pool is gone, once their task has finished.
         testing.expect(kept.is_finished())?;
         testing.expect_equal(kept.join(), 5)?;
-        pool.deinit();
     }
 
     test Pool "has a worker run other tasks while it waits for one of them" {
         // Single worker: joining the inner task requires cooperative execution.
-        let mut pool: Pool = .new(testing.allocator, .{ .max_threads = .some(1) })?;
-        defer pool.deinit();
-        let place: std.Static(&Pool) = .new(&NESTED);
-        NESTED = move pool;
-        defer pool = std.mem.replace(&mut NESTED, .{ .core = nullptr });
-        let outer = NESTED.spawn(fn(): u64 |place| {
-            let inner = place.get().spawn(fn(): u64 {
+        let pool: Pool = .new(testing.allocator, .{ .max_threads = .some(1) })?;
+        let place: std.Static(&std.Option(Pool)) = .new(&NESTED);
+        NESTED = .some(move pool);
+        defer NESTED = .none;
+        let outer = NESTED.as_ref().unwrap().spawn(fn(): u64 |place| {
+            let inner = place.get().as_ref().unwrap().spawn(fn(): u64 {
                 return 20;
             }).unwrap();
-            let again = place.get().spawn(fn(): u64 {
+            let again = place.get().as_ref().unwrap().spawn(fn(): u64 {
                 return 1;
             }).unwrap();
             return inner.join() * 2 + again.join() * 2;
@@ -796,11 +797,10 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {}
         testing.expect_equal(outer.join(), 42)?;
     }
 
-    @[testing] let mut NESTED: Pool = .{ .core = nullptr };
+    @[testing] let mut NESTED: std.Option(Pool) = .none;
 
     test Pool "waits at the end of a scope for tasks that borrow from its caller" {
         let mut pool: Pool = .new(testing.allocator, .{ .max_threads = .some(4) })?;
-        defer pool.deinit();
         const PARTS = 8;
         const EACH: usize = testing.scaled(1000, 200000);
         let mut sums: [PARTS]usize = @splat(0);
@@ -888,8 +888,8 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {}
                 most = @max(most, pool.workers());
                 runs[0] += one.join();
                 runs[1] += two.join();
-                // A leaked worker causes `deinit` to block forever and fail the schedule.
-                pool.deinit();
+                // A leaked worker causes the drop to block forever and fail the schedule.
+                std.drop(move pool);
                 explorer.check(runs[0] == 1 and runs[1] == 2, "a task ran twice or not at all");
             },
         )?;
@@ -919,7 +919,7 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {}
                 });
                 let .ok(|task|) = move outer else return;
                 answer = task.join();
-                pool.deinit();
+                std.drop(move pool);
                 explorer.check(answer == 21, "the outer task didn't get the inner one's result");
             },
         )?;
@@ -955,7 +955,7 @@ impl(W: type) std.Deinit for PoolOver(W) where W: Workers {}
                 });
                 explorer.check(left[0] == 1 and left[1] == 1, "the scope returned too soon");
                 if (pool.workers() < 2) ended_early += 1;
-                pool.deinit();
+                std.drop(move pool);
             },
         )?;
         testing.expect(ended_early > 0, "no schedule had a worker's idle wait run out")?;

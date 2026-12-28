@@ -52,7 +52,7 @@ pub const SafetyReport = struct {
     pub expected_len: usize = 0uz,
 };
 
-/// Unfreed allocation reported by `deinit`.
+/// Unfreed allocation reported by `finish`.
 pub const Leak = struct {
     pub addr: usize,
     pub len: usize,
@@ -105,7 +105,7 @@ const DEFAULT_SAFETY = @cfgValue(optimize == .debug or optimize == .release_safe
 /// Configuration options; defaults to safe mode in debug and release-safe builds.
 pub const Config = struct {
     /// Enables double-free, invalid-free, and wrong-size detection, leak
-    /// reporting in `deinit`, and prevents reuse of freed small slots.
+    /// reporting in `finish`, and prevents reuse of freed small slots.
     pub safety: bool = DEFAULT_SAFETY,
     /// Fills freed small slots with `0xAA` (requires `safety`).
     pub poison_on_free: bool = DEFAULT_SAFETY,
@@ -120,7 +120,7 @@ pub const Config = struct {
     /// Invoked when a safety violation is detected. The faulting operation is then ignored.
     /// It runs with the allocator's lock held, so it may not allocate through it.
     pub on_safety_error: dyn (Fn(report: SafetyReport): void + 'static) = default_safety_handler,
-    /// Invoked by `deinit` once for each leaked allocation (requires `safety`).
+    /// Invoked by `finish` once for each leaked allocation (requires `safety`).
     /// It runs with the allocator's lock held, so it may not allocate through it.
     pub on_leak: dyn (Fn(leak: Leak): void + 'static) = default_leak_handler,
     /// Protects every allocator call with a mutex for concurrent multi-threaded use. Disable to
@@ -218,7 +218,7 @@ const DebugLayout = struct {
 /// With `safety = true` (default in debug and release-safe builds):
 /// - Detects double frees, invalid frees, and wrong size or alignment
 /// - Poisons freed small slots and never reuses them
-/// - Reports leaked allocations from `deinit`
+/// - Reports leaked allocations from `finish`
 ///
 /// With `safety = false` (default in release-fast and release-small builds):
 /// - Compiles out safety checks for lower overhead
@@ -232,7 +232,7 @@ const DebugLayout = struct {
 /// selects the correct path without a lookup.
 ///
 /// With `thread_safe = true` (the default), concurrent calls to `alloc`, `resize`, `remap`, and
-/// `free` are synchronized, and allocations may be freed from any thread. `deinit` and direct
+/// `free` are synchronized, and allocations may be freed from any thread. `finish` and direct
 /// access to public fields require exclusive access.
 pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
     return struct {
@@ -268,7 +268,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
 
         /// Releases all slabs and large allocations back to `backing`.
         /// Returns true if any allocations were leaked, invoking `on_leak` for each in safety mode.
-        pub const deinit = fn(&mut self): bool {
+        pub const finish = fn(&mut self): bool {
             self.mutex.lock();
             defer self.mutex.unlock();
             let mut leaked = false;
@@ -840,6 +840,13 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
     };
 };
 
+impl(C: Config) std.Drop for GeneralPurposeAllocator(C) {
+    /// Finishes the allocator, so whatever leaked is reported to `on_leak` as it goes.
+    pub const drop = fn(&mut self): void {
+        _ = self.finish();
+    };
+}
+
 impl(comptime config: Config) mem.AllocatorVTable for GeneralPurposeAllocator(config) {
     pub const alloc = fn(
         &mut self,
@@ -925,14 +932,14 @@ test GeneralPurposeAllocator "allocator test suite, debug" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = true }) = .{};
     std.heap.test_allocator(gpa.allocator())?;
     std.heap.test_allocator_errors(gpa.allocator())?;
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
 }
 
 test GeneralPurposeAllocator "allocator test suite, fast" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = false }) = .{};
     std.heap.test_allocator(gpa.allocator())?;
     std.heap.test_allocator_errors(gpa.allocator())?;
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
 }
 
 test GeneralPurposeAllocator "takes no lock, and holds none, with `thread_safe` off" {
@@ -942,7 +949,7 @@ test GeneralPurposeAllocator "takes no lock, and holds none, with `thread_safe` 
 
     let mut gpa: Unlocked = .{};
     std.heap.test_allocator(gpa.allocator())?;
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
 }
 
 @[testing] let mut shared_gpa: GeneralPurposeAllocator(.{ .safety = true }) = .{};
@@ -986,7 +993,7 @@ test GeneralPurposeAllocator "many threads allocate and free at once" {
         testing.expect((std.mem.replace(&mut running[i], .none).unwrap()).join())?;
     }
     // Safety checks ran on every operation; verify no allocations leaked.
-    testing.expect(!shared_gpa.deinit())?;
+    testing.expect(!shared_gpa.finish())?;
 }
 
 test GeneralPurposeAllocator "memory one thread allocated is freed by another" {
@@ -1018,7 +1025,6 @@ test GeneralPurposeAllocator "size classes" {
 
 test GeneralPurposeAllocator "fast layout reuses freed slots" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = false }) = .{};
-    defer _ = gpa.deinit();
     let a = gpa.allocator();
     let x = a.create(u64)?;
     let y = a.create(u64)?;
@@ -1033,7 +1039,7 @@ test GeneralPurposeAllocator "fast layout reuses freed slots" {
 test GeneralPurposeAllocator "debug layout never reuses a freed slot" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = true, .poison_on_free = true }) = .{};
     // A failed check inside `defer` still marks the test as failed without error propagation.
-    defer _ = testing.expect(!gpa.deinit(), "nothing leaked");
+    defer _ = testing.expect(!gpa.finish(), "nothing leaked");
     let a = gpa.allocator();
     let keep = a.create(u64)?;
     let x = a.create(u64)?;
@@ -1071,15 +1077,15 @@ test GeneralPurposeAllocator "debug layout never reuses a freed slot" {
 test GeneralPurposeAllocator "every class and alignment" {
     let mut debug: GeneralPurposeAllocator(.{ .safety = true }) = .{};
     every_class_and_alignment(debug.allocator(), 65536uz)?;
-    testing.expect(!debug.deinit())?;
+    testing.expect(!debug.finish())?;
 
     let mut fast: GeneralPurposeAllocator(.{ .safety = false }) = .{};
     every_class_and_alignment(fast.allocator(), 65536uz)?;
-    testing.expect(!fast.deinit())?;
+    testing.expect(!fast.finish())?;
 
     let mut tiny: GeneralPurposeAllocator(.{ .safety = true, .slab_len = 4096uz }) = .{};
     every_class_and_alignment(tiny.allocator(), 4096uz)?;
-    testing.expect(!tiny.deinit())?;
+    testing.expect(!tiny.finish())?;
 }
 
 test GeneralPurposeAllocator "fills a slab of every class" {
@@ -1104,7 +1110,7 @@ test GeneralPurposeAllocator "fills a slab of every class" {
             a.raw_free(ptrs[i], .@"1", 0uz);
         }
     }
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
 }
 
 /// Safety-error counters used by tests to verify violations without panicking.
@@ -1158,7 +1164,7 @@ test GeneralPurposeAllocator "double free" {
     testing.expect(last_report.free_ret_addr != 0uz, "first free captured")?;
     testing.expect_not_equal(last_report.ret_addr, 0uz)?;
     a.destroy(keep);
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
 }
 
 test GeneralPurposeAllocator "invalid free" {
@@ -1191,7 +1197,7 @@ test GeneralPurposeAllocator "invalid free" {
     testing.expect(safety_errors == 5uz and last_report.kind == .invalid_free)?;
 
     a.free(buf);
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
 }
 
 test GeneralPurposeAllocator "wrong size or alignment" {
@@ -1226,7 +1232,7 @@ test GeneralPurposeAllocator "wrong size or alignment" {
     testing.expect(safety_errors == 5uz and last_report.kind == .wrong_size)?;
     a.raw_free(big, .@"1", 0uz);
 
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
 }
 
 test GeneralPurposeAllocator "resize of freed memory" {
@@ -1241,7 +1247,7 @@ test GeneralPurposeAllocator "resize of freed memory" {
     testing.expect_equal(a.remap(buf, 12uz), .none)?;
     testing.expect_equal(safety_errors, 2uz)?;
     a.free(keep);
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
 }
 
 test GeneralPurposeAllocator "resize within and across classes" {
@@ -1264,7 +1270,7 @@ test GeneralPurposeAllocator "resize within and across classes" {
     let again = a.realloc(big2, 8uz)?;
     testing.expect_equal(again.len, 8uz)?;
     a.free(again);
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
 }
 
 test GeneralPurposeAllocator "empty slabs go back to backing" {
@@ -1286,7 +1292,7 @@ test GeneralPurposeAllocator "empty slabs go back to backing" {
     }
     // Only the active slab remains because it still has unused slots.
     testing.expect(counting.allocations - counting.deallocations <= 1uz)?;
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
     testing.expect_equal(counting.allocations, counting.deallocations)?;
 }
 
@@ -1298,17 +1304,17 @@ test GeneralPurposeAllocator "leak reporting" {
     let big = a.alloc(u8, 70000uz)?;
     let freed = a.alloc(u8, 24uz)?;
     a.free(freed);
-    testing.expect(gpa.deinit(), "deinit reports the leak")?;
+    testing.expect(gpa.finish(), "finish reports the leak")?;
     testing.expect_equal(leaks, 2uz)?;
     testing.expect_equal(leaked_bytes, 24uz + 70000uz)?;
     testing.expect_not_equal(last_leak.ret_addr, 0uz)?;
     _ = small;
     _ = big;
 
-    // `deinit` leaves the allocator empty and reusable.
+    // `finish` leaves the allocator empty and reusable.
     let again = a.alloc(u8, 24uz)?;
     a.free(again);
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
     testing.expect_equal(leaks, 2uz)?;
 }
 
@@ -1327,7 +1333,7 @@ test GeneralPurposeAllocator "memory limit" {
     a.free(y.ptr[0..300uz]);
     a.free(x);
     testing.expect_equal(gpa.total_requested_bytes, 0uz)?;
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
 }
 
 /// Test backing allocator that relocates every growing `remap`, exercising large-header re-linking.
@@ -1407,7 +1413,7 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
         a.free(bufs[i]);
     }
     testing.expect_equal(safety_errors, 0uz)?;
-    testing.expect(!gpa.deinit())?;
+    testing.expect(!gpa.finish())?;
 }
 
 @[testing] const stress = fn(a: Allocator, seed: u64): testing.Check {
@@ -1469,17 +1475,17 @@ test GeneralPurposeAllocator "random stress" {
         .capture_return_address = true,
     }) = .{};
     stress(debug.allocator(), 0x9E3779B97F4A7C15u64)?;
-    testing.expect(!debug.deinit())?;
+    testing.expect(!debug.finish())?;
 
     let mut fast: GeneralPurposeAllocator(.{ .safety = false }) = .{};
     stress(fast.allocator(), 0x2545F4914F6CDD1Du64)?;
-    testing.expect(!fast.deinit())?;
+    testing.expect(!fast.finish())?;
 
     let mut moving: MovingAllocator = .{};
     let mut moved: GeneralPurposeAllocator(.{ .safety = true, .slab_len = 4096uz }) =
         .new(.{ .vtable = ^mut moving });
     stress(moved.allocator(), 0xD1B54A32D192ED03u64)?;
-    testing.expect(!moved.deinit())?;
+    testing.expect(!moved.finish())?;
 }
 
 /// Fails every allocation once `remaining` reaches zero
@@ -1542,7 +1548,7 @@ test GeneralPurposeAllocator "random stress" {
         if (small) |s| a.free(s);
         if (big) |b| a.free(b);
         if (other) |o| a.free(o);
-        testing.expect(!gpa.deinit())?;
+        testing.expect(!gpa.finish())?;
         testing.expect(
             failing.allocations == failing.deallocations,
             "nothing leaked from backing",

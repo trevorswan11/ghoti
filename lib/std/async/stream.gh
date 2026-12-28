@@ -48,13 +48,11 @@ pub const from_iter = async gen fn(it: impl std.Iterator): @TypeOf(it).Item {
 };
 
 /// Collects all items of `stream` into an `ArrayList` allocated with `alloc`.
-/// The caller must call `deinit` on the returned list.
 pub const collect = async fn(
     stream: impl std.async.Stream,
     alloc: Allocator,
 ): std.Result(ArrayList(Item(@TypeOf(stream))), AllocError) {
     let mut list: ArrayList(Item(@TypeOf(stream))) = .new(alloc);
-    errdefer list.deinit();
     for (move stream) |x| .await {
         list.push(x)?;
     }
@@ -221,7 +219,6 @@ test map "maps, filters and takes the items of a stream, at runtime and at compi
 
 @[testing] const collected = async fn(alloc: Allocator): std.Result(u32, AllocError) {
     let mut list = collect(from_iter(words()), alloc).await?;
-    defer list.deinit();
     let mut total: u32 = 0;
     for (list.items) |part| {
         total += @intCast(u32, part.len);
