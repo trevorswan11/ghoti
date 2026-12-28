@@ -372,6 +372,52 @@ pub const f = fn(c: bool): [4]i32 {
                  11);
 }
 
+TEST_CASE("A `for` that counts from 0 beside what it walks fills an array too (#1711)") {
+    helpers::expect_accepted(R"(
+pub const from_slice = fn(v: []u8): [3]u8 {
+    let mut o: [3]u8 = undefined;
+    for (v, 0..) |x, i| { o[i] = x; }
+    return o;
+};
+pub const from_array = fn(v: &[3]u8): [3]u8 {
+    let mut o: [3]u8 = undefined;
+    for (*v, 0..) |x, i| { o[i] = x; }
+    return o;
+};
+pub const from_range = fn(): [3]u8 {
+    let mut o: [3]u8 = undefined;
+    for (5..8, 0..) |x, i| { o[i] = @intCast(x); }
+    return o;
+};
+const sized = fn(comptime N: usize, v: []u8): [N]u8 {
+    let mut o: [N]u8 = undefined;
+    for (v, 0..) |x, i| { o[i] = x; }
+    return o;
+};
+pub const run = fn(v: []u8): u8 { return sized(3, v)[2]; };
+)");
+
+    // What it walks is shorter, or its count starts later
+    rejects_read(R"(
+pub const f = fn(v: &[2]u8): [3]u8 {
+    let mut o: [3]u8 = undefined;
+    for (*v, 0..) |x, i| { o[i] = x; }
+    return o;
+};
+)",
+                 4,
+                 11);
+    rejects_read(R"(
+pub const f = fn(v: []u8): [3]u8 {
+    let mut o: [3]u8 = undefined;
+    for (v, 1..) |x, i| { o[i] = x; }
+    return o;
+};
+)",
+                 4,
+                 11);
+}
+
 TEST_CASE("An array written at a runtime index anywhere is tracked whole, as before") {
     // Knuth division in compiler_rt fills its limbs this way, and its reads stay unchecked
     helpers::expect_accepted(R"(
