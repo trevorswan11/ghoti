@@ -10,40 +10,23 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "types/held.hh"
 #include "types/type.hh"
 
 namespace ghoti::types {
 
 auto is_pinned(const type& t) noexcept -> bool {
-    if (t.get_kind() == type_kind::FRAME) { return true; }
-    if (const auto st{t.get_data().as_opt<types::struct_t>()}) {
-        if (st->is_pinned) { return true; }
-        for (usize i{0}; i < st->fields.size(); ++i) {
-            if (st->fields[i] && is_pinned(*st->fields[i])) { return true; }
-        }
-        return false;
-    }
-    if (const auto un{t.get_data().as_opt<types::union_t>()}) {
-        return std::ranges::any_of(un->fields, [](const auto f) { return f && is_pinned(*f); });
-    }
-    if (const auto arr{t.get_data().as_opt<types::array>()}) { return is_pinned(arr->underlying); }
-    return false;
+    return any_held(t, [](const type& at) {
+        const auto st{at.get_data().as_opt<types::struct_t>()};
+        return at.get_kind() == type_kind::FRAME || (st && st->is_pinned);
+    });
 }
 
 auto holds_mutable_field(const type& t) noexcept -> bool {
-    if (const auto st{t.get_data().as_opt<types::struct_t>()}) {
-        if (st->has_mutable_field()) { return true; }
-        return std::ranges::any_of(st->fields,
-                                   [](const auto f) { return f && holds_mutable_field(*f); });
-    }
-    if (const auto un{t.get_data().as_opt<types::union_t>()}) {
-        return std::ranges::any_of(un->fields,
-                                   [](const auto f) { return f && holds_mutable_field(*f); });
-    }
-    if (const auto arr{t.get_data().as_opt<types::array>()}) {
-        return holds_mutable_field(arr->underlying);
-    }
-    return false;
+    return any_held(t, [](const type& at) {
+        const auto st{at.get_data().as_opt<types::struct_t>()};
+        return st && st->has_mutable_field();
+    });
 }
 
 namespace {
@@ -112,24 +95,16 @@ auto copy_bar_of(const move_only_set& marked, const type& t) noexcept -> stdx::o
 }
 
 auto is_move_only(const move_only_set& marked, const type& t) noexcept -> bool {
-    if (never_copied(marked, t)) { return true; }
-    if (const auto st{t.get_data().as_opt<types::struct_t>()}) {
-        return std::ranges::any_of(st->fields,
-                                   [&](const auto f) { return f && is_move_only(marked, *f); });
-    }
-    if (const auto un{t.get_data().as_opt<types::union_t>()}) {
-        return std::ranges::any_of(un->fields,
-                                   [&](const auto f) { return f && is_move_only(marked, *f); });
-    }
-    if (const auto arr{t.get_data().as_opt<types::array>()}) {
-        return is_move_only(marked, arr->underlying);
-    }
-    if (const auto fn{t.get_data().as_opt<types::closure_t>()}) {
-        return std::ranges::any_of(fn->captures, [&](const auto& capture) {
-            return holds_capture(capture) && is_move_only(marked, *capture.captured_type);
+    return any_held(
+        t,
+        [&](const type& at) { return never_copied(marked, at); },
+        [](const type& at, const auto& each) {
+            const auto closure{at.get_data().as_opt<types::closure_t>()};
+            if (!closure) { return each_part(at, each); }
+            for (const auto& capture : closure->captures) {
+                if (holds_capture(capture)) { each(*capture.captured_type); }
+            }
         });
-    }
-    return false;
 }
 
 auto move_only_path(const move_only_set& marked, const type& t) -> std::string {

@@ -30,6 +30,7 @@
 #include "syntax/builtins.hh"
 #include "types/conversions.hh"
 #include "types/kinds.hh"
+#include "types/ownership.hh"
 #include "types/type.hh"
 
 namespace ghoti::sema::analysis::comp {
@@ -117,23 +118,6 @@ auto note_alias(gsl::span<region_term> terms, inst_id name) -> void {
     if (const auto borrow{data.as_opt<types::reference>()}) { return borrow->underlying; }
     if (const auto view{data.as_opt<types::slice>()}) { return view->underlying; }
     return stdx::none;
-}
-
-using type_set = ankerl::unordered_dense::set<gsl::not_null<const types::type*>>;
-
-// Whether a value of `t` has a `mut` field anywhere in it but in what was `seen`
-[[nodiscard]] auto holds_mut_field(const types::type& t, type_set& seen) -> bool {
-    if (!seen.insert(&t).second) { return false; }
-    const auto& data{t.get_data()};
-    if (const auto array{data.as_opt<types::array>()}) {
-        return holds_mut_field(array->underlying, seen);
-    }
-    const auto st{data.as_opt<types::struct_t>()};
-    if (st && st->has_mutable_field()) { return true; }
-    const auto un{data.as_opt<types::union_t>()};
-    const auto fields{st ? st->fields : un ? un->fields : decltype(st->fields){}};
-    return std::ranges::any_of(
-        fields, [&](const auto& field) { return field && holds_mut_field(*field, seen); });
 }
 
 [[nodiscard]] auto func_of(const module_t& m, inst_id func) -> func_record {
@@ -370,11 +354,10 @@ auto region_slots::add_borrow(const types::type&        t,
                               const types::type&        reached,
                               std::vector<region_slot>& out) -> void {
     const auto own{out.size()};
-    type_set   seen;
     // A `mut` field is written through a read-only borrow too
     out.emplace_back<region_slot>(
         {.what       = slot_kind::BORROW,
-         .is_mutable = writes_through(t) || holds_mut_field(reached, seen)});
+         .is_mutable = writes_through(t) || types::holds_mutable_field(reached)});
     add_slots(reached, out);
     out[own].reaches = static_cast<u32>(out.size() - own - 1);
 }

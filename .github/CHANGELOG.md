@@ -2586,4 +2586,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A field that borrows and names no region is `MISSING_REGION` (#1659), with fixes that declare `'r` or mark it `'self`. One of a type parameter, `T`, needs none, since what `T` borrows comes with it
     - `'self` marks memory the value owns, as `ArrayList.items` is. Reading it borrows the value, so `list.items` can't outlive a local `list`, and taking it out of a by-value `self` borrows nothing. It may not be given a local's memory, which is `UNDECLARED_OUTLIVES`
 - `Owned` holds for a type whose `'self` fields have `Owned` elements (#1659), so `struct { items: []'self mut u8 }` needs no impl
+- Fixed: a type whose fields hold one smaller type several times, nested many levels deep, took twice as long to size with each level
 - Fixed: a fix that inserts text, such as "Insert missing `;`", replaced the character after it as well

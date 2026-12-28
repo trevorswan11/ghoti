@@ -53,6 +53,7 @@
 #include "types/aggregates.hh"
 #include "types/alignment.hh"
 #include "types/conversions.hh"
+#include "types/held.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/numbers.hh"
@@ -294,19 +295,22 @@ auto compilation::is_anonymous(const types::type& t) -> bool {
 
 auto compilation::holds_mutable_field(const unit& u, const source& use, types::type& t)
     -> result<bool> {
-    const auto& data{t.get_data()};
-    if (const auto arr{data.as_opt<types::array>()}) {
-        return holds_mutable_field(u, use, arr->underlying);
-    }
-    const auto st{data.as_opt<types::struct_t>()};
-    const auto un{data.as_opt<types::union_t>()};
-    if (!st && !un) { return false; }
-    TRY(require_fields(u, use, t));
-    if (st && st->has_mutable_field()) { return true; }
-    for (const auto field : st ? st->fields : un->fields) {
-        if (field && TRY(holds_mutable_field(u, use, *field))) { return true; }
-    }
-    return false;
+    types::type_set seen;
+    const auto      holds{[&](this const auto& self, types::type& at) -> result<bool> {
+        if (!seen.insert(&at).second) { return false; }
+        const auto& data{at.get_data()};
+        if (const auto arr{data.as_opt<types::array>()}) { return self(arr->underlying); }
+        const auto st{data.as_opt<types::struct_t>()};
+        const auto un{data.as_opt<types::union_t>()};
+        if (!st && !un) { return false; }
+        TRY(require_fields(u, use, at));
+        if (st && st->has_mutable_field()) { return true; }
+        for (const auto field : st ? st->fields : un->fields) {
+            if (field && TRY(self(*field))) { return true; }
+        }
+        return false;
+    }};
+    return holds(t);
 }
 
 auto compilation::require_fields(const unit& u, const source& use, types::type& t) -> result<void> {
