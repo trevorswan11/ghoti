@@ -16,6 +16,12 @@ namespace ghoti::types {
 // The types declared `@[move_only]`
 using move_only_set = ankerl::unordered_dense::set<const type*>;
 
+// The types that implement `Drop`
+using drop_set = ankerl::unordered_dense::set<const type*>;
+
+// Whether `t` implements `Drop` or holds a value that does, so its scope has something to drop
+[[nodiscard]] auto needs_drop(const drop_set& drops, const type& t) noexcept -> bool;
+
 // What keeps a type itself from being copied, whatever it holds
 enum class copy_bar : u8 {
     MARKED,        // declared `@[move_only]`

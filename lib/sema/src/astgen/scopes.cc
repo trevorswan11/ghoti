@@ -62,6 +62,15 @@ auto generator::shadowed(std::string_view name) const -> stdx::option<source_loc
     return stdx::none;
 }
 
+namespace {
+
+// Whether what `t` makes is a binding of its own, which its scope drops
+[[nodiscard]] constexpr auto owns_storage(tag t) noexcept -> bool {
+    return t == tag::let_value || t == tag::alloc_mut || t == tag::param || t == tag::bind;
+}
+
+} // namespace
+
 auto generator::declare(std::string_view name, source_location at, binding b, bool may_shadow)
     -> bool {
     auto& current{*scopes_.back()};
@@ -96,6 +105,12 @@ auto generator::declare(std::string_view name, source_location at, binding b, bo
     current.later.erase(name);
     current.index.emplace(name, static_cast<u32>(current.bindings.size()));
     current.bindings.emplace_back(b);
+    if (const auto made{b.kind == binding_kind::VALUE || b.kind == binding_kind::PLACE
+                            ? as_inst(b.value)
+                            : stdx::none};
+        made && b.drops && owns_storage(out_.tag_of(*made))) {
+        push_drop(b.value);
+    }
     return ok;
 }
 

@@ -401,6 +401,7 @@ auto entry::analyze_test(gsl::span<const inst_id> body) -> result<void> {
     }
 
     const auto reported{a_.comp_.report_count()};
+    a_.whole_body_ = body;
     const auto out{a_.analyze_body(body)};
     if (out && a_.comp_.report_count() == reported && a_.failed_.empty()) {
         a_.check_definedness(body);

@@ -126,8 +126,7 @@ auto generator::block_in_current_scope(ast::block_handle h) -> std::vector<inst_
         if (!block_statements(statements)) { emit_defers(height, stdx::none); }
     }
     check_uncopied_errdefers(height);
-    auto& defers{functions_.back().defers};
-    defers.erase(defers.begin() + static_cast<idiff>(height), defers.end());
+    forget_defers(height);
     return body;
 }
 
@@ -238,6 +237,7 @@ auto generator::local_decl(ast::node_id id, const ast::decl_stmt& decl) -> void 
     }
     initializing_.pop_back();
     b.name_node = ast::node_id{decl.name};
+    b.drops     = !never_drops(decl);
     note_declared(decl.name);
     DISCARD(declare(name, location_of(decl.name), b));
 }
@@ -312,14 +312,14 @@ auto generator::break_stmt(ast::node_id id, const ast::break_stmt& node) -> void
     const auto target{find_target(id, node.label, false, "break")};
     const auto value{node.expression ? expr(*node.expression) : to_ref(well_known::void_value)};
     if (!target) { return; }
-    emit_defers(target->defer_height, stdx::none);
+    emit_defers(target->defer_height, stdx::none, value);
     DISCARD(add_bin(tag::break_to, inst_ref(target->inst), value, id));
 }
 
 auto generator::continue_stmt(ast::node_id id, const ast::continue_stmt& node) -> void {
     const auto target{find_target(id, node.label, true, "continue")};
     if (!target) { return; }
-    emit_defers(target->defer_height, stdx::none);
+    emit_defers(target->repeat_height.value_or(target->defer_height), stdx::none);
     DISCARD(add_un(tag::repeat, inst_ref(target->inst), 0, id));
 }
 

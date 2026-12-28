@@ -54,6 +54,19 @@ class segment {
         return **instructions_.insert(pos, node);
     }
 
+    // Puts `draft` in right after `at`, or first when there is none
+    auto insert_after(stdx::option<const instruction&> at, const instruction_draft& draft)
+        -> instruction& {
+        const auto node{arena_.make<instruction>(draft.settle(arena_))};
+        const auto pos{at ? std::next(position_of(*at)) : instructions_.begin()};
+        return **instructions_.insert(pos, node);
+    }
+
+    auto insert_before(const instruction& at, const instruction_draft& draft) -> instruction& {
+        const auto node{arena_.make<instruction>(draft.settle(arena_))};
+        return **instructions_.insert(position_of(at), node);
+    }
+
     [[nodiscard]] auto has_terminator() const noexcept -> bool {
         return instructions_.empty() ? false : instructions_.back()->is_terminator();
     }
@@ -67,6 +80,13 @@ class segment {
 
     [[nodiscard]] auto empty() const noexcept -> bool { return instructions_.empty(); }
     [[nodiscard]] auto size() const noexcept -> usize { return instructions_.size(); }
+
+  private:
+    [[nodiscard]] auto position_of(const instruction& at)
+        -> std::vector<gsl::not_null<instruction*>>::iterator {
+        return std::ranges::find_if(instructions_,
+                                    [&](const auto& inst) { return inst.get() == &at; });
+    }
 
   private:
     ghoti::arena&                            arena_;

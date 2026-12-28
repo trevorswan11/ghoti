@@ -1169,9 +1169,11 @@ auto generator::lower_node(ast::node_id id, const ast::if_expr& node) -> ref {
             std::vector<inst_id> body;
             const body_guard     guard{*this, body};
             const scope_guard    scoped{*this, scope_kind::BLOCK};
+            const auto           height{defer_height()};
             bind_capture(*capture, slot, id);
             auto inner{arm_value(arm, statement)};
             body.insert(body.end(), inner.begin(), inner.end());
+            end_arm(body, height);
             return body;
         }};
     const auto void_arm{[&] {
@@ -1397,6 +1399,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
         const bool        checks_destructuring{node.is_binding && empty_body &&
                                                empty_body->statements.empty()};
         const scope_guard scoped{*this, scope_kind::BLOCK};
+        const auto        height{defer_height()};
         arm_record        record;
         pattern_slots     slots;
         // What the pattern's `|mut x|` captures bind, each copied where its body starts
@@ -1442,6 +1445,7 @@ auto generator::lower_node(ast::node_id id, const ast::match_expr& node) -> ref 
             auto inner{arm_value(arm.dispatch, statement)};
             record.body.insert(record.body.end(), inner.begin(), inner.end());
         }
+        end_arm(record.body, height);
         arms.emplace_back(std::move(record));
     }
 
@@ -1542,10 +1546,13 @@ auto generator::lower_node(ast::node_id id, const ast::while_loop_expr& node) ->
     std::vector<inst_id> cont;
     {
         const scope_guard scoped{*this, scope_kind::BLOCK};
+        const auto        height{defer_height()};
         {
             const body_guard guard{*this, body};
             if (node.payload_capture) { bind_capture(*node.payload_capture, 0, id); }
         }
+        // The step reads the capture too, so a `continue` leaves dropping it to the step's end
+        functions_.back().targets.back().repeat_height.emplace(defer_height());
         if (node.continuation) {
             const body_guard guard{*this, cont};
             const step_scope clause{*this};
@@ -1553,6 +1560,7 @@ auto generator::lower_node(ast::node_id id, const ast::while_loop_expr& node) ->
         }
         auto statements{block_in_current_scope(node.block)};
         body.insert(body.end(), statements.begin(), statements.end());
+        end_arm(cont, height);
     }
 
     // The `else` belongs to the loop, so a labeled break in it still lands on the loop
@@ -1560,9 +1568,11 @@ auto generator::lower_node(ast::node_id id, const ast::while_loop_expr& node) ->
     if (node.non_break) {
         const scope_guard scoped{*this, scope_kind::BLOCK};
         const body_guard  guard{*this, otherwise};
+        const auto        height{defer_height()};
         if (node.else_capture) { bind_capture(*node.else_capture, 1, id); }
         auto value{arm_value(*node.non_break)};
         otherwise.insert(otherwise.end(), value.begin(), value.end());
+        end_arm(otherwise, height);
     }
     functions_.back().targets.pop_back();
 
@@ -1637,6 +1647,7 @@ auto generator::lower_node(ast::node_id id, const ast::for_loop_expr& node) -> r
     std::vector<inst_id> body;
     {
         const scope_guard scoped{*this, scope_kind::BLOCK};
+        const auto        height{defer_height()};
         {
             const body_guard guard{*this, body};
             for (u32 slot{0}; slot < node.captures.size(); ++slot) {
@@ -1645,6 +1656,7 @@ auto generator::lower_node(ast::node_id id, const ast::for_loop_expr& node) -> r
         }
         auto statements{block_in_current_scope(node.block)};
         body.insert(body.end(), statements.begin(), statements.end());
+        end_arm(body, height);
     }
     const auto otherwise{node.non_break ? arm_value(*node.non_break) : std::vector<inst_id>{}};
     functions_.back().targets.pop_back();
@@ -1735,12 +1747,14 @@ auto generator::for_await(ast::node_id id, const ast::for_loop_expr& node) -> re
         std::vector<inst_id> body;
         {
             const scope_guard scoped{*this, scope_kind::BLOCK};
+            const auto        bound_at{defer_height()};
             {
                 const body_guard in_body{*this, body};
                 bind_items(node, id);
             }
             auto statements{block_in_current_scope(node.block)};
             body.insert(body.end(), statements.begin(), statements.end());
+            end_arm(body, bound_at);
         }
         const auto otherwise{node.non_break ? arm_value(*node.non_break) : std::vector<inst_id>{}};
         functions_.back().targets.pop_back();
@@ -1755,8 +1769,7 @@ auto generator::for_await(ast::node_id id, const ast::for_loop_expr& node) -> re
                     .body_field(otherwise));
 
         emit_defers(height, stdx::none);
-        auto& defers{functions_.back().defers};
-        defers.erase(defers.begin() + static_cast<idiff>(height), defers.end());
+        forget_defers(height);
         DISCARD(add_bin(tag::break_to, inst_ref(outer), inst_ref(inst), id));
     }
     fill_pl(outer, tag::block, writer().str_field({}).body_field(instructions));
@@ -1861,14 +1874,14 @@ auto generator::lower_node(ast::node_id id, const ast::unwrap_expr& node) -> ref
             std::vector<inst_id> cancel;
             {
                 const body_guard in_cancel{*this, cancel};
-                emit_defers(0, residual);
+                emit_defers(0, residual, residual);
             }
             const auto item{add_un(tag::residual_item, residual, 0, id)};
             DISCARD(add_pl(tag::gen_yield, writer().ref_field(item).body_field(cancel), id));
-            emit_defers(0, residual);
+            emit_defers(0, residual, residual);
             DISCARD(add_un(tag::ret, to_ref(well_known::void_value), 0, id));
         } else {
-            emit_defers(0, residual);
+            emit_defers(0, residual, residual);
             DISCARD(add_un(tag::ret_residual, residual, 0, id));
         }
     }

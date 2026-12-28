@@ -118,6 +118,7 @@ enum class ending_kind : u8 {
     SCOPE,
     MOVED,
     REPLACED, // the union holding it was given another value
+    DROPPED,
 };
 
 struct ending {
@@ -801,6 +802,7 @@ class borrow_check {
             targets_.pop_back();
             return arrive(inst, {std::move(out), take(breaks_, inst)});
         }
+        case tag::drops:   drop(inst); return true;
         case tag::release: {
             const auto after{state_};
             auto       out{walk(a_.record(inst).body_field(), state_)};
@@ -862,6 +864,35 @@ class borrow_check {
             make(inst, std::move(given));
         }
         return true;
+    }
+
+    // Drops an exit's locals in order: each reads what its drop may, then ends what was lent of it
+    auto drop(inst_id inst) -> void {
+        const auto& drops{a_.comp_.ctx().drop_types};
+        if (drops.empty()) { return; }
+        auto rec{a_.record(inst)};
+        rec.skip_ref();
+        for (const auto local : rec.refs_field()) {
+            const auto type{type_of(local)};
+            const auto root{*as_inst(local)};
+            if (!type || !types::needs_drop(drops, *type)) { continue; }
+            const auto key{(u64{std::to_underlying(inst)} << 32U) | std::to_underlying(root)};
+            if (a_.undropped_.contains(key)) { continue; }
+            if (const auto p{place_of(local)}) { read_dropped(inst, *p); }
+            end_loans({ending_kind::DROPPED, root},
+                      [&](const loan& l) { return !l.through && l.of.root == root; });
+        }
+    }
+
+    // A type's own drop reads all it borrows, and one that only holds others what they do
+    auto read_dropped(inst_id at, const lent_place& p) -> void {
+        const auto& drops{a_.comp_.ctx().drop_types};
+        if (!types::needs_drop(drops, *p.type)) { return; }
+        const auto st{p.type->get_data().as_opt<types::struct_t>()};
+        if (!st || drops.contains(p.type.get())) { return use(at, loans_at(p)); }
+        for (const auto name : st->field_names) {
+            if (const auto field{field_of(p, name)}) { read_dropped(at, *field); }
+        }
     }
 
     auto use_place_value(inst_id at, const lent_place& p) -> slot_loans {
@@ -1767,6 +1798,12 @@ class borrow_check {
                                    name);
             case ending_kind::MOVED:
                 return fmt::format("This uses a borrow of {} after {} was moved", name, name);
+            case ending_kind::DROPPED:
+                return fmt::format("This uses a borrow of {} after {} was dropped, as its scope "
+                                   "ends; hand on {} itself, or declare it further out",
+                                   name,
+                                   name,
+                                   name);
             case ending_kind::REPLACED:
                 return fmt::format("This uses a borrow of what {} held, after it was given another "
                                    "value",
@@ -1777,7 +1814,7 @@ class borrow_check {
         std::vector<diagnostic_note> notes;
         notes.emplace_back(a_.comp_.located_note(
             a_.u_, mod_.src_of(lent.made), fmt::format("{} is borrowed here", name)));
-        if (how && how->why != ending_kind::SCOPE) {
+        if (how && how->why != ending_kind::SCOPE && how->why != ending_kind::DROPPED) {
             notes.emplace_back(a_.comp_.located_note(
                 a_.u_,
                 mod_.src_of(how->at),

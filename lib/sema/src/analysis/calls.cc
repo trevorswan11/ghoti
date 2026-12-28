@@ -23,6 +23,7 @@
 #include "bounds.hh"
 #include "callables.hh"
 #include "decls.hh"
+#include "drops.hh"
 #include "dyn.hh"
 #include "entry.hh"
 #include "generators.hh"
@@ -836,6 +837,10 @@ auto calls::call_with(instance&            target,
     const usize receiver{std::exchange(a_.receiver_first_, false) ? 1U : 0U};
     const auto  arg_index{
         [&](usize i) { return std::max<usize>(written_position(target, i) - receiver, 1); }};
+    if (target.impl && target.impl->interface) {
+        const auto name{target.owner->uir->string(target.owner->uir->decl_at(target.decl).name)};
+        TRY(drops{a_}.check_direct_call(*target.impl->interface, name, src));
+    }
     // Working out the call's types may run type constructors, which don't take its place
     if (a_.calling_ && target.comptime_only) {
         a_.callees_.try_emplace(*a_.calling_, &target);

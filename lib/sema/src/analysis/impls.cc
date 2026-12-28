@@ -29,6 +29,7 @@
 #include "bounded_bodies.hh"
 #include "conformance.hh"
 #include "decls.hh"
+#include "drops.hh"
 #include "dyn.hh"
 #include "generics.hh"
 #include "markers.hh"
@@ -426,6 +427,32 @@ auto comp::impls::resolving_target(const impl_entry& entry) const -> bool {
     const auto named{yielded_inst(m, shape.target)};
     if (!named || m.tag_of(*named) != tag::decl_val) { return false; }
     return c_.is_resolving(*entry.owner, decl_id{m.data_of(*named).un.aux});
+}
+
+auto comp::impls::targets(const impl_entry& entry, nominal& n) -> result<bool> {
+    if (!resolving_target(entry)) { return TRY(match_impl(entry, *n.type)).has_value(); }
+    // A declaration still resolving makes the type it declares
+    const auto& m{*entry.owner->uir};
+    const auto  named{*yielded_inst(m, shape_of(m, entry.inst).target)};
+    return entry.owner == n.owner && n.declaring_decl == decl_id{m.data_of(named).un.aux};
+}
+
+auto comp::impls::targets_nominal(const impl_entry& entry) -> bool {
+    const auto& m{*entry.owner->uir};
+    const auto  shape{shape_of(m, entry.inst)};
+    if (!shape.params.empty()) {
+        const auto pattern{yielded_inst(m, shape.target)};
+        return pattern &&
+               (m.tag_of(*pattern) == tag::call || m.tag_of(*pattern) == tag::field_call);
+    }
+    analyzer   a{c_, *entry.owner};
+    const auto target{a.eval_type(shape.target, m.src_of(entry.inst))};
+    if (!target) { return true; }
+    const auto kind{(*target)->get_kind()};
+    const auto n{c_.nominal_of(**target)};
+    return n && !n->synthesized &&
+           (kind == types::type_kind::STRUCT || kind == types::type_kind::UNION ||
+            kind == types::type_kind::ENUM);
 }
 
 auto comp::impls::pattern_mentions(const impl_entry& entry, inst_id call, inst_id param)
@@ -1701,8 +1728,9 @@ auto comp::impls::check_impl_coherence() -> void {
         stdx::option<std::string> remedy{};
     };
     std::vector<conflict> conflicts;
-    // The impls of `Copy`, which only the compiler answers
-    std::vector<gsl::not_null<const impl_entry*>> copy_impls;
+    // The impls of interfaces only the compiler answers, and whether each is of `Copy`
+    std::vector<std::pair<gsl::not_null<const impl_entry*>, bool>> answered_impls;
+    std::vector<gsl::not_null<const impl_entry*>>                  drop_impls;
 
     // A layer builds the patterns of its own impls and compares them with every other
     if (c_.impls_.size() == c_.inherited_impls_) { return; }
@@ -1754,10 +1782,11 @@ auto comp::impls::check_impl_coherence() -> void {
             if (!target || !iface || (*iface)->get_kind() != types::type_kind::INTERFACE) {
                 continue;
             }
-            if (comp::markers{c_}.is_copy(**iface)) {
-                copy_impls.emplace_back(entry);
+            if (comp::markers{c_}.is_answered(**iface)) {
+                answered_impls.emplace_back(entry, comp::markers{c_}.is_copy(**iface));
                 continue;
             }
+            if (comp::drops{c_}.is_drop(**iface)) { drop_impls.emplace_back(entry); }
             patterns.emplace_back(pattern{
                 .entry = entry, .target = *target, .iface = *iface, .vars = std::move(vars)});
             fresh.insert(entry);
@@ -1851,8 +1880,17 @@ auto comp::impls::check_impl_coherence() -> void {
         }
     });
 
-    for (const auto entry : copy_impls) {
+    for (const auto entry : drop_impls) { comp::drops{c_}.check_impl(*entry); }
+    for (const auto& [entry, copies] : answered_impls) {
         const auto& u{*entry->owner};
+        if (!copies) {
+            DISCARD(c_.report(u,
+                              u.uir->src_of(entry->inst),
+                              sema::error::ILLEGAL_DROP_IMPL,
+                              "The compiler answers `NeedsDrop` from what a type is; implement "
+                              "`Drop` to give it something to release"));
+            continue;
+        }
         DISCARD(c_.report(
             u,
             u.uir->src_of(entry->inst),

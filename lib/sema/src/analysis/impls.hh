@@ -92,6 +92,10 @@ class impls {
         -> result<stdx::option<impl_instance&>>;
     // Whether an impl of `iface` names `target`'s own shape, as a blanket impl doesn't, held or not
     [[nodiscard]] auto written_for(types::type& target, types::type& iface) -> result<bool>;
+    // Whether `entry`'s target is `n`, asked before its `where` clause or interface matter
+    [[nodiscard]] auto targets(const impl_entry& entry, nominal& n) -> result<bool>;
+    // Whether `entry` targets a declared struct, union or enum, or a constructor of one
+    [[nodiscard]] auto targets_nominal(const impl_entry& entry) -> bool;
     // Compares the impls of each interface once all are registered: one whose pattern another's
     // covers wins for the types it names, and any other overlap is reported where it's written
     auto check_impl_coherence() -> void;

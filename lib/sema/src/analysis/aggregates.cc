@@ -23,6 +23,7 @@
 #include "attributes.hh"
 #include "callables.hh"
 #include "decls.hh"
+#include "drops.hh"
 #include "dyn.hh"
 #include "gir/const_value.hh"
 #include "gir/layout.hh"
@@ -349,6 +350,7 @@ auto compilation::require_fields(const unit& u, const source& use, types::type& 
     if (!resolved && probing()) { probes_.back().failed_types.emplace_back(n.raw()); }
     if (fields_depth_ == 0) { resolve_pending_fields(); }
     if (!resolved) { return stdx::err{resolved.error()}; }
+    TRY(comp::drops{*this}.mark(*n));
 
     // A qualified twin made before the fields resolved holds the payload from then
     for (const auto mut :

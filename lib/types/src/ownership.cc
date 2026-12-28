@@ -94,17 +94,26 @@ auto copy_bar_of(const move_only_set& marked, const type& t) noexcept -> stdx::o
     return stdx::none;
 }
 
+namespace {
+
+// Calls `each` with every type `at` keeps a value of, a closure's captures included
+constexpr auto EACH_KEPT{[](const type& at, const auto& each) {
+    const auto closure{at.get_data().as_opt<types::closure_t>()};
+    if (!closure) { return each_part(at, each); }
+    for (const auto& capture : closure->captures) {
+        if (holds_capture(capture)) { each(*capture.captured_type); }
+    }
+}};
+
+} // namespace
+
 auto is_move_only(const move_only_set& marked, const type& t) noexcept -> bool {
-    return any_held(
-        t,
-        [&](const type& at) { return never_copied(marked, at); },
-        [](const type& at, const auto& each) {
-            const auto closure{at.get_data().as_opt<types::closure_t>()};
-            if (!closure) { return each_part(at, each); }
-            for (const auto& capture : closure->captures) {
-                if (holds_capture(capture)) { each(*capture.captured_type); }
-            }
-        });
+    return any_held(t, [&](const type& at) { return never_copied(marked, at); }, EACH_KEPT);
+}
+
+auto needs_drop(const drop_set& drops, const type& t) noexcept -> bool {
+    if (drops.empty()) { return false; }
+    return any_held(t, [&](const type& at) { return drops.contains(&at); }, EACH_KEPT);
 }
 
 auto move_only_path(const move_only_set& marked, const type& t) -> std::string {

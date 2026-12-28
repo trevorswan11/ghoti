@@ -2546,6 +2546,10 @@ auto analyzer::part_move_bar(ref part) -> stdx::option<std::string> {
         if (type.get_data().is<types::union_t>()) {
             return "it is the payload of a union, which a `match` takes";
         }
+        if (comp_.ctx().drop_types.contains(&type)) {
+            return fmt::format("'{}' implements `Drop`, which needs it whole",
+                               comp_.ctx().type_display_name(type));
+        }
         if (marked.contains(&type)) {
             return fmt::format("'{}' is `@[move_only]` itself, so it is released whole",
                                comp_.ctx().type_display_name(type));

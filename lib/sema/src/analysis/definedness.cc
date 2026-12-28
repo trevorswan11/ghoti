@@ -20,7 +20,9 @@
 #include "ast/id.hh"
 #include "ast/kind.hh"
 #include "bounded_bodies.hh"
+#include "gir/function.hh"
 #include "gir/instruction.hh"
+#include "gir/segment.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -291,9 +293,11 @@ class definedness {
 
     auto run(gsl::span<const inst_id> body) -> void {
         collect(body);
-        if (tracked_.empty() && !copies_matter_) { return; }
+        if (tracked_.empty() && !copies_matter_ && a_.drop_sites_.empty()) { return; }
+        const auto reported{a_.comp_.report_count()};
         DISCARD(walk(body, bindings(tracked_.size())));
         for (const auto inst : skipped_) { a_.skip_release(inst); }
+        if (!evaluated_ && a_.comp_.report_count() == reported) { settle_drops(body); }
     }
 
   private:
@@ -301,6 +305,22 @@ class definedness {
     struct field_place {
         usize      binding;
         field_path path;
+    };
+
+    // What an exit finds where it may drop a value
+    enum class verdict : u8 {
+        ALWAYS,
+        NEVER,
+        FLAG, // some paths here moved it and others didn't
+    };
+
+    // A value whose drop asks a flag, and the slot the flag is in
+    struct flagged {
+        usize      binding;
+        field_path path;
+        gir::value slot;
+        // Each instruction that changes whether it holds a value, and to what
+        ankerl::unordered_dense::map<inst_id, bool> changes{};
     };
 
   private:
@@ -401,13 +421,16 @@ class definedness {
             }
 
             if (t == tag::let_value && declared_undefined(inst)) { track(inst); }
+            // An exit's drops name locals without using them
+            if (t == tag::drops) { continue; }
 
             // A move-only binding may be handed on by a `return` or a `break`, which moves it
             const auto operand{t == tag::load ? mod_.data_of(inst).un.operand : ref{}};
             const bool reads_part{t == tag::load || t == tag::field_val || t == tag::elem_val ||
                                   t == tag::deref};
-            if (reads_part && move_only(inst_ref(inst)) && tracks_alloc(operand)) {
-                track(*as_inst(operand));
+            if (reads_part && move_only(inst_ref(inst))) {
+                if (tracks_alloc(operand)) { track(*as_inst(operand)); }
+                if (t == tag::load && holds_drop(inst_ref(inst))) { track_root(operand); }
             }
             each_operand(
                 inst,
@@ -463,14 +486,18 @@ class definedness {
             rest_ = body.subspan(i + 1);
             if (t == tag::str) { continue; }
             if (t == tag::yield) {
+                const auto before{flags_.empty() ? flow_state{} : state};
                 check_uses(inst, *state);
+                if (before) { note_changes(inst, *before, *state); }
                 return state;
             }
 
             // Sema stops at what nothing reaches, such as code after a call that never returns
             if (!evaluated_ && !a_.values_.contains(inst)) { return stdx::none; }
+            const auto before{flags_.empty() ? flow_state{} : state};
             state =
                 step(inst, std::move(*state), t == tag::load ? use_of(body, i) : load_use::READ);
+            if (before && state) { note_changes(inst, *before, *state); }
             if (a_.path_ends_.contains(inst) || never_returns(inst)) { return stdx::none; }
         }
         if (state) { settle_part(stdx::none, *state); }
@@ -486,7 +513,11 @@ class definedness {
             mod_.data_of(rest.front()).un.operand == loaded) {
             return load_use::NONE;
         }
-        if (!rest.empty() && leaves_with(rest.front(), loaded)) { return load_use::LEAVE; }
+        // The value an exit takes with it is read before the locals it leaves are dropped
+        for (const auto next : rest) {
+            if (leaves_with(next, loaded)) { return load_use::LEAVE; }
+            if (mod_.tag_of(next) != tag::drops) { break; }
+        }
 
         // A memory builtin such as `@memset` fills the buffer it is given first
         if (!rest.empty() && mod_.tag_of(rest.front()) == tag::mem_view &&
@@ -607,6 +638,7 @@ class definedness {
         const auto  t{mod_.tag_of(inst)};
         const auto& d{mod_.data_of(inst)};
         if (t == tag::ret_value || t == tag::ret) { return d.un.operand == value; }
+        if (t == tag::drops) { return carries_own(inst, value); }
         return t == tag::break_to && d.bin.rhs == value;
     }
 
@@ -614,6 +646,10 @@ class definedness {
         const auto  t{mod_.tag_of(inst)};
         const auto& d{mod_.data_of(inst)};
         if (is_nested_declaration(t)) { return state; }
+        if (t == tag::drops) {
+            leave_drops(inst, state);
+            return state;
+        }
         check_uses(inst, state);
 
         switch (t) {
@@ -819,6 +855,7 @@ class definedness {
             inst,
             [&](ref r) {
                 const auto binding{tracked(r)};
+                if (r == handed_on_) { return; }
                 if (!binding || binding == assigned || state[*binding].is == status::DEFINED) {
                     return;
                 }
@@ -878,7 +915,7 @@ class definedness {
         each_operand(
             inst,
             [&](ref r) {
-                if (r == assigned || r == callee || !move_only(r)) { return; }
+                if (r == assigned || r == callee || r == handed_on_ || !move_only(r)) { return; }
                 if (names_capture(r)) {
                     // What a load reads is judged where the load is used
                     const bool lent{t == tag::load || r == receiver || t == tag::await_future ||
@@ -937,6 +974,9 @@ class definedness {
         const auto [part, root]{*std::exchange(pending_part_, stdx::none)};
         const auto binding{tracked(root)};
         const bool leaves{returned_.contains(part) || (next && leaves_with(*next, inst_ref(part)))};
+        if (binding && leaves && holds_drop(inst_ref(part))) {
+            return leave_with_part(part, root, state);
+        }
         if (binding && leaves) {
             state[*binding] = {.is = status::UNDEFINED, .cause = part, .moved = true};
             return;
@@ -1885,6 +1925,181 @@ class definedness {
         return out;
     }
 
+    // Whether the value `r` has something to drop
+    [[nodiscard]] auto holds_drop(ref r) const -> bool {
+        const auto type{a_.type_held(r)};
+        return type && types::needs_drop(a_.comp_.ctx().drop_types, *type);
+    }
+
+    // Whether the exit that drops `inst`'s locals takes `value` with it, which is in one of them
+    [[nodiscard]] auto carries_own(inst_id inst, ref value) const -> bool {
+        auto       rec{a_.record(inst)};
+        const auto carried{rec.ref_field()};
+        if (!carried || *carried != value) { return false; }
+        const auto from{as_inst(value)};
+        const bool loads{from && mod_.tag_of(*from) == tag::load};
+        const auto root{root_of(loads ? mod_.data_of(*from).un.operand : value)};
+        return root && std::ranges::contains(rec.refs_field(), inst_ref(*root));
+    }
+
+    // Hands on what the exit takes with it, and keeps what its locals hold there
+    auto leave_drops(inst_id inst, bindings& state) -> void {
+        settle_part(inst, state);
+        auto       rec{a_.record(inst)};
+        const auto carried{rec.ref_field()};
+        if (carried && names_value(*carried) && carries_own(inst, *carried)) {
+            if (const auto binding{tracked(*carried)}) {
+                if (state[*binding].is != status::DEFINED) { read(*binding, inst, state); }
+                state[*binding] = {.is = status::UNDEFINED, .cause = inst, .moved = true};
+                handed_on_      = *carried;
+            }
+        }
+        left_.insert_or_assign(inst, state);
+    }
+
+    // Takes the part `part` of the local `root` out, unless the local's own drop needs it whole
+    auto leave_with_part(inst_id part, ref root, bindings& state) -> void {
+        for (auto at{stdx::option<inst_id>{part}}; at && inst_ref(*at) != root;) {
+            const auto t{mod_.tag_of(*at)};
+            if (t != tag::field_val && t != tag::field_ptr) {
+                return copy(part, ref{}, inst_ref(part));
+            }
+            const auto object{*a_.record(*at).ref_field()};
+            const auto type{a_.type_held(object)};
+            if (type && marked_.contains(type.raw())) {
+                if (!reported_.insert(part).second) { return; }
+                DISCARD(a_.comp_.report(
+                    a_.u_,
+                    mod_.src_of(part),
+                    sema::error::ILLEGAL_MOVE,
+                    fmt::format("This takes a field out of a '{}', which is released whole; take "
+                                "it with `std.mem.replace`, which leaves a value in its place",
+                                a_.comp_.ctx().type_display_name(*type))));
+                return;
+            }
+            at = as_inst(object);
+        }
+        take_out(part, inst_ref(part), state);
+    }
+
+    // What the paths that arrive with `held` leave of the part at `path`
+    [[nodiscard]] auto verdict_of(usize binding, const binding_state& held, const field_path& path)
+        -> verdict {
+        if (held.is == status::DEFINED) { return verdict::ALWAYS; }
+        const auto unknown{held.is == status::UNDEFINED ? verdict::NEVER : verdict::FLAG};
+        if (held.moved || !held.holed) { return unknown; }
+        const auto needed{leaves_at(binding, path, false)};
+        if (!needed.empty() && held.written.contains(needed)) { return verdict::ALWAYS; }
+        return held.is == status::UNDEFINED && field_set::both(held.written, needed).empty()
+                   ? verdict::NEVER
+                   : verdict::FLAG;
+    }
+
+    // Settles each drop's branch by what its local holds there, with a flag where paths differ
+    auto settle_drops(gsl::span<const inst_id> body) -> void {
+        std::vector<std::pair<usize, usize>> asked; // a site, and the flag it asks
+        for (usize i{0}; i < a_.drop_sites_.size(); ++i) {
+            auto&      site{a_.drop_sites_[i]};
+            const auto binding{tracked(inst_ref(site.local))};
+            const auto left{left_.find(site.at)};
+            field_path path;
+            for (const auto name : site.path) { path.emplace_back<path_step>({.field = name}); }
+            // An exit nothing reaches drops nothing
+            const auto how{left == left_.end() ? verdict::NEVER
+                           : binding           ? verdict_of(*binding, left->second[*binding], path)
+                                               : verdict::ALWAYS};
+            if (how == verdict::NEVER) { a_.undropped_.insert(site_key(site)); }
+            if (how != verdict::FLAG) {
+                go_to(*site.branch, how == verdict::ALWAYS);
+                continue;
+            }
+            const auto known{std::ranges::find_if(
+                flags_, [&](const flagged& f) { return f.binding == *binding && f.path == path; })};
+            asked.emplace_back(i, static_cast<usize>(known - flags_.begin()));
+            if (known == flags_.end()) {
+                flags_.emplace_back<flagged>(
+                    {.binding = *binding, .path = std::move(path), .slot = make_flag()});
+            }
+        }
+        if (flags_.empty()) { return; }
+
+        // Walked again to see where each flagged value comes and goes
+        DISCARD(walk(body, bindings(tracked_.size())));
+        for (const auto& flag : flags_) {
+            for (const auto& [inst, holds] : flag.changes) { write_flag(flag, inst, holds); }
+        }
+        for (const auto& [site, flag] : asked) { ask_flag(a_.drop_sites_[site], flags_[flag]); }
+    }
+
+    [[nodiscard]] static auto site_key(const analyzer::drop_site& site) -> u64 {
+        return (u64{std::to_underlying(site.at)} << 32U) | std::to_underlying(site.local);
+    }
+
+    static auto go_to(gir::instruction& branch, bool dropping) -> void {
+        branch.kind           = gir::instruction_kind::GOTO;
+        branch.target_segment = dropping ? branch.true_segment : branch.false_segment;
+        branch.operands       = {};
+        branch.true_segment.reset();
+        branch.false_segment.reset();
+    }
+
+    // Notes which flagged values `inst` gave or took
+    auto note_changes(inst_id inst, const bindings& before, const bindings& after) -> void {
+        for (auto& flag : flags_) {
+            const auto was{verdict_of(flag.binding, before[flag.binding], flag.path)};
+            const auto is{verdict_of(flag.binding, after[flag.binding], flag.path)};
+            if (was != is && is != verdict::FLAG) {
+                flag.changes.insert_or_assign(inst, is == verdict::ALWAYS);
+            }
+        }
+    }
+
+    [[nodiscard]] auto flag_value(bool holds) -> gir::value {
+        auto& type{a_.builtin(types::type_kind::BOOL)};
+        return a_.constant(a_.comp_.constants().intern(holds, type), type);
+    }
+
+    // A slot on entry that says its value is there, as it is where the value is declared
+    [[nodiscard]] auto make_flag() -> gir::value {
+        auto&      type{a_.builtin(types::type_kind::BOOL)};
+        auto&      entry{*a_.gir_fn_->get_segment(gir::segment_id{0})};
+        const auto slot{a_.gir_fn_->next_local_id(gir::local_kind::ALLOCA)};
+        DISCARD(entry.insert_after(stdx::none,
+                                   {.kind           = gir::instruction_kind::STORE,
+                                    .type           = type,
+                                    .result         = slot,
+                                    .operands       = {flag_value(true)},
+                                    .is_initializer = true}));
+        DISCARD(entry.insert_after(
+            stdx::none, {.kind = gir::instruction_kind::ALLOCA, .type = type, .result = slot}));
+        return gir::value{slot, type};
+    }
+
+    // Writes `holds` to `flag` wherever the code of `inst` ends
+    auto write_flag(const flagged& flag, inst_id inst, bool holds) -> void {
+        const auto found{a_.emitted_after_.find(inst)};
+        if (found == a_.emitted_after_.end()) { return; }
+        for (const auto& [segment, last] : found->second) {
+            if (last && last->is_terminator()) { continue; }
+            DISCARD(segment->insert_after(last,
+                                          {.kind     = gir::instruction_kind::STORE,
+                                           .type     = flag.slot.type,
+                                           .result   = flag.slot.local(),
+                                           .operands = {flag_value(holds)}}));
+        }
+    }
+
+    // Has the branch in front of a drop go by what `flag` says
+    auto ask_flag(const analyzer::drop_site& site, const flagged& flag) -> void {
+        const auto held{a_.gir_fn_->next_local_id(gir::local_kind::TEMPORARY)};
+        DISCARD(site.segment->insert_before(*site.branch,
+                                            {.kind     = gir::instruction_kind::LOAD,
+                                             .type     = flag.slot.type,
+                                             .result   = held,
+                                             .operands = {flag.slot}}));
+        site.branch->operands.front() = gir::value{held, flag.slot.type};
+    }
+
   private:
     analyzer&       a_;
     const module_t& mod_;
@@ -1917,6 +2132,11 @@ class definedness {
     ankerl::unordered_dense::set<inst_id> skipped_;
     // What ends the innermost body being walked that leaves the function
     stdx::option<inst_id> exit_;
+    // What each exit's locals hold as they are dropped, as the last walk over it found
+    ankerl::unordered_dense::map<inst_id, bindings> left_;
+    std::vector<flagged>                            flags_;
+    // The local an exit takes with it, handed on as the others were dropped
+    ref handed_on_{to_ref(well_known::none)};
 };
 
 auto analyzer::check_definedness(gsl::span<const inst_id> body, bool evaluated) -> void {
