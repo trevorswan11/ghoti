@@ -174,9 +174,7 @@ class module_index {
     // Whether `pass` types the node: the first pass keeps it unless one `takes` it over
     [[nodiscard]] auto claim(usize node, u32 pass, bool takes = false) -> bool;
 
-    // A name typed in a generic's instance, which another instance could type differently
     // Records that the end of its scope drops the local declared at `node`, or only `sometimes`
-    // Instances that differ drop it only sometimes
     auto note_dropped(usize node, bool sometimes) -> void {
         auto& noted{dropped_.try_emplace(node, sometimes).first->second};
         noted = noted || sometimes;
@@ -186,6 +184,7 @@ class module_index {
         const auto found{dropped_.find(node)};
         return found == dropped_.end() ? stdx::none : stdx::option<bool>{found->second};
     }
+    // A name typed in a generic's instance, which another instance could type differently
     auto               note_per_instance(usize node) -> void { per_instance_.insert(node); }
     [[nodiscard]] auto per_instance(usize node) const -> bool {
         return per_instance_.contains(node);

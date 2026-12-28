@@ -288,6 +288,13 @@ class analyzer {
 
     // One value an exit may drop: a local, or a part of one something moved another part out of
     struct drop_site {
+        // For a value a destructuring takes apart: dropped whole before that, and what's left after
+        enum class state : u8 {
+            ANY,
+            WHOLE,
+            APART,
+        };
+
         inst_id at;
         inst_id local;
         // What is dropped there, which may have to be released by hand
@@ -296,13 +303,7 @@ class analyzer {
         // What an assignment writes over, in place of a local's own part
         stdx::option<ref> written{};
         // Whether that is one variant of a union, whose other payload nothing could drop in time
-        bool is_payload{false};
-        // For a value a destructuring takes apart: dropped whole before that, and what's left after
-        enum class state : u8 {
-            ANY,
-            WHOLE,
-            APART,
-        };
+        bool  is_payload{false};
         state when{state::ANY};
         // What the value taken apart still holds there that must be released by hand
         stdx::option<const types::type&> let_go{};

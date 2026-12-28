@@ -1831,13 +1831,13 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     }
 
     if (is_comptime()) {
-        // A value with a `mut` field is written where it is bound, so it gets memory of its own
         // A part taken out of a tuple is still in the tuple's memory, which its taking empties
         if (const auto part{value.as_opt<comptime_place>()};
             part && TRY(drops{*this}.needed(type_of(value)))) {
             const auto at{*part};
             value = load_comptime(at);
         }
+        // A value with a `mut` field is written where it is bound, so it gets memory of its own
         const auto known{comptime_value(value)};
         const bool own_memory{known && !comp_.constants().is_type(*known) &&
                               (TRY(comp_.holds_mutable_field(u_, src, type_of(value))) ||
@@ -2568,7 +2568,7 @@ auto analyzer::analyze_move(inst_id inst) -> result<operand> {
     note_moved(from);
     // An immutable binding is its value, which has no storage of its own to leave undefined
     if (mod().tag_of(*as_inst(from)) != tag::alloc_mut) {
-        const auto value{TRY(resolve_value(from, src))};
+        auto value{TRY(resolve_value(from, src))};
         if (is_comptime()) { TRY(drops{*this}.leave_known(from)); }
         return value;
     }

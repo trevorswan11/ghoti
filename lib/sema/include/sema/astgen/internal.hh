@@ -335,6 +335,27 @@ class generator {
         std::vector<u32> loops;
     };
 
+    // Whether a region bounds another rather than saying where a borrow lives
+    enum class region_use : u8 {
+        BORROW,
+        BOUND,
+    };
+
+    // How a declaration's attributes say its type's values are released
+    struct ownership_marks {
+        bool                           move_only{false};    // `@[move_only]`
+        bool                           must_release{false}; // `@[must_release]`, with no condition
+        stdx::option<ast::expr_handle> released_when{};     // the condition of one that has it
+    };
+
+    // Where a statement's temporaries begin, and what was pending there
+    struct temps_mark {
+        ref          marker;
+        ast::node_id at;
+        usize        height;
+        usize        first; // the marker's place in its body
+    };
+
   private:
     // regions.cc: region lists, and the regions types name
     // Puts `params` in scope while alive, checking their names and then their bounds
@@ -351,11 +372,6 @@ class generator {
     auto report_unused_regions(stdx::option<region_scope_id> scope) -> void;
     // Whether one of `types` may hold a raw pointer, whose region no type can name
     [[nodiscard]] auto may_hold_pointer(gsl::span<const inst_id> type) const -> bool;
-    // Whether a region bounds another rather than saying where a borrow lives
-    enum class region_use : u8 {
-        BORROW,
-        BOUND,
-    };
     [[nodiscard]] auto resolve_region(const ast::region_name& region,
                                       region_use              use = region_use::BORROW)
         -> stdx::option<region_ref>;
@@ -566,12 +582,6 @@ class generator {
     // What an errdefer captures: the residual, or in an `async fn` an `Option` of it
     [[nodiscard]] auto captured_residual(ref residual, ast::node_id at) -> ref;
     [[nodiscard]] auto await_expr(ast::node_id id, const ast::await_expr& node) -> ref;
-    // How a declaration's attributes say its type's values are released
-    struct ownership_marks {
-        bool                           move_only{false};    // `@[move_only]`
-        bool                           must_release{false}; // `@[must_release]`, with no condition
-        stdx::option<ast::expr_handle> released_when{};     // the condition of one that has it
-    };
     // What marks a declaration has, reporting each that can't apply to it
     [[nodiscard]] auto marks_of(const ast::decl_stmt& decl) -> ownership_marks;
     // Reports a `@[releases]` on something that can't release the value it is given
@@ -611,13 +621,6 @@ class generator {
                     stdx::option<ast::node_id> at) -> void;
     // Has the innermost scope drop `local` once its type is known to need it
     auto push_drop(ref local) -> void;
-    // Where a statement's temporaries begin, and what was pending there
-    struct temps_mark {
-        ref          marker;
-        ast::node_id at;
-        usize        height;
-        usize        first; // the marker's place in its body
-    };
     // Whether `inst` may make a value nothing names
     [[nodiscard]] auto may_make_temporary(inst_id inst) const -> bool;
     // Begins a statement or a condition, whose temporaries go as `close_temps` ends it

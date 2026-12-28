@@ -34,6 +34,12 @@ struct impl_instance;
 
 // A struct, union or enum type a `*_decl` instruction created
 struct nominal {
+    // Whether the condition of its `@[must_release(...)]` still has to be evaluated
+    enum class release_state : u8 {
+        SETTLED,
+        UNKNOWN,
+        ASKING,
+    };
     gsl::not_null<const unit*>  owner;
     inst_id                     inst;
     gsl::not_null<types::type*> type;
@@ -65,13 +71,7 @@ struct nominal {
     bool synthesized{false};
     // A built struct's field defaults, by field
     std::vector<stdx::option<ip::index>> synthetic_defaults{};
-    // Whether the condition of its `@[must_release(...)]` still has to be evaluated
-    enum class release_state : u8 {
-        SETTLED,
-        UNKNOWN,
-        ASKING,
-    };
-    release_state release{release_state::SETTLED};
+    release_state                        release{release_state::SETTLED};
     // A frozen analysis made it, so an analysis layered over that one must not write it
     bool sealed{false};
 };

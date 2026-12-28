@@ -172,12 +172,12 @@ class impls {
         -> const impl_entry&;
     // Whether every field of a derived impl's target implements the derived interface
     [[nodiscard]] auto derived_fields_hold(impl_instance& applied) -> result<bool>;
-    // The `Skip` marker that leaves a field out of a derive of `iface`
-    // The type a module declares as `name` beside its interface
     [[nodiscard]] auto shared_beside(const types::type& iface)
         -> result<stdx::option<types::type&>>;
+    // The type a module declares as `name` beside its interface
     [[nodiscard]] auto type_beside(const types::type& iface, std::string_view name)
         -> result<stdx::option<types::type&>>;
+    // The `Skip` marker that leaves a field out of a derive of `iface`
     [[nodiscard]] auto skip_marker_for(types::type& iface, const unit& u, const source& at)
         -> result<gsl::not_null<types::type*>>;
     // Resolves each default `impl` leaves to its interface, queueing the generic ones

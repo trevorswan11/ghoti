@@ -26,6 +26,20 @@ namespace ghoti::sema::analysis {
 // Drops values where they go out of scope, each behind a branch the move check settles
 class drops {
   public:
+    // A value that must be released by hand, where it is let go of
+    struct let_go {
+        source               made;   // what it is bound to or made by
+        std::string_view     name{}; // the local that holds it, if one does
+        stdx::option<source> exit{}; // what leaves its scope
+        bool                 is_overwritten{false};
+        bool                 is_captured{false}; // by value, by a closure
+        // Whether nothing else takes or releases it, so a `defer` could
+        bool never_released{false};
+        // The part of the local it is, as `.a.b`
+        std::string part{};
+    };
+
+  public:
     explicit drops(analyzer& a) noexcept : a_{a} {}
 
     // Drops the locals an exit leaves, last declared first
@@ -101,18 +115,6 @@ class drops {
     [[nodiscard]] auto drop_item(inst_id made, const source& src) -> result<void>;
     // Warns of a `defer std.drop(move x)` in the scope of `x`, which drops it anyway
     auto check_deferred(inst_id call) -> void;
-    // A value that must be released by hand, where it is let go of
-    struct let_go {
-        source               made;   // what it is bound to or made by
-        std::string_view     name{}; // the local that holds it, if one does
-        stdx::option<source> exit{}; // what leaves its scope
-        bool                 is_overwritten{false};
-        bool                 is_captured{false}; // by value, by a closure
-        // Whether nothing else takes or releases it, so a `defer` could
-        bool never_released{false};
-        // The part of the local it is, as `.a.b`
-        std::string part{};
-    };
     // The call outside every generic that led to this body's instance, none for a plain function
     [[nodiscard]] auto first_use() const -> stdx::option<const instance_use&>;
     // Reports that `type`, which must be released by hand, is let go of

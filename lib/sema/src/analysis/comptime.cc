@@ -1,5 +1,4 @@
 #include "sema/analysis/comptime.hh"
-#include "drops.hh"
 
 #include <algorithm>
 #include <bit>
@@ -21,6 +20,7 @@
 #include <stdx/utility.hh>
 
 #include "bounded_bodies.hh"
+#include "drops.hh"
 #include "dyn.hh"
 #include "entry.hh"
 #include "frames.hh"
