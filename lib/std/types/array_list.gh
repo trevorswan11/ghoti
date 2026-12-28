@@ -15,7 +15,7 @@ const AllocError = mem.AllocError;
 /// too: take the items out with `pop` or `swap_remove`, then `free_empty` it.
 // TODO(tcs): Support void?
 @[move_only, must_release(@implements(T, std.MustRelease))]
-pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
+pub const ArrayList = fn(comptime T: type): type {
     return struct {
         /// Backing storage for the list's elements. Intended to be accessed directly.
         pub items: []'self mut T = &.{},
@@ -27,7 +27,11 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
         const Self = @This();
 
         /// Capacity of the first allocation, sized to fit roughly one cache line.
-        const INIT_CAPACITY = @max(1uz, std.cpu.CACHE_LINE_SIZE / @sizeOf(T));
+        const INIT_CAPACITY = blk: {
+            // Asked where a list grows rather than of `T`, which may still be being laid out
+            if (@sizeOf(T) == 0) @compileError("a list can't hold items of no size");
+            break :blk @max(1uz, std.cpu.CACHE_LINE_SIZE / @sizeOf(T));
+        };
 
         const Result = fn(comptime Ok: type): type {
             return std.Result(Ok, AllocError);
@@ -328,7 +332,7 @@ pub const ArrayList = fn(comptime T: type): type where (@sizeOf(T) > 0) {
     };
 };
 
-impl(T: type) std.Drop for ArrayList(T) where (@sizeOf(T) > 0) {
+impl(T: type) std.Drop for ArrayList(T) {
     pub const drop = fn(&mut self): void {
         // Items that must be released were taken out before this, as `free_empty` checks
         if comptime (!@implements(T, std.MustRelease)) {
@@ -342,7 +346,7 @@ impl(T: type) std.Drop for ArrayList(T) where (@sizeOf(T) > 0) {
 // inherent `clone` method.
 impl(
     T: type
-) std.Clone for ArrayList(T) where T: std.Clone, (@sizeOf(T) > 0 and clone_.is_item(T)) {}
+) std.Clone for ArrayList(T) where T: std.Clone, (clone_.is_item(T)) {}
 
 /// A handle that must be released, whose release `log` counts
 @[testing, must_release] const Lease = struct<'l> {
@@ -377,6 +381,32 @@ test ArrayList "of what must be released is emptied and freed by hand" {
         more.push(.{ .log = &mut ended, .id = 1 }).unwrap();
         more.free_empty();
     }))?;
+}
+
+/// A type that holds a list of its own kind
+@[testing] const Tree = struct {
+    id: u32,
+    kids: ArrayList(Tree),
+
+    const total = fn(&self): u32 {
+        let mut sum = self.id;
+        for (self.kids.items) |&kid| {
+            sum += kid.total();
+        }
+        return sum;
+    };
+};
+
+test ArrayList "is held by the type of its own items" {
+    let alloc = testing.allocator;
+    let mut root: Tree = .{ .id = 1, .kids = .new(alloc) };
+    for (2..=3) |id| {
+        let mut kid: Tree = .{ .id = id, .kids = .new(alloc) };
+        kid.kids.push(.{ .id = id * 10, .kids = .new(alloc) })?;
+        root.kids.push(move kid)?;
+    }
+    testing.expect_equal(root.total(), 1 + 2 + 3 + 20 + 30)?;
+    comptime testing.expect(!@implements(Tree, std.MustRelease))?;
 }
 
 test ArrayList "is never copied, nor is what holds one" {

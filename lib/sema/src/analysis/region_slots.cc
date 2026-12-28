@@ -660,6 +660,29 @@ auto region_slots::read(const reading&            in,
     case tag::own_type:
         if (const auto n{c_.nominal_of(t)}) { return read_nominal(in, *inst, *n, {}, out); }
         break;
+    case tag::condbr:
+    case tag::condbr_comptime: {
+        // `if (Z) [:0]'self T else []'self T` says it in whichever arm gave the type
+        record_reader rec{m, m.data_of(*inst).pl.extra};
+        rec.skip_ref();
+        std::vector<region_term> said;
+        for (u32 arm{0}; arm < 2; ++arm) {
+            const auto               value{yielded(m, rec.body_field())};
+            std::vector<region_term> terms;
+            if (!value || !as_inst(*value)) { continue; }
+            read(in, *value, t, terms);
+            if (std::ranges::contains(terms, term_kind::LOST, &region_term::what)) { continue; }
+            if (said.empty()) {
+                said = std::move(terms);
+            } else if (!std::ranges::equal(said, terms, &region_term::same_region)) {
+                said.clear();
+                break;
+            }
+        }
+        if (said.empty()) { break; }
+        out.insert(out.end(), said.begin(), said.end());
+        return;
+    }
     case tag::builtin: {
         record_reader rec{m, m.data_of(*inst).pl.extra};
         if (static_cast<syntax::builtin_t>(rec.u32_field()) != syntax::builtin_t::THIS) { break; }

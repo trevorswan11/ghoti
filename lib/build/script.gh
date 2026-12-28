@@ -3,20 +3,20 @@ import std;
 import build;
 
 /// What the build tells its script, read from the arguments it is run with
-pub const Run = struct {
+pub const Run = struct<'r> {
     /// The target the package is being built for, as a triple
-    pub target: []u8,
+    pub target: []'r u8,
     /// A folder of the script's own, where the files it generates go
-    pub out_dir: []u8,
+    pub out_dir: []'r u8,
     /// The package's folder
-    pub root: []u8,
+    pub root: []'r u8,
     /// The profile being built, as `debug`
-    pub profile: []u8,
+    pub profile: []'r u8,
     /// The features of the package that are on
-    pub features: [][:0]u8,
+    pub features: []'r [:0]'r u8,
 
     /// Reads what `main` was given
-    pub const from = fn(args: [][:0]u8): Run {
+    pub const from = fn<'a>(args: []'a [:0]'a u8): Run<'a> {
         if (args.len < 5) @panic("a build script is run by 'ghoti build', not by hand");
         return .{
             .target = args[1],

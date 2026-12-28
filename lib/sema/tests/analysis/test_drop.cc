@@ -2,6 +2,7 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
@@ -139,6 +140,49 @@ TEST_CASE("A `defer` that only drops what its scope drops anyway warns, with a f
     CHECK(warned("pub const run = fn(n: &mut i32): void {\n    let a = open(1);\n"
                  "    defer {\n        n += 1;\n        builtin.drop(move a);\n    }\n};\n")
               .warnings.empty());
+}
+
+TEST_CASE("Unwrapping a type that holds more than it gives is refused where that would be lost") {
+    constexpr std::string_view holder{
+        "const Holder = struct { v: File, more: File, ok: bool };\n"
+        "impl builtin.Unwrappable for Holder {\n    const Output = File;\n    const Residual = "
+        "u32;\n"
+        "    pub const branch = fn(&mut? self): builtin.Flow(&mut? File, u32) {\n"
+        "        return if (self.ok) .{ .@\"continue\" = &mut? self.v } else .{ .@\"break\" = 7 "
+        "};\n"
+        "    };\n}\n"
+        "const make = fn(): Holder { return .{ .v = open(1), .more = open(2), .ok = true }; };\n"};
+    const auto refused{[&](std::string_view body, usize column) {
+        rejects(fmt::format("{}pub const run = fn(): i32 {{ {} return 0; }};\n", holder, body),
+                error::ILLEGAL_MOVE,
+                9,
+                column);
+    }};
+    refused("if (make()) |f| { return f.fd; }", 36);
+    refused("while (make()) |f| { return f.fd; }", 39);
+    refused("let f = make()!; return f.fd;", 40);
+    accepts(fmt::format("{}pub const run = fn(): i32 {{ if (make()) |&f| {{ return f.fd; }} "
+                        "return 0; }};\n",
+                        holder));
+}
+
+TEST_CASE("A capture that would copy offers to borrow instead") {
+    const std::string_view source{GENERATE("pub const run = fn(o: &builtin.Option(File)): i32 { if "
+                                           "(*o) |v| { return v.fd; } return 0; };\n",
+                                           "pub const run = fn(t: &Two): i32 { return match (*t) { "
+                                           ".{ .a = |v|, .b = |_| } => v.fd }; };\n")};
+    mod::memory_loader     loader;
+    const auto             whole{fmt::format("{}{}", PRELUDE, source)};
+    loader.add(helpers::TEST_FILENAME, whole);
+    const auto found{
+        helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {.testing = true}, {})};
+    REQUIRE(found.errors.size() == 1);
+    const auto& copied{*found.errors.begin()};
+    CHECK(copied.get_error() == error::MOVE_ONLY_COPY);
+    REQUIRE(copied.get_fixes().size() == 1);
+    const auto fixed{helpers::edited(whole, copied.get_fixes()[0].edits)};
+    CHECK(fixed.contains("|&v|"));
+    helpers::expect_accepted(fixed);
 }
 
 TEST_CASE("Only the compiler calls `drop`") {

@@ -2,19 +2,19 @@
 
 /// A whole package, the value of `pub const package` in `ghoti.gh`
 pub const Package = struct {
-    pub name: []u8,
+    pub name: []'static u8,
     /// A semantic version, as `1.4.0`
-    pub version: []u8,
+    pub version: []'static u8,
     /// The compiler versions it builds with, as a requirement such as `>=0.4.0`
-    pub ghoti: []u8,
-    pub description: builtin.Option([]u8) = .none,
-    pub license: builtin.Option([]u8) = .none,
-    pub dependencies: []Dependency = &.{},
-    pub features: []Feature = &.{},
+    pub ghoti: []'static u8,
+    pub description: builtin.Option([]'static u8) = .none,
+    pub license: builtin.Option([]'static u8) = .none,
+    pub dependencies: []'static Dependency = &.{},
+    pub features: []'static Feature = &.{},
     /// The features that are on unless a build says `--no-default-features`
-    pub default_features: [][]u8 = &.{},
-    pub artifacts: []Artifact = &.{},
-    pub profiles: []Profile = &.{},
+    pub default_features: []'static []'static u8 = &.{},
+    pub artifacts: []'static Artifact = &.{},
+    pub profiles: []'static Profile = &.{},
     /// A program run before the package is built, for what the fields above can't say
     pub script: builtin.Option(Script) = .none,
     /// What `@comptimeSeed()` gives the package's builds. `--comptime-seed` overrides it, and only
@@ -24,11 +24,11 @@ pub const Package = struct {
 
 /// Another package, whose library the package's code imports as `name`
 pub const Dependency = struct {
-    pub name: []u8,
+    pub name: []'static u8,
     /// The folder its `ghoti.gh` is in, from this package's folder
-    pub path: builtin.Option([]u8) = .none,
+    pub path: builtin.Option([]'static u8) = .none,
     /// Features of it to turn on
-    pub features: [][]u8 = &.{},
+    pub features: []'static []'static u8 = &.{},
     /// Whether its default features are on
     pub default_features: bool = true,
     /// Left out unless a feature of this package names it as `dep:<name>`
@@ -44,37 +44,37 @@ pub const Condition = union(enum) {
     abi: builtin.Abi,
     family: builtin.Family,
     /// Every one holds
-    all: []Condition,
+    all: []'static Condition,
     /// At least one holds
-    any: []Condition,
+    any: []'static Condition,
     /// None holds
-    none_of: []Condition,
+    none_of: []'static Condition,
 };
 
 /// A named switch that code reads as `@cfg(feature.<name>)`
 pub const Feature = struct {
-    pub name: []u8,
+    pub name: []'static u8,
     /// What it turns on: a feature, `dep:<name>` for an optional dependency, or `<name>/<feature>`
-    pub enables: [][]u8 = &.{},
+    pub enables: []'static []'static u8 = &.{},
 };
 
 /// Something the package builds
 pub const Artifact = struct {
     /// Shared by artifacts only when each has a `when`, one for each target
-    pub name: []u8,
+    pub name: []'static u8,
     pub kind: Kind,
     /// The root source file, from the package's folder
-    pub root: []u8,
-    pub c: C = .{},
-    pub link: Link = .{},
+    pub root: []'static u8,
+    pub c: C<'static> = .{},
+    pub link: Link<'static> = .{},
     /// Writes a C header of its exports beside it, as `--emit-h` does
     pub emit_h: bool = false,
     /// The forms of its code written beside it
-    pub emit: []Emit = &.{},
+    pub emit: []'static Emit = &.{},
     /// Bytes an `exe` or `tests` stack may grow to; `.none` is 16 MiB, or 1 MiB on wasm
     pub stack_size: builtin.Option(u64) = .none,
     /// The features that have to be on for it to be built
-    pub required_features: [][]u8 = &.{},
+    pub required_features: []'static []'static u8 = &.{},
     pub when: Condition = .always,
 };
 
@@ -84,29 +84,29 @@ pub const Kind = enum { exe, static_lib, dynamic_lib, object, tests };
 pub const Emit = enum { gir, uir, llvm_ir, llvm_bc, assembly };
 
 /// How the C headers an artifact imports are read, and the C it is built with
-pub const C = struct {
+pub const C = struct<'r> {
     /// Folders searched for a header, from the package's folder
-    pub include_dirs: [][]u8 = &.{},
+    pub include_dirs: []'r []'r u8 = &.{},
     /// Macros to define, each `name` or `name=value`
-    pub defines: [][]u8 = &.{},
+    pub defines: []'r []'r u8 = &.{},
     /// C source files the build compiles and links in, from the package's folder
-    pub sources: [][]u8 = &.{},
+    pub sources: []'r []'r u8 = &.{},
     /// Arguments clang takes as written when it compiles a C source, such as `-fwrapv`
-    pub flags: [][]u8 = &.{},
+    pub flags: []'r []'r u8 = &.{},
 };
 
-pub const Link = struct {
+pub const Link = struct<'r> {
     /// Libraries by name, searched the way `-l` searches
-    pub libraries: [][]u8 = &.{},
-    pub search_dirs: [][]u8 = &.{},
+    pub libraries: []'r []'r u8 = &.{},
+    pub search_dirs: []'r []'r u8 = &.{},
     /// Objects, archives, assembly or LLVM IR, from the package's folder
-    pub inputs: [][]u8 = &.{},
+    pub inputs: []'r []'r u8 = &.{},
     pub c_runtime: CRuntime = .detect,
     /// The MinGW lib folder (with `crt2.o`) the runtime comes from; `.none` is the shipped one
-    pub mingw_dir: builtin.Option([]u8) = .none,
+    pub mingw_dir: builtin.Option([]'r u8) = .none,
     /// The folder (with `crt1.o` and libc) a Linux link takes its C library from; `.none` is
     /// the machine's own
-    pub libc_dir: builtin.Option([]u8) = .none,
+    pub libc_dir: builtin.Option([]'r u8) = .none,
 };
 
 /// Which C runtime a link brings, which `@cfg (link_libc)` reports
@@ -122,9 +122,9 @@ pub const CRuntime = enum {
 
 /// Build settings by name. `debug` and `release` exist without being declared
 pub const Profile = struct {
-    pub name: []u8,
+    pub name: []'static u8,
     /// The profile whose settings this one starts from, which the declared fields then replace
-    pub inherits: builtin.Option([]u8) = .none,
+    pub inherits: builtin.Option([]'static u8) = .none,
     pub mode: builtin.Option(builtin.OptimizeMode) = .none,
     pub strip: builtin.Option(bool) = .none,
     /// Whether a linked artifact is optimized across its inputs as it links, in a release mode
@@ -136,19 +136,19 @@ pub const Profile = struct {
 /// A program run before the package's artifacts, built for the machine doing the build
 pub const Script = struct {
     /// Its root source file, from the package's folder
-    pub root: []u8,
+    pub root: []'static u8,
     /// Files, from the package's folder, whose change runs it again
-    pub inputs: [][]u8 = &.{},
+    pub inputs: []'static []'static u8 = &.{},
     /// Environment variables it reads, whose change runs it again
-    pub env: [][]u8 = &.{},
+    pub env: []'static []'static u8 = &.{},
 };
 
 /// What a script answers with. A path that isn't absolute is from the script's output folder
-pub const ScriptOutput = struct {
+pub const ScriptOutput = struct<'r> {
     /// Ghoti files it wrote, each imported by the package under its file's name: `import tables;`
-    pub generated: [][]u8 = &.{},
+    pub generated: []'r []'r u8 = &.{},
     /// Features of the package to turn on, such as from probing the system
-    pub features: [][]u8 = &.{},
-    pub c: C = .{},
-    pub link: Link = .{},
+    pub features: []'r []'r u8 = &.{},
+    pub c: C<'r> = .{},
+    pub link: Link<'r> = .{},
 };

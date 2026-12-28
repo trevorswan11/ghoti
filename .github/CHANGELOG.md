@@ -2637,3 +2637,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The futures that wait for the kernel are awaited, and so is each future or stream that waits on one
     - `BufferedWriter`, in `std.io` and `std.async.io`, is given up by `finish()`, which returns the error of its last write, or by `discard()`
     - `ArrayList`, `Box`, `HashMap`, `HashSet` and `HashTable` follow their items. A container of such items is emptied, then released with `free_empty()`. Adding to one is by `push_assume_capacity`, since a `push` that fails would have to release the item
+- Breaking: `std.process.env_var` returns a `std.Box([]u8)`, which frees itself, rather than a slice to free by hand
+- A type may hold an `ArrayList` of its own kind, as a tree does. A list of items with no size is refused where it grows
+- Unwrapping a type of your own that holds more than it gives is an error where the rest would never be dropped (`ILLEGAL_MOVE`)
+- `MOVE_ONLY_COPY` on a capture such as `|x|` offers to borrow instead, as `|&x|`
+- A field whose type an `if` picks, such as `if (Z) [:0]'r u8 else []'r u8`, takes its region from the arms when they agree
+- The types a package's `ghoti.gh` is checked against say how long their text lives, so a package no longer warns about them under `-W regions=warn`

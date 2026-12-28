@@ -2324,6 +2324,23 @@ class definedness {
         return out;
     }
 
+    // The fix that has the capture `bound` borrow what it now copies, `|x|` becoming `|&x|`
+    [[nodiscard]] auto capture_by_reference(inst_id bound) const -> std::vector<diagnostic_fix> {
+        const auto& u{a_.u_};
+        const auto  span{a_.comp_.span_of(u, mod_.src_of(bound))};
+        const auto  name{a_.record(bound).str_field()};
+        if (u.source->source_between(span.start, span.end) != name) { return {}; }
+        // `|mut x|` asks for a value of its own to change
+        const source_location before{span.start.line, span.start.column - (span.start.column > 0)};
+        const auto            lead{u.source->source_between(before, span.start)};
+        if (lead != "|" && lead != " ") { return {}; }
+        const source_location far{span.start.line,
+                                  span.start.column - std::min<usize>(span.start.column, 4)};
+        if (u.source->source_between(far, span.start) == "mut ") { return {}; }
+        return {{.title = fmt::format("Capture '{0}' by reference with '&{0}'", name),
+                 .edits = {fix_edit{.span = {span.start, span.start}, .replacement = "&"}}}};
+    }
+
     // Reports each move-only value the names at the front of `body` copy, as `copied` tells
     template <typename Copied>
     auto check_captured_copies(gsl::span<const inst_id> body, const Copied& copied) -> void {
@@ -2334,7 +2351,7 @@ class definedness {
             const auto by{static_cast<ast::type_modifier::modifier>(rec.u32_field())};
             if (by == ast::type_modifier::modifier::VALUE && copied(bound) &&
                 move_only(inst_ref(bound))) {
-                copy(bound, ref{}, inst_ref(bound));
+                copy(bound, ref{}, inst_ref(bound), capture_by_reference(bound));
             }
         }
     }

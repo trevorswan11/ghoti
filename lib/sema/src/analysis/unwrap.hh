@@ -55,6 +55,10 @@ class unwrap {
     // Binds an unwrapping capture's `bind` in `body` to `value`
     auto bind_unwrapped(gsl::span<const inst_id> body, u32 slot, const operand& value) -> void;
     // A `|v|` payload capture's slot, a copy or the address the `Flow` holds
+    // Reports a `taken` value whose removal from a `type` leaves something nothing would drop
+    [[nodiscard]] auto check_taken_whole(types::type&       type,
+                                         const types::type& taken,
+                                         const source&      src) -> result<void>;
     [[nodiscard]] auto payload_capture(const ast::capture_t& capture,
                                        const flow_result&    flow,
                                        const unwrap_shape&   shape) -> result<operand>;
