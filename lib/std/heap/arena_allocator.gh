@@ -86,13 +86,6 @@ pub const ArenaAllocator = struct {
         return .{ .vtable = self };
     };
 
-    /// Releases every block back to `backing`, invalidating every allocation.
-    /// The arena is empty afterwards and may be used again.
-    pub const deinit = fn(&mut self): void {
-        self.release_from(self.blocks);
-        self.blocks = 0uz;
-    };
-
     /// Returns the total usable bytes across all blocks, excluding headers.
     pub const query_capacity = fn(&self): usize {
         let mut capacity = 0uz;
@@ -121,7 +114,8 @@ pub const ArenaAllocator = struct {
             .none => capacity,
         };
         if (new_capacity == 0uz) {
-            self.deinit();
+            self.release_from(self.blocks);
+            self.blocks = 0uz;
             return true;
         }
 
@@ -178,6 +172,13 @@ pub const ArenaAllocator = struct {
             @intFromPtr(memory.ptr) + memory.len == buf + node.end_index;
     };
 };
+
+impl std.Drop for ArenaAllocator {
+    /// Releases every block back to `backing`, invalidating every allocation.
+    pub const drop = fn(&mut self): void {
+        self.release_from(self.blocks);
+    };
+}
 
 @[testing] const FailingAllocator = std.testing.FailingAllocator;
 
@@ -270,23 +271,23 @@ impl mem.AllocatorVTable for ArenaAllocator {
 test ArenaAllocator "allocator test framework happy paths" {
     let mut arena: ArenaAllocator = .new(std.testing.allocator);
     std.heap.test_allocator(arena.allocator())?;
-    arena.deinit();
+    std.drop(move arena);
 }
 
 test ArenaAllocator "allocator test framework sad paths" {
     let mut arena: ArenaAllocator = .new(std.testing.allocator);
     std.heap.test_allocator_errors(arena.allocator())?;
-    arena.deinit();
+    std.drop(move arena);
 }
 
 test ArenaAllocator "over the page allocator" {
     let mut arena: ArenaAllocator = .new(std.heap.page_allocator);
     std.heap.test_allocator(arena.allocator())?;
     std.heap.test_allocator_errors(arena.allocator())?;
-    arena.deinit();
+    std.drop(move arena);
 }
 
-test ArenaAllocator "individual frees are no-ops, deinit releases everything" {
+test ArenaAllocator "individual frees are no-ops, dropping the arena releases everything" {
     let mut arena: ArenaAllocator = .new(std.testing.allocator);
     let a = arena.allocator();
 
@@ -300,9 +301,7 @@ test ArenaAllocator "individual frees are no-ops, deinit releases everything" {
     }
     testing.expect(arena.query_capacity() >= total * 8uz)?;
     testing.expect(node_at(arena.blocks).next != 0uz, "outgrew the first block")?;
-
-    arena.deinit();
-    testing.expect(arena.blocks == 0uz and arena.query_capacity() == 0uz)?;
+    // The testing allocator reports any block the drop leaves
 }
 
 test ArenaAllocator "every alignment" {
@@ -325,7 +324,7 @@ test ArenaAllocator "every alignment" {
     // An alignment no block can satisfy fails instead of overflowing.
     let huge = Alignment.from_byte_units(1uz << 62);
     testing.expect_equal(a.raw_alloc(1uz, huge, 0uz), .none)?;
-    arena.deinit();
+    std.drop(move arena);
 }
 
 test ArenaAllocator "only the last allocation is resized or reclaimed" {
@@ -351,7 +350,7 @@ test ArenaAllocator "only the last allocation is resized or reclaimed" {
 
     let third = a.alloc(u8, 4uz)?;
     testing.expect(third.ptr == second.ptr, "the reclaimed bytes are handed out again")?;
-    arena.deinit();
+    std.drop(move arena);
 }
 
 test ArenaAllocator "realloc of the last allocation stays in place" {
@@ -370,7 +369,7 @@ test ArenaAllocator "realloc of the last allocation stays in place" {
     let huge = a.realloc(grown, 100000uz)?;
     testing.expect_not_equal(huge.ptr, grown.ptr)?;
     testing.expect(huge[0] == 0u32 and huge[3] == 3u32)?;
-    arena.deinit();
+    std.drop(move arena);
 }
 
 test ArenaAllocator "an allocation from an older block is never the last one" {
@@ -387,7 +386,7 @@ test ArenaAllocator "an allocation from an older block is never the last one" {
     a.free(old);
     testing.expect(node_at(arena.blocks).end_index == 0uz, "no underflow")?;
     testing.expect(!a.resize(old, 2uz))?;
-    arena.deinit();
+    std.drop(move arena);
 }
 
 test ArenaAllocator "reset free_all" {
@@ -402,7 +401,7 @@ test ArenaAllocator "reset free_all" {
     // Still usable afterwards.
     let x = a.create(u64)?;
     *x = 7u64;
-    arena.deinit();
+    std.drop(move arena);
 }
 
 test ArenaAllocator "reset with preheating" {
@@ -427,7 +426,7 @@ test ArenaAllocator "reset with preheating" {
             allocated += size;
         }
     }
-    arena.deinit();
+    std.drop(move arena);
 }
 
 test ArenaAllocator "reset retain_capacity stops calling backing" {
@@ -448,7 +447,7 @@ test ArenaAllocator "reset retain_capacity stops calling backing" {
         _ = a.alloc(u8, 100uz)?;
     }
     testing.expect(failing.allocations == calls, "the second pass fits in the retained block")?;
-    arena.deinit();
+    std.drop(move arena);
     testing.expect_equal(failing.allocated_bytes, failing.freed_bytes)?;
 }
 
@@ -470,7 +469,7 @@ test ArenaAllocator "reset while retaining a buffer" {
 
     testing.expect(arena.reset(.{ .retain_with_limit = 0uz }))?;
     testing.expect_equal(arena.query_capacity(), 0uz)?;
-    arena.deinit();
+    std.drop(move arena);
 }
 
 /// Runs allocations while failing every backing allocation from `index` onward.
@@ -494,7 +493,7 @@ test ArenaAllocator "reset while retaining a buffer" {
     }
     testing.expect(failures > 0uz, "the induced failure surfaced")?;
     testing.expect(failing.has_induced_failure)?;
-    arena.deinit();
+    std.drop(move arena);
     testing.expect(failing.allocated_bytes == failing.freed_bytes, "nothing leaked from backing")?;
     return .ok;
 };

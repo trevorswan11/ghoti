@@ -277,15 +277,6 @@ pub const Atomic = fn(comptime T: type): type {
 // All accesses are atomic, so `&Atomic(T)` may be shared across threads.
 impl(T: type) std.Sync for Atomic(T) {}
 
-// Move-only to prevent copying; holds only a trivial scalar representation.
-impl(T: type) std.Deinit for Atomic(T) {
-    const TRIVIAL: bool = true;
-
-    pub const deinit = fn(&mut self): void {
-        _ = self;
-    };
-}
-
 // Atomic values (including atomic pointers) can be transferred across threads.
 impl(T: type) std.Send for Atomic(T) {}
 

@@ -502,8 +502,8 @@ extern const __ghoti_test_take_skipped: fn(): bool;
                 std.io.eprintln("    ... and {} more", misuses - shown)!;
             }
         }
-        // Always deinit so allocations from skipped or failed tests do not carry over.
-        let leaked = allocator_instance.deinit();
+        // Always finish it so allocations from skipped or failed tests do not carry over.
+        let leaked = allocator_instance.finish();
         if (leaks > MAX_LEAK_REPORTS) {
             std.io.eprintln("    ... and {} more", leaks - MAX_LEAK_REPORTS)!;
         }

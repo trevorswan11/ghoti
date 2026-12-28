@@ -115,14 +115,6 @@ pub const OnceOver = fn(comptime B: type): type where B: Backend {
     };
 };
 
-impl(B: type) std.Deinit for OnceOver(B) where B: Backend {
-    const TRIVIAL: bool = true;
-
-    pub const deinit = fn(&mut self): void {
-        _ = self;
-    };
-}
-
 @[testing] const Spun = OnceOver(std.sync.SpinBackend);
 @[testing] let SETUP: Spun = .new();
 @[testing] let mut runs: u32 = 0;
@@ -183,34 +175,35 @@ test OnceOver "runs at compile time, and is shared between threads" {
 pub const OnceCellOver = fn(comptime T: type, comptime B: type): type where B: Backend {
     return struct {
         once: OnceOver(B),
-        mut value: T,
+        mut value: std.Option(T),
 
         const Self = @This();
 
         /// Creates an empty cell.
         pub const new = fn(): Self {
-            return .{ .once = .new(), .value = undefined };
+            return .{ .once = .new(), .value = .none };
         };
 
         /// Returns a shared reference to the value if initialized.
         pub const get = fn(&self): std.Option(&T) {
-            return if (self.once.is_done()) .some(&self.value) else .none;
+            let value: &std.Option(T) = &self.value;
+            return if (self.once.is_done()) value.as_ref() else .none;
         };
 
         /// Returns a reference to the value, initializing it with `init` if empty. Under
         /// contention, one thread runs `init` while others wait and receive the same reference.
         pub const get_or_init = fn(&self, init: impl Fn(): T): &T {
             self.once.call(fn(): void |self, &init| {
-                self.value = init();
+                self.value = .some(init());
             });
-            return &self.value;
+            return self.value.as_ref().unwrap();
         };
 
         /// Initializes the cell with `value`, or returns `value` if already initialized.
         pub const set = fn(&self, value: T): std.Result(void, T) {
             let mut offered: std.Option(T) = .some(move value);
             self.once.call(fn(): void |self, &mut offered| {
-                self.value = std.mem.replace(&mut offered, .none).unwrap();
+                self.value = std.mem.replace(&mut offered, .none);
             });
             return match (move offered) {
                 .some(|back|) => .err(move back),
@@ -220,20 +213,18 @@ pub const OnceCellOver = fn(comptime T: type, comptime B: type): type where B: B
 
         /// Returns a mutable reference to the value if initialized (safe via `&mut self`).
         pub const get_mut = fn(&mut self): std.Option(&mut T) {
-            return if (self.once.is_done()) .some(&mut self.value) else .none;
+            return (&mut self.value).as_ref();
         };
 
         /// Removes and returns the value, resetting the cell to empty.
         pub const take = fn(&mut self): std.Option(T) {
-            if (!self.once.is_done()) return .none;
             self.once = .new();
-            return .some(std.mem.read(&self.value));
+            return std.mem.replace(&mut self.value, .none);
         };
 
         /// Consumes the cell and returns its value if initialized.
         pub const into_inner = fn(self): std.Option(T) {
-            if (!self.once.is_done()) return .none;
-            return .some(std.mem.read(&self.value));
+            return move self.value;
         };
     };
 };
@@ -242,12 +233,6 @@ pub const OnceCellOver = fn(comptime T: type, comptime B: type): type where B: B
 impl(T: type, B: type) std.Sync for OnceCellOver(T, B) where T: std.Send + std.Sync, B: Backend {}
 
 impl(T: type, B: type) std.Send for OnceCellOver(T, B) where T: std.Send, B: Backend {}
-
-impl(T: type, B: type) std.Deinit for OnceCellOver(T, B) where T: std.Deinit, B: Backend {
-    pub const deinit = fn(&mut self): void {
-        if (self.get_mut()) |value| value.deinit();
-    };
-}
 
 @[testing] const Cell = OnceCellOver(u32, std.sync.SpinBackend);
 @[testing] let ANSWER: Cell = .new();
@@ -306,12 +291,11 @@ test OnceCellOver "is shared between threads when its value can be, and releases
     comptime testing.expect(!@implements(Cell, std.Copy))?;
     comptime testing.expect(!@implements(OnceCellOver(Borrowed, std.sync.SpinBackend), std.Sync))?;
 
-    let mut names: OnceCellOver(std.ArrayList(u32), std.sync.SpinBackend) = .new();
-    names.deinit();
+    let _empty: OnceCellOver(std.ArrayList(u32), std.sync.SpinBackend) = .new();
+    let names: OnceCellOver(std.ArrayList(u32), std.sync.SpinBackend) = .new();
     let mut list: std.ArrayList(u32) = .new(testing.allocator);
     list.push(1)?;
     testing.expect(names.set(move list).is_ok())?;
-    names.deinit();
 }
 
 @cfg (std.os.HAS_BACKEND) {

@@ -68,11 +68,6 @@ pub const ExtractIf = raw.RawExtractIf;
             return .ok(.{ .raw = .with_capacity(allocator, cap)?, .allocator = allocator });
         };
 
-        /// Releases every element and the table's memory, leaving it empty.
-        pub const deinit = fn(&mut self): void {
-            self.raw.deinit(self.allocator);
-        };
-
         /// Returns a reference to an entry in the table with the given hash and
         /// which satisfies the equality function passed.
         ///
@@ -272,7 +267,7 @@ pub const ExtractIf = raw.RawExtractIf;
         pub const retain = fn(&mut self, f: impl Fn(item: &mut T): bool): void {
             for (self.raw.iter()) |buck| {
                 if (f(buck.as_ref())) continue;
-                std.release(buck.as_ref());
+                std.mem.drop_in_place(buck.as_ref());
                 self.raw.erase(buck);
             }
         };
@@ -315,9 +310,13 @@ pub const ExtractIf = raw.RawExtractIf;
     };
 };
 
-impl(T: type) std.Deinit for HashTable(T) {}
+impl(T: type) std.Drop for HashTable(T) {
+    pub const drop = fn(&mut self): void {
+        self.raw.free(self.allocator);
+    };
+}
 
-impl(T: type) std.Clone for HashTable(T) where T: std.Clone + std.Deinit, (clone_.is_item(T)) {}
+impl(T: type) std.Clone for HashTable(T) where T: std.Clone, (clone_.is_item(T)) {}
 
 @[testing] const hash_of = fn(key: u64): u64 {
     return key *% 0x9e37_79b9_7f4a_7c15;
@@ -396,13 +395,11 @@ test HashTable "allocation_size" {
     testing.expect_equal(HashTable(void).new(testing.allocator).allocation_size(), 0)?;
     testing.expect_equal(HashTable(u32).new(testing.allocator).allocation_size(), 0)?;
     let mut table = HashTable(u32).with_capacity(testing.allocator, 1)?;
-    defer table.deinit();
     testing.expect(table.allocation_size() > @sizeOf(u32))?;
 }
 
 test HashTable "insert_unique and find" {
     let mut table: HashTable(KeyValue) = .new(testing.allocator);
-    defer table.deinit();
     testing.expect(table.is_empty() and value_of(table, 1).is_none())?;
 
     let entry = table.insert_unique(hash_of(1), .{ 1, 10 }, hash_kv)?;
@@ -426,7 +423,6 @@ test HashTable "insert_unique and find" {
 
 test HashTable "find_entry and find_bucket_index" {
     let mut table: HashTable(u64) = .new(testing.allocator);
-    defer table.deinit();
     fill(&mut table, 10)?;
 
     let four = fn(key: &u64): bool {
@@ -453,7 +449,6 @@ test HashTable "find_entry and find_bucket_index" {
 
 test HashTable "get_bucket, get_bucket_entry and iter_buckets" {
     let mut table: HashTable(u64) = .new(testing.allocator);
-    defer table.deinit();
     testing.expect(table.get_bucket(0).is_none() and table.get_bucket_entry(0).is_none())?;
     fill(&mut table, 20)?;
 
@@ -482,7 +477,6 @@ test HashTable "get_bucket, get_bucket_entry and iter_buckets" {
 
 test HashTable "entry inserts into vacant slots and finds occupied ones" {
     let mut table: HashTable(KeyValue) = .new(testing.allocator);
-    defer table.deinit();
 
     let vacant = entry_of(&mut table, 7)?;
     testing.expect(is_vacant(vacant))?;
@@ -499,7 +493,6 @@ test HashTable "entry inserts into vacant slots and finds occupied ones" {
 
 test HashTable "or_insert, or_insert_with and and_modify" {
     let mut table: HashTable(KeyValue) = .new(testing.allocator);
-    defer table.deinit();
 
     // A counter per key: 1 the first time, incremented after.
     let increment = fn(kv: &mut KeyValue): void {
@@ -529,7 +522,6 @@ test HashTable "or_insert, or_insert_with and and_modify" {
 
 test HashTable "removing an occupied entry leaves a vacant one" {
     let mut table: HashTable(KeyValue) = .new(testing.allocator);
-    defer table.deinit();
     _ = table.insert_unique(hash_of(5), .{ 5, 50 }, hash_kv)?;
 
     let entry = occupied_of(&mut table, 5).unwrap();
@@ -547,7 +539,6 @@ test HashTable "removing an occupied entry leaves a vacant one" {
 
 test HashTable "replace_entry_with" {
     let mut table: HashTable(KeyValue) = .new(testing.allocator);
-    defer table.deinit();
     _ = table.insert_unique(hash_of(1), .{ 1, 10 }, hash_kv)?;
 
     let double = fn(kv: KeyValue): Option(KeyValue) {
@@ -573,7 +564,6 @@ test HashTable "replace_entry_with" {
 
 test HashTable "iter" {
     let mut table: HashTable(u64) = .new(testing.allocator);
-    defer table.deinit();
     let mut none = table.iter();
     testing.expect(none.next().is_none())?;
     fill(&mut table, 50)?;
@@ -604,7 +594,6 @@ test HashTable "iter" {
 
 test HashTable "retain" {
     let mut table: HashTable(KeyValue) = .new(testing.allocator);
-    defer table.deinit();
     for (0..100) |k| {
         let key = @intCast(u64, k);
         _ = table.insert_unique(hash_of(key), .{ key, 0 }, hash_kv)?;
@@ -630,7 +619,6 @@ test HashTable "retain" {
 
 test HashTable "drain" {
     let mut table: HashTable(u64) = .new(testing.allocator);
-    defer table.deinit();
     fill(&mut table, 40)?;
     let cap = table.capacity();
 
@@ -656,7 +644,6 @@ test HashTable "drain" {
 
 test HashTable "extract_if" {
     let mut table: HashTable(u64) = .new(testing.allocator);
-    defer table.deinit();
     fill(&mut table, 30)?;
 
     let multiple_of_3 = fn(key: &mut u64): bool {
@@ -679,7 +666,6 @@ test HashTable "extract_if" {
 
 test HashTable "reserve, shrink_to, shrink_to_fit and clear" {
     let mut table: HashTable(u64) = .new(testing.allocator);
-    defer table.deinit();
 
     table.reserve(100, hash_u64)?;
     let cap = table.capacity();
@@ -708,11 +694,11 @@ test HashTable "reserve, shrink_to, shrink_to_fit and clear" {
     testing.expect_equal(table.allocation_size(), 0)?;
 }
 
-/// Move-only test element with `Deinit` but no `Clone`.
+/// Test element with a `drop` and no `Clone`.
 @[testing, move_only] const Ticket = struct { id: u32 };
 
-@[testing] impl std.Deinit for Ticket {
-    pub const deinit = fn(&mut self): void {
+@[testing] impl std.Drop for Ticket {
+    pub const drop = fn(&mut self): void {
         self.id = 0;
     };
 }
@@ -736,11 +722,9 @@ test HashTable "is never copied" {
 
 test HashTable "clone is independent" {
     let mut table: HashTable(u64) = .new(testing.allocator);
-    defer table.deinit();
     fill(&mut table, 20)?;
 
     let mut copy = table.clone()?;
-    defer copy.deinit();
     let three = fn(key: &u64): bool {
         return key == 3;
     };
@@ -755,9 +739,7 @@ test HashTable "indexes a side list" {
     // A string interner: the table stores indices into `strings`, and hashes and compares
     // through them.
     let mut strings: std.ArrayList([]u8) = .new(testing.allocator);
-    defer strings.deinit();
     let mut table: HashTable(usize) = .new(testing.allocator);
-    defer table.deinit();
 
     let hash_str = fn(s: []u8): u64 {
         return std.hash.Wyhash.hash(0, s);

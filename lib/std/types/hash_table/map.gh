@@ -5,7 +5,6 @@
 import std;
 
 import "../clone.gh" as clone_;
-import "../deinit.gh" as deinit_;
 import "table.gh" as table_;
 
 const Option = std.Option;
@@ -82,11 +81,6 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             return .ok(map);
         };
 
-        /// Releases every key and value and the map's memory, leaving it empty.
-        pub const deinit = fn(&mut self): void {
-            self.table.deinit();
-        };
-
         /// A read-only view of a map that can be stored in a `const`.
         /// Useful for building a map at compile time and querying it at runtime.
         /// The map must not be modified while the view is in use.
@@ -148,6 +142,14 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
         /// Returns a read-only view of the map that can be stored in a `const`.
         pub const frozen = fn(&self): Frozen {
             return .{ .table = self.table.frozen(), .seed = self.hash_seed() };
+        };
+
+        /// Gives up the map and returns a read-only view of it, as for one built at compile time
+        /// and kept in a `const`. At run time its memory would never be freed.
+        pub const into_frozen = fn(self): Frozen {
+            let view = self.frozen();
+            std.mem.forget(move self);
+            return view;
         };
 
         /// Returns the hash of `key` using the map's seed.
@@ -296,7 +298,6 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             self.settle_seed();
             let seed = self.hash_seed();
 
-            errdefer deinit_.discard(move key);
             let slot = self.table.entry(
                 self.hash(key),
                 fn(kv: &Pair): bool |&key| {
@@ -308,7 +309,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             )?;
             return .ok(match (slot) {
                 .occupied(|inner|) => {
-                    deinit_.discard(move key);
+                    std.drop(move key);
                     return .ok(.{ .occupied = .{ .inner = inner } });
                 },
                 .vacant(|inner|) => .{ .vacant = .{ .inner = inner, .key = move key } },
@@ -343,7 +344,6 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
         /// If the key already exists, the stored key is kept and `key` is released. The caller
         /// must release the returned old value.
         pub const insert = fn(&mut self, key: K, value: V): Result(Option(V), AllocError) {
-            errdefer deinit_.discard(move value);
             let slot = self.entry(move key)?;
             return .ok(match (slot) {
                 .occupied(|occupied|) => .some(occupied.insert(move value)),
@@ -360,7 +360,6 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             Result(&mut V, OccupiedError(K, V)),
             AllocError
         ) {
-            errdefer deinit_.discard(move value);
             let slot = self.entry(move key)?;
             return .ok(match (slot) {
                 .occupied(|occupied|) => .err(.{ .entry = occupied, .value = move value }),
@@ -374,7 +373,7 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
             std.meta.Child(@TypeOf(q)): Equivalent(K),
             std.meta.Child(@TypeOf(q)): Hashable {
             let .{ |key|, |value| } = self.remove_entry(q)?;
-            deinit_.discard(move key);
+            std.drop(move key);
             return .some(move value);
         };
 
@@ -434,22 +433,20 @@ pub const KeyValue = fn(comptime K: type, comptime V: type): type {
 
 @[testing, derive(Equatable, Hashable)] const Point = struct { x: i32, y: i32 };
 
-/// Move-only test key with `Deinit` but no `Clone`.
+/// Test key with a `drop` and no `Clone`.
 @[testing, move_only, derive(Equatable, Hashable)] const OwnedKey = struct { id: u32 };
 
-@[testing] impl std.Deinit for OwnedKey {
-    pub const deinit = fn(&mut self): void {
+@[testing] impl std.Drop for OwnedKey {
+    pub const drop = fn(&mut self): void {
         self.id = 0;
     };
 }
 
-impl(K: type, V: type, H: type) std.Deinit for HashMap(K, V, H) where K: Hashable, H: Hasher {}
-
-impl(K: type, V: type, H: type) std.Clone for HashMap(K, V, H) where
-    K: Hashable + std.Clone + std.Deinit,
-    V: std.Clone + std.Deinit,
-    H: Hasher,
-    (clone_.is_item(KeyValue(K, V))) {}
+impl(K: type, V: type, H: type) std.Clone for HashMap(
+    K,
+    V,
+    H
+) where K: Hashable + std.Clone, V: std.Clone, H: Hasher, (clone_.is_item(KeyValue(K, V))) {}
 
 test HashMap "is never copied" {
     comptime testing.expect(!@implements(HashMap(u32, u32), std.Copy))?;
@@ -457,7 +454,6 @@ test HashMap "is never copied" {
 
 test HashMap "insert, get and remove" {
     let mut map: HashMap(u32, u32) = .new(testing.allocator);
-    defer map.deinit();
     testing.expect(map.is_empty() and map.get(1u32).is_none())?;
 
     testing.expect(map.insert(1, 10)?.is_none())?;
@@ -475,7 +471,6 @@ test HashMap "insert, get and remove" {
 
 test HashMap "empty maps allocate nothing and find nothing" {
     let mut map: HashMap(u32, u32) = .new(testing.allocator);
-    defer map.deinit();
     testing.expect(map.allocation_size() == 0 and map.capacity() == 0)?;
     testing.expect(map.remove(0u32).is_none())?;
     testing.expect(map.get_key_value(0u32).is_none())?;
@@ -494,7 +489,6 @@ test HashMap "empty maps allocate nothing and find nothing" {
 
 test HashMap "with_capacity holds that many without growing" {
     let mut map = HashMap(u64, u64).with_capacity(testing.allocator, 100)?;
-    defer map.deinit();
     testing.expect(map.capacity() >= 100)?;
     let size = map.allocation_size();
     for (0..100) |k| {
@@ -507,7 +501,6 @@ test HashMap "with_capacity holds that many without growing" {
 
 test HashMap "grows through many insertions and removals" {
     let mut map: HashMap(u64, u64) = .new(testing.allocator);
-    defer map.deinit();
     for (0..2000) |k| {
         let key = @intCast(u64, k);
         testing.expect(map.insert(key, key + 1)?.is_none())?;
@@ -537,7 +530,6 @@ test HashMap "grows through many insertions and removals" {
 
 test HashMap "get changes the value through a mutable map" {
     let mut map: HashMap(u32, u32) = .new(testing.allocator);
-    defer map.deinit();
     _ = map.insert(1, 12)?;
     _ = map.insert(2, 8)?;
     _ = map.insert(5, 14)?;
@@ -551,7 +543,6 @@ test HashMap "get changes the value through a mutable map" {
 
 test HashMap "get_key_value and remove_entry give back the stored key" {
     let mut map: HashMap(u32, u32) = .new(testing.allocator);
-    defer map.deinit();
     _ = map.insert(1, 10)?;
 
     let .{ |key|, |value| } = map.get_key_value(1u32).unwrap();
@@ -566,7 +557,6 @@ test HashMap "get_key_value and remove_entry give back the stored key" {
 test HashMap "looks up `[]mut u8` keys with `[]u8`" {
     let mut buf: [3]u8 = .{ 'a', 'b', 'c' };
     let mut map: HashMap([]mut u8, u32) = .new(testing.allocator);
-    defer map.deinit();
     _ = map.insert(buf[..2], 1)?;
     _ = map.insert(buf[1..3], 2)?;
 
@@ -586,7 +576,6 @@ test HashMap "looks up `[]mut u8` keys with `[]u8`" {
 
 test HashMap "looks up `[]u8` keys with `[]mut u8`" {
     let mut map: HashMap([]u8, u32) = .new(testing.allocator);
-    defer map.deinit();
     _ = map.insert("key", 7)?;
 
     let mut buf: [3]u8 = .{ 'k', 'e', 'y' };
@@ -598,7 +587,6 @@ test HashMap "looks up `[]u8` keys with `[]mut u8`" {
 
 test HashMap "derived struct keys" {
     let mut map: HashMap(Point, []u8) = .new(testing.allocator);
-    defer map.deinit();
     _ = map.insert(.{ .x = 0, .y = 0 }, "origin")?;
     _ = map.insert(.{ .x = 1, .y = -1 }, "corner")?;
     testing.expect(std.mem.eql(u8, map.get(Point{ .x = 1, .y = -1 }).unwrap(), "corner"))?;
@@ -608,7 +596,6 @@ test HashMap "derived struct keys" {
 
 test HashMap "void values make a set" {
     let mut map: HashMap(u32, void) = .new(testing.allocator);
-    defer map.deinit();
     for ([_]u32{ 3, 1, 3, 2, 1 }) |key| {
         _ = map.insert(key, {})?;
     }
@@ -618,7 +605,6 @@ test HashMap "void values make a set" {
 
 test HashMap "another hasher" {
     let mut map: HashMap([]u8, u32, std.hash.Rapidhash) = .new(testing.allocator);
-    defer map.deinit();
     let words = [_][]u8{ "one", "two", "three", "two", "one", "one" };
     for (words) |word| {
         map.entry(word)?.or_insert(0) += 1;
@@ -635,9 +621,7 @@ test HashMap "another hasher" {
 test HashMap "a pinned seed hashes the same every run" {
     let seed = NonZero(u64).new_unchecked(42);
     let mut a = HashMap(u32, u32).with_seed(testing.allocator, seed);
-    defer a.deinit();
     let mut b = HashMap(u32, u32).with_capacity(testing.allocator, 8, .some(seed))?;
-    defer b.deinit();
     _ = a.insert(5, 0)?;
     testing.expect(a.seed == .some(seed) and b.seed == .some(seed))?;
     testing.expect_equal(a.hash(5u32), b.hash(5u32))?;
@@ -652,7 +636,6 @@ test HashMap "the seed is the only state past the table" {
 
 test HashMap "a seed is picked when the map first allocates" {
     let mut map: HashMap(u32, u32) = .new(testing.allocator);
-    defer map.deinit();
     testing.expect(map.seed.is_none() and !map.contains_key(1u32))?;
     _ = map.insert(1, 1)?;
     let settled = map.seed;
@@ -670,7 +653,6 @@ test HashMap "a seed is picked when the map first allocates" {
 
 test HashMap "entry: occupied and vacant" {
     let mut map: HashMap(u32, u32) = .new(testing.allocator);
-    defer map.deinit();
     for ([_]u32{ 1, 2, 3 }) |k| {
         _ = map.insert(k, k * 10)?;
     }
@@ -716,7 +698,6 @@ test HashMap "entry: occupied and vacant" {
 
 test HashMap "entry: or_insert, or_insert_with, or_insert_with_key and and_modify" {
     let mut map: HashMap(u32, u32) = .new(testing.allocator);
-    defer map.deinit();
 
     let increment = fn(value: &mut u32): void {
         value += 1;
@@ -754,7 +735,6 @@ test HashMap "entry: or_insert, or_insert_with, or_insert_with_key and and_modif
 
 test HashMap "a vacant entry gives its key back" {
     let mut map: HashMap(u32, u32) = .new(testing.allocator);
-    defer map.deinit();
     match (map.entry(4)?) {
         .occupied => testing.expect(false)?,
         .vacant(|vacant|) => testing.expect_equal(vacant.into_key(), 4)?,
@@ -764,7 +744,6 @@ test HashMap "a vacant entry gives its key back" {
 
 test HashMap "taking entries doesn't corrupt the table" {
     let mut map: HashMap(u64, u64) = .new(testing.allocator);
-    defer map.deinit();
     for (0..50) |k| {
         let key = @intCast(u64, k);
         _ = map.insert(key, key)?;
@@ -786,7 +765,6 @@ test HashMap "taking entries doesn't corrupt the table" {
 
 test HashMap "try_insert leaves an existing key alone" {
     let mut map: HashMap(u32, u32) = .new(testing.allocator);
-    defer map.deinit();
     let first = map.try_insert(1, 10)?;
     testing.expect(first.unwrap() == 10)?;
 
@@ -801,7 +779,6 @@ test HashMap "try_insert leaves an existing key alone" {
 
 test HashMap "iter, keys and values" {
     let mut map: HashMap(u64, u64) = .new(testing.allocator);
-    defer map.deinit();
     for (0..32) |k| {
         let key = @intCast(u64, k);
         _ = map.insert(key, key * 2)?;
@@ -839,7 +816,6 @@ test HashMap "iter, keys and values" {
 
 test HashMap "retain" {
     let mut map: HashMap(u64, u64) = .new(testing.allocator);
-    defer map.deinit();
     for (0..100) |k| {
         let key = @intCast(u64, k);
         _ = map.insert(key, key * 10)?;
@@ -862,7 +838,6 @@ test HashMap "retain" {
 
 test HashMap "extract_if" {
     let mut map: HashMap(u64, u64) = .new(testing.allocator);
-    defer map.deinit();
     for (0..8) |k| {
         let key = @intCast(u64, k);
         _ = map.insert(key, key * 10)?;
@@ -889,7 +864,6 @@ test HashMap "extract_if" {
 
 test HashMap "drain" {
     let mut map: HashMap(u64, u64) = .new(testing.allocator);
-    defer map.deinit();
     for (0..40) |k| {
         let key = @intCast(u64, k);
         _ = map.insert(key, key)?;
@@ -913,7 +887,6 @@ test HashMap "drain" {
 
 test HashMap "reserve, shrink_to, shrink_to_fit and clear" {
     let mut map: HashMap(u64, u64) = .new(testing.allocator);
-    defer map.deinit();
     map.reserve(100)?;
     let cap = map.capacity();
     testing.expect(cap >= 100)?;
@@ -943,7 +916,6 @@ test HashMap "reserve, shrink_to, shrink_to_fit and clear" {
 
 test HashMap "capacity is never less than len" {
     let mut map: HashMap(u64, u64) = .new(testing.allocator);
-    defer map.deinit();
     for (0..300) |k| {
         let key = @intCast(u64, k);
         _ = map.insert(key, key)?;
@@ -953,14 +925,12 @@ test HashMap "capacity is never less than len" {
 
 test HashMap "clone is independent" {
     let mut map: HashMap(u32, u32) = .new(testing.allocator);
-    defer map.deinit();
     for (0..20) |k| {
         let key = @intCast(u32, k);
         _ = map.insert(key, key)?;
     }
 
     let mut copy = map.clone()?;
-    defer copy.deinit();
     testing.expect(copy.eql(map))?;
     _ = map.remove(3u32);
     copy.get(4u32).unwrap() = 40;
@@ -987,9 +957,7 @@ test HashMap "is cloned only when its keys and values can be" {
 
 test HashMap "eql compares keys and values, not order" {
     let mut a: HashMap(u32, u32) = .new(testing.allocator);
-    defer a.deinit();
     let mut b: HashMap(u32, u32) = .new(testing.allocator);
-    defer b.deinit();
     testing.expect(a.eql(b))?;
 
     for (0..10) |k| {
@@ -1009,7 +977,6 @@ test HashMap "a failed insert leaves the map unchanged" {
         .new(testing.allocator);
     let allocator = failing.allocator();
     let mut map = HashMap(u32, u32).with_capacity(allocator, 3)?;
-    defer map.deinit();
     for (0..3) |k| {
         let key = @intCast(u32, k);
         _ = map.insert(key, key)?;
@@ -1034,14 +1001,12 @@ test HashMap "a failed insert leaves the map unchanged" {
 
 test HashMap "owned keys and values: insert, overwrite and remove_entry" {
     let mut map: Owned = .new(testing.allocator);
-    defer map.deinit();
 
     testing.expect(map.insert(own("a")?, own("1")?)?.is_none())?;
     testing.expect(map.insert(own("b")?, own("2")?)?.is_none())?;
 
     // Overwriting keeps the stored key and releases the other
     let mut old = map.insert(own("a")?, own("one")?)?.unwrap();
-    defer old.deinit();
     testing.expect_equal(old.items, "1")?;
 
     // The bytes alone find the key
@@ -1052,20 +1017,19 @@ test HashMap "owned keys and values: insert, overwrite and remove_entry" {
     let mut pair = map.remove_entry(a).unwrap();
     testing.expect_equal(pair.0.items, "a")?;
     testing.expect_equal(pair.1.items, "one")?;
-    std.release(&mut pair);
+    std.drop(move pair);
 
     // `remove` hands back the value and releases the key
     let b: []u8 = "b";
     let mut two = map.remove(b).unwrap();
     testing.expect_equal(two.items, "2")?;
-    two.deinit();
+    std.drop(move two);
     testing.expect(map.is_empty())?;
     map.verify()?;
 }
 
 test HashMap "owned keys and values: entries" {
     let mut map: Owned = .new(testing.allocator);
-    defer map.deinit();
     _ = map.insert(own("k")?, own("v")?)?;
 
     // An occupied entry releases the key it was given
@@ -1073,7 +1037,7 @@ test HashMap "owned keys and values: entries" {
         .occupied(|occupied|) => {
             let mut old = occupied.insert(own("w")?);
             testing.expect_equal(old.items, "v")?;
-            old.deinit();
+            std.drop(move old);
         },
         .vacant => testing.expect(false)?,
     }
@@ -1089,7 +1053,7 @@ test HashMap "owned keys and values: entries" {
         .occupied => testing.expect(false)?,
         .vacant(|vacant|) => {
             let mut key = vacant.into_key();
-            key.deinit();
+            std.drop(move key);
         },
     }
 
@@ -1108,7 +1072,7 @@ test HashMap "owned keys and values: entries" {
         .occupied(|occupied|) => {
             let mut pair = occupied.remove_entry();
             testing.expect_equal(pair.1.items, "z")?;
-            std.release(&mut pair);
+            std.drop(move pair);
         },
         .vacant => testing.expect(false)?,
     }
@@ -1118,7 +1082,6 @@ test HashMap "owned keys and values: entries" {
 
 test HashMap "owned keys and values: try_insert gives back what it didn't store" {
     let mut map: Owned = .new(testing.allocator);
-    defer map.deinit();
     _ = map.try_insert(own("k")?, own("v")?)?;
 
     match (map.try_insert(own("k")?, own("w")?)?) {
@@ -1126,7 +1089,7 @@ test HashMap "owned keys and values: try_insert gives back what it didn't store"
         .err(|mut err|) => {
             testing.expect_equal(err.entry.get().items, "v")?;
             testing.expect_equal(err.value.items, "w")?;
-            err.value.deinit();
+            std.drop(move err.value);
         },
     }
     testing.expect_equal(map.len(), 1)?;
@@ -1134,7 +1097,6 @@ test HashMap "owned keys and values: try_insert gives back what it didn't store"
 
 test HashMap "owned keys and values: retain, extract_if and drain" {
     let mut map: Owned = .new(testing.allocator);
-    defer map.deinit();
     let names = [_][]u8{ "a", "bb", "ccc", "dddd", "eeeee", "ffffff" };
     for (names) |name| {
         _ = map.insert(own(name)?, own(name)?)?;
@@ -1151,12 +1113,12 @@ test HashMap "owned keys and values: retain, extract_if and drain" {
     while (extract.next(fn(key: &std.Box([]u8), _: &mut std.Box([]u8)): bool {
         return key.items.len % 2 == 0;
     })) |mut pair| {
-        std.release(&mut pair);
+        std.drop(move pair);
     }
     testing.expect_equal(map.len(), 2)?;
 
     for (map.drain()) |mut pair| {
-        std.release(&mut pair);
+        std.drop(move pair);
     }
     testing.expect(map.is_empty())?;
 }
@@ -1164,7 +1126,6 @@ test HashMap "owned keys and values: retain, extract_if and drain" {
 test HashMap "a frozen view reads what the map holds" {
     let allocator = testing.allocator;
     let mut map: HashMap(u32, u64) = .new(allocator);
-    defer map.deinit();
     for (0u32..40u32) |i| {
         _ = map.insert(i, @as(u64, i) * 3)?;
     }
@@ -1206,7 +1167,7 @@ pub const Entry = fn(comptime K: type, comptime V: type): type {
         pub const insert = fn(self, value: V): OccupiedEntry(K, V) {
             return match (self) {
                 .occupied(|occupied|) => {
-                    deinit_.discard(occupied.insert(move value));
+                    std.drop(occupied.insert(move value));
                     return occupied;
                 },
                 .vacant(|vacant|) => vacant.insert_entry(move value),
@@ -1292,7 +1253,7 @@ pub const OccupiedEntry = fn(comptime K: type, comptime V: type): type {
         /// to keep the key.
         pub const remove = fn(self): V {
             let .{ |stored|, |value| } = self.remove_entry();
-            deinit_.discard(move stored);
+            std.drop(move stored);
             return move value;
         };
 
@@ -1456,8 +1417,8 @@ pub const ExtractIf = fn(comptime K: type, comptime V: type): type {
 
 @[testing, move_only] const Handle = struct { id: u32 };
 
-@[testing] impl std.Deinit for Handle {
-    pub const deinit = fn(&mut self): void {
+@[testing] impl std.Drop for Handle {
+    pub const drop = fn(&mut self): void {
         self.id = 0;
     };
 }
@@ -1465,7 +1426,6 @@ pub const ExtractIf = fn(comptime K: type, comptime V: type): type {
 test HashMap "holds move-only values, handing each on once" {
     let allocator = testing.allocator;
     let mut map: HashMap(u32, Handle) = .new(allocator);
-    defer map.deinit();
 
     let first: Handle = .{ .id = 10 };
     testing.expect(map.insert(1, move first)?.is_none())?;
@@ -1498,8 +1458,8 @@ test HashMap "holds move-only values, handing each on once" {
 @[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)]
 const Token = struct { id: u32 };
 
-@[testing] impl std.Deinit for Token {
-    pub const deinit = fn(&mut self): void {
+@[testing] impl std.Drop for Token {
+    pub const drop = fn(&mut self): void {
         self.id = 0;
     };
 }
@@ -1507,7 +1467,6 @@ const Token = struct { id: u32 };
 test HashMap "releases the key when only the value is asked for" {
     let allocator = testing.allocator;
     let mut map: HashMap(Name, u32) = .new(allocator);
-    defer map.deinit();
     for (0..2) |i| {
         let mut name: Name = .{ .bytes = .new(allocator) };
         name.bytes.push(@intCast(u8, i))?;
@@ -1515,7 +1474,6 @@ test HashMap "releases the key when only the value is asked for" {
     }
 
     let mut probe: Name = .{ .bytes = .new(allocator) };
-    defer probe.deinit();
     probe.bytes.push(0)?;
     testing.expect_equal(map.remove(&probe), .some(7))?;
     probe.bytes.items[0] = 1;
@@ -1527,8 +1485,7 @@ test HashMap "releases the key when only the value is asked for" {
 }
 
 /// A key that owns its bytes, equal to another with the same ones.
-@[testing, move_only, derive(std.Deinit, std.Clone)]
-const Name = struct { bytes: std.ArrayList(u8) };
+@[testing, move_only, derive(std.Clone)] const Name = struct { bytes: std.ArrayList(u8) };
 
 @[testing] impl Equatable for Name {}
 
@@ -1547,7 +1504,6 @@ const Name = struct { bytes: std.ArrayList(u8) };
 test HashMap "holds move-only keys" {
     let allocator = testing.allocator;
     let mut map: HashMap(Token, u32) = .new(allocator);
-    defer map.deinit();
 
     let key: Token = .{ .id = 1 };
     testing.expect(map.insert(move key, 10)?.is_none())?;

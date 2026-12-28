@@ -68,13 +68,6 @@ pub(mod) const Poller = struct {
         return self.kq.expect("a loop with a virtual clock can't wait for I/O");
     };
 
-    pub const deinit = fn(&mut self): void {
-        self.table.deinit();
-        if (self.kq) |kq| {
-            _ = std.os.close(kq);
-        }
-    };
-
     /// Registers `waker` to be woken when `fd` is ready for `interest`.
     /// Panics if another waiter is already registered for that interest on `fd`.
     pub const arm = fn(
@@ -167,3 +160,11 @@ pub(mod) const Poller = struct {
         return .ok;
     };
 };
+
+impl std.Drop for Poller {
+    pub const drop = fn(&mut self): void {
+        if (self.kq) |kq| {
+            _ = std.os.close(kq);
+        }
+    };
+}

@@ -121,7 +121,7 @@ pub(mod) const TimerList = struct {
 /// Number of `Slot` entries allocated per block.
 const SLOT_BLOCK: usize = 64;
 
-/// Stable target referenced by a task's `Waker`. Slots persist until `Loop.deinit` and are
+/// Stable target referenced by a task's `Waker`. Slots persist until the loop is dropped and are
 /// recycled for later tasks after a task finishes.
 const Slot = struct {
     /// Generation counter incremented whenever a slot is recycled. Wakers embed the generation at
@@ -211,6 +211,8 @@ const TaskBox = fn<'ev>(comptime F: type): type {
         const destroy = fn(header: ^mut TaskHeader): void {
             let task = @fieldParentPtr(Self, "header", header);
             header.ev.give_back(header.slot);
+            std.mem.drop_in_place(&mut task.future);
+            std.mem.drop_in_place(&mut task.output);
             header.ev.alloc.destroy(task);
         };
     };
@@ -218,7 +220,7 @@ const TaskBox = fn<'ev>(comptime F: type): type {
 
 /// Re-enqueues the woken task if its slot generation still matches `token`.
 ///
-/// Thread-safe: slots persist until `Loop.deinit`, and `generation` and the ready queue are
+/// Thread-safe: slots persist until the loop is dropped, and `generation` and the ready queue are
 /// guarded by `ev.inbox`.
 const wake_task = fn(ctx: ^mut opaque, token: usize): void {
     let slot = @ptrCast(^mut Slot, ctx);
@@ -266,12 +268,8 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
         };
 
         /// Drains queued jobs and joins all pool threads.
-        pub const deinit = fn(&mut self): void {
-            let held = std.mem.replace(&mut self.pool, .none);
-            match (move held) {
-                .some(|mut pool|) => pool.deinit(),
-                .none => {},
-            }
+        pub const finish = fn(&mut self): void {
+            self.pool = .none;
         };
     };
 
@@ -312,7 +310,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
                 shared.result = move result;
                 if (shared.abandoned) {
                     shared.lock.unlock();
-                    std.release(&mut shared.result);
+                    std.mem.drop_in_place(&mut shared.result);
                     destroy(shared);
                     return;
                 }
@@ -400,8 +398,8 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
     }
 
     // Same as cancellation: an in-flight job continues and frees its own result on completion.
-    impl(E: type, R: type) std.Deinit for Blocking(E, R) {
-        pub const deinit = fn(&mut self): void {
+    impl(E: type, R: type) std.Drop for Blocking(E, R) {
+        pub const drop = fn(&mut self): void {
             if (self.shared == nullptr) return;
             self.shared.lock.lock();
             if (!self.shared.done) {
@@ -413,7 +411,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
             }
             self.shared.lock.unlock();
             let shared = self.settle();
-            std.release(&mut shared.result);
+            std.mem.drop_in_place(&mut shared.result);
             BlockingShared(R).destroy(shared);
         };
     }
@@ -422,7 +420,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
     impl(E: type, R: type) std.Send for Blocking(E, R) where E: std.Sync, R: std.Send {}
 } else {
     pub(mod) const BlockingPool = struct {
-        pub const deinit = fn(&mut self): void {
+        pub const finish = fn(&mut self): void {
             _ = self;
         };
     };
@@ -542,7 +540,7 @@ pub const Executor = interface {
     outside: std.Atomic(usize) = .new(0),
     /// Lazily initialized thread pool for `blocking` calls.
     mut blocking_threads: BlockingPool = .{},
-    /// Linked list of allocated `SlotBlock`s (newest first), freed in `deinit`.
+    /// Linked list of allocated `SlotBlock`s (newest first), freed with the loop.
     mut blocks: ^mut SlotBlock = nullptr,
     /// Free list of unused `Slot` entries.
     mut free_slots: ^mut Slot = nullptr,
@@ -558,25 +556,6 @@ pub const Executor = interface {
     /// When idle, time jumps directly to the next deadline so timers fire immediately in order.
     pub const init_virtual = fn(alloc: Allocator): Loop {
         return .{ .alloc = alloc, .clock = .{ .virtual = 0 }, .poller = Poller.none(alloc) };
-    };
-
-    /// Destroys the loop.
-    /// In safe builds, panics if any task remains unfreed (an unresolved `Task` or `Group`).
-    pub const deinit = fn(&mut self): void {
-        @cfg (safety) {
-            if (self.tasks != 0) @panic("the loop ended with tasks no handle or group finished");
-        }
-        // Join blocking jobs first because they hold wakers referencing this loop's slots.
-        self.blocking_threads.deinit();
-        self.poller.deinit();
-        // No live tasks or blocking jobs remain, so slot blocks can be freed safely.
-        let mut block = std.mem.replace(&mut self.blocks, nullptr);
-        self.free_slots = nullptr;
-        while (block != nullptr) {
-            let next = block.next;
-            self.alloc.destroy(block);
-            block = next;
-        }
     };
 
     /// Returns the current time on the loop's clock
@@ -885,6 +864,24 @@ pub const Executor = interface {
     };
 };
 
+impl std.Drop for Loop {
+    /// In safe builds, panics if any task remains unfreed (an unresolved `Task` or `Group`).
+    pub const drop = fn(&mut self): void {
+        @cfg (safety) {
+            if (self.tasks != 0) @panic("the loop ended with tasks no handle or group finished");
+        }
+        // Join blocking jobs first because they hold wakers referencing this loop's slots.
+        self.blocking_threads.finish();
+        // No live tasks or blocking jobs remain, so slot blocks can be freed safely.
+        let mut block = self.blocks;
+        while (block != nullptr) {
+            let next = block.next;
+            self.alloc.destroy(block);
+            block = next;
+        }
+    };
+}
+
 // Aliases avoiding name collisions with `Executor` associated types.
 const LoopSleep = Sleep;
 const LoopGroup = Group;
@@ -936,7 +933,6 @@ test Loop "is never copied, nor is a task or a group" {
 
 test Loop "a virtual clock jumps straight to each deadline, in order" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
     let mut log: Log = .{};
     let out = ev.run(spawn_three(&mut ev, &mut log))??;
     testing.expect_equal(out, 3 + 10 + 200)?;
@@ -948,7 +944,6 @@ test Loop "a virtual clock jumps straight to each deadline, in order" {
 @[testing] const at_compile_time = fn(): u32 {
     if comptime {
         let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
-        defer ev.deinit();
         let mut log: Log = .{};
         let out = ev.run(spawn_three(&mut ev, &mut log)).unwrap().unwrap();
         return out + @intCast(u32, ev.now().nanos / 1000000);
@@ -967,7 +962,6 @@ test Loop "runs tasks and timers at compile time on a virtual clock" {
 @[testing] const real_at_compile_time = fn(): u32 {
     if comptime {
         let mut ev = Loop.init(std.heap.comptime_allocator).unwrap();
-        defer ev.deinit();
         return 0;
     } else {
         return 1;
@@ -1064,13 +1058,19 @@ impl std.async.Future for ReadyFor {
         pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
             let join = self.core.join;
             if (!join(self.core, ^cx.waker)) return .pending;
-            let out = *self.output;
-            let release = self.core.release;
-            release(self.core);
+            let out = std.mem.replace(@refFromPtr(self.output), .none);
+            self.release();
             return match (out) {
                 .some(|v|) => .ready(v),
                 .none => @panic("a task was awaited after it was cancelled"),
             };
+        };
+
+        /// Frees the finished task, whose output has been taken, and leaves the handle empty.
+        const release = fn(&mut self): void {
+            let core = std.mem.replace(&mut self.core, nullptr);
+            let free = core.release;
+            free(core);
         };
 
         /// Cancels the task and waits for it to stop; returns `.some(out)` if it finished anyway
@@ -1081,22 +1081,20 @@ impl std.async.Future for ReadyFor {
                 ask(self.core);
                 return .pending;
             }
-            let out = *self.output;
-            let release = self.core.release;
-            release(self.core);
+            let out = std.mem.replace(@refFromPtr(self.output), .none);
+            self.release();
             return .ready(out);
         };
 
         /// Returns a future that cancels the task and waits for it to stop.
         /// Returns `.some` if the task produced a value anyway.
         pub const cancel = fn(self): CancelTask(T) {
-            return .{ .task = self };
+            return .{ .task = move self };
         };
 
         /// Detaches the task so it frees itself on completion; its output is discarded
         pub const detach = fn(self): void {
-            let let_go = self.core.detach;
-            let_go(self.core);
+            _ = self;
         };
     };
 };
@@ -1155,9 +1153,12 @@ impl(T: type) std.Send for Task(T) where T: std.Send {}
 impl(T: type) std.Sync for Task(T) where T: std.Send {}
 
 // Dropping a `Task` detaches it so it continues running and frees itself on completion.
-impl(T: type) std.Deinit for Task(T) {
-    pub const deinit = fn(&mut self): void {
-        std.mem.read(self).detach();
+impl(T: type) std.Drop for Task(T) {
+    pub const drop = fn(&mut self): void {
+        // One awaited or cancelled is gone already
+        if (self.core == nullptr) return;
+        let let_go = self.core.detach;
+        let_go(self.core);
     };
 }
 
@@ -1181,7 +1182,6 @@ impl(T: type) std.async.Future for Task(T) {
 
 test Task "cancelling a task runs its cleanups and gives nothing" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
     let mut log: Log = .{};
     testing.expect(ev.run(cancel_one(&mut ev, &mut log))??)?;
     testing.expect(log.is(&.{ 105 }))?;
@@ -1199,7 +1199,6 @@ test Task "cancelling a task runs its cleanups and gives nothing" {
 
 test Task "cancelling a task that finished anyway gives its output" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
     let mut log: Log = .{};
     testing.expect_equal(ev.run(cancel_finished(&mut ev, &mut log))???, 7)?;
 }
@@ -1212,7 +1211,6 @@ test Task "cancelling a task that finished anyway gives its output" {
 
 test Task "a detached task runs on and frees itself" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
     let mut log: Log = .{};
     ev.run(detach_one(&mut ev, &mut log))??;
     testing.expect(log.is(&.{ 4 }))?;
@@ -1261,7 +1259,6 @@ test Task "a detached task runs on and frees itself" {
 
 test Task "a waker kept past its task wakes nothing, though a later task has its slot" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
     let mut log: Log = .{};
     let mut kept: Option(Waker) = .none;
     testing.expect_equal(ev.run(wake_after_the_end(&mut ev, &mut log, &mut kept))??, 0)?;
@@ -1288,7 +1285,6 @@ test Task "a waker kept past its task wakes nothing, though a later task has its
 
 test Loop "hands a finished task's slot to the next, and asks for more only when all are taken" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
     ev.run(spawn_many(&mut ev, SLOT_BLOCK * 3))??;
     testing.expect(ev.blocks != nullptr and ev.blocks.next == nullptr, "one block served them")?;
 
@@ -1306,7 +1302,6 @@ test Loop "hands a finished task's slot to the next, and asks for more only when
 @[testing] const stale_at_compile_time = fn(): usize {
     if comptime {
         let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
-        defer ev.deinit();
         let mut log: Log = .{};
         let mut kept: Option(Waker) = .none;
         let early = ev.run(wake_after_the_end(&mut ev, &mut log, &mut kept)).unwrap().unwrap();
@@ -1425,7 +1420,6 @@ impl(T: type) std.async.Future for CancelTask(T) {
 
 test Group "waits for every task" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
     let mut log: Log = .{};
     testing.expect_equal(ev.run(group_wait(&mut ev, &mut log))??, 20)?;
     testing.expect(log.is(&.{ 1, 2 }))?;
@@ -1442,7 +1436,6 @@ test Group "waits for every task" {
 
 test Group "cancelling stops the tasks still running, and runs their cleanups" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
     let mut log: Log = .{};
     ev.run(group_cancel(&mut ev, &mut log))??;
     testing.expect(log.is(&.{ 1, 101, 102 }))?;
@@ -1453,7 +1446,6 @@ test Group "cancelling stops the tasks still running, and runs their cleanups" {
 @[testing] const groups_at_compile_time = fn(): Log {
     if comptime {
         let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
-        defer ev.deinit();
         let mut log: Log = .{};
         log.add(@intCast(u32, ev.run(group_wait(&mut ev, &mut log)).unwrap().unwrap()));
         ev.run(group_cancel(&mut ev, &mut log)).unwrap().unwrap();
@@ -1547,7 +1539,6 @@ pub const sleep = fn(ev: &impl Executor, duration: Duration): @TypeOf(ev.sleep(d
 
 test sleep "a zero sleep is ready at once" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
     testing.expect_equal(ev.run(zero_sleep(&mut ev))?, 0)?;
 }
 
@@ -1612,7 +1603,6 @@ pub const timeout = fn(
 
 test timeout "gives the output in time, and cancels the future after" {
     let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
     let mut log: Log = .{};
     testing.expect_equal(ev.run(in_time(&mut ev, &mut log))?, 11)?;
     testing.expect(log.is(&.{ 1, 102 }))?;
@@ -1623,7 +1613,6 @@ test timeout "gives the output in time, and cancels the future after" {
 @[testing] const timed_at_compile_time = fn(): u32 {
     if comptime {
         let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
-        defer ev.deinit();
         let mut log: Log = .{};
         return ev.run(in_time(&mut ev, &mut log)).unwrap();
     } else {
@@ -1644,7 +1633,6 @@ test timeout "runs at compile time too" {
 
     test Loop "the OS clock sleeps the thread until the deadline" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         let start = Instant.now();
         ev.run(real_nap(&mut ev))?;
         testing.expect(start.elapsed() >= Duration.from_millis(2))?;
@@ -1674,7 +1662,6 @@ test Executor "is what code is written against, and `Loop` is one" {
     comptime testing.expect(@implements(Loop, Executor))?;
     comptime testing.expect(!@implements(Loop, std.Sync))?;
     let mut ev = Loop.init_virtual(std.testing.allocator);
-    defer ev.deinit();
     let mut log: Log = .{};
     testing.expect_equal(ev.run(on_any(&ev, &mut log))??, 42 + 6)?;
     testing.expect(log.is(&.{ 1, 2, 3 }))?;
@@ -1753,7 +1740,6 @@ test Executor "is what code is written against, and `Loop` is one" {
 
     test Loop "is woken in its poller by a thread that wakes the future it runs" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         let handoff: Handoff = .{};
         let reach: Reach(Handoff) = .{ .at = &handoff };
         let start = Instant.now();
@@ -1785,7 +1771,6 @@ test Executor "is what code is written against, and `Loop` is one" {
         const THREADS = testing.scaled(4, 8);
         const EACH = testing.scaled(50, 2000);
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         let handoffs = std.testing.allocator.alloc(Handoff, THREADS * EACH)?;
         defer std.testing.allocator.free(handoffs);
         for (handoffs) |&mut handoff| {
@@ -1816,7 +1801,6 @@ test Executor "is what code is written against, and `Loop` is one" {
 
     test Waker "is called from another thread after its task has ended, and wakes nothing" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         let mut log: Log = .{};
         let mut kept: Option(Waker) = .none;
         testing.expect_equal(ev.run(wake_after_the_end(&mut ev, &mut log, &mut kept))??, 0)?;
@@ -1864,7 +1848,6 @@ test Executor "is what code is written against, and `Loop` is one" {
 
     test Loop "runs a blocking call on another thread, and its own tasks meanwhile" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         let mut ticks: u32 = 0;
         testing.expect_equal(ev.run(block_meanwhile(&ev, &mut ticks))??, 42)?;
         // Running the sleep inline on the loop thread would have kept `ticks` at zero.
@@ -1890,7 +1873,6 @@ test Executor "is what code is written against, and `Loop` is one" {
 
     test Executor "gives what each blocking call returned, a value or nothing" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         const CALLS = testing.scaled(50, 5000);
         testing.expect_equal(ev.run(sum_blocking(&ev, CALLS))??, CALLS * (CALLS - 1))?;
     }
@@ -1921,7 +1903,6 @@ test Executor "is what code is written against, and `Loop` is one" {
 
     test Loop "grows its blocking pool to the calls that block at once" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         let gate: std.sync.Semaphore = .new(0);
         testing.expect_equal(ev.run(many_at_once(&ev, &gate))??, 606)?;
     }
@@ -1947,8 +1928,7 @@ test Executor "is what code is written against, and `Loop` is one" {
         let gate: std.sync.Semaphore = .new(0);
         {
             let mut ev = Loop.init(std.testing.allocator)?;
-            // `deinit` waits for the abandoned blocking call to finish.
-            defer ev.deinit();
+            // Dropping the loop waits for the abandoned blocking call to finish.
             testing.expect(ev.run(cancel_blocking(&ev, &gate))??)?;
             testing.expect_equal(ev.outside.load(.seq_cst), 0)?;
         }
@@ -1969,7 +1949,6 @@ test Executor "is what code is written against, and `Loop` is one" {
 
     test Loop "gives a blocking call's result to a cancel that comes after it returned" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         let out = ev.run(finished_then_cancelled(&ev))??;
         testing.expect_equal(out, .some(.some(5)))?;
     }
@@ -1978,7 +1957,6 @@ test Executor "is what code is written against, and `Loop` is one" {
         const at_compile_time_blocks = fn(): u32 {
             if comptime {
                 let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
-                defer ev.deinit();
                 let call = ev.blocking(fn(): u32 {
                     return 1;
                 }).unwrap();

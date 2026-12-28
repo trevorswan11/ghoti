@@ -66,7 +66,7 @@ TEST_CASE("A loop's run panics when nothing left could wake the future it runs")
     CHECK(said.contains("the loop has nothing left that could wake the future it runs"));
 }
 
-TEST_CASE("A loop's deinit panics in safe builds when a task was never finished with") {
+TEST_CASE("Dropping a loop panics in safe builds when a task was never finished with") {
     const auto [code, said]{run_program(R"(
         import std;
 
@@ -80,7 +80,6 @@ TEST_CASE("A loop's deinit panics in safe builds when a task was never finished 
 
         pub const main = fn(): void {
             let mut ev = std.async.Loop.init_virtual(std.heap.page_allocator);
-            defer ev.deinit();
             ev.run(leak(&mut ev))!;
         };
     )")};

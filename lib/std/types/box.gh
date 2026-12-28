@@ -2,7 +2,6 @@
 import std;
 
 import "clone.gh" as clone_;
-import "deinit.gh" as deinit_;
 @[testing] const testing = std.testing;
 
 const Allocator = std.mem.Allocator;
@@ -17,11 +16,9 @@ const Hasher = std.hash.Hasher;
 ///
 /// ```ghoti
 /// let mut node: std.Box(Node) = .new(allocator, .{ .id = 1 })?;
-/// defer node.deinit();
 /// node.get().id = 2;
 ///
 /// let mut text: std.Box([]u8) = std.fmt.alloc_print(allocator, "{}", 7)?;
-/// defer text.deinit();
 /// write_all(text.items)?;
 /// ```
 pub const Box = fn(comptime T: type): type {
@@ -48,7 +45,6 @@ pub const Box = fn(comptime T: type): type {
 
         /// Moves `value` to memory from `allocator`. On failure, `value` is released.
         pub const new = fn(allocator: Allocator, value: T): std.Result(Self, AllocError) {
-            errdefer deinit_.discard(move value);
             let ptr = allocator.create(T)?;
             *ptr = move value;
             return .ok(.{ .ptr = ptr, .allocator = allocator });
@@ -61,15 +57,11 @@ pub const Box = fn(comptime T: type): type {
 
         /// Frees the memory and returns the value, which the caller now owns.
         pub const into_inner = fn(self): T {
-            let value = std.mem.read(@refFromPtr(self.ptr));
-            self.allocator.destroy(self.ptr);
-            return value;
-        };
-
-        /// Releases the value, then frees its memory.
-        pub const deinit = fn(&mut self): void {
-            std.release(@refFromPtr(self.ptr));
-            self.allocator.destroy(self.ptr);
+            let ptr = self.ptr;
+            let allocator = self.allocator;
+            std.mem.forget(move self);
+            defer allocator.destroy(ptr);
+            return std.mem.read(@refFromPtr(ptr));
         };
 
         /// Returns a clone of the value in memory of its own, from the same allocator.
@@ -79,9 +71,14 @@ pub const Box = fn(comptime T: type): type {
     };
 };
 
-impl(T: type) std.Deinit for ValueBox(T) {}
+impl(T: type) std.Drop for ValueBox(T) {
+    pub const drop = fn(&mut self): void {
+        std.mem.drop_in_place(@refFromPtr(self.ptr));
+        self.allocator.destroy(self.ptr);
+    };
+}
 
-impl(T: type) std.Clone for ValueBox(T) where T: std.Clone + std.Deinit, (clone_.is_item(T)) {}
+impl(T: type) std.Clone for ValueBox(T) where T: std.Clone, (clone_.is_item(T)) {}
 
 // A box is the only way to its value, so it goes wherever the value may.
 impl(T: type) std.Send for ValueBox(T) where T: std.Send {}
@@ -92,7 +89,7 @@ impl(T: type) std.Owned for ValueBox(T) where T: std.Owned {}
 
 @[move_only] const SliceBox = fn(comptime T: type, comptime Terminated: bool): type {
     return struct {
-        /// The slice itself, which `deinit` frees.
+        /// The slice itself, which goes with the box.
         pub items: Items,
         /// Where the slice's memory comes from.
         pub allocator: Allocator,
@@ -107,22 +104,15 @@ impl(T: type) std.Owned for ValueBox(T) where T: std.Owned {}
 
         /// Gives up ownership of the slice, which the caller must free with the box's allocator.
         pub const into_owned_slice = fn(self): Items {
-            return self.items;
+            let items = self.items;
+            std.mem.forget(move self);
+            return items;
         };
 
         /// Turns the box into a list that can grow, without copying.
         pub const into_list = fn(self): std.ArrayList(T) where (!Terminated) {
-            return .from_owned_slice(self.allocator, self.items);
-        };
-
-        /// Releases every item, then frees the slice.
-        pub const deinit = fn(&mut self): void {
-            if comptime (std.needs_deinit(T)) {
-                for (self.items) |&mut item| {
-                    std.release(item);
-                }
-            }
-            self.allocator.free(self.items);
+            let allocator = self.allocator;
+            return .from_owned_slice(allocator, (move self).into_owned_slice());
         };
 
         /// Returns a clone of each item in a slice of its own, from the same allocator. If a clone
@@ -135,9 +125,7 @@ impl(T: type) std.Owned for ValueBox(T) where T: std.Owned {}
                 let made = self.allocator.alloc_uninit(T, self.items.len)?;
                 let mut done = 0uz;
                 errdefer {
-                    for (@sliceFromPtr(made, done)) |&mut item| {
-                        std.release(item);
-                    }
+                    std.mem.drop_items(@sliceFromPtr(made, done));
                     self.allocator.free(@sliceFromPtr(made, self.items.len));
                 }
                 for (self.items, 0..) |&item, i| {
@@ -153,12 +141,14 @@ impl(T: type) std.Owned for ValueBox(T) where T: std.Owned {}
     };
 };
 
-impl(T: type, Z: bool) std.Deinit for SliceBox(T, Z) {}
+impl(T: type, Z: bool) std.Drop for SliceBox(T, Z) {
+    pub const drop = fn(&mut self): void {
+        std.mem.drop_items(self.items);
+        self.allocator.free(self.items);
+    };
+}
 
-impl(
-    T: type,
-    Z: bool
-) std.Clone for SliceBox(T, Z) where T: std.Clone + std.Deinit, (clone_.is_item(T)) {}
+impl(T: type, Z: bool) std.Clone for SliceBox(T, Z) where T: std.Clone, (clone_.is_item(T)) {}
 
 impl(T: type, Z: bool) std.Owned for SliceBox(T, Z) where T: std.Owned {}
 
@@ -185,8 +175,8 @@ impl(T: type, Z: bool) Equivalent(SliceBox(T, Z)) for []T where T: Equatable {
 
 @[testing, move_only] const Counted = struct { id: u32, at: ^mut u32 };
 
-@[testing] impl std.Deinit for Counted {
-    pub const deinit = fn(&mut self): void {
+@[testing] impl std.Drop for Counted {
+    pub const drop = fn(&mut self): void {
         *self.at += self.id;
     };
 }
@@ -198,14 +188,14 @@ test Box "owns one value, and gives it back" {
     let mut copy = number.clone()?;
     testing.expect_equal(number.into_inner(), 5)?;
     testing.expect_equal(*copy.get(), 5)?;
-    copy.deinit();
+    std.drop(move copy);
 }
 
 test Box "releases what it holds" {
     let alloc = testing.allocator;
     let mut released: u32 = 0;
     let mut one: Box(Counted) = .new(alloc, .{ .id = 1, .at = ^mut released })?;
-    one.deinit();
+    std.drop(move one);
     testing.expect_equal(released, 1)?;
 
     let mut list: std.ArrayList(Counted) = .new(alloc);
@@ -214,7 +204,7 @@ test Box "releases what it holds" {
     }
     let mut many = list.into_box()?;
     testing.expect_equal(many.items.len, 3)?;
-    many.deinit();
+    std.drop(move many);
     testing.expect_equal(released, 31)?;
 
     // A value there was no memory for is released too.
@@ -228,9 +218,7 @@ test Box "nests, and is moved whole" {
     let alloc = testing.allocator;
     let inner: Box([]u8) = alloc.dupe(u8, "abc")?;
     let mut outer: Box(Box([]u8)) = .new(alloc, move inner)?;
-    defer outer.deinit();
     let mut copy = outer.clone()?;
-    defer copy.deinit();
     copy.get().items[0] = 'z';
     testing.expect_equal(outer.get().items, "abc")?;
     testing.expect_equal(copy.get().items, "zbc")?;
@@ -243,7 +231,6 @@ test Box "of a slice turns into a list and back" {
     testing.expect(list.items.ptr == at)?;
     list.push('d')?;
     let mut back = list.into_box()?;
-    defer back.deinit();
     testing.expect_equal(back.items, "abcd")?;
 }
 
@@ -252,8 +239,8 @@ test Box "of a terminated slice frees the terminator with it" {
     let mut name: Box([:0]u8) = state.allocator().dupeZ(u8, "abc")?;
     let mut copy = name.clone()?;
     testing.expect_equal(copy.items.ptr[3], 0)?;
-    copy.deinit();
-    name.deinit();
+    std.drop(move copy);
+    std.drop(move name);
     testing.expect_equal(state.allocated_bytes, state.freed_bytes)?;
 }
 
@@ -269,10 +256,9 @@ test Box "clones item by item, releasing what it made when one fails" {
             parts.push_assume_capacity(alloc.dupe(u8, "ab")?);
         }
         let mut whole: Box(std.ArrayList(Box([]u8))) = .new(alloc, move parts)?;
-        defer whole.deinit();
         match (whole.get().clone()) {
             .ok(|mut copy|) => {
-                copy.deinit();
+                std.drop(move copy);
                 testing.expect_equal(n, CLONES)?;
             },
             .err => testing.expect(n < CLONES)?,

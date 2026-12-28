@@ -65,6 +65,7 @@ TEST_CASE("A region reaches everything inside what declares it") {
             pub const next = fn<'a>(&'a mut self): Option(&'a u8) { _ = self; return .none; };
             pub const bound = fn(self): void where 'r: 'static { _ = self; };
         };
+        impl builtin.Drop for Words { pub const drop = fn(&mut self): void { _ = self; }; }
         const Tokens = fn<'r>(comptime T: type): type { return struct { rest: []'r T }; };
         const Show = interface { pub const show = fn<'a>(&'a self): &'a i32; };
         impl<'r>(T: type) Show for Tokens<'r>(T) {
@@ -83,7 +84,7 @@ TEST_CASE("A region reaches everything inside what declares it") {
             let mut bytes: [1]u8 = .{ 0 };
             let w: Words<'static> = .{ .rest = "abc", .held = &mut bytes };
             let t: Tokens(u8) = .{ .rest = "x" };
-            _ = all(w, &t);
+            _ = all(move w, &t);
             none(&a);
             return *pick(&a, &b) + each(fn<'a>(x: &'a i32): &'a i32 { return x; });
         };

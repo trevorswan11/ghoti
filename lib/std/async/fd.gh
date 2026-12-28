@@ -75,9 +75,9 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     };
 
     /// Closes `fd`; no task may be waiting on it.
-    pub const close = fn(ev: &impl Io, fd: Handle): void {
+    @[discardable] pub const close = fn(ev: &impl Io, fd: Handle): Result(void, Error) {
         ev.forget(fd);
-        _ = sys.close(fd);
+        return sys.close(fd).map_err(Error.from_os);
     };
 
     /// Aliases to avoid shadowing by `PipeEnd` methods
@@ -91,16 +91,20 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
             ev: &'ev E,
             fd: Handle,
 
-            /// Closes this pipe end. No read or write may be in progress.
-            pub const close = fn(&mut self): void {
-                close_fd(self.ev, self.fd);
+            /// Closes this pipe end now and returns the error the OS gives, which going out of scope
+            /// ignores.
+            @[discardable] pub const close = fn(self): Result(void, Error) {
+                let ev = self.ev;
+                let fd = self.fd;
+                std.mem.forget(move self);
+                return close_fd(ev, fd);
             };
         };
     };
 
-    impl(E: type) std.Deinit for PipeEndOn(E) where E: Io {
-        pub const deinit = fn(&mut self): void {
-            self.close();
+    impl(E: type) std.Drop for PipeEndOn(E) where E: Io {
+        pub const drop = fn(&mut self): void {
+            close_fd(self.ev, self.fd);
         };
     }
 
@@ -221,9 +225,9 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     };
 
     /// Closes `h`; no read or write may be in progress.
-    pub const close = fn(ev: &impl Io, h: Handle): void {
+    @[discardable] pub const close = fn(ev: &impl Io, h: Handle): Result(void, Error) {
         _ = ev;
-        _ = sys.close(h);
+        return sys.close(h).map_err(Error.from_os);
     };
 
     /// Aliases to avoid shadowing by `PipeEnd` methods
@@ -237,9 +241,13 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
             ev: &'ev E,
             h: Handle,
 
-            /// Closes this pipe end. No read or write may be in progress.
-            pub const close = fn(&mut self): void {
-                close_fd(self.ev, self.h);
+            /// Closes this pipe end now and returns the error the OS gives, which going out of scope
+            /// ignores.
+            @[discardable] pub const close = fn(self): Result(void, Error) {
+                let ev = self.ev;
+                let h = self.h;
+                std.mem.forget(move self);
+                return close_fd(ev, h);
             };
         };
     };
@@ -247,9 +255,9 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
     // OS handles are safe to transfer across threads when the executor reference is `Sync`.
     impl(E: type) std.Send for PipeEndOn(E) where E: Io + std.Sync {}
 
-    impl(E: type) std.Deinit for PipeEndOn(E) where E: Io {
-        pub const deinit = fn(&mut self): void {
-            self.close();
+    impl(E: type) std.Drop for PipeEndOn(E) where E: Io {
+        pub const drop = fn(&mut self): void {
+            close_fd(self.ev, self.h);
         };
     }
 
@@ -300,7 +308,6 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
 @cfg (std.os.HAS_BACKEND) {
     @[testing] const through_pipe = async fn(ev: &impl Io): Result(bool, Error) {
         let mut ends = pipe(ev)?;
-        defer ends.reader.close();
         ends.writer.write_all("piped").await?;
         ends.writer.close();
         let mut buf: [16]u8 = undefined;
@@ -314,13 +321,11 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
 
     test pipe "carries bytes from the write end to the read end" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         testing.expect(ev.run(through_pipe(&mut ev))??)?;
     }
 
     @[testing] const piped_lines = async fn(ev: &impl Io): Result(bool, Error) {
         let mut ends = pipe(ev)?;
-        defer ends.reader.close();
         ends.writer.write_all("one\ntwo\nthree\n").await?;
         ends.writer.close();
         let mut space: [4]u8 = undefined;
@@ -342,7 +347,6 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
 
     test pipe "a `for` loop takes its lines as the loop reads them, and can leave early" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        defer ev.deinit();
         testing.expect(ev.run(piped_lines(&mut ev))??)?;
     }
 }

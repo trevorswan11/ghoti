@@ -66,12 +66,12 @@ pub const OpenFlags = struct {
         }
     };
 
-    /// Closes the file handle and returns any OS error encountered.
-    @[discardable] pub const close = fn(&self): Result(void, io.Error) {
-        return match (os.close(self.handle)) {
-            .ok => .ok,
-            .err(|e|) => .err(.from_os(e)),
-        };
+    /// Closes the file now and returns the error the OS gives, which a file closed by going out of
+    /// scope ignores.
+    pub const close = fn(self): Result(void, io.Error) {
+        let handle = self.handle;
+        std.mem.forget(move self);
+        return os.close(handle).map_err(io.Error.from_os);
     };
 };
 
@@ -101,10 +101,9 @@ impl io.Seeker for File {
 }
 
 // Concurrent reads/writes on a file handle are OS-safe, though concurrent writes may interleave.
-// Errors from closing are ignored; call `close` explicitly when close errors must be handled.
-impl std.Deinit for File {
-    pub const deinit = fn(&mut self): void {
-        self.close();
+impl std.Drop for File {
+    pub const drop = fn(&mut self): void {
+        _ = os.close(self.handle);
     };
 }
 

@@ -64,14 +64,6 @@ pub const BarrierOver = fn(comptime B: type): type where B: Backend {
     };
 };
 
-impl(B: type) std.Deinit for BarrierOver(B) where B: Backend {
-    const TRIVIAL: bool = true;
-
-    pub const deinit = fn(&mut self): void {
-        _ = self;
-    };
-}
-
 @[testing] const Spun = BarrierOver(std.sync.SpinBackend);
 
 test BarrierOver "holds no one back when it is for one thread or none" {

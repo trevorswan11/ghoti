@@ -116,7 +116,6 @@
     let mut original = [5uz]i32{ 10, 20, 30, 40, 50 };
     match (allocator.dupe(i32, original[..])) {
         .ok(|mut dup|) => {
-            defer dup.deinit();
             testing.expect_equal(dup.items.len, 5uz)?;
             testing.expect_not_equal(dup.items.ptr, ^mut original[0uz])?;
             for (dup.items, 0..) |v, i| {
@@ -130,7 +129,6 @@
     let text: []u8 = "ghoti-allocator";
     match (allocator.dupeZ(u8, text)) {
         .ok(|mut z|) => {
-            defer z.deinit();
             testing.expect_equal(z.items.len, text.len)?;
             for (z.items, 0..) |c, i| {
                 testing.expect_equal(c, text[i])?;

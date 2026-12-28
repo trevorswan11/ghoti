@@ -205,7 +205,6 @@ test spawn "puts an unmapped page under the stack" {
 /// Returns the number of lines (memory mappings) in `/proc/self/maps`.
 @[testing] const mappings = fn(): std.Result(usize, std.io.Error) {
     let mut maps = std.io.File.open("/proc/self/maps", .{})?;
-    defer maps.close();
     let mut lines: usize = 0;
     let mut buf: [4096]u8 = undefined;
     loop {

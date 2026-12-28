@@ -18,9 +18,6 @@ pub const Relock = interface {
 
 impl(T: type, L: type) Relock for MutexGuard(T, L) where L: Lock {
     pub const release = fn(&mut self): void {
-        if (@runtimeSafety() and !self.held) {
-            @panic("a guard was given to a wait after it let go of the lock");
-        }
         self.raw.unlock();
     };
 
@@ -125,14 +122,6 @@ pub const CondVarOver = fn(comptime B: type): type where B: Backend {
     };
 };
 
-impl(B: type) std.Deinit for CondVarOver(B) where B: Backend {
-    const TRIVIAL: bool = true;
-
-    pub const deinit = fn(&mut self): void {
-        _ = self;
-    };
-}
-
 test CondVarOver "has nothing to do with no thread waiting, at compile time too" {
     let ready: CondVarOver(std.sync.SpinBackend) = .new();
     ready.notify_one();
@@ -171,7 +160,6 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
     /// Stores `value` in `slot` while holding its lock.
     @[testing] const put = fn(slot: &auto, value: u32): void {
         let mut guard = slot.lock();
-        defer guard.unlock();
         guard.get() = value;
     };
 
@@ -184,7 +172,6 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
             testing.allocator,
             fn(): u32 {
                 let mut guard = stock.lock();
-                defer guard.unlock();
                 restocked.wait_while(
                     &mut guard,
                     fn(held: &mut u32): bool {
@@ -199,7 +186,6 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
         std.time.sleep(.from_millis(5));
         {
             let mut guard = stock.lock();
-            defer guard.unlock();
             guard.get() = 9;
         }
         restocked.notify_one();
@@ -208,12 +194,10 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
 
     test CondVar "gives up a timed wait that nothing ends, with its lock held again" {
         let mut guard = stock.lock();
-        defer guard.unlock();
         let start = std.time.Instant.now();
         // Loop to handle spurious wakeups until `wait_timeout` reports expiry (`false`).
         while (restocked.wait_timeout(&mut guard, .from_millis(20))) {}
         testing.expect(start.elapsed() >= Duration.from_millis(20))?;
-        testing.expect(guard.is_held())?;
         testing.expect(stock.try_lock().is_none(), "the wait took the lock again")?;
     }
 
@@ -275,7 +259,6 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
                 taken = 0;
                 let taker = run.spawn(fn(): void |&slot, &filled, &mut inside, &mut taken| {
                     let mut guard = slot.lock();
-                    defer guard.unlock();
                     while (*guard.get() == 0) {
                         filled.wait(&mut guard);
                     }
@@ -288,7 +271,6 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
                 });
                 {
                     let mut guard = slot.lock();
-                    defer guard.unlock();
                     inside += 1;
                     explorer.pause();
                     explorer.check(inside == 1, "the lock was taken while a waiter held it");
@@ -312,7 +294,6 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
         for (0..2) |_| {
             _ = run.spawn(fn(): void |slot, filled| {
                 let mut guard = slot.lock();
-                defer guard.unlock();
                 filled.wait_while(
                     &mut guard,
                     fn(held: &mut u32): bool {
@@ -352,7 +333,6 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
             },
         )?;
         let mut guard = slot.lock();
-        defer guard.unlock();
         testing.expect_equal(*guard.get(), 0)?;
     }
 
@@ -368,11 +348,13 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
                 put(&slot, 0);
                 let waiter = run.spawn(fn(): void |&slot, &filled, &mut notified, &mut timed_out| {
                     let mut guard = slot.lock();
-                    defer guard.unlock();
                     if (*guard.get() != 0) return;
                     if (filled.wait_timeout(&mut guard, .from_secs(1))) notified += 1
                         else timed_out += 1;
-                    explorer.check(guard.is_held(), "a timed wait returned without the lock");
+                    explorer.check(
+                        slot.try_lock().is_none(),
+                        "a timed wait returned without the lock",
+                    );
                 });
                 put(&slot, 1);
                 filled.notify_one();

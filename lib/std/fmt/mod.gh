@@ -776,7 +776,6 @@ test alloc_print "allocates exactly the formatted output" {
     let allocator = std.heap.page_allocator;
     match (alloc_print(allocator, "{} + {} = {}", 2, 40, 42)) {
         .ok(|mut text|) => {
-            defer text.deinit();
             testing.expect_equal(text.items, "2 + 40 = 42")?;
         },
         .err => {

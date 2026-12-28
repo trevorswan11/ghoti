@@ -17,97 +17,75 @@ const Result = std.Result;
 /// Types that borrow via slices or references do not, because a bitwise copy would alias the
 /// original's data; an explicit impl must choose whether to deep-copy or share the borrow.
 ///
-/// `@[derive(std.Clone)]` clones each field (or active union payload) in order and releases
-/// previously cloned fields if any clone fails. Mark non-owning fields with `@[mark(std.Borrowed)]`
-/// to copy them shallowly instead.
+/// `@[derive(std.Clone)]` copies each field (or active union payload) that a by-value use copies, so
+/// a borrowed one is shared, and clones the rest in order. If a clone fails, the fields already made
+/// are dropped. It is refused for a type with a `drop` of its own, whose fields don't show what it
+/// releases.
 pub const Clone = interface {
     /// Whether `clone` performs a bitwise copy, allowing containers to copy elements in bulk.
     const BITWISE: bool = false;
 
-    /// Returns a clone of `self` that does not borrow from it.
+    /// Returns a clone of `self`.
     pub const clone = fn(&self): Result(@This(), AllocError) {
         const T = @This();
         const info = @typeInfo(T);
-        if comptime (@implements(T, std.Deinit) and std.needs_deinit(T) and only_copies(T)) {
+        if comptime (@implements(T, std.Drop)) {
             @compileError(
                 "`" ++ @typeName(T) ++
-                    "` has something to release that none of its fields shows, so cloning them would leave it two owners; write its `clone`",
+                    "` releases something in its own `drop`, so cloning its fields would leave that two owners; write its `clone`",
             );
         }
-        if comptime (info == .struct) {
-            let mut made: T = undefined;
-            let mut done = 0uz;
-            errdefer {
+        if comptime (info != .struct and info != .union) return .ok(*self);
+
+        // Parts are written through a pointer, as `made` holds nothing yet
+        let mut made: T = undefined;
+        let into = ^mut made;
+        let mut done = 0uz;
+        errdefer {
+            if comptime (info == .struct) {
                 unroll for (info.struct.fields, 0..) |field, i| {
-                    if comptime (!std.meta.has_marker(field, Skip)) {
-                        if (i < done) std.release(&mut @field(made, field.name));
-                    }
+                    if (i < done) std.mem.drop_in_place(&mut @field(into, field.name));
                 }
             }
+            std.mem.forget(move made);
+        }
+        if comptime (info == .struct) {
             unroll for (info.struct.fields) |field| {
-                let slot = &mut @field(made, field.name);
-                if comptime (std.meta.has_marker(field, Skip)) {
-                    *slot = @field(self, field.name);
-                } else {
-                    require_item(T, field.name, field.type);
-                    *slot = clone_item(field.type, &@field(self, field.name))?;
-                }
+                require_item(T, field.name, field.type);
+                let slot = ^mut @field(into, field.name);
+                *slot = clone_item(field.type, &@field(self, field.name))?;
                 done += 1;
             }
-            return .ok(move made);
         } else if comptime (info == .union) {
             std.meta.require_tagged(T, "clone");
             let tag = @tagName(*self);
-            let mut made: T = undefined;
             unroll for (info.union.fields) |field| {
                 if (tag == field.name) {
                     if comptime (field.type == void) {
-                        @field(made, field.name) = {};
-                    } else if comptime (std.meta.has_marker(field, Skip)) {
-                        @field(made, field.name) = @field(self, field.name);
+                        @field(into, field.name) = {};
                     } else {
                         require_item(T, field.name, field.type);
-                        @field(made, field.name) = clone_item(
+                        @field(into, field.name) = clone_item(
                             field.type,
                             &@field(self, field.name),
                         )?;
                     }
-                    return .ok(move made);
                 }
             }
-            unreachable;
-        } else {
-            return .ok(*self);
         }
+        return .ok(move made);
     };
 };
 
-// Derives look up `Skip` alongside the interface; alias `Deinit.Skip`.
-pub const Skip = std.Borrowed;
+// A derive needs `Clone` of each field but these, which it copies.
+pub const Shared = std.Copy;
 
-/// Returns `true` if cloning every non-skipped field or variant payload of `T` is a bitwise copy.
-const only_copies = fn(comptime T: type): bool {
-    const info = @typeInfo(T);
-    if comptime (info == .struct) {
-        unroll for (info.struct.fields) |field| {
-            if comptime (!std.meta.has_marker(field, Skip) and
-                !copies_item(field.type)) return false;
-        }
-    } else if comptime (info == .union) {
-        unroll for (info.union.fields) |field| {
-            if comptime (!std.meta.has_marker(field, Skip) and
-                !copies_item(field.type)) return false;
-        }
-    }
-    return true;
-};
-
-/// Emits a compile error if copying field `name` of type `F` would alias owned resources.
+/// Emits a compile error if field `name` of type `F` can be neither copied nor cloned.
 const require_item = fn(comptime T: type, comptime name: []u8, comptime F: type): void {
     if comptime (!is_item(F)) {
         @compileError(
             "`" ++ @typeName(T) ++ "` can't derive `Clone`: field `" ++ name ++ "` is a `" ++
-                @typeName(F) ++ "`, which has something to release and no `Clone` of its own",
+                @typeName(F) ++ "`, which is neither copied nor `Clone`",
         );
     }
 };
@@ -123,13 +101,12 @@ impl(T: type) Clone for T where T: std.Copy + std.Owned {
 
 /// Returns `true` if `T` requires invoking `Clone.clone` rather than a bitwise copy.
 const is_cloned = fn(comptime T: type): bool {
-    if comptime (@implements(T, Clone) and @implements(T, std.Deinit)) return !T.BITWISE;
+    if comptime (@implements(T, Clone)) return !T.BITWISE;
     return false;
 };
 
 /// Returns `true` if a container can clone elements of type `T` (via `Clone` or bitwise copy).
 ///
-/// Types that need cleanup require an explicit `Clone` impl to avoid aliasing owned resources.
 /// Borrowing `Copy` types such as `[]u8` are copied bitwise and continue to reference the same data.
 pub const is_item = fn(comptime T: type): bool {
     const info = @typeInfo(T);
@@ -143,7 +120,7 @@ pub const is_item = fn(comptime T: type): bool {
         }
         return true;
     } else if comptime (@implements(T, std.Copy)) {
-        return !std.needs_deinit(T);
+        return true;
     } else {
         return false;
     }
@@ -168,40 +145,42 @@ pub const copies_item = fn(comptime T: type): bool {
 
 /// Clones a container element, recursing into tuples and non-`Copy` arrays.
 ///
-/// If cloning any sub-element fails, previously cloned sub-elements are released.
+/// If cloning any sub-element fails, previously cloned sub-elements are dropped.
 pub const clone_item = fn(comptime T: type, item: &T): Result(T, AllocError) {
     const info = @typeInfo(T);
     if comptime (copies_item(T)) {
         return .ok(*item);
     } else if comptime (is_cloned(T)) {
         return Clone.clone(item);
-    } else if comptime (info == .array) {
-        let mut made: T = undefined;
-        let mut done = 0uz;
-        errdefer {
-            for (0..done) |i| {
-                std.release(&mut made[i]);
-            }
-        }
-        for (0..info.array.len) |i| {
-            made[i] = clone_item(info.array.child, &item[i])?;
-            done += 1;
-        }
-        return .ok(move made);
     } else {
         let mut made: T = undefined;
+        let into = ^mut made;
         let mut done = 0uz;
-        errdefer {
-            unroll for (info.struct.fields, 0..) |field, i| {
-                if (i < done) std.release(&mut @field(made, field.name));
+        if comptime (info == .array) {
+            let at = @ptrCast(^mut info.array.child, into);
+            errdefer {
+                std.mem.drop_items(@sliceFromPtr(at, done));
+                std.mem.forget(move made);
             }
+            for (0..info.array.len) |i| {
+                *(at + i) = clone_item(info.array.child, &item[i])?;
+                done += 1;
+            }
+            return .ok(move made);
+        } else {
+            errdefer {
+                unroll for (info.struct.fields, 0..) |field, i| {
+                    if (i < done) std.mem.drop_in_place(&mut @field(into, field.name));
+                }
+                std.mem.forget(move made);
+            }
+            unroll for (info.struct.fields) |field| {
+                let slot = ^mut @field(into, field.name);
+                *slot = clone_item(field.type, &@field(item, field.name))?;
+                done += 1;
+            }
+            return .ok(move made);
         }
-        unroll for (info.struct.fields) |field| {
-            let slot = &mut @field(made, field.name);
-            *slot = clone_item(field.type, &@field(item, field.name))?;
-            done += 1;
-        }
-        return .ok(move made);
     }
 };
 
@@ -301,30 +280,29 @@ test Clone "is not met by a move-only type that has no impl" {
 test Clone "duplicates containers of copies" {
     let alloc = testing.allocator;
     let mut list: std.ArrayList(u32) = .new(alloc);
-    defer list.deinit();
     list.push(4)?;
 
     let mut copy = duplicate(std.ArrayList(u32), &list)?;
-    defer copy.deinit();
     copy.items[0] = 5;
     testing.expect_equal(list.items, &.{ 4 })?;
 }
 
-/// Test type that owns a heap allocation without `@[move_only]`, so by-value use copies it.
+/// Test type that owns a heap allocation and has no `Clone`.
 @[testing] const Unmarked = struct {
     ptr: ^mut u32,
     allocator: Allocator,
+};
 
-    pub const deinit = fn(&mut self): void {
+@[testing] impl std.Drop for Unmarked {
+    pub const drop = fn(&mut self): void {
         self.allocator.destroy(self.ptr);
     };
-};
+}
 
 @[testing] const Nested = std.HashMap([]u8, std.ArrayList(std.ArrayList(u8)));
 
 @[testing] const nested = fn(allocator: Allocator): Result(Nested, AllocError) {
     let mut map: Nested = .new(allocator);
-    errdefer map.deinit();
     const KEYS: [3][]u8 = .{ "a", "b", "c" };
     for (KEYS) |key| {
         let mut lists: std.ArrayList(std.ArrayList(u8)) = .new(allocator);
@@ -352,9 +330,7 @@ test Clone "isn't what makes a second owner of a copy that owns something" {
 test Clone "goes through a container's items, a pair's halves each their own way" {
     let alloc = testing.allocator;
     let mut map = nested(alloc)?;
-    defer map.deinit();
     let mut copy = map.clone()?;
-    defer copy.deinit();
 
     testing.expect_equal(copy.len(), 3)?;
     let b: []u8 = "b";
@@ -365,17 +341,15 @@ test Clone "goes through a container's items, a pair's halves each their own way
 
     // Verify a custom `Clone` impl is invoked even for `Copy` element types.
     let mut counted: std.ArrayList(Counted) = .new(alloc);
-    defer counted.deinit();
     counted.push(.{ .value = 5 })?;
     let mut again = counted.clone()?;
-    defer again.deinit();
     testing.expect_equal(again.items[0].clones, 1)?;
 }
 
 test Clone "releases what it made when an allocation fails, whichever it is" {
     let mut counting: testing.FailingAllocator(.{}) = .new(testing.allocator);
     let mut counted = nested(counting.allocator())?;
-    counted.deinit();
+    std.drop(move counted);
     testing.expect_equal(counting.allocations, BUILT)?;
 
     // 1 allocation for the table, plus 3 per entry (outer list and 2 inner lists).
@@ -384,11 +358,10 @@ test Clone "releases what it made when an allocation fails, whichever it is" {
         let mut failing: testing.FailingAllocator(.{ .fail_index = .some(BUILT + n) }) =
             .new(testing.allocator);
         let mut map = nested(failing.allocator())?;
-        defer map.deinit();
         match (map.clone()) {
             .ok(|copy|) => {
                 let mut made = move copy;
-                made.deinit();
+                std.drop(move made);
                 testing.expect_equal(n, ALLOCATIONS)?;
             },
             .err => testing.expect(n < ALLOCATIONS)?,
@@ -396,37 +369,36 @@ test Clone "releases what it made when an allocation fails, whichever it is" {
     }
 }
 
-@[testing, move_only, derive(Clone, std.Deinit)] const User = struct<'r> {
+@[testing, move_only, derive(Clone)] const User = struct<'r> {
     name: std.ArrayList(u8),
     id: u32,
     tags: std.ArrayList(std.ArrayList(u8)),
-    @[mark(std.Borrowed)] team: []'r u8,
+    team: []'r u8,
 };
 
-@[testing, derive(Clone, std.Deinit)] const Shape = union<'r>(enum) {
+@[testing, derive(Clone)] const Shape = union<'r>(enum) {
     label: std.ArrayList(u8),
     size: u32,
-    @[mark(std.Borrowed)] name: []'r u8,
+    name: []'r u8,
     none: void,
 };
 
-/// Test type that owns a resource not represented by a move-only or `Deinit` field.
+/// Test type that owns a resource only its `drop` shows.
 @[testing, move_only, derive(Clone)] const Descriptor = fn(comptime Id: type): type {
     return struct {
         fd: Id,
-
-        pub const deinit = fn(&mut self): void {
-            self.fd = -1;
-        };
     };
 };
 
-@[testing] impl(Id: type) std.Deinit for Descriptor(Id) {}
+@[testing] impl(Id: type) std.Drop for Descriptor(Id) {
+    pub const drop = fn(&mut self): void {
+        self.fd = -1;
+    };
+}
 
 @[testing] const user = fn(allocator: Allocator): Result(User, AllocError) {
     let mut made: User =
         .{ .name = .new(allocator), .id = 7, .tags = .new(allocator), .team = "core" };
-    errdefer made.deinit();
     made.name.extend_from_slice("abc")?;
     let mut tag: std.ArrayList(u8) = .new(allocator);
     tag.push('t')?;
@@ -437,9 +409,7 @@ test Clone "releases what it made when an allocation fails, whichever it is" {
 test Clone "derived clones each field, and shares a borrowed one" {
     let alloc = testing.allocator;
     let mut first = user(alloc)?;
-    defer first.deinit();
     let mut second = first.clone()?;
-    defer second.deinit();
     second.name.items[0] = 'z';
     testing.expect_equal(first.name.items, "abc")?;
     testing.expect_equal(second.id, 7)?;
@@ -447,10 +417,9 @@ test Clone "derived clones each field, and shares a borrowed one" {
     testing.expect(second.team.ptr == first.team.ptr)?;
 
     let mut users: std.ArrayList(User) = .new(alloc);
-    defer users.deinit();
     users.push(user(alloc)?)?;
     let mut copies = users.clone()?;
-    copies.deinit();
+    std.drop(move copies);
 }
 
 test Clone "derived releases the fields it made when one fails" {
@@ -460,10 +429,9 @@ test Clone "derived releases the fields it made when one fails" {
         let mut failing: testing.FailingAllocator(.{ .fail_index = .some(ALLOCATIONS + n) }) =
             .new(testing.allocator);
         let mut first = user(failing.allocator())?;
-        defer first.deinit();
         match (first.clone()) {
             .ok(|mut copy|) => {
-                copy.deinit();
+                std.drop(move copy);
                 testing.expect_equal(n, ALLOCATIONS)?;
             },
             .err => testing.expect(n < ALLOCATIONS)?,
@@ -476,9 +444,7 @@ test Clone "derived for a union clones the active variant" {
     let mut text: std.ArrayList(u8) = .new(alloc);
     text.extend_from_slice("abc")?;
     let mut label: Shape = .{ .label = move text };
-    defer label.deinit();
     let mut copy = label.clone()?;
-    defer copy.deinit();
     match (&copy) {
         .label(|&list|) => testing.expect_equal(list.items, "abc")?,
         _ => testing.expect(false)?,

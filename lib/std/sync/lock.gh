@@ -182,14 +182,6 @@ pub const RawMutexOver = fn(comptime B: type): type where B: Backend {
 
 impl(B: type) Lock for RawMutexOver(B) where B: Backend {}
 
-impl(B: type) std.Deinit for RawMutexOver(B) where B: Backend {
-    const TRIVIAL: bool = true;
-
-    pub const deinit = fn(&mut self): void {
-        _ = self;
-    };
-}
-
 /// Spinlock over backend `B`'s atomic word and spin hint; never blocks in the OS.
 ///
 /// - Intended only for very short critical sections. If the holder is preempted, waiting threads
@@ -237,14 +229,6 @@ pub const SpinLockOver = fn(comptime B: type): type where B: Backend {
 };
 
 impl(B: type) Lock for SpinLockOver(B) where B: Backend {}
-
-impl(B: type) std.Deinit for SpinLockOver(B) where B: Backend {
-    const TRIVIAL: bool = true;
-
-    pub const deinit = fn(&mut self): void {
-        _ = self;
-    };
-}
 
 /// Spinlock for freestanding targets and very short critical sections.
 pub const SpinLock = SpinLockOver(SpinBackend);

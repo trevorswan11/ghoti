@@ -2,7 +2,6 @@
 import std;
 
 import "clone.gh" as clone_;
-import "deinit.gh" as deinit_;
 @[testing] const testing = std.testing;
 
 const mem = std.mem;
@@ -33,17 +32,6 @@ const AllocError = mem.AllocError;
         /// Creates an empty list that allocates from `allocator` once it needs to.
         pub const new = fn(allocator: Allocator): Self {
             return .{ .allocator = allocator };
-        };
-
-        /// Releases every item and all allocated memory, and resets the list to empty.
-        pub const deinit = fn(&mut self): void {
-            if comptime (std.needs_deinit(T)) {
-                for (self.items) |&mut item| {
-                    std.release(item);
-                }
-            }
-            self.allocator.free(self.allocated());
-            self = .new(self.allocator);
         };
 
         /// Returns the full backing allocation slice owned by the list.
@@ -79,7 +67,6 @@ const AllocError = mem.AllocError;
         /// fails, elements already cloned are released.
         pub const clone = fn(&self): Result(Self) where (clone_.is_item(T)) {
             let mut copy = Self.with_capacity(self.allocator, self.capacity)?;
-            errdefer copy.deinit();
             if comptime (clone_.copies_item(T)) {
                 copy.extend_from_slice_assume_capacity(self.items);
             } else {
@@ -91,7 +78,6 @@ const AllocError = mem.AllocError;
         };
 
         /// Creates a list that takes ownership of `slice`, which came from `allocator`.
-        /// Call `deinit` or `into_owned_slice` to release the allocation.
         pub const from_owned_slice = fn(allocator: Allocator, slice: []mut T): Self {
             return .{
                 .items = slice,
@@ -106,11 +92,11 @@ const AllocError = mem.AllocError;
         pub const into_owned_slice = fn(&mut self): Result([]mut T) {
             let old_memory = self.allocated();
             if (self.items.len == self.capacity) {
-                self = .new(self.allocator);
+                self.forget_all();
                 return .ok(old_memory);
             }
             if (self.allocator.remap(old_memory, self.items.len)) |new_items| {
-                self = .new(self.allocator);
+                self.forget_all();
                 return .ok(new_items);
             }
 
@@ -118,8 +104,14 @@ const AllocError = mem.AllocError;
             let new_memory = @sliceFromPtr(self.allocator.alloc_uninit(T, len)?, len);
             @memcpy(new_memory, self.items);
             self.allocator.free(old_memory);
-            self = .new(self.allocator);
+            self.forget_all();
             return .ok(new_memory);
+        };
+
+        /// Leaves the list empty, without memory, for when something else owns what it held.
+        const forget_all = fn(&mut self): void {
+            self.items = &.{};
+            self.capacity = 0;
         };
 
         /// Transfers ownership of the elements to a `std.Box` and resets the list.
@@ -132,7 +124,6 @@ const AllocError = mem.AllocError;
         /// Appends `item` to the end of the list in amortized O(1) time.
         /// Invalidates element pointers if reallocation is needed. On failure, `item` is released.
         pub const push = fn(&mut self, item: T): Result(void) {
-            errdefer deinit_.discard(move item);
             self.reserve(1)?;
             self.push_assume_capacity(move item);
             return .ok;
@@ -152,7 +143,6 @@ const AllocError = mem.AllocError;
         /// - Invalidates element pointers past `index`, or all pointers if reallocation is needed.
         pub const insert = fn(&mut self, index: usize, item: T): Result(void) {
             @assert(index <= self.items.len);
-            errdefer deinit_.discard(move item);
             self.reserve(1)?;
             self.insert_assume_capacity(index, move item);
             return .ok;
@@ -228,11 +218,7 @@ const AllocError = mem.AllocError;
         /// - Invalidates element pointers at and past `new_len`.
         pub const truncate = fn(&mut self, new_len: usize): void {
             if (new_len > self.items.len) return;
-            if comptime (std.needs_deinit(T)) {
-                for (self.items[new_len..]) |&mut item| {
-                    std.release(item);
-                }
-            }
+            std.mem.drop_items(self.items[new_len..]);
             self.items.len = new_len;
         };
 
@@ -244,7 +230,7 @@ const AllocError = mem.AllocError;
         /// Releases each element, frees the backing allocation and resets the list to empty,
         /// invalidating all element pointers.
         pub const clear_and_free = fn(&mut self): void {
-            self.deinit();
+            self = .new(self.allocator);
         };
 
         /// Ensures capacity for at least `additional` more elements.
@@ -332,13 +318,18 @@ const AllocError = mem.AllocError;
     };
 };
 
-impl(T: type) std.Deinit for ArrayList(T) where (@sizeOf(T) > 0) {}
+impl(T: type) std.Drop for ArrayList(T) where (@sizeOf(T) > 0) {
+    pub const drop = fn(&mut self): void {
+        std.mem.drop_items(self.items);
+        self.allocator.free(self.allocated());
+    };
+}
 
-// Only implement `Clone` when elements are `Clone + Deinit`; borrowing elements use the
+// Only implement `Clone` when elements are `Clone`; borrowing elements use the
 // inherent `clone` method.
-impl(T: type) std.Clone for ArrayList(
-    T
-) where T: std.Clone + std.Deinit, (@sizeOf(T) > 0 and clone_.is_item(T)) {}
+impl(
+    T: type
+) std.Clone for ArrayList(T) where T: std.Clone, (@sizeOf(T) > 0 and clone_.is_item(T)) {}
 
 test ArrayList "is never copied, nor is what holds one" {
     comptime testing.expect(!@implements(ArrayList(u8), std.Copy))?;
@@ -369,7 +360,6 @@ test ArrayList "empty initialization" {
 test ArrayList "with capacity" {
     let allocator = std.testing.allocator;
     let mut a: ArrayList(u8) = .with_capacity(allocator, 64)?;
-    defer a.deinit();
 
     testing.expect(@intFromPtr(a.items.ptr) != 0)?;
     testing.expect_equal(a.items.len, 0)?;
@@ -396,7 +386,6 @@ test ArrayList "owned slice conversions" {
 test ArrayList "push and pop" {
     let allocator = std.testing.allocator;
     let mut a: ArrayList(u32) = .new(allocator);
-    defer a.deinit();
 
     for (0u32..100u32) |i| {
         a.push(i)?;
@@ -421,7 +410,6 @@ test ArrayList "push and pop" {
 test ArrayList "last is a mutable reference" {
     let allocator = std.testing.allocator;
     let mut a: ArrayList(i32) = .new(allocator);
-    defer a.deinit();
 
     a.push(1)?;
     a.push(2)?;
@@ -432,7 +420,6 @@ test ArrayList "last is a mutable reference" {
 test ArrayList "insert" {
     let allocator = std.testing.allocator;
     let mut a: ArrayList(u8) = .new(allocator);
-    defer a.deinit();
 
     a.insert(0, 'b')?;
     a.insert(0, 'a')?;
@@ -444,7 +431,6 @@ test ArrayList "insert" {
 test ArrayList "remove and swap_remove" {
     let allocator = std.testing.allocator;
     let mut a: ArrayList(u8) = .new(allocator);
-    defer a.deinit();
 
     a.extend_from_slice("abcdef")?;
     testing.expect_equal(a.remove(1), 'b')?;
@@ -461,7 +447,6 @@ test ArrayList "remove and swap_remove" {
 test ArrayList "extend from slice" {
     let allocator = std.testing.allocator;
     let mut a: ArrayList(u8) = .new(allocator);
-    defer a.deinit();
 
     a.extend_from_slice("hello")?;
     a.extend_from_slice("")?;
@@ -476,7 +461,6 @@ test ArrayList "extend from slice" {
 test ArrayList "reserve" {
     let allocator = std.testing.allocator;
     let mut a: ArrayList(u64) = .new(allocator);
-    defer a.deinit();
 
     a.reserve_exact(10)?;
     testing.expect_equal(a.capacity, 10)?;
@@ -507,7 +491,6 @@ test ArrayList "reserve" {
 test ArrayList "unused capacity" {
     let allocator = std.testing.allocator;
     let mut a: ArrayList(u8) = .new(allocator);
-    defer a.deinit();
 
     testing.expect_equal(a.unused_capacity_slice().len, 0)?;
     a.reserve_exact(8)?;
@@ -524,7 +507,6 @@ test ArrayList "unused capacity" {
 test ArrayList "truncate and resize" {
     let allocator = std.testing.allocator;
     let mut a: ArrayList(u8) = .new(allocator);
-    defer a.deinit();
 
     a.resize(4, 'z')?;
     testing.expect(mem.eql(u8, a.items, "zzzz"))?;
@@ -542,7 +524,6 @@ test ArrayList "truncate and resize" {
 test ArrayList "shrink to fit" {
     let allocator = std.testing.allocator;
     let mut a: ArrayList(u16) = .new(allocator);
-    defer a.deinit();
 
     a.reserve_exact(32)?;
     a.extend_from_slice(&.{ 1u16, 2u16, 3u16 })?;
@@ -568,7 +549,7 @@ test ArrayList "clear and free" {
     // The list remains usable after `clear_and_free`.
     a.push('q')?;
     testing.expect_equal(a.items[0], 'q')?;
-    a.deinit();
+    std.drop(move a);
 }
 
 test ArrayList "into owned slice after growth" {
@@ -592,9 +573,9 @@ test ArrayList "nested lists" {
     let mut outer: ArrayList(ArrayList(u8)) = .new(allocator);
     defer {
         for (outer.items) |&mut inner| {
-            inner.deinit();
+            std.drop(move inner);
         }
-        outer.deinit();
+        std.drop(move outer);
     }
 
     for (0uz..4uz) |i| {
@@ -611,7 +592,6 @@ test ArrayList "allocation failure leaves the list intact" {
         .new(std.testing.allocator);
     let allocator = failing.allocator();
     let mut a: ArrayList(u8) = .new(allocator);
-    defer a.deinit();
 
     a.reserve_exact(2)?;
     a.extend_from_slice("ab")?;
@@ -623,7 +603,6 @@ test ArrayList "allocation failure leaves the list intact" {
 test ArrayList "is cloned on purpose, and never copied" {
     let allocator = std.testing.allocator;
     let mut a: ArrayList(u8) = .new(allocator);
-    defer a.deinit();
     a.extend_from_slice("abc")?;
 
     let mut b = a.clone()?;
@@ -633,7 +612,6 @@ test ArrayList "is cloned on purpose, and never copied" {
     testing.expect(@implements(ArrayList(u8), std.Clone))?;
 
     let mut c = move b;
-    defer c.deinit();
     c.push('e')?;
     testing.expect_equal(c.items.len, 5)?;
 }
@@ -641,10 +619,8 @@ test ArrayList "is cloned on purpose, and never copied" {
 test ArrayList "clones items that borrow by its own method, but not as a `Clone`" {
     let allocator = std.testing.allocator;
     let mut names: ArrayList([]u8) = .new(allocator);
-    defer names.deinit();
     names.push("abc")?;
     let mut copy = names.clone()?;
-    defer copy.deinit();
     testing.expect(copy.items[0].ptr == names.items[0].ptr)?;
     comptime testing.expect(!@implements(ArrayList([]u8), std.Clone))?;
 }
@@ -653,24 +629,21 @@ test ArrayList "clones each item that owns something" {
     comptime testing.expect(@implements(ArrayList(ArrayList(u8)), std.Clone))?;
     let allocator = std.testing.allocator;
     let mut names: ArrayList(ArrayList(u8)) = .new(allocator);
-    defer names.deinit();
     for (0..3) |_| {
         let mut name: ArrayList(u8) = .new(allocator);
         name.extend_from_slice("abc")?;
         names.push(move name)?;
     }
     let mut copy = names.clone()?;
-    defer copy.deinit();
     copy.items[1].items[0] = 'z';
     testing.expect(mem.eql(u8, names.items[1].items, "abc"))?;
     testing.expect(mem.eql(u8, copy.items[1].items, "zbc"))?;
 
     let mut shared: ArrayList(std.Arc(u32)) = .new(allocator);
-    defer shared.deinit();
     shared.push(.new(allocator, 5)?)?;
     let mut again = shared.clone()?;
     testing.expect_equal(shared.items[0].strong_count(), 2)?;
-    again.deinit();
+    std.drop(move again);
     testing.expect_equal(shared.items[0].strong_count(), 1)?;
 }
 
@@ -687,8 +660,8 @@ test ArrayList "isn't cloned when an item owns something and can't be" {
 
 @[testing, move_only] const Handle = struct { id: u32 };
 
-@[testing] impl std.Deinit for Handle {
-    pub const deinit = fn(&mut self): void {
+@[testing] impl std.Drop for Handle {
+    pub const drop = fn(&mut self): void {
         self.id = 0;
     };
 }
@@ -696,7 +669,6 @@ test ArrayList "isn't cloned when an item owns something and can't be" {
 test ArrayList "holds move-only items, handing each on once" {
     let allocator = std.testing.allocator;
     let mut handles: ArrayList(Handle) = .new(allocator);
-    defer handles.deinit();
 
     let first: Handle = .{ .id = 1 };
     handles.push(move first)?;

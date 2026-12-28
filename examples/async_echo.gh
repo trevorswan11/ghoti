@@ -13,7 +13,6 @@ const net = std.net;
 /// Sends back each line `conn` sends, until it stops sending
 const echo_lines = async fn(conn: net.TcpStream): Result(void, Error) {
     let mut stream = move conn;
-    defer stream.close();
     let mut space: [256]u8 = undefined;
     let mut reader: std.async.io.BufferedReader(net.TcpStream) = .init(&mut stream, space[..]);
     let mut line: [256]u8 = undefined;
@@ -37,7 +36,6 @@ const serve = async fn(ev: &mut Loop, listener: &mut net.TcpListener): Result(vo
 /// Sends each line to the server and prints its echo
 const talk = async fn(ev: &mut Loop, addr: net.Address): Result(usize, Error) {
     let mut conn = net.TcpStream.connect(ev, addr).await?;
-    defer conn.close();
     let mut space: [256]u8 = undefined;
     let mut reader = std.async.io.BufferedReader(net.TcpStream).init(&mut conn, space[..]);
     let mut echoed: usize = 0;
@@ -53,7 +51,6 @@ const talk = async fn(ev: &mut Loop, addr: net.Address): Result(usize, Error) {
 
 const run_both = async fn(ev: &mut Loop): Result(usize, Error) {
     let mut listener: net.TcpListener = .bind(ev, net.Address.localhost(0))?;
-    defer listener.close();
     let addr = listener.local_address()?;
     let server = ev.spawn(serve(ev, &mut listener))!;
     // A client that hangs gives up after five seconds
@@ -64,11 +61,9 @@ const run_both = async fn(ev: &mut Loop): Result(usize, Error) {
 
 pub const main = fn(): std.Result(i32, std.AnyError) {
     let mut gpa: std.heap.GeneralPurposeAllocator(.{}) = .{};
-    defer _ = gpa.deinit();
     let allocator = gpa.allocator();
 
     let mut ev: Loop = .init(allocator)?;
-    defer ev.deinit();
     return match (ev.run(run_both(&mut ev))?) {
         .ok(|n|) => {
             _ = std.io.println("{} lines echoed", n);

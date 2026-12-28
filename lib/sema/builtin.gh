@@ -267,6 +267,14 @@ pub const mem_forget = fn(value: auto): void {
     kept = undefined;
 };
 
+/// Drops the value at `place` where it is, leaving nothing there. For memory that isn't dropped on
+/// its own, like what a raw pointer reaches, which must not be dropped or read again.
+pub const mem_drop_in_place = fn(place: &mut auto): void {
+    if comptime (@implements(@typeInfo(@TypeOf(place)).reference.child, NeedsDrop)) {
+        __ghoti_drop(place);
+    }
+};
+
 /// Exchanges the values of `a` and `b`.
 pub const mem_swap = fn(a: &mut auto, b: @TypeOf(a)): void {
     let first = ^mut *a;

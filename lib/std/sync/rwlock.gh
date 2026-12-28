@@ -291,14 +291,6 @@ impl(B: type) Lock for RawRwLockOver(B) where B: Backend {}
 
 impl(B: type) SharedLock for RawRwLockOver(B) where B: Backend {}
 
-impl(B: type) std.Deinit for RawRwLockOver(B) where B: Backend {
-    const TRIVIAL: bool = true;
-
-    pub const deinit = fn(&mut self): void {
-        _ = self;
-    };
-}
-
 @[testing] const Spun = RawRwLockOver(std.sync.SpinBackend);
 
 test RawRwLockOver "is shared by readers, and held by one writer alone" {
@@ -379,25 +371,25 @@ pub const RwLockOver = fn(comptime T: type, comptime L: type): type where L: Sha
         /// Blocks until shared access is acquired and returns a read guard.
         pub const read = fn(&self): ReadGuard {
             self.raw.lock_shared();
-            return .{ .raw = ^self.raw, .value = ^self.value, .held = true };
+            return .{ .raw = ^self.raw, .value = ^self.value };
         };
 
         /// Attempts to acquire shared read access without blocking.
         pub const try_read = fn(&self): std.Option(ReadGuard) {
             if (!self.raw.try_lock_shared()) return .none;
-            return .some(.{ .raw = ^self.raw, .value = ^self.value, .held = true });
+            return .some(.{ .raw = ^self.raw, .value = ^self.value });
         };
 
         /// Blocks until exclusive access is acquired and returns a write guard.
         pub const write = fn(&self): WriteGuard {
             self.raw.lock();
-            return .{ .raw = ^self.raw, .value = ^mut self.value, .held = true };
+            return .{ .raw = ^self.raw, .value = ^mut self.value };
         };
 
         /// Attempts to acquire exclusive write access without blocking.
         pub const try_write = fn(&self): std.Option(WriteGuard) {
             if (!self.raw.try_lock()) return .none;
-            return .some(.{ .raw = ^self.raw, .value = ^mut self.value, .held = true });
+            return .some(.{ .raw = ^self.raw, .value = ^mut self.value });
         };
 
         /// Returns a mutable reference to the inner value without locking (safe via `&mut self`).
@@ -407,7 +399,7 @@ pub const RwLockOver = fn(comptime T: type, comptime L: type): type where L: Sha
 
         /// Consumes the lock and returns its inner value.
         pub const into_inner = fn(self): T {
-            return std.mem.read(&self.value);
+            return move self.value;
         };
     };
 };
@@ -420,12 +412,6 @@ impl(
 
 impl(T: type, L: type) std.Send for RwLockOver(T, L) where T: std.Send, L: SharedLock + std.Send {}
 
-impl(T: type, L: type) std.Deinit for RwLockOver(T, L) where T: std.Deinit, L: SharedLock {
-    pub const deinit = fn(&mut self): void {
-        self.value.deinit();
-    };
-}
-
 /// Guard representing a shared read hold on an `RwLockOver(T, L)`.
 ///
 /// `unlock` is idempotent. Calling `get` after `unlock` panics when runtime safety checks are
@@ -435,29 +421,18 @@ pub const RwLockReadGuard = fn(comptime T: type, comptime L: type): type where L
     return struct {
         raw: ^L,
         value: ^T,
-        held: bool,
 
         /// Type of the protected value.
         pub const Value = T;
 
         /// Returns a shared reference to the protected value while the guard is held.
         pub const get = fn(&self): &T {
-            if (@runtimeSafety() and !self.held) {
-                @panic("a guard was asked for its value after it let go of the lock");
-            }
             return @refFromPtr(self.value);
         };
 
-        /// Releases the shared hold if this guard still holds it.
-        pub const unlock = fn(&mut self): void {
-            if (!self.held) return;
-            self.held = false;
-            self.raw.unlock_shared();
-        };
-
-        /// Returns whether this guard still holds the lock.
-        pub const is_held = fn(&self): bool {
-            return self.held;
+        /// Releases the lock now, before the guard's scope ends.
+        pub const unlock = fn(self): void {
+            _ = self;
         };
     };
 };
@@ -471,29 +446,18 @@ pub const RwLockWriteGuard = fn(comptime T: type, comptime L: type): type where 
     return struct {
         raw: ^L,
         value: ^mut T,
-        held: bool,
 
         /// Type of the protected value.
         pub const Value = T;
 
         /// Returns a mutable reference to the protected value while the guard is held.
         pub const get = fn(&mut self): &mut T {
-            if (@runtimeSafety() and !self.held) {
-                @panic("a guard was asked for its value after it let go of the lock");
-            }
             return @refFromPtr(self.value);
         };
 
-        /// Releases the exclusive hold if this guard still holds it.
-        pub const unlock = fn(&mut self): void {
-            if (!self.held) return;
-            self.held = false;
-            self.raw.unlock();
-        };
-
-        /// Returns whether this guard still holds the lock.
-        pub const is_held = fn(&self): bool {
-            return self.held;
+        /// Releases the lock now, before the guard's scope ends.
+        pub const unlock = fn(self): void {
+            _ = self;
         };
     };
 };
@@ -512,15 +476,15 @@ impl(T: type, L: type) !std.Owned for RwLockReadGuard(T, L) where L: SharedLock 
 
 impl(T: type, L: type) !std.Owned for RwLockWriteGuard(T, L) where L: SharedLock {}
 
-impl(T: type, L: type) std.Deinit for RwLockReadGuard(T, L) where L: SharedLock {
-    pub const deinit = fn(&mut self): void {
-        self.unlock();
+impl(T: type, L: type) std.Drop for RwLockReadGuard(T, L) where L: SharedLock {
+    pub const drop = fn(&mut self): void {
+        self.raw.unlock_shared();
     };
 }
 
-impl(T: type, L: type) std.Deinit for RwLockWriteGuard(T, L) where L: SharedLock {
-    pub const deinit = fn(&mut self): void {
-        self.unlock();
+impl(T: type, L: type) std.Drop for RwLockWriteGuard(T, L) where L: SharedLock {
+    pub const drop = fn(&mut self): void {
+        self.raw.unlock();
     };
 }
 
@@ -534,8 +498,6 @@ test RwLockOver "is read through many guards, and written through one" {
     testing.expect(table.try_write().is_none(), "readers hold it")?;
     first.unlock();
     second.unlock();
-    second.unlock();
-    testing.expect(!second.is_held())?;
 
     let mut writing = table.write();
     writing.get() += 2;
@@ -544,7 +506,6 @@ test RwLockOver "is read through many guards, and written through one" {
     writing.unlock();
 
     let mut again = testing.expect_some(table.try_write())?;
-    defer again.unlock();
     testing.expect_equal(*again.get(), 42)?;
 }
 
@@ -592,7 +553,6 @@ test RwLockOver "is shared between threads only when its value can be" {
         const EACH = testing.scaled(5000, 125000);
         {
             let mut guard = pair.write();
-            defer guard.unlock();
             guard.get() = .{ .low = 0, .high = 0 };
         }
         torn.store(0, .relaxed);
@@ -603,7 +563,6 @@ test RwLockOver "is shared between threads only when its value can be" {
                 fn(): void {
                     for (0..EACH) |_| {
                         let mut guard = pair.write();
-                        defer guard.unlock();
                         guard.get().low += 1;
                         guard.get().high += 1;
                     }
@@ -617,7 +576,6 @@ test RwLockOver "is shared between threads only when its value can be" {
                 fn(): void {
                     for (0..EACH) |_| {
                         let mut guard = pair.read();
-                        defer guard.unlock();
                         if (guard.get().low != guard.get().high) {
                             _ = torn.fetch_add(1, .relaxed);
                         }
@@ -631,7 +589,6 @@ test RwLockOver "is shared between threads only when its value can be" {
         }
         testing.expect_equal(torn.load(.relaxed), 0)?;
         let mut guard = pair.read();
-        defer guard.unlock();
         testing.expect_equal(guard.get().low, WRITERS * EACH)?;
     }
 

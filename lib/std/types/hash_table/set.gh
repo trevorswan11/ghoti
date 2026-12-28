@@ -5,7 +5,6 @@
 import std;
 
 import "../clone.gh" as clone_;
-import "../deinit.gh" as deinit_;
 import "table.gh" as table_;
 
 const Option = std.Option;
@@ -68,11 +67,6 @@ const HashTable = table_.HashTable;
             return .ok(set);
         };
 
-        /// Releases every value and the set's memory, leaving it empty.
-        pub const deinit = fn(&mut self): void {
-            self.table.deinit();
-        };
-
         /// A read-only view of a set that can be stored in a `const`.
         /// Useful for building a set at compile time and querying it at runtime.
         /// The set must not be modified while the view is in use.
@@ -119,6 +113,14 @@ const HashTable = table_.HashTable;
         /// Returns a read-only view of the set that can be stored in a `const`.
         pub const frozen = fn(&self): Frozen {
             return .{ .table = self.table.frozen(), .seed = self.hash_seed() };
+        };
+
+        /// Gives up the set and returns a read-only view of it, as for one built at compile time
+        /// and kept in a `const`. At run time its memory would never be freed.
+        pub const into_frozen = fn(self): Frozen {
+            let view = self.frozen();
+            std.mem.forget(move self);
+            return view;
         };
 
         /// Returns the hash of `value` using the set's seed.
@@ -342,7 +344,6 @@ const HashTable = table_.HashTable;
             self.settle_seed();
             let seed = self.hash_seed();
 
-            errdefer deinit_.discard(move value);
             let slot = self.table.entry(
                 self.hash(value),
                 fn(stored: &K): bool |&value| {
@@ -354,7 +355,7 @@ const HashTable = table_.HashTable;
             )?;
             return .ok(match (slot) {
                 .occupied(|inner|) => {
-                    deinit_.discard(move value);
+                    std.drop(move value);
                     return .ok(.{ .occupied = .{ .inner = inner } });
                 },
                 .vacant(|inner|) => .{ .vacant = .{ .inner = inner, .value = move value } },
@@ -419,7 +420,7 @@ const HashTable = table_.HashTable;
             std.meta.Child(@TypeOf(q)): Equivalent(K),
             std.meta.Child(@TypeOf(q)): Hashable {
             let .some(|value|) = self.take(q) else return false;
-            deinit_.discard(move value);
+            std.drop(move value);
             return true;
         };
 
@@ -504,12 +505,10 @@ const HashTable = table_.HashTable;
     return .ok;
 };
 
-impl(K: type, H: type) std.Deinit for HashSet(K, H) where K: Hashable, H: Hasher {}
-
-impl(K: type, H: type) std.Clone for HashSet(
-    K,
-    H
-) where K: Hashable + std.Clone + std.Deinit, H: Hasher, (clone_.is_item(K)) {}
+impl(
+    K: type,
+    H: type
+) std.Clone for HashSet(K, H) where K: Hashable + std.Clone, H: Hasher, (clone_.is_item(K)) {}
 
 test HashSet "is never copied" {
     comptime testing.expect(!@implements(HashSet(u32), std.Copy))?;
@@ -517,7 +516,6 @@ test HashSet "is never copied" {
 
 test HashSet "empty sets allocate nothing and hold nothing" {
     let mut set: Set = .new(testing.allocator);
-    defer set.deinit();
     testing.expect(set.allocation_size() == 0 and set.capacity() == 0 and set.is_empty())?;
     testing.expect(!set.contains(1i32) and set.get(1i32).is_none())?;
     testing.expect(!set.remove(1i32) and set.take(1i32).is_none())?;
@@ -525,14 +523,12 @@ test HashSet "empty sets allocate nothing and hold nothing" {
     testing.expect(it.next().is_none())?;
 
     let mut sized = Set.with_capacity(testing.allocator, 0)?;
-    defer sized.deinit();
     sized.shrink_to_fit()?;
     testing.expect_equal(sized.allocation_size(), 0)?;
 }
 
 test HashSet "insert, contains, get, remove and take" {
     let mut set: Set = .new(testing.allocator);
-    defer set.deinit();
     testing.expect(set.insert(1)?)?;
     testing.expect(set.insert(2)?)?;
     testing.expect(!set.insert(1)?)?;
@@ -546,7 +542,6 @@ test HashSet "insert, contains, get, remove and take" {
 
 test HashSet "grows through many insertions and removals" {
     let mut set: HashSet(u64) = .new(testing.allocator);
-    defer set.deinit();
     for (0..2000) |k| {
         testing.expect(set.insert(@intCast(u64, k))?)?;
     }
@@ -565,9 +560,7 @@ test HashSet "grows through many insertions and removals" {
 
 test HashSet "is_disjoint" {
     let mut a: Set = .new(testing.allocator);
-    defer a.deinit();
     let mut b: Set = .new(testing.allocator);
-    defer b.deinit();
     testing.expect(a.is_disjoint(b) and b.is_disjoint(a))?;
     _ = a.insert(0)?;
     _ = a.insert(5)?;
@@ -580,9 +573,7 @@ test HashSet "is_disjoint" {
 
 test HashSet "is_subset and is_superset" {
     let mut a = of(&[_]i32{ 0, 5, 11, 7 })?;
-    defer a.deinit();
     let mut b = of(&[_]i32{ 0, 7, 19, 250, 11, 200 })?;
-    defer b.deinit();
     testing.expect(!a.is_subset(b) and !b.is_superset(a))?;
     _ = b.insert(5)?;
     testing.expect(a.is_subset(b) and b.is_superset(a))?;
@@ -592,7 +583,6 @@ test HashSet "is_subset and is_superset" {
 
 test HashSet "iter" {
     let mut set: Set = .new(testing.allocator);
-    defer set.deinit();
     for (0..32) |k| {
         _ = set.insert(@intCast(i32, k))?;
     }
@@ -607,9 +597,7 @@ test HashSet "iter" {
 
 test HashSet "intersection" {
     let mut a = of(&[_]i32{ 11, 1, 3, 77, 103, 5, -5 })?;
-    defer a.deinit();
     let mut b = of(&[_]i32{ 2, 11, 77, -9, -42, 5, 3 })?;
-    defer b.deinit();
     let expected = [_]i32{ 3, 5, 11, 77 };
     let mut ab = a.intersection(b);
     expect_yields(&mut ab, &expected)?;
@@ -619,9 +607,7 @@ test HashSet "intersection" {
 
 test HashSet "difference" {
     let mut a = of(&[_]i32{ 1, 3, 5, 9, 11 })?;
-    defer a.deinit();
     let mut b = of(&[_]i32{ 3, 9 })?;
-    defer b.deinit();
     let mut ab = a.difference(b);
     expect_yields(&mut ab, &[_]i32{ 1, 5, 11 })?;
     let mut ba = b.difference(a);
@@ -630,18 +616,14 @@ test HashSet "difference" {
 
 test HashSet "symmetric_difference" {
     let mut a = of(&[_]i32{ 1, 3, 5, 9, 11 })?;
-    defer a.deinit();
     let mut b = of(&[_]i32{ -2, 3, 9, 14, 22 })?;
-    defer b.deinit();
     let mut both = a.symmetric_difference(b);
     expect_yields(&mut both, &[_]i32{ -2, 1, 5, 11, 14, 22 })?;
 }
 
 test HashSet "union" {
     let mut a = of(&[_]i32{ 1, 3, 5, 9, 11, 16, 19, 24 })?;
-    defer a.deinit();
     let mut b = of(&[_]i32{ -2, 1, 5, 9, 13, 19 })?;
-    defer b.deinit();
     let expected = [_]i32{ -2, 1, 3, 5, 9, 11, 13, 16, 19, 24 };
     let mut ab = a.union(b);
     expect_yields(&mut ab, &expected)?;
@@ -651,9 +633,7 @@ test HashSet "union" {
 
 test HashSet "eql ignores order and capacity" {
     let mut a = of(&[_]i32{ 1, 2, 3 })?;
-    defer a.deinit();
     let mut b = Set.with_capacity(testing.allocator, 100)?;
-    defer b.deinit();
     for ([_]i32{ 3, 2, 1 }) |value| {
         _ = b.insert(value)?;
     }
@@ -664,7 +644,6 @@ test HashSet "eql ignores order and capacity" {
 
 test HashSet "retain, extract_if and drain" {
     let mut set: Set = .new(testing.allocator);
-    defer set.deinit();
     for (0..12) |k| {
         _ = set.insert(@intCast(i32, k))?;
     }
@@ -700,7 +679,6 @@ test HashSet "retain, extract_if and drain" {
 
 test HashSet "entry, get_or_insert and get_or_insert_with" {
     let mut set: Set = .new(testing.allocator);
-    defer set.deinit();
 
     match (set.entry(4)?) {
         .occupied => testing.expect(false)?,
@@ -733,7 +711,6 @@ test HashSet "entry, get_or_insert and get_or_insert_with" {
 
 test HashSet "reserve, shrink_to and clear" {
     let mut set: HashSet(u64) = .new(testing.allocator);
-    defer set.deinit();
     set.reserve(100)?;
     let cap = set.capacity();
     testing.expect(cap >= 100)?;
@@ -755,20 +732,18 @@ test HashSet "reserve, shrink_to and clear" {
 
 test HashSet "clone is independent" {
     let mut set = of(&[_]i32{ 1, 2, 3 })?;
-    defer set.deinit();
     let mut copy = set.clone()?;
-    defer copy.deinit();
     testing.expect(copy.eql(set) and copy.seed == set.seed)?;
     _ = set.remove(2i32);
     testing.expect(!set.contains(2i32) and copy.contains(2i32))?;
     copy.verify()?;
 }
 
-/// Move-only test element with `Deinit` but no `Clone`.
+/// Test element with a `drop` and no `Clone`.
 @[testing, move_only, derive(std.cmp.Equatable, Hashable)] const OwnedKey = struct { id: u32 };
 
-@[testing] impl std.Deinit for OwnedKey {
-    pub const deinit = fn(&mut self): void {
+@[testing] impl std.Drop for OwnedKey {
+    pub const drop = fn(&mut self): void {
         self.id = 0;
     };
 }
@@ -776,7 +751,6 @@ test HashSet "clone is independent" {
 test HashSet "releases a value it was given and doesn't keep" {
     let alloc = testing.allocator;
     let mut set: HashSet(Text) = .new(alloc);
-    defer set.deinit();
     for (0..3) |_| {
         let mut text: Text = .{ .bytes = .new(alloc) };
         text.bytes.extend_from_slice("same")?;
@@ -794,15 +768,7 @@ test HashSet "releases a value it was given and doesn't keep" {
 }
 
 /// A value that owns its bytes, equal to another with the same ones.
-@[testing] const Text = struct {
-    bytes: std.ArrayList(u8),
-
-    pub const deinit = fn(&mut self): void {
-        self.bytes.deinit();
-    };
-};
-
-@[testing] impl std.Deinit for Text {}
+@[testing] const Text = struct { bytes: std.ArrayList(u8) };
 
 @[testing] impl std.cmp.Equatable for Text {}
 
@@ -834,9 +800,7 @@ test HashSet "is cloned only when its values can be" {
 test HashSet "a pinned seed hashes the same every run" {
     let seed = NonZero(u64).new_unchecked(42);
     let mut a = Set.with_seed(testing.allocator, seed);
-    defer a.deinit();
     let mut b = Set.with_capacity(testing.allocator, 8, .some(seed))?;
-    defer b.deinit();
     _ = a.insert(5)?;
     testing.expect(a.seed == .some(seed) and b.seed == .some(seed))?;
     testing.expect_equal(a.hash(5i32), b.hash(5i32))?;
@@ -846,7 +810,6 @@ test HashSet "a pinned seed hashes the same every run" {
 test HashSet "looks up `[]mut u8` values with `[]u8`, through another hasher" {
     let mut buf: [3]u8 = .{ 'a', 'b', 'c' };
     let mut set: HashSet([]mut u8, std.hash.Wyhash) = .new(testing.allocator);
-    defer set.deinit();
     _ = set.insert(buf[..2])?;
     _ = set.insert(buf[1..3])?;
     let ab: []u8 = "ab";
@@ -858,7 +821,6 @@ test HashSet "looks up `[]mut u8` values with `[]u8`, through another hasher" {
 
 test HashSet "void makes at most one value" {
     let mut set: HashSet(void) = .new(testing.allocator);
-    defer set.deinit();
     testing.expect(set.insert({})? and !set.insert({})?)?;
     testing.expect(set.len() == 1 and set.contains({}))?;
 }
@@ -872,7 +834,6 @@ test HashSet "void makes at most one value" {
 
 test HashSet "owned values: insert, replace and take" {
     let mut set: Owned = .new(testing.allocator);
-    defer set.deinit();
     testing.expect(set.insert(own("a")?)?)?;
 
     // An equal value isn't stored, and is released
@@ -882,7 +843,6 @@ test HashSet "owned values: insert, replace and take" {
     let fresh = own("a")?;
     let at = fresh.items.ptr;
     let mut old = set.replace(move fresh)?.unwrap();
-    defer old.deinit();
     let a: []u8 = "a";
     testing.expect(old.items.ptr != at and set.get(a).unwrap().items.ptr == at)?;
     testing.expect(set.replace(own("b")?)?.is_none())?;
@@ -891,14 +851,13 @@ test HashSet "owned values: insert, replace and take" {
     let b: []u8 = "b";
     let mut taken = set.take(b).unwrap();
     testing.expect_equal(taken.items, "b")?;
-    taken.deinit();
+    std.drop(move taken);
     testing.expect(set.remove(a) and set.is_empty())?;
     set.verify()?;
 }
 
 test HashSet "owned values: entries, retain and drain" {
     let mut set: Owned = .new(testing.allocator);
-    defer set.deinit();
     let names = [_][]u8{ "a", "bb", "ccc", "dddd" };
     for (names) |name| {
         _ = set.insert(own(name)?)?;
@@ -907,7 +866,7 @@ test HashSet "owned values: entries, retain and drain" {
     match (set.entry(own("a")?)?) {
         .occupied(|occupied|) => {
             let mut value = occupied.remove();
-            value.deinit();
+            std.drop(move value);
         },
         .vacant => testing.expect(false)?,
     }
@@ -915,7 +874,7 @@ test HashSet "owned values: entries, retain and drain" {
         .occupied => testing.expect(false)?,
         .vacant(|vacant|) => {
             let mut value = vacant.into_value();
-            value.deinit();
+            std.drop(move value);
         },
     }
 
@@ -925,7 +884,7 @@ test HashSet "owned values: entries, retain and drain" {
     testing.expect_equal(set.len(), 2)?;
 
     for (set.drain()) |mut value| {
-        value.deinit();
+        std.drop(move value);
     }
     testing.expect(set.is_empty())?;
 }
@@ -935,7 +894,6 @@ test HashSet "a failed insert leaves the set unchanged" {
         .new(testing.allocator);
     let allocator = failing.allocator();
     let mut set = Set.with_capacity(allocator, 3)?;
-    defer set.deinit();
     for (0..3) |k| {
         _ = set.insert(@intCast(i32, k))?;
     }
@@ -951,7 +909,6 @@ test HashSet "a failed insert leaves the set unchanged" {
 test HashSet "a frozen view reads what the set holds" {
     let allocator = testing.allocator;
     let mut set: HashSet(u32) = .new(allocator);
-    defer set.deinit();
     for (0u32..10u32) |i| {
         _ = set.insert(i * 2)?;
     }
@@ -1190,8 +1147,8 @@ impl(K: type, H: type) std.Iterator for Union(K, H) {
 @[testing, move_only, derive(std.cmp.Equatable, std.hash.Hashable)]
 const Ticket = struct { id: u32 };
 
-@[testing] impl std.Deinit for Ticket {
-    pub const deinit = fn(&mut self): void {
+@[testing] impl std.Drop for Ticket {
+    pub const drop = fn(&mut self): void {
         self.id = 0;
     };
 }
@@ -1199,7 +1156,6 @@ const Ticket = struct { id: u32 };
 test HashSet "holds move-only items, handing each on once" {
     let allocator = testing.allocator;
     let mut set: HashSet(Ticket) = .new(allocator);
-    defer set.deinit();
 
     let first: Ticket = .{ .id = 1 };
     testing.expect(set.insert(move first)?)?;

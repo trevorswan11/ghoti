@@ -2197,10 +2197,13 @@ auto comp::impls::derived_fields_hold(impl_instance& applied) -> result<bool> {
     const auto names{st ? st->field_names : un->field_names};
     const auto markers{st ? st->field_markers : un->field_markers};
     const auto skip{TRY(skip_marker_for(iface, u, at))};
+    // A `Shared` interface beside it names the fields that need no impl, as a copy will do
+    const auto shared{TRY(type_beside(iface, "Shared"))};
     for (usize i{0}; i < fields.size(); ++i) {
         // A `void` variant has nothing to compare, and a skipped field is left out
         if (!fields[i]) { continue; }
         if (i < markers.size() && std::ranges::contains(markers[i], skip)) { continue; }
+        if (shared && TRY(comp::conformance{c_}.implements(*fields[i], *shared))) { continue; }
         if (TRY(comp::conformance{c_}.implements(*fields[i], iface))) { continue; }
         return fail(fmt::format("{} `{}` is a '{}', which doesn't implement it",
                                 st ? "field" : "variant",
@@ -2213,19 +2216,26 @@ auto comp::impls::derived_fields_hold(impl_instance& applied) -> result<bool> {
 auto comp::impls::skip_marker_for(types::type& iface, const unit& u, const source& at)
     -> result<gsl::not_null<types::type*>> {
     // A `Skip` declared beside the interface leaves fields out of it, `builtin.Skip` otherwise
-    gsl::not_null<types::type*> skip{TRY(c_.prelude_type("Skip", u, at))};
-    if (const auto n{c_.nominal_of(iface)}) {
-        const auto& owner{*n->owner};
-        for (const auto decl : owner.uir->root_namespace().decls) {
-            const auto& d{owner.uir->decl_at(decl)};
-            if (owner.uir->string(d.name) != "Skip" || !d.node) { continue; }
-            const auto value{TRY(comp::decls{c_}.analyze_decl(owner, decl, *d.node))};
-            const auto index{value.as_opt<ip::index>()};
-            if (index && c_.constants().is_type(*index)) { skip = &c_.constants().type_at(*index); }
-            break;
+    if (const auto beside{TRY(type_beside(iface, "Skip"))}) { return beside.raw(); }
+    return TRY(c_.prelude_type("Skip", u, at));
+}
+
+auto comp::impls::type_beside(const types::type& iface, std::string_view name)
+    -> result<stdx::option<types::type&>> {
+    const auto n{c_.nominal_of(iface)};
+    if (!n) { return stdx::option<types::type&>{}; }
+    const auto& owner{*n->owner};
+    for (const auto decl : owner.uir->root_namespace().decls) {
+        const auto& d{owner.uir->decl_at(decl)};
+        if (owner.uir->string(d.name) != name || !d.node) { continue; }
+        const auto value{TRY(comp::decls{c_}.analyze_decl(owner, decl, *d.node))};
+        const auto index{value.as_opt<ip::index>()};
+        if (index && c_.constants().is_type(*index)) {
+            return stdx::option<types::type&>{c_.constants().type_at(*index)};
         }
+        break;
     }
-    return skip;
+    return stdx::option<types::type&>{};
 }
 
 auto comp::impls::derive_fix_for(types::type& target, types::type& iface)
@@ -2293,11 +2303,13 @@ auto comp::impls::derive_fix_for(types::type& target, types::type& iface)
     if (st || un) {
         const auto& at{owner.uir->src_of(declared->inst)};
         const auto  skip{TRY(skip_marker_for(iface, owner, at))};
+        const auto  shared{TRY(type_beside(iface, "Shared"))};
         const auto  fields{st ? st->fields : un->fields};
         const auto  markers{st ? st->field_markers : un->field_markers};
         for (usize i{0}; i < fields.size(); ++i) {
             if (!fields[i]) { continue; }
             if (i < markers.size() && std::ranges::contains(markers[i], skip)) { continue; }
+            if (shared && TRY(comp::conformance{c_}.implements(*fields[i], *shared))) { continue; }
             if (!TRY(comp::conformance{c_}.implements(*fields[i], iface))) {
                 return stdx::option<diagnostic_fix>{};
             }
