@@ -1168,6 +1168,8 @@ class analyzer {
     [[nodiscard]] auto analyze_block(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_loop(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_condbr(inst_id inst) -> result<operand>;
+    // Remembers the arm an `if` in a field's type took, which says what region the field has
+    auto               note_arm(inst_id inst, bool taken) -> void;
     [[nodiscard]] auto analyze_break(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_repeat(inst_id inst) -> result<operand>;
     // Closure literals `written` reaches via `let` bindings and aggregate fields/returns

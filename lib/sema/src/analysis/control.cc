@@ -372,6 +372,12 @@ auto analyzer::analyze_block(inst_id inst) -> result<operand> {
     return finish_merge(t.arrivals, *t.exit, src);
 }
 
+auto analyzer::note_arm(inst_id inst, bool taken) -> void {
+    const bool field_type{scope_ && !fn_ && !scope_->sealed &&
+                          scope_->state == nominal_state::FIELDS_RESOLVING};
+    if (field_type) { scope_->picked_arms.insert_or_assign(inst, taken); }
+}
+
 auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
     auto        rec{record(inst)};
     const auto& src{src_of(inst)};
@@ -387,6 +393,7 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
     const auto cond{TRY(given)};
     if (is_comptime()) {
         const bool taken{TRY(known_bool(cond, cond_src.value_or(src)))};
+        note_arm(inst, taken);
         const auto out{TRY(analyze_body(taken ? then_body : else_body))};
         if (jump_) { return void_value(); }
         return out.yielded.value_or(void_value());
@@ -1406,6 +1413,7 @@ auto analyzer::analyze_condbr_comptime(inst_id inst) -> result<operand> {
     // Only the arm the condition picks is analyzed
     if (!cond) { return stdx::err{cond.error()}; }
     const bool taken{TRY(known_bool(*cond, cond_src.value_or(src)))};
+    note_arm(inst, taken);
     const auto out{TRY(analyze_body(taken ? then_body : else_body))};
     if (jump_ || (!is_comptime() && terminated())) { return void_value(); }
     return out.yielded.value_or(void_value());

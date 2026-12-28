@@ -335,9 +335,7 @@ class compilation {
     }
     // The prelude, or its source file analyzed as a module of its own, as an editor opens it
     [[nodiscard]] auto is_prelude_source(const unit& u) const -> bool {
-        const auto& path{u.source->path};
-        return is_prelude(u) ||
-               (path.filename() == "builtin.gh" && path.parent_path().filename() == "sema");
+        return is_prelude(u) || u.is_prelude_file;
     }
 
     // Every impl whose target is `target`, applied to it

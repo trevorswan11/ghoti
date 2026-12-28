@@ -666,9 +666,15 @@ auto region_slots::read(const reading&            in,
         record_reader rec{m, m.data_of(*inst).pl.extra};
         rec.skip_ref();
         std::vector<region_term> said;
+        // An impl in another module has instructions of its own, numbered alike
+        const bool own{in.self && in.self->owner == in.u};
+        const auto picked{own ? in.self->picked_arms.find(*inst)
+                              : decltype(nominal::picked_arms)::const_iterator{}};
+        const bool known{own && picked != in.self->picked_arms.end()};
         for (u32 arm{0}; arm < 2; ++arm) {
             const auto               value{yielded(m, rec.body_field())};
             std::vector<region_term> terms;
+            if (known && picked->second != (arm == 0)) { continue; }
             if (!value || !as_inst(*value)) { continue; }
             read(in, *value, t, terms);
             if (std::ranges::contains(terms, term_kind::LOST, &region_term::what)) { continue; }

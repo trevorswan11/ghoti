@@ -332,4 +332,57 @@ TEST_CASE("a `gen fn` names the type it yields") {
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("A `gen fn` closure over compile-time memory runs only there") {
+    CHECK(helpers::compile_and_run(R"(
+        const step = fn(at: ^mut i32): void {
+            let g = gen fn(): i32 |at| { yield *at; };
+            let mut it = g();
+            *at = it.next()! + 1;
+        };
+        const total = fn(): i32 {
+            let mut n: i32 = 3;
+            step(^mut n);
+            return n;
+        };
+        const known = total();
+        pub const main = fn(): i32 { return known; };
+    )") == 4);
+
+    // One that borrows a local reads what the local holds at each step
+    CHECK(helpers::compile_and_run(R"(
+        const total = fn(): i32 {
+            let mut n: i32 = 3;
+            let g = gen fn(): i32 |&n| { yield n; yield n; };
+            let mut it = g();
+            let first = it.next()!;
+            n = 5;
+            return first * 10 + it.next()!;
+        };
+        const known = total();
+        pub const main = fn(): i32 { return known; };
+    )") == 35);
+}
+
+TEST_CASE("What stores a frame that only compile time makes stays out of the program") {
+    CHECK(helpers::compile_and_run(R"(
+        const Doubled = fn(comptime G: type): type {
+            return struct {
+                inner: G,
+                pub const next = fn(&mut self): i32 { return self.inner.next()! * 2; };
+            };
+        };
+        const made = fn(at: ^mut i32): i32 {
+            let g = gen fn(): i32 |at| { yield *at; };
+            let mut it: Doubled(@TypeOf(g())) = .{ .inner = g() };
+            return it.next();
+        };
+        const total = fn(): i32 {
+            let mut n: i32 = 3;
+            return made(^mut n);
+        };
+        const known = total();
+        pub const main = fn(): i32 { return known; };
+    )") == 6);
+}
+
 } // namespace ghoti::tests

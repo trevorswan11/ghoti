@@ -420,7 +420,10 @@ auto generator::return_stmt(ast::node_id id, const ast::return_stmt& node) -> vo
     const bool returns_aggregate{
         node.expression &&
         node.expression->any<ast::struct_expr, ast::union_expr, ast::enum_expr>()};
-    if (returns_aggregate) { pending_marks_ = returned_marks_; }
+    if (returns_aggregate) {
+        pending_marks_ = returned_marks_;
+        marked_result_ = true;
+    }
     if (returns_aggregate && !returned_derives_.empty()) {
         pending_derives_  = returned_derives_;
         derives_returned_ = true;

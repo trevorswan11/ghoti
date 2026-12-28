@@ -799,14 +799,22 @@ auto generator::lower_function(ast::node_id                        id,
     const auto self{fn.self.transform([](const auto& given) { return given.modifier; })};
     check_releases(fn.attributes, self, false);
     if (decl) { check_releases(decl->attributes, self, false); }
-    const auto inits{lower_capture_clause(fn)};
     // Only this function's own `return`s are marked, not those of the functions inside it
     const auto outer_marks{std::exchange(returned_marks_, std::exchange(pending_fn_marks_, {}))};
+    const bool outer_marked{std::exchange(marked_result_, false)};
     auto outer_derives{std::exchange(returned_derives_, std::exchange(pending_fn_derives_, {}))};
     const auto restore_marks{gsl::finally([&] {
+        if (returned_marks_.at && !marked_result_) {
+            report(*returned_marks_.at,
+                   sema::error::ILLEGAL_ATTRIBUTE,
+                   "This marks the type a function returns, and none of this one's `return`s "
+                   "writes a struct, union or enum; put it on the declaration of the type");
+        }
         returned_marks_   = outer_marks;
+        marked_result_    = outer_marked;
         returned_derives_ = std::move(outer_derives);
     })};
+    const auto inits{lower_capture_clause(fn)};
     const bool outer_field{std::exchange(in_field_type_, false)};
     const auto regions{declare_regions(fn.region_params)};
     auto&      boundary{push_scope(scope_kind::FUNCTION)};

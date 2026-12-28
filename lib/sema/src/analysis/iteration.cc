@@ -1011,12 +1011,18 @@ auto iteration::run_for(inst_id                  inst,
             if (!elem) {
                 return not_static("iterable must be a compile-time-known array/slice value");
             }
-            auto& alias{*TRY(for_capture_type(src,
-                                              at,
-                                              captures.modifiers[at],
-                                              *elem,
-                                              !view || !view->is_mutable,
-                                              a_.type_of(held).is_poly()))};
+            // With no items there is nothing a `&mut` capture could write
+            const auto items{a_.comptime_value(held)};
+            const auto listed{items && !pool.is_type(*items)
+                                  ? known_as<ip::aggregate_value>(pool, *items)
+                                  : stdx::none};
+            const bool empty{listed && listed->elements.empty() && !a_.type_of(held).is_constant()};
+            auto&      alias{*TRY(for_capture_type(src,
+                                                   at,
+                                                   captures.modifiers[at],
+                                                   *elem,
+                                                   !empty && (!view || !view->is_mutable),
+                                                   a_.type_of(held).is_poly()))};
             // A known value nothing writes through gives each element an address that holds it
             if (!view) {
                 const auto global{held.as_opt<global_const>()};

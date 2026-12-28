@@ -354,6 +354,10 @@ class module_manager {
                                                   const std::filesystem::path& importer_dir) const
         -> stdx::option<const module_t&>;
 
+    // Whether `path` is in the folder of the library `name`, loaded or not
+    [[nodiscard]] auto in_library(std::string_view name, const std::filesystem::path& path) const
+        -> bool;
+
     // Adds a library module and its underlying path to the lookup table
     [[nodiscard]] auto add_library_module(std::string_view name, const std::filesystem::path& path)
         -> stdx::result<void, diagnostic>;

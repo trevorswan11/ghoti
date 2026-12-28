@@ -95,6 +95,18 @@ TEST_CASE("The builtin module's file, opened as a module of its own, analyzes cl
     CHECK(found.errors.empty());
 }
 
+TEST_CASE("A program's own `sema/builtin.gh` has no more access than any other file") {
+    const tempdir dir{"own_builtin"};
+    dir.write("sema/builtin.gh",
+              R"(import "other.gh" as other; pub const n = fn(): i32 { return other.make().x; };)");
+    dir.write("sema/other.gh",
+              "const S = struct { x: i32 };\npub const make = fn(): S { return .{ .x = 1 }; };");
+    mod::file_loader loader;
+    const auto found{helpers::diagnostics_of(loader, (dir.path / "sema/builtin.gh").string(), {})};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_error() == sema::error::ILLEGAL_PRIVATE_ACCESS);
+}
+
 TEST_CASE("Every public builtin declaration has a std home") {
     const auto source{sema::builtin_module_source({})};
 

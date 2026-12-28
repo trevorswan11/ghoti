@@ -723,4 +723,28 @@ pub const main = fn(): void { let mut b: List(i32) = undefined; b.n = 1; let y =
                           error::UNDECLARED_IDENTIFIER));
 }
 
+TEST_CASE("A mark on a function whose `return` writes no type is refused") {
+    const auto             refused{[](std::string_view source) {
+        const auto found{helpers::analysis_diagnostics(source)};
+        return found.errors.size() == 1 &&
+               found.errors.begin()->get_error() == error::ILLEGAL_ATTRIBUTE;
+    }};
+    const std::string_view mark{GENERATE("@[move_only]", "@[must_release]")};
+    CHECK(refused(fmt::format("{} pub const f = fn(): i32 {{ return 1; }};", mark)));
+    CHECK(refused(fmt::format("{} pub const Box = fn(comptime T: type): type {{ const S = struct "
+                              "{{ v: T }}; return S; }};",
+                              mark)));
+    // What a capture calls doesn't take the mark
+    CHECK(helpers::analysis_diagnostics(
+              fmt::format("pub const f = fn(): type {{ {} const mk = fn(): type |n = (fn(): i32 {{ "
+                          "return 1; }})()| {{ return struct {{ v: [n]i32 }}; }}; return mk(); "
+                          "}};",
+                          mark))
+              .errors.empty());
+    // The `return` of a function inside it is that function's own
+    CHECK(refused(fmt::format("{} pub const f = fn(): usize {{ const T = fn(): type {{ return "
+                              "struct {{ v: i32 }}; }}; return @sizeOf(T()); }};",
+                              mark)));
+}
+
 } // namespace ghoti::tests

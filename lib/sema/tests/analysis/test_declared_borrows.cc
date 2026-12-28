@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -206,6 +207,28 @@ TEST_CASE("A field whose type a condition picks takes its region from the arms")
     CHECK(of("fn<'a>(t: Text<'a>(true)): [:0]'a u8 { return t.t; }").empty());
     CHECK(of("fn<'a, 'b>(t: Text<'a>(false), u: []'b u8): []'b u8 { _ = u; return t.t; }") ==
           std::vector{error::UNDECLARED_OUTLIVES});
+
+    // Arms that name different regions, or none, are told apart by the one the instance took
+    const std::string_view other{GENERATE("[]'static u8", "[]u8")};
+    CHECK(warned(fmt::format("const T = fn<'r>(comptime Z: bool): type {{ return struct {{ t: if "
+                             "(Z) {} else []'r u8 }}; }};\npub const f = fn<'a, 'b>(t: "
+                             "T<'a>(false), u: []'b u8): []'b u8 {{ _ = u; return t.t; }};\n",
+                             other)) == std::vector{error::UNDECLARED_OUTLIVES});
+
+    // Either arm gives its own region, and one that names none is reported where it's written
+    const auto taken{[&](std::string_view first, std::string_view function) {
+        return warned(fmt::format("const T = fn<'r, 's>(comptime Z: bool): type {{ return struct "
+                                  "{{ t: if (Z) {} else []'s u8 }}; }};\npub const f = {};\n",
+                                  first,
+                                  function));
+    }};
+    CHECK(taken("[]'r u8", "fn<'a, 'b>(t: T<'a, 'b>(true)): []'a u8 { return t.t; }").empty());
+    CHECK(taken("[]'r u8", "fn<'a, 'b>(t: T<'a, 'b>(false)): []'b u8 { return t.t; }").empty());
+    CHECK(taken("[]'r u8", "fn<'a, 'b>(t: T<'a, 'b>(true)): []'b u8 { return t.t; }") ==
+          std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(std::ranges::contains(
+        taken("[]u8", "fn<'a, 'b>(t: T<'a, 'b>(true)): i32 { _ = t; return 0; }"),
+        error::MISSING_REGION));
 }
 
 TEST_CASE("A fix picks a region that nothing around the type or inside it declares") {

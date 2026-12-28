@@ -420,8 +420,9 @@ auto cfg_evaluator::feature_value(ast::node_id dot) -> stdx::option<cfg_value> {
     const auto declared{scope ? stdx::option<names>{names{scope->declared_features}}
                               : cx_.declared_features};
     if (std::ranges::contains(on, name)) { return cfg_value{true}; }
-    // Without a package to declare them, any feature that isn't on is off
-    if (!declared || std::ranges::contains(*declared, name)) { return cfg_value{false}; }
+    // Without a package to declare them, any feature that isn't on is off, as in std's own files
+    const bool in_std{!scope && cx_.modules.in_library("std", module_.path)};
+    if (!declared || in_std || std::ranges::contains(*declared, name)) { return cfg_value{false}; }
 
     std::string_view closest;
     usize            closest_dist{3}; // suggest only for distance <= 2
