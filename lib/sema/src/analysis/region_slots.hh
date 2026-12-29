@@ -104,6 +104,8 @@ struct signature_regions {
     std::vector<region_term> regions;
     // For each region, those it is declared to outlive, through others too
     std::vector<std::vector<u32>> outlives;
+    // Whether what it gives never overlaps, by `@[disjoint]`
+    bool is_disjoint{false};
 
     // Whether what lives in `longer` may go where `shorter` is wanted
     [[nodiscard]] auto flows(u32 longer, u32 shorter) const -> bool;
@@ -116,7 +118,9 @@ struct written_signature {
     std::vector<gsl::not_null<const types::type*>> params;
     gsl::not_null<const types::type*>              result;
     // Whether the body decides what the result is
-    bool                             infers{false};
+    bool infers{false};
+    // What the frame a generator or an `async fn` makes gives, which its signature writes
+    stdx::option<const types::type&> output{};
     stdx::option<const nominal&>     self{};
     stdx::option<const types::type&> self_type{};
     // The impl around a method, whose own regions name its target's

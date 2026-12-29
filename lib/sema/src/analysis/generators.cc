@@ -259,7 +259,8 @@ auto comp::generators::holds_comptime_only(const types::type& type) const -> boo
 }
 
 auto comp::generators::settle_on_demand(instance& fn) -> void {
-    const auto& gen{*fn.generator};
+    auto& gen{*fn.generator};
+    gen.body.emplace(fn);
     gen.frame->get_data().as<types::frame_t>().storage->on_demand = [&c = c_, &fn] {
         auto& frame{*fn.generator->frame};
         if (!fn.analyzed) { DISCARD(c.analyze_body(fn)); }

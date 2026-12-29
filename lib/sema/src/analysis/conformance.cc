@@ -903,12 +903,15 @@ auto comp::conformance::check_regions(impl_instance&          applied,
     comp::region_slots regions{c_};
     // The types were found to be the same, so only what the two say of them can differ
     const auto given{regions.signature_of(fn)};
-    const auto required{regions.signature_of(comp::written_signature{
+    const auto  required{regions.signature_of(comp::written_signature{
         .owner     = iface.owner,
         .func      = method.func,
         .params    = {fn.params.begin(), fn.params.end()},
         .result    = fn.generator ? fn.generator->type.get() : fn.return_type.get(),
         .infers    = fn.infers_return || fn.generator,
+        .output    = fn.generator && !fn.infers_return
+                         ? stdx::option<const types::type&>{*fn.generator->yields}
+                         : stdx::none,
         .self_type = *applied.target,
     })};
     const auto& m{*u.uir};

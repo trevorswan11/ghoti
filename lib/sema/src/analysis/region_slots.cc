@@ -808,12 +808,22 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
         .params    = {fn.params.begin(), fn.params.end()},
         .result    = fn.generator ? fn.generator->type.get() : fn.return_type.get(),
         .infers    = fn.infers_return || fn.generator,
+        .output    = fn.generator && !fn.infers_return
+                         ? stdx::option<const types::type&>{*fn.generator->yields}
+                         : stdx::none,
         .self      = self ? stdx::option<const nominal&>{*self} : stdx::none,
         .self_type = fn.self_type ? stdx::option<const types::type&>{*fn.self_type} : stdx::none,
         .impl      = fn.impl ? stdx::option<const impl_instance&>{*fn.impl} : stdx::none,
         .bindings  = fn.bindings,
         .captures  = fn.captures,
     })};
+
+    const auto& decl{fn.owner->uir->decl_at(fn.decl)};
+    if (!fn.is_literal && decl.attrs_body) {
+        out.is_disjoint = out.is_disjoint || lists_attribute(*fn.owner->uir,
+                                                             fn.owner->uir->body(*decl.attrs_body),
+                                                             ast::attribute_kind::DISJOINT);
+    }
 
     // An impl's method says what its interface's does
     const auto iface{fn.impl && fn.impl->interface ? c_.nominal_of(*fn.impl->interface)
@@ -886,6 +896,14 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     std::vector<region_term> result;
     if (fn.infers) {
         fill(term_kind::LOST, ret, result);
+        // A frame's type ends with what it gives, which the signature does write
+        if (fn.output) {
+            const auto given{slots_of(*fn.output).size()};
+            if (given <= result.size()) {
+                result.resize(result.size() - given);
+                read_body(in, written.ret, *fn.output, result);
+            }
+        }
     } else {
         read_body(in, written.ret, ret, result);
     }
@@ -900,6 +918,9 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     }
 
     mark_ending(m, fn.func, out);
+    record_reader head{m, m.data_of(fn.func).pl.extra};
+    head.skip_body().skip_body().skip_body().skip_u32().skip_u32();
+    out.is_disjoint = lists_attribute(m, head.body_field(), ast::attribute_kind::DISJOINT);
 
     // What an unwritten result borrows from: the receiver, else every argument that borrows
     const bool has_self{!written.params.empty() && param_of(m, written.params.front()).is_self};
@@ -960,18 +981,30 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         std::vector<u32>                                                              regions;
         for (usize i{0}, at{0}; i < out.params.size() && at < fn.params.size(); ++i) {
             const bool runtime{i >= fn.bindings.size() || fn.bindings[i].has_slot};
+            if (!runtime) { continue; }
             const bool packed{i < fn.bindings.size() && fn.bindings[i].pack_size};
-            if (packed) { at += *fn.bindings[i].pack_size; }
-            if (!runtime || packed) { continue; }
-            const auto& type{*fn.params[at++]};
-            for (usize s{0}; s < out.params[i].regions.size(); ++s) {
-                held.emplace_back(parts_holding(type, s));
-                regions.emplace_back(out.params[i].regions[s]);
+            usize      left{packed ? *fn.bindings[i].pack_size : 1};
+            // The values of a pack follow one another
+            for (usize region{0}; left > 0 && at < fn.params.size(); --left) {
+                const auto& type{*fn.params[at++]};
+                const auto  count{slots_of(type).size()};
+                for (usize s{0}; s < count && region < out.params[i].regions.size(); ++s) {
+                    held.emplace_back(parts_holding(type, s));
+                    regions.emplace_back(out.params[i].regions[region++]);
+                }
             }
         }
 
         // What an expression makes may borrow from every argument it reads
         std::vector<u32> read;
+        // One that only names a parameter is laid out just as it is
+        bool named{false};
+        if (term.at && m.tag_of(*term.at) == tag::type_of) {
+            const auto operand{
+                yielded(m, record_reader{m, m.data_of(*term.at).pl.extra}.body_field())};
+            const auto inst{operand ? as_inst(*operand) : stdx::none};
+            named = inst && std::ranges::contains(written.params, *inst);
+        }
         if (term.at) {
             for (const auto i : params_read(m, *term.at, written.params)) {
                 for (const auto region : out.params[i].regions) {
@@ -979,13 +1012,15 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                 }
             }
         }
-        if (!read.empty()) { return read; }
+
+        if (!read.empty() && !named) { return read; }
 
         // The largest part they share says the most
         if (term.type) {
             for (const auto& [part, index] : parts_holding(*term.type, term.index)) {
                 std::vector<u32> alike;
                 for (usize i{0}; i < held.size(); ++i) {
+                    if (!read.empty() && !std::ranges::contains(read, regions[i])) { continue; }
                     if (std::ranges::any_of(held[i], [&](const auto& other) {
                             return index == other.second &&
                                    types::is_same_unqualified(*part, *other.first);
@@ -996,6 +1031,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                 if (!alike.empty()) { return alike; }
             }
         }
+        if (!read.empty()) { return read; }
         // Otherwise nothing was written for it
         if (!fn.infers && slot.what != slot_kind::ERASED) { return borrowed_from(slot.is_mutable); }
         return everything();

@@ -840,6 +840,9 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
     };
 };
 
+// Its lock guards all that it changes
+impl(C: Config) std.Sync for GeneralPurposeAllocator(C) where (C.thread_safe) {}
+
 impl(C: Config) std.Drop for GeneralPurposeAllocator(C) {
     /// Finishes the allocator, so whatever leaked is reported to `on_leak` as it goes.
     pub const drop = fn(&mut self): void {
@@ -940,6 +943,11 @@ test GeneralPurposeAllocator "allocator test suite, fast" {
     std.heap.test_allocator(gpa.allocator())?;
     std.heap.test_allocator_errors(gpa.allocator())?;
     testing.expect(!gpa.finish())?;
+}
+
+test GeneralPurposeAllocator "is `Sync` only when its lock guards it" {
+    @assert(@implements(GeneralPurposeAllocator(.{}), std.Sync));
+    @assert(!@implements(GeneralPurposeAllocator(.{ .thread_safe = false }), std.Sync));
 }
 
 test GeneralPurposeAllocator "takes no lock, and holds none, with `thread_safe` off" {

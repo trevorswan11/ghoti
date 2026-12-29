@@ -5,7 +5,7 @@ import std;
 
 /// The first `mid` elements of `xs` and the rest, as mutable as `xs`. They never overlap. Asserts
 /// that `mid` is at most the length of `xs`.
-pub const split_at = fn(
+@[disjoint] pub const split_at = fn(
     comptime T: type,
     xs: []mut? T,
     mid: usize,
@@ -21,7 +21,7 @@ pub const Chunks = fn(comptime Slice: type): type {
         size: usize,
 
         /// Returns the next chunk, or `.none` when there are no elements left.
-        pub const next = fn(&mut self): std.Option(Slice) {
+        @[disjoint] pub const next = fn(&mut self): std.Option(Slice) {
             if (self.rest.len == 0) return .none;
             let n = @min(self.size, self.rest.len);
             let chunk = self.rest[..n];

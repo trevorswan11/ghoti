@@ -1806,6 +1806,10 @@ class analyzer {
     // The call instruction being analyzed, and the function each call reached
     stdx::option<inst_id>                                           calling_;
     ankerl::unordered_dense::map<inst_id, gsl::not_null<instance*>> callees_;
+    // Globals that change as the program runs, where the body reads or writes them
+    std::vector<body_reach::global> used_globals_;
+    // What the body runs, its drops included, and the functions it gives to what it calls
+    std::vector<body_reach::call> runs_;
     // The interface's method a call through `dyn` or a bound goes by, which no instance stands for
     ankerl::unordered_dense::map<inst_id, required_call> required_calls_;
     // Whether a `move` is reading its operand, which may take a pinned value out of its place
@@ -1906,6 +1910,7 @@ class analyzer {
     friend class reflection;
     friend class synthesized;
     friend class tuples;
+    friend class comp::races;
     friend class type_checks;
     friend class unwrap;
     friend class vectors;

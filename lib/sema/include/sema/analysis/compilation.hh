@@ -66,6 +66,7 @@ class generators;
 class generics;
 class impls;
 class members;
+class races;
 class modules;
 class region_slots;
 class revisions;
@@ -340,6 +341,10 @@ class compilation {
     }
     [[nodiscard]] auto is_prelude(const unit& u) const noexcept -> bool {
         return prelude_unit_ && u.index == *prelude_unit_;
+    }
+    [[nodiscard]] auto prelude_unit() const noexcept -> stdx::option<const unit&> {
+        if (!prelude_unit_) { return stdx::none; }
+        return *units_[*prelude_unit_];
     }
     // The prelude, or its source file analyzed as a module of its own, as an editor opens it
     [[nodiscard]] auto is_prelude_source(const unit& u) const -> bool {
@@ -1104,6 +1109,13 @@ class compilation {
     std::vector<method_twin> twins_;
     // Functions whose own bodies decide whether they fit where they were given
     std::vector<given_function> given_functions_;
+    // Where functions were given to another thread, for `comp::races` to follow
+    struct crossing {
+        gsl::not_null<const unit*>            owner;
+        source                                at;
+        std::vector<gsl::not_null<instance*>> functions;
+    };
+    std::vector<crossing> crossings_;
     // The targets each written derive matched, whether or not their fields could take it
     ankerl::unordered_dense::set<impl_key, impl_key_hash> derived_matches_;
     // Impls whose target failed or lacks shape (match no type) in discovery order, for rollback
@@ -1163,6 +1175,7 @@ class compilation {
     friend class comp::generics;
     friend class comp::impls;
     friend class comp::members;
+    friend class comp::races;
     friend class comp::region_slots;
     friend class comp::modules;
     friend class comp::revisions;

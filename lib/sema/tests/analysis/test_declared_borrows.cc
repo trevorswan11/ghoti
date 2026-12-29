@@ -338,4 +338,30 @@ TEST_CASE("A result whose type is computed borrows only from what computes it") 
           std::vector{error::UNDECLARED_OUTLIVES});
 }
 
+TEST_CASE("What an `async fn` or a generator gives borrows only what its signature says") {
+    const std::vector undeclared{error::UNDECLARED_OUTLIVES};
+    CHECK(
+        warned("pub const f = async fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = x; return y; };") ==
+        undeclared);
+    CHECK(warned("pub const f = async fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = y; return x; };")
+              .empty());
+    CHECK(warned("pub const f = gen fn<'a>(x: &'a i32, y: &i32): &'a i32 { yield x; yield y; };") ==
+          undeclared);
+    CHECK(warned("pub const f = gen fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = y; yield x; };")
+              .empty());
+
+    // So awaiting one leaves the other arguments alone
+    const auto awaits{[&](std::string_view given) {
+        return with_list(
+            fmt::format("const pick = async fn<'a>(x: []'a u8, y: []u8): []'a u8 "
+                        "{{ _ = y; return x; }}; "
+                        "pub const f = async fn(a: []mut u8, b: []mut u8): void {{ "
+                        "let kept = made(a); let gone = made(b); "
+                        "let got = pick({}).await; builtin.drop(move gone); text(got); }};",
+                        given));
+    }};
+    CHECK(awaits("kept.all(), gone.all()").empty());
+    CHECK(awaits("gone.all(), kept.all()") == std::vector{error::BORROW_OUTLIVED});
+}
+
 } // namespace ghoti::tests

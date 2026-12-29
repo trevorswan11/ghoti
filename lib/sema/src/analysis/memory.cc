@@ -2784,6 +2784,10 @@ auto analyzer::declaration_use(const operand& value, bool as_place, const source
                                   "isn't known at compile time");
     }
 
+    if (gir_fn_) {
+        used_globals_.emplace_back<body_reach::global>(
+            {global->symbol, global->type, global->is_mutable, src});
+    }
     auto& type{*global->type};
     auto  slot{live_global_place(*global)};
     if (as_place) { return slot; }

@@ -54,8 +54,8 @@ const take_outputs = fn(
 /// Returns `true` once all futures have finished.
 const cancel_unfinished = fn(
     comptime Fs: type,
-    futures: &mut Fs,
-    outputs: &mut Outputs(Fs, true),
+    @[invalidates] futures: &mut Fs,
+    @[invalidates] outputs: &mut Outputs(Fs, true),
     finished: &mut [count(Fs)]bool,
     cx: &mut Context,
 ): bool {
@@ -154,7 +154,7 @@ pub const Join = fn(comptime Fs: type): type {
         /// Tracks which futures have finished, including cancelled ones
         finished: [count(Fs)]bool,
 
-        pub const poll = fn(&mut self, cx: &mut Context): Poll(Outputs(Fs, false)) {
+        @[invalidates] pub const poll = fn(&mut self, cx: &mut Context): Poll(Outputs(Fs, false)) {
             let mut done = true;
             unroll for (0..count(Fs)) |i| {
                 if (!self.finished[i]) {
@@ -172,7 +172,10 @@ pub const Join = fn(comptime Fs: type): type {
         };
 
         /// Cancels unfinished futures; returns all outputs if every future produced one anyway
-        pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Outputs(Fs, false))) {
+        @[invalidates] pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Outputs(
+            Fs,
+            false,
+        ))) {
             let all =
                 cancel_unfinished(Fs, &mut self.futures, &mut self.outputs, &mut self.finished, cx);
             if (!all) return .pending;
@@ -180,7 +183,7 @@ pub const Join = fn(comptime Fs: type): type {
         };
 
         /// Returns all outputs if every future produced a value, otherwise `.none`
-        const unwrapped = fn(&mut self): Option(Outputs(Fs, false)) {
+        @[invalidates] const unwrapped = fn(&mut self): Option(Outputs(Fs, false)) {
             unroll for (0..count(Fs)) |i| {
                 if (self.outputs[i].is_none()) return .none;
             }
@@ -282,7 +285,7 @@ pub const Race = fn(comptime Fs: type): type {
             return .ready(.none);
         };
 
-        const cancel_rest = fn(&mut self, cx: &mut Context): bool {
+        @[invalidates] const cancel_rest = fn(&mut self, cx: &mut Context): bool {
             return cancel_unfinished(
                 Fs,
                 &mut self.futures,

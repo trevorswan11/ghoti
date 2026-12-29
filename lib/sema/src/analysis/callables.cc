@@ -1167,6 +1167,7 @@ auto callables::call_closure(const operand&       callee,
     }
 
     if (a_.calling_) { a_.callees_.insert_or_assign(*a_.calling_, &body); }
+    a_.runs_.emplace_back<body_reach::call>({.to = &body, .at = src});
     TRY(require_runtime_body(body, src));
     const auto& impl{body.type->get_data().as<types::function>()};
     auto        env{TRY(closure_address(callee, src))};

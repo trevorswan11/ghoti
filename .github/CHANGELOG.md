@@ -2690,3 +2690,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A `ScopedThread` that leaves its scope, or a scoped thread that borrows a local of the body, is a `regions` warning (#1562). It no longer panics when it is used
 - Breaking: `@[escaping]` is gone. A parameter that is kept after its caller returns has a region bound instead
 - Breaking: `std.Static(T)` is gone, as a slice of a literal or a `&GLOBAL` needs no wrapper to cross to a thread
+- What a `Send` bound lets cross to another thread is lent to it: until the thread is joined, using what it may write, or writing what it reads, is `LENT_TO_THREAD`, a `regions` warning (#1678). Fields are separate, as are elements at known indices and the items of a `for`
+    - `@[disjoint]` on a function says that the parts it gives never overlap, as those of `std.mem.split_at` and `std.mem.chunks` don't, so each may go to a thread of its own
+    - `RACY_GLOBAL` is a function given to another thread that reaches a mutable global, itself, through its calls or by a drop, where the global is neither `threadlocal` nor `Sync`. It lists the calls that led there
+- Breaking: `ScopedThread` and the pool's scoped `Task` carry what their thread borrows, as `ScopedThread<'s, 'f>(R)`. One of a scope's threads can't be let go with `detach` while it borrows less than the scope does
+- `GeneralPurposeAllocator` is `Sync` when it is `thread_safe`
+- What an `.await` gives borrows only what the `async fn`'s signature says, where it was taken to borrow every argument, and the body of an `async fn` or a `gen fn` is checked against that signature

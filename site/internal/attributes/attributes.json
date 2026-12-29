@@ -202,6 +202,19 @@
             ]
         },
         {
+            "name": "disjoint",
+            "signature": "disjoint",
+            "min_args": 0,
+            "max_args": 0,
+            "targets": [
+                "fn_decl",
+                "fn"
+            ],
+            "doc": [
+                "Says that what a function gives never overlaps: the parts of one result, and what one call after another gives from the same iterator. Each may then be lent to a thread of its own, as `std.mem.split_at` and `std.mem.chunks` allow. It is trusted, not checked."
+            ]
+        },
+        {
             "name": "move_only",
             "signature": "move_only",
             "min_args": 0,

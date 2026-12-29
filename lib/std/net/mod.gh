@@ -216,7 +216,7 @@ pub const Address = union(enum) {
             };
 
             /// Waits for the next connection
-            pub const accept = async fn(&mut self): Result(TcpStreamOn(E), Error) {
+            pub const accept = async fn(&mut self): Result(TcpStreamOn<'ev>(E), Error) {
                 loop {
                     let mut sa: Sockaddr = .{};
                     match (sys.accept(self.fd, sa.mut_ptr(), ^mut sa.len)) {
@@ -228,7 +228,7 @@ pub const Address = union(enum) {
             };
 
             /// Yields each connection as it's accepted, ending with the first error
-            pub const incoming = async gen fn(&mut self): Result(TcpStreamOn(E), Error) {
+            pub const incoming = async gen fn(&mut self): Result(TcpStreamOn<'ev>(E), Error) {
                 loop {
                     yield .ok(self.accept().await?);
                 }
@@ -255,7 +255,10 @@ pub const Address = union(enum) {
             fd: Handle,
 
             /// Connects to `addr`
-            pub const connect = async fn(ev: &E, addr: Address): Result(TcpStreamOn(E), Error) {
+            pub const connect = async fn(
+                ev: &'ev E,
+                addr: Address,
+            ): Result(TcpStreamOn<'ev>(E), Error) {
                 let fd = sys.socket(family_of(addr), sys.SOCK_STREAM).map_err(Error.from_os)?;
                 errdefer fd_ops.close(ev, fd);
                 let sa = Sockaddr.of(addr);
@@ -457,7 +460,7 @@ pub const Address = union(enum) {
             };
 
             /// Waits for the next connection
-            pub const accept = async fn(&mut self): Result(TcpStreamOn(E), Error) {
+            pub const accept = async fn(&mut self): Result(TcpStreamOn<'ev>(E), Error) {
                 let into = loop_socket(self.ev, self.family, sys.SOCK_STREAM)?;
                 errdefer _ = sys.close_socket(into);
                 // `AcceptEx` writes local and remote addresses here, each with 16 extra reserved bytes.
@@ -472,7 +475,7 @@ pub const Address = union(enum) {
             };
 
             /// Yields each connection as it's accepted, ending with the first error
-            pub const incoming = async gen fn(&mut self): Result(TcpStreamOn(E), Error) {
+            pub const incoming = async gen fn(&mut self): Result(TcpStreamOn<'ev>(E), Error) {
                 loop {
                     yield .ok(self.accept().await?);
                 }
@@ -498,7 +501,10 @@ pub const Address = union(enum) {
             s: Socket,
 
             /// Connects to `addr`
-            pub const connect = async fn(ev: &E, addr: Address): Result(TcpStreamOn(E), Error) {
+            pub const connect = async fn(
+                ev: &'ev E,
+                addr: Address,
+            ): Result(TcpStreamOn<'ev>(E), Error) {
                 // `ConnectEx` requires the socket to be bound first, so bind to an ephemeral port.
                 let here = match (addr) {
                     .ipv4 => Address.any(0),

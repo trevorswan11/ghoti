@@ -225,11 +225,11 @@ pub const BufferedReader = fn<'io>(comptime R: type): type where R: Reader {
         };
 
         /// Reads up to and including the next `delimiter` into `out`; returns `.none` at EOF
-        pub const read_until = async fn(
+        pub const read_until = async fn<'o>(
             &mut self,
             delimiter: u8,
-            out: []mut u8,
-        ): Result(Option(Delimited), Error) {
+            out: []'o mut u8,
+        ): Result(Option(Delimited<'o>), Error) {
             let mut len: usize = 0;
             while (len < out.len and self.fill().await?) {
                 let held = self.buffered();
@@ -247,14 +247,20 @@ pub const BufferedReader = fn<'io>(comptime R: type): type where R: Reader {
 
         /// Reads a line including its trailing `\n`, or returns `.none` at EOF.
         /// A preceding `\r` is left in the returned bytes.
-        pub const read_line = async fn(&mut self, out: []mut u8): Result(Option(Delimited), Error) {
+        pub const read_line = async fn<'o>(
+            &mut self,
+            out: []'o mut u8,
+        ): Result(Option(Delimited<'o>), Error) {
             return self.read_until('\n', out).await;
         };
 
         /// Yields each line produced by `read_line`, reusing `out` as the buffer.
         /// - Reading the next line overwrites the previous one.
         /// - A read error is returned as the final item.
-        pub const lines = async gen fn(&mut self, out: []mut u8): Result(Delimited, Error) {
+        pub const lines = async gen fn<'o>(
+            &mut self,
+            out: []'o mut u8,
+        ): Result(Delimited<'o>, Error) {
             while (self.read_line(out).await?) |line| {
                 yield .ok(line);
             }

@@ -62,6 +62,26 @@ std.thread.scope(allocator, fn(s: &mut std.thread.Scope): Result(void, std.threa
 		<li>What a scoped thread borrows has to be declared outside the <code>scope</code> call. A local of the body is gone when the body returns, which is before the scope joins, so a closure written there may not capture one by reference</li>
 	</ul>
 	<p>Both rules are regions. <code>{ "Scope<'env>" }</code> names what its threads may borrow, and <code>spawn</code> bounds its closure by it: <code>{ "where @TypeOf(f): std.Send + 'env" }</code>. The body is an <code>{ "impl Fn<'s>(s: &'s mut Scope<'env>): auto" }</code>, whose <code>{ "'s" }</code> is one call's own, so nothing that borrows from <code>s</code> gets out of it. A function that hands its parameter on to <code>spawn</code> writes the same bound.</p>
+	<h2>No Data Races</h2>
+	<p>What a thread may write is lent to it. Until the thread is joined, any other use of the same place is <code>LENT_TO_THREAD</code>, a read included, and so is lending it to a second thread. What a thread only reads may be lent to many at once, and is an error to write meanwhile. Only a call that asks <code>Send</code> of its closure lends, so tasks on a <code>std.async.Loop</code>, which share one thread, aren't affected.</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `let first = s.spawn(fn(): void |&mut n| { n += 1; })?;
+n += 1;         // LENT_TO_THREAD
+first.join();
+n += 1;         // ok, as the thread has ended
+
+let .{ |left|, |right| } = std.mem.split_at(u32, all[..], all.len / 2);
+_ = s.spawn(fn(): void |left| { fill(left); })?;
+_ = s.spawn(fn(): void |right| { fill(right); })?;` }
+		</code>
+	</pre>
+	<ul>
+		<li>Two fields of a struct are separate places, and so are two elements at indices known at compile time, or the item each turn of <code>{ "for (xs) |&mut x|" }</code> has</li>
+		<li><code>{ "std.mem.split_at" }</code> and <code>{ "std.mem.chunks" }</code> give parts of a slice that never overlap. A function of your own says so with <code>{ "@[disjoint]" }</code>, which is trusted and not checked</li>
+		<li>A closure given to another thread may not reach a mutable global, itself or through the functions it calls, unless the global is <code>threadlocal</code> or its type is <code>Sync</code>, as a <code>{ "std.Atomic" }</code> or a <code>{ "std.sync.Mutex" }</code> is. That is <code>RACY_GLOBAL</code>, which lists the calls that led there. Calls through a <code>dyn</code> or a stored function pointer aren't followed</li>
+		<li>A raw pointer isn't checked, which is how a lock that holds no value is used: <code>{ "let at = ^mut total;" }</code> and then <code>{ "*at" }</code> while it is held</li>
+	</ul>
 	<h2>A Pool of Workers</h2>
 	<p><code>{ "std.thread.Pool" }</code> keeps worker threads that run the closures handed to it, so that work doesn't pay for a thread each time.</p>
 	<pre>
@@ -76,8 +96,7 @@ use(sum.join());
 // Work that borrows from the caller
 let mut halves: [2]u64 = .{ 0, 0 };
 pool.scope(fn(s: &mut std.thread.Pool.Scope): std.Result(void, std.thread.PoolError) |&mut halves| {
-    for (0..2) |i| {
-        let half = &mut halves[i];
+    for (halves[..], 0..) |&mut half, i| {
         (s.spawn(fn(): void |mut half, i| {
             half = count(i);
         })?).detach();
