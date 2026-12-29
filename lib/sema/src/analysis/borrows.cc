@@ -1109,11 +1109,11 @@ class borrow_check {
 
     // Whether the body may treat what `region` borrows as if it were `wanted`
     [[nodiscard]] auto is_declared(u32 region, u32 wanted) const -> bool {
-        // A type computed some way, or that names no region, says nothing to go against
+        // A type whose fields name no region says nothing to go against
         const auto silent{[&](u32 at) {
             using kind = comp::region_term::kind;
             const auto& term{sig_->regions[at]};
-            return term.what == kind::LOST || term.what == kind::HIDDEN || term.unnamed;
+            return term.what == kind::HIDDEN || term.unnamed;
         }};
         return sig_->flows(region, wanted) || silent(region) || silent(wanted);
     }
@@ -1736,8 +1736,14 @@ class borrow_check {
         const auto& lent{loans_[id]};
         const auto  name{a_.record(lent.of.root).str_field()};
         const auto  to{keeper ? a_.record(*keeper).str_field() : std::string_view{}};
+        const bool  computed{!keeper && wanted.what == comp::region_term::kind::LOST};
         auto        message{
-            !keeper
+            computed
+                ? fmt::format("This returns what `{}` borrows, which the result's computed type "
+                              "doesn't say; write the type out, with a region it shares with `{}`",
+                              name,
+                              name)
+            : !keeper
                 ? fmt::format("This returns what `{}` borrows, and the signature doesn't say so; "
                               "give both one region, as in `&'a T`",
                               name)
