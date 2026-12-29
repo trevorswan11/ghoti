@@ -189,7 +189,6 @@ auto builtin_card(const mod::module_t& entry, source_location target) -> stdx::o
     };
 }
 
-// A keyword, integer type or worded operator, described by the table shared with the docs site
 // What a region is, and what the list declaring it says it outlives
 auto region_card(const mod::module_t& entry, source_location target) -> stdx::option<hover_card> {
     const region_table table{std::string_view{entry.source}};
@@ -210,6 +209,7 @@ auto region_card(const mod::module_t& entry, source_location target) -> stdx::op
                             uses == 1 ? "" : "s")};
 }
 
+// A keyword, integer type or worded operator, described by the table shared with the docs site
 auto keyword_card(const mod::module_t& entry, source_location target) -> stdx::option<hover_card> {
     const auto token{token_at(std::string_view{entry.source}, target)};
     if (!token) { return stdx::none; }

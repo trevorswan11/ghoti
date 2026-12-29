@@ -1295,7 +1295,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         }
         const auto borrow{type ? type->get_data().as_opt<types::reference>() : stdx::none};
         const bool object{borrow && borrow->underlying.get_kind() == types::type_kind::DYN};
-        if (type && !type->is_constant() && !(i == 0 && reads_self) &&
+        if (type && !type->is_constant() && (i != 0 || !reads_self) &&
             (object || is_generic_mut(m, param_of(m, written.params[i])))) {
             out.params[i].mark(flags::PARAM_INVALIDATES);
         }

@@ -781,12 +781,12 @@ class analyzer {
     [[nodiscard]] auto
     local_constant_address(ref operand_ref, ip::index known, types::type& type, const source& src)
         -> result<stdx::option<operand>>;
-    // `&x`, `&mut x`, `^x` or `^mut x` of the value `operand_ref` names
     // What `&x` or `^x` takes the address of
     [[nodiscard]] auto addressed_operand(ref operand_ref, const source& src) -> result<operand>;
     // `&*p` or `^*p` of a `^dyn I` known at compile time, none for anything else
     [[nodiscard]] auto reborrowed_dyn(ref operand_ref, u32 bits, bool is_pointer, const source& src)
         -> result<stdx::option<operand>>;
+    // `&x`, `&mut x`, `^x` or `^mut x` of the value `operand_ref` names
     [[nodiscard]] auto reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
         -> result<operand>;
     // Whether `&mut` of what `operand_ref` names may write through, for a lenient `ref_of`
