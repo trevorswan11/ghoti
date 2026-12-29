@@ -586,7 +586,9 @@ class generator {
     [[nodiscard]] auto await_expr(ast::node_id id, const ast::await_expr& node) -> ref;
     // What marks a declaration has, reporting each that can't apply to it
     [[nodiscard]] auto marks_of(const ast::decl_stmt& decl) -> ownership_marks;
-    // Reports a `@[releases]` on something that can't release the value it is given
+    // The flags of a parameter whose attributes end what was borrowed from inside it
+    [[nodiscard]] static auto ending_flags(const stdx::option<ast::attribute_list>& on) -> u32;
+    // Reports a `@[releases]` or `@[invalidates]` on something that doesn't take a `&mut`
     auto check_releases(const stdx::option<ast::attribute_list>& on,
                         stdx::option<ast::type_modifier>         given,
                         bool                                     is_param) -> void;
@@ -717,9 +719,11 @@ class generator {
                                          const ast::member_list&           members,
                                          gsl::span<const ast::stmt_handle> tests = {})
         -> std::vector<decl_id>;
-    auto lower_function(ast::node_id                        id,
-                        const ast::function_expr&           fn,
-                        stdx::option<const ast::decl_stmt&> decl = stdx::none) -> ref;
+    // `member` is the attributes of an interface's method, which no declaration holds
+    auto lower_function(ast::node_id                             id,
+                        const ast::function_expr&                fn,
+                        stdx::option<const ast::decl_stmt&>      decl   = stdx::none,
+                        const stdx::option<ast::attribute_list>& member = stdx::none) -> ref;
     auto lower_param(const ast::function_expr::parameter& param,
                      u32                                  extra_flags,
                      bool                                 bodyless = false) -> ref;

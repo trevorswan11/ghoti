@@ -200,6 +200,20 @@
             ]
         },
         {
+            "name": "invalidates",
+            "signature": "invalidates",
+            "min_args": 0,
+            "max_args": 0,
+            "targets": [
+                "fn_decl",
+                "fn",
+                "param"
+            ],
+            "doc": [
+                "Says that a method may move or release what the value it is called on holds, as a list does when it grows. Whatever was borrowed from the contents ends with the call, while a borrow of the value itself stays good. On a `&mut` parameter, the same of what is given for it. A function that does this to its own `&mut` parameter or to a field of one has to say so too. On an interface's method, every impl's has it."
+            ]
+        },
+        {
             "name": "move_only",
             "signature": "move_only",
             "min_args": 0,

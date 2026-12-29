@@ -911,15 +911,33 @@ auto comp::conformance::check_regions(impl_instance&          applied,
         .infers    = fn.infers_return || fn.generator,
         .self_type = *applied.target,
     })};
-    const auto misfit{comp::region_slots::unmet_requirement(given, required)};
-    if (!misfit) { return; }
-
     const auto& m{*u.uir};
     const auto  name{[&](usize param) {
         record_reader rec{m, m.data_of(given.params[param].inst).pl.extra};
         return rec.str_field();
     }};
     const auto  shown{c_.ctx_.type_display_name(*iface.type)};
+    const auto  declared{[&] {
+        return c_.located_note(*iface.owner,
+                               iface.owner->uir->src_of(method.func),
+                               fmt::format("`{}` declares `{}` here", shown, method.name));
+    }};
+    for (usize i{0}; i < given.params.size() && i < required.params.size(); ++i) {
+        if (!given.params[i].ends_contents || required.params[i].ends_contents) { continue; }
+        c_.report_warning(
+            u,
+            at,
+            sema::error::UNMARKED_INVALIDATES,
+            fmt::format("`{}` ends what was borrowed from inside `{}`, which `{}` doesn't say, so "
+                        "a call through it can't know; mark it `@[invalidates]` there",
+                        method.name,
+                        name(i),
+                        shown),
+            {declared()});
+    }
+
+    const auto misfit{comp::region_slots::unmet_requirement(given, required)};
+    if (!misfit) { return; }
     c_.report_warning(
         u,
         at,
@@ -936,9 +954,7 @@ auto comp::conformance::check_regions(impl_instance&          applied,
                           method.name,
                           name(misfit->param),
                           shown),
-        {c_.located_note(*iface.owner,
-                         iface.owner->uir->src_of(method.func),
-                         fmt::format("`{}` declares `{}` here", shown, method.name))});
+        {declared()});
 }
 
 auto comp::conformance::check_written_twice(impl_instance& applied, const body_method& own)

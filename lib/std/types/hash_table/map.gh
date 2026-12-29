@@ -243,13 +243,16 @@ pub const HashMap = fn(
         ///
         /// Stopping early leaves the entries not yet returned in the map. The map must not
         /// change while the iterator is in use.
-        pub const drain = fn(&mut self): Drain(K, V) {
+        @[invalidates] pub const drain = fn(&mut self): Drain(K, V) {
             return .{ .inner = self.table.drain() };
         };
 
         /// Keeps only the entries `f` returns `true` for and releases the rest, visiting each once
         /// in no particular order. `f` may change the values it keeps.
-        pub const retain = fn(&mut self, f: impl Fn(key: &K, value: &mut V): bool): void {
+        @[invalidates] pub const retain = fn(
+            &mut self,
+            f: impl Fn(key: &K, value: &mut V): bool,
+        ): void {
             self.table.retain(fn(kv: &mut Pair): bool {
                 return f(kv.0, &mut kv.1);
             });
@@ -259,19 +262,22 @@ pub const HashMap = fn(
         ///
         /// Stopping early leaves the entries not yet checked in the map. The map must not
         /// change while the iterator is in use, except through it.
-        pub const extract_if = fn(&mut self): ExtractIf(K, V) {
+        @[invalidates] pub const extract_if = fn(&mut self): ExtractIf(K, V) {
             return .{ .inner = self.table.extract_if() };
         };
 
         /// Releases every entry without deallocating the map.
-        pub const clear = fn(&mut self): void {
+        @[invalidates] pub const clear = fn(&mut self): void {
             self.table.clear();
         };
 
         /// Reserves room for at least `additional` more entries.
         ///
         /// A failure leaves the map unchanged.
-        pub const reserve = fn(&mut self, additional: usize): Result(void, AllocError) {
+        @[invalidates] pub const reserve = fn(&mut self, additional: usize): Result(
+            void,
+            AllocError
+        ) {
             self.settle_seed();
             let seed = self.hash_seed();
             let hasher = fn(kv: &Pair): u64 {
@@ -282,13 +288,16 @@ pub const HashMap = fn(
         };
 
         /// Shrinks the allocation as far as the entries allow.
-        pub const shrink_to_fit = fn(&mut self): Result(void, AllocError) {
+        @[invalidates] pub const shrink_to_fit = fn(&mut self): Result(void, AllocError) {
             return self.shrink_to(0);
         };
 
         /// Shrinks the allocation to fit at least `min_capacity` entries, never below `len`.
         /// This is a no-op if the capacity is already smaller.
-        pub const shrink_to = fn(&mut self, min_capacity: usize): Result(void, AllocError) {
+        @[invalidates] pub const shrink_to = fn(&mut self, min_capacity: usize): Result(
+            void,
+            AllocError
+        ) {
             let seed = self.hash_seed();
             let hasher = fn(kv: &Pair): u64 {
                 return hash_key(seed, kv.0);
@@ -301,7 +310,7 @@ pub const HashMap = fn(
         ///
         /// This reserves room for one more entry up front, so inserting into a vacant entry
         /// can't fail.
-        pub const entry = fn(&mut self, key: K): Result(Entry(K, V), AllocError) {
+        @[invalidates] pub const entry = fn(&mut self, key: K): Result(Entry(K, V), AllocError) {
             self.settle_seed();
             let seed = self.hash_seed();
 
@@ -350,7 +359,10 @@ pub const HashMap = fn(
         ///
         /// If the key already exists, the stored key is kept and `key` is released. The caller
         /// must release the returned old value.
-        pub const insert = fn(&mut self, key: K, value: V): Result(Option(V), AllocError) {
+        @[invalidates] pub const insert = fn(&mut self, key: K, value: V): Result(
+            Option(V),
+            AllocError
+        ) {
             let slot = self.entry(move key)?;
             return .ok(match (slot) {
                 .occupied(|occupied|) => .some(occupied.insert(move value)),
@@ -363,7 +375,7 @@ pub const HashMap = fn(
 
         /// Inserts `key` and `value` if the key isn't there yet, returning a reference to the
         /// new value. Otherwise, the map is unchanged and the occupied entry is returned with `value`.
-        pub const try_insert = fn(&mut self, key: K, value: V): Result(
+        @[invalidates] pub const try_insert = fn(&mut self, key: K, value: V): Result(
             Result(&mut V, OccupiedError(K, V)),
             AllocError
         ) {
@@ -376,7 +388,7 @@ pub const HashMap = fn(
 
         /// Removes the entry for the key equivalent to `q`, returning its value and releasing the
         /// stored key. Use `remove_entry` to keep the key.
-        pub const remove = fn(&mut self, q: &auto): Option(V) where
+        @[invalidates] pub const remove = fn(&mut self, q: &auto): Option(V) where
             std.meta.Child(@TypeOf(q)): Equivalent(K),
             std.meta.Child(@TypeOf(q)): Hashable {
             let .{ |key|, |value| } = self.remove_entry(q)?;
@@ -385,7 +397,7 @@ pub const HashMap = fn(
         };
 
         /// Removes the entry for the key equivalent to `q`, returning the stored key and value.
-        pub const remove_entry = fn(&mut self, q: &auto): Option(Pair) where
+        @[invalidates] pub const remove_entry = fn(&mut self, q: &auto): Option(Pair) where
             std.meta.Child(@TypeOf(q)): Equivalent(K),
             std.meta.Child(@TypeOf(q)): Hashable {
             if (self.table.is_empty()) return .none;

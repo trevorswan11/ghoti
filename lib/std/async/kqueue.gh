@@ -70,7 +70,7 @@ pub(mod) const Poller = struct {
 
     /// Registers `waker` to be woken when `fd` is ready for `interest`.
     /// Panics if another waiter is already registered for that interest on `fd`.
-    pub const arm = fn(
+    @[invalidates] pub const arm = fn(
         &mut self,
         fd: Handle,
         interest: Interest,

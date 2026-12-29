@@ -331,14 +331,26 @@ auto generator::marks_of(const ast::decl_stmt& decl) -> ownership_marks {
 auto generator::check_releases(const stdx::option<ast::attribute_list>& on,
                                stdx::option<ast::type_modifier>         given,
                                bool                                     is_param) -> void {
-    const auto marked{on ? on->find(ast::attribute_kind::RELEASES) : stdx::none};
-    if (!marked || (given && given->is_mutable_ref())) { return; }
-    report(location_of(marked->name),
-           sema::error::ILLEGAL_ATTRIBUTE,
-           "Attribute 'releases' goes on {}",
-           is_param ? "a parameter taken by `&mut`, whose argument stays the caller's"
-                    : "a method that takes `&mut self`; one that takes `self` by value releases it "
-                      "without saying so");
+    if (!on || (given && given->is_mutable_ref())) { return; }
+    for (const auto kind : {ast::attribute_kind::RELEASES, ast::attribute_kind::INVALIDATES}) {
+        const auto marked{on->find(kind)};
+        if (!marked) { continue; }
+        report(location_of(marked->name),
+               sema::error::ILLEGAL_ATTRIBUTE,
+               "Attribute '{}' goes on {}",
+               ast::attribute_spec_of(kind).name,
+               is_param ? "a parameter taken by `&mut`, whose argument stays the caller's"
+                        : "a method that takes `&mut self`; one that takes `self` by value ends "
+                          "what was borrowed of it without saying so");
+    }
+}
+
+auto generator::ending_flags(const stdx::option<ast::attribute_list>& on) -> u32 {
+    if (!on) { return 0; }
+    if (on->find(ast::attribute_kind::INVALIDATES)) {
+        return flags::PARAM_INVALIDATES | flags::PARAM_ENDS_CONTENTS;
+    }
+    return on->find(ast::attribute_kind::RELEASES) ? flags::PARAM_ENDS_CONTENTS : 0U;
 }
 
 auto generator::release_condition(const ownership_marks& marks) -> std::vector<inst_id> {

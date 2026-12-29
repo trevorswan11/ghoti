@@ -297,6 +297,8 @@ enum : u32 {
     PARAM_WRITTEN          = 1U << 5,
     PARAM_ESCAPING         = 1U << 6,
     PARAM_RELEASES         = 1U << 7,
+    PARAM_INVALIDATES      = 1U << 8,
+    PARAM_ENDS_CONTENTS    = 1U << 9, // releases or invalidates, `self` included
 
     // slice, range
     INCLUSIVE = 1U << 0,

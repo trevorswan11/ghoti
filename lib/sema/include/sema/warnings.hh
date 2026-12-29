@@ -47,6 +47,9 @@ inline constexpr std::array WARNINGS{
                  "regions",
                  "a body that returns or keeps a borrow its signature says nothing of"},
     warning_info{error::MISSING_REGION, "regions", "a field that borrows and names no region"},
+    warning_info{error::UNMARKED_INVALIDATES,
+                 "regions",
+                 "a function that ends borrows of what an argument holds and doesn't say so"},
 };
 
 // The family that stands for every warning

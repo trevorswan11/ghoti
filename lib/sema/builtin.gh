@@ -187,7 +187,7 @@ pub const Copy = interface {};
 /// move-only, and `drop` is never called by name: release a value early with `std.drop(move x)`.
 pub const Drop = interface {
     /// Releases what `self` owns beyond its fields, which are still whole here.
-    pub const drop = fn(&mut self): void;
+    @[invalidates] pub const drop = fn(&mut self): void;
 };
 
 /// Drops `value` now, before its scope ends.
@@ -209,7 +209,7 @@ pub const MustRelease = interface {};
 
 /// Drops the value at `place` where it is, leaving nothing there. The compiler calls it wherever a
 /// value goes out of scope.
-const __ghoti_drop = fn(place: &mut auto): void {
+const __ghoti_drop = fn(@[invalidates] place: &mut auto): void {
     const T = @typeInfo(@TypeOf(place)).reference.child;
     const info = @typeInfo(T);
     if comptime (@implements(T, Drop)) {
@@ -239,7 +239,7 @@ const __ghoti_drop = fn(place: &mut auto): void {
 };
 
 /// Drops the items of the array at `place` from `first` on, where a `for` took those before it.
-const __ghoti_drop_rest = fn(place: &mut auto, first: usize): void {
+const __ghoti_drop_rest = fn(@[invalidates] place: &mut auto, first: usize): void {
     const T = @typeInfo(@TypeOf(place)).reference.child;
     for (first..@typeInfo(T).array.len) |i| {
         __ghoti_drop(&mut place[i]);
@@ -250,7 +250,7 @@ const __ghoti_drop_rest = fn(place: &mut auto, first: usize): void {
 /// remains initialized. Useful for moving out of a field or element, since `move` only accepts a
 /// whole binding.
 pub const mem_replace = fn(
-    place: &mut auto,
+    @[invalidates] place: &mut auto,
     value: @typeInfo(@TypeOf(place)).reference.child,
 ): @typeInfo(@TypeOf(place)).reference.child {
     let slot = ^mut *place;
@@ -278,7 +278,7 @@ pub const mem_forget = fn(value: auto): void {
 ///
 /// The type has to be known here, so a `&mut dyn I` is refused. An interface can declare a method
 /// that does this in its default body, where `self` is the type itself.
-pub const mem_drop_in_place = fn(place: &mut auto): void {
+pub const mem_drop_in_place = fn(@[invalidates] place: &mut auto): void {
     const T = @typeInfo(@TypeOf(place)).reference.child;
     if comptime (@implements(T, MustRelease)) {
         @compileError(
@@ -304,7 +304,10 @@ pub const mem_drop_in_place = fn(place: &mut auto): void {
 };
 
 /// Exchanges the values of `a` and `b`.
-pub const mem_swap = fn(a: &mut auto, b: @TypeOf(a)): void {
+pub const mem_swap = fn(
+    @[invalidates] a: &mut auto,
+    @[invalidates] b: @TypeOf(a),
+): void {
     let first = ^mut *a;
     let second = ^mut *b;
     let held = mem_read(a);
@@ -677,12 +680,12 @@ pub const Future = interface {
     Output: type;
 
     /// Polls the future until it completes or must wait, arranging to wake `cx.waker` when ready.
-    pub const poll = fn(&mut self, cx: &mut Context): Poll(Output);
+    @[invalidates] pub const poll = fn(&mut self, cx: &mut Context): Poll(Output);
 
     /// Requests cancellation of the future, which may take multiple polls.
     /// - `.ready(.some(value))` if the future completed before stopping.
     /// - `.ready(.none)` if the future stopped cleanly.
-    pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Output));
+    @[invalidates] pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Output));
 };
 
 /// Wraps an `async fn` body's `Frame`, driving it with each poll.
@@ -777,7 +780,7 @@ const wake_nothing = fn(_: ^mut opaque, _: usize): void {};
 
 /// Cancels the `future` or stream a scope lets go of. One that would have to wait to stop can't be
 /// let go of quietly.
-const stop_dropped = fn(future: &mut auto): void {
+const stop_dropped = fn(@[invalidates] future: &mut auto): void {
     let mut nowhere: u8 = 0;
     let mut cx: Context = .{
         .waker = .{ .ctx = @ptrCast(^mut nowhere), .wake_fn = wake_nothing },
@@ -812,7 +815,7 @@ pub const retire = fn(future: auto): void {
 };
 
 /// Lets go of the `future` or stream where it is, as `retire` does.
-pub const retire_in_place = fn(future: &mut auto): void {
+pub const retire_in_place = fn(@[invalidates] future: &mut auto): void {
     const F = @typeInfo(@TypeOf(future)).reference.child;
     if comptime (!@implements(F, Future) and !@implements(F, Stream)) {
         @compileError("only a future or a stream is retired; release any other value");
@@ -902,7 +905,9 @@ impl(S: type) Future for Next(S) where S: Stream {
 
 /// Returns a future for the next item of `stream` (or `.none` when ended),
 /// used by `for (s) |x| .await`.
-pub const next = fn(stream: &mut auto): Next(@typeInfo(@TypeOf(stream)).reference.child) {
+pub const next = fn(
+    @[invalidates] stream: &mut auto,
+): Next(@typeInfo(@TypeOf(stream)).reference.child) {
     return .{ .stream = stream };
 };
 
@@ -1190,7 +1195,9 @@ impl(Cs: type) Future for ForNext(Cs) {
 
 /// Creates a future that advances `cursors` by one iteration of `for (...) |x| .await`.
 // NOLINTNEXTLINE(unused) used by sema
-const for_next = fn(cursors: &mut auto): ForNext(@typeInfo(@TypeOf(cursors)).reference.child) {
+const for_next = fn(
+    @[invalidates] cursors: &mut auto,
+): ForNext(@typeInfo(@TypeOf(cursors)).reference.child) {
     const Cs = @typeInfo(@TypeOf(cursors)).reference.child;
     let mut got: ForItems(Cs, true) = undefined;
     let slots = ^mut got;

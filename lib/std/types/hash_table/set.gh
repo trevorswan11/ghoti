@@ -209,13 +209,13 @@ pub const HashSet = fn(
         ///
         /// Stopping early leaves the values not yet returned in the set. The set must not
         /// change while the iterator is in use.
-        pub const drain = fn(&mut self): Drain(K) {
+        @[invalidates] pub const drain = fn(&mut self): Drain(K) {
             return .{ .inner = self.table.drain() };
         };
 
         /// Keeps only the values `f` returns `true` for and releases the rest, visiting each once
         /// in no particular order.
-        pub const retain = fn(&mut self, f: impl Fn(value: &K): bool): void {
+        @[invalidates] pub const retain = fn(&mut self, f: impl Fn(value: &K): bool): void {
             self.table.retain(fn(value: &mut K): bool {
                 return f(value);
             });
@@ -225,19 +225,22 @@ pub const HashSet = fn(
         ///
         /// Stopping early leaves the values not yet checked in the set. The set must not change
         /// while the iterator is in use, except through it.
-        pub const extract_if = fn(&mut self): ExtractIf(K) {
+        @[invalidates] pub const extract_if = fn(&mut self): ExtractIf(K) {
             return .{ .inner = self.table.extract_if() };
         };
 
         /// Releases every value without deallocating the set.
-        pub const clear = fn(&mut self): void {
+        @[invalidates] pub const clear = fn(&mut self): void {
             self.table.clear();
         };
 
         /// Reserves room for at least `additional` more values.
         ///
         /// A failure leaves the set unchanged.
-        pub const reserve = fn(&mut self, additional: usize): Result(void, AllocError) {
+        @[invalidates] pub const reserve = fn(&mut self, additional: usize): Result(
+            void,
+            AllocError
+        ) {
             self.settle_seed();
             let seed = self.hash_seed();
             let hasher = fn(value: &K): u64 {
@@ -248,13 +251,16 @@ pub const HashSet = fn(
         };
 
         /// Shrinks the allocation as far as the values allow.
-        pub const shrink_to_fit = fn(&mut self): Result(void, AllocError) {
+        @[invalidates] pub const shrink_to_fit = fn(&mut self): Result(void, AllocError) {
             return self.shrink_to(0);
         };
 
         /// Shrinks the allocation to fit at least `min_capacity` values, never below `len`.
         /// This is a no-op if the capacity is already smaller.
-        pub const shrink_to = fn(&mut self, min_capacity: usize): Result(void, AllocError) {
+        @[invalidates] pub const shrink_to = fn(&mut self, min_capacity: usize): Result(
+            void,
+            AllocError
+        ) {
             let seed = self.hash_seed();
             let hasher = fn(value: &K): u64 {
                 return hash_value(seed, value);
@@ -320,7 +326,7 @@ pub const HashSet = fn(
         /// stored value.
         ///
         /// If an equal value already exists, `value` is released instead.
-        pub const get_or_insert = fn(&mut self, value: K): Result(&K, AllocError) {
+        @[invalidates] pub const get_or_insert = fn(&mut self, value: K): Result(&K, AllocError) {
             return .ok(match (self.entry(move value)?) {
                 .occupied(|occupied|) => occupied.into_ref(),
                 .vacant(|vacant|) => move vacant.insert().into_ref(),
@@ -330,7 +336,7 @@ pub const HashSet = fn(
         /// Returns a reference to the stored value equivalent to `q`, inserting `make()` if
         /// missing. `make` is not called when a matching value exists, and must return a value
         /// equivalent to `q`.
-        pub const get_or_insert_with = fn(
+        @[invalidates] pub const get_or_insert_with = fn(
             &mut self,
             q: &auto,
             make: impl Fn(): K,
@@ -347,7 +353,7 @@ pub const HashSet = fn(
         ///
         /// This reserves room for one more value up front, so inserting into a vacant entry
         /// can't fail.
-        pub const entry = fn(&mut self, value: K): Result(Entry(K), AllocError) {
+        @[invalidates] pub const entry = fn(&mut self, value: K): Result(Entry(K), AllocError) {
             self.settle_seed();
             let seed = self.hash_seed();
 
@@ -393,7 +399,7 @@ pub const HashSet = fn(
         ///
         /// If an equal value already exists, it is kept and `value` is released. Use `replace`
         /// to swap it instead.
-        pub const insert = fn(&mut self, value: K): Result(bool, AllocError) {
+        @[invalidates] pub const insert = fn(&mut self, value: K): Result(bool, AllocError) {
             return .ok(match (self.entry(move value)?) {
                 .occupied => false,
                 .vacant(|vacant|) => {
@@ -404,7 +410,7 @@ pub const HashSet = fn(
         };
 
         /// Inserts `value`, returning the equal value it replaced, if any.
-        pub const replace = fn(&mut self, value: K): Result(Option(K), AllocError) {
+        @[invalidates] pub const replace = fn(&mut self, value: K): Result(Option(K), AllocError) {
             // Swap in place when an equal value exists so ownership of `value` transfers once.
             let eq = fn(stored: &K): bool |&value| {
                 return stored == value;
@@ -423,7 +429,7 @@ pub const HashSet = fn(
         };
 
         /// Removes and releases the value equivalent to `q`, returning `true` if there was one.
-        pub const remove = fn(&mut self, q: &auto): bool where
+        @[invalidates] pub const remove = fn(&mut self, q: &auto): bool where
             std.meta.Child(@TypeOf(q)): Equivalent(K),
             std.meta.Child(@TypeOf(q)): Hashable {
             let .some(|value|) = self.take(q) else return false;
@@ -432,7 +438,7 @@ pub const HashSet = fn(
         };
 
         /// Removes and returns the stored value equivalent to `q`.
-        pub const take = fn(&mut self, q: &auto): Option(K) where
+        @[invalidates] pub const take = fn(&mut self, q: &auto): Option(K) where
             std.meta.Child(@TypeOf(q)): Equivalent(K),
             std.meta.Child(@TypeOf(q)): Hashable {
             if (self.table.is_empty()) return .none;
@@ -469,7 +475,7 @@ pub const HashSet = fn(
         };
 
         /// Inserts a value known to be missing.
-        const insert_new = fn(&mut self, value: K): Result(&K, AllocError) {
+        @[invalidates] const insert_new = fn(&mut self, value: K): Result(&K, AllocError) {
             self.settle_seed();
             let seed = self.hash_seed();
             let hasher = fn(stored: &K): u64 {

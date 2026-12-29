@@ -75,6 +75,10 @@ struct place_base {
     std::vector<stdx::option<u32>> slots{}; // which of the root's slots each of the place's is
     // Whether it is somewhere in the root that a call picked, so its slots aren't known
     bool within{false};
+    // Whether it lies behind a borrow that the root only holds, whose owner is someone else
+    bool foreign{false};
+
+    [[nodiscard]] auto operator==(const place_base&) const -> bool = default;
 };
 
 // What a field's own type says of the memory a slot of it borrows
@@ -109,9 +113,15 @@ struct loan {
     stdx::opt_size payload{};
     // The signature's region of a borrow the caller made, which nothing here ends
     stdx::option<u32> region{};
+    bool              writable{true}; // whether the borrow may write
     // What is lent, whose slots the place's are
     stdx::option<const types::type&>     type{};
     std::vector<stdx::option<kept_slot>> owned{};
+    // Whether what is lent is what the value holds, by each name the value was reached under
+    bool                    contents{false};
+    std::vector<place_base> places{};
+    // Whether that is just the memory one field owns, not whatever a call gave
+    bool exact{false};
 };
 
 enum class ending_kind : u8 {
@@ -119,6 +129,8 @@ enum class ending_kind : u8 {
     MOVED,
     REPLACED, // the union holding it was given another value
     DROPPED,
+    INVALIDATED, // a call may have moved or released it
+    OVERWRITTEN, // what held it was given another value, which dropped it
 };
 
 struct ending {
@@ -184,6 +196,46 @@ auto settle(flow_state& state, const slot_loans& yielded = {}) -> void {
 
 [[nodiscard]] constexpr auto borrows(modifier how) noexcept -> bool {
     return how == modifier::REF || how == modifier::MUT_REF || how == modifier::POLY_REF;
+}
+
+// Whether a value of `type` may hold memory of its own that a borrow can reach into
+[[nodiscard]] auto may_own(const types::type& type) -> bool {
+    // A pointer or a slice by itself owns nothing it points to
+    if (type.get_kind() == types::type_kind::POINTER ||
+        type.get_kind() == types::type_kind::SLICE) {
+        return false;
+    }
+    std::vector<gsl::not_null<const types::type*>>                  pending{&type};
+    ankerl::unordered_dense::set<gsl::not_null<const types::type*>> seen;
+    while (!pending.empty()) {
+        const auto at{pending.back()};
+        pending.pop_back();
+        if (!seen.insert(at).second) { continue; }
+        const auto& data{at->get_data()};
+        const auto  fields{[&](const auto& all) {
+            for (const auto field : all) {
+                if (field) { pending.emplace_back(field.get()); }
+            }
+        }};
+        switch (at->get_kind()) {
+        case types::type_kind::POINTER:
+        case types::type_kind::SLICE:
+        case types::type_kind::DYN:
+        case types::type_kind::FRAME:
+        case types::type_kind::OPAQUE:  return true;
+        default:                        break;
+        }
+        if (const auto array{data.as_opt<types::array>()}) {
+            pending.emplace_back(&array->underlying);
+        } else if (const auto reference{data.as_opt<types::reference>()}) {
+            pending.emplace_back(&reference->underlying);
+        } else if (const auto st{data.as_opt<types::struct_t>()}) {
+            fields(st->fields);
+        } else if (const auto un{data.as_opt<types::union_t>()}) {
+            fields(un->fields);
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -254,8 +306,11 @@ class borrow_check {
                 const auto  view_of{borrow.as_opt<types::slice>()};
                 held.emplace_back(loan_set{static_cast<u32>(loans_.size())});
                 loans_.emplace_back<loan>({
-                    .made    = param.inst,
-                    .of      = {.root = param.inst, .path = {THROUGH}, .slots = std::move(reached)},
+                    .made = param.inst,
+                    .of   = {.root    = param.inst,
+                             .path    = {THROUGH},
+                             .slots   = std::move(reached),
+                             .foreign = s > 0 || type->get_kind() != types::type_kind::REFERENCE},
                     .through = true,
                     .region  = param.regions[s],
                     .type    = ref_to    ? stdx::option<const types::type&>{ref_to->underlying}
@@ -310,18 +365,23 @@ class borrow_check {
     // Goes through the borrow in the place's first slot, to `reached`
     auto enter_borrow(lent_place& p, const types::type& reached, std::string_view step) -> void {
         const auto loans{first_slot(p)};
+        const bool own{!p.owned.empty() && p.owned.front() && p.owned.front()->of == memory::OWNED};
         if (!p.owned.empty()) { p.owned.erase(p.owned.begin()); }
         for (auto& base : p.bases) {
+            base.foreign = base.foreign || (!own && (p.through || !base.path.empty()));
             base.path.emplace_back(step);
             if (!base.slots.empty()) { base.slots.erase(base.slots.begin()); }
         }
         // Whatever is lent is reached under its own name too
         const auto count{slot_count(reached)};
         for (const auto id : loans) {
+            if (loans_[id].contents) { continue; }
             auto lent{loans_[id].of};
             // A call may give a borrow of only a part of what it was lent
-            lent.within = lent.within || !lays_out(loans_[id].type, reached);
-            if (lent.within) { lent.slots.clear(); }
+            const bool whole{lays_out(loans_[id].type, reached)};
+            // A trait object is all of the value it was made of, though not laid out as it
+            lent.within = lent.within || (!whole && reached.get_kind() != types::type_kind::DYN);
+            if (!whole || lent.within) { lent.slots.clear(); }
             const auto& owned{loans_[id].owned};
             for (usize i{0}; !lent.within && i < owned.size(); ++i) {
                 if (p.owned.size() < owned.size()) { p.owned.resize(owned.size()); }
@@ -366,8 +426,9 @@ class borrow_check {
             auto& slot{owned.emplace_back()};
             if (i < own.size() && own[i]) {
                 const bool holds{*own[i] == memory::OWNED};
-                slot.emplace(
-                    kept_slot{*own[i], holds ? holder_loans(p, static_cast<u32>(i)) : loan_set{}});
+                slot.emplace(kept_slot{*own[i],
+                                       holds ? holder_loans(p, static_cast<u32>(i), names[*index])
+                                             : loan_set{}});
             } else if (from[i] && *from[i] < p.owned.size()) {
                 slot = p.owned[*from[i]];
             }
@@ -436,8 +497,19 @@ class borrow_check {
     }
 
     // What reading memory that the value at `p` owns borrows
-    [[nodiscard]] auto holder_loans(const lent_place& p, u32 slot) -> loan_set {
-        if (p.through) { return p.raw || p.via.empty() ? loan_set{} : p.via.back(); }
+    [[nodiscard]] auto holder_loans(const lent_place& p, u32 slot, std::string_view field)
+        -> loan_set {
+        if (p.raw) { return {}; }
+        auto out{address_loans(p, slot)};
+        auto held{p};
+        for (auto& base : held.bases) { base.path.emplace_back(field); }
+        add_loans(out, contents_loan(held, now_, OWN_PARTS | slot, true));
+        return out;
+    }
+
+    // The same, but for the loan of what it holds
+    [[nodiscard]] auto address_loans(const lent_place& p, u32 slot) -> loan_set {
+        if (p.through) { return p.via.empty() ? loan_set{} : p.via.back(); }
         // A by-value `self` has given the value to the function, which may take it apart
         const auto root{p.bases.front().root};
         if (mod_.tag_of(root) == tag::param) {
@@ -445,8 +517,150 @@ class borrow_check {
             rec.skip_str().skip_body().skip_body();
             if ((rec.u32_field() & flags::PARAM_SELF) != 0) { return {}; }
         }
-        constexpr u32 OWN_PARTS{1U << 31U};
         return lend(p, now_, OWN_PARTS | slot);
+    }
+
+    // Lends what the value at `p` holds, as the `part`th thing `at` lends
+    [[nodiscard]] auto contents_loan(const lent_place& p, inst_id at, u32 part, bool exact)
+        -> loan_set {
+        if (p.raw) { return {}; }
+        std::vector<place_base> places;
+        for (const auto& base : p.bases) {
+            // Somewhere unknown in a value is no place to tell apart from others in it
+            if (!base.within) { places.emplace_back(base); }
+        }
+        if (places.empty()) { return {}; }
+        // How deep it lies tells apart the owners that one instruction goes through
+        const auto depth{static_cast<u32>(p.bases.front().path.size() & 0xFFFU) << 16U};
+        const auto key{(u64{std::to_underlying(at)} << 32U) | CONTENTS | depth | part};
+        const auto [known, fresh]{loan_ids_.try_emplace(key, static_cast<u32>(loans_.size()))};
+        if (fresh) {
+            loans_.emplace_back<loan>({.made     = at,
+                                       .of       = places.front(),
+                                       .through  = true,
+                                       .contents = true,
+                                       .places   = std::move(places),
+                                       .exact    = exact});
+        } else {
+            // A later turn of a loop may reach it under more names
+            auto& all{loans_[known->second].places};
+            for (auto& place : places) {
+                if (!std::ranges::contains(all, place)) { all.emplace_back(std::move(place)); }
+            }
+        }
+        state_.ended.erase(known->second);
+        return {known->second};
+    }
+
+    // Ends every borrow of what the value at `p` holds, but for those it lives by itself
+    auto invalidate(inst_id at, const lent_place& p, ending_kind why, bool writes = true) -> void {
+        if (p.raw || !may_own(*p.type)) { return; }
+        auto mine{all_of(loans_at(p))};
+        for (const auto& borrow : p.via) { add_loans(mine, borrow); }
+        const auto end_contents{
+            [&](gsl::span<const place_base> bases) { end_contents_of(at, bases, why, mine); }};
+        ankerl::unordered_dense::set<u32> seen;
+        end_contents(p.bases);
+        if (!writes) { return check_marked(at, p, why); }
+        // So is what it can write through the borrows it was made with, as a writer's buffer is
+        std::vector<lent_place> pending{p};
+        while (!pending.empty()) {
+            const auto from{std::move(pending.back())};
+            pending.pop_back();
+            for (const auto id : written_through(from)) {
+                if (loans_[id].contents || !seen.insert(id).second || !loans_[id].type) {
+                    continue;
+                }
+                pending.emplace_back(
+                    lent_place{.type = loans_[id].type.get(), .bases = {loans_[id].of}});
+                end_contents(pending.back().bases);
+            }
+        }
+        check_marked(at, p, why);
+    }
+
+    // The loans the value at `p` holds in a `&mut` or `[]mut` field of its own
+    [[nodiscard]] auto written_through(const lent_place& p) -> loan_set {
+        loan_set   out;
+        const auto n{a_.comp_.nominal_of(*p.type)};
+        if (!n) { return out; }
+        const auto held{loans_at(p)};
+        const auto terms{regions_.own_terms(*n)};
+        for (usize i{0}; i < held.size() && i < terms.size(); ++i) {
+            if (terms[i].what != comp::region_term::kind::DECLARED) { continue; }
+            for (const auto id : held[i]) {
+                if (loans_[id].writable) { add_loans(out, {id}); }
+            }
+        }
+        return out;
+    }
+
+    auto end_contents_of(inst_id                     at,
+                         gsl::span<const place_base> bases,
+                         ending_kind                 why,
+                         const loan_set&             mine) -> void {
+        end_loans({why, at}, [&](const loan& l) {
+            const auto id{static_cast<u32>(&l - loans_.data())};
+            return l.contents && !std::ranges::binary_search(mine, id) &&
+                   std::ranges::any_of(l.places, [&](const place_base& place) {
+                       return std::ranges::any_of(bases, [&](const place_base& base) {
+                           if (base.within || base.root != place.root) { return false; }
+                           return starts_with(place.path, base.path) ||
+                                  (!l.exact && starts_with(base.path, place.path));
+                       });
+                   });
+        });
+    }
+
+    // A function that ends borrows of what its own argument holds has to say so
+    auto check_marked(inst_id at, const lent_place& p, ending_kind why) -> void {
+        if (!sig_) { return; }
+        for (const auto& base : p.bases) {
+            const auto param{params_.find(base.root)};
+            if (base.foreign || base.path.empty() || param == params_.end()) { continue; }
+            const auto& given{sig_->params[param->second]};
+            // One written through `&` has no way to say so
+            const bool lent{given.type && !given.type->is_constant() &&
+                            given.type->get_kind() == types::type_kind::REFERENCE};
+            if (!lent || given.ends_contents || !unmarked_.insert(base.root).second) { continue; }
+            if (a_.comp_.ctx().warnings.of(sema::error::UNMARKED_INVALIDATES) ==
+                sema::warning_level::ALLOW) {
+                continue;
+            }
+            const auto name{a_.record(base.root).str_field()};
+            a_.comp_.report_warning(
+                a_.u_,
+                mod_.src_of(at),
+                sema::error::UNMARKED_INVALIDATES,
+                fmt::format(
+                    "This {} what `{}` holds, which ends what a caller borrowed from inside "
+                    "it, and the signature doesn't say so; mark {} `@[invalidates]`",
+                    why == ending_kind::OVERWRITTEN ? "drops" : "may move or release",
+                    name,
+                    marks_method(base.root) ? "the method" : "the parameter"),
+                {},
+                marking_fixes(base.root));
+        }
+    }
+
+    [[nodiscard]] auto marks_method(inst_id param) const -> bool {
+        auto rec{a_.record(param)};
+        rec.skip_str().skip_body().skip_body();
+        return (rec.u32_field() & flags::PARAM_SELF) != 0;
+    }
+
+    // The fix writing `@[invalidates]` on `param`, or before the `fn` of the method it is `self` of
+    [[nodiscard]] auto marking_fixes(inst_id param) const -> std::vector<diagnostic_fix> {
+        const bool method{marks_method(param)};
+        const auto node{mod_.src_of(method ? a_.fn_->func : param).as_opt<ast::node_id>()};
+        if (!node) { return {}; }
+        const auto at{a_.u_.source->ast.location_of(*node)};
+        return {{.title = fmt::format("Mark `{}` `@[invalidates]`",
+                                      method ? mod_.string(mod_.decl_at(a_.fn_->decl).name)
+                                             : a_.record(param).str_field()),
+                 .edits = {{.span        = {at, at},
+                            .replacement = "@[invalidates] ",
+                            .file        = a_.u_.source->path}}}};
     }
 
     [[nodiscard]] auto element_of(lent_place p) -> stdx::option<lent_place> {
@@ -754,7 +968,9 @@ class borrow_check {
             const auto type{type_of(inst_ref(inst))};
             const auto p{place_of(operand)};
             if (!p || !type || type->get_kind() != types::type_kind::REFERENCE) { return true; }
-            make(inst, borrowed(inst, *p));
+            auto made{borrowed(inst, *p)};
+            if (type->is_constant()) { read_only(inst, made.front()); }
+            make(inst, std::move(made));
             return true;
         }
         case tag::address_of:
@@ -857,6 +1073,12 @@ class borrow_check {
             [](auto) {});
         // What a cancelled frame runs leaves the function, so nothing after sees it
         const bool leaves{t == tag::await_future || t == tag::gen_start || t == tag::gen_yield};
+        // A future's body may have done it at any time until now
+        if (t == tag::await_future) {
+            for (const auto id : all_of(given)) {
+                if (later_.contains(id)) { invalidate_lent(inst, id); }
+            }
+        }
         flow_state out{state_};
         each_operand(
             inst,
@@ -1210,6 +1432,10 @@ class borrow_check {
                        });
             });
         }
+        // What was there is dropped, with all it held
+        if (!declares && types::needs_drop(a_.comp_.ctx().drop_types, *p->type)) {
+            invalidate(at, *p, ending_kind::OVERWRITTEN);
+        }
         check_kept(at, *p, loans);
         for (usize i{0}; i < loans.size() && i < p->owned.size(); ++i) {
             if (p->owned[i]) { check_given(p->owned[i]->of, loans[i], p->bases.front().root); }
@@ -1362,7 +1588,8 @@ class borrow_check {
         stdx::option<source>     written{};
     };
 
-    [[nodiscard]] auto argument_of(inst_id call, ref r, u32 index, bool lent, bool by_value = false)
+    [[nodiscard]] auto argument_of(
+        inst_id call, ref r, u32 index, bool lent, bool by_value = false, bool reads = false)
         -> argument {
         auto p{place_of(r)};
         // A method taking `self` by value reads it through a reference
@@ -1376,6 +1603,7 @@ class borrow_check {
         // `p.method()` lends what the pointer points to
         if (index == 0 && p->type->get_kind() == types::type_kind::POINTER) { deref(*p); }
         auto loans{borrowed(call, *p, index)};
+        if (reads) { read_only(call, loans.front()); }
         // The call may read whatever it is lent
         use(call, loans);
         return {.loans = std::move(loans), .at = p};
@@ -1417,7 +1645,8 @@ class borrow_check {
         const bool            has_receiver{method && receiver != a_.receiver_uses_.end()};
         const auto            add_receiver{[&](ref object) {
             const auto how{receiver->second};
-            args.emplace_back(argument_of(inst, object, 0, borrows(how), how == modifier::VALUE));
+            args.emplace_back(argument_of(
+                inst, object, 0, borrows(how), how == modifier::VALUE, how == modifier::REF));
         }};
         // `Clone.clone(x)` names the method's type, and lists its receiver first
         const bool listed{has_receiver && !type_of(callee) && !written.empty()};
@@ -1430,7 +1659,10 @@ class borrow_check {
         for (const auto arg : gsl::span{written}.subspan(position)) {
             const bool lent{a_.borrowed_args_.contains(analyzer::borrowed_key(inst, arg))};
             const auto index{args.size()};
-            args.emplace_back(argument_of(inst, arg, static_cast<u32>(index), lent));
+            const bool reads{sig && index < sig->params.size() &&
+                             !sig->params[index].slots.empty() &&
+                             !sig->params[index].slots.front().is_mutable};
+            args.emplace_back(argument_of(inst, arg, static_cast<u32>(index), lent, false, reads));
             args.back().written = a_.arg_src(a_.src_of(inst), position++);
             // A literal is laid out as the type its parameter has
             const bool typed{sig && index < sig->params.size() && sig->params[index].type};
@@ -1439,7 +1671,14 @@ class borrow_check {
             }
         }
 
+        if (const auto type{type_of(callee)}) { run_closure(inst, *type, loans_of(callee)); }
+        for (const auto arg : written) {
+            if (const auto type{type_of(arg)}) { run_closure(inst, *type, loans_of(arg)); }
+        }
         if (fn && sig && !packed) { gather_packs(*fn, args); }
+        if (sig && !packed && args.size() == sig->params.size()) {
+            end_marked(inst, *sig, args, fn && fn->generator);
+        }
 
         const auto type{type_of(inst_ref(inst))};
         const auto count{type ? slot_count(*type) : 0};
@@ -1473,7 +1712,96 @@ class borrow_check {
         // What a closure captured may come back wherever its signature names no region
         const auto captured{fn && fn->env ? all_of(loans_of(callee)) : loan_set{}};
         auto       result{passed_through(inst, *sig, args, captured)};
-        if (type) { made_.insert_or_assign(inst, adapt(std::move(result), count)); }
+        made_.insert_or_assign(inst, type ? adapt(std::move(result), count) : std::move(result));
+    }
+
+    // Ends what was borrowed from inside each argument the signature says a call may move
+    auto end_marked(inst_id                        inst,
+                    const comp::signature_regions& sig,
+                    const std::vector<argument>&   args,
+                    bool                           makes_future) -> void {
+        for (usize i{0}; i < args.size(); ++i) {
+            if (!sig.params[i].ends_contents || !args[i].at) { continue; }
+            auto p{*args[i].at};
+            if (p.type->get_kind() == types::type_kind::REFERENCE) { deref(p); }
+            invalidate(inst, p, ending_kind::INVALIDATED, sig.params[i].invalidates);
+            if (makes_future && !args[i].loans.empty()) {
+                for (const auto id : args[i].loans.front()) { later_.insert(id); }
+            }
+            // The call was given what it ends itself
+            for (usize k{0}; k < args.size(); ++k) {
+                if (k != i) { use(inst, args[k].loans); }
+            }
+        }
+    }
+
+    auto invalidate_lent(inst_id at, u32 id) -> void {
+        const auto lent{loans_[id]};
+        if (lent.contents || !lent.type) { return; }
+        invalidate(at,
+                   {.type = lent.type.get(), .bases = {lent.of}, .through = lent.through},
+                   ending_kind::INVALIDATED);
+    }
+
+    // A closure's signature says nothing of its captures, so any call its body makes on one counts
+    auto run_closure(inst_id at, const types::type& type, const slot_loans& loans) -> void {
+        const auto  reached{types::pointee_of(type)};
+        const auto& own{reached ? *reached : type};
+        const auto  closure{own.get_data().as_opt<types::closure_t>()};
+        const auto  fn{closure ? a_.comp_.closure_body(own) : stdx::none};
+        if (!fn || !fn->env || fn->owner.get() != &a_.u_) { return; }
+        usize      first{reached ? 1UZ : 0UZ};
+        const auto called{captures_called(fn->func)};
+        for (u32 i{0}; i < closure->captures.size(); ++i) {
+            const auto& capture{closure->captures[i]};
+            const auto  slot{std::ranges::find(fn->env->fields, stdx::option<u32>{i})};
+            const auto  number{static_cast<u32>(slot - fn->env->fields.begin())};
+            if (capture.mode == types::capture_mode::MUT_REF && called.contains(number) &&
+                first < loans.size()) {
+                for (const auto id : loans[first]) { invalidate_lent(at, id); }
+            }
+            first += slot_count(*capture.storage_type);
+        }
+    }
+
+    // The captures of `func` that a call in its body is made on, or is given
+    [[nodiscard]] auto captures_called(inst_id func) const -> ankerl::unordered_dense::set<u32> {
+        ankerl::unordered_dense::set<u32>     out;
+        ankerl::unordered_dense::set<inst_id> seen;
+        std::vector<inst_id>                  pending{func};
+        const auto                            note{[&](ref r) {
+            for (auto at{as_inst(r)}; at;) {
+                const auto& d{mod_.data_of(*at)};
+                switch (mod_.tag_of(*at)) {
+                case tag::capture:   out.insert(d.un.aux); return;
+                case tag::load:
+                case tag::deref:     at = as_inst(d.un.operand); break;
+                case tag::field_ptr:
+                case tag::field_val:
+                case tag::elem_ptr:
+                case tag::ref_of:    at = as_inst(*a_.record(*at).ref_field()); break;
+                case tag::elem_val:  at = as_inst(d.bin.lhs); break;
+                default:             return;
+                }
+            }
+        }};
+        while (!pending.empty()) {
+            const auto at{pending.back()};
+            pending.pop_back();
+            if (!seen.insert(at).second) { continue; }
+            const auto t{mod_.tag_of(at)};
+            const bool calls{t == tag::call || t == tag::field_call};
+            each_operand(
+                at,
+                [&](ref r) {
+                    if (calls) { note(r); }
+                    if (const auto inst{as_inst(r)}) { pending.emplace_back(*inst); }
+                },
+                [&](gsl::span<const inst_id> body) {
+                    pending.insert(pending.end(), body.begin(), body.end());
+                });
+        }
+        return out;
     }
 
     // Whether the signature asks that what `region` borrows lives as long as the program
@@ -1490,6 +1818,9 @@ class borrow_check {
                                       const std::vector<argument>&   args,
                                       const loan_set&                captured) -> slot_loans {
         std::vector<loan_set> by_region(sig.regions.size());
+        // What a borrow of an argument may give, which is something the argument holds
+        std::vector<std::vector<std::pair<gsl::not_null<const types::type*>, loan_set>>> inside(
+            sig.regions.size());
         for (usize i{0}; i < args.size(); ++i) {
             const auto& param{sig.params[i]};
             const auto  laid{param.type ? lay_argument(args[i].loans, *param.type)
@@ -1504,6 +1835,16 @@ class borrow_check {
                                 args[i].written.value_or(a_.src_of(inst)));
                 }
             }
+            const auto reached{param.type && args[i].at ? types::pointee_of(*param.type)
+                                                        : stdx::option<const types::type&>{}};
+            if (!reached || param.type->get_kind() != types::type_kind::REFERENCE ||
+                !may_own(*reached)) {
+                continue;
+            }
+            auto p{*args[i].at};
+            if (p.type->get_kind() == types::type_kind::REFERENCE) { deref(p); }
+            inside[param.regions.front()].emplace_back(
+                reached.get(), contents_loan(p, inst, static_cast<u32>(i), false));
         }
         const auto reaching{[&](u32 wanted) {
             loan_set out;
@@ -1524,6 +1865,7 @@ class borrow_check {
             slot_loans kept;
             for (usize s{1}; s < param.regions.size(); ++s) {
                 kept.emplace_back(reaching(param.regions[s]));
+                add_loans(kept.back(), held_inside(sig, inside, param.regions[s], stdx::none));
             }
             if (kept.size() != slot_count(*p.type)) { continue; }
             check_kept(inst, p, kept);
@@ -1531,14 +1873,40 @@ class borrow_check {
         }
 
         slot_loans result;
+        const auto given{type_of(inst_ref(inst))};
         for (usize s{0}; s < sig.result.size(); ++s) {
             using kind = comp::region_term::kind;
             auto&      slot{result.emplace_back()};
             const auto what{sig.result_terms[s].what};
-            for (const auto region : sig.result[s]) { add_loans(slot, reaching(region)); }
+            // One that refers to the very type of an argument is that argument again
+            stdx::option<const types::type&> to;
+            if (given && s < slot_count(*given)) {
+                to = types::pointee_of(*regions_.parts_holding(*given, s).back().first);
+            }
+            for (const auto region : sig.result[s]) {
+                add_loans(slot, reaching(region));
+                add_loans(slot, held_inside(sig, inside, region, to));
+            }
             if (what == kind::UNWRITTEN || what == kind::LOST) { add_loans(slot, captured); }
         }
         return result;
+    }
+
+    // The loans of what arguments hold that `region` may borrow, but for one that is a `same`
+    template <typename Inside>
+    [[nodiscard]] static auto held_inside(const comp::signature_regions&   sig,
+                                          const Inside&                    inside,
+                                          u32                              region,
+                                          stdx::option<const types::type&> same) -> loan_set {
+        loan_set out;
+        for (u32 from{0}; from < inside.size(); ++from) {
+            if (!sig.flows(from, region)) { continue; }
+            for (const auto& [type, loans] : inside[from]) {
+                if (same && types::is_same_unqualified(*type, *same)) { continue; }
+                add_loans(out, loans);
+            }
+        }
+        return out;
     }
 
     // What the iterator at `p` gives through `next`, whose `Option` has the item's own slots
@@ -1665,7 +2033,10 @@ class borrow_check {
             items.emplace_back(named ? stdx::option<inst_id>{cursors[taken]} : stdx::none);
             if (named) { taken += 2; }
         }
-        for (const auto walked_over : iterables) { DISCARD(use_value(inst, walked_over)); }
+        slot_loans walked_loans;
+        for (const auto walked_over : iterables) {
+            std::ranges::move(use_value(inst, walked_over), std::back_inserter(walked_loans));
+        }
 
         const flow_state in{std::move(state_)};
         flow_state       head{in};
@@ -1674,7 +2045,13 @@ class borrow_check {
             {.from = {iterables.begin(), iterables.end()}, .iterates = true, .items = items});
         while (true) {
             auto last{join(walk(body, head).state, take(repeats_, inst).state)};
-            settle(last);
+            // The next turn reads what it walks over again
+            if (last) {
+                state_ = std::move(*last);
+                use(inst, walked_loans);
+                last = std::move(state_);
+            }
+            settle(last, walked_loans);
             auto next{join(head, last)};
             if (next == head) { break; }
             head = std::move(next);
@@ -1817,6 +2194,7 @@ class borrow_check {
     auto report(u32 id, inst_id at, stdx::option<ending> how) -> void {
         if (level_ == sema::warning_level::ALLOW || !reported_.insert(id).second) { return; }
         const auto& lent{loans_[id]};
+        if (lent.contents) { return report_contents(lent, at, *how); }
         const bool  temporary{!is_local(mod_.tag_of(lent.of.root))};
         const auto  name{temporary ? std::string{"the temporary"}
                                    : fmt::format("`{}`", a_.record(lent.of.root).str_field())};
@@ -1849,6 +2227,8 @@ class borrow_check {
                 return fmt::format("This uses a borrow of what {} held, after it was given another "
                                    "value",
                                    name);
+            case ending_kind::INVALIDATED:
+            case ending_kind::OVERWRITTEN: break;
             }
             return std::string{};
         }()};
@@ -1877,6 +2257,40 @@ class borrow_check {
                                                  : std::vector<diagnostic_fix>{});
     }
 
+    auto report_contents(const loan& lent, inst_id at, const ending& how) -> void {
+        const auto  named{std::ranges::find_if(lent.places, [&](const place_base& place) {
+            return is_local(mod_.tag_of(place.root));
+        })};
+        std::string name;
+        if (named != lent.places.end()) {
+            name = a_.record(named->root).str_field();
+            // The field that owns the memory says less than what it is a field of
+            const auto steps{
+                gsl::span{named->path}.first(named->path.size() - (lent.exact ? 1 : 0))};
+            for (const auto step : steps) {
+                if (step != THROUGH && step != ELEMENT) { name += fmt::format(".{}", step); }
+            }
+        }
+        const auto shown{name.empty() ? std::string{"the value"} : fmt::format("`{}`", name)};
+        const bool replaced{how.why == ending_kind::OVERWRITTEN};
+        a_.comp_.report_warning(
+            a_.u_,
+            mod_.src_of(at),
+            sema::error::BORROW_OUTLIVED,
+            replaced
+                ? fmt::format("This uses a borrow of what {} held, after it was given another "
+                              "value, which dropped that",
+                              shown)
+                : fmt::format("This uses a borrow of what {} holds, after a call that may have "
+                              "moved or released it; borrow it again after the call",
+                              shown),
+            {a_.comp_.located_note(a_.u_, mod_.src_of(lent.made), "It is borrowed here"),
+             a_.comp_.located_note(a_.u_,
+                                   mod_.src_of(how.at),
+                                   replaced ? fmt::format("{} is given another value here", shown)
+                                            : fmt::format("What {} holds may move here", shown))});
+    }
+
     // The fix that names the temporary `made` before what ends it at `ended`
     [[nodiscard]] auto let_fixes(inst_id made, inst_id ended) const -> std::vector<diagnostic_fix> {
         const auto& m{*a_.u_.source};
@@ -1895,6 +2309,18 @@ class borrow_check {
                                                        indent)},
                            {.span = value, .replacement = "held"}}}};
     }
+
+    // Marks loans `at` made as ones nothing is written through
+    auto read_only(inst_id at, const loan_set& loans) -> void {
+        for (const auto id : loans) {
+            if (loans_[id].made == at) { loans_[id].writable = false; }
+        }
+    }
+
+  private:
+    // Parts of a loan's key: of memory the value owns, and of what a value holds
+    static constexpr u32 OWN_PARTS{1U << 31U};
+    static constexpr u32 CONTENTS{1U << 30U};
 
   private:
     analyzer&           a_;
@@ -1921,6 +2347,10 @@ class borrow_check {
     // The instruction being walked
     inst_id                           now_{};
     ankerl::unordered_dense::set<u32> reported_;
+    // Parameters already said to lack an `@[invalidates]`
+    ankerl::unordered_dense::set<inst_id> unmarked_;
+    // Loans of what a future's body may move until it is awaited
+    ankerl::unordered_dense::set<u32> later_;
 };
 
 auto analyzer::check_borrows(gsl::span<const inst_id> body) -> void {

@@ -213,6 +213,7 @@ enum class error : u8 {
     BORROW_OUTLIVED,
     UNDECLARED_OUTLIVES,
     MISSING_REGION,
+    UNMARKED_INVALIDATES,
 };
 
 using diagnostic  = diagnostic<error>;
