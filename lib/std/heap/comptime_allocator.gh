@@ -191,7 +191,7 @@ const value_of = fn(allocator: std.mem.Allocator, key: u32): std.Result(&u64, st
     }
     // The map is only made at compile time, whose memory a `const` keeps
     let found: ^u64 = ^*map.get(&key).unwrap();
-    std.mem.forget(move map);
+    std.mem.forget_unchecked(move map);
     return .ok(@refFromPtr(found));
 };
 

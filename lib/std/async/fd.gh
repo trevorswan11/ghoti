@@ -96,7 +96,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
             @[discardable] pub const close = fn(self): Result(void, Error) {
                 let ev = self.ev;
                 let fd = self.fd;
-                std.mem.forget(move self);
+                std.mem.forget_unchecked(move self);
                 return close_fd(ev, fd);
             };
         };
@@ -246,7 +246,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
             @[discardable] pub const close = fn(self): Result(void, Error) {
                 let ev = self.ev;
                 let h = self.h;
-                std.mem.forget(move self);
+                std.mem.forget_unchecked(move self);
                 return close_fd(ev, h);
             };
         };

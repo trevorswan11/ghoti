@@ -530,7 +530,7 @@ pub const SpawnError = enum : u8 {
             &.{ .unmet_bound },
         )?;
         testing.expect(@compiles({
-            std.mem.forget(spawn(
+            std.mem.forget_unchecked(spawn(
                 testing.allocator,
                 fn(): u32 |n| {
                     return n;
@@ -745,7 +745,7 @@ pub const SpawnError = enum : u8 {
             self.newest = header;
             let shared = thread.shared;
             // The scope joins the thread, so the handle that would detach it is let go
-            std.mem.forget(move thread);
+            std.mem.forget_unchecked(move thread);
             return .ok(.{ .shared = shared });
         };
 

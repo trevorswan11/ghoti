@@ -89,7 +89,7 @@ const Inner = fn(comptime T: type): type {
         /// (unlike calling `try_unwrap` on each, where all could fail).
         pub const into_inner = fn(self): std.Option(T) {
             let inner = self.inner;
-            std.mem.forget(move self);
+            std.mem.forget_unchecked(move self);
             if (inner.strong.fetch_sub(1, .release) != 1) return .none;
             @fence(.acquire);
             let value = std.mem.read(&inner.value);
@@ -104,7 +104,7 @@ const Inner = fn(comptime T: type): type {
             if (inner.strong.compare_exchange(1, 0, .acquire, .relaxed) == .err) {
                 return .err(move self);
             }
-            std.mem.forget(move self);
+            std.mem.forget_unchecked(move self);
             let value = std.mem.read(&inner.value);
             Inner(T).drop_weak(inner);
             return .ok(value);

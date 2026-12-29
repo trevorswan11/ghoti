@@ -444,10 +444,10 @@ pub const Executor = interface {
     pub const now = fn(&self): Instant;
 
     /// Spawns `future` as a task and returns a handle to await or cancel it.
-    pub const spawn = fn(&self, future: auto): std.Result(
-        Task(OutputOf(@TypeOf(future))),
+    pub const spawn = fn<'ev, 'f>(&'ev self, future: auto): std.Result(
+        Task<'ev, 'f>(OutputOf(@TypeOf(future))),
         AllocError
-    );
+    ) where @TypeOf(future): 'f;
 
     /// Returns a future that completes after `duration` on the executor's clock, starting on its
     /// first poll.
@@ -644,10 +644,10 @@ pub const Executor = interface {
 
     /// Spawns `future` as a background task, first polled on the next loop turn.
     /// The returned `Task` must be awaited, cancelled, or detached to free the task.
-    pub const spawn = fn(&self, future: auto): std.Result(
-        Task(OutputOf(@TypeOf(future))),
+    pub const spawn = fn<'ev, 'f>(&'ev self, future: auto): std.Result(
+        Task<'ev, 'f>(OutputOf(@TypeOf(future))),
         AllocError
-    ) {
+    ) where @TypeOf(future): 'f {
         const F = @TypeOf(future);
         let task = self.start(F, move future, .none)?;
         return .ok(.{ .core = ^mut task.header.core, .output = ^mut task.output });
@@ -919,7 +919,10 @@ impl !std.Sync for Loop {}
     return tag;
 };
 
-@[testing] const spawn_three = async fn(ev: &Loop, log: &mut Log): std.Result(u32, AllocError) {
+@[testing] const spawn_three = async fn<'ev, 'l: 'ev>(
+    ev: &'ev Loop,
+    log: &'l mut Log,
+): std.Result(u32, AllocError) {
     let a = ev.spawn(nap(ev, 30, log, 3))?;
     errdefer a.detach();
     let b = ev.spawn(nap(ev, 10, log, 1))?;
@@ -936,8 +939,8 @@ test Loop "is never copied, nor is a task or a group" {
 }
 
 test Loop "a virtual clock jumps straight to each deadline, in order" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
     let mut log: Log = .{};
+    let mut ev = Loop.init_virtual(std.testing.allocator);
     let out = ev.run(spawn_three(&mut ev, &mut log))??;
     testing.expect_equal(out, 3 + 10 + 200)?;
     testing.expect(log.is(&.{ 1, 2, 3 }))?;
@@ -947,8 +950,8 @@ test Loop "a virtual clock jumps straight to each deadline, in order" {
 /// Runs `spawn_three` on a virtual loop at compile time, returning the output plus elapsed ms
 @[testing] const at_compile_time = fn(): u32 {
     if comptime {
-        let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
         let mut log: Log = .{};
+        let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
         let out = ev.run(spawn_three(&mut ev, &mut log)).unwrap().unwrap();
         return out + @intCast(u32, ev.now().nanos / 1000000);
     } else {
@@ -1045,7 +1048,10 @@ impl std.async.Future for ReadyFor {
 /// Handle to a task spawned by `Loop.spawn`.
 /// Awaiting returns its output; cancelling cancels the task.
 /// Must be awaited, cancelled, or detached to free the task.
-@[must_release] pub const Task = fn(comptime T: type): type {
+///
+/// `'ev` is the executor that runs it, and `'f` is what its future borrows, which has to be there
+/// until the task is awaited or cancelled.
+@[must_release] pub const Task = fn<'ev, 'f>(comptime T: type): type {
     return struct {
         core: ^mut TaskCore,
         output: ^mut Option(T),
@@ -1092,12 +1098,13 @@ impl std.async.Future for ReadyFor {
 
         /// Returns a future that cancels the task and waits for it to stop.
         /// Returns `.some` if the task produced a value anyway.
-        pub const cancel = fn(self): CancelTask(T) {
+        pub const cancel = fn(self): CancelTask<'ev, 'f>(T) {
             return .{ .task = move self };
         };
 
-        /// Detaches the task so it frees itself on completion; its output is discarded
-        pub const detach = fn(self): void {
+        /// Detaches the task so it frees itself on completion; its output is discarded.
+        /// What it borrows is the executor's then, and has to live as long as that does.
+        pub const detach = fn(self): void where 'f: 'ev {
             // One polled by hand to its end is gone already
             if (self.core == nullptr) return;
             let let_go = self.core.detach;
@@ -1171,7 +1178,10 @@ impl(T: type) std.async.Future for Task(T) {
     return tag;
 };
 
-@[testing] const cancel_one = async fn(ev: &Loop, log: &mut Log): std.Result(bool, AllocError) {
+@[testing] const cancel_one = async fn<'ev, 'l: 'ev>(
+    ev: &'ev Loop,
+    log: &'l mut Log,
+): std.Result(bool, AllocError) {
     let slow = ev.spawn(nap_with_cleanup(ev, 50, log, 5))?;
     errdefer slow.detach();
     sleep(ev, Duration.from_millis(10)).await;
@@ -1179,16 +1189,16 @@ impl(T: type) std.async.Future for Task(T) {
 };
 
 test Task "cancelling a task runs its cleanups and gives nothing" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
     let mut log: Log = .{};
+    let mut ev = Loop.init_virtual(std.testing.allocator);
     testing.expect(ev.run(cancel_one(&mut ev, &mut log))??)?;
     testing.expect(log.is(&.{ 105 }))?;
     testing.expect_equal(ev.now().nanos, Duration.from_millis(10).nanos)?;
 }
 
-@[testing] const cancel_finished = async fn(
-    ev: &Loop,
-    log: &mut Log,
+@[testing] const cancel_finished = async fn<'ev, 'l: 'ev>(
+    ev: &'ev Loop,
+    log: &'l mut Log,
 ): std.Result(Option(u32), AllocError) {
     let quick = ev.spawn(nap(ev, 5, log, 7))?;
     errdefer quick.detach();
@@ -1197,20 +1207,23 @@ test Task "cancelling a task runs its cleanups and gives nothing" {
 };
 
 test Task "cancelling a task that finished anyway gives its output" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
     let mut log: Log = .{};
+    let mut ev = Loop.init_virtual(std.testing.allocator);
     testing.expect_equal(ev.run(cancel_finished(&mut ev, &mut log))???, 7)?;
 }
 
-@[testing] const detach_one = async fn(ev: &Loop, log: &mut Log): std.Result(void, AllocError) {
+@[testing] const detach_one = async fn<'ev, 'l: 'ev>(
+    ev: &'ev Loop,
+    log: &'l mut Log,
+): std.Result(void, AllocError) {
     ev.spawn(nap(ev, 5, log, 4))?.detach();
     sleep(ev, Duration.from_millis(20)).await;
     return .ok;
 };
 
 test Task "a detached task runs on and frees itself" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
     let mut log: Log = .{};
+    let mut ev = Loop.init_virtual(std.testing.allocator);
     ev.run(detach_one(&mut ev, &mut log))??;
     testing.expect(log.is(&.{ 4 }))?;
     testing.expect_equal(ev.tasks, 0)?;
@@ -1238,9 +1251,9 @@ test Task "a detached task runs on and frees itself" {
 
 /// Spawns a task that captures its waker, awaits it, spawns a second task reusing the slot, and
 /// invokes the stale waker. Returns `log.len` before the second task completes.
-@[testing] const wake_after_the_end = async fn(
-    ev: &Loop,
-    log: &mut Log,
+@[testing] const wake_after_the_end = async fn<'ev, 'l: 'ev>(
+    ev: &'ev Loop,
+    log: &'l mut Log,
     kept: &mut Option(Waker),
 ): std.Result(usize, AllocError) {
     let first = ev.spawn(KeepWaker{ .kept = kept })?;
@@ -1258,8 +1271,8 @@ test Task "a detached task runs on and frees itself" {
 };
 
 test Task "a waker kept past its task wakes nothing, though a later task has its slot" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
     let mut log: Log = .{};
+    let mut ev = Loop.init_virtual(std.testing.allocator);
     let mut kept: Option(Waker) = .none;
     testing.expect_equal(ev.run(wake_after_the_end(&mut ev, &mut log, &mut kept))??, 0)?;
     testing.expect(log.is(&.{ 9 }))?;
@@ -1302,8 +1315,8 @@ test Loop "hands a finished task's slot to the next, and asks for more only when
 /// Runs `wake_after_the_end` on a virtual loop at compile time
 @[testing] const stale_at_compile_time = fn(): usize {
     if comptime {
-        let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
         let mut log: Log = .{};
+        let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
         let mut kept: Option(Waker) = .none;
         let early = ev.run(wake_after_the_end(&mut ev, &mut log, &mut kept)).unwrap().unwrap();
         return early * 10 + log.len;
@@ -1364,9 +1377,9 @@ test Task "has to be awaited, cancelled or detached, as a group has to be waited
 }
 
 /// Future returned by `Task.cancel`
-pub const CancelTask = fn(comptime T: type): type {
+pub const CancelTask = fn<'ev, 'f>(comptime T: type): type {
     return struct {
-        task: Task(T),
+        task: Task<'ev, 'f>(T),
 
         pub const poll = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
             return self.task.poll_cancel(cx);
@@ -1389,7 +1402,9 @@ impl(T: type) std.async.Future for CancelTask(T) {
 /// Collection of tasks managed together; outputs are discarded.
 /// Call `wait` to await completion or `cancel` to stop all tasks.
 /// Pinned in place because each task holds a pointer back to the group.
-@[pinned, must_release] pub const Group = struct<'ev> {
+///
+/// `'f` is what its tasks borrow, which has to be there until the group has been waited for.
+@[pinned, must_release] pub const Group = struct<'ev, 'f> {
     ev: &'ev Loop,
     head: Option(^mut TaskHeader) = .none,
     count: usize = 0,
@@ -1401,7 +1416,8 @@ impl(T: type) std.async.Future for CancelTask(T) {
     };
 
     /// Spawns `future` into this group, first polled on the next loop turn
-    pub const spawn = fn(&mut self, future: auto): std.Result(void, AllocError) {
+    pub const spawn = fn(&mut self, future: auto): std.Result(void, AllocError) where
+        @TypeOf(future): 'f {
         const F = @TypeOf(future);
         let task = self.ev.start(F, move future, .some(^mut self))?;
         let header = ^mut task.header;
@@ -1466,8 +1482,8 @@ impl(T: type) std.async.Future for CancelTask(T) {
 };
 
 test Group "waits for every task" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
     let mut log: Log = .{};
+    let mut ev = Loop.init_virtual(std.testing.allocator);
     testing.expect_equal(ev.run(group_wait(&mut ev, &mut log))??, 20)?;
     testing.expect(log.is(&.{ 1, 2 }))?;
 }
@@ -1482,8 +1498,8 @@ test Group "waits for every task" {
 };
 
 test Group "cancelling stops the tasks still running, and runs their cleanups" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
     let mut log: Log = .{};
+    let mut ev = Loop.init_virtual(std.testing.allocator);
     ev.run(group_cancel(&mut ev, &mut log))??;
     testing.expect(log.is(&.{ 1, 101, 102 }))?;
     testing.expect_equal(ev.now().nanos, Duration.from_millis(10).nanos)?;
@@ -1492,8 +1508,8 @@ test Group "cancelling stops the tasks still running, and runs their cleanups" {
 /// Runs `group_wait` then `group_cancel` on a virtual loop at compile time, returning the log
 @[testing] const groups_at_compile_time = fn(): Log {
     if comptime {
-        let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
         let mut log: Log = .{};
+        let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
         log.add(@intCast(u32, ev.run(group_wait(&mut ev, &mut log)).unwrap().unwrap()));
         ev.run(group_cancel(&mut ev, &mut log)).unwrap().unwrap();
         return log;
@@ -1509,8 +1525,8 @@ test Group "waits and cancels at compile time too" {
 }
 
 /// Future returned by `Group.wait` and `Group.cancel`
-@[must_release] pub const GroupWait = struct<'g, 'ev> {
-    group: &'g mut Group<'ev>,
+@[must_release] pub const GroupWait = struct<'g, 'ev, 'f> {
+    group: &'g mut Group<'ev, 'f>,
     cancelling: bool,
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
@@ -1649,8 +1665,8 @@ pub const timeout = fn(
 };
 
 test timeout "gives the output in time, and cancels the future after" {
-    let mut ev = Loop.init_virtual(std.testing.allocator);
     let mut log: Log = .{};
+    let mut ev = Loop.init_virtual(std.testing.allocator);
     testing.expect_equal(ev.run(in_time(&mut ev, &mut log))?, 11)?;
     testing.expect(log.is(&.{ 1, 102 }))?;
     testing.expect_equal(ev.now().nanos, Duration.from_millis(15).nanos)?;
@@ -1659,8 +1675,8 @@ test timeout "gives the output in time, and cancels the future after" {
 /// Runs `in_time` on a virtual loop at compile time
 @[testing] const timed_at_compile_time = fn(): u32 {
     if comptime {
-        let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
         let mut log: Log = .{};
+        let mut ev = Loop.init_virtual(std.heap.comptime_allocator);
         return ev.run(in_time(&mut ev, &mut log)).unwrap();
     } else {
         return 0;
@@ -1710,8 +1726,8 @@ test timeout "runs at compile time too" {
 test Executor "is what code is written against, and `Loop` is one" {
     comptime testing.expect(@implements(Loop, Executor))?;
     comptime testing.expect(!@implements(Loop, std.Sync))?;
-    let mut ev = Loop.init_virtual(std.testing.allocator);
     let mut log: Log = .{};
+    let mut ev = Loop.init_virtual(std.testing.allocator);
     testing.expect_equal(ev.run(on_any(&ev, &mut log))??, 42 + 6)?;
     testing.expect(log.is(&.{ 1, 2, 3 }))?;
     // Free functions accept any `Executor` as well.
@@ -1850,8 +1866,8 @@ test Executor "is what code is written against, and `Loop` is one" {
     }
 
     test Waker "is called from another thread after its task has ended, and wakes nothing" {
-        let mut ev = Loop.init(std.testing.allocator)?;
         let mut log: Log = .{};
+        let mut ev = Loop.init(std.testing.allocator)?;
         let mut kept: Option(Waker) = .none;
         testing.expect_equal(ev.run(wake_after_the_end(&mut ev, &mut log, &mut kept))??, 0)?;
         let stale = testing.expect_some(kept)?;

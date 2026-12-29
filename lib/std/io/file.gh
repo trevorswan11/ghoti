@@ -70,7 +70,7 @@ pub const OpenFlags = struct {
     /// scope ignores.
     pub const close = fn(self): Result(void, io.Error) {
         let handle = self.handle;
-        std.mem.forget(move self);
+        std.mem.forget_unchecked(move self);
         return os.close(handle).map_err(io.Error.from_os);
     };
 };

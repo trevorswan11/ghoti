@@ -68,7 +68,7 @@ const ValueBox = fn(comptime T: type): type {
         /// memory with the box's allocator.
         pub const into_owned_ptr = fn(self): ^mut T {
             let ptr = self.ptr;
-            std.mem.forget(move self);
+            std.mem.forget_unchecked(move self);
             return ptr;
         };
 
@@ -81,7 +81,7 @@ const ValueBox = fn(comptime T: type): type {
         pub const into_inner = fn(self): T {
             let ptr = self.ptr;
             let allocator = self.allocator;
-            std.mem.forget(move self);
+            std.mem.forget_unchecked(move self);
             defer allocator.destroy(ptr);
             return std.mem.read(@refFromPtr(ptr));
         };
@@ -131,7 +131,7 @@ const SliceBox = fn(comptime T: type, comptime Terminated: bool): type {
         /// Gives up ownership of the slice, which the caller must free with the box's allocator.
         pub const into_owned_slice = fn(self): Items {
             let items = self.items;
-            std.mem.forget(move self);
+            std.mem.forget_unchecked(move self);
             return items;
         };
 
