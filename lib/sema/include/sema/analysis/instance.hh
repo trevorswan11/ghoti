@@ -175,8 +175,8 @@ struct body_borrows {
         inst_id at;
         // Whether it is freed only where what the function gives is no failure
         bool on_success{true};
-        // Whether something else is stored where it was held once it is freed
-        bool replaced{false};
+        // Whether something else is stored where it was held on every way out that freed it
+        bool replaced{true};
     };
     // Those by which it may move or release what they lead to, and those whose memory it frees
     std::vector<held> changed;

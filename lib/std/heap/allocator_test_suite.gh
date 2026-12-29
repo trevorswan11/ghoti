@@ -219,8 +219,12 @@
     // 6. Resize with extreme length returns .none
     match (allocator.alloc(u8, 16uz)) {
         .ok(|buf|) => {
-            testing.expect(allocator.resize(buf, max_int(usize)) == .none)?;
-            allocator.free(buf);
+            if (allocator.resize(buf, max_int(usize))) |grown| {
+                allocator.free(grown);
+                testing.fail("resize with extreme length should be none")?;
+            } else {
+                allocator.free(buf);
+            }
         },
         .err => testing.fail("alloc failed")?,
     }

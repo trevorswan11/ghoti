@@ -198,6 +198,25 @@ TEST_CASE("What a value holds may be freed on success as well") {
           std::vector{error::BORROW_OUTLIVED});
 }
 
+TEST_CASE("What a call freed is replaced only where every way out of it stored something else") {
+    const auto run{[](std::string_view more, std::string_view then) {
+        CAPTURE(more, then);
+        return raised(
+            fmt::format("const Buffer = struct<'r> {{ a: Alloc<'r>, m: []'r mut u8 }}; "
+                        "const more = fn(b: &mut Buffer, c: bool): Result(void, Error) "
+                        "{{ {} return .ok; }}; pub const run = fn(a: Alloc): Result(void, "
+                        "Error) {{ let s = a.alloc(4)?; let mut b = Buffer{{ .a = a, .m = "
+                        "s }}; more(&mut b, false)?; {} return .ok; }};",
+                        more,
+                        then));
+    }};
+    const auto gone{std::vector{error::BORROW_OUTLIVED}};
+    CHECK(run("b.a.free(b.m); if (c) b.m = b.a.alloc(1)?;", "see(b.m);") == gone);
+    CHECK(run("if (c) { b.a.free(b.m); b.m = b.a.alloc(1)?; }", "see(s);") == gone);
+    CHECK(run("let n = b.a.alloc(1)?; b.a.free(b.m); b.m = n; _ = c;", "see(b.m);").empty());
+    CHECK(run("if (c) { let n = b.a.alloc(1)?; b.a.free(b.m); b.m = n; }", "see(b.m);").empty());
+}
+
 TEST_CASE("An impl frees no more than its interface says") {
     constexpr std::string_view PROGRAM{
         "const Grows = interface {{ const more = fn(&mut self, {} m: []mut u8): Option([]mut u8); "
@@ -260,6 +279,17 @@ TEST_CASE("`.on_success` goes on a slice, where the result can say that it faile
                  "return .none; };") == illegal);
     CHECK(raised("pub const T = struct { x: u8, @[releases(.on_success)] pub const f = "
                  "fn(&mut self): Option(u8) { return .some(self.x); }; };") == illegal);
+    // Whatever the parameter's type is written as
+    CHECK(raised("const S = []mut u8; pub const f = fn(@[releases(.never)] m: S): Option(u8) { "
+                 "_ = m; return .none; };") == illegal);
+    // An interface's own signature, which has no body
+    CHECK(raised("pub const I = interface { const f = fn(&mut self, @[releases(.on_success)] "
+                 "m: &mut u8): Option(u8); };") == illegal);
+    CHECK(raised(
+              "const I = interface { const f = fn(&mut self, @[releases(.on_success)] "
+              "m: []mut u8): bool; }; const T = struct { x: u8 }; impl I for T { "
+              "pub const f = fn(&mut self, m: []mut u8): bool { _ = m; return self.x == 0; }; }") ==
+          illegal);
     // An alias of either is one
     CHECK(
         raised("const Maybe = Option(u8); pub const f = fn(@[releases(.on_success)] m: []mut u8): "

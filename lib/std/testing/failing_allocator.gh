@@ -167,13 +167,19 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
                 @fail("first remap should succeed");
             },
         };
-        testing.expect_equal(resized.len, 6uz)?;
 
         // Remap and resize fail from here on.
-        testing.expect(a.remap(resized, 4uz) == .none)?;
-        testing.expect(a.resize(resized, 4uz) == .none)?;
+        if (a.remap(resized, 4uz)) |less| {
+            a.free(less);
+            @fail("the second remap should fail");
+        }
+        if (a.resize(resized, 4uz)) |less| {
+            a.free(less);
+            @fail("a resize after it should fail");
+        }
+        defer a.free(resized);
+        testing.expect_equal(resized.len, 6uz)?;
         testing.expect_equal(state.resize_index, 1uz)?;
-        a.free(resized);
     }
 
     test FailingAllocator "realloc failure preserves the original allocation" {

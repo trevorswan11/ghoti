@@ -936,6 +936,18 @@ auto comp::conformance::check_regions(impl_instance&          applied,
                            !theirs.type->is_constant() &&
                            theirs.type->get_kind() == types::type_kind::REFERENCE};
         if (generic) { continue; }
+        const auto& gives{fn.generator && !fn.infers_return ? *fn.generator->yields
+                                                            : *fn.return_type};
+        const bool  is_slice{theirs.type && theirs.type->get_kind() == types::type_kind::SLICE};
+        // The interface's own signature has no body to check it with
+        if (theirs.on_success && (!is_slice || !regions.may_fail(gives))) {
+            c_.report_borrow(*iface.owner,
+                             iface.owner->uir->src_of(theirs.inst),
+                             sema::error::ILLEGAL_ATTRIBUTE,
+                             "`@[releases(.on_success)]` goes on a slice, in a method that returns "
+                             "a `Result` or an `Option`");
+            continue;
+        }
         const bool freed{theirs.ends_contents && theirs.on_success && !mine.on_success};
         const bool says{theirs.ends_contents && !freed &&
                         (theirs.invalidates || !mine.invalidates)};

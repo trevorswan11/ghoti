@@ -2190,6 +2190,13 @@ auto region_slots::known_signature(const instance& fn) -> stdx::option<const sig
     return *regions;
 }
 
+auto region_slots::may_fail(const types::type& type) const -> bool {
+    const auto of{c_.nominal_of(type)};
+    if (!of || !of->creator || !c_.is_prelude_source(*of->owner)) { return false; }
+    const auto& name{of->creator->source_name};
+    return name == "Result" || name == "Option";
+}
+
 auto region_slots::describe_borrows(const instance& fn) -> stdx::option<std::string> {
     const auto known{known_signature(fn)};
     if (!known) { return stdx::none; }

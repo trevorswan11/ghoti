@@ -221,6 +221,8 @@ class region_slots {
                                                 const signature_regions& required)
         -> stdx::option<region_misfit>;
     // The parameters the result of `fn` borrows from, as `` `x` or `y` ``
+    // Whether a value of `type` is a `Result` or an `Option`
+    [[nodiscard]] auto may_fail(const types::type& type) const -> bool;
     [[nodiscard]] auto describe_borrows(const instance& fn) -> stdx::option<std::string>;
 
   private:

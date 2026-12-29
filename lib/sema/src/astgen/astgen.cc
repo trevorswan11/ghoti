@@ -341,8 +341,9 @@ auto generator::check_releases(const stdx::option<ast::attribute_list>& on,
                                bool                                     is_param,
                                bool                                     is_slice) -> void {
     if (!on) { return; }
-    if (const auto marked{on->find(ast::attribute_kind::RELEASES)}) {
-        check_on_success(*marked, is_param);
+    // A parameter's is checked with its type
+    if (const auto marked{on->find(ast::attribute_kind::RELEASES)}; marked && !is_param) {
+        check_on_success(*marked, false);
     }
     if (given && given->is_mutable_ref()) { return; }
     for (const auto kind : {ast::attribute_kind::RELEASES, ast::attribute_kind::INVALIDATES}) {
@@ -369,12 +370,12 @@ auto generator::ending_flags(const stdx::option<ast::attribute_list>& on) -> u32
     return flags::PARAM_ENDS_CONTENTS | (releases->args.empty() ? 0U : flags::PARAM_ON_SUCCESS);
 }
 
-auto generator::check_on_success(const ast::attribute& marked, bool is_param) -> void {
+auto generator::check_on_success(const ast::attribute& marked, bool may_be_slice) -> void {
     if (marked.args.empty()) { return; }
     const auto arg{marked.args.front()};
     const bool known{arg.is<ast::implicit_access_expr>() &&
                      name_of(ast_.get_as<ast::implicit_access_expr>(arg).member) == "on_success"};
-    if (known && is_param) { return; }
+    if (known && may_be_slice) { return; }
     report(location_of(known ? ast::node_id{marked.name} : ast::node_id{arg}),
            sema::error::ILLEGAL_ATTRIBUTE,
            "{}",

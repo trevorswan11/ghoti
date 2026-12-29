@@ -280,6 +280,8 @@ struct path_state {
     // The outcomes that may have happened, and what each local says of them
     loan_set                                       open;
     ankerl::unordered_dense::map<inst_id, verdict> verdicts;
+    // The borrows a parameter holds whose memory was freed and nothing stored in its place since
+    loan_set dangling;
 
     [[nodiscard]] auto operator==(const path_state&) const -> bool = default;
 };
@@ -320,6 +322,7 @@ join(const verdict& a, const loan_set& a_open, const verdict& b, const loan_set&
         return entry.second.says_nothing();
     });
     add_loans(a->open, b->open);
+    add_loans(a->dangling, b->dangling);
     for (const auto& [local, slots] : b->held) {
         auto& mine{a->held[local]};
         if (mine.size() < slots.size()) { mine.resize(slots.size()); }
@@ -444,6 +447,7 @@ class borrow_check {
         receive(in);
         if (auto end{walk(body, std::move(in)).state}) {
             state_ = std::move(*end);
+            if (!body.empty()) { note_verdict(body.back(), {}); }
             note_lent();
         }
         if (a_.fn_) { a_.comp_.set_borrows(*a_.fn_, std::move(own_borrows_)); }
@@ -528,19 +532,12 @@ class borrow_check {
         }
     }
 
-    // Whether a value of `type` is a `Result` or an `Option`
-    [[nodiscard]] auto may_fail(const types::type& type) const -> bool {
-        const auto of{a_.comp_.nominal_of(type)};
-        if (!of || !of->creator || !a_.comp_.is_prelude_source(*of->owner)) { return false; }
-        const auto& name{of->creator->source_name};
-        return name == "Result" || name == "Option";
-    }
-    // Whether one is that, a `bool`, or a borrow of either that can't change it
+    // Whether a `type` may be a failure or `false`, or is a borrow of one that can't change it
     [[nodiscard]] auto may_say(const types::type& type) const -> bool {
         const auto borrow{type.get_data().as_opt<types::reference>()};
         if (borrow && !type.is_constant()) { return false; }
         const auto& of{borrow ? borrow->underlying : type};
-        return of.get_kind() == types::type_kind::BOOL || may_fail(of);
+        return of.get_kind() == types::type_kind::BOOL || regions_.may_fail(of);
     }
 
     // Whether the slot that `parts` lead to is of a slice, or of a field that is one
@@ -612,7 +609,7 @@ class borrow_check {
     auto check_on_success(const comp::signature_regions::parameter& param) -> void {
         const auto gives{given_type()};
         const bool slice{param.type && param.type->get_kind() == types::type_kind::SLICE};
-        const bool tells{gives && may_fail(*gives)};
+        const bool tells{gives && regions_.may_fail(*gives)};
         if (slice && tells) { return; }
         a_.comp_.report_borrow(
             a_.u_,
@@ -1636,7 +1633,9 @@ class borrow_check {
             !only_here([&](const meeting& other) { return holds_id(other.given); })) {
             return;
         }
-        for (auto& slot : path.value ? *path.value : slot_loans{}) { rename(slot, id); }
+        if (path.value) {
+            for (auto& slot : *path.value) { rename(slot, id); }
+        }
         for (auto& given : path.shapes) { rename(given, id); }
     }
     auto rename(loan_set& loans, u32 id) -> void {
@@ -3095,14 +3094,16 @@ class borrow_check {
 
     // Notes that what a parameter held and this body freed is given another value
     auto note_replaced(gsl::span<const place_base> bases) -> void {
-        for (auto& one : own_borrows_.released) {
-            for (const auto& base : bases) {
-                if (base.root != sig_->params[one.param].inst) { continue; }
-                one.replaced = one.replaced || std::ranges::any_of(base.slots, [&](const auto& s) {
-                                   return s && *s == one.slot;
-                               });
-            }
+        for (const auto& one : own_borrows_.released) {
+            const bool stored{std::ranges::any_of(bases, [&](const place_base& base) {
+                return base.root == sig_->params[one.param].inst &&
+                       std::ranges::contains(base.slots, stdx::option<u32>{one.slot});
+            })};
+            if (stored) { std::erase(state_.dangling, dangling_key(one)); }
         }
+    }
+    [[nodiscard]] static auto dangling_key(const body_borrows::held& one) -> u32 {
+        return (one.param << 8U) | one.slot;
     }
 
     // Has what `borrow` lends hold other memory where a call freed `ids` and stored something else
@@ -4091,11 +4092,17 @@ class borrow_check {
         }};
         for (auto& one : own_borrows_.released) {
             const auto id{released_.find(one.at)};
-            one.on_success = one.on_success && id != released_.end() && kept_on_failure(id->second);
+            const bool known{id != released_.end()};
+            one.on_success = one.on_success && known && kept_on_failure(id->second);
+            // Every way out that freed it has to have stored something else there
+            const bool here{known && state_.ended.contains(id->second)};
+            one.replaced =
+                one.replaced &&
+                (!here || !std::ranges::binary_search(state_.dangling, dangling_key(one)));
         }
         const auto gives{given_type()};
         for (const auto& param : sig_->params) {
-            if (!param.on_success || !gives || !may_fail(*gives)) { continue; }
+            if (!param.on_success || !gives || !regions_.may_fail(*gives)) { continue; }
             for (const auto& [id, how] : state_.ended) {
                 const auto& lent{loans_[id]};
                 if (!lent.region || lent.of.root != param.inst || kept_on_failure(id)) { continue; }
@@ -4776,6 +4783,11 @@ class borrow_check {
         const auto id{ending_now.front()};
         if (const auto& of{loans_[id].of}; freed.size() == 1 && loans_[id].region) {
             note_held(own_borrows_.released, of.root, of.path.front(), at);
+            for (const auto& one : own_borrows_.released) {
+                const bool same{of.root == sig_->params[one.param].inst &&
+                                slot_behind(of.path.front()) == one.slot};
+                if (same) { add_loans(state_.dangling, {dangling_key(one)}); }
+            }
             // Where its allocator borrows from the same region, that isn't gone with the memory
             if (loans_[id].origin) {
                 const auto [mark,
@@ -4798,10 +4810,8 @@ class borrow_check {
     }
 
     // Ends what the local that `memory` is holds, of `ids` that others may hold apart from it
-    auto bury(inst_id           at,
-              const argument&   memory,
-              const loan_set&   ids,
-              stdx::option<u32> unless) -> void {
+    auto bury(inst_id at, const argument& memory, const loan_set& ids, stdx::option<u32> unless)
+        -> void {
         const auto& p{memory.at};
         if (!p || p->through || p->raw || p->bases.size() != 1) { return; }
         const auto& base{p->bases.front()};
@@ -4812,8 +4822,7 @@ class borrow_check {
             if (std::erase((*held)[*slot], id) == 0) { continue; }
             auto gone{id};
             if (!buried_in_.contains(id)) {
-                const auto [known, fresh]{
-                    buried_.try_emplace(id, static_cast<u32>(loans_.size()))};
+                const auto [known, fresh]{buried_.try_emplace(id, static_cast<u32>(loans_.size()))};
                 gone = known->second;
                 if (fresh) {
                     auto copy{loans_[id]};
@@ -4832,7 +4841,7 @@ class borrow_check {
         if (sig_->params[index].ends_contents || !unmarked_.insert(param).second) { return; }
         const auto name{a_.record(param).str_field()};
         const auto gives{given_type()};
-        const bool tells{on_success && gives && may_fail(*gives)};
+        const bool tells{on_success && gives && regions_.may_fail(*gives)};
         const auto mark{tells ? "@[releases(.on_success)]" : "@[releases]"};
         auto       fixes{marking_fixes(param)};
         for (auto& fix : fixes) {

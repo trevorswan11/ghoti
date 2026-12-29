@@ -338,16 +338,16 @@ pub const AllocatorVTable = interface {
         const T = std.meta.Elem(@TypeOf(mem));
         comptime require_plain(T);
         let ret_addr = @returnAddress();
-        let resized = @sliceFromPtr(mem.ptr, new_len);
         if (new_len == 0uz) {
+            let empty = @sliceFromPtr(mem.ptr, 0uz);
             self.free_with_ret_addr(mem, ret_addr);
-            return .some(resized);
+            return .some(empty);
         }
         if (mem.len == 0uz) {
             return .none;
         }
         if comptime (@sizeOf(T) == 0) {
-            return .some(resized);
+            return .some(@sliceFromPtr(mem.ptr, new_len));
         }
         let .{ |new_size|, |new_size_overflowed| } = @mulWithOverflow(@sizeOf(T), new_len);
         if (new_size_overflowed) {
@@ -356,7 +356,8 @@ pub const AllocatorVTable = interface {
         let .{ |old_size|, |overflowed| } = @mulWithOverflow(@sizeOf(T), mem.len);
         @assert(!overflowed, "Attempt to resize overflowed allocation");
         let raw = @sliceFromPtr(@ptrCast(^mut u8, mem.ptr), old_size);
-        return if (self.raw_resize(raw, .of(T), new_size, ret_addr)) .some(resized) else .none;
+        if (!self.raw_resize(raw, .of(T), new_size, ret_addr)) return .none;
+        return .some(@sliceFromPtr(mem.ptr, new_len));
     };
 
     /// Attempt to expand or shrink memory, allowing the allocator to move it
@@ -720,6 +721,17 @@ test Allocator "crosses threads as a handle" {
         bytes = a.realloc(bytes, 128)?;
         testing.expect_equal(bytes[0], 7)?;
         a.free(bytes);
+    }
+
+    test Allocator "refuses to grow in place at compile time, and keeps the memory" {
+        const kept = comptime blk: {
+            let a = std.heap.comptime_allocator;
+            let bytes = a.alloc(u8, 4).unwrap();
+            bytes[3] = 7;
+            let refused = a.resize(bytes, 8) == .none;
+            break :blk refused and bytes[3] == 7;
+        };
+        testing.expect(kept)?;
     }
 
     test Allocator "shrinking a sentinel slice to nothing releases the terminator" {
