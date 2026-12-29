@@ -27,6 +27,7 @@
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/regions.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/symbol_record.hh"
@@ -189,6 +190,26 @@ auto builtin_card(const mod::module_t& entry, source_location target) -> stdx::o
 }
 
 // A keyword, integer type or worded operator, described by the table shared with the docs site
+// What a region is, and what the list declaring it says it outlives
+auto region_card(const mod::module_t& entry, source_location target) -> stdx::option<hover_card> {
+    const region_table table{std::string_view{entry.source}};
+    if (const auto name{table.reserved_at(target)}) {
+        return hover_card{.code = fmt::format("'{}", *name),
+                          .doc  = fmt::format("The region of {}.", reserved_region_doc(*name))};
+    }
+    const auto region{table.declared_at(target)};
+    if (!region) { return stdx::none; }
+    const auto uses{region->uses.size()};
+    return hover_card{
+        .code = region->bounds.empty()
+                    ? fmt::format("'{}", region->name)
+                    : fmt::format("'{}: '{}", region->name, fmt::join(region->bounds, " + '")),
+        .doc  = fmt::format("A region, named in {} place{}. What borrows from it lasts no longer "
+                            "than the memory it stands for.",
+                            uses,
+                            uses == 1 ? "" : "s")};
+}
+
 auto keyword_card(const mod::module_t& entry, source_location target) -> stdx::option<hover_card> {
     const auto token{token_at(std::string_view{entry.source}, target)};
     if (!token) { return stdx::none; }
@@ -1171,6 +1192,7 @@ auto hover_at(const hover_context& context, const mod::module_t& module, source_
                 operator_card(*context.manager, context.ctx->user_type_names, module, target)}) {
             return op;
         }
+        if (auto region{region_card(module, target)}) { return region; }
         return keyword_card(module, target);
     }()};
     if (!card) { return stdx::none; }

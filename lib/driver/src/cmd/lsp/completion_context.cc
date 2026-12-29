@@ -53,6 +53,30 @@ using syntax::token_type_t;
     }
 }
 
+// Whether a `'` right after `before` starts a region some list declares, rather than a character
+[[nodiscard]] auto names_region(gsl::span<const syntax::token_t> before,
+                                const syntax::token_t&           quote) -> bool {
+    if (before.empty()) { return false; }
+    const auto& last{before.back()};
+    switch (last.type) {
+    case token_type_t::BW_AND:
+    case token_type_t::RBRACKET:
+    case token_type_t::PLUS:
+    case token_type_t::WHERE:    return true;
+    case token_type_t::COLON:
+    case token_type_t::COMMA:
+        // `<'b: 'a>` and `<'a, 'b>`, where a value would follow anything but a region
+        return before.size() > 1 && before[before.size() - 2].type == token_type_t::REGION;
+    case token_type_t::LT: {
+        // `Words<'a>`, which a comparison has spaces around, unless the list declares its own
+        const bool joined{last.line == quote.line && last.column + 1 == quote.column};
+        const auto of{before.size() > 1 ? before[before.size() - 2].type : token_type_t::END};
+        return joined && of == token_type_t::IDENT;
+    }
+    default: return false;
+    }
+}
+
 // Whether a `.` written after `token` reads a member of what `token` ends
 [[nodiscard]] auto ends_receiver(const syntax::token_t& token) -> bool {
     switch (token.type) {
@@ -305,6 +329,12 @@ auto completion_context_at(std::string_view source, source_location target) -> c
         // Digits after a `.` are a tuple element's index, a member like any other
         const bool index{token.type == token_type_t::INT_10 && !before.empty() &&
                          before.back().type == token_type_t::DOT};
+        const bool quote{token.slice.starts_with('\'') && start + 1 == word_start};
+        if (quote && names_region(before, token)) {
+            context.place = completion_place::REGION;
+            --context.replaced.start.column;
+            return context;
+        }
         if (!index && swallows(token, start, cursor)) {
             context.place = completion_place::NOWHERE;
             const bool quoted{token.slice.front() == '"'};

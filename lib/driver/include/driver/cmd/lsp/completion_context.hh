@@ -20,6 +20,7 @@ enum class completion_place : u8 {
     STRUCT_FIELD, // After a pattern's `.|` or a `with .{`'s `.`, naming the fields analysis noted
     TYPE,         // Where a type is written, as after the `:` of a declaration
     IMPORT_PATH,  // Inside the string of an `import`
+    REGION,       // After the `'` of a region that a type or a bound names
     NAME,         // Anywhere a bare name can go
 };
 

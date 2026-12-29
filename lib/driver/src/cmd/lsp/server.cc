@@ -1,4 +1,5 @@
 #include "driver/cmd/lsp/server.hh"
+#include "driver/cmd/lsp/regions.hh"
 
 #include <algorithm>
 #include <chrono>
@@ -1027,7 +1028,7 @@ auto lsp_server::handle_initialize(lsp::json_view message) -> lsp::request_resul
         {"documentSymbolProvider", true},
         {"workspaceSymbolProvider", true},
         {"completionProvider",
-         {{"triggerCharacters", lsp::json::array({".", "@", "\"", ":"})},
+         {{"triggerCharacters", lsp::json::array({".", "@", "\"", ":", "'"})},
           {"resolveProvider", true}}},
         {"codeActionProvider",
          {{"codeActionKinds",
@@ -1625,15 +1626,25 @@ auto lsp_server::handle_references(lsp::json_view message, lsp::analysis_snapsho
     const auto at{TRY(query_target(message, snap))};
     if (!at) { return lsp::json{}; }
 
-    const auto definition{lsp::definition_location_at(snap.manager(), *at->module, at->target)};
-    if (!definition) { return lsp::json{}; }
-
-    // A name with no symbol, like `.len`, is only itself
     const bool declarations{
         message.member("params").member("context").value("includeDeclaration", false)};
     location_writer location_of{snap};
     auto            locations = lsp::json::array();
-    const auto      symbol{lsp::symbol_at(snap.manager(), *at->module, at->target)};
+    const auto definition{lsp::definition_location_at(snap.manager(), *at->module, at->target)};
+    if (!definition) {
+        const lsp::region_table table{std::string_view{at->module->source}};
+        const auto              region{table.declared_at(at->target)};
+        const auto              written{table.written_at(at->target)};
+        if (written.empty()) { return lsp::json{}; }
+        for (const auto& span : written) {
+            if (!declarations && region && span == region->at) { continue; }
+            locations.push_back(location_of({at->module->path, span}));
+        }
+        return locations;
+    }
+
+    // A name with no symbol, like `.len`, is only itself
+    const auto symbol{lsp::symbol_at(snap.manager(), *at->module, at->target)};
     if (!symbol) {
         if (declarations) { locations.push_back(location_of(*definition)); }
         return locations;
@@ -1674,11 +1685,27 @@ auto lsp_server::handle_implementation(lsp::json_view message, lsp::analysis_sna
     return locations;
 }
 
+auto lsp_server::renamed_region(const mod::module_t& module, source_location target) const
+    -> lsp::request_result<stdx::option<lsp::region_rename>> {
+    auto found{lsp::region_rename_at(module, target)};
+    if (!found) { return lsp::request_failed(std::move(found.error())); }
+    if (*found && !is_editable(module.path)) {
+        return lsp::request_failed("The region is declared in a file outside the workspace");
+    }
+    return std::move(*found);
+}
+
 auto lsp_server::handle_prepare_rename(lsp::json_view message, lsp::analysis_snapshot& snap)
     -> lsp::request_result<lsp::json> {
     PROFILE_FUNCTION();
     const auto at{TRY(query_target(message, snap))};
     if (!at) { return lsp::json{}; }
+    if (const auto region{TRY(renamed_region(*at->module, at->target))}) {
+        return lsp::json{
+            {"range", lsp::range_of(region->origin, at->module->source)},
+            {"placeholder", region->name},
+        };
+    }
 
     const auto target{
         lsp::rename_target_at(snap.manager(),
@@ -1702,6 +1729,16 @@ auto lsp_server::handle_rename(lsp::json_view message, lsp::analysis_snapshot& s
 
     const auto new_name{message.member("params").member("newName").get_as_opt<std::string>()};
     if (!new_name) { return lsp::invalid_params("a rename's newName is a string"); }
+    if (const auto region{TRY(renamed_region(*at->module, at->target))}) {
+        auto edits{lsp::region_rename_edits(*at->module, *region, *new_name)};
+        if (!edits) { return lsp::request_failed(std::move(edits.error())); }
+        std::vector<text_replacement> replacements;
+        for (auto& edit : *edits) {
+            replacements.emplace_back<text_replacement>(
+                {.at = edit.at, .text = std::move(edit.text)});
+        }
+        return workspace_edit(snap, replacements, stdx::none);
+    }
     if (auto invalid{lsp::invalid_new_name(*new_name)}) {
         return lsp::request_failed(std::move(*invalid));
     }
