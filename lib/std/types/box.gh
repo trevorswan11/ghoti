@@ -168,7 +168,7 @@ impl(D: type) std.Drop for ErasedBox(D) {
     };
 }
 
-impl(D: type, T: type) std.ErasedFrom(ValueBox(T)) for ErasedBox(D) {
+impl(D: type, T: type) std.ErasedFrom(ValueBox(T)) for ErasedBox(D) where (erased_.is_erasable(T)) {
     pub const erase = fn(from: ValueBox(T)): ErasedBox(D) {
         let allocator = from.allocator;
         return .of(allocator, (move from).into_owned_ptr());
@@ -442,6 +442,72 @@ test Box "owns a closure with what it captured" {
 @[testing] const viewing = fn(side: &u32): std.Result(Box(dyn Shape), AllocError) {
     return .ok(Box(Viewed).new(testing.allocator, .{ .side = side })?);
 };
+
+@[testing, must_release] const Job = struct {
+    id: u32,
+
+    @[releases] const end = fn(self): void {};
+};
+
+@[testing] impl Shape for Job {
+    const area = fn(&self): u32 {
+        return self.id;
+    };
+
+    const grow = fn(&mut self): void {};
+}
+
+/// A shape that has to be released only for what it holds
+@[testing] const Batch = struct { job: Job };
+
+@[testing] impl Shape for Batch {
+    const area = fn(&self): u32 {
+        return self.job.id;
+    };
+
+    const grow = fn(&mut self): void {};
+}
+
+/// A box whose value nothing made, as `new` can't take one that has to be released
+@[testing] const unmade = fn(comptime T: type): Box(T) {
+    return .from_owned_ptr(testing.allocator, testing.allocator.create(T).unwrap());
+};
+
+test Box "of a `dyn` takes nothing that must be released" {
+    testing.expect_equal(
+        @compileErrors({
+            let hidden: Box(dyn Shape) = unmade(Job);
+        }),
+        &.{ .type_mismatch },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            let hidden: Box(dyn Shape) = unmade(Batch);
+        }),
+        &.{ .type_mismatch },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            _ = Box(dyn Shape).new(testing.allocator, Point{});
+        }),
+        &.{},
+    )?;
+
+    // The impl isn't there for one, so code that asks for it is told no
+    comptime testing.expect(@implements(Box(dyn Shape), std.ErasedFrom(Box(Point))))?;
+    comptime testing.expect(!@implements(Box(dyn Shape), std.ErasedFrom(Box(Job))))?;
+    comptime testing.expect(!@implements(Box(dyn Shape), std.ErasedFrom(Box(Batch))))?;
+    comptime testing.expect(!@implements(std.Arc(dyn Shape), std.ErasedFrom(std.Arc(Batch))))?;
+}
+
+test Box "converts to a `dyn` one as the success of a result" {
+    const make = fn(side: u32): std.Result(Box(dyn Shape), AllocError) {
+        return Box(Aligned).new(testing.allocator, .{ .side = @splat(side) })?;
+    };
+
+    let shape = make(3)?;
+    testing.expect_equal(shape.get().area(), 6)?;
+}
 
 test Box "of a `dyn` goes no further than what its value borrows" {
     const Held = struct { shape: Box(dyn Shape) };

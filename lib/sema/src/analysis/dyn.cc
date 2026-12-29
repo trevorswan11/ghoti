@@ -1258,6 +1258,18 @@ auto dyn_objects::builtin_value_table(gsl::span<const ref> args, const source& s
         const auto& pool{a_.comp_.constants()};
         return operand{TRY(a_.value_table_of(*types::pointee_of(*pool.value_at(*held).type), src))};
     }
+    // One over a global names its vtable, which knows the type of its object
+    if (const auto known{a_.is_comptime() ? a_.comptime_value(object) : stdx::none}) {
+        const auto  fixed{known_as<ip::dyn_value>(a_.comp_.constants(), *known)};
+        const auto& tables{comp::dyn{a_.comp_}.root_source().dyn_vtables};
+        const auto  made{
+            fixed ? std::ranges::find(tables, fixed->vtable_symbol, &mod::dyn_vtable::symbol)
+                  : tables.end()};
+        if (made != tables.end() && made->object) {
+            return operand{TRY(a_.value_table_of(
+                a_.comp_.constants().type_at(made->object->get_ip_index()), src))};
+        }
+    }
     TRY(a_.require_runtime(src));
     auto& table{*TRY(a_.comp_.prelude_type("ValueTable", a_.u_, src))};
     auto& to_table{a_.comp_.ctx().get_pointer(types::mut::CONSTANT, table)};
@@ -1299,11 +1311,11 @@ auto dyn_objects::erase_owner(const operand& op, types::type& target, const sour
     ASSERT(index && a_.comp_.constants().is_type(*index), "`builtin.ErasedFrom(T)` is a type");
     const auto applied{
         TRY(comp::impls{a_.comp_}.impl_for(target, a_.comp_.constants().type_at(*index)))};
-    if (!applied) { return stdx::option<operand>{}; }
 
+    // An impl leaves such a value out by its bounds, so this is told whether there is one or not
     auto& ctx{a_.comp_.ctx()};
     auto& value{*ctx.pool.value_type(a_.comp_.constants().type_at(held.front()->get_ip_index()))};
-    if (ctx.must_release_types.contains(&value)) {
+    if (TRY(comp::drops{a_.comp_}.must_release(value))) {
         return a_.comp_.report(
             a_.u_,
             src,
@@ -1314,6 +1326,7 @@ auto dyn_objects::erase_owner(const operand& op, types::type& target, const sour
                         ctx.type_display_name(target),
                         ctx.type_display_name(from)));
     }
+    if (!applied) { return stdx::option<operand>{}; }
     if (object) {
         auto& iface{wanted.get_data().as<types::dyn_t>().interface};
         if (!TRY(comp::impls{a_.comp_}.impl_for(value, iface))) {

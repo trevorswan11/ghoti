@@ -500,6 +500,13 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     if (auto fat{TRY(dyn_objects{*this}.coerce_to_dyn(op, target, src))}) {
         return std::move(*fat);
     }
+    // An owner of a value becomes one of the `dyn` it can be
+    if (from.get_kind() == types::type_kind::STRUCT &&
+        target.get_kind() == types::type_kind::STRUCT) {
+        if (auto erased{TRY(dyn_objects{*this}.erase_owner(op, target, src))}) {
+            return std::move(*erased);
+        }
+    }
     if (from.get_kind() == types::type_kind::ENUM && target.get_kind() == types::type_kind::ENUM &&
         types::is_enum_widenable(from, target)) {
         return operand{TRY(synthesized{*this}.widen_enum(op, target, src))};
@@ -1225,14 +1232,6 @@ auto analyzer::coerce_to(const operand&  op,
         target.get_kind() != types::type_kind::POINTER) {
         const auto read{TRY(read_through_reference(op, src))};
         return coerce_to(read, target, src, site);
-    }
-
-    // An owner of a value becomes one of the `dyn` it can be
-    if (from.get_kind() == types::type_kind::STRUCT &&
-        target.get_kind() == types::type_kind::STRUCT) {
-        if (auto erased{TRY(dyn_objects{*this}.erase_owner(op, target, src))}) {
-            return std::move(*erased);
-        }
     }
 
     // Functions as values arrive with erased callables and closures

@@ -375,7 +375,7 @@ impl(D: type) std.Drop for ErasedWeak(D) {
     };
 }
 
-impl(D: type, T: type) std.ErasedFrom(ValueArc(T)) for ErasedArc(D) {
+impl(D: type, T: type) std.ErasedFrom(ValueArc(T)) for ErasedArc(D) where (erased_.is_erasable(T)) {
     pub const erase = fn(from: ValueArc(T)): ErasedArc(D) {
         let inner = from.inner;
         std.mem.forget_unchecked(move from);
@@ -383,7 +383,10 @@ impl(D: type, T: type) std.ErasedFrom(ValueArc(T)) for ErasedArc(D) {
     };
 }
 
-impl(D: type, T: type) std.ErasedFrom(ValueWeak(T)) for ErasedWeak(D) {
+impl(
+    D: type,
+    T: type
+) std.ErasedFrom(ValueWeak(T)) for ErasedWeak(D) where (erased_.is_erasable(T)) {
     pub const erase = fn(from: ValueWeak(T)): ErasedWeak(D) {
         let inner = from.inner;
         std.mem.forget_unchecked(move from);

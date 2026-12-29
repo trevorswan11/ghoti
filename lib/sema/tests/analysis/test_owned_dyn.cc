@@ -69,6 +69,9 @@ TEST_CASE("An owner converts to one of the `dyn` it can be wherever that is want
              "let h: Held = .{ .s = move own }; _ = h.s.get().area();",
              "let give = fn(from: Own(Square)): OwnDyn(dyn Shape) { return move from; }; "
              "take(give(move own));",
+             // As the success that a result is given bare
+             "let give = fn(from: Own(Square)): builtin.Option(OwnDyn(dyn Shape)) { return move "
+             "from; }; _ = give(move own);",
          }) {
         CAPTURE(use);
         CHECK(raised(fmt::format("pub const run = fn(): void {{ {}{} }};", MADE, use)).empty());
@@ -83,6 +86,11 @@ TEST_CASE("An owner converts only to what its value is") {
         raised("@[move_only] const Other = fn(comptime T: type): type { return struct { ptr: ^mut "
                "T }; }; pub const run = fn(own: Other(Square)): void { take(move own); };") ==
         mismatch);
+    // Nor for what only holds one, which has to be released for it
+    CHECK(
+        raised("@[must_release] const Job = struct { side: u32 }; const Batch = struct { job: Job "
+               "}; impl Shape for Batch { pub const area = fn(&self): u32 { return self.job.side; "
+               "}; } pub const run = fn(own: Own(Batch)): void { take(move own); };") == mismatch);
     // Nothing could ask for the release of a value no one knows the type of
     CHECK(
         raised("@[must_release] const Job = struct { side: u32, @[releases] pub const end = "
@@ -94,6 +102,9 @@ TEST_CASE("An owner converts only to what its value is") {
 TEST_CASE("An erased owner holds what its value borrows") {
     const auto outlived{std::vector{error::BORROW_OUTLIVED}};
     CHECK(raised("pub const give = fn(): OwnDyn(dyn Shape) { let n = 1u32; "
+                 "let own: Own(View) = .holding(.{ .side = &n }); return move own; };") ==
+          outlived);
+    CHECK(raised("pub const give = fn(): builtin.Option(OwnDyn(dyn Shape)) { let n = 1u32; "
                  "let own: Own(View) = .holding(.{ .side = &n }); return move own; };") ==
           outlived);
     // By way of an argument too, whose call the conversion isn't

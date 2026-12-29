@@ -739,7 +739,15 @@ auto entry::analyze_unused(inst_id inst) -> result<operand> {
                                fixes());
     }
 
-    const auto call{as_inst(d.un.operand)};
+    // `comptime f()` is as much a call of `f`
+    auto call{as_inst(d.un.operand)};
+    while (call && a_.mod().tag_of(*call) == tag::block_comptime) {
+        auto rec{a_.record(*call)};
+        rec.skip_str();
+        const auto body{rec.body_field()};
+        const bool yields{!body.empty() && a_.mod().tag_of(body.back()) == tag::yield};
+        call = yields ? as_inst(a_.mod().data_of(body.back()).un.operand) : stdx::none;
+    }
     const auto callee{call ? a_.callees_.find(*call) : a_.callees_.end()};
     if (callee != a_.callees_.end() && comp::entry{a_.comp_}.is_discardable(*callee->second)) {
         return a_.void_value();

@@ -57,6 +57,15 @@ TEST_CASE("A value table is known at compile time where the `dyn` is") {
     CHECK(holds("const measure = fn(): usize { let b = 3u8; let d: &dyn Named = &b; "
                 "return @valueTable(d).size + @valueTable(d).align; }; "
                 "return if (comptime (measure() == 2)) 7 else 1;"));
+    // One over a global, which knows its object by the vtable alone
+    CHECK(helpers::compile_and_run(fmt::format(
+              "{}const kept: u8 = 3; const over: ^dyn Named = ^kept; const size = @valueTable(over)"
+              ".size; pub const main = fn(): i32 {{ return if (size == 1) 7 else 1; }};",
+              PRELUDE)) == 7);
+    // A read-only pointer gives a read-only reference to the same object
+    CHECK(
+        holds("const area = fn(): i32 { let b = 3u8; let p: ^dyn Named = ^b; let d: &dyn Named = "
+              "@refFromPtr(p); return d.name(); }; return if (comptime (area() == 3)) 7 else 1;"));
 }
 
 } // namespace ghoti::tests

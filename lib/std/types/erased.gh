@@ -12,9 +12,14 @@ pub const is_erased = fn(comptime T: type): bool {
     return std.mem.is_object(T);
 };
 
-/// Refuses to hide a `T` that must be released, which nothing would then be told to do.
+/// Whether a `T` can be owned as a `dyn`, which can't tell anyone that it has to be released.
+pub const is_erasable = fn(comptime T: type): bool {
+    return !@implements(T, std.MustRelease);
+};
+
+/// Refuses a `T` that isn't erasable, saying why.
 pub const require_erasable = fn(comptime T: type): void {
-    if comptime (@implements(T, std.MustRelease)) {
+    if comptime (!is_erasable(T)) {
         @compileError(
             "`" ++ @typeName(T) ++
                 "` has to be released, which a `dyn` can't tell anyone, so nothing can own one as a `dyn`",

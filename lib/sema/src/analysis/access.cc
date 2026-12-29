@@ -1433,7 +1433,9 @@ auto analyzer::reborrowed_dyn(ref operand_ref, u32 bits, bool is_pointer, const 
         !known_is<ip::dyn_value>(comp_.constants(), *known)) {
         return stdx::option<operand>{};
     }
-    const bool writes{(bits & flags::MUT) != 0 && (bits & flags::POLY) == 0};
+    // `@refFromPtr` is as mutable as what it is given
+    const bool writes{(bits & flags::MUT) != 0 && (bits & flags::POLY) == 0 &&
+                      ((bits & flags::LENIENT) == 0 || !from.is_constant())};
     // What can only be read is reported where any other is
     if (writes && from.is_constant()) { return stdx::option<operand>{}; }
     const auto mut{(bits & flags::POLY) != 0 ? types::mut::POLY
