@@ -389,9 +389,9 @@ class generator {
     [[nodiscard]] auto given_regions(ref named, gsl::span<const ast::region_name> args, source src)
         -> ref;
     // Checks the regions a `where` clause names, keeping its bounds on an outer list's
-    auto lower_region_bounds(const std::vector<ast::where_item>&   items,
-                             const std::vector<ast::region_param>& own,
-                             stdx::option<region_scope_id>         scope) -> void;
+    [[nodiscard]] auto lower_region_bounds(const std::vector<ast::where_item>&   items,
+                                           const std::vector<ast::region_param>& own)
+        -> region_requirements;
 
     // astgen.cc: modules, declarations, namespaces
     auto lower_roots() -> void;

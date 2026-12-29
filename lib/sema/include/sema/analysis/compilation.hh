@@ -330,6 +330,14 @@ class compilation {
     [[nodiscard]] auto comptime_read() const noexcept -> const comptime_reads& {
         return comptime_read_;
     }
+    // Analyzes the body of `fn` now, for a caller that needs what it finds. False when it can't be
+    [[nodiscard]] auto settle_body(instance& fn) -> bool {
+        // Only a body the program has is emitted, which a check of a generic's bounds isn't
+        const bool wanted{fn.queued && checking_bounds_ == 0 && !probing()};
+        if (!wanted || fn.comptime_only || fn.sealed) { return body_analyzed(fn); }
+        if (!body_analyzed(fn)) { DISCARD(analyze_body(fn)); }
+        return true;
+    }
     [[nodiscard]] auto is_prelude(const unit& u) const noexcept -> bool {
         return prelude_unit_ && u.index == *prelude_unit_;
     }
@@ -1094,6 +1102,8 @@ class compilation {
         signatures_;
     // The methods whose comparison waits for the end of the analysis
     std::vector<method_twin> twins_;
+    // Functions whose own bodies decide whether they fit where they were given
+    std::vector<given_function> given_functions_;
     // The targets each written derive matched, whether or not their fields could take it
     ankerl::unordered_dense::set<impl_key, impl_key_hash> derived_matches_;
     // Impls whose target failed or lacks shape (match no type) in discovery order, for rollback

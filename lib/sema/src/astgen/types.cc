@@ -662,9 +662,6 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
     if (param.is_pack) { bits |= flags::PARAM_PACK; }
     if (param.is_written) { bits |= flags::PARAM_WRITTEN; }
     if (!name) { bits |= flags::PARAM_DISCARDED; }
-    if (param.attributes && param.attributes->find(ast::attribute_kind::ESCAPING)) {
-        bits |= flags::PARAM_ESCAPING;
-    }
     // What `@TypeOf(x)` is shows only once it is evaluated
     const auto call{param.explicit_type &&
                             param.explicit_type->get_kind() == ast::explicit_type_kind::CALL
@@ -848,6 +845,7 @@ auto generator::lower_function(ast::node_id                             id,
 
     std::vector<inst_id>                          params;
     std::vector<std::pair<u32, std::vector<ref>>> impl_bounds;
+    std::vector<type_bound>                       param_regions;
     {
         const body_guard guard{*this, params};
         if (fn.self) {
@@ -899,7 +897,10 @@ auto generator::lower_function(ast::node_id                             id,
                 interfaces.emplace_back(named);
             }
             for (const auto& region : bound.regions) {
-                DISCARD(resolve_region(region, region_use::BOUND));
+                if (const auto found{resolve_region(region, region_use::BOUND)}) {
+                    param_regions.emplace_back<type_bound>(
+                        {.param = bound.param_index, .outlives = *found});
+                }
             }
             impl_bounds.emplace_back(bound.param_index, std::move(interfaces));
         }
@@ -908,9 +909,12 @@ auto generator::lower_function(ast::node_id                             id,
     const auto                        ret{type_body(fn.explicit_return_type)};
     const auto                        where{where_bodies(fn.where_clause)};
     std::vector<std::vector<inst_id>> return_bound;
-    lower_region_bounds(fn.where_clause, fn.region_params, regions.scope);
+    auto                              needs{lower_region_bounds(fn.where_clause, fn.region_params)};
+    std::ranges::move(param_regions, std::back_inserter(needs.types));
     for (const auto& region : fn.return_regions) {
-        DISCARD(resolve_region(region, region_use::BOUND));
+        if (const auto found{resolve_region(region, region_use::BOUND)}) {
+            needs.result.emplace_back(*found);
+        }
     }
     for (const auto iface : fn.return_bound) {
         // An `impl Fn(...)` return constrains nothing a returned value is checked against
@@ -993,6 +997,7 @@ auto generator::lower_function(ast::node_id                             id,
     record.count(return_bound.size());
     for (const auto& bound : return_bound) { record.body_field(bound); }
     const auto func{add_pl(tag::func, record, id)};
+    out_.set_region_requirements(*as_inst(func), std::move(needs));
     if (regions.scope) {
         out_.set_declared_regions(*as_inst(func), *regions.scope);
         // A type constructor's regions belong to the type it makes, which may only hold pointers

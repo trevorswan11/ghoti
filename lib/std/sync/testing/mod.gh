@@ -477,7 +477,8 @@ const Shared = struct<'r> {
         let id = self.count;
         let carried: Carried(std.Option(@TypeOf(f))) = .{ .value = .some(move f) };
         let place: Carried(^mut Shared) = .{ .value = ^mut *self };
-        let started = std.thread.spawn(
+        // `explore` joins it before what `f` borrows can end
+        let started = std.thread.start(
             self.allocator,
             fn(): void |move mut carried, place, id| {
                 let shared = place.value;
@@ -599,8 +600,6 @@ const Carried = fn(comptime T: type): type {
 };
 
 impl(T: type) std.Send for Carried(T) {}
-
-impl(T: type) std.Owned for Carried(T) {}
 
 /// Active exploration state for the calling thread, or null outside `explore`.
 threadlocal let mut active: ^mut Shared = nullptr;
@@ -783,7 +782,7 @@ pub const VirtualThread = struct {
 };
 
 /// Handle passed to the `explore` body for spawning concurrent threads.
-pub const Run = struct {
+pub const Run = struct<'env> {
     shared: ^mut Shared,
 
     /// Spawns a thread running `f` under the explorer's scheduler.
@@ -791,8 +790,8 @@ pub const Run = struct {
     /// - As with `std.thread.Scope`, `f` may borrow values declared outside `explore`, but not
     ///   locals of the `explore` body.
     /// - The thread runs only when chosen by the scheduler.
-    pub const spawn = fn(&mut self, @[escaping] f: impl Fn(): void): VirtualThread where
-        @TypeOf(f): std.Send {
+    pub const spawn = fn(&mut self, f: impl Fn(): void): VirtualThread where
+        @TypeOf(f): std.Send + 'env {
         self.shared.record(me, .spawn);
         return .{ .id = self.shared.add(move f) };
     };
@@ -849,10 +848,10 @@ impl std.thread.Workers for VirtualWorkers {
 ///   allocations so leak checks can report them.
 /// - Memory orderings are not modeled; bugs requiring weaker-than-`seq_cst` ordering will
 ///   not be detected.
-pub const explore = fn(
+pub const explore = fn<'env>(
     allocator: Allocator,
     options: Options,
-    body: impl Fn(run: &mut Run): void,
+    body: impl Fn<'r>(run: &'r mut Run<'env>): void,
 ): std.Result(Explored, Failure) {
     let no_memory: Failure = .{
         .kind = .out_of_memory,
@@ -903,7 +902,7 @@ pub const explore = fn(
         .exhaustive => {},
     }
 
-    let first: Carried(&@TypeOf(body)) = .{ .value = &body };
+    let first: Carried(^@TypeOf(body)) = .{ .value = ^body };
     let mut outcome: std.Option(FailureKind) = .none;
     let mut message: []u8 = "";
     if (bad_replay) {
@@ -1023,7 +1022,12 @@ pub const explore = fn(
 };
 
 /// Spawns two threads that contend on `lock` and assert mutual exclusion.
-@[testing] const contend = fn(run: &mut Run, lock: &auto, inside: &mut u32, total: &mut u32): void {
+@[testing] const contend = fn<'e>(
+    run: &mut Run<'e>,
+    lock: &'e auto,
+    inside: &'e mut u32,
+    total: &'e mut u32,
+): void {
     inside = 0;
     total = 0;
     for (0..2) |_| {

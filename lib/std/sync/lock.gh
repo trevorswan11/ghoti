@@ -369,12 +369,12 @@ test SpinBackend "makes of the mutex a lock that spins" {
 
     /// Spawns `threads` threads that each lock `mutex`, verify mutual exclusion, and increment
     /// `total`.
-    @[testing] const take_turns = fn(
-        run: &mut explorer.Run,
-        mutex: &Explored,
+    @[testing] const take_turns = fn<'e>(
+        run: &mut explorer.Run<'e>,
+        mutex: &'e Explored,
         threads: usize,
-        inside: &mut u32,
-        total: &mut u32,
+        inside: &'e mut u32,
+        total: &'e mut u32,
     ): void {
         inside = 0;
         total = 0;

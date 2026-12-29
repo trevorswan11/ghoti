@@ -120,6 +120,7 @@ auto compilation::declare_local(const unit& u, const instance& enclosing, local_
     // A local function's body is emitted once a runtime use needs it
     if (const auto fn{declared.as_opt<function_ref>()}) {
         fn->fn->local_name  = decl.name;
+        fn->fn->is_literal  = true;
         fn->fn->known_packs = decl.known_packs;
         defer_body(*fn->fn);
     }

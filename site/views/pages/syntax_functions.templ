@@ -198,7 +198,8 @@ qsort(buf.ptr, n, 1, less);  // Illegal, less uses ghoti's own` }
 		</li>
 		<li>Types and <code>const</code> values of the enclosing function are read directly rather than captured, since they are known at compile time</li>
 		<li>A closure that holds a reference into its enclosing function cannot be returned from it; list what it borrows as copies in its capture clause, <code>x</code> or <code>mut x</code>, to return it by its own type (an <code>auto</code> return)</li>
-		<li>A parameter marked <code>{ "@[escaping]" }</code>, as in <code>{ "fn(@[escaping] f: impl Fn(): void)" }</code>, is one the function keeps after its caller has returned, as <code>{ "std.thread.Scope.spawn" }</code> keeps a thread's closure. A closure written in the calling function and passed there may not capture that function's own locals or parameters by reference. What the calling function captured itself, from further out, is fine. A function that hands a parameter of its own on to an escaping one marks that parameter too</li>
+		<li>A region bounds what a parameter may borrow. <code>{ "fn(f: impl (Fn(): void + 'static))" }</code>, or <code>{ "where @TypeOf(f): 'static" }</code>, takes only a function whose captures live as long as the program, and <code>{ "+ 'a" }</code> one whose captures outlive <code>{ "'a" }</code>. <code>{ "where T: 'a" }</code> says the same of a type</li>
+		<li><code>{ "impl Fn<'s>(x: &'s T): auto" }</code> lends <code>x</code> { "for" } one call at a time, so the function given may not return what it borrows, or keep it in what it captured</li>
 		<li>The type of a closure is not known to the programmer</li>
 	</ul>
 	<pre>

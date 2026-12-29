@@ -1,0 +1,180 @@
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
+
+#include "helpers/analysis.hh"
+#include "helpers/common.hh"
+#include "helpers/sema.hh"
+#include "module/memory_loader.hh"
+#include "module/sema/error.hh"
+#include "sema/warnings.hh"
+#include "support/diagnostic.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+using sema::error;
+
+// A thread that may outlive its caller, and a scope that joins the ones it starts
+constexpr std::string_view PRELUDE{R"(
+const spawn = fn(f: impl Fn(): auto, n: u32 = 0): void where @TypeOf(f): 'static { _ = f; _ = n; };
+const Handle = fn<'s>(comptime R: type): type {
+    return struct { at: ^R, pub const join = fn(self): void { _ = self; }; };
+};
+const Scope = struct<'env> {
+    at: ^i32,
+    pub const spawn = fn<'s>(&'s mut self, f: impl Fn(): auto, n: u32 = 0): Handle<'s>(i32) where
+        @TypeOf(f): 'env { _ = f; _ = n; return .{ .at = nullptr }; };
+};
+const scope = fn<'env>(
+    body: impl Fn<'s>(s: &'s mut Scope<'env>): auto,
+): @typeInfo(@TypeOf(body)).function.return_type {
+    let mut s: Scope = .{ .at = nullptr };
+    return body(&mut s);
+};
+let GLOBAL: i32 = 1;
+)"};
+
+[[nodiscard]] auto warned(std::string_view source) -> std::vector<error> {
+    mod::memory_loader loader;
+    loader.add(helpers::TEST_FILENAME, fmt::format("{}{}\n", PRELUDE, source));
+    const auto found{helpers::diagnostics_of(
+        loader, helpers::TEST_FILENAME, {.regions_policy = sema::warning_level::WARN}, {})};
+    helpers::check_errors<sema::diagnostic>(found.errors);
+    std::vector<error> codes;
+    for (const auto& warning : found.warnings) {
+        const auto code{warning.get_error()};
+        if (code == error::BORROW_OUTLIVED || code == error::UNDECLARED_OUTLIVES) {
+            codes.emplace_back(code);
+        }
+    }
+    return codes;
+}
+
+auto refused(std::string_view body, error expected = error::UNDECLARED_OUTLIVES) -> void {
+    CAPTURE(body);
+    CHECK(warned(fmt::format("pub const test_body = fn(p: &i32): void {{ _ = p; {} }};", body)) ==
+          std::vector{expected});
+}
+
+auto accepted(std::string_view body) -> void {
+    CAPTURE(body);
+    CHECK(warned(fmt::format("pub const test_body = fn(p: &i32): void {{ _ = p; {} }};", body))
+              .empty());
+}
+
+} // namespace
+
+TEST_CASE("A `'static` bound takes what lives as long as the program") {
+    accepted("spawn(fn(): void {});");
+    accepted("let at = &GLOBAL; let name: []u8 = \"worker\"; "
+             "spawn(fn(): void |at, name| { _ = at; _ = name; });");
+    accepted("let n = 1i32; spawn(fn(): void |n| { _ = n; });");
+    refused("let n = 1i32; spawn(fn(): void |&n| { _ = n; });");
+    refused("let n = 1i32; let at = &n; spawn(fn(): void |at| { _ = at; });");
+    refused("spawn(fn(): void |p| { _ = p; });");
+    // With the default written, which no wrapper stands in for
+    refused("let n = 1i32; spawn(fn(): void |&n| { _ = n; }, 2);");
+}
+
+TEST_CASE("A function handing a parameter on asks for what the next one does") {
+    const auto wraps{[](std::string_view signature) {
+        return warned(fmt::format("const go = fn{} {{ spawn(g); }}; "
+                                  "pub const run = fn(): void {{ go(fn(): void |at = &GLOBAL| {{ _ "
+                                  "= at; }}); }};",
+                                  signature));
+    }};
+    CHECK(wraps("(g: impl Fn(): void): void") == std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(wraps("(g: impl Fn(): void): void where @TypeOf(g): 'static").empty());
+    CHECK(wraps("(g: impl (Fn(): void + 'static)): void").empty());
+}
+
+TEST_CASE("A bound on a type parameter holds for all that a value of it borrows") {
+    constexpr std::string_view KEEP{"const keep = fn(comptime T: type, v: T): void where T: "
+                                    "'static { _ = v; }; "};
+    CHECK(warned(fmt::format("{}pub const run = fn(x: &i32): void {{ keep(&i32, x); }};", KEEP)) ==
+          std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(
+        warned(fmt::format("{}pub const run = fn(): void {{ keep(&i32, &GLOBAL); keep(i32, 1); }};",
+                           KEEP))
+            .empty());
+    // As a method of the type that holds it
+    constexpr std::string_view BOX{"const Box = fn(comptime T: type): type { return struct { v: T, "
+                                   "pub const send = fn(self): void where T: 'static { _ = self; "
+                                   "}; }; }; "};
+    CHECK(warned(
+              fmt::format("{}pub const run = fn(x: &i32): void {{ let b: Box(i32) = .{{ .v = 1 }}; "
+                          "_ = &b; _ = x; }};",
+                          BOX))
+              .empty());
+    CHECK(
+        warned(fmt::format("{}const W = struct<'w> {{ at: &'w i32 }}; pub const run = fn(x: &i32): "
+                           "void {{ let b = Box(W){{ .v = .{{ .at = x }} }}; b.send(); }};",
+                           BOX)) == std::vector{error::UNDECLARED_OUTLIVES});
+}
+
+TEST_CASE("A scope's threads borrow what is declared outside it") {
+    accepted("let mut n = 0i32; scope(fn(s: &mut Scope): void |&mut n| { "
+             "_ = s.spawn(fn(): void |&mut n| { n += 1; }); });");
+    refused("scope(fn(s: &mut Scope): void { let mut n = 0i32; "
+            "_ = s.spawn(fn(): void |&mut n| { n += 1; }); });",
+            error::BORROW_OUTLIVED);
+    refused("scope(fn(s: &mut Scope): void { let mut n = 0i32; "
+            "_ = s.spawn(fn(): void |&mut n| { n += 1; }, 3); });",
+            error::BORROW_OUTLIVED);
+}
+
+TEST_CASE("What is lent for one call doesn't leave it") {
+    // By the result, by a capture, and by what a capture holds
+    refused("_ = scope(fn(s: &mut Scope): Handle(i32) { return s.spawn(fn(): void {}); });",
+            error::BORROW_OUTLIVED);
+    refused("let mut kept: builtin.Option(Handle(i32)) = .none; "
+            "scope(fn(s: &mut Scope): void |&mut kept| { kept = .some(s.spawn(fn(): void {})); });",
+            error::BORROW_OUTLIVED);
+    accepted("scope(fn(s: &mut Scope): void { let t = s.spawn(fn(): void {}); t.join(); });");
+    // The result borrows from elsewhere, which a closure has no way to write
+    accepted("let text: []u8 = \"ab\"; "
+             "let got = scope(fn(s: &mut Scope): []u8 |text| { _ = s; return text; }); _ = got;");
+}
+
+TEST_CASE("A closure called here keeps what its arguments borrow in what it captured") {
+    constexpr std::string_view SET{
+        "let mut best: []u8 = \"\"; let set = fn(x: []u8): void |&mut best| { best = x; }; "};
+    refused(fmt::format("{}{{ let b: [2]u8 = \"ab\"; set(b[..]); }} let c = best; _ = c;", SET),
+            error::BORROW_OUTLIVED);
+    accepted(fmt::format("{}let b: [2]u8 = \"ab\"; set(b[..]); let c = best; _ = c;", SET));
+    // Lent anew for each call, it can't be kept whoever makes the call
+    refused("let mut best: builtin.Option(&i32) = .none; "
+            "each(fn(x: &i32): void |&mut best| { best = .some(x); }); _ = best; };"
+            "const each = fn(g: impl Fn(x: &i32): void): void { let n = 1i32; g(&n);",
+            error::BORROW_OUTLIVED);
+    // A local of the closure itself is gone sooner still
+    refused(
+        "let mut best: builtin.Option(&i32) = .none; "
+        "let set = fn(): void |&mut best| { let n = 1i32; best = .some(&n); }; set(); _ = best;",
+        error::BORROW_OUTLIVED);
+}
+
+TEST_CASE("`: impl (I + 'a)` says what the result borrows") {
+    constexpr std::string_view SHOW{"const Show = interface { pub const show = fn(&self): i32; }; "
+                                    "const V = struct<'v> { at: &'v i32 }; "
+                                    "impl Show for V { pub const show = fn(&self): i32 { return "
+                                    "*self.at; }; } "};
+    const auto                 of{[&](std::string_view result) {
+        return warned(
+            fmt::format("{}pub const run = fn<'a, 'b>(x: &'a i32, y: &'b i32): impl (Show "
+                        "+ 'a) {{ _ = x; _ = y; return V{{ .at = {} }}; }};",
+                        SHOW,
+                        result));
+    }};
+    CHECK(of("x").empty());
+    CHECK(of("y") == std::vector{error::UNDECLARED_OUTLIVES});
+}
+
+} // namespace ghoti::tests

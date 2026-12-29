@@ -295,10 +295,9 @@ enum : u32 {
     PARAM_SELF             = 1U << 3,
     PARAM_DISCARDED        = 1U << 4,
     PARAM_WRITTEN          = 1U << 5,
-    PARAM_ESCAPING         = 1U << 6,
-    PARAM_RELEASES         = 1U << 7,
-    PARAM_INVALIDATES      = 1U << 8,
-    PARAM_ENDS_CONTENTS    = 1U << 9, // releases or invalidates, `self` included
+    PARAM_RELEASES         = 1U << 6,
+    PARAM_INVALIDATES      = 1U << 7,
+    PARAM_ENDS_CONTENTS    = 1U << 8, // releases or invalidates, `self` included
 
     // slice, range
     INCLUSIVE = 1U << 0,
@@ -503,10 +502,27 @@ struct region_bound {
     region_ref outlives;
 };
 
+// `where T: 'a` or `g: impl (I + 'a)`, on all that a value or a type borrows
+struct type_bound {
+    stdx::option<body_ref> subject{}; // the type's body, none for a parameter's own bound
+    u32                    param{0};  // which one that is, leaving `self` out
+    region_ref             outlives;
+};
+
+// What a function or an impl asks of regions beside its own list
+struct region_requirements {
+    std::vector<region_bound> regions{};
+    std::vector<type_bound>   types{};
+    std::vector<region_ref>   result{}; // what a `: impl (I + 'a)` result borrows
+
+    [[nodiscard]] auto empty() const noexcept -> bool {
+        return regions.empty() && types.empty() && result.empty();
+    }
+};
+
 // The regions a function, an aggregate or an impl declares
 struct region_scope {
-    std::vector<region_decl>  declared{};
-    std::vector<region_bound> bounds{};
+    std::vector<region_decl> declared{};
 };
 
 class module_t {
@@ -595,6 +611,10 @@ class module_t {
         -> const ankerl::unordered_dense::map<inst_id, region_scope_id>& {
         return declared_regions_;
     }
+    // What the function or impl `inst` asks of regions beside its own list
+    [[nodiscard]] auto region_requirements_of(inst_id inst) const
+        -> stdx::option<const region_requirements&>;
+    auto set_region_requirements(inst_id inst, region_requirements needs) -> void;
     // What a reference, a slice or a `self` borrows from, or a type's name is given
     [[nodiscard]] auto regions_named_by(inst_id inst) const -> gsl::span<const region_ref>;
     auto               set_named_regions(inst_id inst, std::vector<region_ref> regions) -> void;
@@ -621,6 +641,7 @@ class module_t {
     std::vector<region_scope>                                             region_scopes_;
     ankerl::unordered_dense::map<inst_id, region_scope_id>                declared_regions_;
     ankerl::unordered_dense::map<inst_id, std::vector<region_ref>>        named_regions_;
+    ankerl::unordered_dense::map<inst_id, region_requirements>            region_requirements_;
 };
 
 // Reads an `extra` record field by field, in schema order

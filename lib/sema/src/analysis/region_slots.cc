@@ -812,6 +812,7 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
         .self_type = fn.self_type ? stdx::option<const types::type&>{*fn.self_type} : stdx::none,
         .impl      = fn.impl ? stdx::option<const impl_instance&>{*fn.impl} : stdx::none,
         .bindings  = fn.bindings,
+        .captures  = fn.captures,
     })};
 
     // An impl's method says what its interface's does
@@ -1015,6 +1016,18 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                 : std::vector{numbering.number(result[i])});
     }
 
+    // `: impl (I + 'a)` says what a result whose type the body decides may borrow
+    const auto own_needs{m.region_requirements_of(fn.func)};
+    if (fn.infers && own_needs && !own_needs->result.empty()) {
+        std::vector<u32> said;
+        for (const auto& region : own_needs->result) {
+            said.emplace_back(numbering.number(term_of(*fn.owner, region)));
+        }
+        for (usize i{0}; i < result.size(); ++i) {
+            result[i]     = term_of(*fn.owner, own_needs->result.front());
+            out.result[i] = said;
+        }
+    }
     out.result_terms = std::move(result);
 
     // `'b: 'a`, and through it whatever `'a` outlives
@@ -1029,26 +1042,74 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             }
         }
     }
+    const auto number_of{[&](const region_term& term) {
+        return static_cast<usize>(
+            std::ranges::find_if(out.regions,
+                                 [&](const auto& known) { return known.same_region(term); }) -
+            out.regions.begin());
+    }};
+    const auto outlive{[&](const unit& u, usize from, const uir::region_ref& shorter) {
+        if (from >= out.regions.size()) { return; }
+        // A bound may be all that names `'static`
+        if (shorter.kind == uir::region_kind::STATIC) {
+            DISCARD(numbering.number(term_of(u, shorter)));
+            out.outlives.resize(out.regions.size());
+        }
+        const auto to{number_of(term_of(u, shorter))};
+        if (to < out.regions.size() && to != from) {
+            out.outlives[from].emplace_back(static_cast<u32>(to));
+        }
+    }};
     const auto bound{
         [&](const unit& u, const uir::region_ref& longer, const uir::region_ref& shorter) {
-            const auto find{[&](const uir::region_ref& region) {
-                const auto term{term_of(u, region)};
-                return static_cast<usize>(
-                    std::ranges::find_if(
-                        out.regions, [&](const auto& known) { return known.same_region(term); }) -
-                    out.regions.begin());
-            }};
-            const auto from{find(longer)};
-            // A bound may be all that names `'static`
-            if (from < out.regions.size() && shorter.kind == uir::region_kind::STATIC) {
-                DISCARD(numbering.number(term_of(u, shorter)));
-                out.outlives.resize(out.regions.size());
-            }
-            const auto to{find(shorter)};
-            if (from < out.regions.size() && to < out.regions.size()) {
-                out.outlives[from].emplace_back(static_cast<u32>(to));
+            outlive(u, number_of(term_of(u, longer)), shorter);
+        }};
+    // The regions of all that a `type` borrows wherever the signature holds one
+    const auto held_by_type{[&](ip::index type) {
+        std::vector<u32> held;
+        if (!c_.constants().is_type(type)) { return held; }
+        std::vector<region_term> terms;
+        hold(c_.constants().type_at(type), terms);
+        for (const auto& term : terms) {
+            const auto at{number_of(term)};
+            if (at < out.regions.size()) { held.emplace_back(static_cast<u32>(at)); }
+        }
+        return held;
+    }};
+    // `where T: 'a`, or `@TypeOf(x)` for what an argument borrows
+    const auto subject_of{[&](const module_t& in_module, const uir::type_bound& type) {
+        std::vector<u32> subject;
+        const auto       add{[&](const std::vector<u32>& more) {
+            for (const auto region : more) {
+                if (!std::ranges::contains(subject, region)) { subject.emplace_back(region); }
             }
         }};
+        if (!type.subject) {
+            const auto place{type.param + (has_self ? 1UZ : 0UZ)};
+            if (place < out.params.size()) { add(out.params[place].regions); }
+            return subject;
+        }
+        for (const auto inst : in_module.body(type.subject)) {
+            for (const auto i : params_read(in_module, inst, written.params)) {
+                const bool known{i < fn.bindings.size() && fn.bindings[i].value};
+                add(known ? held_by_type(*fn.bindings[i].value) : out.params[i].regions);
+            }
+            if (in_module.tag_of(inst) != tag::capture) { continue; }
+            const auto slot{in_module.data_of(inst).un.aux};
+            if (slot < fn.captures.size()) { add(held_by_type(fn.captures[slot])); }
+        }
+        return subject;
+    }};
+    const auto add_requirements{[&](const unit& u, inst_id of) {
+        const auto needs{u.uir->region_requirements_of(of)};
+        if (!needs) { return; }
+        for (const auto& [subject, outlived] : needs->regions) { bound(u, subject, outlived); }
+        for (const auto& type : needs->types) {
+            for (const auto region : subject_of(*u.uir, type)) {
+                outlive(u, region, type.outlives);
+            }
+        }
+    }};
     const auto add_scope{[&](const unit& u, stdx::option<uir::region_scope_id> scope) {
         if (!scope) { return; }
         const auto& list{u.uir->region_scope_at(*scope)};
@@ -1057,13 +1118,29 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                 .kind = uir::region_kind::DECLARED, .scope = *scope, .index = i};
             for (const auto& shorter : list.declared[i].bounds) { bound(u, longer, shorter); }
         }
-        for (const auto& [subject, outlived] : list.bounds) { bound(u, subject, outlived); }
     }};
     add_scope(*fn.owner, m.regions_declared_by(fn.func));
+    add_requirements(*fn.owner, fn.func);
     if (self) { add_scope(*self->owner, scope_of(*self)); }
     if (fn.impl) {
         const auto& entry{*fn.impl->entry};
-        add_scope(*entry.owner, entry.owner->uir->regions_declared_by(entry.inst));
+        const auto& u{*entry.owner};
+        add_scope(u, u.uir->regions_declared_by(entry.inst));
+        if (const auto needs{u.uir->region_requirements_of(entry.inst)}) {
+            for (const auto& [subject, outlived] : needs->regions) { bound(u, subject, outlived); }
+            record_reader rec{*u.uir, u.uir->data_of(entry.inst).pl.extra};
+            const auto    params{params_of(*u.uir, rec.body_field())};
+            for (const auto& type : needs->types) {
+                for (const auto inst : u.uir->body(type.subject)) {
+                    for (const auto i : params_read(*u.uir, inst, params)) {
+                        if (i >= fn.impl->params.size()) { continue; }
+                        for (const auto region : held_by_type(fn.impl->params[i])) {
+                            outlive(u, region, type.outlives);
+                        }
+                    }
+                }
+            }
+        }
     }
     for (bool grew{true}; grew;) {
         grew = false;
@@ -1078,6 +1155,83 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         }
     }
     return out;
+}
+
+auto region_slots::lent_per_call(const instance& fn, inst_id param, bool named_only)
+    -> std::vector<usize> {
+    std::vector<usize> out;
+    const auto&        m{*fn.owner->uir};
+    const auto         written{func_of(m, fn.func)};
+    const auto         at{std::ranges::find(written.params, param)};
+    if (at == written.params.end()) { return out; }
+    const bool    has_self{param_of(m, written.params.front()).is_self};
+    const auto    place{static_cast<usize>(at - written.params.begin()) - (has_self ? 1 : 0)};
+    record_reader rec{m, m.data_of(fn.func).pl.extra};
+    rec.skip_body().skip_body().skip_body().skip_u32().skip_u32().skip_body();
+    for (const auto& bound : impl_bounds_of(rec)) {
+        if (bound.param != place) { continue; }
+        for (const auto iface : bound.interfaces) {
+            const auto callable{as_inst(iface)};
+            const auto scope{callable ? m.regions_declared_by(*callable) : stdx::none};
+            if (!callable || m.tag_of(*callable) != tag::fn_type) { continue; }
+            record_reader type{m, m.data_of(*callable).pl.extra};
+            for (usize i{0}; const auto given : type.refs_field()) {
+                const auto borrow{as_inst(given)};
+                const auto named{borrow ? m.regions_named_by(*borrow)
+                                        : gsl::span<const uir::region_ref>{}};
+                const auto t{borrow ? m.tag_of(*borrow) : tag::poison};
+                const bool borrows{t == tag::ref_type || t == tag::ref_of || t == tag::slice_type ||
+                                   t == tag::slice_type_aligned};
+                const bool own{!named.empty() && named.front().kind == uir::region_kind::DECLARED &&
+                               scope && named.front().scope == *scope};
+                // One left out is each call's own too, but a result may borrow from it
+                if (own || (!named_only && borrows && named.empty())) { out.emplace_back(i); }
+                ++i;
+            }
+        }
+    }
+    return out;
+}
+
+auto region_slots::check_later(given_function given) -> void {
+    c_.given_functions_.emplace_back(std::move(given));
+}
+
+auto region_slots::check_given_functions() -> void {
+    for (const auto& [owner, at, given, lent, outside] : std::exchange(c_.given_functions_, {})) {
+        const auto takes{known_signature(*given)};
+        if (!given->borrows || !takes) { continue; }
+        const auto borrows_from{[&](usize place, u32 region) {
+            return place < takes->params.size() && !takes->params[place].regions.empty() &&
+                   takes->params[place].regions.front() == region;
+        }};
+        for (const auto place : lent) {
+            const bool kept{std::ranges::any_of(given->borrows->kept, [&](const auto& entry) {
+                return borrows_from(place, entry.second);
+            })};
+            const bool leaves{std::ranges::contains(outside, place) &&
+                              std::ranges::any_of(given->borrows->returned, [&](const auto& slot) {
+                                  return std::ranges::any_of(slot, [&](u32 region) {
+                                      return borrows_from(place, region);
+                                  });
+                              })};
+            if (!kept && !leaves) { continue; }
+            const auto&   m{*given->owner->uir};
+            record_reader param{m, m.data_of(takes->params[place].inst).pl.extra};
+            const auto    name{param.str_field()};
+            c_.report_warning(
+                *owner,
+                at,
+                sema::error::BORROW_OUTLIVED,
+                kept ? fmt::format("This function keeps what `{0}` borrows in something it "
+                                   "captured, and `{0}` is only lent to it for one call",
+                                   name)
+                     : fmt::format("This function gives back what `{0}` borrows, and `{0}` is only "
+                                   "lent to it for one call",
+                                   name));
+            break;
+        }
+    }
 }
 
 auto region_slots::unmet_requirement(const signature_regions& given,
