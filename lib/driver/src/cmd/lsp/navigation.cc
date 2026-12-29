@@ -1,5 +1,7 @@
 #include "driver/cmd/lsp/navigation.hh"
 
+#include <algorithm>
+#include <string_view>
 #include <vector>
 
 #include <gsl/pointers>
@@ -12,6 +14,7 @@
 #include "ast/statement.hh"
 #include "driver/cmd/lsp/position_index.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/regions.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "module/module.hh"
 #include "module/sema/index.hh"
@@ -108,7 +111,18 @@ auto definition_target_at(const mod::module_manager& manager,
     }
 
     const auto found{name_at(module, target)};
-    if (!found) { return stdx::none; }
+    if (!found) {
+        const region_table table{std::string_view{module.source}};
+        const auto         region{table.declared_at(target)};
+        if (!region) { return stdx::none; }
+        const auto         written{std::ranges::find_if(region->uses, [&](const source_span& use) {
+            return use.start <= target && target <= use.end;
+        })};
+        const located_span self{module.path, region->at};
+        return navigation_target{.name   = self,
+                                 .whole  = self,
+                                 .origin = written == region->uses.end() ? region->at : *written};
+    }
 
     // An import alias leads to the file it imports, as an `#include` does
     if (const auto type{type_of(module, *found)}) {

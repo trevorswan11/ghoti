@@ -53,6 +53,89 @@ using syntax::token_type_t;
     }
 }
 
+// Whether `before` ends with a value, so that an operator after it works on two of them
+[[nodiscard]] auto ends_value(gsl::span<const syntax::token_t> before) -> bool {
+    if (before.empty()) { return false; }
+    switch (before.back().type) {
+    case token_type_t::IDENT:
+    case token_type_t::RPAREN:
+    case token_type_t::RBRACE:
+    case token_type_t::CHAR:
+    case token_type_t::STRING:
+    case token_type_t::INT_2:
+    case token_type_t::INT_8:
+    case token_type_t::INT_10:
+    case token_type_t::INT_16:
+    case token_type_t::REAL:     return true;
+    case token_type_t::RBRACKET: {
+        // `xs[0]` is one, and the `[]` or `[3]` of a type isn't
+        usize depth{0};
+        for (usize i{before.size()}; i-- > 0;) {
+            if (before[i].type == token_type_t::RBRACKET) { ++depth; }
+            if (before[i].type == token_type_t::LBRACKET && --depth == 0) {
+                return ends_value(before.first(i));
+            }
+        }
+        return false;
+    }
+    default: return false;
+    }
+}
+
+// Whether the `+` ending `before` adds a bound, as in `dyn (I + 'a)` and `T: I + 'a`
+[[nodiscard]] auto adds_bound(gsl::span<const syntax::token_t> before) -> bool {
+    usize depth{0};
+    for (usize i{before.size()}; i-- > 0;) {
+        switch (before[i].type) {
+        case token_type_t::RPAREN: ++depth; break;
+        case token_type_t::LPAREN:
+            if (depth == 0) {
+                return i > 0 && (before[i - 1].type == token_type_t::DYN ||
+                                 before[i - 1].type == token_type_t::IMPL);
+            }
+            --depth;
+            break;
+        case token_type_t::COLON:
+            if (depth == 0) { return true; }
+            break;
+        case token_type_t::IDENT:
+        case token_type_t::DOT:
+        case token_type_t::REGION:
+        case token_type_t::PLUS:   break;
+        default:
+            if (depth == 0) { return false; }
+        }
+    }
+    return false;
+}
+
+// Whether a `'` right after `before` starts a region some list declares, rather than a character
+[[nodiscard]] auto names_region(gsl::span<const syntax::token_t> before,
+                                const syntax::token_t&           quote) -> bool {
+    if (before.empty()) { return false; }
+    // `'b'` is a character wherever it is, where a region's `'` may run on to another's
+    if (quote.type == token_type_t::CHAR && quote.slice.size() <= 3) { return false; }
+    const auto& last{before.back()};
+    const auto  earlier{before.first(before.size() - 1)};
+    switch (last.type) {
+    case token_type_t::BW_AND:   return !ends_value(earlier);
+    case token_type_t::PLUS:     return adds_bound(before);
+    // Only a type or a bound follows a `:`
+    case token_type_t::COLON:
+    case token_type_t::RBRACKET:
+    case token_type_t::WHERE:    return true;
+    // `<'a, 'b>`, where a value would follow anything but a region
+    case token_type_t::COMMA:
+        return !earlier.empty() && earlier.back().type == token_type_t::REGION;
+    case token_type_t::LT: {
+        // `Words<'a>`, which a comparison has spaces around, unless the list declares its own
+        const bool joined{last.line == quote.line && last.column + 1 == quote.column};
+        return joined && !earlier.empty() && earlier.back().type == token_type_t::IDENT;
+    }
+    default: return false;
+    }
+}
+
 // Whether a `.` written after `token` reads a member of what `token` ends
 [[nodiscard]] auto ends_receiver(const syntax::token_t& token) -> bool {
     switch (token.type) {
@@ -305,6 +388,15 @@ auto completion_context_at(std::string_view source, source_location target) -> c
         // Digits after a `.` are a tuple element's index, a member like any other
         const bool index{token.type == token_type_t::INT_10 && !before.empty() &&
                          before.back().type == token_type_t::DOT};
+        const bool quote{token.slice.starts_with('\'') && start + 1 == word_start};
+        if (quote && names_region(before, token)) {
+            context.place = completion_place::REGION;
+            const auto last{before.back().type};
+            context.region_bound = last == token_type_t::COLON || last == token_type_t::WHERE ||
+                                   last == token_type_t::PLUS;
+            --context.replaced.start.column;
+            return context;
+        }
         if (!index && swallows(token, start, cursor)) {
             context.place = completion_place::NOWHERE;
             const bool quoted{token.slice.front() == '"'};

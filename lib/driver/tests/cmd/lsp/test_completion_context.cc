@@ -31,7 +31,6 @@ TEST_CASE("a completion context is nowhere inside a comment, a string, a charact
     CHECK(at_end("const s = \"a.").place == completion_place::NOWHERE);
     CHECK(at_end("const s = \"x@y").place == completion_place::NOWHERE);
     CHECK(at_end("const c = 'a").place == completion_place::NOWHERE);
-    CHECK(at_end("const f = fn(x: &'a").place == completion_place::NOWHERE);
     CHECK(at_end("const n = 12").place == completion_place::NOWHERE);
     CHECK(at_end("const n = 1.").place == completion_place::NOWHERE);
     CHECK(at_end("const n = 0x1f").place == completion_place::NOWHERE);

@@ -24,6 +24,7 @@
 #include "driver/cmd/lsp/diagnostic_reports.hh"
 #include "driver/cmd/lsp/document_store.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/regions.hh"
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/server_log.hh"
 #include "driver/cmd/lsp/settings.hh"
@@ -213,6 +214,9 @@ class lsp_server final : public command {
         -> lsp::request_result<lsp::json>;
     static auto handle_references(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
+    // The region at `target`, none for anything else, or why it can't be renamed
+    [[nodiscard]] auto renamed_region(const mod::module_t& module, source_location target) const
+        -> lsp::request_result<stdx::option<lsp::region_rename>>;
     auto handle_prepare_rename(lsp::json_view message, lsp::analysis_snapshot& snap)
         -> lsp::request_result<lsp::json>;
     auto handle_rename(lsp::json_view message, lsp::analysis_snapshot& snap)

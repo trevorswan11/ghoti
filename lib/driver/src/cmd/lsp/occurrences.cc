@@ -13,6 +13,7 @@
 #include "driver/cmd/lsp/diagnostics.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/references.hh"
+#include "driver/cmd/lsp/regions.hh"
 #include "driver/cmd/lsp/relations.hh"
 #include "module/module.hh"
 #include "module/sema/index.hh"
@@ -76,7 +77,7 @@ auto document_highlights(const mod::module_manager& manager,
                          source_location            target) -> json {
     PROFILE_FUNCTION();
     const auto symbol{symbol_at(manager, module, target)};
-    if (!symbol) { return nullptr; }
+    if (!symbol) { return region_highlights(module, target); }
     const auto wanted{id_of(*symbol)};
 
     const use_kinds kinds{module};

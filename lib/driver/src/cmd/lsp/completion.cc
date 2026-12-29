@@ -25,6 +25,7 @@
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/import_completion.hh"
 #include "driver/cmd/lsp/json.hh"
+#include "driver/cmd/lsp/regions.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/signature_help.hh"
 #include "driver/cmd/lsp/symbol_record.hh"
@@ -533,6 +534,9 @@ auto completion_items(const mod::module_t&             module,
                       const completion_context&        context,
                       stdx::option<const types::type&> expected) -> json {
     PROFILE_FUNCTION();
+    if (context.place == completion_place::REGION) {
+        return region_completions(module, target, context);
+    }
     if (context.place == completion_place::NOWHERE ||
         context.place == completion_place::IMPORT_PATH) {
         return json::array();
