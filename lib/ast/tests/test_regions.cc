@@ -30,6 +30,8 @@ TEST_CASE("Regions are written the same way wherever one goes") {
                  "const f = fn<'a>(&'a mut? self): [:0]'a u8 {};",
                  "const f = fn(x: []'static align(8) u8): []'static mut? u8 {};",
                  "const Words = struct<'r> { rest: []'r u8, held: []'self mut u8 };",
+                 "const P = struct<'a, 'b: 'a> { &'a i32, []'b u8 };",
+                 "const P = extern struct<'r> { &'r i32, u8 };",
                  "const U = union<'r>(enum) { a: &'r i32, b: void };",
                  "const U = union<'r>(Tag) { a: &'r i32 };",
                  "const C = fn<'r>(comptime T: type): type {\n    return struct { "

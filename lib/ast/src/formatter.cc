@@ -1037,7 +1037,7 @@ auto formatter::format_struct(const struct_expr& node, usize close_line) -> synt
                               : format(node.elements[i]);
             })};
         return doc_manager_.concat(
-            {doc_manager_.text(node.is_extern ? "extern struct " : "struct "),
+            {keyword_doc(node.is_extern ? "extern struct" : "struct", node.region_params, " "),
              commented_delimited(
                  "{", "}", std::move(elements), true, true, written(node.fields_force_break))});
     }
