@@ -4770,7 +4770,8 @@ class borrow_check {
             }
             add_loans(ending_now, {id});
         }
-        // Which of several allocations it was isn't known
+        // Which of several allocations it was isn't known, but what named it is gone
+        if (ending_now.size() > 1) { bury(at, memory, ending_now, unless); }
         if (ending_now.size() != 1) { return; }
         const auto id{ending_now.front()};
         if (const auto& of{loans_[id].of}; freed.size() == 1 && loans_[id].region) {
@@ -4794,6 +4795,36 @@ class borrow_check {
             const auto own{static_cast<u32>(&l - loans_.data())};
             return own == id || own == stands_for(id) || l.part_of == stands_for(id);
         });
+    }
+
+    // Ends what the local that `memory` is holds, of `ids` that others may hold apart from it
+    auto bury(inst_id           at,
+              const argument&   memory,
+              const loan_set&   ids,
+              stdx::option<u32> unless) -> void {
+        const auto& p{memory.at};
+        if (!p || p->through || p->raw || p->bases.size() != 1) { return; }
+        const auto& base{p->bases.front()};
+        const auto  held{held_mut(base.root)};
+        const auto  slot{base.slots.empty() ? stdx::none : base.slots.front()};
+        if (!base.path.empty() || !held || !slot || *slot >= held->size()) { return; }
+        for (const auto id : ids) {
+            if (std::erase((*held)[*slot], id) == 0) { continue; }
+            auto gone{id};
+            if (!buried_in_.contains(id)) {
+                const auto [known, fresh]{
+                    buried_.try_emplace(id, static_cast<u32>(loans_.size()))};
+                gone = known->second;
+                if (fresh) {
+                    auto copy{loans_[id]};
+                    loans_.emplace_back(std::move(copy));
+                    buried_in_.insert(gone);
+                    twin_of_.try_emplace(gone, stands_for(id));
+                }
+            }
+            add_loans((*held)[*slot], {gone});
+            state_.ended.insert_or_assign(gone, ending{ending_kind::FREED, at, unless});
+        }
     }
 
     // A function that frees what it was given has to say so
@@ -5916,6 +5947,9 @@ class borrow_check {
     // What stands for a loan where one path ended it and what holds it came from another
     ankerl::unordered_dense::map<u32, u32> twins_;
     ankerl::unordered_dense::map<u32, u32> twin_of_;
+    // What stands for a loan in the local that was freed, where it was one of several
+    ankerl::unordered_dense::map<u32, u32> buried_;
+    ankerl::unordered_dense::set<u32>      buried_in_;
     // What a call stored in place of the memory it freed
     ankerl::unordered_dense::map<u32, u32> replacements_;
     // What each `~` step goes from, and to something in it that a call picked

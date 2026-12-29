@@ -128,6 +128,11 @@ TEST_CASE("The new memory takes the old one's place") {
     accepted("let mut m = s; if (a.fit(m, 9)) |n| { m = n; } see(m); a.free(m);");
     accepted("let mut m = s; while (a.fit(m, 9)) |n| { m = n; } a.free(m);");
     accepted("let n = if (a.fit(s, 2)) |x| x else s; see(n); a.free(n);");
+    // Whichever of them it was, what named it is gone
+    outlived("let mut m = s; for (0..3) |_| { m = a.grow(m, 9)?; } a.free(m); see(m);");
+    outlived("let n = if (a.fit(s, 2)) |x| x else s; a.free(n); a.free(n);");
+    accepted("let mut m = s; for (0..3) |_| { m = a.grow(m, 9)?; } a.free(m); m = a.alloc(1)?; "
+             "see(m); a.free(m);");
     // The old name is still gone where it was freed
     outlived("let n = if (a.fit(s, 2)) |x| x else s; see(s); a.free(n);");
 }
