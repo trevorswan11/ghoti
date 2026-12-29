@@ -4356,6 +4356,30 @@ class borrow_check {
         return arrive(inst, {std::move(out), take(breaks_, inst)});
     }
 
+    // Whether a loop reaches every item of `over[index]`, as it stops at the end of the shortest
+    [[nodiscard]] auto walks_all(std::span<const ref> over, usize index) -> bool {
+        const auto length{[&](ref r) -> stdx::option<usize> {
+            const auto type{type_of(r)};
+            const auto array{type ? type->get_data().as_opt<types::array>() : stdx::none};
+            if (!array) { return stdx::none; }
+            const auto known{analyzer::known_length(array->len)};
+            return known ? stdx::option<usize>{*known} : stdx::none;
+        }};
+        const auto own{length(over[index])};
+        for (usize i{0}; i < over.size(); ++i) {
+            if (i == index) { continue; }
+            const auto range{as_inst(over[i])};
+            if (range && mod_.tag_of(*range) == tag::range) {
+                auto rec{a_.record(*range)};
+                rec.skip_ref();
+                if (!rec.ref_field()) { continue; }
+            }
+            const auto beside{length(over[i])};
+            if (!own || !beside || *beside < *own) { return false; }
+        }
+        return true;
+    }
+
     [[nodiscard]] auto for_loop(inst_id inst) -> bool {
         auto rec{a_.record(inst)};
         rec.skip_str().skip_u32();
@@ -4363,6 +4387,7 @@ class borrow_check {
         const auto                         body{rec.body_field()};
         const auto                         else_body{rec.body_field()};
         const auto                         cursors{rec.body_field()};
+        loan_set                           drained;
         std::vector<stdx::option<inst_id>> items;
         for (usize taken{1}; const auto walked_over : iterables) {
             const auto range{as_inst(walked_over)};
@@ -4372,8 +4397,10 @@ class borrow_check {
             if (named) { taken += 2; }
         }
         slot_loans walked_loans;
-        for (const auto walked_over : iterables) {
-            std::ranges::move(use_value(inst, walked_over), std::back_inserter(walked_loans));
+        for (usize i{0}; i < iterables.size(); ++i) {
+            auto loans{use_value(inst, iterables[i])};
+            if (walks_all(iterables, i)) { add_loans(drained, all_of(loans)); }
+            std::ranges::move(std::move(loans), std::back_inserter(walked_loans));
         }
 
         // What it walks over again may be with threads that an earlier run gave it to
@@ -4414,7 +4441,7 @@ class borrow_check {
         }
         if (head) {
             state_ = std::move(*head);
-            end_lending(shared_by(waited, all_of(walked_loans)));
+            end_lending(shared_by(waited, drained));
             head = std::move(state_);
         }
         captured_from_.pop_back();

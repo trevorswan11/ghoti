@@ -249,6 +249,14 @@ TEST_CASE("The mark goes on a method, or on what is still the caller's") {
     CHECK(helpers::raised(source, error::ILLEGAL_ATTRIBUTE));
 }
 
+TEST_CASE("A marked pack ends borrows of what it can change, beside what it can't") {
+    const std::string_view declared{
+        "const grow = fn(@[invalidates] xs: auto...): void { _ = xs; };"};
+    const std::string_view made{"let mut l: Ints = .new(); let k: Ints = .new(); "};
+    outlived(fmt::format("{}let s = l.items; grow(&k, &mut l); _ = sum(s);", made), declared);
+    accepted(fmt::format("{}let s = k.items; grow(&k, &mut l); _ = sum(s);", made), declared);
+}
+
 TEST_CASE("What a call picked from a value goes when any such part of it may move") {
     const std::string held{"const Held = struct { l: Ints, n: List(u8), pub const list = "
                            "fn(&mut self): &mut Ints { return &mut self.l; }; pub const bytes = "

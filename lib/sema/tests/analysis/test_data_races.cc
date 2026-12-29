@@ -4,6 +4,7 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "helpers/analysis.hh"
@@ -273,6 +274,16 @@ TEST_CASE("Joining one of several threads gives back nothing, and joining each g
     // A loop that may not run waits for nothing that comes from outside it
     lent("let t = s.spawn(fn(): void |&mut n| { n += 1; }); for (0..@intFromBool(usize, c)) |_| { "
          "t.join(); } n = 2;");
+    // Nor does one that a shorter iterable beside the handles may stop
+    lent("let t = s.spawn(fn(): void |&mut n| { n += 1; }); let hs: [1]@TypeOf(t) = .{t}; for (hs, "
+         "0..@intFromBool(usize, c)) |h, _| { h.join(); } n = 2;");
+}
+
+TEST_CASE("A loop that nothing stops early waits for every handle it walks") {
+    const std::string_view beside{GENERATE("hs, 0..", "hs, [2]i32{ 1, 2 }")};
+    accepted(fmt::format("let t = s.spawn(fn(): void |&mut n| {{ n += 1; }}); let hs: "
+                         "[1]@TypeOf(t) = .{{t}}; for ({}) |h, _| {{ h.join(); }} n = 2;",
+                         beside));
 }
 
 TEST_CASE("Walking the same items again hands out the same parts") {
