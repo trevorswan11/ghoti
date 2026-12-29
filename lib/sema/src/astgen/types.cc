@@ -670,7 +670,15 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
                             param.explicit_type->get_kind() == ast::explicit_type_kind::CALL
                         ? ast_.get_as_opt<ast::call_expr>(*param.explicit_type)
                         : stdx::none};
-    const bool computed{call && ast::node_id{call->function}.get_builtin()};
+    const bool builtin_type{call && ast::node_id{call->function}.get_builtin()};
+    const bool primitive{!type_insts.empty() && out_.tag_of(type_insts.back()) == tag::yield &&
+                         !as_inst(out_.data_of(type_insts.back()).un.operand)};
+    const bool named{param.explicit_type && !param.explicit_type->get_modifier().is_ref() &&
+                     (param.explicit_type->get_kind() == ast::explicit_type_kind::IDENT ||
+                      param.explicit_type->get_kind() == ast::explicit_type_kind::DOT) &&
+                     !primitive};
+    // What an alias or `@TypeOf(x)` is, and each value of a pack, shows only once it is evaluated
+    const bool computed{builtin_type || named || param.is_pack};
     const auto view{param.explicit_type &&
                             param.explicit_type->get_kind() == ast::explicit_type_kind::ARRAY
                         ? ast_.get_as_opt<ast::explicit_array_type>(*param.explicit_type)
@@ -918,7 +926,7 @@ auto generator::lower_function(ast::node_id                             id,
     const auto                        ret{type_body(fn.explicit_return_type)};
     const auto                        where{where_bodies(fn.where_clause)};
     std::vector<std::vector<inst_id>> return_bound;
-    auto                              needs{lower_region_bounds(fn.where_clause, fn.region_params)};
+    auto needs{lower_region_bounds(fn.where_clause, fn.region_params, true)};
     std::ranges::move(param_regions, std::back_inserter(needs.types));
     for (const auto& region : fn.return_regions) {
         if (const auto found{resolve_region(region, region_use::BOUND)}) {

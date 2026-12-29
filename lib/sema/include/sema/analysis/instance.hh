@@ -136,11 +136,30 @@ struct required_call {
 };
 
 // What a function written in a body gives back, or keeps, of what its parameters borrow
-struct literal_borrows {
+struct body_borrows {
     // For each slot of the result, the regions of the signature it was given
     std::vector<std::vector<u32>> returned;
     // The captures it writes to, and the region of what each may keep
     std::vector<std::pair<u32, u32>> kept;
+    // Each capture whose borrow it puts into another one
+    std::vector<std::pair<u32, u32>> moved;
+    // The captures whose contents it may move, those it frees, and those that have to be `'static`
+    std::vector<u32> ended;
+    std::vector<u32> freed;
+    std::vector<u32> lasting;
+    // What another thread may still be using as it returns
+    struct lending {
+        bool of_capture; // whether `index` is a capture's slot, or a parameter and its slot
+        u32  index;
+        bool may_write;
+        // Whether the thread lasts only as long as a parameter does, as a scope's do
+        bool by_param;
+
+        [[nodiscard]] auto operator==(const lending&) const noexcept -> bool = default;
+    };
+    std::vector<lending> lent;
+    // The mutable globals whose contents it may move or release, by symbol
+    std::vector<std::string_view> globals;
 };
 
 // What a body calls and which globals it names, for what another thread may reach through it
@@ -155,10 +174,18 @@ struct body_reach {
         gsl::not_null<types::type*> type;
         bool                        is_mutable; // whether it is declared `let mut`
         source                      at;
+        // Whether it is given another value or handed out by `&mut`, past whatever guards it
+        bool overwritten{false};
     };
 
     std::vector<call>   calls;
     std::vector<global> globals;
+};
+
+// An argument that an `impl Fn<'s>(x: &'s T)` lends for each call alone, by the slots that do
+struct lent_argument {
+    usize            place;
+    std::vector<u32> slots;
 };
 
 // A function given to a parameter that lends some of its own arguments for one call at a time
@@ -166,8 +193,8 @@ struct given_function {
     gsl::not_null<const unit*>     owner;
     source                         at;
     gsl::not_null<const instance*> given;
-    std::vector<usize>             lent;    // the arguments it may keep no borrow of
-    std::vector<usize>             outside; // those among them that no result may borrow either
+    std::vector<lent_argument>     lent;    // the arguments it may keep no borrow of
+    std::vector<lent_argument>     outside; // those among them that no result may borrow either
 };
 
 // A function's signature, and the GIR function its body is analyzed into
@@ -240,7 +267,7 @@ struct instance {
     // What its body reaches, once it is checked
     stdx::option<body_reach> reach{};
     // What the body of such a one was found to do with what its parameters borrow
-    stdx::option<literal_borrows> borrows{};
+    stdx::option<body_borrows> borrows{};
 };
 
 // One `@[...]` entry with the operands of its arguments

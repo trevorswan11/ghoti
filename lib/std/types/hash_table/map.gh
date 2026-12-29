@@ -253,7 +253,7 @@ pub const HashMap = fn(
             &mut self,
             f: impl Fn(key: &K, value: &mut V): bool,
         ): void {
-            self.table.retain(fn(kv: &mut Pair): bool {
+            self.table.retain(fn(@[invalidates] kv: &mut Pair): bool {
                 return f(kv.0, &mut kv.1);
             });
         };
@@ -310,7 +310,10 @@ pub const HashMap = fn(
         ///
         /// This reserves room for one more entry up front, so inserting into a vacant entry
         /// can't fail.
-        @[invalidates] pub const entry = fn(&mut self, key: K): Result(Entry(K, V), AllocError) {
+        @[invalidates] pub const entry = fn<'t>(&'t mut self, key: K): Result(
+            Entry<'t>(K, V),
+            AllocError
+        ) {
             self.settle_seed();
             let seed = self.hash_seed();
 
@@ -1249,7 +1252,9 @@ pub const Entry = fn<'t>(comptime K: type, comptime V: type): type {
         /// Sets the value, inserting the key if it's missing, and returns the entry.
         ///
         /// The value it replaces is released.
-        pub const insert = fn(self, value: V): OccupiedEntry(K, V) {
+        @[invalidates] pub const insert = fn(self, value: V): OccupiedEntry(K, V) where
+            K: 't,
+            V: 't {
             return match (self) {
                 .occupied(|occupied|) => {
                     std.drop(occupied.insert(move value));
@@ -1260,7 +1265,7 @@ pub const Entry = fn<'t>(comptime K: type, comptime V: type): type {
         };
 
         /// Inserts `default` if the key is missing and returns a reference to the value.
-        pub const or_insert = fn(self, default: V): &mut V {
+        pub const or_insert = fn(self, default: V): &mut V where K: 't, V: 't {
             return match (self) {
                 .occupied(|occupied|) => occupied.slot(),
                 .vacant(|vacant|) => move vacant.insert(move default),
@@ -1269,7 +1274,7 @@ pub const Entry = fn<'t>(comptime K: type, comptime V: type): type {
 
         /// Inserts the result of `default` if the key is missing, and returns a reference to
         /// the value. `default` isn't called otherwise.
-        pub const or_insert_with = fn(self, default: impl Fn(): V): &mut V {
+        pub const or_insert_with = fn(self, default: impl Fn(): V): &mut V where K: 't, V: 't {
             return match (self) {
                 .occupied(|occupied|) => occupied.slot(),
                 .vacant(|vacant|) => vacant.insert(default()),
@@ -1277,7 +1282,9 @@ pub const Entry = fn<'t>(comptime K: type, comptime V: type): type {
         };
 
         /// Like `or_insert_with`, except `default` receives a reference to the key.
-        pub const or_insert_with_key = fn(self, default: impl Fn(key: &K): V): &mut V {
+        pub const or_insert_with_key = fn(self, default: impl Fn(key: &K): V): &mut V where
+            K: 't,
+            V: 't {
             return match (self) {
                 .occupied(|occupied|) => occupied.slot(),
                 .vacant(|vacant|) => vacant.insert(default(vacant.key)),
@@ -1330,20 +1337,20 @@ pub const OccupiedEntry = fn<'t>(comptime K: type, comptime V: type): type {
         };
 
         /// Sets the value, returning the old one.
-        pub const insert = fn(&self, value: V): V {
+        @[invalidates] pub const insert = fn(&self, value: V): V where K: 't, V: 't {
             return std.mem.replace(self.slot(), move value);
         };
 
         /// Removes the entry, returning its value and releasing the stored key. Use `remove_entry`
         /// to keep the key.
-        pub const remove = fn(self): V {
+        @[invalidates] pub const remove = fn(self): V {
             let .{ |stored|, |value| } = self.remove_entry();
             std.drop(move stored);
             return move value;
         };
 
         /// Removes the entry, returning the stored key and its value.
-        pub const remove_entry = fn(self): KeyValue(K, V) {
+        @[invalidates] pub const remove_entry = fn(self): KeyValue(K, V) {
             return self.inner.remove().0;
         };
     };
@@ -1365,12 +1372,12 @@ pub const VacantEntry = fn<'t>(comptime K: type, comptime V: type): type {
 
         /// Inserts the key with `value`, and returns a reference to the value.
         /// Room was reserved when the entry was made so this cannot fail.
-        pub const insert = fn(self, value: V): &mut V {
+        pub const insert = fn(self, value: V): &mut V where K: 't, V: 't {
             return &mut move self.insert_entry(move value).inner.into_mut().1;
         };
 
         /// Inserts the key with `value`, and returns the now-occupied entry.
-        pub const insert_entry = fn(self, value: V): OccupiedEntry(K, V) {
+        pub const insert_entry = fn(self, value: V): OccupiedEntry(K, V) where K: 't, V: 't {
             return .{ .inner = self.inner.insert(.{ self.key, value }) };
         };
     };
@@ -1478,7 +1485,7 @@ pub const Drain = fn<'t>(comptime K: type, comptime V: type): type {
         inner: table_.Drain<'t>(KeyValue(K, V)),
 
         /// Removes and returns the next entry.
-        pub const next = fn(&mut self): Option(KeyValue(K, V)) {
+        @[invalidates] pub const next = fn(&mut self): Option(KeyValue(K, V)) {
             return self.inner.next();
         };
 
@@ -1501,11 +1508,11 @@ pub const ExtractIf = fn<'t>(comptime K: type, comptime V: type): type {
 
         /// Removes and returns the next entry `pred` selects, or `.none` once every entry has
         /// been checked. `pred` may change the values it keeps.
-        pub const next = fn(
+        @[invalidates] pub const next = fn(
             &mut self,
             pred: impl Fn(key: &K, value: &mut V): bool,
         ): Option(KeyValue(K, V)) {
-            return self.inner.next(fn(kv: &mut KeyValue(K, V)): bool {
+            return self.inner.next(fn(@[invalidates] kv: &mut KeyValue(K, V)): bool {
                 return pred(kv.0, &mut kv.1);
             });
         };
@@ -1615,4 +1622,38 @@ test HashMap "holds move-only keys" {
         ids += entry.0.id;
     }
     testing.expect_equal(ids, 2)?;
+}
+
+test Entry "keeps what it is given for as long as the map is there" {
+    testing.expect_equal(
+        @compileErrors({
+            let mut map: HashMap(u32, std.Option(&u32)) = .new(testing.allocator);
+            {
+                let short = 1u32;
+                _ = map.entry(1).unwrap().insert(.some(&short));
+            }
+            _ = map.get(&1u32).unwrap().unwrap() == 1;
+        }),
+        &.{ .borrow_outlived },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            let mut map: HashMap(u32, std.ArrayList(u8)) = .new(testing.allocator);
+            let mut left = map.drain();
+            let items = map.get(&1u32).unwrap().items;
+            _ = left.next();
+            _ = items.len == 0 or items[0] == 1;
+        }),
+        &.{ .borrow_outlived },
+    )?;
+}
+
+test HashMap "gives its text keys to a loop" {
+    let mut words: HashMap([]u8, u32) = .new(testing.allocator);
+    _ = words.insert("one", 1)?;
+    let mut total = 0u32;
+    for (words.iter()) |pair| {
+        total += *pair.1;
+    }
+    testing.expect_equal(total, 1)?;
 }

@@ -209,9 +209,9 @@ const release = debug with .{ .safety = false };` }
 		<code class="language-ghoti">
 			{ `const Secret = struct {};
 
-const Login = struct {
-    user: []u8,
-    @[mark(Secret)] password: []u8,
+const Login = struct<'r> {
+    user: []'r u8,
+    @[mark(Secret)] password: []'r u8,
 };
 
 // How many fields a log may print: those without a Secret marker

@@ -36,6 +36,10 @@ struct region_slot {
     u32 reaches{0};
     // Whether memory is taken from it, as a DECLARED one of an `@[allocator]` type's is
     bool allocates{false};
+    // Whether its type only says it borrows, as a handle or one that holds a raw pointer does
+    bool is_phantom{false};
+    // Whether it is written through, by itself or by any field
+    bool writes{false};
 
     [[nodiscard]] auto operator==(const region_slot&) const noexcept -> bool = default;
 };
@@ -76,6 +80,10 @@ struct region_term {
     // Whether it is a name from around the declaration, as an interface's associated type is
     bool outer{false};
 
+    // The parameter whose slot it is, where its own type says no more than that
+    stdx::option<inst_id> param{};
+    u32                   param_slot{0};
+
     // Whether both stand for one region, which two unwritten ones never do
     [[nodiscard]] auto same_region(const region_term& other) const noexcept -> bool;
 };
@@ -101,6 +109,8 @@ struct signature_regions {
     // By UIR parameter, `self` first
     std::vector<parameter>   params;
     std::vector<region_slot> result_slots;
+    // The type of its result, or of the frame it makes
+    stdx::option<const types::type&> result_type{};
     // What the signature says of each of the result's slots, and what each may borrow from
     std::vector<region_term>      result_terms;
     std::vector<std::vector<u32>> result;
@@ -110,6 +120,8 @@ struct signature_regions {
     std::vector<std::vector<u32>> outlives;
     // Each `where 'f: 'ev`, by which what `'f` borrows stays as long as what `'ev` does
     std::vector<std::pair<u32, u32>> kept;
+    // Whether it puts what it is given into `self`, even by `&self`, by `where T: 'self`
+    bool stores_in_self{false};
     // Whether what it gives never overlaps, by `@[disjoint]`
     bool is_disjoint{false};
 
@@ -154,6 +166,12 @@ class region_slots {
     // Slot `index` of `t`, then the same one as a slot of each part of `t` it lies in
     [[nodiscard]] auto parts_holding(const types::type& t, usize index)
         -> std::vector<std::pair<gsl::not_null<const types::type*>, usize>>;
+    // Whether what slot `index` of `t` borrows is a whole `reached`, as its fields say
+    [[nodiscard]] auto refers_to(const types::type& t, usize index, const types::type& reached)
+        -> bool;
+    // Where the type of `n`'s field `field` is written, empty for one that is computed
+    [[nodiscard]] static auto field_body(const nominal& n, usize field)
+        -> stdx::option<gsl::span<const inst_id>>;
     // What the declaration of `n`'s field `field` says of each slot of the field's type
     [[nodiscard]] auto field_terms(const nominal& n, usize field) -> std::vector<region_term>;
     // What each slot of `n` is, in the words of its own declaration
@@ -169,6 +187,9 @@ class region_slots {
     // How many regions `n` declares, before what its type arguments hold
     // How many slots of `n` come before those of its arguments
     [[nodiscard]] auto own_count(const nominal& n) -> usize;
+    // The types that the constructor of `n` was given, whose slots come after `n`'s own
+    [[nodiscard]] auto type_arguments(const nominal& n)
+        -> std::vector<gsl::not_null<const types::type*>>;
     // Whether memory is taken from a value of `n`, by `@[allocator]`
     [[nodiscard]] static auto is_allocator(const nominal& n) -> bool;
     [[nodiscard]] static auto declared_count(const nominal& n) -> usize;
@@ -177,8 +198,14 @@ class region_slots {
     [[nodiscard]] auto        signature_of(const instance& fn) -> signature_regions;
     [[nodiscard]] auto        signature_of(const written_signature& fn) -> signature_regions;
     // Which arguments of `fn`'s `param`, an `impl Fn<'s>(x: &'s T)`, are lent for each call alone
-    [[nodiscard]] static auto lent_per_call(const instance& fn, inst_id param, bool named_only)
-        -> std::vector<usize>;
+    // where `takes` are the parameters of the function that it was given
+    [[nodiscard]] auto lent_per_call(const instance&                                    fn,
+                                     inst_id                                            param,
+                                     gsl::span<const gsl::not_null<const types::type*>> takes,
+                                     bool named_only) -> std::vector<lent_argument>;
+    // For each argument that `wrapper` calls its function with, which of its own it reads
+    [[nodiscard]] static auto defaults_read(const instance& wrapper)
+        -> std::vector<std::vector<usize>>;
     // Keeps `given` until its body is known, which `check_given_functions` then goes by
     auto check_later(given_function given) -> void;
     // Warns of each function that lets what an argument of one call borrows leave it
@@ -203,6 +230,14 @@ class region_slots {
         // A function's parameters and what each is known to say, for a `@TypeOf(x)` after them
         gsl::span<const inst_id>                  params{};
         gsl::span<const std::vector<region_term>> param_terms{};
+        // Their types, none for a pack or one known at compile time
+        gsl::span<const stdx::option<const types::type&>> param_types{};
+    };
+
+    // A part of a parameter, by its type and what each slot of that is
+    struct typed_terms {
+        gsl::not_null<const types::type*> type;
+        std::vector<region_term>          terms;
     };
 
   private:
@@ -219,22 +254,23 @@ class region_slots {
     // What the constructor that made `n` was given, in order, none for one that is no type
     [[nodiscard]] auto argument_types(const nominal& n)
         -> std::vector<stdx::option<const types::type&>>;
-    // The types among them
-    [[nodiscard]] auto type_arguments(const nominal& n)
-        -> std::vector<gsl::not_null<const types::type*>>;
 
     // Appends one term for each slot of `t`, which `written` evaluated to
     auto read(const reading& in, ref written, const types::type& t, std::vector<region_term>& out)
         -> void;
-    auto read_body(const reading&            in,
-                   gsl::span<const inst_id>  body,
-                   const types::type&        t,
-                   std::vector<region_term>& out) -> void;
-    auto read_nominal(const reading&            in,
-                      inst_id                   named,
-                      const nominal&            n,
-                      gsl::span<const ref>      args,
-                      std::vector<region_term>& out) -> void;
+    // What `written`, such as `self.items[0]`, is of a parameter, none for anything computed
+    [[nodiscard]] auto part_of_param(const reading& in, ref written) -> stdx::option<typed_terms>;
+    // The same for a type taken from a parameter's, as `@typeInfo(@TypeOf(x)).slice.child` is
+    [[nodiscard]] auto part_of_type(const reading& in, ref written) -> stdx::option<typed_terms>;
+    auto               read_body(const reading&            in,
+                                 gsl::span<const inst_id>  body,
+                                 const types::type&        t,
+                                 std::vector<region_term>& out) -> void;
+    auto               read_nominal(const reading&            in,
+                                    inst_id                   named,
+                                    const nominal&            n,
+                                    gsl::span<const ref>      args,
+                                    std::vector<region_term>& out) -> void;
     auto fill(region_term::kind what, const types::type& t, std::vector<region_term>& out) -> void;
     // What a type parameter's value holds, slot by slot
     auto                      hold(const types::type& t, std::vector<region_term>& out) -> void;

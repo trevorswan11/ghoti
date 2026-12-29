@@ -23,7 +23,7 @@ print(kept);    // BORROW_OUTLIVED: 'local' ended with its block` }
 		<li>A list after the keyword declares regions, <code>{ "fn<'a>(...)" }</code>, and says which outlives which, <code>{ "fn<'a: 'b, 'b>" }</code>. A function names them when its result borrows from only some of its arguments, or when it keeps one argument inside another</li>
 		<li>A body that returns or keeps more than its signature says is <code>UNDECLARED_OUTLIVES</code>, with a fix that writes the regions. Callers rely on the signature alone</li>
 		<li>What an <code>{ "async fn" }</code> or a <code>{ "gen fn" }</code> gives follows the same rule</li>
-		<li>A closure names no regions. What it returns and keeps is worked out from its body</li>
+		<li>A closure needn't name any. What it returns and keeps is worked out from its body</li>
 	</ul>
 	<h2>Types That Borrow</h2>
 	<p>A field that borrows names a region the type declares. Without one it is <code>MISSING_REGION</code>.</p>
@@ -43,7 +43,8 @@ const Pairs = fn<'t>(comptime T: type): type {
 		</code>
 	</pre>
 	<ul>
-		<li><code>{ "'static" }</code> is the region of globals, constants and literals, which are there { "for" } the whole program: <code>{ "name: []'static u8" }</code>. A mutable global keeps nothing shorter</li>
+		<li><code>{ "'static" }</code> is the region of globals, constants and literals, which are there { "for" } the whole program: <code>{ "name: []'static u8" }</code>. A mutable global keeps nothing shorter, and what it holds itself, as a global list's items, is only borrowed until a call may change it</li>
+		<li>A type that borrows is declared on its own, since a field whose type is written in place has no way to give it a region</li>
 		<li><code>{ "'self" }</code> is memory the value owns, as a list's items are: <code>{ "items: []'self mut T" }</code>. Reading it borrows the value. The type needs a <a href="/doc/syntax/drop">drop</a> to free it</li>
 		<li>A type that keeps an allocator writes <code>{ "allocator: std.mem.Allocator<'self>" }</code>. Its values can't outlive what the allocator borrows, such as an arena, and nothing that holds one has to say so</li>
 		<li>A handle that holds only a raw pointer declares a region all the same, as <code>{ "std.sync.MutexGuard<'m>" }</code> does. The rule for signatures then ties it to what made it</li>
@@ -51,20 +52,22 @@ const Pairs = fn<'t>(comptime T: type): type {
 	<h2>Bounds</h2>
 	<ul>
 		<li><code>{ "where T: 'a" }</code> and <code>{ "f: impl (Fn(): void + 'static)" }</code> ask that everything a value borrows outlives the region</li>
-		<li><code>{ "impl Fn<'s>(x: &'s T): auto" }</code> lends <code>x</code> { "for" } one call, so the function given can't keep it</li>
-		<li><code>{ "where 'f: 'ev" }</code>, between two regions of a method's own type, keeps what <code>{ "'f" }</code> borrows { "for" } as long as <code>{ "'ev" }</code> lasts, as detaching a task does</li>
+		<li><code>{ "impl Fn<'s>(x: &'s T): auto" }</code> lends <code>x</code> { "for" } one call, so the function given can't keep it. It may give it back where the result names the same region</li>
+		<li><code>{ "where 'n: 'ev" }</code> asks more than <code>{ "fn<'ev, 'n: 'ev>" }</code>: what <code>{ "'n" }</code> borrows is kept, and has to be there { "for" } as long as what <code>{ "'ev" }</code> does. Detaching a task over a parameter needs it, and so does a method such as <code>{ "Entry<'t>.insert" }</code>, by <code>{ "where V: 't" }</code></li>
+		<li><code>{ "where T: 'self" }</code> on a method that takes <code>{ "&self" }</code> says that it keeps the <code>T</code> it is given, as sending to a channel does</li>
 		<li><code>{ "fn<'r: 'self>(&mut self, a: Allocator<'r>)" }</code> lets a method keep memory from an allocator it is given</li>
 	</ul>
 	<h2>What Ends a Borrow</h2>
 	<ul>
 		<li>The end of the block that declares what it borrows, moving that value, or dropping it</li>
-		<li>A call that may move or release what the value holds, as <code>push</code> on a list may. Such a method is marked <code>{ "@[invalidates]" }</code>, and a function that does this to its own <code>{ "&mut" }</code> parameter has to be marked too, or it is <code>UNMARKED_INVALIDATES</code></li>
+		<li>A call that may move or release what the value holds, as <code>push</code> on a list may. Such a method is marked <code>{ "@[invalidates]" }</code>, and a function that does this to its own <code>{ "&mut" }</code> parameter has to be marked too, or it is <code>UNMARKED_INVALIDATES</code>. A <code>{ "&mut" }</code> to what only the caller knows the type of, as <code>{ "&mut impl std.io.Writer" }</code> is, counts without a mark</li>
 		<li>Giving a union another value, { "for" } a borrow of its old payload</li>
-		<li>Freeing the memory, { "for" } any slice of it, and resetting the arena it came from</li>
+		<li>Freeing the memory, { "for" } any slice of it, and resetting the arena it came from. A function that frees a slice it is given marks the parameter <code>{ "@[releases]" }</code></li>
+		<li>The next turn of a loop, { "for" } a value nothing names such as a closure given to a <code>{ "dyn Fn" }</code>, which is made again in the same place</li>
 	</ul>
 	<p>Several <code>{ "&mut" }</code> to one value are fine within a thread. What crosses to another thread is lent to it: see <a href="/doc/library/threads">threads</a> { "for" } <code>LENT_TO_THREAD</code> and <code>RACY_GLOBAL</code>.</p>
 	<h2>Outside the Check</h2>
-	<p>A raw pointer, <code>^T</code>, is checked by nothing. <code>{ "@refFromPtr(p)" }</code> makes a reference from one, and is the only place where unchecked memory gets a region: its author answers { "for" } the pointer being good that long.</p>
+	<p>A raw pointer, <code>^T</code>, takes no part in this, though returning <code>{ "^x" }</code> of a local is refused. <code>{ "@refFromPtr(p)" }</code> makes a reference from one, and a method call, a slice or a <code>{ "&p.field" }</code> through a raw pointer borrows without a mark. Whoever writes it answers { "for" } the pointer being good { "for" } as long as the region says.</p>
 	<h2>Reading an Error</h2>
 	<ul>
 		<li><code>BORROW_OUTLIVED</code> points at the use, and its notes at where the borrow was made and at what ended it. Declare the value further out, copy it, or borrow it again after the call</li>

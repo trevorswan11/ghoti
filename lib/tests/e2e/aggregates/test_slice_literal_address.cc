@@ -37,13 +37,11 @@ TEST_CASE("`&.{...}` slice survives being returned past its originating call fra
 
 TEST_CASE("`&.{...}` works with runtime (non-constant) element values") {
     CHECK(helpers::compile_and_run(R"(
-        const make = fn(x: i32, y: i32): []i32 {
-            return &.{x, y, x + y};
-        };
-        pub const main = fn(): i32 {
-            let s = make(10, 20);
+        const total = fn(x: i32, y: i32): i32 {
+            let s: []i32 = &.{x, y, x + y};
             return s[0] + s[1] + s[2];
         };
+        pub const main = fn(): i32 { return total(10, 20); };
     )") == 60);
 }
 

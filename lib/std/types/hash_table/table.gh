@@ -136,12 +136,12 @@ pub const HashTable = fn(comptime T: type): type {
         ///
         /// `hasher` is called if entries need to be moved or copied to a new table.
         /// This must return the same hash value that each entry was inserted with.
-        @[invalidates] pub const entry = fn(
-            &mut self,
+        @[invalidates] pub const entry = fn<'t>(
+            &'t mut self,
             hash: u64,
             eq: impl Fn(item: &T): bool,
             hasher: impl Fn(item: &T): u64,
-        ): Result(Entry(T), AllocError) {
+        ): Result(Entry<'t>(T), AllocError) {
             let found = self.raw.find_or_find_insert_index(self.allocator, hash, eq, hasher)?;
             return .ok(match (found) {
                 .ok(|buck|) => .{ .occupied = .{ .bucket = buck, .table = ^mut *self } },
@@ -802,7 +802,7 @@ pub const Entry = fn<'t>(comptime T: type): type {
         const Self = @This();
 
         /// Sets the element in the slot, replacing the one there if any, and returns its entry.
-        pub const insert = fn(self, value: T): OccupiedEntry(T) {
+        @[invalidates] pub const insert = fn(self, value: T): OccupiedEntry(T) where T: 't {
             return match (self) {
                 .occupied(|entry|) => {
                     entry.bucket.write(value);
@@ -813,7 +813,7 @@ pub const Entry = fn<'t>(comptime T: type): type {
         };
 
         /// Inserts `default` if the slot is empty, and returns the slot's entry.
-        pub const or_insert = fn(self, default: T): OccupiedEntry(T) {
+        pub const or_insert = fn(self, default: T): OccupiedEntry(T) where T: 't {
             return match (self) {
                 .occupied(|entry|) => entry,
                 .vacant(|entry|) => entry.insert(default),
@@ -822,7 +822,7 @@ pub const Entry = fn<'t>(comptime T: type): type {
 
         /// Inserts the result of `default` if the slot is empty, and returns the slot's entry.
         /// `default` isn't called otherwise.
-        pub const or_insert_with = fn(self, default: impl Fn(): T): OccupiedEntry(T) {
+        pub const or_insert_with = fn(self, default: impl Fn(): T): OccupiedEntry(T) where T: 't {
             return match (self) {
                 .occupied(|entry|) => entry,
                 .vacant(|entry|) => entry.insert(default()),
@@ -865,14 +865,17 @@ pub const OccupiedEntry = fn<'t>(comptime T: type): type {
         };
 
         /// Removes the element, returning it and the now-vacant entry.
-        pub const remove = fn(self): struct { T, VacantEntry(T) } {
+        @[invalidates] pub const remove = fn(self): struct { T, VacantEntry(T) } {
             let .{ |value|, |index|, |tag| } = self.table.raw.remove_tagged(&self.bucket);
             return .{ value, .{ .tag = tag, .index = index, .table = self.table } };
         };
 
         /// Takes the element out and passes it to `f`. If `f` returns a value, it goes back in
         /// the same slot and the entry stays occupied. Otherwise the slot is left empty.
-        pub const replace_entry_with = fn(self, f: impl Fn(item: T): Option(T)): Entry(T) {
+        @[invalidates] pub const replace_entry_with = fn(
+            self,
+            f: impl Fn(item: T): Option(T),
+        ): Entry(T) {
             let index = self.bucket_index();
             if (self.table.raw.replace_bucket_with(&self.bucket, f)) |tag| {
                 return .{ .vacant = .{ .tag = tag, .index = index, .table = self.table } };
@@ -893,7 +896,7 @@ pub const VacantEntry = fn<'t>(comptime T: type): type {
 
         /// Inserts `value` into the slot, and returns its entry. This can't fail, since the
         /// room was reserved when the entry was made.
-        pub const insert = fn(self, value: T): OccupiedEntry(T) {
+        pub const insert = fn(self, value: T): OccupiedEntry(T) where T: 't {
             let buck = self.table.raw.insert_tagged_at_index(self.tag, self.index, move value);
             return .{ .bucket = buck, .table = self.table };
         };
@@ -929,7 +932,7 @@ pub const Drain = fn<'t>(comptime T: type): type {
         table: ^mut RawTable(T),
 
         /// Removes and returns the next element.
-        pub const next = fn(&mut self): Option(T) {
+        @[invalidates] pub const next = fn(&mut self): Option(T) {
             let item = self.inner.next(fn(_: &mut T): bool {
                 return true;
             })?;

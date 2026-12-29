@@ -42,12 +42,7 @@ impl builtin.Drop for Owner { pub const drop = fn(&mut self): void { _ = self; }
     loader.add(helpers::TEST_FILENAME, fmt::format("{}{}\n", PRELUDE, source));
     const auto         found{helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {})};
     std::vector<error> codes;
-    for (const auto& reported : found.errors) {
-        const auto code{reported.get_error()};
-        if (code == error::BORROW_OUTLIVED || code == error::UNDECLARED_OUTLIVES) {
-            codes.emplace_back(code);
-        }
-    }
+    for (const auto& reported : found.errors) { codes.emplace_back(reported.get_error()); }
     return codes;
 }
 
@@ -94,12 +89,15 @@ TEST_CASE("What was kept can't be let go of while its keeper lasts") {
 TEST_CASE("A parameter's borrow is kept only as its signature says") {
     const auto with{[](std::string_view signature) {
         return raised(fmt::format(
-            "pub const go = fn{}: void {{ ev.spawn(fn(): void |n| {{ _ = n; }}).detach(); }};",
+            "pub const go = fn{} {{ ev.spawn(fn(): void |n| {{ _ = n; }}).detach(); }};",
             signature));
     }};
-    CHECK(with("(ev: &Loop, n: &i32)") == std::vector{error::UNDECLARED_OUTLIVES});
-    CHECK(with("<'ev, 'n: 'ev>(ev: &'ev Loop, n: &'n i32)").empty());
-    CHECK(with("<'a>(ev: &'a Loop, n: &'a i32)").empty());
+    CHECK(with("(ev: &Loop, n: &i32): void") == std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(with("<'ev, 'n>(ev: &'ev Loop, n: &'n i32): void where 'n: 'ev").empty());
+    // Neither asks for more than that both last as long as the call
+    CHECK(with("<'ev, 'n: 'ev>(ev: &'ev Loop, n: &'n i32): void") ==
+          std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(with("<'a>(ev: &'a Loop, n: &'a i32): void") == std::vector{error::UNDECLARED_OUTLIVES});
     // What the function makes itself is gone before its caller's loop is
     CHECK(raised("pub const go = fn(ev: &Loop): void { let n = 1i32; "
                  "ev.spawn(fn(): void |&n| { _ = n; }).detach(); };") == OUTLIVED);
@@ -121,6 +119,24 @@ TEST_CASE("An interface's method may bound its regions, and a call through it is
                              "pub const main = fn(): void {{ let ev: Loop = .{{ .at = nullptr }}; "
                              "run(&ev); }};",
                              SPAWNS))
+              .empty());
+}
+
+TEST_CASE("Each loop that keeps a borrow counts, and a closure keeps nothing of one call") {
+    CHECK(
+        raised("const take = fn(x: auto): void { _ = x; }; pub const run = fn(): void { let o: "
+               "Owner = .{ .n = 1 }; let a: Loop = .{ .at = "
+               "nullptr }; let b: Loop = .{ .at = nullptr }; let r = &o; a.spawn(fn(): void |r| { "
+               "_ = r; }).detach(); b.spawn(fn(): void |r| { _ = r; }).detach(); "
+               "take(move a); take(move o); };") == OUTLIVED);
+    CHECK(raised("const go = fn(f: impl Fn(n: &i32): void): void { let n = 1i32; f(&n); }; "
+                 "pub const run = fn(): void { let ev: Loop = .{ .at = nullptr }; "
+                 "go(fn(n: &i32): void |&ev| { ev.spawn(fn(): void |n| { _ = n; }).detach(); }); "
+                 "};") == std::vector{error::UNDECLARED_OUTLIVES});
+    // The loop a reference leads to is the loop
+    CHECK(raised("const App = struct { ev: Loop, n: i32 }; pub const run = fn(): void { let n = "
+                 "1i32; let app: App = .{ .ev = .{ .at = nullptr }, .n = 0 }; let a = &app; "
+                 "a.ev.spawn(fn(): void |&n| { _ = n; }).detach(); };")
               .empty());
 }
 

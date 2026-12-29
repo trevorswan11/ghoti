@@ -500,7 +500,7 @@ pub const Option = fn(comptime T: type): type {
 
         /// Inserts `val` if `self` is `.none`, then returns a mutable reference to the value.
         pub const get_or_insert = fn(&mut self, val: T): &mut T {
-            if (*self == .none) *self = .some(val);
+            if (*self == .none) *(^mut *self) = .some(val);
             return match (self) {
                 .some(|&mut s|) => s,
                 .none => unreachable,
@@ -509,7 +509,7 @@ pub const Option = fn(comptime T: type): type {
 
         /// Inserts `func()` if `self` is `.none`, then returns a mutable reference to the value.
         pub const get_or_insert_with = fn(&mut self, func: impl Fn(): T): &mut T {
-            if (*self == .none) *self = .some(func());
+            if (*self == .none) *(^mut *self) = .some(func());
             return match (self) {
                 .some(|&mut s|) => s,
                 .none => unreachable,

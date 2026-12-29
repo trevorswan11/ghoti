@@ -926,7 +926,18 @@ auto comp::conformance::check_regions(impl_instance&          applied,
                                fmt::format("`{}` declares `{}` here", shown, method.name));
     }};
     for (usize i{0}; i < given.params.size() && i < required.params.size(); ++i) {
-        if (!given.params[i].ends_contents || required.params[i].ends_contents) { continue; }
+        const auto& mine{given.params[i]};
+        const auto& theirs{required.params[i]};
+        // Any `&mut self` of an interface's may be changed by a call through it
+        const auto&   of{*iface.owner->uir};
+        record_reader param{of, of.data_of(theirs.inst).pl.extra};
+        param.skip_str().skip_body().skip_body();
+        const bool generic{(param.u32_field() & flags::PARAM_SELF) != 0 && theirs.type &&
+                           !theirs.type->is_constant() &&
+                           theirs.type->get_kind() == types::type_kind::REFERENCE};
+        if (generic) { continue; }
+        const bool says{theirs.ends_contents && (theirs.invalidates || !mine.invalidates)};
+        if (!mine.ends_contents || says) { continue; }
         c_.report_borrow(
             u,
             at,

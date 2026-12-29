@@ -268,7 +268,7 @@ pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
 
         /// Releases all slabs and large allocations back to `backing`.
         /// Returns true if any allocations were leaked, invoking `on_leak` for each in safety mode.
-        pub const finish = fn(&mut self): bool {
+        @[invalidates] pub const finish = fn(&mut self): bool {
             self.mutex.lock();
             defer self.mutex.unlock();
             let mut leaked = false;

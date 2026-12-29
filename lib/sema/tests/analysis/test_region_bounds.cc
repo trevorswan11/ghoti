@@ -45,12 +45,7 @@ let GLOBAL: i32 = 1;
     loader.add(helpers::TEST_FILENAME, fmt::format("{}{}\n", PRELUDE, source));
     const auto         found{helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {})};
     std::vector<error> codes;
-    for (const auto& reported : found.errors) {
-        const auto code{reported.get_error()};
-        if (code == error::BORROW_OUTLIVED || code == error::UNDECLARED_OUTLIVES) {
-            codes.emplace_back(code);
-        }
-    }
+    for (const auto& reported : found.errors) { codes.emplace_back(reported.get_error()); }
     return codes;
 }
 
@@ -202,6 +197,68 @@ pub const main = fn(): i32 {{ return {}; }};
 )",
                                         use))};
     CHECK(codes == (accepted ? std::vector<error>{} : std::vector{error::BORROW_OUTLIVED}));
+}
+
+TEST_CASE("A function with a name is held to what its signature lets out of one call") {
+    const std::string_view declared{
+        "const each = fn(g: impl Fn<'s>(x: &'s i32): auto): void { let n = 5i32; _ = g(&n); }; "
+        "const id = fn(x: &i32): &i32 { return x; }; const see = fn(x: &i32): i32 { return *x; }; "
+        "const lasting = fn(x: &i32): &'static i32 { _ = x; return &GLOBAL; }; "};
+    const auto with{[&](std::string_view use) {
+        return raised(fmt::format("{}pub const run = fn(): void {{ {} }};", declared, use));
+    }};
+    CHECK(with("each(id);") == std::vector{error::BORROW_OUTLIVED});
+    CHECK(with("let g: fn(x: &i32): &i32 = id; each(g);") == std::vector{error::BORROW_OUTLIVED});
+    CHECK(with("each(see);").empty());
+    CHECK(with("each(lasting);").empty());
+    CHECK(raised("const start = fn(s: &mut Scope): Handle(i32) { return s.spawn(fn(): void {}); }; "
+                 "pub const run = fn(): void { scope(start).join(); };") ==
+          std::vector{error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("Any region of an argument may be the one lent for a call") {
+    const auto given{[](std::string_view body) {
+        return raised(fmt::format(
+            "const Two = struct<'a, 'b> {{ a: &'a i32, b: &'b i32 }}; const each = fn<'e>(e: &'e "
+            "i32, g: impl Fn<'s>(x: Two<'e, 's>): &'e i32): &'e i32 {{ let n = 5i32; return g(.{{ "
+            ".a = e, .b = &n }}); }}; pub const run = fn(k: &i32): i32 {{ return *each(k, fn(x: "
+            "Two): &i32 {{ return {}; }}); }};",
+            body));
+    }};
+    CHECK(given("x.a").empty());
+    CHECK(given("x.b") == std::vector{error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("A closure may put one thing it captured in another") {
+    CHECK(raised("const Kept = union<'r>(enum) { some: &'r i32, none: void }; pub const run = "
+                 "fn(): i32 { let mut best: Kept = .none; { let n = 1i32; let f = fn(): void |&mut "
+                 "best, &n| { best = .{ .some = &n }; }; f(); } return match (best) { .some(|v|) "
+                 "=> *v, .none => 0, }; };") == std::vector{error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("A default that gives an earlier argument on keeps what that one borrows") {
+    const auto with{[](std::string_view call) {
+        return raised(fmt::format(
+            "const Kept = struct<'r> {{ at: &'r i32 }}; "
+            "const pick = fn<'a, 'b>(x: &'a i32, y: &'b i32 = x): &'b i32 {{ _ = x; return y; }}; "
+            "pub const run = fn(k: &i32): i32 {{ let mut r: Kept = .{{ .at = k }}; {{ let n = "
+            "1i32; r = .{{ .at = {} }}; }} return *r.at; }};",
+            call));
+    }};
+    CHECK(with("pick(&n)") == std::vector{error::BORROW_OUTLIVED});
+    CHECK(with("pick(&n, &n)") == std::vector{error::BORROW_OUTLIVED});
+    CHECK(with("pick(&n, k)").empty());
+}
+
+TEST_CASE("A region that only a bound names is as good as one written in its place") {
+    const auto with{[](std::string_view signature) {
+        return raised(fmt::format("const st = fn{}: void {{ g(); }}; pub const run = fn(): void {{ "
+                                  "let n = 1i32; st(fn(): void |&n| {{ _ = n; }}); }};",
+                                  signature));
+    }};
+    CHECK(with("(g: impl (Fn(): void + 'static))") == std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(with("<'a: 'static>(g: impl (Fn(): void + 'a))") ==
+          std::vector{error::UNDECLARED_OUTLIVES});
 }
 
 } // namespace ghoti::tests

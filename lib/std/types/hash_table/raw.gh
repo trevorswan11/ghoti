@@ -2599,7 +2599,9 @@ pub const RawExtractIf = fn<'t>(comptime T: type): type {
 
         /// Removes and returns the next element `pred` selects, or `.none` once every element
         /// has been checked. `pred` may safely change the elements it keeps.
-        pub const next = fn(&mut self, pred: impl Fn(item: &mut T): bool): Option(T) {
+        @[invalidates] pub const next = fn(&mut self, pred: impl Fn(item: &mut T): bool): Option(
+            T
+        ) {
             for (&mut self.iter) |buck| {
                 if (pred(buck.as_ref())) {
                     return .some(self.table.remove(buck).0);

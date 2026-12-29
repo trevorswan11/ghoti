@@ -349,8 +349,6 @@ TEST_CASE("The attributes are refused where they say nothing") {
     }};
     misplaced("@[must_release] pub const N: i32 = 1;\n", 0, 2);
     misplaced(
-        "pub const S = struct { n: i32, pub const f = @[releases] fn(self): void {}; };\n", 0, 47);
-    misplaced(
         "pub const S = struct { n: i32, pub const f = @[releases] fn(&self): void {}; };\n", 0, 47);
     misplaced("pub const f = @[releases] fn(n: i32): void { _ = n; };\n", 0, 16);
     misplaced("pub const f = fn(@[releases] n: &i32): void { _ = n; };\n", 0, 19);

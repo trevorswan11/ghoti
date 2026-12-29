@@ -93,4 +93,41 @@ TEST_CASE("An extern struct or union may still hold a raw pointer field") {
     )");
 }
 
+TEST_CASE("A reference to what is known at compile time outlives the function that makes it") {
+    CHECK(helpers::compile_and_run(R"(
+        const P = struct { a: i32, b: i32 };
+        const literal = fn(): &'static i32 { return &1; };
+        const scalar = fn(): &'static i32 { const K: i32 = 6; return &K; };
+        const whole = fn(): &'static P { const Q: P = .{ .a = 3, .b = 4 }; return &Q; };
+        const field = fn(): &'static i32 { const Q: P = .{ .a = 3, .b = 5 }; return &Q.b; };
+        const captured = fn(): i32 {
+            const L: i32 = 7;
+            let give = fn(): &'static i32 { return &L; };
+            let r = give();
+            _ = busy(3);
+            return *r;
+        };
+        const busy = fn(n: i32): i32 { let mut xs: [16]i32 = @splat(n); xs[3] += 1; return xs[3]; };
+        pub const main = fn(): i32 {
+            let a = literal();
+            let b = scalar();
+            let c = whole();
+            let d = field();
+            _ = busy(9);
+            return *a + *b * 2 + c.b * 3 + *d * 4 + captured();
+        };
+    )") == 1 + 12 + 12 + 20 + 7);
+}
+
+TEST_CASE("Every address of a `let` is of the one place it has") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let x: i32 = 5;
+            let p = ^x;
+            let r = &x;
+            return if (p == ^x and p == ^r) 1 else 0;
+        };
+    )") == 1);
+}
+
 } // namespace ghoti::tests

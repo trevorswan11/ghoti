@@ -1618,6 +1618,24 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
                                         is_pointer ? "^f" : "&f"));
     }
 
+    // What is known at compile time is kept with the program, but for what a `let` gives a place
+    const auto local{addressed_local(operand_ref, src)};
+    const bool has_place{local && mod().tag_of(local->binding) != tag::const_local};
+    const auto inst{as_inst(operand_ref)};
+    const bool global{declared_global(operand_ref) || (inst && addressed_globals_.contains(*inst))};
+    if (target.is<ip::index>() && !is_mut && !has_place && !global) {
+        const auto typed{TRY(concrete(target, src))};
+        const auto known{comptime_value(typed)};
+        auto&      pointee{type_of(typed)};
+        if (known && !types::is_comptime_numeric(pointee.get_kind()) &&
+            pointee.get_kind() != types::type_kind::VOID_) {
+            auto& address_type{is_pointer ? ctx.get_pointer(mut, pointee)
+                                          : ctx.get_reference(mut, pointee)};
+            return comp_.constants().intern(ip::address_value{.symbol = {}, .pointee = {*known}},
+                                            address_type);
+        }
+    }
+
     const auto slot{TRY(address_of(operand_ref, src))};
     if (slot.lane) {
         return comp_.report(u_,

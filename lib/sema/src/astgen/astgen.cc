@@ -343,15 +343,15 @@ auto generator::check_releases(const stdx::option<ast::attribute_list>& on,
     if (!on || (given && given->is_mutable_ref())) { return; }
     for (const auto kind : {ast::attribute_kind::RELEASES, ast::attribute_kind::INVALIDATES}) {
         const auto marked{on->find(kind)};
-        // One given a slice frees the memory it borrows
-        if (!marked || (is_slice && kind == ast::attribute_kind::RELEASES)) { continue; }
+        // Any method may change what it borrows, and one that takes `self` may let go of it
+        const bool method{!is_param && (kind == ast::attribute_kind::INVALIDATES ||
+                                        (given && given->is_value()))};
+        if (!marked || is_slice || method) { continue; }
         report(location_of(marked->name),
                sema::error::ILLEGAL_ATTRIBUTE,
-               "Attribute '{}' goes on {}",
-               ast::attribute_spec_of(kind).name,
-               is_param ? "a parameter taken by `&mut`, whose argument stays the caller's"
-                        : "a method that takes `&mut self`; one that takes `self` by value ends "
-                          "what was borrowed of it without saying so");
+               "Attribute '{}' goes on a method, or on a parameter that is a `&mut` or a slice, "
+               "whose argument stays the caller's",
+               ast::attribute_spec_of(kind).name);
     }
 }
 
@@ -793,8 +793,8 @@ auto generator::lower_impl(decl_id id, const ast::impl_stmt& impl) -> void {
         if (impl.interface_type) { iface = type_body(*impl.interface_type); }
         const auto target{type_body(impl.target_type)};
         const auto where{where_bodies(impl.where_clause)};
-        out_.set_region_requirements(inst,
-                                     lower_region_bounds(impl.where_clause, impl.region_params));
+        out_.set_region_requirements(
+            inst, lower_region_bounds(impl.where_clause, impl.region_params, false));
 
         // A name the impl doesn't declare may be its target's member or its interface's item
         ++impl_depth_;
