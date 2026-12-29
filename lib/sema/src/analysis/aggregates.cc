@@ -1098,7 +1098,7 @@ auto analyzer::resolve_enum(nominal& n) -> result<void> {
         declared_names(ctx.arena, *u_.source, values),
         src.as_opt<ast::node_id>().materialize(),
         comp::synthesized{comp_}.enum_valid_range(n, underlying, non_exhaustive),
-        comp::synthesized{comp_}.enum_variant_values(n));
+        comp::synthesized{comp_}.enum_variant_words(n, underlying));
     for (const auto& value : values) {
         lsp_index{*this}.note_declared_name(ast::node_id{value.name}, *n.type);
     }
