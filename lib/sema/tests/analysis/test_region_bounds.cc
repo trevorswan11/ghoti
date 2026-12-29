@@ -177,4 +177,17 @@ TEST_CASE("`: impl (I + 'a)` says what the result borrows") {
     CHECK(of("y") == std::vector{error::UNDECLARED_OUTLIVES});
 }
 
+TEST_CASE("A constructor may bound what its type parameter borrows") {
+    const auto gives{[](std::string_view bound) {
+        return warned(fmt::format(
+            "const Items = fn<'m>(comptime R: type): type{} {{ return struct {{ at: R, "
+            "pub const next = fn(&mut self): &'m i32 {{ return self.at; }}; }}; }}; "
+            "pub const run = fn(x: &i32): &i32 {{ let mut it: Items(&i32) = .{{ .at = x }}; "
+            "return it.next(); }};",
+            bound));
+    }};
+    CHECK(gives(" where R: 'm").empty());
+    CHECK(gives("") == std::vector{error::UNDECLARED_OUTLIVES});
+}
+
 } // namespace ghoti::tests

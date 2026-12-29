@@ -82,7 +82,7 @@ pub const HashSet = fn(
             };
 
             /// Returns a reference to the stored value equivalent to `q`.
-            pub const get = fn(&self, q: &auto): Option(&K) where
+            pub const get = fn(&self, q: &auto): Option(&'m K) where
                 std.meta.Child(@TypeOf(q)): Equivalent(K),
                 std.meta.Child(@TypeOf(q)): Hashable {
                 let mut h = H.new(self.seed);
@@ -944,12 +944,12 @@ test HashSet "a frozen view reads what the set holds" {
 /// A view into a single value's slot of a `HashSet`, either full or empty.
 ///
 /// An entry is invalidated by any change to its set not made through the entry itself.
-pub const Entry = fn(comptime K: type): type {
+pub const Entry = fn<'t>(comptime K: type): type {
     return union(enum) {
         /// An equal value is in the set.
-        occupied: OccupiedEntry(K),
+        occupied: OccupiedEntry<'t>(K),
         /// No equal value is in the set but room for one is reserved.
-        vacant: VacantEntry(K),
+        vacant: VacantEntry<'t>(K),
 
         /// Inserts the value if it's missing, and returns the entry.
         pub const insert = fn(self): OccupiedEntry(K) {
@@ -978,9 +978,9 @@ pub const Entry = fn(comptime K: type): type {
 /// A view into a full slot of a `HashSet`.
 ///
 /// An entry is invalidated by any change to its set not made through the entry itself.
-pub const OccupiedEntry = fn(comptime K: type): type {
+pub const OccupiedEntry = fn<'t>(comptime K: type): type {
     return struct {
-        inner: table_.OccupiedEntry(K),
+        inner: table_.OccupiedEntry<'t>(K),
 
         /// Returns a reference to the stored value.
         pub const get = fn(&self): &K {
@@ -1003,9 +1003,9 @@ pub const OccupiedEntry = fn(comptime K: type): type {
 /// A view into an empty slot of a `HashSet`, with room reserved for the value.
 ///
 /// An entry is invalidated by any change to its set not made through the entry itself.
-pub const VacantEntry = fn(comptime K: type): type {
+pub const VacantEntry = fn<'t>(comptime K: type): type {
     return struct {
-        inner: table_.VacantEntry(K),
+        inner: table_.VacantEntry<'t>(K),
         /// The value given to `HashSet.entry`.
         pub value: K,
 
@@ -1044,9 +1044,9 @@ impl(K: type) std.Iterator for Iter(K) {
 }
 
 /// Iterator that removes and returns every value of a `HashSet`, from `HashSet.drain`.
-pub const Drain = fn(comptime K: type): type {
+pub const Drain = fn<'t>(comptime K: type): type {
     return struct {
-        inner: table_.Drain(K),
+        inner: table_.Drain<'t>(K),
 
         /// Removes and returns the next value.
         pub const next = fn(&mut self): Option(K) {
@@ -1066,9 +1066,9 @@ impl(K: type) std.Iterator for Drain(K) {
 
 /// Iterator that removes and returns the values a predicate selects, from
 /// `HashSet.extract_if`.
-pub const ExtractIf = fn(comptime K: type): type {
+pub const ExtractIf = fn<'t>(comptime K: type): type {
     return struct {
-        inner: table_.ExtractIf(K),
+        inner: table_.ExtractIf<'t>(K),
 
         /// Removes and returns the next value `pred` selects, or `.none` once every value has
         /// been checked.

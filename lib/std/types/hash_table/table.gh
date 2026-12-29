@@ -792,12 +792,12 @@ test HashTable "indexes a side list" {
 /// A view into a single slot of a `HashTable`, either full or empty, from `HashTable.entry`.
 ///
 /// An entry is invalidated by any change to its table not made through the entry itself.
-pub const Entry = fn(comptime T: type): type {
+pub const Entry = fn<'t>(comptime T: type): type {
     return union(enum) {
         /// The slot holds an element.
-        occupied: OccupiedEntry(T),
+        occupied: OccupiedEntry<'t>(T),
         /// The slot is empty, with room reserved for an element.
-        vacant: VacantEntry(T),
+        vacant: VacantEntry<'t>(T),
 
         const Self = @This();
 
@@ -843,7 +843,7 @@ pub const Entry = fn(comptime T: type): type {
 /// A view into a full slot of a `HashTable`.
 ///
 /// An entry is invalidated by any change to its table not made through the entry itself.
-pub const OccupiedEntry = fn(comptime T: type): type {
+pub const OccupiedEntry = fn<'t>(comptime T: type): type {
     return struct {
         bucket: Bucket(T),
         table: ^mut HashTable(T),
@@ -885,7 +885,7 @@ pub const OccupiedEntry = fn(comptime T: type): type {
 /// A view into an empty slot of a `HashTable`, with room reserved for an element.
 ///
 /// An entry is invalidated by any change to its table not made through the entry itself.
-pub const VacantEntry = fn(comptime T: type): type {
+pub const VacantEntry = fn<'t>(comptime T: type): type {
     return struct {
         tag: Tag,
         index: usize,
@@ -923,9 +923,9 @@ impl(T: type, R: type) std.Iterator for Iter(T, R) {
 }
 
 /// Iterator that removes and returns every element of a `HashTable`, from `HashTable.drain`.
-pub const Drain = fn(comptime T: type): type {
+pub const Drain = fn<'t>(comptime T: type): type {
     return struct {
-        inner: ExtractIf(T),
+        inner: ExtractIf<'t>(T),
         table: ^mut RawTable(T),
 
         /// Removes and returns the next element.

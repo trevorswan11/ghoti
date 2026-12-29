@@ -167,6 +167,42 @@ TEST_CASE("A method keeps memory from an allocator only when its signature says 
         std::vector{error::UNDECLARED_OUTLIVES});
 }
 
+TEST_CASE("A handle that keeps no allocator still lives by the one it was made with") {
+    constexpr std::string_view SHARED{
+        "@[allocator] const Origin = struct<'r> {}; "
+        "@[move_only] const Shared = struct { at: ^mut opaque, mem: Origin<'self> = .{}, "
+        "pub const new = fn(a: Alloc): Shared { _ = a; return .{ .at = nullptr }; }; "
+        "pub const another = fn(&self): Shared { return .{ .at = self.at }; }; "
+        "pub const read = fn(&self): bool { return self.at == nullptr; }; "
+        "pub const detach = fn(self): void where 'self: 'static { _ = self; }; }; "};
+    const auto        body{[&](std::string_view source) {
+        return warned(fmt::format("{}pub const run = fn(a: Alloc): void {{ _ = &a; "
+                                  "let mut arena: Arena = .new(a); {} }};",
+                                  SHARED,
+                                  source));
+    }};
+    const std::vector outlived_{error::BORROW_OUTLIVED};
+    CHECK(body("let s: Shared = .new(arena.allocator()); arena.reset(); _ = s.read();") ==
+          outlived_);
+    CHECK(body("let s: Shared = .new(arena.allocator()); let t = s.another(); arena.reset(); "
+               "_ = t.read();") == outlived_);
+    CHECK(body("let s: Shared = .new(HEAP); arena.reset(); _ = s.read();").empty());
+    // What outlives everything needs an allocator that does
+    CHECK(body("_ = &mut arena; let s: Shared = .new(HEAP); s.detach();").empty());
+    CHECK(body("let s: Shared = .new(arena.allocator()); s.detach();") ==
+          std::vector{error::UNDECLARED_OUTLIVES});
+}
+
+TEST_CASE("Two of a map's types that own memory are told apart") {
+    CHECK(warned("const Pair = fn(comptime K: type, comptime V: type): type { return struct { k: "
+                 "K, v: V, pub const swap = fn(&mut self, v: V): V { "
+                 "return builtin.mem_replace(&mut self.v, move v); }; "
+                 "pub const make = fn(k: K, v: V): @This() { return .{ .k = k, .v = v }; }; }; }; "
+                 "pub const run = fn(a: Alloc): void { let mut p: Pair(List, List) = "
+                 ".make(.new(a), .new(a)); _ = p.swap(.new(a)); };")
+              .empty());
+}
+
 TEST_CASE("`@[allocator]` goes on a struct, and `@[releases]` on a slice") {
     const auto refused{[](std::string_view source) {
         mod::memory_loader loader;

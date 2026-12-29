@@ -14,7 +14,7 @@ pub const TokenIterator = fn<'b>(comptime T: type, comptime delimiter_type: Deli
         buffer: []'b T,
         delimiter: match comptime (delimiter_type) {
             .scalar => T,
-            .any, .sequence => []T,
+            .any, .sequence => []'b T,
         },
         index: usize,
 
@@ -22,7 +22,7 @@ pub const TokenIterator = fn<'b>(comptime T: type, comptime delimiter_type: Deli
 
         /// Returns a slice of the current token if tokenization is not yet complete.
         /// Advances to the next token.
-        pub const next = fn(&mut self): std.Option([]T) {
+        pub const next = fn(&mut self): std.Option([]'b T) {
             let result = self.peek()?;
             self.index += result.len;
             return .some(result);
@@ -30,7 +30,7 @@ pub const TokenIterator = fn<'b>(comptime T: type, comptime delimiter_type: Deli
 
         /// Returns a slice of the current token if tokenization is not yet complete.
         /// Does not advance to the next token.
-        pub const peek = fn(&mut self): std.Option([]T) {
+        pub const peek = fn(&mut self): std.Option([]'b T) {
             // move to beginning of token
             while (self.index < self.buffer.len and
                 self.is_delimiter(self.index)) : (self.index += match comptime (delimiter_type) {
@@ -47,7 +47,7 @@ pub const TokenIterator = fn<'b>(comptime T: type, comptime delimiter_type: Deli
         };
 
         /// Returns a slice of the remaining elements. Does not affect iterator state.
-        pub const rest = fn(&self): []T {
+        pub const rest = fn(&self): []'b T {
             // move to beginning of token
             let mut idx: usize = self.index;
             while (idx < self.buffer.len and

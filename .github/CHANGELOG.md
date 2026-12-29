@@ -2707,3 +2707,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A type that keeps its allocator writes `allocator: Allocator<'self>`, the memory its value lives by. It needs no region of its own, nor does a type that holds one: a list made with an arena can't outlive the arena, whatever it is stored in
     - `fn<'r: 'self>(&mut self, a: Allocator<'r>)` lets a method keep memory from an allocator it is given
     - `@[allocator]` marks a struct of one's own as such a handle, and `@[releases]` goes on a slice parameter whose memory the function frees
+- std says what its handles borrow (#1663): `MutexGuard<'m>` and the `RwLock` guards can't outlive their lock, and a reference from `get` ends with the guard. The entries, drains and `extract_if` of `HashMap`, `HashSet` and `HashTable` can't outlive a change to the table. `Arc`, `Weak`, channel ends, threads, pools and `ThreadedLoop` live by the allocator they were made with
+    - What an iterator over a map or tokens gives borrows from the map or the text, so it may outlast the iterator
+    - `std.mem.Origin<'self>` marks a type that shares memory and keeps no allocator itself. It takes no room
+    - `Thread.detach` asks for an allocator that lives as long as the program, by `where 'self: 'static`
+- A bound may go on a type parameter of a constructor, `fn<'m>(comptime R: type): type where R: 'm`, which the type's methods then rely on
+- A call that takes a move-only value by value, as `guard.unlock()` does, ends what was borrowed from the value

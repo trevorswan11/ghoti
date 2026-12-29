@@ -148,6 +148,8 @@ struct loan {
     // The signature's region of a borrow the caller made, which nothing here ends
     stdx::option<u32> region{};
     bool              writable{true}; // whether the borrow may write
+    // Whether it is what memory a parameter gives or owns came from, which nothing writes through
+    bool origin{false};
     // What is lent, whose slots the place's are
     stdx::option<const types::type&>     type{};
     std::vector<stdx::option<kept_slot>> owned{};
@@ -385,6 +387,8 @@ class borrow_check {
                     .through  = true,
                     .region   = param.regions[s],
                     .writable = may_write(*parts.back().first),
+                    .origin   = param.slots[s].allocates ||
+                                param.slots[s].what == comp::region_slot::kind::ORIGIN,
                     .type     = ref_to    ? stdx::option<const types::type&>{ref_to->underlying}
                                 : view_of ? stdx::option<const types::type&>{view_of->underlying}
                                           : stdx::none,
@@ -1246,11 +1250,7 @@ class borrow_check {
             // Memory taken along with what owned it borrows nothing
             p->owned.clear();
             made_.insert_or_assign(inst, use_place_value(inst, *p));
-            if (p->through) { return true; }
-            const auto& own{p->bases.front()};
-            end_loans({ending_kind::MOVED, inst}, [&](const loan& l) {
-                return !l.through && l.of.root == own.root && starts_with(l.of.path, own.path);
-            });
+            end_moved(inst, *p);
             return true;
         }
         case tag::ref_of: {
@@ -1505,6 +1505,15 @@ class borrow_check {
         if (!asks || mod_.tag_of(*asks) != tag::failure_is_set) { return failing_; }
         const auto failure{as_inst(mod_.data_of(*asks).un.operand)};
         return failure ? as_inst(mod_.data_of(*failure).un.operand) : stdx::none;
+    }
+
+    // Ends what was lent of the value at `p`, which goes somewhere else
+    auto end_moved(inst_id at, const lent_place& p) -> void {
+        if (p.through || p.raw) { return; }
+        const auto& own{p.bases.front()};
+        end_loans({ending_kind::MOVED, at}, [&](const loan& l) {
+            return !l.through && l.of.root == own.root && starts_with(l.of.path, own.path);
+        });
     }
 
     // Whether the value returned is written as one that can't be a failure
@@ -2328,7 +2337,13 @@ class borrow_check {
         keep_longer(inst, *sig, args);
         if (sig->is_disjoint) { split(inst, result); }
         if (fn) { lend_crossing(inst, *fn, *sig, written, args, skipped); }
-        if (has_receiver && receiver->second == modifier::VALUE) { take_back(*sig, args.front()); }
+        if (has_receiver && receiver->second == modifier::VALUE) {
+            take_back(*sig, args.front());
+            const auto& given{args.front().at};
+            if (given && types::is_move_only(a_.comp_.ctx().move_only_types, *given->type)) {
+                end_moved(inst, *given);
+            }
+        }
         made_.insert_or_assign(inst, type ? adapt(std::move(result), count) : std::move(result));
     }
 
@@ -2409,7 +2424,11 @@ class borrow_check {
                 const auto whole{split_in(laid[s])};
                 const auto held{regions_.parts_holding(*param.type, s).back().first};
                 for (const auto id : laid[s]) {
-                    if (loans_[id].contents || std::ranges::binary_search(whole, id)) { continue; }
+                    // An allocator says itself whether threads may share it
+                    if (loans_[id].contents || loans_[id].origin ||
+                        std::ranges::binary_search(whole, id)) {
+                        continue;
+                    }
                     const bool        writes{may_write(*held) && loans_[id].writable};
                     const std::vector bases{loans_[id].of};
                     touch(inst, bases, writes);
@@ -2841,7 +2860,12 @@ class borrow_check {
             for (const auto region : worked_out ? known->returned[s] : sig.result[s]) {
                 add_loans(slot, reaching(region, sig.result_slots[s]));
                 // An allocator borrows only where the one it stands for is
-                if (sig.result_slots[s].allocates) { continue; }
+                if (sig.result_slots[s].allocates) {
+                    for (const auto id : slot) {
+                        if (loans_[id].made == inst) { loans_[id].origin = true; }
+                    }
+                    continue;
+                }
                 add_loans(slot, held_inside(sig, inside, region, to));
             }
             if (what == kind::UNWRITTEN || what == kind::LOST) { add_loans(slot, captured); }

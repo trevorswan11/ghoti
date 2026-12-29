@@ -497,7 +497,9 @@ auto region_slots::field_terms(const nominal& n, usize field) -> std::vector<reg
     // What the field owns came from where the value's own memory did
     const auto slots{slots_of(type)};
     for (usize i{0}; i < slots.size() && i < out.size(); ++i) {
-        if (slots[i].allocates && out[i].what == term_kind::SELF) {
+        const bool unsaid{out[i].what == term_kind::LOST || out[i].what == term_kind::UNWRITTEN};
+        if ((slots[i].allocates && out[i].what == term_kind::SELF) ||
+            (slots[i].what == slot_kind::ORIGIN && unsaid)) {
             out[i] = {.what = term_kind::ORIGIN, .type = *n.type};
         }
         for (usize k{i + 1}; k <= i + slots[i].reaches && k < out.size(); ++k) {
@@ -1160,6 +1162,29 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             }
         }
     }
+    // One type parameter may be made of another, as an iterator's `&T` is, and holds what that does
+    const auto parts_of{[&](u32 region) {
+        const auto& term{out.regions[region]};
+        return term.what == term_kind::HELD && term.type ? parts_holding(*term.type, term.index)
+                                                         : decltype(parts_holding(ret, 0)){};
+    }};
+    for (u32 from{0}; from < out.regions.size(); ++from) {
+        const auto held{parts_of(from)};
+        if (held.empty() ||
+            slots_of(*held.front().first)[held.front().second].what != slot_kind::ORIGIN) {
+            continue;
+        }
+        for (u32 to{0}; to < out.regions.size(); ++to) {
+            const bool alike{from != to && std::ranges::any_of(parts_of(to), [&](const auto& part) {
+                                 return std::ranges::any_of(held, [&](const auto& mine) {
+                                     return mine.second == part.second &&
+                                            types::is_same_unqualified(*mine.first, *part.first);
+                                 });
+                             })};
+            if (alike) { out.outlives[from].emplace_back(to); }
+        }
+    }
+
     // What a function given gives may own memory from what the function captured
     for (usize i{0}; i < out.params.size() && i < param_terms.size(); ++i) {
         const auto& given{out.params[i]};
@@ -1224,20 +1249,24 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                                  [&](const auto& known) { return known.same_region(term); }) -
             out.regions.begin());
     }};
+    // Where the memory `self` owns came from
+    const auto owned_by_self{[&] {
+        std::vector<u32> from;
+        if (!has_self || out.params.empty()) { return from; }
+        const auto& own{out.params.front()};
+        for (usize s{0}; s < own.slots.size(); ++s) {
+            if (own.slots[s].what == slot_kind::ORIGIN &&
+                out.regions[own.regions[s]].what != term_kind::HELD) {
+                from.emplace_back(own.regions[s]);
+            }
+        }
+        return from;
+    }};
     const auto outlive{[&](const unit& u, usize from, const uir::region_ref& shorter) {
         if (from >= out.regions.size()) { return; }
         // `'r: 'self` is for memory that `self` is to own
         if (shorter.kind == uir::region_kind::SELF) {
-            if (!has_self || out.params.empty()) { return; }
-            const auto& own{out.params.front()};
-            for (usize s{0}; s < own.slots.size(); ++s) {
-                const auto region{own.regions[s]};
-                if (own.slots[s].what != slot_kind::ORIGIN ||
-                    out.regions[region].what == term_kind::HELD) {
-                    continue;
-                }
-                out.outlives[from].emplace_back(region);
-            }
+            for (const auto region : owned_by_self()) { out.outlives[from].emplace_back(region); }
             return;
         }
         // A bound may be all that names `'static`
@@ -1252,6 +1281,10 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     }};
     const auto bound{
         [&](const unit& u, const uir::region_ref& longer, const uir::region_ref& shorter) {
+            if (longer.kind == uir::region_kind::SELF) {
+                for (const auto region : owned_by_self()) { outlive(u, region, shorter); }
+                return;
+            }
             outlive(u, number_of(term_of(u, longer)), shorter);
         }};
     // The regions of all that a `type` borrows wherever the signature holds one
@@ -1320,6 +1353,24 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         }
     }
     if (self) { add_scope(*self->owner, scope_of(*self)); }
+    // `where T: 'a` on the constructor that made the type of `self`
+    if (self && self->creator) {
+        const auto& made{*self->creator};
+        const auto& u{*made.owner};
+        const auto  needs{u.uir->region_requirements_of(made.func)};
+        const auto  params{func_of(*u.uir, made.func).params};
+        for (const auto& type : needs ? gsl::span<const uir::type_bound>{needs->types}
+                                      : gsl::span<const uir::type_bound>{}) {
+            for (const auto inst : u.uir->body(type.subject)) {
+                for (const auto i : params_read(*u.uir, inst, params)) {
+                    if (i >= made.bindings.size() || !made.bindings[i].value) { continue; }
+                    for (const auto region : held_by_type(*made.bindings[i].value)) {
+                        outlive(u, region, type.outlives);
+                    }
+                }
+            }
+        }
+    }
     if (fn.impl) {
         const auto& entry{*fn.impl->entry};
         const auto& u{*entry.owner};
