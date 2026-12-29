@@ -459,6 +459,16 @@ auto analyzer::type_held(ref r) const -> stdx::option<const types::type&> {
     return stdx::none;
 }
 
+auto analyzer::pack_type(ref r) -> stdx::option<const types::type&> {
+    const auto inst{as_inst(r)};
+    const auto held{inst ? values_.find(*inst) : values_.end()};
+    const auto pack{held == values_.end() ? stdx::none : held->second.as_opt<pack_ref>()};
+    if (!pack) { return stdx::none; }
+    std::vector<gsl::not_null<types::type*>> types;
+    for (const auto& value : packs_[pack->index]) { types.emplace_back(&type_of(value)); }
+    return comp_.ctx().get_tuple(types, false);
+}
+
 auto analyzer::finish_borrows() -> void {
     borrows_due_ = false;
     check_borrows(whole_body_);

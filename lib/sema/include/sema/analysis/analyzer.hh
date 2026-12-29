@@ -642,6 +642,8 @@ class analyzer {
     [[nodiscard]] auto stays_where_it_is(ref tested) const -> bool;
     // The type of the value an instruction made, or of what a binding holds
     [[nodiscard]] auto type_held(ref r) const -> stdx::option<const types::type&>;
+    // The tuple of what a pack holds, where `r` is one
+    [[nodiscard]] auto pack_type(ref r) -> stdx::option<const types::type&>;
     // The same once a body is analyzed, where a move-only type any `unroll` turn gave it counts
     [[nodiscard]] auto type_owned(ref r) const -> stdx::option<const types::type&>;
     // Notes what the function's result borrows from, for hover

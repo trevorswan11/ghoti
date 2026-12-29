@@ -32,6 +32,7 @@
 #include "sema/uir/uir.hh"
 #include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
+#include "types/aggregates.hh"
 #include "types/conversions.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
@@ -430,16 +431,6 @@ class borrow_check {
             if (!type || slot_count(*type) != param.slots.size()) { continue; }
             params_.try_emplace(param.inst, i);
 
-            // Each value of a pack is an argument of its own
-            std::vector<u32> firsts;
-            if (const auto pack{type->get_data().as_opt<types::struct_t>()}; pack && !param.type) {
-                for (u32 at{0}; const auto field : pack->fields) {
-                    if (field && field->get_kind() == types::type_kind::REFERENCE) {
-                        firsts.emplace_back(at);
-                    }
-                    at += field ? static_cast<u32>(slot_count(*field)) : 0U;
-                }
-            }
             auto& held{in.held[param.inst]};
             for (u32 s{0}; s < param.slots.size(); ++s) {
                 std::vector<stdx::option<u32>> reached;
@@ -448,8 +439,7 @@ class borrow_check {
                 const auto& borrow{parts.back().first->get_data()};
                 const auto  ref_to{borrow.as_opt<types::reference>()};
                 const auto  view_of{borrow.as_opt<types::slice>()};
-                const bool  foreign{!std::ranges::contains(firsts, s) &&
-                                    (s > 0 || type->get_kind() != types::type_kind::REFERENCE)};
+                const bool  foreign{s > 0 || type->get_kind() != types::type_kind::REFERENCE};
                 const auto behind{foreign ? a_.comp_.lasting_name(fmt::format("'{}", s)) : THROUGH};
                 held.emplace_back(loan_set{static_cast<u32>(loans_.size())});
                 loans_.emplace_back<loan>({
@@ -505,7 +495,8 @@ class borrow_check {
     }
 
     [[nodiscard]] auto type_of(ref r) const -> stdx::option<const types::type&> {
-        return a_.type_held(r);
+        if (const auto type{a_.type_held(r)}) { return type; }
+        return a_.pack_type(r);
     }
     [[nodiscard]] auto slot_count(const types::type& t) -> usize {
         return regions_.slots_of(t).size();
@@ -2842,6 +2833,7 @@ class borrow_check {
             if (auto element{element_of(*p)}) {
                 p = std::move(element);
             } else {
+                if (const auto each{values_of_pack(*p, *type)}) { return hold(inst, *each); }
                 const auto item{slot < source.items.size() ? source.items[slot] : stdx::none};
                 auto       given{item ? item_from(*item, *p) : stdx::none};
                 return hold(inst,
@@ -2876,6 +2868,21 @@ class borrow_check {
         auto inner{adapt({held.begin() + 1, held.end()}, reached ? slot_count(*reached) : 0)};
         inner.insert(inner.begin(), std::move(held.front()));
         hold(inst, std::move(inner));
+    }
+
+    // What the values of the pack at `p` hold that a loop may bind as a `type`, slot by slot
+    [[nodiscard]] auto values_of_pack(const lent_place& p, const types::type& type)
+        -> stdx::option<slot_loans> {
+        const auto tuple{types::tuple_of(*p.type)};
+        if (!tuple) { return stdx::none; }
+        slot_loans out(slot_count(type));
+        for (const auto name : tuple->field_names) {
+            const auto value{field_of(p, name)};
+            if (!value || slot_count(*value->type) != out.size()) { continue; }
+            const auto held{loans_at(*value)};
+            for (usize s{0}; s < out.size(); ++s) { add_loans(out[s], held[s]); }
+        }
+        return out;
     }
 
     auto capture(inst_id inst) -> void {
@@ -3120,12 +3127,12 @@ class borrow_check {
                               mod_.tag_of(*as_inst(callee)) == tag::implicit_access};
         if (!fn && !sig && !constructs) { may_change(inst, type_of(callee), args); }
         run_later(inst, args);
-        // After what ran already, as a frame that this call makes runs later
-        if (!constructs) { change_held(inst, callee, called, sig, args, written, skipped); }
         if (fn && sig && !packed) { gather_packs(*fn, args); }
         if (sig && called && called.get() != target_of(inst)) {
             add_defaults(*target->second, *sig, args);
         }
+        // After what ran already, as a frame that this call makes runs later
+        if (!constructs) { change_held(inst, callee, called, sig, args, written, skipped); }
         // What a call is given it may use, but for one that hands out what no other has
         if (!sig || !sig->is_disjoint) {
             for (usize i{0}; i < args.size(); ++i) {
@@ -3390,9 +3397,12 @@ class borrow_check {
                 }
             }
             for (const auto id : ids) {
-                if (loans_[id].contents && !loans_[id].piece) { continue; }
+                // An allocator says itself whether threads may share it
+                const bool within{loans_[id].contents && !loans_[id].piece};
+                if (within || loans_[id].origin) { continue; }
                 auto& writes{again[id]};
-                writes = writes || may_write;
+                // A body that is handed a value doesn't know that it holds only a `&`
+                writes = writes || (may_write && loans_[id].writable);
             }
         }
         const auto by{args.empty() || !args.front().at
@@ -3438,18 +3448,18 @@ class borrow_check {
     // Whether a thread may go on using an argument after the call, by something it has to outlive
     [[nodiscard]] static auto may_lend(const comp::signature_regions& sig) -> bool {
         for (const auto& param : sig.params) {
-            if (param.slots.empty() ||
-                param.slots.front().what != comp::region_slot::kind::BORROW) {
-                continue;
-            }
-            const auto region{param.regions.front()};
-            if (lasts(sig, region)) { return true; }
-            for (const auto& into : sig.params) {
-                for (usize s{0}; s < into.slots.size(); ++s) {
-                    if (&into != &param &&
-                        into.slots[s].what == comp::region_slot::kind::DECLARED &&
-                        sig.flows(region, into.regions[s])) {
-                        return true;
+            for (usize own{0}; own < param.slots.size(); ++own) {
+                // Where memory came from is no borrow a thread could use
+                if (param.slots[own].what == comp::region_slot::kind::ORIGIN) { continue; }
+                const auto region{param.regions[own]};
+                if (lasts(sig, region)) { return true; }
+                for (const auto& into : sig.params) {
+                    for (usize s{0}; s < into.slots.size(); ++s) {
+                        if (&into != &param &&
+                            into.slots[s].what == comp::region_slot::kind::DECLARED &&
+                            sig.flows(region, into.regions[s])) {
+                            return true;
+                        }
                     }
                 }
             }
@@ -3863,18 +3873,22 @@ class borrow_check {
                      usize                                        skipped) -> void {
         std::vector<loan_set> held(args.size());
         bool                  any{false};
+        const bool            aligned{sig && args.size() == sig->params.size()};
         for (usize i{0}; i < args.size(); ++i) {
-            const auto type{i < skipped                    ? type_of(callee)
+            const auto type{aligned                        ? sig->params[i].type
+                            : i < skipped                  ? type_of(callee)
                             : i - skipped < written.size() ? type_of(written[i - skipped])
                                                            : stdx::none};
-            // One written as `.some(x)` or `.{ ... }` has the type its parameter does
-            const auto as{type ? type
-                          : sig && i < sig->params.size()
-                              ? stdx::option<const types::type&>{sig->params[i].type}
-                              : stdx::none};
-            if (as) { held[i] = held_to_write(*as, args[i]); }
-            any = any || std::ranges::any_of(all_of(args[i].loans),
-                                             [&](u32 id) { return !loans_[id].contents; });
+            const auto all{all_of(args[i].loans)};
+            any = any || std::ranges::any_of(all, [&](u32 id) { return !loans_[id].contents; });
+            if (type) {
+                held[i] = held_to_write(*type, args[i]);
+                continue;
+            }
+            // The values of a pack are each given by themselves
+            for (const auto id : all) {
+                if (loans_[id].writable && !loans_[id].contents) { add_loans(held[i], {id}); }
+            }
         }
         if (!any) { return; }
 
@@ -3889,8 +3903,9 @@ class borrow_check {
         }};
         const bool settled{called && a_.comp_.settle_body(*called)};
         const auto found{settled ? a_.comp_.borrows_of(*called) : stdx::none};
-        if (!found || !sig) {
-            if (called && !is_assumed(*called)) { return; }
+        if (!found || !aligned) {
+            const bool spread{found && !found->changed.empty()};
+            if (called && !spread && !is_assumed(*called)) { return; }
             for (usize i{0}; i < args.size(); ++i) {
                 const auto own{all_of(args[i].loans)};
                 for (const auto id : held[i]) { change(id, own); }
@@ -4374,8 +4389,23 @@ class borrow_check {
                           }));
             }
             if (kept.size() != slot_count(*p.type)) { continue; }
-            check_kept(inst, p, kept);
-            check_captured(inst, p, kept);
+            // What only this argument brings is there already, whichever of several values it is
+            auto       brought{kept};
+            const auto own{lay_argument(args[i].loans, param.regions.size())};
+            for (usize s{0}; s < brought.size(); ++s) {
+                std::erase_if(brought[s], [&](u32 id) {
+                    if (!std::ranges::binary_search(own[s + 1], id)) { return false; }
+                    for (usize k{0}; k < args.size(); ++k) {
+                        const bool also{std::ranges::any_of(args[k].loans, [&](const auto& slot) {
+                            return std::ranges::binary_search(slot, id);
+                        })};
+                        if (k != i && also) { return false; }
+                    }
+                    return true;
+                });
+            }
+            check_kept(inst, p, brought);
+            check_captured(inst, p, brought);
             keep(p, kept);
             if (stores) { share(p, kept); }
         }

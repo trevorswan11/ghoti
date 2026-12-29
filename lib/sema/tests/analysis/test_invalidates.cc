@@ -439,6 +439,44 @@ TEST_CASE("A closure that is only handed on still changes what it captured") {
              "}; };");
 }
 
+TEST_CASE("Each value of a pack, and one a default gives, is changed by itself") {
+    const std::string      held{"const W = struct<'r> { to: &'r mut Ints }; "};
+    const auto             used{[](std::string_view call, std::string_view which) {
+        return fmt::format("let mut l: Ints = .new(); let mut k: Ints = .new(); let s = {}.items; "
+                           "let a: W = .{{ .to = &mut l }}; let b: W = .{{ .to = &mut k }}; {} _ = "
+                           "sum(s);",
+                           which,
+                           call);
+    }};
+    const std::string_view body{
+        GENERATE("xs[1].to.push(n);", "let x = xs[1]; x.to.push(n);", "one(xs[1]);")};
+    INFO(body);
+    const auto second{fmt::format("{}const one = fn(w: &W): void {{ w.to.push(1); }}; const each = "
+                                  "fn(n: i32, xs: auto...): void {{ _ = n; {} }};",
+                                  held,
+                                  body)};
+    outlived(used("each(1, &a, &b);", "k"), second);
+    accepted(used("each(1, &a, &b);", "l"), second);
+    const auto every{held + "const each = fn(xs: auto...): void { unroll for (xs) |x| { "
+                            "x.to.push(1); } };"};
+    outlived(used("each(&a, &b);", "l"), every);
+    outlived(used("each(&a, &b);", "k"), every);
+    const auto filled{held + "const both = fn(w: &W, v: &W = w): void { v.to.push(1); };"};
+    outlived(used("both(&a);", "l"), filled);
+    accepted(used("both(&a);", "k"), filled);
+}
+
+TEST_CASE("Changing one of two values keeps nothing of either in the other") {
+    const std::string held{"const W = struct<'r> { to: &'r mut Ints, n: []'r i32 }; "};
+    accepted("",
+             held + "pub const go = fn(c: bool, a: &W, b: &W): void { let x = if (c) a else b; "
+                    "x.to.push(1); };");
+    CHECK(raised(held + "pub const go = fn(c: bool, a: &mut W, b: &mut W, z: []i32): void { let x "
+                        "= if (c) a else b; x.n = z; };",
+                 "")
+              .front() == error::UNDECLARED_OUTLIVES);
+}
+
 TEST_CASE("A future changes what it was given once it runs, not when it is made") {
     const std::string declared{
         "const W = struct<'r> { to: &'r mut Ints }; const add = async fn(w: &W): void { "
