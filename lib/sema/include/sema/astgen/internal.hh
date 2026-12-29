@@ -345,6 +345,7 @@ class generator {
     struct ownership_marks {
         bool                           move_only{false};    // `@[move_only]`
         bool                           must_release{false}; // `@[must_release]`, with no condition
+        bool                           allocator{false};    // `@[allocator]`
         stdx::option<ast::expr_handle> released_when{};     // the condition of one that has it
         // The attribute, for a function whose `return` turns out to write no type for it to mark
         stdx::option<source_location> at{};
@@ -591,7 +592,8 @@ class generator {
     // Reports a `@[releases]` or `@[invalidates]` on something that doesn't take a `&mut`
     auto check_releases(const stdx::option<ast::attribute_list>& on,
                         stdx::option<ast::type_modifier>         given,
-                        bool                                     is_param) -> void;
+                        bool                                     is_param,
+                        bool                                     is_slice = false) -> void;
     // Lowers the condition of a `@[must_release(...)]` in the scope of the aggregate it marks
     [[nodiscard]] auto release_condition(const ownership_marks& marks) -> std::vector<inst_id>;
     // `move x`, whose operand must name a local or a parameter of the function it is in

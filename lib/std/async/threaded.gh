@@ -69,7 +69,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         lock: std.sync.RawMutexOver(B),
         /// Signaled when tasks are enqueued or the core is closing.
         work: std.sync.CondVarOver(B),
-        allocator: Allocator,
+        allocator: Allocator<'self>,
         mut ready_head: ^mut Slot,
         mut ready_tail: ^mut Slot,
         mut blocks: ^mut SlotBlock,
@@ -531,7 +531,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         /// Count of outstanding external wakes registered via `expect_wake`.
         outside: std.Atomic(usize),
         mut blocking: std.thread.Pool,
-        allocator: Allocator,
+        allocator: Allocator<'self>,
 
         /// Acquires `lock` from a non-`run` thread, nudging the poller if `run` is sleeping.
         const enter = fn(&self): void {

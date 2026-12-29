@@ -305,6 +305,14 @@ auto generator::marks_of(const ast::decl_stmt& decl) -> ownership_marks {
     const bool applies{
         decl.value && !is_tuple &&
         decl.value->any<ast::struct_expr, ast::union_expr, ast::enum_expr, ast::function_expr>()};
+    if (const auto marked{decl.attributes->find(attribute_kind::ALLOCATOR)}) {
+        marks.allocator = decl.value && decl.value->is<ast::struct_expr>() && !is_tuple;
+        if (!marks.allocator) {
+            report(location_of(marked->name),
+                   sema::error::ILLEGAL_ATTRIBUTE,
+                   "Attribute 'allocator' applies to a struct declaration");
+        }
+    }
     for (const auto kind : {attribute_kind::MOVE_ONLY, attribute_kind::MUST_RELEASE}) {
         const auto marked{decl.attributes->find(kind)};
         if (!marked) { continue; }
@@ -330,11 +338,13 @@ auto generator::marks_of(const ast::decl_stmt& decl) -> ownership_marks {
 
 auto generator::check_releases(const stdx::option<ast::attribute_list>& on,
                                stdx::option<ast::type_modifier>         given,
-                               bool                                     is_param) -> void {
+                               bool                                     is_param,
+                               bool                                     is_slice) -> void {
     if (!on || (given && given->is_mutable_ref())) { return; }
     for (const auto kind : {ast::attribute_kind::RELEASES, ast::attribute_kind::INVALIDATES}) {
         const auto marked{on->find(kind)};
-        if (!marked) { continue; }
+        // One given a slice frees the memory it borrows
+        if (!marked || (is_slice && kind == ast::attribute_kind::RELEASES)) { continue; }
         report(location_of(marked->name),
                sema::error::ILLEGAL_ATTRIBUTE,
                "Attribute '{}' goes on {}",

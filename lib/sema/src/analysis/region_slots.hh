@@ -26,6 +26,7 @@ struct region_slot {
         UNNAMED,  // what a type borrows in fields that name no region
         ERASED,   // what a `dyn Fn`, a frame or a stand-in holds, all of it together
         OBJECT,   // what a trait object holds, which nothing is written to
+        ORIGIN,   // where the memory a value owns came from
     };
 
     kind what;
@@ -33,6 +34,8 @@ struct region_slot {
     bool is_mutable{false};
     // How many of the slots after a BORROW are those of what it borrows
     u32 reaches{0};
+    // Whether memory is taken from it, as a DECLARED one of an `@[allocator]` type's is
+    bool allocates{false};
 
     [[nodiscard]] auto operator==(const region_slot&) const noexcept -> bool = default;
 };
@@ -53,6 +56,7 @@ struct region_term {
         DECLARED, // `index` of the list `scope` of `owner`
         HELD,     // slot `index` of the type parameter bound to `type`
         HIDDEN,   // what a value of `type` borrows without naming it
+        ORIGIN,   // where the memory that a value of `type` owns came from
         LOST,     // slot `index` of `type`, computed in a way that says nothing of its regions
     };
 
@@ -163,6 +167,10 @@ class region_slots {
     // Warns of each field of `n` that borrows and doesn't say from what
     auto check_fields(const nominal& n) -> void;
     // How many regions `n` declares, before what its type arguments hold
+    // How many slots of `n` come before those of its arguments
+    [[nodiscard]] auto own_count(const nominal& n) -> usize;
+    // Whether memory is taken from a value of `n`, by `@[allocator]`
+    [[nodiscard]] static auto is_allocator(const nominal& n) -> bool;
     [[nodiscard]] static auto declared_count(const nominal& n) -> usize;
     // The list declaring them, which a type constructor may hold for the struct it returns
     [[nodiscard]] static auto scope_of(const nominal& n) -> stdx::option<uir::region_scope_id>;
@@ -204,6 +212,8 @@ class region_slots {
         -> void;
     // What `n` borrows in fields that name no region
     [[nodiscard]] auto borrows_unnamed(const nominal& n) -> hidden_borrow;
+    // Whether a value of `n` owns memory, by a field's `'self` or a field that does
+    [[nodiscard]] auto owns_memory(const nominal& n) -> bool;
     // What the constructor that made `n` was given, in order, none for one that is no type
     [[nodiscard]] auto argument_types(const nominal& n)
         -> std::vector<stdx::option<const types::type&>>;

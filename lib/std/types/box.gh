@@ -40,7 +40,7 @@ const ValueBox = fn(comptime T: type): type {
     return struct {
         ptr: ^mut T,
         /// Where the value's memory comes from.
-        pub allocator: Allocator,
+        pub allocator: Allocator<'self>,
 
         const Self = @This();
 
@@ -118,7 +118,7 @@ const SliceBox = fn(comptime T: type, comptime Terminated: bool): type {
         /// The slice itself, which goes with the box.
         pub items: if (Terminated) [:0]'self mut T else []'self mut T,
         /// Where the slice's memory comes from.
-        pub allocator: Allocator,
+        pub allocator: Allocator<'self>,
 
         const Self = @This();
         const Items = if (Terminated) [:0]mut T else []mut T;

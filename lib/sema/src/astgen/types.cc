@@ -310,6 +310,7 @@ auto generator::struct_decl(const source& src, const ast::struct_expr& node) -> 
     if (pinned) { bits |= flags::AGG_PINNED; }
     if (marks.move_only) { bits |= flags::AGG_MOVE_ONLY; }
     if (marks.must_release) { bits |= flags::AGG_MUST_RELEASE; }
+    if (marks.allocator) { bits |= flags::AGG_ALLOCATOR; }
     if (declared) { bits |= flags::AGG_DECLARED; }
     auto record{writer()};
     record.u32_field(bits).body_field(backing);
@@ -668,10 +669,16 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
                         ? ast_.get_as_opt<ast::call_expr>(*param.explicit_type)
                         : stdx::none};
     const bool computed{call && ast::node_id{call->function}.get_builtin()};
+    const auto view{param.explicit_type &&
+                            param.explicit_type->get_kind() == ast::explicit_type_kind::ARRAY
+                        ? ast_.get_as_opt<ast::explicit_array_type>(*param.explicit_type)
+                        : stdx::none};
+    const bool is_slice{view && !view->dimension};
     if (!computed) {
         check_releases(param.attributes,
                        param.explicit_type.transform([](auto type) { return type.get_modifier(); }),
-                       true);
+                       true,
+                       is_slice);
     }
     if (param.attributes && param.attributes->find(ast::attribute_kind::RELEASES)) {
         bits |= flags::PARAM_RELEASES;

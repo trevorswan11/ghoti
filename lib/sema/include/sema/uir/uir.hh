@@ -279,6 +279,7 @@ enum : u32 {
     AGG_MOVE_ONLY = 1U << 4, // `@[move_only]`, never copied implicitly
     AGG_DECLARED  = 1U << 5, // struct_decl only: `@[layout(.declared)]`, fields in declared order
     AGG_MUST_RELEASE = 1U << 6, // `@[must_release]`, an error to let go of
+    AGG_ALLOCATOR    = 1U << 7, // struct_decl only: `@[allocator]`, what memory is taken from
 
     // tuple_type, beside `AGG_EXTERN`: its last element spreads a pack, `struct { Ts... }`
     TUPLE_SPREAD = 1U << 1,

@@ -160,7 +160,7 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
         filled: std.sync.CondVarOver(B),
         /// Condition variable signaled when space frees up or the channel closes.
         drained: std.sync.CondVarOver(B),
-        allocator: Allocator,
+        allocator: Allocator<'self>,
 
         const Self = @This();
 

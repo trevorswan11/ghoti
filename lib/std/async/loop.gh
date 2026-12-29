@@ -286,7 +286,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
             /// Waker notified when the job finishes.
             waker: Option(Waker),
             result: R,
-            allocator: Allocator,
+            allocator: Allocator<'self>,
 
             const Self = @This();
 
@@ -520,7 +520,7 @@ pub const Executor = interface {
 ///
 /// Futures hold `&Loop`, so the loop must not move while they are running.
 @[move_only] pub const Loop = struct {
-    alloc: Allocator,
+    alloc: Allocator<'self>,
     mut clock: Clock,
     mut poller: Poller,
     mut ready_head: Option(^mut TaskHeader) = .none,

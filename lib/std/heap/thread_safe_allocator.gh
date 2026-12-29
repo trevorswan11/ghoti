@@ -16,7 +16,7 @@ const Alignment = mem.Alignment;
 /// `c_allocator` are already thread-safe.
 pub const ThreadSafeAllocator = struct {
     /// Underlying allocator; all operations are serialized by an internal mutex.
-    pub backing: Allocator,
+    pub backing: Allocator<'self>,
     mutex: std.sync.RawMutex = .new(),
 
     pub const new = fn(backing: Allocator): ThreadSafeAllocator {

@@ -184,7 +184,7 @@
                 "param"
             ],
             "doc": [
-                "Says that a method releases the `@[must_release]` value it is called on through `&mut self`, which stays defined. On a `&mut` parameter, that the function releases what it is given for it. A method taking `self` by value needs no mark. On an interface's method, every impl's has it."
+                "Says that a method releases the `@[must_release]` value it is called on through `&mut self`, which stays defined. On a `&mut` parameter, that the function releases what it is given for it. On a slice, that it frees the memory the slice borrows. A method taking `self` by value needs no mark. On an interface's method, every impl's has it."
             ]
         },
         {
@@ -212,6 +212,18 @@
             ],
             "doc": [
                 "Says that what a function gives never overlaps: the parts of one result, and what one call after another gives from the same iterator. Each may then be lent to a thread of its own, as `std.mem.split_at` and `std.mem.chunks` allow. It is trusted, not checked."
+            ]
+        },
+        {
+            "name": "allocator",
+            "signature": "allocator",
+            "min_args": 0,
+            "max_args": 0,
+            "targets": [
+                "decl"
+            ],
+            "doc": [
+                "Marks a struct as a handle that memory is taken from, as `std.mem.Allocator` is. What a call gives that was handed one is a source of its own: it ends when it is freed, and when what the handle borrows is reset or gone. The handle itself only borrows the allocator's address, so it stays good across a reset."
             ]
         },
         {

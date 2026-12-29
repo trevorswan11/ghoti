@@ -178,7 +178,7 @@ const take = fn(baton: &Atomic(u32), mine: u32): void {
 /// Shared explorer state. Only the current baton holder may access fields other than `baton`.
 const Shared = struct<'r> {
     baton: Atomic(u32),
-    allocator: Allocator,
+    allocator: Allocator<'self>,
     options: Options<'r>,
     threads: [MAX_THREADS]Virtual,
     count: usize,

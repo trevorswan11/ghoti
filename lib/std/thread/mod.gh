@@ -79,7 +79,7 @@ pub const SpawnError = enum : u8 {
         parking: Atomic(u32),
         /// Allocator and callback used to free the enclosing packet (closure and result).
         /// Empty for the static main thread header.
-        allocator: std.Option(Allocator),
+        allocator: std.Option(Allocator<'self>),
         whole: ^mut opaque,
         free_whole: fn(whole: ^mut opaque): void,
         /// Intrusive list link, native handle, and join flag used by `Scope`.
@@ -608,7 +608,7 @@ pub const SpawnError = enum : u8 {
     /// Allocator wrapper that counts live allocations so tests can wait for detached threads
     /// to free their packets before leak checking runs.
     @[testing] const Counting = struct {
-        backing: Allocator,
+        backing: Allocator<'self>,
         live: Atomic(usize) = .new(0),
 
         const new = fn(backing: Allocator): Counting {
@@ -721,7 +721,7 @@ pub const SpawnError = enum : u8 {
     /// `'env` is what the threads may borrow: whatever is declared outside the `scope` call.
     @[move_only] pub const Scope = struct<'env> {
         /// Allocator for thread closures and results until the scope ends.
-        allocator: Allocator,
+        allocator: Allocator<'self>,
         /// Head of the intrusive list of spawned threads (most recent first).
         newest: ^mut Header,
 

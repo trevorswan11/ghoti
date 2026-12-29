@@ -1101,6 +1101,8 @@ class compilation {
     // Whether each struct or union met so far borrows in a field that names no region
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, comp::hidden_borrow>
         unnamed_borrows_;
+    // Whether each one owns memory, by a `'self` of its own or of what it holds
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, bool> memory_owners_;
     // Each called function's regions, worked out once
     ankerl::unordered_dense::map<gsl::not_null<const instance*>,
                                  gsl::not_null<const comp::signature_regions*>>

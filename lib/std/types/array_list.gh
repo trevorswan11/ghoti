@@ -22,7 +22,7 @@ pub const ArrayList = fn(comptime T: type): type {
         /// Total number of elements `items` is allocated to hold.
         pub capacity: usize = 0,
         /// Where the list's memory comes from. It must not change while the list holds any.
-        pub allocator: Allocator,
+        pub allocator: Allocator<'self>,
 
         const Self = @This();
 

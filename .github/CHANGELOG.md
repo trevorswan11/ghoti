@@ -2701,3 +2701,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A bound between two regions of a method's own type, as `where 'f: 'ev` is, now also holds for the caller's locals: what `'f` borrows has to be declared before what `'ev` does, and can't be let go of first
 - An interface's method may have a `where` clause that only bounds regions
 - Breaking: `std.mem.forget` takes only a value that borrows what is `'static`, as leaking a task or a thread that borrows would leave it running. `std.mem.forget_unchecked` takes any value
+- `Allocator<'r>` carries what its memory comes from, so memory doesn't outlive it (#1679). `arena.allocator()` borrows the arena, and `page_allocator` and the like borrow nothing, so code that uses only those needs no change. Under `-W regions`:
+    - Using memory after the allocator it came from has gone warns, and so does using it after `ArenaAllocator.reset`, which leaves the `Allocator` itself good
+    - Using a slice after `free` warns, under any name the function sees, and so does freeing it twice. `create` and `destroy` work with raw pointers and stay unchecked
+    - A type that keeps its allocator writes `allocator: Allocator<'self>`, the memory its value lives by. It needs no region of its own, nor does a type that holds one: a list made with an arena can't outlive the arena, whatever it is stored in
+    - `fn<'r: 'self>(&mut self, a: Allocator<'r>)` lets a method keep memory from an allocator it is given
+    - `@[allocator]` marks a struct of one's own as such a handle, and `@[releases]` goes on a slice parameter whose memory the function frees
