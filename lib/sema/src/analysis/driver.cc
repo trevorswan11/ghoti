@@ -169,12 +169,12 @@ compilation::compilation(sema::context&     ctx,
       sealed_members_{parent.sealed_members_}, sealed_defaults_{parent.sealed_defaults_},
       sealed_vtables_{parent.sealed_vtables_}, sealed_growth_{parent.sealed_growth_},
       sealed_values_{parent.sealed_values_}, comptime_read_{parent.comptime_read_} {
-    unreadable_    = parent.unreadable_;
-    probe_made_    = parent.probe_made_;
-    probe_reached_ = parent.probe_reached_;
+    unreadable_     = parent.unreadable_;
+    probe_made_     = parent.probe_made_;
+    probe_reached_  = parent.probe_reached_;
     drop_instances_ = parent.drop_instances_;
-    names_units_   = parent.names_units_;
-    names_impls_   = parent.names_impls_;
+    names_units_    = parent.names_units_;
+    names_impls_    = parent.names_impls_;
     ASSERT(parent.frozen_, "an analysis is layered only over a frozen one");
     ASSERT(ctx_.nominals_declared == nominal_base_ + nominals_.size(),
            "a layer's context continues its parent's numbering");

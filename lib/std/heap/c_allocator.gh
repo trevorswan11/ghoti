@@ -205,12 +205,11 @@ test CAllocator "growing in place stays within the usable size" {
     let buf = a.alloc(u8, 1uz)?;
     let usable = usable_len(buf.ptr, .@"1");
     testing.expect(usable >= 1uz)?;
-    testing.expect(a.resize(buf, usable), "grow into the block's slack")?;
-    let whole = @sliceFromPtr(buf.ptr, usable);
+    let .some(|whole|) = a.resize(buf, usable) else @fail("grow into the block's slack");
     whole[usable - 1uz] = 0x7Fu8;
-    testing.expect(!a.resize(whole, usable + (1uz << 20)), "no growth past the block")?;
-    testing.expect(a.resize(whole, 1uz), "shrink always works")?;
-    a.free(buf);
+    testing.expect(a.resize(whole, usable + (1uz << 20)) == .none, "no growth past the block")?;
+    let .some(|shrunk|) = a.resize(whole, 1uz) else @fail("shrink always works");
+    a.free(shrunk);
 }
 
 test CAllocator "remap moves and keeps contents" {

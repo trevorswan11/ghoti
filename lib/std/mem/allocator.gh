@@ -316,43 +316,48 @@ pub const AllocatorVTable = interface {
         return self.raw_free(raw, .of(T), ret_addr);
     };
 
-    /// Frees memory whose caller learns from the result that it is gone, which no mark can say.
-    const free_moved = fn(self, mem: []mut auto, ret_addr: usize): void {
-        const has_sentinel = @typeInfo(@TypeOf(mem)).slice.sentinel;
-        let sentinel_len: usize = if comptime (has_sentinel) 1 else 0;
-        self.free_with_ret_addr(@sliceFromPtr(mem.ptr, mem.len + sentinel_len), ret_addr);
-    };
-
     /// Request to modify the size of an allocation in place.
     ///
     /// It is guaranteed to not move the pointer, however the allocator
-    /// implementation may refuse the resize request by returning `false`.
+    /// implementation may refuse the resize request by returning `.none`,
+    /// which leaves `mem` as it was. Otherwise the result takes the place of
+    /// `mem`, at the same address with the new length.
     ///
-    /// `mem` may have length 0, in which case `false` is returned, unless
-    /// `new_len` is also 0, in which case `true` is returned.
+    /// `mem` may have length 0, in which case `.none` is returned, unless
+    /// `new_len` is also 0, in which case an empty slice is returned.
     ///
     /// `new_len` may be 0, in which case the allocation is freed.
-    pub const resize = fn(self, mem: []mut auto, new_len: usize): bool {
+    ///
+    /// As with `alloc`, a `T` with something to release is refused, since assigning to one of the new
+    /// items would drop what the memory held before.
+    pub const resize = fn(
+        self,
+        @[releases(.on_success)] mem: []mut auto,
+        new_len: usize,
+    ): std.Option([]mut std.meta.Elem(@TypeOf(mem))) {
+        const T = std.meta.Elem(@TypeOf(mem));
+        comptime require_plain(T);
         let ret_addr = @returnAddress();
         if (new_len == 0uz) {
-            self.free_moved(mem, ret_addr);
-            return true;
+            let empty = @sliceFromPtr(mem.ptr, 0uz);
+            self.free_with_ret_addr(mem, ret_addr);
+            return .some(empty);
         }
         if (mem.len == 0uz) {
-            return false;
+            return .none;
         }
-        const T = std.meta.Elem(@TypeOf(mem));
         if comptime (@sizeOf(T) == 0) {
-            return true;
+            return .some(@sliceFromPtr(mem.ptr, new_len));
         }
         let .{ |new_size|, |new_size_overflowed| } = @mulWithOverflow(@sizeOf(T), new_len);
         if (new_size_overflowed) {
-            return false;
+            return .none;
         }
         let .{ |old_size|, |overflowed| } = @mulWithOverflow(@sizeOf(T), mem.len);
         @assert(!overflowed, "Attempt to resize overflowed allocation");
         let raw = @sliceFromPtr(@ptrCast(^mut u8, mem.ptr), old_size);
-        return self.raw_resize(raw, .of(T), new_size, ret_addr);
+        if (!self.raw_resize(raw, .of(T), new_size, ret_addr)) return .none;
+        return .some(@sliceFromPtr(mem.ptr, new_len));
     };
 
     /// Attempt to expand or shrink memory, allowing the allocator to move it
@@ -369,9 +374,11 @@ pub const AllocatorVTable = interface {
     ///
     /// As with `alloc`, a `T` with something to release is refused, since assigning to one of the new
     /// items would drop what the memory held before.
-    pub const remap = fn(self, mem: []mut auto, new_len: usize): std.Option(
-        []mut std.meta.Elem(@TypeOf(mem))
-    ) {
+    pub const remap = fn(
+        self,
+        @[releases(.on_success)] mem: []mut auto,
+        new_len: usize,
+    ): std.Option([]mut std.meta.Elem(@TypeOf(mem))) {
         comptime require_plain(std.meta.Elem(@TypeOf(mem)));
         return self.remap_with_ret_addr(mem, new_len, @returnAddress());
     };
@@ -381,14 +388,15 @@ pub const AllocatorVTable = interface {
     /// It takes any item, for a container that writes the new ones through a raw pointer.
     pub const remap_with_ret_addr = fn(
         self,
-        mem: []mut auto,
+        @[releases(.on_success)] mem: []mut auto,
         new_len: usize,
         ret_addr: usize,
     ): std.Option([]mut std.meta.Elem(@TypeOf(mem))) {
         const T = std.meta.Elem(@TypeOf(mem));
         if (new_len == 0uz) {
-            self.free_moved(mem, ret_addr);
-            return .some(@sliceFromPtr(mem.ptr, 0uz));
+            let empty = @sliceFromPtr(mem.ptr, 0uz);
+            self.free_with_ret_addr(mem, ret_addr);
+            return .some(empty);
         }
         if (mem.len == 0uz) {
             return .none;
@@ -415,10 +423,11 @@ pub const AllocatorVTable = interface {
     /// `mem` may have length 0, which makes a new allocation.
     ///
     /// This function only fails on out-of-memory conditions.
-    pub const realloc = fn(self, mem: []mut auto, new_len: usize): std.Result(
-        []mut std.meta.Elem(@TypeOf(mem)),
-        AllocError
-    ) {
+    pub const realloc = fn(
+        self,
+        @[releases(.on_success)] mem: []mut auto,
+        new_len: usize,
+    ): std.Result([]mut std.meta.Elem(@TypeOf(mem)), AllocError) {
         return self.realloc_with_ret_addr(mem, new_len, @returnAddress());
     };
 
@@ -426,7 +435,7 @@ pub const AllocatorVTable = interface {
     /// every underlying `remap`, `alloc`, and `free`.
     pub const realloc_with_ret_addr = fn(
         self,
-        mem: []mut auto,
+        @[releases(.on_success)] mem: []mut auto,
         new_len: usize,
         ret_addr: usize,
     ): std.Result([]mut std.meta.Elem(@TypeOf(mem)), AllocError) {
@@ -436,8 +445,9 @@ pub const AllocatorVTable = interface {
             return self.alloc_with_ret_addr(T, new_len, ret_addr);
         }
         if (new_len == 0uz) {
-            self.free_moved(mem, ret_addr);
-            return .ok(@sliceFromPtr(mem.ptr, 0uz));
+            let empty = @sliceFromPtr(mem.ptr, 0uz);
+            self.free_with_ret_addr(mem, ret_addr);
+            return .ok(empty);
         }
         if comptime (@sizeOf(T) == 0) {
             return .ok(@sliceFromPtr(mem.ptr, new_len));
@@ -449,7 +459,7 @@ pub const AllocatorVTable = interface {
         let new_mem = self.alloc_with_ret_addr(T, new_len, ret_addr)?;
         let copy_len = @min(new_len, mem.len);
         @memcpy(new_mem[..copy_len], mem[..copy_len]);
-        self.free_moved(mem, ret_addr);
+        self.free_with_ret_addr(mem, ret_addr);
         return .ok(new_mem);
     };
 
@@ -540,12 +550,12 @@ test Allocator "crosses threads as a handle" {
 
             let buf = a.alloc(u32, 16uz + variant)?;
             sites.alloc = self.last_alloc;
-            testing.expect(a.resize(buf, 8uz))?;
+            let .some(|resized|) = a.resize(buf, 8uz) else @fail("shrinking should succeed");
             sites.resize = self.last_resize;
-            let shrunk = match (a.remap(buf[..8uz], 4uz)) {
+            let shrunk = match (a.remap(resized, 4uz)) {
                 .some(|s|) => s,
                 .none => {
-                    a.free(buf);
+                    a.free(resized);
                     @fail("shrinking remap should succeed");
                 },
             };
@@ -668,11 +678,67 @@ test Allocator "crosses threads as a handle" {
         )?;
     }
 
+    test Allocator "ends a slice where it was resized, and only there" {
+        testing.expect_equal(
+            @compileErrors({
+                let a = testing.allocator;
+                let bytes = a.alloc(u8, 4).unwrap();
+                let grown = a.realloc(bytes, 64).unwrap();
+                bytes[0] = 1;
+                a.free(grown);
+            }),
+            &.{ .borrow_outlived },
+        )?;
+        testing.expect_equal(
+            @compileErrors({
+                let a = testing.allocator;
+                let bytes = a.alloc(u8, 4).unwrap();
+                _ = a.remap(bytes, 64);
+                bytes[0] = 1;
+            }),
+            &.{ .borrow_outlived },
+        )?;
+        testing.expect_equal(
+            @compileErrors({
+                let a = testing.allocator;
+                let bytes = a.alloc(u8, 4).unwrap();
+                _ = a.resize(bytes, 2);
+                a.free(bytes);
+            }),
+            &.{ .borrow_outlived },
+        )?;
+
+        let a = testing.allocator;
+        let mut bytes = a.alloc(u8, 4)?;
+        bytes[0] = 7;
+        if (a.resize(bytes, 1uz << 40)) |grown| {
+            a.free(grown);
+            @fail("no allocation is that large");
+        }
+        if (a.remap(bytes, 64)) |moved| {
+            bytes = moved;
+        }
+        bytes = a.realloc(bytes, 128)?;
+        testing.expect_equal(bytes[0], 7)?;
+        a.free(bytes);
+    }
+
+    test Allocator "refuses to grow in place at compile time, and keeps the memory" {
+        const kept = comptime blk: {
+            let a = std.heap.comptime_allocator;
+            let bytes = a.alloc(u8, 4).unwrap();
+            bytes[3] = 7;
+            let refused = a.resize(bytes, 8) == .none;
+            break :blk refused and bytes[3] == 7;
+        };
+        testing.expect(kept)?;
+    }
+
     test Allocator "shrinking a sentinel slice to nothing releases the terminator" {
         // The testing allocator reports a free of any other size
         const a = testing.allocator;
-        testing.expect(a.resize(a.dupeZ(u8, "abc")?.into_owned_slice(), 0))?;
-        testing.expect(a.resize(a.dupeZ(u8, "")?.into_owned_slice(), 0))?;
+        testing.expect(a.resize(a.dupeZ(u8, "abc")?.into_owned_slice(), 0) != .none)?;
+        testing.expect(a.resize(a.dupeZ(u8, "")?.into_owned_slice(), 0) != .none)?;
         testing.expect_equal(a.remap(a.dupeZ(u8, "abc")?.into_owned_slice(), 0)?.len, 0uz)?;
         testing.expect_equal(a.realloc(a.dupeZ(u8, "abc")?.into_owned_slice(), 0)?.len, 0uz)?;
     }

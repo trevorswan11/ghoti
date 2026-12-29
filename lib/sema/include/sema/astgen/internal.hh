@@ -589,6 +589,8 @@ class generator {
     [[nodiscard]] auto marks_of(const ast::decl_stmt& decl) -> ownership_marks;
     // The flags of a parameter whose attributes end what was borrowed from inside it
     [[nodiscard]] static auto ending_flags(const stdx::option<ast::attribute_list>& on) -> u32;
+    // Reports a `@[releases]` given anything but `.on_success`, or that on what is no slice
+    auto check_on_success(const ast::attribute& marked, bool may_be_slice) -> void;
     // Reports a `@[releases]` or `@[invalidates]` on something that doesn't take a `&mut`
     auto check_releases(const stdx::option<ast::attribute_list>& on,
                         stdx::option<ast::type_modifier>         given,

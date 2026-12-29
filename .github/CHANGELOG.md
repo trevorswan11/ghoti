@@ -2744,4 +2744,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A function that changes a list through a `&mut` its argument only holds, as one given a writer does, ends borrows of the list's items for its callers. They know it from the body and nothing has to be marked. `@[invalidates]` may go on such a parameter to promise it (#1762)
 - A function that frees memory through what holds it ends the caller's use of that memory
 - So does dropping a value whose `drop` writes through what it holds, and a closure that captured such a value and was handed to another function
-- Fixed: `let x = if (c) a else b; x.list.push(1)` was refused with `UNDECLARED_OUTLIVES`, as if one of the two were stored in the other
+- `@[releases(.on_success)]` on a slice parameter says that its memory is freed only where the call gives an `.ok` or a `.some`. `Allocator.realloc` and `Allocator.remap` have it, so using the old slice afterwards is `BORROW_OUTLIVED` until the result is known to be a failure, by `match`, `if (r) |x|`, `let ... else`, `?`, `== .none`, `is_err()` and the like (#1763)
+- Breaking: `Allocator.resize` returns the resized slice as an `Option([]mut T)` in place of a `bool`, and like `remap` refuses items with something to release. The `resize` that an allocator implements still returns a `bool`. To migrate, write `if (a.resize(buf, n)) |resized|` for `if (a.resize(buf, n))`, and `a.resize(buf, n) == .none` for `!a.resize(buf, n)`
+- A result that names no region doesn't borrow a slice that the call is marked to free

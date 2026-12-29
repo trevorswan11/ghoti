@@ -167,12 +167,18 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
                 @fail("first remap should succeed");
             },
         };
-        defer a.free(resized);
-        testing.expect_equal(resized.len, 6uz)?;
 
         // Remap and resize fail from here on.
-        testing.expect_equal(a.remap(resized, 4uz), .none)?;
-        testing.expect(!a.resize(resized, 4uz))?;
+        if (a.remap(resized, 4uz)) |less| {
+            a.free(less);
+            @fail("the second remap should fail");
+        }
+        if (a.resize(resized, 4uz)) |less| {
+            a.free(less);
+            @fail("a resize after it should fail");
+        }
+        defer a.free(resized);
+        testing.expect_equal(resized.len, 6uz)?;
         testing.expect_equal(state.resize_index, 1uz)?;
     }
 
@@ -184,7 +190,6 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         let a = state.allocator();
 
         let orig = a.alloc(u32, 4uz)?;
-        defer a.free(orig);
         for (0uz..orig.len) |i| {
             orig[i] = @intCast(u32, i + 7uz);
         }
@@ -192,10 +197,13 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         // Both remap and fallback alloc fail: realloc must return OOM without modifying `orig`.
         match (a.realloc(orig, 64uz)) {
             .ok => testing.fail("realloc should fail")?,
-            .err(|e|) => testing.expect_equal(e, .out_of_memory)?,
-        }
-        for (orig, 0..) |v, i| {
-            testing.expect_equal(v, @intCast(u32, i + 7uz))?;
+            .err(|e|) => {
+                defer a.free(orig);
+                testing.expect_equal(e, .out_of_memory)?;
+                for (orig, 0..) |v, i| {
+                    testing.expect_equal(v, @intCast(u32, i + 7uz))?;
+                }
+            },
         }
     }
 

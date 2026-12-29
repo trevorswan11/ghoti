@@ -1257,9 +1257,9 @@ test GeneralPurposeAllocator "resize of freed memory" {
     // A view that isn't followed, as this uses freed memory on purpose
     let gone = @sliceFromPtr(buf.ptr, buf.len);
     a.free(buf);
-    testing.expect(!a.resize(gone, 12uz))?;
+    testing.expect(a.resize(gone, 12uz) == .none)?;
     testing.expect(safety_errors == 1uz and last_report.kind == .use_after_free)?;
-    testing.expect_equal(a.remap(gone, 12uz), .none)?;
+    testing.expect(a.remap(gone, 12uz) == .none)?;
     testing.expect_equal(safety_errors, 2uz)?;
     a.free(keep);
     testing.expect(!gpa.finish())?;
@@ -1269,19 +1269,16 @@ test GeneralPurposeAllocator "resize within and across classes" {
     let mut gpa: GeneralPurposeAllocator(.{ .safety = true }) = .{};
     let a = gpa.allocator();
     let buf = a.alloc(u8, 20uz)?;
-    testing.expect(a.resize(buf, 32uz), "same class grows in place")?;
-    let grown = buf.ptr[0..32uz];
-    testing.expect(a.resize(grown, 17uz), "same class shrinks in place")?;
-    let shrunk = buf.ptr[0..17uz];
-    testing.expect(!a.resize(shrunk, 33uz), "a new class moves")?;
-    testing.expect(!a.resize(shrunk, 16uz), "a new class moves")?;
+    let .some(|grown|) = a.resize(buf, 32uz) else @fail("same class grows in place");
+    let .some(|shrunk|) = a.resize(grown, 17uz) else @fail("same class shrinks in place");
+    testing.expect(a.resize(shrunk, 33uz) == .none, "a new class moves")?;
+    testing.expect(a.resize(shrunk, 16uz) == .none, "a new class moves")?;
     // The tracked length updated on each resize, so freeing `shrunk` matches.
     a.free(shrunk);
 
     let big = a.alloc(u8, 40000uz)?;
-    testing.expect(!a.resize(big, 100uz), "large never shrinks into a slab")?;
-    testing.expect(a.resize(big, 40001uz), "large grows within its pages")?;
-    let big2 = big.ptr[0..40001uz];
+    testing.expect(a.resize(big, 100uz) == .none, "large never shrinks into a slab")?;
+    let .some(|big2|) = a.resize(big, 40001uz) else @fail("large grows within its pages");
     let again = a.realloc(big2, 8uz)?;
     testing.expect_equal(again.len, 8uz)?;
     a.free(again);
@@ -1342,10 +1339,10 @@ test GeneralPurposeAllocator "memory limit" {
     testing.expect(a.alloc(u8, 401uz) == .err, "over the limit")?;
     let y = a.alloc(u8, 400uz)?;
     testing.expect_equal(gpa.total_requested_bytes, 1000uz)?;
-    testing.expect(!a.resize(y, 401uz), "a resize over the limit fails")?;
-    testing.expect(a.resize(y, 300uz))?;
+    testing.expect(a.resize(y, 401uz) == .none, "a resize over the limit fails")?;
+    let .some(|less|) = a.resize(y, 300uz) else @fail("shrinking stays under the limit");
     testing.expect_equal(gpa.total_requested_bytes, 900uz)?;
-    a.free(y.ptr[0..300uz]);
+    a.free(less);
     a.free(x);
     testing.expect_equal(gpa.total_requested_bytes, 0uz)?;
     testing.expect(!gpa.finish())?;

@@ -1,10 +1,10 @@
 #include <string_view>
 
-#include <llvm/IR/Module.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
 
 #include "codegen/llvm_scope.hh"
 #include "helpers/codegen.hh"
@@ -126,9 +126,8 @@ TEST_CASE("runtime safety on: a call through a `^dyn I` is guarded, one through 
 TEST_CASE("A pointer with no vtable can't be cast to a `^dyn I`") {
     const auto* cast{GENERATE("@ptrCast", "@alignCast")};
     CHECK(helpers::raised(
-        fmt::format("{}pub const f = fn(p: ^mut Sq): void {{ _ = {}(^mut dyn Shape, p); }};",
-                    SHAPES,
-                    cast),
+        fmt::format(
+            "{}pub const f = fn(p: ^mut Sq): void {{ _ = {}(^mut dyn Shape, p); }};", SHAPES, cast),
         error::TYPE_MISMATCH));
     // One that has it may become read-only
     helpers::expect_accepted(fmt::format(

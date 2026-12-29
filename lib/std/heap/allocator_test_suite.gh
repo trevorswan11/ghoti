@@ -107,7 +107,7 @@
     match (allocator.alloc(u8, 64uz)) {
         .ok(|mem|) => {
             // Resize to 0 always succeeds and frees
-            testing.expect(allocator.resize(mem, 0uz))?;
+            testing.expect(allocator.resize(mem, 0uz) != .none)?;
         },
         .err => testing.fail("alloc for resize failed")?,
     }
@@ -170,7 +170,6 @@
     // 3. Realloc with extreme length fails with OutOfMemory AND preserves original allocation
     match (allocator.alloc(u32, 8uz)) {
         .ok(|orig|) => {
-            defer allocator.free(orig);
             for (orig, 0..) |&mut v, i| {
                 v = @intCast(u32, i + 55);
             }
@@ -178,6 +177,7 @@
             match (allocator.realloc(orig, max_int(usize))) {
                 .ok => testing.fail("realloc(max_int(usize)) should fail")?,
                 .err(|e|) => {
+                    defer allocator.free(orig);
                     testing.expect_equal(e, .out_of_memory)?;
                     testing.expect_equal(orig.len, 8uz)?; // Must preserve mem on failure
                     for (orig, 0..) |v, i| {
@@ -192,7 +192,6 @@
     // 4. Realloc with multiplication overflow fails with OOM AND preserves original allocation
     match (allocator.alloc(u64, 4uz)) {
         .ok(|orig|) => {
-            defer allocator.free(orig);
             orig[0] = 111u64;
             orig[1] = 222u64;
             orig[2] = 333u64;
@@ -201,6 +200,7 @@
             match (allocator.realloc(orig, overflow_count64)) {
                 .ok => testing.fail("realloc multiply overflow should fail")?,
                 .err(|e|) => {
+                    defer allocator.free(orig);
                     testing.expect_equal(e, .out_of_memory)?;
                     testing.expect(
                         orig[0] == 111u64 and orig[1] == 222u64 and orig[2] == 333u64 and
@@ -212,15 +212,19 @@
         .err => testing.fail("initial alloc failed")?,
     }
 
-    // 5. Resize on empty allocation (new_len > 0) returns false
+    // 5. Resize on empty allocation (new_len > 0) returns .none
     let empty_buf: []mut u8 = @sliceFromPtr(@ptrFromInt(^mut u8, 1uz), 0uz);
-    testing.expect(!allocator.resize(empty_buf, 10uz))?;
+    testing.expect(allocator.resize(empty_buf, 10uz) == .none)?;
 
-    // 6. Resize with extreme length returns false
+    // 6. Resize with extreme length returns .none
     match (allocator.alloc(u8, 16uz)) {
         .ok(|buf|) => {
-            defer allocator.free(buf);
-            testing.expect(!allocator.resize(buf, max_int(usize)))?;
+            if (allocator.resize(buf, max_int(usize))) |grown| {
+                allocator.free(grown);
+                testing.fail("resize with extreme length should be none")?;
+            } else {
+                allocator.free(buf);
+            }
         },
         .err => testing.fail("alloc failed")?,
     }
@@ -234,10 +238,9 @@
     // 8. Remap with extreme length returns .none
     match (allocator.alloc(u8, 16uz)) {
         .ok(|buf|) => {
-            defer allocator.free(buf);
             match (allocator.remap(buf, max_int(usize))) {
                 .some => testing.fail("remap with extreme length should be none")?,
-                .none => {},
+                .none => allocator.free(buf),
             }
         },
         .err => testing.fail("alloc failed")?,

@@ -439,9 +439,9 @@ auto analyzer::probe_errors(gsl::span<const inst_id> body, std::vector<sema::err
         drop_sites_  = std::move(outer_sites);
         temps_       = std::move(outer_temps);
         temp_scopes_ = std::move(outer_scopes);
-        values_ = std::move(bound);
-        failed_ = std::move(failed);
-        jump_   = std::move(outer_jump);
+        values_      = std::move(bound);
+        failed_      = std::move(failed);
+        jump_        = std::move(outer_jump);
     })};
 
     // What the block runs is no part of the function around it

@@ -52,9 +52,9 @@ const sum = fn(s: []i32): i32 { return s[0]; };
 }
 
 [[nodiscard]] auto raised(std::string_view declared, std::string_view body) -> std::vector<error> {
-    const auto source{fmt::format(
+    const auto         source{fmt::format(
         "{}{}\npub const f = fn(on: bool): void {{ _ = on; {} }};\n", PRELUDE, declared, body)};
-    const auto found{analyzed(source)};
+    const auto         found{analyzed(source)};
     std::vector<error> out;
     for (const auto& d : found.errors) { out.emplace_back(d.get_error()); }
     return out;

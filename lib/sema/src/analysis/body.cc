@@ -293,7 +293,7 @@ auto analyzer::analyze_function() -> result<void> {
         }
 
         auto&       type{*fn_->params[slot++]};
-        const bool       dropped{TRY(drops{*this}.needed(type))};
+        const bool  dropped{TRY(drops{*this}.needed(type))};
         const bool  discarded{(param_flags & flags::PARAM_DISCARDED) != 0 || name == "_"};
         const auto& added{gir_fn_->add_param(discarded ? std::string{} : std::string{name}, type)};
         const gir::value value{added.id, type};
