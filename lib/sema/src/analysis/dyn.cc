@@ -27,6 +27,7 @@
 #include "init.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
+#include "region_slots.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
@@ -124,6 +125,19 @@ auto comp::dyn::interface_methods(const nominal& iface) -> std::vector<interface
     return methods;
 }
 
+auto comp::dyn::release_symbol(types::type& of, const unit& user, const source& use)
+    -> result<std::string> {
+    // Nothing drops one where the module declaring what does isn't loaded
+    if (!c_.prelude_unit()) { return std::string{}; }
+    analyzer   asks{c_, user};
+    const auto decl{TRY(c_.prelude_decl("release_of", user, use))};
+    const auto held{TRY(asks.prelude_constant(decl, of, use))};
+    // A generic body is checked for types that no one knows how to drop
+    const auto release{option_payload(c_.constants(), held)};
+    const auto symbol{release ? known_as<std::string>(c_.constants(), *release) : stdx::none};
+    return symbol ? *symbol : std::string{};
+}
+
 auto comp::dyn::vtable_for(impl_instance& applied) -> result<std::string_view> {
     const auto iface{c_.nominal_of(*applied.interface)};
     // One made before gives its methods to whoever asks now, if only a probe had them
@@ -150,6 +164,13 @@ auto comp::dyn::vtable_for(impl_instance& applied) -> result<std::string_view> {
                                          ? fmt::format("__vtable.{}", c_.vtables_++)
                                          : fmt::format("__vtable.{}", applied.prefix),
                            .slots  = {}};
+    // It starts as a `ValueTable`, but for the numbers, which are filled in once they are known
+    vtable.slots.resize(mod::dyn_vtable::HEADER);
+    vtable.slots.front() = TRY(release_symbol(*applied.target, impl_unit, at_impl));
+    analyzer measures{c_, impl_unit};
+    if (TRY(measures.is_measurable(*applied.target, at_impl))) {
+        vtable.object.emplace(*applied.target);
+    }
     for (const auto& method : interface_methods(*iface)) {
         const auto member{TRY(comp::impls{c_}.impl_member(applied, method.name, at_impl))};
         const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
@@ -809,6 +830,7 @@ auto dyn_objects::upcast_dyn(const operand& object, gsl::span<const usize> path,
 
         // One over a global keeps the global, and its vtable names the table of the requirement
         const auto index{
+            mod::dyn_vtable::HEADER +
             static_cast<u64>(comp::dyn{a_.comp_}.interface_methods(*iface).size() + step)};
         if (const auto table{comptime_dyn_table(current, index)}) {
             auto fixed{*known_as<ip::dyn_value>(a_.comp_.constants(), *a_.comptime_value(current))};
@@ -958,7 +980,7 @@ auto dyn_objects::call_dyn(inst_id              call,
     }
 
     TRY(a_.require_runtime(src));
-    const auto index{static_cast<u64>(slot - methods.begin())};
+    const auto index{mod::dyn_vtable::HEADER + static_cast<u64>(slot - methods.begin())};
     const auto loaded{[&] -> result<dyn_entry> {
         if (const auto found{a_.dyn_entries_.find(call)}; found != a_.dyn_entries_.end()) {
             return found->second;
@@ -1217,6 +1239,135 @@ auto dyn_objects::dyn_cast_to(types::type&  target,
     return a_.coerce_to(result, target, src, {.what = use_site::kind::STORE});
 }
 
+auto dyn_objects::builtin_value_table(gsl::span<const ref> args, const source& src)
+    -> result<operand> {
+    TRY(a_.expect_arity(args, 1, 1, src));
+    const auto  at{a_.arg_src(src, 0).value_or(src)};
+    const auto  object{TRY(a_.resolve_value(args[0], at))};
+    const auto& given{a_.type_of(object)};
+    const auto  dyn{dyn_behind(given)};
+    if (!dyn) {
+        return a_.comp_.report(a_.u_,
+                               at,
+                               sema::error::TYPE_MISMATCH,
+                               fmt::format("`@valueTable` takes a `&dyn I` / `^dyn I`; found `{}`",
+                                           a_.comp_.ctx().type_display_name(given)));
+    }
+    // One built at compile time still knows its object's type
+    if (const auto held{comptime_dyn_object(object)}) {
+        const auto& pool{a_.comp_.constants()};
+        return operand{TRY(a_.value_table_of(*types::pointee_of(*pool.value_at(*held).type), src))};
+    }
+    // One over a global names its vtable, which knows the type of its object
+    if (const auto known{a_.is_comptime() ? a_.comptime_value(object) : stdx::none}) {
+        const auto  fixed{known_as<ip::dyn_value>(a_.comp_.constants(), *known)};
+        const auto& tables{comp::dyn{a_.comp_}.root_source().dyn_vtables};
+        const auto  made{
+            fixed ? std::ranges::find(tables, fixed->vtable_symbol, &mod::dyn_vtable::symbol)
+                  : tables.end()};
+        if (made != tables.end() && made->object) {
+            return operand{TRY(a_.value_table_of(
+                a_.comp_.constants().type_at(made->object->get_ip_index()), src))};
+        }
+    }
+    TRY(a_.require_runtime(src));
+    auto& table{*TRY(a_.comp_.prelude_type("ValueTable", a_.u_, src))};
+    auto& to_table{a_.comp_.ctx().get_pointer(types::mut::CONSTANT, table)};
+    // The vtable starts with it
+    const auto spilled{TRY(spill_dyn(object, *dyn, src))};
+    const auto table_at{
+        a_.builder_.emit_get_element_ptr(spilled, {a_.usize_constant(DYN_VTABLE_FIELD)}, to_table)};
+    return operand{
+        gir::value{a_.builder_.emit_load(gir::value{table_at, to_table}, to_table), to_table}};
+}
+
+auto dyn_objects::erase_owner(const operand& op, types::type& target, const source& src)
+    -> result<stdx::option<operand>> {
+    auto&      from{a_.type_of(op)};
+    const auto of{a_.comp_.nominal_of(from)};
+    const auto into{a_.comp_.nominal_of(target)};
+    if (!of || !into || !of->creator || !into->creator) { return stdx::option<operand>{}; }
+    comp::region_slots slots{a_.comp_};
+    const auto         held{slots.type_arguments(*of)};
+    const auto         erased{slots.type_arguments(*into)};
+    if (held.empty() || erased.empty()) { return stdx::option<operand>{}; }
+    const auto& wanted{*erased.front()};
+    const auto  callable{wanted.get_data().as_opt<types::function>()};
+    const bool  object{wanted.get_kind() == types::type_kind::DYN};
+    if (!object && !(callable && callable->erased)) { return stdx::option<operand>{}; }
+
+    // No call made here is the one that the value may be an argument of
+    const auto outer{std::exchange(a_.calling_, stdx::none)};
+    const auto restore{gsl::finally([&] { a_.calling_ = outer; })};
+
+    // The type wanted says which owners it is made from
+    const auto ctor{TRY(a_.comp_.prelude_decl("ErasedFrom", a_.u_, src))};
+    const auto generic{ctor.as_opt<generic_ref>()};
+    ASSERT(generic, "`builtin.ErasedFrom` is a generic function");
+    std::vector<call_arg> args;
+    args.emplace_back(call_arg{.value = operand{a_.interned_type(from)}});
+    const auto made{TRY(a_.call_generic(*generic->fn, std::move(args), src, src))};
+    const auto index{a_.comptime_value(made)};
+    ASSERT(index && a_.comp_.constants().is_type(*index), "`builtin.ErasedFrom(T)` is a type");
+    const auto applied{
+        TRY(comp::impls{a_.comp_}.impl_for(target, a_.comp_.constants().type_at(*index)))};
+
+    // An impl leaves such a value out by its bounds, so this is told whether there is one or not
+    auto& ctx{a_.comp_.ctx()};
+    auto& value{*ctx.pool.value_type(a_.comp_.constants().type_at(held.front()->get_ip_index()))};
+    if (TRY(comp::drops{a_.comp_}.must_release(value))) {
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("'{}' has to be released, which a '{}' couldn't tell anyone, so it can't "
+                        "own one; keep it in a '{}'",
+                        ctx.type_display_name(value),
+                        ctx.type_display_name(target),
+                        ctx.type_display_name(from)));
+    }
+    if (!applied) { return stdx::option<operand>{}; }
+    if (object) {
+        auto& iface{wanted.get_data().as<types::dyn_t>().interface};
+        if (!TRY(comp::impls{a_.comp_}.impl_for(value, iface))) {
+            return a_.comp_.report(
+                a_.u_,
+                src,
+                sema::error::TYPE_MISMATCH,
+                fmt::format("'{}' does not implement '{}', so a '{}' can't become a '{}'",
+                            ctx.type_display_name(value),
+                            ctx.type_display_name(iface),
+                            ctx.type_display_name(from),
+                            ctx.type_display_name(target)),
+                comp::conformance{a_.comp_}.denial_note(value, iface));
+        }
+    }
+    return stdx::option<operand>{TRY(unwrap{a_}.call_impl_method(*applied, "erase", {op}, src))};
+}
+
+auto analyzer::prelude_constant(const operand& ctor, types::type& of, const source& src)
+    -> result<ip::index> {
+    const auto generic{ctor.as_opt<generic_ref>()};
+    ASSERT(generic, "what the prelude says of a type is a generic function");
+    std::vector<call_arg> args;
+    args.emplace_back(call_arg{.value = operand{interned_type(of)}});
+    const auto scope{comptime_scope()};
+    const auto made{TRY(call_generic(*generic->fn, std::move(args), src, src))};
+    const auto index{comptime_value(made)};
+    ASSERT(index, "what the prelude says of a type is known at compile time");
+    return *index;
+}
+
+auto analyzer::value_table_of(types::type& of, const source& src) -> result<ip::index> {
+    const auto decl{TRY(comp_.prelude_decl("value_table_of", u_, src))};
+    const auto index{TRY(prelude_constant(decl, of, src))};
+    // Each table has one hidden global, however often it is asked for
+    auto&             type{*comp_.constants().value_at(index).type};
+    const std::string symbol{comp_.local_constant_global(index, type)};
+    return comp_.constants().intern(ip::address_value{.symbol = symbol, .pointee = {index}},
+                                    comp_.ctx().get_pointer(types::mut::CONSTANT, type));
+}
+
 auto analyzer::option_of(types::type& held, const source& src)
     -> result<gsl::not_null<types::type*>> {
     const auto ctor{TRY(comp_.prelude_decl("Option", u_, src))};
@@ -1253,7 +1404,7 @@ void dyn_objects::prepare_dyn_call(inst_id call) {
     const auto chosen{comp::dyn{a_.comp_}.defaulted_method(*iface, name, written)};
     const auto slot{std::ranges::find(methods, chosen, &interface_method::name)};
     if (slot == methods.end()) { return; }
-    const auto index{static_cast<u64>(slot - methods.begin())};
+    const auto index{mod::dyn_vtable::HEADER + static_cast<u64>(slot - methods.begin())};
     if (const auto loaded{load_dyn_entry(*object, *dyn, index, a_.src_of(call))}) {
         a_.dyn_entries_.insert_or_assign(call, *loaded);
     }

@@ -54,6 +54,7 @@ TEST_CASE("A dropped value is an error unless it is void or a discardable call's
     SECTION("dropped") {
         const auto body{GENERATE(as<std::string_view>{},
                                  "make();",
+                                 "comptime make();",
                                  "m + 1;",
                                  "m;",
                                  "5;",
@@ -65,6 +66,7 @@ TEST_CASE("A dropped value is an error unless it is void or a discardable call's
 
     SECTION("used or nothing to use") {
         const auto body{GENERATE(as<std::string_view>{},
+                                 "comptime log(1);",
                                  "log(1);",
                                  "_ = make();",
                                  "noop();",

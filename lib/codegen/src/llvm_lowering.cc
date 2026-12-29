@@ -484,13 +484,15 @@ auto llvm_lowering::declare_functions(const gir::module_t& gir_mod) -> void {
 }
 
 auto llvm_lowering::lower_definitions(const gir::module_t& gir_mod) -> void {
-    {
-        PROFILE_SCOPE("llvm_lowering: lower vtables");
-        lower_dyn_vtables(gir_mod);
-    }
+    // A global may hold a table's address, and a table that of a global
+    const auto tables{declare_dyn_vtables(gir_mod)};
     {
         PROFILE_SCOPE("llvm_lowering: lower globals");
         for (const auto global : gir_mod.get_globals()) { lower_global(*global); }
+    }
+    {
+        PROFILE_SCOPE("llvm_lowering: lower vtables");
+        define_dyn_vtables(tables);
     }
     {
         PROFILE_SCOPE("llvm_lowering: lower functions");
@@ -534,15 +536,14 @@ auto llvm_lowering::maybe_emit_mingw_main_stub() -> void {
     llvm::appendToUsed(*llvm_module_, {stub});
 }
 
-auto llvm_lowering::lower_dyn_vtables(const gir::module_t& gir_mod) -> void {
+auto llvm_lowering::declare_dyn_vtables(const gir::module_t& gir_mod)
+    -> std::vector<declared_vtable> {
     PROFILE_FUNCTION();
-    auto* ptr_ty{types_.get_ptr_ty()};
-    // Every table is declared first, as a slot past the methods holds another table's address
-    std::vector<std::pair<const mod::dyn_vtable*, llvm::GlobalVariable*>> declared;
+    auto*                        ptr_ty{types_.get_ptr_ty()};
+    std::vector<declared_vtable> declared;
     for (const auto& vt : gir_mod.get_ast_module().dyn_vtables) {
         if (llvm_module_->getNamedGlobal(vt.symbol)) { continue; }
-        // `@dynCast` tells types apart by their table's address, so an empty one still takes a slot
-        auto* arr_ty{llvm::ArrayType::get(ptr_ty, std::max<usize>(1, vt.slots.size()))};
+        auto* arr_ty{llvm::ArrayType::get(ptr_ty, vt.slots.size())};
         declared.emplace_back(&vt,
                               new llvm::GlobalVariable(*llvm_module_,
                                                        arr_ty,
@@ -551,6 +552,12 @@ auto llvm_lowering::lower_dyn_vtables(const gir::module_t& gir_mod) -> void {
                                                        nullptr,
                                                        vt.symbol));
     }
+    return declared;
+}
+
+auto llvm_lowering::define_dyn_vtables(gsl::span<const declared_vtable> declared) -> void {
+    PROFILE_FUNCTION();
+    auto* ptr_ty{types_.get_ptr_ty()};
     for (const auto& [vt, global] : declared) {
         std::vector<llvm::Constant*> slots;
         slots.reserve(vt->slots.size());
@@ -563,7 +570,15 @@ auto llvm_lowering::lower_dyn_vtables(const gir::module_t& gir_mod) -> void {
                 slots.emplace_back(llvm::ConstantPointerNull::get(ptr_ty));
             }
         }
-        if (slots.empty()) { slots.emplace_back(llvm::ConstantPointerNull::get(ptr_ty)); }
+        if (vt->object) {
+            // Every type is laid out by now, a frame's too
+            const auto layout{types_.target_layout()};
+            const auto number{[&](usize bytes) {
+                return llvm::ConstantExpr::getIntToPtr(usize_const(bytes), ptr_ty);
+            }};
+            slots[1] = number(gir::size_of(*vt->object, layout));
+            slots[2] = number(gir::align_of(*vt->object, layout));
+        }
         global->setInitializer(
             llvm::ConstantArray::get(llvm::cast<llvm::ArrayType>(global->getValueType()), slots));
     }

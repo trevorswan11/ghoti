@@ -240,6 +240,13 @@ class analyzer {
         -> result<gsl::not_null<types::type*>> {
         return option_of(held, src);
     }
+    // Whether `type` has a size once it is laid out, with all that it takes to do so resolved
+    [[nodiscard]] auto is_measurable(types::type& type, const source& src) -> result<bool>;
+    // What the generic function `ctor` of the prelude gives for `of` at compile time
+    [[nodiscard]] auto prelude_constant(const operand& ctor, types::type& of, const source& src)
+        -> result<ip::index>;
+    // The address of `of`'s `builtin.ValueTable`
+    [[nodiscard]] auto value_table_of(types::type& of, const source& src) -> result<ip::index>;
 
   private:
     // The first item of a `where` clause an analysis doesn't satisfy
@@ -774,9 +781,12 @@ class analyzer {
     [[nodiscard]] auto
     local_constant_address(ref operand_ref, ip::index known, types::type& type, const source& src)
         -> result<stdx::option<operand>>;
-    // `&x`, `&mut x`, `^x` or `^mut x` of the value `operand_ref` names
     // What `&x` or `^x` takes the address of
     [[nodiscard]] auto addressed_operand(ref operand_ref, const source& src) -> result<operand>;
+    // `&*p` or `^*p` of a `^dyn I` known at compile time, none for anything else
+    [[nodiscard]] auto reborrowed_dyn(ref operand_ref, u32 bits, bool is_pointer, const source& src)
+        -> result<stdx::option<operand>>;
+    // `&x`, `&mut x`, `^x` or `^mut x` of the value `operand_ref` names
     [[nodiscard]] auto reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
         -> result<operand>;
     // Whether `&mut` of what `operand_ref` names may write through, for a lenient `ref_of`

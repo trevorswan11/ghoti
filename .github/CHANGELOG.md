@@ -2748,3 +2748,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Breaking: `Allocator.resize` returns the resized slice as an `Option([]mut T)` in place of a `bool`, and like `remap` refuses items with something to release. The `resize` that an allocator implements still returns a `bool`. To migrate, write `if (a.resize(buf, n)) |resized|` for `if (a.resize(buf, n))`, and `a.resize(buf, n) == .none` for `!a.resize(buf, n)`
 - A result that names no region doesn't borrow a slice that the call is marked to free
 - The language server knows regions: definition, references, highlights, rename and hover work on `'a`, and typing `'` in a type completes the regions in force, `'static`, and `'self` in a field (#1656)
+- `std.Box(dyn I)` and `std.Arc(dyn I)` own a value of any type that implements `I`, and drop it as its own type. A `Box(T)` converts to a `Box(dyn I)` wherever one is wanted, as `&T` does to `&dyn I`, an `Arc(T)` to an `Arc(dyn I)` and a `Weak(T)` to a `Weak(dyn I)`, and `.new(allocator, value)` makes one directly (#1764)
+- `std.Box(dyn Fn(x: i32): i32)`, and an `Arc` of one, owns a closure with what it captured, or a plain function
+- `std.mem.drop_in_place` takes a `&mut dyn I`, and `std.mem.size_of_val` and `std.mem.align_of_val` give the size and the alignment of the object behind a `&dyn I`. Every vtable starts with them now, which the new `@valueTable` reads
+- Fixed: `comptime f();` reported an unused result though `f` is `@[discardable]`
+- An owning type of your own converts to one of a `dyn` by implementing `std.ErasedFrom(From)`

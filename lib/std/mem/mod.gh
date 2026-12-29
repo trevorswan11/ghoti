@@ -837,6 +837,88 @@ pub const forget_unchecked = builtin.mem_forget;
 
 pub const drop_in_place = builtin.mem_drop_in_place;
 
+test drop_in_place "drops what a `dyn` refers to as its own type" {
+    let mut dropped = 0u32;
+    let mut one: Measured = .{ .id = 3, .at = ^mut dropped };
+    let erased: &mut dyn Sized = &mut one;
+    drop_in_place(erased);
+    std.testing.expect_equal(dropped, 3)?;
+    forget(move one);
+
+    // One with nothing to release is left as it is
+    let mut plain = 7u16;
+    let nothing: &mut dyn Sized = &mut plain;
+    drop_in_place(nothing);
+    std.testing.expect_equal(plain, 7)?;
+}
+
+pub const ValueTable = builtin.ValueTable;
+pub const value_table = builtin.value_table;
+
+/// Returns the size in bytes of the value that `value` refers to: of the object, for a `&dyn I`.
+pub const size_of_val = fn(value: &auto): usize {
+    if comptime (is_object(std.meta.Child(@TypeOf(value)))) {
+        return @valueTable(value).size;
+    } else {
+        return @sizeOf(std.meta.Child(@TypeOf(value)));
+    }
+};
+
+/// Returns the alignment in bytes of the value that `value` refers to: of the object, for a
+/// `&dyn I`.
+pub const align_of_val = fn(value: &auto): usize {
+    if comptime (is_object(std.meta.Child(@TypeOf(value)))) {
+        return @valueTable(value).align;
+    } else {
+        return @alignOf(std.meta.Child(@TypeOf(value)));
+    }
+};
+
+/// Whether `T` is a `dyn I`, whose vtable says what the object is like.
+pub const is_object = fn(comptime T: type): bool {
+    // Of what the language keeps to itself, a `dyn` alone has no size
+    return @typeInfo(T) == .internal and
+        !@compiles({
+            _ = @sizeOf(T);
+        });
+};
+
+test size_of_val "and alignment are the object's own" {
+    let mut dropped = 0u32;
+    let one: Measured = .{ .id = 0, .at = ^mut dropped };
+    std.testing.expect_equal(size_of_val(&one), @sizeOf(Measured))?;
+
+    let number = 7u16;
+    let small: &dyn Sized = &number;
+    std.testing.expect_equal(size_of_val(small), 2)?;
+    std.testing.expect_equal(align_of_val(small), 2)?;
+    let large: &dyn Sized = &one;
+    std.testing.expect_equal(size_of_val(large), @sizeOf(Measured))?;
+    std.testing.expect_equal(align_of_val(large), @alignOf(Measured))?;
+}
+
+@[testing] const Sized = interface { const id = fn(&self): u32; };
+
+@[testing] const Measured = struct { id: u32, at: ^mut u32 };
+
+@[testing] impl Sized for Measured {
+    const id = fn(&self): u32 {
+        return self.id;
+    };
+}
+
+@[testing] impl Sized for u16 {
+    const id = fn(&self): u32 {
+        return *self;
+    };
+}
+
+@[testing] impl std.Drop for Measured {
+    pub const drop = fn(&mut self): void {
+        *self.at += self.id;
+    };
+}
+
 /// Drops every item of `items` where it is, first to last, leaving memory that holds nothing.
 pub const drop_items = fn(@[invalidates] items: []mut auto): void {
     if comptime (@implements(std.meta.Elem(@TypeOf(items)), std.NeedsDrop)) {

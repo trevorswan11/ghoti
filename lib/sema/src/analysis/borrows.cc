@@ -174,6 +174,8 @@ struct loan {
     bool              writable{true}; // whether the borrow may write
     // Whether it is what memory a parameter gives or owns came from, which nothing writes through
     bool origin{false};
+    // Whether it is only that, so that no call it is given to changes anything by it
+    bool source_only{false};
     // Whether it is of a slice that a parameter holds, whose memory could be freed
     bool slice{false};
     // What is lent, whose slots the place's are
@@ -463,6 +465,8 @@ class borrow_check {
         bool merged{false};
         // The closure it is, whose captures a `dyn Fn` made of it points at
         stdx::option<ref> closure{};
+        // The type that `loans` are laid out for, where that is known
+        stdx::option<const types::type&> type{};
     };
 
     struct walked {
@@ -513,20 +517,23 @@ class borrow_check {
                 const auto behind{foreign ? a_.comp_.lasting_name(fmt::format("'{}", s)) : THROUGH};
                 held.emplace_back(loan_set{static_cast<u32>(loans_.size())});
                 loans_.emplace_back<loan>({
-                    .made     = param.inst,
-                    .of       = {.root    = param.inst,
-                                 .path    = {behind},
-                                 .slots   = std::move(reached),
-                                 .foreign = foreign},
-                    .through  = true,
-                    .region   = param.regions[s],
-                    .writable = may_write(*parts.back().first),
-                    .origin   = param.slots[s].allocates ||
-                                param.slots[s].what == comp::region_slot::kind::ORIGIN,
-                    .slice    = holds_slice(parts),
-                    .type     = ref_to    ? stdx::option<const types::type&>{ref_to->underlying}
-                                : view_of ? stdx::option<const types::type&>{view_of->underlying}
-                                          : stdx::none,
+                    .made        = param.inst,
+                    .of          = {.root    = param.inst,
+                                    .path    = {behind},
+                                    .slots   = std::move(reached),
+                                    .foreign = foreign},
+                    .through     = true,
+                    .region      = param.regions[s],
+                    .writable    = may_write(*parts.back().first),
+                    .origin      = param.slots[s].allocates ||
+                                   param.slots[s].what == comp::region_slot::kind::ORIGIN,
+                    .source_only = (param.slots[s].allocates ||
+                                    param.slots[s].what == comp::region_slot::kind::ORIGIN) &&
+                                   (param.slots[s].is_phantom || !param.slots[s].writes),
+                    .slice       = holds_slice(parts),
+                    .type        = ref_to    ? stdx::option<const types::type&>{ref_to->underlying}
+                                   : view_of ? stdx::option<const types::type&>{view_of->underlying}
+                                             : stdx::none,
                 });
             }
         }
@@ -1068,12 +1075,21 @@ class borrow_check {
 
     // Ends every borrow of what the value at `p` holds, but for those it lives by itself
     auto invalidate(inst_id           at,
-                    const lent_place& p,
+                    const lent_place& changed,
                     ending_kind       why,
                     bool              writes  = true,
                     const loan_set&   own     = {},
                     bool              handles = true) -> void {
-        if (p.raw || !may_own(*p.type)) { return; }
+        if (changed.raw || !may_own(*changed.type)) { return; }
+        // Memory leads back to its allocator, which nothing done to what lies there changes
+        const auto sources{sources_of(changed)};
+        auto       p{changed};
+        std::erase_if(p.bases, [&](const place_base& base) {
+            return std::ranges::any_of(sources, [&](u32 id) {
+                return loans_[id].of.root == base.root && loans_[id].of.path == base.path;
+            });
+        });
+        if (p.bases.empty()) { p.bases = changed.bases; }
         auto mine{all_of(loans_at(p))};
         for (const auto& borrow : p.via) { add_loans(mine, borrow); }
         add_loans(mine, own);
@@ -1113,7 +1129,8 @@ class borrow_check {
             const auto from{std::move(pending.back())};
             pending.pop_back();
             for (const auto id : written_through(from, handles)) {
-                if (loans_[id].contents || !seen.insert(id).second || !loans_[id].type) {
+                const bool source{std::ranges::binary_search(sources, id)};
+                if (loans_[id].contents || source || !loans_[id].type || !seen.insert(id).second) {
                     continue;
                 }
                 pending.emplace_back(
@@ -1122,6 +1139,15 @@ class borrow_check {
             }
         }
         check_marked(at, p, why);
+    }
+
+    // The loans of the allocators that memory reached on the way to `p` was taken from
+    [[nodiscard]] auto sources_of(const lent_place& p) const -> loan_set {
+        loan_set out;
+        for (const auto& borrow : p.via) {
+            for (const auto id : borrow) { add_loans(out, loans_[id].sources); }
+        }
+        return out;
     }
 
     // Notes that this body uses, at `at`, a borrow that a parameter was given holding
@@ -1833,6 +1859,37 @@ class borrow_check {
         return out;
     }
 
+    // Whether `type` owns a value known as a `dyn` alone, as a `Box(dyn I)` does
+    [[nodiscard]] auto owns_erased(const types::type& type) -> bool {
+        const auto n{type.get_kind() == types::type_kind::STRUCT ? a_.comp_.nominal_of(type)
+                                                                 : stdx::none};
+        const auto held{n ? regions_.type_arguments(*n)
+                          : std::vector<gsl::not_null<const types::type*>>{}};
+        if (held.empty()) { return false; }
+        const auto callable{held.front()->get_data().as_opt<types::function>()};
+        return held.front()->get_kind() == types::type_kind::DYN || (callable && callable->erased);
+    }
+
+    // What an owner of a `from` carries once it is `type`, which knows its value as a `dyn` alone
+    [[nodiscard]] auto adapt_erased(const slot_loans&  given,
+                                    const types::type& from,
+                                    const types::type& type) -> slot_loans {
+        const auto had{regions_.slots_of(from)};
+        const auto has{regions_.slots_of(type)};
+        if (had.size() != given.size()) { return adapt_to(given, type); }
+        slot_loans out(has.size());
+        // Where memory came from is still that, whichever part of the value it is for
+        const auto source{[](const comp::region_slot& slot) {
+            return slot.what == comp::region_slot::kind::ORIGIN;
+        }};
+        for (usize i{0}; i < given.size(); ++i) {
+            for (usize s{0}; s < out.size(); ++s) {
+                if (source(had[i]) == source(has[s])) { add_loans(out[s], given[i]); }
+            }
+        }
+        return out;
+    }
+
     // The same for `type`, whose trait object holds all that the value it was made of did
     [[nodiscard]] auto adapt_to(slot_loans from, const types::type& type) -> slot_loans {
         const auto borrow{type.get_data().as_opt<types::reference>()};
@@ -2500,7 +2557,9 @@ class borrow_check {
         const auto type{type_of(r)};
         const auto closure{type ? closure_in(*type) : stdx::none};
         const bool captures{closure && !closure->captures.empty()};
-        return {.loans = loans_of(r), .closure = captures ? stdx::option<ref>{r} : stdx::none};
+        return {.loans   = loans_of(r),
+                .closure = captures ? stdx::option<ref>{r} : stdx::none,
+                .type    = type};
     }
 
     // The closure a value of `type` is, which a capturing generic's type keeps behind it
@@ -2566,7 +2625,10 @@ class borrow_check {
                 if (to[s] && *to[s] < out.size()) { add_loans(out[*to[s]], laid[s]); }
             }
         }
-        merge(given.merged ? adapt(given.loans, out.size()) : adapt_to(given.loans, type));
+        const bool erases{given.type && owns_erased(type) && !owns_erased(*given.type)};
+        merge(given.merged ? adapt(given.loans, out.size())
+              : erases     ? adapt_erased(given.loans, *given.type, type)
+                           : adapt_to(given.loans, type));
         if (given.closure && is_erased_fn(type) && !out.empty()) {
             add_loans(out.front(), lend_closure(*given.closure));
         }
@@ -4588,6 +4650,8 @@ class borrow_check {
 
         const bool later{called && called->generator};
         const auto change{[&](u32 id, const loan_set& own) {
+            // What a `dyn` holds includes where its memory came from
+            if (loans_[id].source_only) { return; }
             if (later) {
                 note_through(id, inst);
                 later_.insert(id);

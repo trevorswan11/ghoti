@@ -1,44 +1,88 @@
 //! Thread-safe reference-counted shared ownership via `Arc(T)` and `Weak(T)`.
 import std;
+
+import "../types/erased.gh" as erased_;
 @[testing] const testing = std.testing;
 
 const Allocator = std.mem.Allocator;
 const AllocError = std.mem.AllocError;
 const Atomic = std.Atomic;
+const Alignment = std.mem.Alignment;
+const Erased = erased_.Erased;
 
 /// Maximum strong or weak reference count; exceeding it risks counter overflow.
 const MAX_HANDLES: usize = std.math.max_int(usize) / 2;
 
-/// Heap-allocated control block shared by all `Arc` and `Weak` handles to the same value.
-const Inner = fn(comptime T: type): type {
-    return struct {
-        /// Number of live `Arc` handles.
-        strong: Atomic(usize),
-        /// Number of live `Weak` handles, plus 1 while any `Arc` handle exists.
-        weaks: Atomic(usize),
-        allocator: Allocator<'self>,
-        value: T,
+/// What every handle counts, whatever the type of the value it is for.
+const Counts = struct {
+    /// Number of live `Arc` handles.
+    strong: Atomic(usize),
+    /// Number of live `Weak` handles, plus 1 while any `Arc` handle exists.
+    weaks: Atomic(usize),
+    allocator: Allocator<'self>,
 
-        const Self = @This();
+    const Self = @This();
 
-        /// Increments the strong or weak reference count. Callers must already hold a handle of the
-        /// same kind so the control block cannot be freed concurrently.
-        const count_up = fn(count: &Atomic(usize)): void {
-            // The existing handle keeps the control block alive, so relaxed ordering is sufficient.
-            if (count.fetch_add(1, .relaxed) > MAX_HANDLES) {
+    /// Increments the strong or weak reference count. Callers must already hold a handle of the
+    /// same kind so the control block cannot be freed concurrently.
+    const count_up = fn(count: &Atomic(usize)): void {
+        // The existing handle keeps the control block alive, so relaxed ordering is sufficient.
+        if (count.fetch_add(1, .relaxed) > MAX_HANDLES) {
+            @panic("more handles to one value than can be counted");
+        }
+    };
+
+    /// Decrements the strong reference count, and returns whether that was the last one.
+    const drop_strong = fn(counts: ^mut Self): bool {
+        if (counts.strong.fetch_sub(1, .release) != 1) return false;
+        @fence(.acquire);
+        return true;
+    };
+
+    /// Decrements the weak reference count and frees the control block, which holds a value of
+    /// `size` and `alignment` bytes, when it reaches zero.
+    const drop_weak = fn(counts: ^mut Self, size: usize, alignment: usize): void {
+        if (counts.weaks.fetch_sub(1, .release) != 1) return;
+        // Synchronizes with the release decrements of other handles before freeing the block.
+        @fence(.acquire);
+        // As `Inner` is laid out: the value follows the counts, and the whole is padded
+        let whole: Alignment = .from_byte_units(@max(alignment, @alignOf(Self)));
+        let value_at = Alignment.from_byte_units(alignment).forward(@sizeOf(Self));
+        let block = @sliceFromPtr(@ptrCast(^mut u8, counts), whole.forward(value_at + size));
+        let allocator = counts.allocator;
+        allocator.raw_free(block, whole, @returnAddress());
+    };
+
+    /// Adds a strong handle if there is one left, for a weak one to become it.
+    const upgrade = fn(counts: ^mut Self): bool {
+        let mut count = counts.strong.load(.relaxed);
+        loop {
+            // Once the strong count reaches zero, the value is being or has been destroyed.
+            if (count == 0) return false;
+            if (count > MAX_HANDLES) {
                 @panic("more handles to one value than can be counted");
             }
-        };
+            match (counts.strong.compare_exchange_weak(count, count + 1, .acquire, .relaxed)) {
+                .ok => return true,
+                .err(|seen|) => count = seen,
+            }
+        }
+    };
+};
 
-        /// Decrements the weak reference count and frees the control block when it reaches zero.
-        const drop_weak = fn(inner: ^mut Self): void {
-            if (inner.weaks.fetch_sub(1, .release) != 1) return;
-            // Synchronizes with the release decrements of other handles before freeing the block.
-            @fence(.acquire);
-            let allocator = inner.allocator;
-            allocator.destroy(inner);
+/// Heap-allocated control block shared by all `Arc` and `Weak` handles to the same value.
+const Inner = fn(comptime T: type): type {
+    @[layout(.declared)] const Block = struct {
+        // First, so that a handle that no longer knows `T` finds the block by it
+        counts: Counts,
+        value: T,
+
+        const drop_weak = fn(inner: ^mut @This()): void {
+            Counts.drop_weak(^mut inner.counts, @sizeOf(T), @alignOf(T));
         };
     };
+
+    return Block;
 };
 
 /// A thread-safe reference-counted handle to a shared `T`.
@@ -50,7 +94,13 @@ const Inner = fn(comptime T: type): type {
 /// - The last to go releases the inner value (using the same allocator) and frees the control
 ///   block. Use `into_inner` to take ownership of the value out instead.
 /// - Reference cycles between `Arc` values leak memory; break cycles with `Weak`.
-@[move_only] pub const Arc = fn(comptime T: type): type {
+/// - `T` may be a `dyn I` or a `dyn Fn(...)`, to share a value of any type that is one. An `Arc` of
+///   a value converts to it wherever one is wanted.
+pub const Arc = fn(comptime T: type): type {
+    return if comptime (erased_.is_erased(T)) ErasedArc(T) else ValueArc(T);
+};
+
+@[move_only] const ValueArc = fn(comptime T: type): type {
     return struct {
         inner: ^mut Inner(T),
         mem: std.mem.Origin<'self> = .{},
@@ -65,9 +115,7 @@ const Inner = fn(comptime T: type): type {
         pub const new = fn(allocator: Allocator, value: T): std.Result(Self, AllocError) {
             let inner = allocator.create(Inner(T))?;
             *inner = .{
-                .strong = .new(1),
-                .weaks = .new(1),
-                .allocator = allocator,
+                .counts = .{ .strong = .new(1), .weaks = .new(1), .allocator = allocator },
                 .value = move value,
             };
             return .ok(.{ .inner = inner });
@@ -75,7 +123,7 @@ const Inner = fn(comptime T: type): type {
 
         /// Returns a new `Arc` handle sharing ownership of the same value.
         pub const clone = fn(&self): Self {
-            Inner(T).count_up(&self.inner.strong);
+            Counts.count_up(&self.inner.counts.strong);
             return .{ .inner = self.inner };
         };
 
@@ -91,8 +139,7 @@ const Inner = fn(comptime T: type): type {
         pub const into_inner = fn(self): std.Option(T) {
             let inner = self.inner;
             std.mem.forget_unchecked(move self);
-            if (inner.strong.fetch_sub(1, .release) != 1) return .none;
-            @fence(.acquire);
+            if (!Counts.drop_strong(^mut inner.counts)) return .none;
             let value = std.mem.read(&inner.value);
             Inner(T).drop_weak(inner);
             return .some(value);
@@ -102,7 +149,7 @@ const Inner = fn(comptime T: type): type {
         /// unchanged.
         pub const try_unwrap = fn(self): std.Result(T, Self) {
             let inner = self.inner;
-            if (inner.strong.compare_exchange(1, 0, .acquire, .relaxed) == .err) {
+            if (inner.counts.strong.compare_exchange(1, 0, .acquire, .relaxed) == .err) {
                 return .err(move self);
             }
             std.mem.forget_unchecked(move self);
@@ -113,18 +160,18 @@ const Inner = fn(comptime T: type): type {
 
         /// Creates a `Weak` handle to this value that does not prevent it from being freed.
         pub const downgrade = fn(&self): Weak(T) {
-            Inner(T).count_up(&self.inner.weaks);
+            Counts.count_up(&self.inner.counts.weaks);
             return .{ .inner = self.inner };
         };
 
         /// Returns the current number of strong handles (may race with concurrent updates).
         pub const strong_count = fn(&self): usize {
-            return self.inner.strong.load(.relaxed);
+            return self.inner.counts.strong.load(.relaxed);
         };
 
         /// Returns the current number of weak handles (may race with concurrent updates).
         pub const weak_count = fn(&self): usize {
-            return self.inner.weaks.load(.relaxed) - 1;
+            return self.inner.counts.weaks.load(.relaxed) - 1;
         };
 
         /// Returns true if `self` and `other` point to the same control block.
@@ -135,35 +182,38 @@ const Inner = fn(comptime T: type): type {
 };
 
 // Cloning an `Arc` never allocates, so delegate directly to the inherent `clone`.
-impl(T: type) std.Clone for Arc(T) {
-    pub const clone = fn(&self): std.Result(Arc(T), AllocError) {
+impl(T: type) std.Clone for ValueArc(T) {
+    pub const clone = fn(&self): std.Result(ValueArc(T), AllocError) {
         return .ok(self.clone());
     };
 }
 
-impl(T: type) std.Drop for Arc(T) {
+impl(T: type) std.Drop for ValueArc(T) {
     pub const drop = fn(&mut self): void {
         let inner = self.inner;
-        if (inner.strong.fetch_sub(1, .release) != 1) return;
-        @fence(.acquire);
+        if (!Counts.drop_strong(^mut inner.counts)) return;
         std.mem.drop_in_place(&mut inner.value);
         Inner(T).drop_weak(inner);
     };
 }
 
 // Any handle may drop the value on its own thread, and all handles expose `&T` concurrently.
-impl(T: type) std.Send for Arc(T) where T: std.Send + std.Sync {}
+impl(T: type) std.Send for ValueArc(T) where T: std.Send + std.Sync {}
 
-impl(T: type) std.Sync for Arc(T) where T: std.Send + std.Sync {}
+impl(T: type) std.Sync for ValueArc(T) where T: std.Send + std.Sync {}
 
 // The value is heap-allocated behind a pointer, so `Arc` is `Owned` whenever `T` is.
-impl(T: type) std.Owned for Arc(T) where T: std.Owned {}
+impl(T: type) std.Owned for ValueArc(T) where T: std.Owned {}
 
 /// A non-owning handle to an `Arc`'s value that does not keep it alive.
 ///
 /// Call `upgrade` to obtain an `Arc` while at least one strong handle still exists. Useful for
 /// breaking reference cycles. Move-only.
-@[move_only] pub const Weak = fn(comptime T: type): type {
+pub const Weak = fn(comptime T: type): type {
+    return if comptime (erased_.is_erased(T)) ErasedWeak(T) else ValueWeak(T);
+};
+
+@[move_only] const ValueWeak = fn(comptime T: type): type {
     return struct {
         inner: ^mut Inner(T),
         mem: std.mem.Origin<'self> = .{},
@@ -173,55 +223,188 @@ impl(T: type) std.Owned for Arc(T) where T: std.Owned {}
         /// Upgrades to an `Arc` if at least one strong handle still exists; otherwise returns
         /// `.none`.
         pub const upgrade = fn(&self): std.Option(Arc(T)) {
-            let mut count = self.inner.strong.load(.relaxed);
-            loop {
-                // Once the strong count reaches zero, the value is being or has been destroyed.
-                if (count == 0) return .none;
-                if (count > MAX_HANDLES) {
-                    @panic("more handles to one value than can be counted");
-                }
-                match (self.inner.strong.compare_exchange_weak(
-                    count,
-                    count + 1,
-                    .acquire,
-                    .relaxed,
-                )) {
-                    .ok => return .some(.{ .inner = self.inner }),
-                    .err(|seen|) => count = seen,
-                }
-            }
+            return if (Counts.upgrade(^mut self.inner.counts)) .some(.{ .inner = self.inner })
+                else .none;
         };
 
         /// Returns a new `Weak` handle pointing to the same control block.
         pub const clone = fn(&self): Self {
-            Inner(T).count_up(&self.inner.weaks);
+            Counts.count_up(&self.inner.counts.weaks);
             return .{ .inner = self.inner };
         };
 
         /// Returns the current number of strong handles, or zero once the value has been dropped.
         pub const strong_count = fn(&self): usize {
-            return self.inner.strong.load(.relaxed);
+            return self.inner.counts.strong.load(.relaxed);
         };
     };
 };
 
-impl(T: type) std.Clone for Weak(T) {
-    pub const clone = fn(&self): std.Result(Weak(T), AllocError) {
+impl(T: type) std.Clone for ValueWeak(T) {
+    pub const clone = fn(&self): std.Result(ValueWeak(T), AllocError) {
         return .ok(self.clone());
     };
 }
 
-impl(T: type) std.Drop for Weak(T) {
+impl(T: type) std.Drop for ValueWeak(T) {
     pub const drop = fn(&mut self): void {
         Inner(T).drop_weak(self.inner);
     };
 }
 
-impl(T: type) std.Send for Weak(T) where T: std.Send + std.Sync {}
+impl(T: type) std.Send for ValueWeak(T) where T: std.Send + std.Sync {}
 
-impl(T: type) std.Sync for Weak(T) where T: std.Send + std.Sync {}
+impl(T: type) std.Sync for ValueWeak(T) where T: std.Send + std.Sync {}
 
-impl(T: type) std.Owned for Weak(T) where T: std.Owned {}
+impl(T: type) std.Owned for ValueWeak(T) where T: std.Owned {}
+
+@[move_only] const ErasedArc = fn(comptime D: type): type {
+    return struct {
+        value: Erased(D),
+        counts: ^mut Counts,
+        mem: std.mem.Origin<'self> = .{},
+
+        const Self = @This();
+
+        /// Shares `value`, of which only the `dyn` type is still known, as `Arc(T).new` does.
+        pub const new = fn(allocator: Allocator, value: auto): std.Result(Self, AllocError) {
+            const T = @TypeOf(value);
+            comptime erased_.require_erasable(T);
+            let made = ValueArc(T).new(allocator, move value)?;
+            let inner = made.inner;
+            std.mem.forget_unchecked(move made);
+            return .ok(.of(inner));
+        };
+
+        const of = fn(inner: ^mut auto): Self {
+            return .{ .value = .of(^mut inner.value), .counts = ^mut inner.counts };
+        };
+
+        /// Returns a new `Arc` handle sharing ownership of the same value.
+        pub const clone = fn(&self): Self {
+            Counts.count_up(&self.counts.strong);
+            return .{ .value = self.value, .counts = self.counts };
+        };
+
+        /// Returns a shared reference to the value, which `@dynCast` tells the type of.
+        pub const get = fn(&self): &D {
+            return self.value.get();
+        };
+
+        /// Creates a `Weak` handle to this value that does not prevent it from being freed.
+        pub const downgrade = fn(&self): ErasedWeak(D) {
+            Counts.count_up(&self.counts.weaks);
+            return .{ .value = self.value, .counts = self.counts };
+        };
+
+        /// Returns the current number of strong handles (may race with concurrent updates).
+        pub const strong_count = fn(&self): usize {
+            return self.counts.strong.load(.relaxed);
+        };
+
+        /// Returns the current number of weak handles (may race with concurrent updates).
+        pub const weak_count = fn(&self): usize {
+            return self.counts.weaks.load(.relaxed) - 1;
+        };
+
+        /// Returns true if `self` and `other` point to the same control block.
+        pub const ptr_eq = fn(&self, other: &Self): bool {
+            return self.counts == other.counts;
+        };
+    };
+};
+
+@[move_only] const ErasedWeak = fn(comptime D: type): type {
+    return struct {
+        value: Erased(D),
+        counts: ^mut Counts,
+        mem: std.mem.Origin<'self> = .{},
+
+        const Self = @This();
+
+        const of = fn(inner: ^mut auto): Self {
+            return .{ .value = .of(^mut inner.value), .counts = ^mut inner.counts };
+        };
+
+        /// Upgrades to an `Arc` if at least one strong handle still exists; otherwise returns
+        /// `.none`.
+        pub const upgrade = fn(&self): std.Option(ErasedArc(D)) {
+            if (!Counts.upgrade(self.counts)) return .none;
+            return .some(.{ .value = self.value, .counts = self.counts });
+        };
+
+        /// Returns a new `Weak` handle pointing to the same control block.
+        pub const clone = fn(&self): Self {
+            Counts.count_up(&self.counts.weaks);
+            return .{ .value = self.value, .counts = self.counts };
+        };
+
+        /// Returns the current number of strong handles, or zero once the value has been dropped.
+        pub const strong_count = fn(&self): usize {
+            return self.counts.strong.load(.relaxed);
+        };
+    };
+};
+
+impl(D: type) std.Clone for ErasedArc(D) {
+    pub const clone = fn(&self): std.Result(ErasedArc(D), AllocError) {
+        return .ok(self.clone());
+    };
+}
+
+impl(D: type) std.Clone for ErasedWeak(D) {
+    pub const clone = fn(&self): std.Result(ErasedWeak(D), AllocError) {
+        return .ok(self.clone());
+    };
+}
+
+impl(D: type) std.Drop for ErasedArc(D) {
+    pub const drop = fn(&mut self): void {
+        if (!Counts.drop_strong(self.counts)) return;
+        let table = self.value.table();
+        erased_.drop_value(self.value);
+        Counts.drop_weak(self.counts, table.size, table.align);
+    };
+}
+
+impl(D: type) std.Drop for ErasedWeak(D) {
+    pub const drop = fn(&mut self): void {
+        // The value may be gone, but what it was like isn't kept with it
+        let table = self.value.table();
+        Counts.drop_weak(self.counts, table.size, table.align);
+    };
+}
+
+impl(D: type, T: type) std.ErasedFrom(ValueArc(T)) for ErasedArc(D) where (erased_.is_erasable(T)) {
+    pub const erase = fn(from: ValueArc(T)): ErasedArc(D) {
+        let inner = from.inner;
+        std.mem.forget_unchecked(move from);
+        return .of(inner);
+    };
+}
+
+impl(
+    D: type,
+    T: type
+) std.ErasedFrom(ValueWeak(T)) for ErasedWeak(D) where (erased_.is_erasable(T)) {
+    pub const erase = fn(from: ValueWeak(T)): ErasedWeak(D) {
+        let inner = from.inner;
+        std.mem.forget_unchecked(move from);
+        return .of(inner);
+    };
+}
+
+impl(D: type) std.Send for ErasedArc(D) where D: std.Send + std.Sync {}
+
+impl(D: type) std.Sync for ErasedArc(D) where D: std.Send + std.Sync {}
+
+impl(D: type) std.Owned for ErasedArc(D) where D: std.Owned {}
+
+impl(D: type) std.Send for ErasedWeak(D) where D: std.Send + std.Sync {}
+
+impl(D: type) std.Sync for ErasedWeak(D) where D: std.Send + std.Sync {}
+
+impl(D: type) std.Owned for ErasedWeak(D) where D: std.Owned {}
 
 test Arc "shares one value between its handles" {
     let mut first: Arc(u64) = .new(testing.allocator, 7)?;
@@ -294,6 +477,72 @@ test Weak "upgrades while an owner is left, and not after" {
     testing.expect_equal(watcher.strong_count(), 0)?;
     testing.expect(watcher.upgrade().is_none())?;
     testing.expect(second.upgrade().is_none())?;
+}
+
+@[testing] const Named = interface : std.Send + std.Sync { const name = fn(&self): []u8; };
+
+@[testing, move_only] const Tag = struct { released: ^std.Atomic(u32), wide: @Vector(8, u32) };
+
+@[testing] impl std.Send for Tag {}
+
+@[testing] impl std.Sync for Tag {}
+
+@[testing] impl Named for Tag {
+    const name = fn(&self): []u8 {
+        return if (self.wide[7] == 7) "tag" else "broken";
+    };
+}
+
+@[testing] impl std.Drop for Tag {
+    pub const drop = fn(&mut self): void {
+        _ = self.released.fetch_add(1, .relaxed);
+    };
+}
+
+test Arc "shares a value known as a `dyn`, and drops it as its own type" {
+    let mut released: std.Atomic(u32) = .new(0);
+    let tag: Arc(Tag) = .new(testing.allocator, .{ .released = ^released, .wide = @splat(7) })?;
+    // A weak handle made before the type was hidden is of the same value
+    let watcher: Weak(dyn Named) = tag.downgrade();
+    let first: Arc(dyn Named) = move tag;
+    let second = duplicate(&first)?;
+    testing.expect(first.ptr_eq(&second))?;
+    testing.expect_equal(second.strong_count(), 2)?;
+    testing.expect_equal(second.weak_count(), 1)?;
+    testing.expect_equal(second.get().name(), "tag")?;
+    testing.expect(@dynCast(Tag, second.get()) != .none)?;
+    {
+        let again = watcher.upgrade().unwrap();
+        testing.expect_equal(again.get().name(), "tag")?;
+        testing.expect_equal(watcher.strong_count(), 3)?;
+    }
+    std.drop(move first);
+    testing.expect_equal(released.load(.relaxed), 0)?;
+    std.drop(move second);
+    testing.expect_equal(released.load(.relaxed), 1)?;
+    // The block goes with the last weak handle, whose vtable still says how large it was
+    testing.expect(watcher.upgrade().is_none())?;
+}
+
+test Arc "shares a closure" {
+    let base = 4;
+    let add: Arc(dyn Fn(x: i32): i32) = .new(
+        testing.allocator,
+        fn(x: i32): i32 |base| {
+            return x + base;
+        },
+    )?;
+    let other = add.clone();
+    std.drop(move add);
+    testing.expect_equal(other.get()(3), 7)?;
+}
+
+test Arc "of a `dyn` is shared between threads as far as its interface allows" {
+    comptime testing.expect(@implements(Arc(dyn Named), std.Send))?;
+    comptime testing.expect(@implements(Weak(dyn Named), std.Sync))?;
+    const Quiet = interface {};
+
+    comptime testing.expect(!@implements(Arc(dyn Quiet), std.Send))?;
 }
 
 /// Helper that clones a value via the `std.Clone` interface.

@@ -326,6 +326,12 @@ pub const main = fn(): i32 {
 		<li>
 			<code>{ "@dynCast(T, w)" }</code> asks whether the <code>&amp;dyn I</code> / <code>^dyn I</code> <code>w</code> holds a <code>T</code>, and gives an <code>Option(&amp;T)</code>: <code>.some</code> with a reference to the object when it is one, <code>.none</code> otherwise. The reference is as mutable as <code>w</code>, so a <code>&amp;mut dyn I</code> gives an <code>Option(&amp;mut T)</code> and a <code>&amp;mut? dyn I</code> an <code>Option(&amp;mut? T)</code>. It compares <code>w</code>'s vtable with the one <code>T</code>'s impl of <code>I</code> made, so it needs no type information beyond the vtable and costs one comparison. A <code>T</code> with no impl of <code>I</code> is an error, since <code>w</code> can never hold one. <code>T</code> may be left out when the context wants an <code>Option(&amp;T)</code>
 		</li>
+		<li>
+			<strong>Owning one</strong>: <code>{ "std.Box(dyn I)" }</code> and <code>{ "std.Arc(dyn I)" }</code> hold a value of any type that implements <code>I</code>. A <code>{ "Box(T)" }</code> of one value converts to a <code>{ "Box(dyn I)" }</code> wherever that is wanted, and an <code>{ "Arc(T)" }</code> to an <code>{ "Arc(dyn I)" }</code>. A boxed slice doesn't, since it is no single value of its type. <code>{ ".new(allocator, value)" }</code> makes either directly, and the value is dropped as its own type. <code>{ "std.Box(dyn Fn(x: i32): i32)" }</code> owns a closure and what it captured the same way. A <code>{ "@[must_release]" }</code> value can't be owned like this, since nothing could ask for its release
+		</li>
+		<li>
+			Your own owner gets the conversion by implementing <code>{ "std.ErasedFrom(From)" }</code>. What it owns has to be the first type argument of both types: the <code>T</code> of <code>From</code>, and the <code>dyn I</code> or <code>dyn Fn</code> of your own. It reads how to drop and free its object by <code>{ "std.mem.drop_in_place" }</code>, <code>{ "std.mem.size_of_val" }</code> and <code>{ "std.mem.align_of_val" }</code>
+		</li>
 		<li>A <code>dyn</code> fat pointer has <strong>no C ABI</strong> and hence is rejected in every <code>extern</code> struct / union field, in any nesting</li>
 	</ul>
 	<pre>

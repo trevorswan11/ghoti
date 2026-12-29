@@ -55,6 +55,12 @@ class dyn_objects {
     // `@dynCast(T, w)` is `w`'s object as an `Option(&T)` holding it when it is a `T`
     [[nodiscard]] auto builtin_dyn_cast(inst_id inst, gsl::span<const ref> args, const source& src)
         -> result<operand>;
+    // `@valueTable(d)` is the `ValueTable` of `d`'s object
+    [[nodiscard]] auto builtin_value_table(gsl::span<const ref> args, const source& src)
+        -> result<operand>;
+    // `op`, which owns a value, as the `target` that owns it erased, by its `ErasedFrom` impl
+    [[nodiscard]] auto erase_owner(const operand& op, types::type& target, const source& src)
+        -> result<stdx::option<operand>>;
     // `target` is `T`, or when `inferred` the type the context wants
     [[nodiscard]] auto dyn_cast_to(types::type&  target,
                                    bool          inferred,
@@ -110,6 +116,9 @@ class dyn {
     defaulted_method(const nominal& iface, std::string_view name, usize written) -> std::string;
     // The vtable of an impl's interface for its target, made and its methods requested on first use
     [[nodiscard]] auto vtable_for(impl_instance& applied) -> result<std::string_view>;
+    // The symbol of the function that drops an `of` by its address, empty when nothing does
+    [[nodiscard]] auto release_symbol(types::type& of, const unit& user, const source& use)
+        -> result<std::string>;
     // Whether `u` is the `builtin` module, whose interfaces the language may compute
     [[nodiscard]] auto is_builtin_unit(const unit& u) const -> bool;
     // The requirement indices from `iface` to the nearest interface declaring the method `name`
