@@ -1227,6 +1227,14 @@ auto analyzer::coerce_to(const operand&  op,
         return coerce_to(read, target, src, site);
     }
 
+    // An owner of a value becomes one of the `dyn` it can be
+    if (from.get_kind() == types::type_kind::STRUCT &&
+        target.get_kind() == types::type_kind::STRUCT) {
+        if (auto erased{TRY(dyn_objects{*this}.erase_owner(op, target, src))}) {
+            return std::move(*erased);
+        }
+    }
+
     // Functions as values arrive with erased callables and closures
     const auto callable{[](const types::type& t) {
         const auto pointee{types::pointee_of(t)};

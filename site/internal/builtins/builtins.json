@@ -121,6 +121,13 @@
                             "doc": [
                                 "Asks whether the `&dyn I` / `^dyn I` `expression` holds a `T`: `.some` with a reference to the object when it does, `.none` otherwise. The reference is as mutable as `expression`, so a `&mut dyn I` gives an `Option(&mut T)`, a `&dyn I` an `Option(&T)`, and a `&mut? dyn I` an `Option(&mut? T)`. The check compares `expression`'s vtable with the one `T`'s impl of `I` made: one comparison, and no type information beyond the vtable. A `T` with no impl of `I` is a compile error, since `expression` can never hold one. `T` can be omitted when the context wants an `Option(&T)`."
                             ]
+                        },
+                        {
+                            "name": "@valueTable",
+                            "signature": "@valueTable(expression: auto): ^builtin.ValueTable",
+                            "doc": [
+                                "Returns what the object behind the `&dyn I` / `^dyn I` `expression` is like as a plain value: its size, its alignment, and how to drop it. It is read from the vtable, so the pointer is all it needs, even once the object was dropped. `std.mem.size_of_val`, `std.mem.align_of_val` and `std.mem.drop_in_place` are written with it, and are what most code wants."
+                            ]
                         }
                     ]
                 },

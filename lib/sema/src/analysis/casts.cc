@@ -479,6 +479,19 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, re
     // A known operand folds at compile time, while a runtime body folds only the conversions
     // `folds_whole` names, keeping the rest as casts of a constant
     const auto known{comptime_value(value)};
+    // A `dyn` known at compile time casts to where its object is, as one does at runtime
+    if (known && is_comptime() && which == builtin_t::PTR_CAST && is_dyn_pointer(from) &&
+        !is_dyn_pointer(target)) {
+        auto&      pool{comp_.constants()};
+        const auto dyn{known_as<ip::dyn_value>(pool, *known)};
+        if (dyn && dyn->object) {
+            const auto object{*dyn->object};
+            auto&      to_object{comp_.ctx().get_pointer(
+                from.get_key().get_mut(), *types::pointee_of(*pool.value_at(object).type))};
+            const auto held{pool.intern(ip::value_data{pool.value_at(object).data}, to_object)};
+            return fold_cast(which, held, to_object, target, src, operand_src);
+        }
+    }
     if (known && (is_comptime() || folds_whole(which, from, target))) {
         return fold_cast(which, *known, from, target, src, operand_src);
     }

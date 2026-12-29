@@ -1,0 +1,97 @@
+//! Pointers to a value whose type only a `dyn` knows, for the types that own one.
+import std;
+
+const ValueTable = std.mem.ValueTable;
+
+/// Whether `T` is a `dyn I` or a `dyn Fn(...)`, which hides the type of what it stands for.
+pub const is_erased = fn(comptime T: type): bool {
+    const info = @typeInfo(T);
+    if comptime (info == .function) {
+        return info.function.erased;
+    }
+    return std.mem.is_object(T);
+};
+
+/// Refuses to hide a `T` that must be released, which nothing would then be told to do.
+pub const require_erasable = fn(comptime T: type): void {
+    if comptime (@implements(T, std.MustRelease)) {
+        @compileError(
+            "`" ++ @typeName(T) ++
+                "` has to be released, which a `dyn` can't tell anyone, so nothing can own one as a `dyn`",
+        );
+    }
+};
+
+/// Points at a value that is known as `D` alone, a `dyn I` or a `dyn Fn(...)`.
+///
+/// It owns nothing: whoever holds one drops the value by `drop_value`, and frees its memory, which
+/// `table` says the size and the alignment of.
+pub const Erased = fn(comptime D: type): type {
+    return if comptime (@typeInfo(D) == .function) Callable(D) else Object(D);
+};
+
+const Object = fn(comptime D: type): type {
+    return struct {
+        ptr: ^mut D,
+
+        const Self = @This();
+
+        /// Points at the value at `ptr`, whose type implements the interface.
+        pub const of = fn(ptr: ^mut auto): Self {
+            return .{ .ptr = ptr };
+        };
+
+        /// Returns a reference to the value.
+        pub const get = fn(&mut? self): &mut? D {
+            return &mut? *self.ptr;
+        };
+
+        pub const table = fn(&self): ^ValueTable {
+            return @valueTable(self.ptr);
+        };
+
+        pub const address = fn(&self): ^mut opaque {
+            return @ptrCast(^mut opaque, self.ptr);
+        };
+    };
+};
+
+// A `dyn Fn` is a context and a code address, neither of which says what the context is like.
+const Callable = fn(comptime D: type): type {
+    return struct {
+        call: D,
+        context: ^mut opaque,
+        value: ^ValueTable,
+
+        const Self = @This();
+
+        /// Points at the closure or the function pointer at `ptr`, which has the same signature.
+        pub const of = fn(ptr: ^mut auto): Self {
+            return .{
+                .call = @refFromPtr(ptr),
+                .context = @ptrCast(^mut opaque, ptr),
+                .value = std.mem.value_table(std.meta.Child(@TypeOf(ptr))),
+            };
+        };
+
+        /// Returns a reference to the `dyn Fn` to call.
+        pub const get = fn(&mut? self): &mut? D {
+            return &mut? self.call;
+        };
+
+        pub const table = fn(&self): ^ValueTable {
+            return self.value;
+        };
+
+        pub const address = fn(&self): ^mut opaque {
+            return self.context;
+        };
+    };
+};
+
+/// Drops the value that `erased` points at where it is. Its memory stays, for its owner to free.
+pub const drop_value = fn(erased: auto): void {
+    if (erased.table().drop) |release| {
+        release(erased.address());
+    }
+};

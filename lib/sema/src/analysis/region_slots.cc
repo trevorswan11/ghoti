@@ -135,8 +135,8 @@ auto note_alias(gsl::span<region_term> terms, inst_id name) -> void {
 
 struct param_record {
     gsl::span<const inst_id>     type;
-    bool                         is_self;
-    ast::type_modifier::modifier modifier;
+    bool                         is_self{false};
+    ast::type_modifier::modifier modifier{};
 };
 
 [[nodiscard]] auto param_of(const module_t& m, inst_id param) -> param_record {
@@ -1278,9 +1278,12 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     }
 
     mark_ending(m, fn.func, out);
-    if (fn.required && !written.params.empty() && param_of(m, written.params.front()).is_self) {
-        mark_generic_self(out);
-    }
+    const auto receiver{written.params.empty() ? param_record{}
+                                               : param_of(m, written.params.front())};
+    // A `&self` is only read, whatever the `dyn` it is called on may do
+    const bool reads_self{receiver.is_self &&
+                          receiver.modifier == ast::type_modifier::modifier::REF};
+    if (fn.required && receiver.is_self && !reads_self) { mark_generic_self(out); }
     for (usize i{0}; i < written.params.size(); ++i) {
         const auto& type{out.params[i].type};
         // So is each `&mut` given to a pack
@@ -1292,7 +1295,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         }
         const auto borrow{type ? type->get_data().as_opt<types::reference>() : stdx::none};
         const bool object{borrow && borrow->underlying.get_kind() == types::type_kind::DYN};
-        if (type && !type->is_constant() &&
+        if (type && !type->is_constant() && !(i == 0 && reads_self) &&
             (object || is_generic_mut(m, param_of(m, written.params[i])))) {
             out.params[i].mark(flags::PARAM_INVALIDATES);
         }
@@ -1491,6 +1494,20 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             : result[i].what == term_kind::UNWRITTEN
                 ? slot.what == slot_kind::ERASED ? everything() : borrowed_from(slot.is_mutable)
                 : std::vector{numbering.number(result[i])});
+        // The object an owner holds came from an allocator with the owner, but doesn't borrow it
+        const bool owned{(slot.what == slot_kind::OBJECT || slot.what == slot_kind::ERASED) &&
+                         i > 0 && out.result_slots[i - 1].what == slot_kind::ORIGIN};
+        if (!owned || result[i].what != term_kind::UNWRITTEN) { continue; }
+        std::erase_if(out.result.back(), [&](u32 region) {
+            return std::ranges::all_of(out.params, [&](const signature_regions::parameter& param) {
+                for (usize s{0}; s < param.slots.size(); ++s) {
+                    const bool source{param.slots[s].allocates ||
+                                      param.slots[s].what == slot_kind::ORIGIN};
+                    if (param.regions[s] == region && !source) { return false; }
+                }
+                return true;
+            });
+        });
     }
 
     // `: impl (I + 'a)` says what a result whose type the body decides may borrow

@@ -1418,8 +1418,39 @@ auto analyzer::addressed_operand(ref operand_ref, const source& src) -> result<o
     return field_ptr(*call, loads ? mod().data_of(*object).un.operand : args[0], name, false, src);
 }
 
+auto analyzer::reborrowed_dyn(ref operand_ref, u32 bits, bool is_pointer, const source& src)
+    -> result<stdx::option<operand>> {
+    const auto inst{as_inst(operand_ref)};
+    if (!is_comptime() || !inst || mod().tag_of(*inst) != tag::deref) {
+        return stdx::option<operand>{};
+    }
+    const auto held{TRY(resolve_value(mod().data_of(*inst).un.operand, src))};
+    const auto known{comptime_value(held)};
+    auto&      from{type_of(held)};
+    const auto pointee{types::pointee_of(from)};
+    if (!known || comp_.constants().is_type(*known) || !pointee ||
+        pointee->get_kind() != types::type_kind::DYN ||
+        !known_is<ip::dyn_value>(comp_.constants(), *known)) {
+        return stdx::option<operand>{};
+    }
+    const bool writes{(bits & flags::MUT) != 0 && (bits & flags::POLY) == 0};
+    // What can only be read is reported where any other is
+    if (writes && from.is_constant()) { return stdx::option<operand>{}; }
+    const auto mut{(bits & flags::POLY) != 0 ? types::mut::POLY
+                   : writes                  ? types::mut::MUTABLE
+                                             : types::mut::CONSTANT};
+    auto&      ctx{comp_.ctx()};
+    auto&      to{is_pointer ? ctx.get_pointer(mut, *pointee) : ctx.get_reference(mut, *pointee)};
+    return stdx::option<operand>{operand{
+        comp_.constants().intern(ip::value_data{comp_.constants().value_at(*known).data}, to)}};
+}
+
 auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const source& src)
     -> result<operand> {
+    // `&*p` of a `dyn` pointer known at compile time is the same object
+    if (const auto erased{TRY(reborrowed_dyn(operand_ref, bits, is_pointer, src))}) {
+        return *erased;
+    }
     // `&mut?` takes the mutability of what it refers to, so it never requires a mutable place
     auto       target{TRY(addressed_operand(operand_ref, src))};
     const bool is_mut{
@@ -1824,6 +1855,12 @@ auto analyzer::analyze_deref(inst_id inst) -> result<operand> {
 
     if (is_comptime() && !as_place) {
         if (const auto value{TRY(comptime_deref(ptr, src))}) { return *value; }
+    }
+
+    // `&*d` of a `dyn` is what a place of one is for, which `reborrowed_dyn` reads from `d`
+    if (const auto known{as_place && is_comptime() ? comptime_value(ptr) : stdx::none};
+        known && known_is<ip::dyn_value>(comp_.constants(), *known)) {
+        return ptr;
     }
 
     // An address of storage only the running program has, or one made from an integer

@@ -2,6 +2,7 @@
 import std;
 
 import "clone.gh" as clone_;
+import "erased.gh" as erased_;
 @[testing] const testing = std.testing;
 
 const Allocator = std.mem.Allocator;
@@ -11,8 +12,13 @@ const PartialEquatable = std.cmp.PartialEquatable;
 const Equivalent = std.cmp.Equivalent;
 const Hashable = std.hash.Hashable;
 const Hasher = std.hash.Hasher;
+const Alignment = std.mem.Alignment;
+const Erased = erased_.Erased;
 
 /// Owns one heap-allocated `T`, or a whole slice when `T` is `[]Item` or `[:0]Item`.
+///
+/// `T` may be a `dyn I` or a `dyn Fn(...)`, to own a value of any type that is one. A box of a
+/// value converts to it wherever one is wanted.
 ///
 /// ```ghoti
 /// let mut node: std.Box(Node) = .new(allocator, .{ .id = 1 })?;
@@ -20,6 +26,10 @@ const Hasher = std.hash.Hasher;
 ///
 /// let mut text: std.Box([]u8) = std.fmt.alloc_print(allocator, "{}", 7)?;
 /// write_all(text.items)?;
+///
+/// let mut shapes: std.ArrayList(std.Box(dyn Shape)) = .new(allocator);
+/// shapes.push(std.Box(Square).new(allocator, .{ .side = 2 })?)?;
+/// shapes.push(.new(allocator, Circle{ .radius = 1 })?)?;
 /// ```
 pub const Box = fn(comptime T: type): type {
     const info = @typeInfo(T);
@@ -30,6 +40,8 @@ pub const Box = fn(comptime T: type): type {
             );
         }
         return SliceBox(info.slice.child, info.slice.sentinel);
+    } else if comptime (erased_.is_erased(T)) {
+        return ErasedBox(T);
     } else {
         return ValueBox(T);
     }
@@ -111,6 +123,63 @@ impl(T: type) std.Send for ValueBox(T) where T: std.Send {}
 impl(T: type) std.Sync for ValueBox(T) where T: std.Sync {}
 
 impl(T: type) std.Owned for ValueBox(T) where T: std.Owned {}
+
+@[move_only] const ErasedBox = fn(comptime D: type): type {
+    return struct {
+        value: Erased(D),
+        /// Where the value's memory comes from.
+        pub allocator: Allocator<'self>,
+
+        const Self = @This();
+
+        /// Moves `value` to memory from `allocator`, where only its `dyn` type is still known. On
+        /// failure, `value` is released.
+        pub const new = fn(allocator: Allocator, value: auto): std.Result(Self, AllocError) {
+            const T = @TypeOf(value);
+            comptime erased_.require_erasable(T);
+            let ptr = allocator.create(T)?;
+            *ptr = move value;
+            return .ok(.of(allocator, ptr));
+        };
+
+        const of = fn(allocator: Allocator, ptr: ^mut auto): Self {
+            return .{ .value = .of(ptr), .allocator = allocator };
+        };
+
+        /// Returns a reference to the value, which `@dynCast` tells the type of.
+        pub const get = fn(&mut? self): &mut? D {
+            return self.value.get();
+        };
+    };
+};
+
+impl(D: type) std.Drop for ErasedBox(D) {
+    pub const drop = fn(&mut self): void {
+        let table = self.value.table();
+        let at = self.value.address();
+        erased_.drop_value(self.value);
+        // One of no size was never allocated
+        if (table.size == 0) return;
+        self.allocator.raw_free(
+            @sliceFromPtr(@ptrCast(^mut u8, at), table.size),
+            .from_byte_units(table.align),
+            @returnAddress(),
+        );
+    };
+}
+
+impl(D: type, T: type) std.ErasedFrom(ValueBox(T)) for ErasedBox(D) {
+    pub const erase = fn(from: ValueBox(T)): ErasedBox(D) {
+        let allocator = from.allocator;
+        return .of(allocator, (move from).into_owned_ptr());
+    };
+}
+
+impl(D: type) std.Send for ErasedBox(D) where D: std.Send {}
+
+impl(D: type) std.Sync for ErasedBox(D) where D: std.Sync {}
+
+impl(D: type) std.Owned for ErasedBox(D) where D: std.Owned {}
 
 @[move_only, must_release(@implements(T, std.MustRelease))]
 const SliceBox = fn(comptime T: type, comptime Terminated: bool): type {
@@ -248,6 +317,159 @@ test Box "takes a value built where it is, and gives it back" {
     testing.expect_equal(released, 1)?;
     std.drop(Box(Counted).from_owned_ptr(alloc, ptr));
     testing.expect_equal(released, 3)?;
+}
+
+@[testing]
+const Shape = interface { const area = fn(&self): u32; const grow = fn(&mut self): void; };
+
+@[testing] impl Shape for Counted {
+    const area = fn(&self): u32 {
+        return self.id * self.id;
+    };
+
+    const grow = fn(&mut self): void {
+        self.id += 1;
+    };
+}
+
+/// A shape of no size
+@[testing] const Point = struct {};
+
+@[testing] impl Shape for Point {
+    const area = fn(&self): u32 {
+        return 0;
+    };
+
+    const grow = fn(&mut self): void {};
+}
+
+/// A shape that asks for more than an allocator aligns to by itself
+@[testing] const Aligned = struct { side: @Vector(8, u32) };
+
+@[testing] impl Shape for Aligned {
+    const area = fn(&self): u32 {
+        return self.side[0] + self.side[7];
+    };
+
+    const grow = fn(&mut self): void {
+        self.side += @splat(1);
+    };
+}
+
+test Box "owns a value known as a `dyn`, and drops it as its own type" {
+    let alloc = testing.allocator;
+    let mut released: u32 = 0;
+    let counted: Box(Counted) = .new(alloc, .{ .id = 2, .at = ^mut released })?;
+    let mut shape: Box(dyn Shape) = move counted;
+    shape.get().grow();
+    testing.expect_equal(shape.get().area(), 9)?;
+    testing.expect_equal(@dynCast(Counted, shape.get())?.id, 3)?;
+    testing.expect(@dynCast(Point, shape.get()) == .none)?;
+    testing.expect_equal(released, 0)?;
+    std.drop(move shape);
+    testing.expect_equal(released, 3)?;
+}
+
+test Box "of a `dyn` is made from a value of any type that is one" {
+    let alloc = testing.allocator;
+    let mut released: u32 = 0;
+    let mut shapes: std.ArrayList(Box(dyn Shape)) = .new(alloc);
+    shapes.push(Box(Counted).new(alloc, .{ .id = 2, .at = ^mut released })?)?;
+    shapes.push(.new(alloc, Counted{ .id = 3, .at = ^mut released })?)?;
+    shapes.push(.new(alloc, Point{})?)?;
+    shapes.push(.new(alloc, Aligned{ .side = @splat(4) })?)?;
+
+    let mut total: u32 = 0;
+    for (shapes.items) |&mut shape| {
+        shape.get().grow();
+        total += shape.get().area();
+    }
+    testing.expect_equal(total, 9 + 16 + 0 + 10)?;
+    std.drop(move shapes);
+    testing.expect_equal(released, 3 + 4)?;
+}
+
+test Box "releases the value when a `dyn` one can't be made" {
+    let mut state: testing.FailingAllocator(.{ .fail_index = .some(0uz) }) =
+        .new(testing.allocator);
+    let mut released: u32 = 0;
+    let made = Box(dyn Shape).new(state.allocator(), Counted{ .id = 5, .at = ^mut released });
+    testing.expect(made.is_err())?;
+    testing.expect_equal(released, 5)?;
+}
+
+test Box "owns a closure with what it captured" {
+    let alloc = testing.allocator;
+    let mut released: u32 = 0;
+    let counted: Box(Counted) = .new(alloc, .{ .id = 4, .at = ^mut released })?;
+    let mut run: Box(dyn Fn(x: u32): u32) = .new(
+        alloc,
+        fn(x: u32): u32 |move counted| {
+            return x + counted.get().id;
+        },
+    )?;
+    testing.expect_equal(run.get()(1), 5)?;
+    testing.expect_equal(released, 0)?;
+
+    // Another closure, and a plain function, of the same signature take its place
+    run = .new(
+        alloc,
+        fn(x: u32): u32 {
+            return x * 2;
+        },
+    )?;
+    testing.expect_equal(released, 4)?;
+    testing.expect_equal(run.get()(21), 42)?;
+    const third = fn(x: u32): u32 {
+        return x / 3;
+    };
+
+    run = .new(alloc, third)?;
+    testing.expect_equal(run.get()(9), 3)?;
+}
+
+/// A shape that borrows what it is the size of
+@[testing] const Viewed = struct<'r> { side: &'r u32 };
+
+@[testing] impl Shape for Viewed {
+    const area = fn(&self): u32 {
+        return *self.side;
+    };
+
+    const grow = fn(&mut self): void {};
+}
+
+@[testing] const viewing = fn(side: &u32): std.Result(Box(dyn Shape), AllocError) {
+    return .ok(Box(Viewed).new(testing.allocator, .{ .side = side })?);
+};
+
+test Box "of a `dyn` goes no further than what its value borrows" {
+    const Held = struct { shape: Box(dyn Shape) };
+
+    testing.expect_equal(
+        @compileErrors({
+            let mut held: Held =
+                .{ .shape = Box(dyn Shape).new(testing.allocator, Point{}).unwrap() };
+            {
+                let side: u32 = 4;
+                held = .{ .shape = viewing(&side).unwrap() };
+            }
+            _ = held.shape.get().area();
+        }),
+        &.{ .borrow_outlived },
+    )?;
+
+    let side: u32 = 4;
+    let shape = viewing(&side)?;
+    testing.expect_equal(shape.get().area(), 4)?;
+}
+
+@[testing] const Sent = interface : std.Send { const id = fn(&self): u32; };
+
+test Box "of a `dyn` goes where every value of the interface may" {
+    comptime testing.expect(@implements(Box(dyn Sent), std.Send))?;
+    comptime testing.expect(!@implements(Box(dyn Shape), std.Send))?;
+    comptime testing.expect(!@implements(Box(dyn Shape), std.Copy))?;
 }
 
 test Box "takes a value too large for the stack" {

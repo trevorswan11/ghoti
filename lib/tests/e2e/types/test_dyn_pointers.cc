@@ -135,13 +135,15 @@ TEST_CASE("A pointer with no vtable can't be cast to a `^dyn I`") {
         SHAPES));
 }
 
-TEST_CASE("Dropping in place what is behind a `dyn` or an `opaque` is an error") {
-    const auto* type{GENERATE("dyn Shape", "opaque")};
-    CHECK(helpers::raised(
-        fmt::format("{}pub const f = fn(p: &mut {}): void {{ builtin.mem_drop_in_place(p); }};",
-                    SHAPES,
-                    type),
-        error::COMPILE_ERROR_REACHED));
+TEST_CASE("Dropping in place what is behind an `opaque` is an error, and behind a `dyn` is not") {
+    const auto dropping{[](std::string_view type) {
+        return fmt::format(
+            "{}pub const f = fn(p: &mut {}): void {{ builtin.mem_drop_in_place(p); }};",
+            SHAPES,
+            type);
+    }};
+    CHECK(helpers::raised(dropping("opaque"), error::COMPILE_ERROR_REACHED));
+    helpers::expect_accepted(dropping("dyn Shape"));
 }
 
 TEST_CASE("An interface's default method drops the object behind a `dyn` in place") {

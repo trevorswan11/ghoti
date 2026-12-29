@@ -602,6 +602,13 @@ namespace {
 // Whether `inst` is a declaration's name or a path such as `std.sync.Mutex`
 [[nodiscard]] auto names_through_modules(const module_t& m, inst_id inst) -> bool {
     if (m.tag_of(inst) == tag::decl_val) { return true; }
+    // `builtin.Option`, whose module no declaration names
+    const auto t{m.tag_of(inst)};
+    if ((t == tag::field_val || t == tag::field_ptr) &&
+        record_reader{m, m.data_of(inst).pl.extra}.ref_field() ==
+            to_ref(well_known::builtin_module)) {
+        return true;
+    }
     const auto object{member_object(m, inst)};
     return object && names_through_modules(m, *object);
 }
@@ -635,7 +642,8 @@ auto comp::impls::called_ctor(const impl_entry& entry, inst_id call)
     const auto&           m{*entry.owner->uir};
     const auto&           src{m.src_of(call)};
     record_reader         rec{m, m.data_of(call).pl.extra};
-    const auto            callee{as_inst(*rec.ref_field())};
+    const auto            object{*rec.ref_field()};
+    const auto            callee{as_inst(object)};
     stdx::option<decl_id> ctor_decl;
     const unit*           ctor_unit{entry.owner.get()};
     if (m.tag_of(call) == tag::call) {
@@ -659,6 +667,13 @@ auto comp::impls::called_ctor(const impl_entry& entry, inst_id call)
     } else {
         const auto name{rec.str_field()};
         rec.skip_u32().skip_ref();
+        if (object == to_ref(well_known::builtin_module)) {
+            const auto member{TRY(c_.prelude_decl(name, *entry.owner, src))};
+            if (const auto g{member.as_opt<generic_ref>()}) {
+                ctor_decl.emplace(g->fn->decl);
+                ctor_unit = g->fn->owner.get();
+            }
+        }
         // The member may alias the ctor, so the generic it names is the one matched
         if (const auto module{callee ? TRY(module_named(entry, *callee)) : stdx::none}) {
             const auto member{

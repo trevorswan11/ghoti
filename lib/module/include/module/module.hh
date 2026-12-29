@@ -70,8 +70,13 @@ struct printable_diagnostic {
 auto sort_diagnostics(std::vector<printable_diagnostic>& diagnostics) -> void;
 
 struct dyn_vtable {
+    // The slots before the methods: what drops its object, its size and its alignment
+    static constexpr usize HEADER{3};
+
     std::string              symbol;
     std::vector<std::string> slots;
+    // The object's type, which is measured once its layout is known, none for one with no size
+    stdx::option<const types::type&> object{};
 };
 
 struct module_t {

@@ -119,7 +119,11 @@ class llvm_lowering {
     auto lower_function(const gir::function& fn) -> llvm::Function*;
     auto lower_global(const gir::global_decl& g) -> llvm::GlobalVariable*;
     // Emits one private constant `[N x ptr]` global per `(I, T)` `&dyn I` coercion in the module.
-    auto lower_dyn_vtables(const gir::module_t& gir_mod) -> void;
+    using declared_vtable = std::pair<const mod::dyn_vtable*, llvm::GlobalVariable*>;
+    // Makes every table first, as a slot of one or a global may hold another's address
+    [[nodiscard]] auto declare_dyn_vtables(const gir::module_t& gir_mod)
+        -> std::vector<declared_vtable>;
+    auto define_dyn_vtables(gsl::span<const declared_vtable> declared) -> void;
     // A folded initializer the pool holds at `at`, as an LLVM constant of `ty`
     auto const_to_llvm(ip::index at, llvm::Type* ty) -> llvm::Constant*;
     // The address of a part of a global, or a `{ptr, len}` slice of elements from there

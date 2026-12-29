@@ -27,6 +27,7 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"NeedsDrop", "std.NeedsDrop"},
     std_name{"MustRelease", "std.MustRelease"},
     std_name{"drop", "std.drop"},
+    std_name{"ErasedFrom", "std.ErasedFrom"},
     std_name{"Order", "std.cmp.Order"},
     std_name{"PartialEquatable", "std.cmp.PartialEquatable"},
     std_name{"Equatable", "std.cmp.Equatable"},
@@ -108,6 +109,8 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"mem_read", "std.mem.read"},
     std_name{"mem_forget", "std.mem.forget_unchecked"},
     std_name{"mem_drop_in_place", "std.mem.drop_in_place"},
+    std_name{"ValueTable", "std.mem.ValueTable"},
+    std_name{"value_table", "std.mem.value_table"},
 };
 
 // The std path of the `builtin` declaration `name`, if it has one

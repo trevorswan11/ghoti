@@ -276,8 +276,7 @@ pub const mem_forget = fn(value: auto): void {
 /// Drops the value at `place` where it is, leaving nothing there. For memory that isn't dropped on
 /// its own, like what a raw pointer reaches, which must not be dropped or read again.
 ///
-/// The type has to be known here, so a `&mut dyn I` is refused. An interface can declare a method
-/// that does this in its default body, where `self` is the type itself.
+/// What a `&mut dyn I` refers to is dropped as its own type, which the vtable knows.
 pub const mem_drop_in_place = fn(@[invalidates] place: &mut auto): void {
     const T = @typeInfo(@TypeOf(place)).reference.child;
     if comptime (@implements(T, MustRelease)) {
@@ -288,19 +287,85 @@ pub const mem_drop_in_place = fn(@[invalidates] place: &mut auto): void {
     }
     const info = @typeInfo(T);
     if comptime (info == .internal or info == .opaque) {
-        // Only a type with a size says what it has to release, which a `dyn` and an `opaque` hide
+        // Only the object behind a `dyn` says what it has to release
+        if comptime (@compiles({
+            _ = @valueTable(place);
+        })) {
+            if (@valueTable(place).drop) |release| {
+                release(@ptrCast(^mut opaque, ^mut *place));
+            }
+            return;
+        }
+        // Any other type without a size, as an `opaque`, hides it
         if comptime (!@compiles({
             _ = @sizeOf(T);
         })) {
             @compileError(
                 "`" ++ @typeName(T) ++ "` doesn't say what it has to release; drop it where its " ++
-                    "own type is known, as in a method of the interface with a default body",
+                    "own type is known",
             );
         }
     }
     if comptime (@implements(T, NeedsDrop)) {
         __ghoti_drop(place);
     }
+};
+
+/// What a value of some type is like once only its address is known: how to drop it, its size and
+/// its alignment. Every vtable starts with its object's, which `@valueTable` reads.
+// The compiler lays out the start of a vtable as this.
+@[layout(.declared)] pub const ValueTable = struct {
+    /// Drops the value at `at`, leaving nothing there. `.none` for a type with nothing to release.
+    pub drop: Option(fn(at: ^mut opaque): void),
+    /// The value's size in bytes.
+    pub size: usize,
+    /// Its alignment in bytes.
+    pub align: usize,
+};
+
+const TableOf = fn(comptime T: type): type {
+    return struct {
+        const release = fn(at: ^mut opaque): void {
+            if comptime (@implements(T, MustRelease)) {
+                @panic("a value that must be released was dropped through a `dyn`");
+            } else {
+                mem_drop_in_place(@refFromPtr(@ptrCast(^mut T, at)));
+            }
+        };
+
+        pub const table: ValueTable = .{
+            .drop = release_of(T),
+            .size = @sizeOf(T),
+            .align = @alignOf(T),
+        };
+    };
+};
+
+// Read by the compiler for the vtable of a `T`, whose size may not be known yet
+const release_of = fn(comptime T: type): Option(fn(at: ^mut opaque): void) {
+    return if (@implements(T, NeedsDrop)) .some(TableOf(T).release) else .none;
+};
+
+// Read by the compiler for a `dyn` that is known at compile time, with its object.
+const value_table_of = fn(comptime T: type): ValueTable {
+    return TableOf(T).table;
+};
+
+/// Returns the table of `T`.
+pub const value_table = fn(comptime T: type): ^ValueTable {
+    return ^TableOf(T).table;
+};
+
+/// Implemented by an owning type like `Box(dyn I)` for the owner `From` it can be made from, like
+/// `Box(T)`, so that a `From` converts to it wherever one is wanted.
+///
+/// The first type argument of both is what they own: a `T` for `From`, and for the other a `dyn I`
+/// that `T` implements or a `dyn Fn` that it can be called as. A `T` that must be released is
+/// refused.
+pub const ErasedFrom = fn(comptime From: type): type {
+    return interface {
+        pub const erase = fn(from: From): @This();
+    };
 };
 
 /// Exchanges the values of `a` and `b`.
