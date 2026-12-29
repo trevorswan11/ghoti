@@ -210,10 +210,10 @@ class compilation {
     [[nodiscard]] auto settle_comptime_only(instance& fn, const unit& u, const source& use)
         -> result<bool>;
     // The function a runtime body declared for `inst`, if it already did
-    [[nodiscard]] auto local_function_of(const unit&                u,
-                                         inst_id                    inst,
-                                         const instance*            enclosing,
-                                         gsl::span<const ip::index> captures)
+    [[nodiscard]] auto local_function_of(const unit&                    u,
+                                         inst_id                        inst,
+                                         gsl::not_null<const instance*> enclosing,
+                                         gsl::span<const ip::index>     captures)
         -> stdx::option<operand>;
     // Declares a function literal of a runtime body, with an environment when it captures
     [[nodiscard]] auto declare_local(const unit& u, const instance& enclosing, local_decl decl)
@@ -1012,7 +1012,7 @@ class compilation {
     u32  runtime_depth_base_{0};
     bool folds_for_runtime_{false};
     // Declarations that failed while speculating, resolved again if their errors are abandoned
-    std::vector<std::function<decl_state&()>>              failed_decls_;
+    std::vector<std::function<decl_state&()>> failed_decls_;
     // And types whose fields failed then
     std::vector<gsl::not_null<nominal*>>                   failed_types_;
     ankerl::unordered_dense::map<u32, std::array<f128, 4>> literal_digits_;
@@ -1219,8 +1219,8 @@ class compilation {
     // The patterns of every impl coherence has compared
     std::vector<impl_pattern> impl_patterns_;
     // Sealed functions whose bodies this analysis was asked for, and those it then ran
-    ankerl::unordered_dense::set<gsl::not_null<const instance*>> requested_sealed_;
-    ankerl::unordered_dense::set<gsl::not_null<const instance*>> analyzed_sealed_;
+    ankerl::unordered_dense::set<gsl::not_null<const instance*>>               requested_sealed_;
+    ankerl::unordered_dense::set<gsl::not_null<const instance*>>               analyzed_sealed_;
     ankerl::unordered_dense::map<gsl::not_null<const instance*>, body_borrows> sealed_borrows_;
     // The functions whose bodies are being analyzed, one inside another
     ankerl::unordered_dense::set<gsl::not_null<const instance*>> open_bodies_;

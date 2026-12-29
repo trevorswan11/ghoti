@@ -399,11 +399,11 @@ struct local_decl {
 
 // A function literal a runtime body declares, by its instruction, enclosing function and captures
 struct local_fn {
-    u32                    unit_index;
-    inst_id                inst;
-    const instance*        enclosing;
-    std::vector<ip::index> captures;
-    operand                fn;
+    u32                            unit_index;
+    inst_id                        inst;
+    gsl::not_null<const instance*> enclosing;
+    std::vector<ip::index>         captures;
+    operand                        fn;
 };
 
 // A generic function and every parameter's interned binding: a value, or a runtime type
