@@ -2696,3 +2696,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Breaking: `ScopedThread` and the pool's scoped `Task` carry what their thread borrows, as `ScopedThread<'s, 'f>(R)`. One of a scope's threads can't be let go with `detach` while it borrows less than the scope does
 - `GeneralPurposeAllocator` is `Sync` when it is `thread_safe`
 - What an `.await` gives borrows only what the `async fn`'s signature says, where it was taken to borrow every argument, and the body of an `async fn` or a `gen fn` is checked against that signature
+- Fixed: `ghoti analyze --test` aborted on a file that only imports `std`, since a generator whose type is named and never called had no body
