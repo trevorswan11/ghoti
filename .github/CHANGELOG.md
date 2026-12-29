@@ -2741,3 +2741,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a cast of a reference to a value known at compile time, as `@intCast(&n)`, crashed the compiler, and `@truncate(&n)` was refused as a borrow that escapes
 - Fixed: a derive or an attribute named by way of what it is on, as `@[derive(L.X)] const L`, crashed the compiler. It is a `CYCLIC_DEPENDENCY` now
 - Fixed: a field that no value can have, as `n: noreturn`, wasn't reported when an `impl` reached its type first
+- A function that changes a list through a `&mut` its argument only holds, as one given a writer does, ends borrows of the list's items for its callers. They know it from the body and nothing has to be marked. `@[invalidates]` may go on such a parameter to promise it (#1762)
+- A function that frees memory through what holds it ends the caller's use of that memory

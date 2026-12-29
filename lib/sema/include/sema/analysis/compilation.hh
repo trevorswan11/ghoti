@@ -340,10 +340,31 @@ class compilation {
     // Analyzes the body of `fn` now, for a caller that needs what it finds. False when it can't be
     [[nodiscard]] auto settle_body(instance& fn) -> bool {
         // Only a body the program has is emitted, which a check of a generic's bounds isn't
-        const bool wanted{fn.queued && checking_bounds_ == 0 && !probing()};
-        if (!wanted || fn.comptime_only || fn.sealed) { return body_analyzed(fn); }
+        const bool queued{fn.queued || requested_sealed_.contains(&fn)};
+        const bool reached{probing() && std::ranges::contains(probes_.back().reached,
+                                                              gsl::not_null<instance*>{&fn})};
+        const bool wanted{checking_bounds_ == 0 && (probing() ? reached : queued)};
+        if (!wanted || fn.comptime_only) { return body_analyzed(fn); }
         if (!body_analyzed(fn)) { DISCARD(analyze_body(fn)); }
         return true;
+    }
+    // What the body of `fn` was found to do with borrows, once it was analyzed
+    [[nodiscard]] auto borrows_of(const instance& fn) const -> stdx::option<const body_borrows&> {
+        if (const auto here{sealed_borrows_.find(&fn)}; here != sealed_borrows_.end()) {
+            return here->second;
+        }
+        return fn.borrows ? stdx::option<const body_borrows&>{*fn.borrows} : stdx::none;
+    }
+    auto set_borrows(instance& fn, body_borrows found) -> void {
+        if (fn.sealed) {
+            sealed_borrows_.insert_or_assign(&fn, std::move(found));
+        } else {
+            fn.borrows.emplace(std::move(found));
+        }
+    }
+    // Whether the body of `fn` is being analyzed, as it is where it calls itself
+    [[nodiscard]] auto in_body_of(const instance& fn) const -> bool {
+        return open_bodies_.contains(&fn);
     }
     [[nodiscard]] auto is_prelude(const unit& u) const noexcept -> bool {
         return prelude_unit_ && u.index == *prelude_unit_;
@@ -1189,6 +1210,9 @@ class compilation {
     // Sealed functions whose bodies this analysis was asked for, and those it then ran
     ankerl::unordered_dense::set<gsl::not_null<const instance*>> requested_sealed_;
     ankerl::unordered_dense::set<gsl::not_null<const instance*>> analyzed_sealed_;
+    ankerl::unordered_dense::map<gsl::not_null<const instance*>, body_borrows> sealed_borrows_;
+    // The functions whose bodies are being analyzed, one inside another
+    ankerl::unordered_dense::set<gsl::not_null<const instance*>> open_bodies_;
     // The members of sealed types and applied impls first analyzed here, by owner and declaration
     ankerl::unordered_dense::map<std::pair<uptr, decl_id>, decl_state> sealed_members_;
     // The default methods of sealed applied impls first instantiated here, by method index

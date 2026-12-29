@@ -312,6 +312,124 @@ TEST_CASE("Items of a slice, values of a pack and generic holders are changed th
              "fn(@[invalidates] ws: &mut [1]W): void { ws[0].put(); };");
 }
 
+TEST_CASE("What a body changes through a borrow that its argument holds is known to callers") {
+    const std::string held{"const W = struct<'r> { to: &'r mut Ints, n: i32 = 0, "
+                           "pub const put = fn(&self): void { self.to.push(1); }; "
+                           "pub const count = fn(&self): i32 { return self.n; }; }; "
+                           "const add = fn(w: &W): void { w.to.push(1); }; "
+                           "const see = fn(w: &W): i32 { return w.to.items[0] + w.n; }; "};
+    const auto        used{[](std::string_view call) {
+        return fmt::format("let mut l: Ints = .new(); let s = l.items; "
+                           "let mut w: W = .{{ .to = &mut l }}; _ = &mut w; {} _ = sum(s);",
+                           call);
+    }};
+    outlived(used("add(&w);"), held);
+    outlived(used("w.put();"), held);
+    accepted(used("_ = see(&w);"), held);
+    accepted(used("_ = w.count();"), held);
+    // By value, through another function, from a holder of the holder, and one nothing names
+    outlived(used("take(w);"), held + "const take = fn(w: W): void { w.to.push(1); };");
+    outlived(used("far(&w);"), held + "const far = fn(w: &W): void { add(w); };");
+    outlived(used("let o: O = .{ .w = w }; deep(&o);"),
+             held + "const O = struct<'r> { w: W<'r> }; const deep = fn(o: &O): void { "
+                    "add(&o.w); };");
+    outlived(used("let o: O = .{ .w = &w }; deep(&o);"),
+             held + "const O = struct<'r> { w: &'r W<'r> }; const deep = fn(o: &O): void { "
+                    "o.w.put(); };");
+    // One that a parameter holds, passed on
+    outlived(
+        "",
+        held + "pub const relay = fn(w: &W): i32 { let s = w.to.items; add(w); return sum(s); };");
+    outlived(
+        "",
+        held + "pub const relay = fn(w: &W): i32 { let s = w.to.items; w.put(); return sum(s); };");
+    accepted("",
+             held + "pub const relay = fn(w: &W): i32 { let s = w.to.items; _ = see(w); return "
+                    "sum(s); };");
+    // Only the borrow that is written through counts
+    const std::string two{"const Two = struct<'a, 'b> { x: &'a mut Ints, y: &'b mut Ints }; const "
+                          "grow = fn(t: &Two): void { t.y.push(1); }; "};
+    const auto        pair{[](std::string_view which) {
+        return fmt::format("let mut l: Ints = .new(); let mut k: Ints = .new(); let s = {}.items; "
+                           "let t: Two = .{{ .x = &mut l, .y = &mut k }}; grow(&t); _ = sum(s);",
+                           which);
+    }};
+    accepted(pair("l"), two);
+    outlived(pair("k"), two);
+    // So it is for what a closure captured
+    const auto captured{[](std::string_view which) {
+        return fmt::format(
+            "let mut l: Ints = .new(); let mut k: Ints = .new(); let s = {}.items; "
+            "let t: Two = .{{ .x = &mut l, .y = &mut k }}; let go = fn(): void |t| {{ "
+            "t.y.push(1); }}; go(); _ = sum(s);",
+            which);
+    }};
+    accepted(captured("l"), two);
+    outlived(captured("k"), two);
+    // And for one inside a value whose type the parameter gives
+    outlived(used("maybe(.some(&w));"),
+             held + "const maybe = fn(w: builtin.Option(&W)): void { if (w) |x| { x.to.push(1); } "
+                    "};");
+}
+
+TEST_CASE("A call whose body can't be read may change whatever its arguments hold") {
+    const std::string held{"const W = struct<'r> { to: &'r mut Ints, n: i32 = 0 }; "};
+    const auto        used{[](std::string_view call) {
+        return fmt::format("let mut l: Ints = .new(); let s = l.items; "
+                           "let w: W = .{{ .to = &mut l }}; {} _ = sum(s);",
+                           call);
+    }};
+    outlived(used("go(see, &w);"),
+             held + "const see = fn(w: &W): void { _ = w; }; const go = fn(g: fn(w: &W): void, w: "
+                    "&W): void { g(w); };");
+    const std::string sees{held + "const Sees = interface { pub const see = fn(&self, w: &W): "
+                                  "void; }; const E = struct { n: i32 }; impl Sees for E { pub "
+                                  "const see = fn(&self, w: &W): void { _ = self; _ = w; }; } "};
+    outlived(used("let e: E = .{ .n = 1 }; let d: &dyn Sees = &e; d.see(&w);"), sees);
+    accepted(used("let e: E = .{ .n = 1 }; e.see(&w);"), sees);
+    outlived(used("let e: E = .{ .n = 1 }; go(&e, &w);"),
+             sees + "const go = fn(e: &dyn Sees, w: &W): void { e.see(w); };");
+    // Where it calls itself, what it does isn't known yet
+    outlived("",
+             held + "const walk = fn(w: &W, l: &Ints, n: i32): i32 { let s = w.to.items; "
+                    "_ = l; if (n > 0) { _ = walk(w, l, n - 1); } return sum(s); }; "
+                    "pub const go = fn(w: &W, l: &Ints): i32 { return walk(w, l, 1); };");
+}
+
+TEST_CASE("The mark on what holds a borrow promises the change, whatever the body does") {
+    const std::string      held{"const W = struct<'r> { to: &'r mut Ints, n: i32 = 0 }; "};
+    const std::string_view body{"let mut l: Ints = .new(); let s = l.items; "
+                                "let w: W = .{ .to = &mut l }; see(&w); _ = sum(s);"};
+    accepted(body, held + "const see = fn(w: &W): void { _ = w; };");
+    outlived(body, held + "const see = fn(@[invalidates] w: &W): void { _ = w; };");
+    CHECK(raised(held + "pub const see = fn(@[invalidates] w: &Ints): void { _ = w; };", "") ==
+          std::vector{error::ILLEGAL_ATTRIBUTE});
+}
+
+TEST_CASE("A function's own `&mut` that it changes by way of a holder has to be marked") {
+    const std::string held{"const W = struct<'r> { to: &'r mut Ints }; const add = fn(w: &W): "
+                           "void { w.to.push(1); }; "};
+    CHECK(raised(held +
+                     "pub const go = fn(l: &mut Ints): void { let w: W = .{ .to = l }; add(&w); };",
+                 "") == std::vector{error::UNMARKED_INVALIDATES});
+    accepted("",
+             held +
+                 "pub const go = fn(@[invalidates] l: &mut Ints): void { let w: W = .{ .to = l }; "
+                 "add(&w); };");
+}
+
+TEST_CASE("The error says where the function changes what it was given") {
+    const auto found{analyzed(fmt::format(
+        "{}const W = struct<'r> {{ to: &'r mut Ints }};\nconst add = fn(w: &W): void {{ "
+        "w.to.push(1); }};\npub const f = fn(): i32 {{ let mut l: Ints = .new(); let s = l.items; "
+        "let w: W = .{{ .to = &mut l }}; add(&w); return sum(s); }};",
+        PRELUDE))};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(std::ranges::any_of(found.errors[0].get_notes(), [](const auto& note) {
+        return note.text == "`add` changes it here";
+    }));
+}
+
 TEST_CASE("A borrow made again in a later turn leaves the earlier one ended") {
     outlived("let mut l: Ints = .new(); let mut s: []i32 = &.{ 1 }; for (0..3) |_| { "
              "let fresh = l.items; _ = sum(s); s = fresh; l.push(1); }");

@@ -198,7 +198,7 @@
                 "param"
             ],
             "doc": [
-                "Says that a method may move or release what the value it is called on holds, as a list does when it grows. Whatever was borrowed from the contents ends with the call, while a borrow of the value itself stays good. On a `&mut` parameter, the same of what is given for it. A function that does this to its own `&mut` parameter or to a field of one has to say so too. On a slice, the same of its items. On a method that takes `self` or `&self`, that it changes what `self` borrows, as an entry of a map does. A `&mut` to a type only the caller knows, such as `&mut impl I` or an interface's `&mut self`, needs no mark. On an interface's method, every impl's has it."
+                "Says that a method may move or release what the value it is called on holds, as a list does when it grows. Whatever was borrowed from the contents ends with the call, while a borrow of the value itself stays good. On a `&mut` parameter, the same of what is given for it. A function that does this to its own `&mut` parameter or to a field of one has to say so too. On a slice, the same of its items. On a method that takes `self` or `&self`, that it changes what `self` borrows, as an entry of a map does. A `&mut` to a type only the caller knows, such as `&mut impl I` or an interface's `&mut self`, needs no mark. Neither does what a function changes by a `&mut` that its argument only holds, as a writer's: callers know it from the body, and marking the parameter promises it whatever the body does. On an interface's method, every impl's has it."
             ]
         },
         {

@@ -170,6 +170,9 @@ class analyzer {
     [[nodiscard]] auto check_naked_body() -> result<void>;
     // Analyzes the function's parameters and body into its GIR function
     [[nodiscard]] auto analyze_function() -> result<void>;
+    // Whether a generator's body still has its borrows to check, once its frame is laid out
+    [[nodiscard]] auto borrows_due() const noexcept -> bool { return borrows_due_; }
+    auto               finish_borrows() -> void;
     // Analyzes one instruction, as a body reaching it would
     [[nodiscard]] auto analyze_one(inst_id inst) -> result<operand> { return analyze_inst(inst); }
     // Reports a `@[flatten]` on a field whose type has no named fields to reach
@@ -1839,6 +1842,7 @@ class analyzer {
     bool may_drop_{false};
     // The body being analyzed, whole
     gsl::span<const inst_id> whole_body_;
+    bool                     borrows_due_{false};
     // The locals a compile-time body's path has moved and not assigned since
     ankerl::unordered_dense::set<inst_id> moved_;
     // Instructions a runtime path ends at, such as a call that never returns

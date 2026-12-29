@@ -165,10 +165,10 @@ compilation::compilation(sema::context&     ctx,
       inherited_units_{static_cast<u32>(parent.units_.size())},
       inherited_impls_{parent.impls_.size()}, inherited_checks_{parent.inherited_checks_},
       impl_patterns_{parent.impl_patterns_}, requested_sealed_{parent.requested_sealed_},
-      analyzed_sealed_{parent.analyzed_sealed_}, sealed_members_{parent.sealed_members_},
-      sealed_defaults_{parent.sealed_defaults_}, sealed_vtables_{parent.sealed_vtables_},
-      sealed_growth_{parent.sealed_growth_}, sealed_values_{parent.sealed_values_},
-      comptime_read_{parent.comptime_read_} {
+      analyzed_sealed_{parent.analyzed_sealed_}, sealed_borrows_{parent.sealed_borrows_},
+      sealed_members_{parent.sealed_members_}, sealed_defaults_{parent.sealed_defaults_},
+      sealed_vtables_{parent.sealed_vtables_}, sealed_growth_{parent.sealed_growth_},
+      sealed_values_{parent.sealed_values_}, comptime_read_{parent.comptime_read_} {
     unreadable_    = parent.unreadable_;
     probe_made_    = parent.probe_made_;
     probe_reached_ = parent.probe_reached_;
@@ -1186,6 +1186,8 @@ auto compilation::analyze_body(instance& fn) -> result<void> {
     } else {
         fn.analyzed = true;
     }
+    open_bodies_.insert(&fn);
+    const auto closed{gsl::finally([&] { open_bodies_.erase(&fn); })};
     // A closure that borrows compile-time memory runs only there, so it has no runtime body
     if (!fn.comptime_env.empty()) { return {}; }
 

@@ -239,6 +239,22 @@ TEST_CASE("Freeing memory is said by the signature, and ends every way to reach 
         std::vector{error::BORROW_OUTLIVED});
 }
 
+TEST_CASE("Memory freed through what holds it is gone for whoever gave it") {
+    const std::string buf{
+        "const Buf = struct<'r> { mem: []'r mut u8 }; const gone = fn(a: Alloc, b: "
+        "&Buf): void { a.free(b.mem); }; const kept = fn(b: &Buf): u8 { return "
+        "b.mem[0]; }; "};
+    const auto used{[&](std::string_view call) {
+        return raised(fmt::format(
+            "{}pub const run = fn(a: Alloc): Result(void) {{ let m = a.alloc(4)?; let b: Buf = "
+            ".{{ .mem = m }}; {} see(m); return .ok; }};",
+            buf,
+            call));
+    }};
+    CHECK(used("gone(a, &b);") == std::vector{error::BORROW_OUTLIVED});
+    CHECK(used("_ = kept(&b);").empty());
+}
+
 TEST_CASE("Memory is followed through closures, accessors and the value that holds its arena") {
     CHECK(raised("pub const run = fn(): Result(void) { let mut arena: Arena = .new(HEAP); let a = "
                  "arena.allocator(); let make = fn(): Result([]mut u8) |a| { return a.alloc(3); }; "

@@ -359,8 +359,12 @@ auto analyzer::analyze_function() -> result<void> {
     const auto out{analyze_body(body)};
     if (out && comp_.report_count() == reported && failed_.empty()) {
         check_definedness(body);
-        check_borrows(body);
-        if (comp_.indexes()) { note_borrows(); }
+        // Reading other bodies may ask for a frame's size, so a generator's is laid out first
+        if (generating_) {
+            borrows_due_ = true;
+        } else {
+            finish_borrows();
+        }
     }
     if (terminated()) { return {}; }
 
@@ -453,6 +457,12 @@ auto analyzer::type_held(ref r) const -> stdx::option<const types::type&> {
     const auto& pool{comp_.constants()};
     if (known && !pool.is_type(*known)) { return pool.value_at(*known).type; }
     return stdx::none;
+}
+
+auto analyzer::finish_borrows() -> void {
+    borrows_due_ = false;
+    check_borrows(whole_body_);
+    if (comp_.indexes()) { note_borrows(); }
 }
 
 auto analyzer::note_borrows() -> void {

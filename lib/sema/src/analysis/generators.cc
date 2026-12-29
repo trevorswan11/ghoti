@@ -307,12 +307,15 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
     // The body suspends at each `yield` or `.await`, and is split into what `@resume` calls
     gir::function body{
         c_.arena_, c_.constants(), fmt::format("{}.body", fn.symbol), signature(arguments)};
-    {
-        // An `async fn`'s body returns its output, which each `return` wraps in `Poll`
+    // An `async fn`'s body returns its output, which each `return` wraps in `Poll`
+    const auto as_body{[&] {
         auto* const returns{fn.return_type.get()};
         if (gen.kind == frame_kind::ASYNC) { fn.return_type = gen.yields; }
-        const auto restore{gsl::finally([&] { fn.return_type = returns; })};
-        analyzer   a{c_, *fn.owner, fn, body};
+        return gsl::finally([&fn, returns] { fn.return_type = returns; });
+    }};
+    analyzer   a{c_, *fn.owner, fn, body};
+    {
+        const auto restore{as_body()};
         a.generate(gen);
         if (const auto analyzed{a.analyze_function()}; !analyzed) {
             gen.failed = true;
@@ -384,6 +387,10 @@ auto comp::generators::analyze_generator(instance& fn, gir::function& constructo
         return stdx::err{stop::POISON};
     }
     types::settle_frame(*gen.frame, split.layout, split.shared);
+    if (a.borrows_due()) {
+        const auto restore{as_body()};
+        a.finish_borrows();
+    }
 
     // Hover shows what a call of a declared, non-generic one gives
     const auto& declared{fn.owner->uir->decl_at(fn.decl)};

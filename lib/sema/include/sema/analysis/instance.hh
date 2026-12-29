@@ -143,8 +143,9 @@ struct body_borrows {
     std::vector<std::pair<u32, u32>> kept;
     // Each capture whose borrow it puts into another one
     std::vector<std::pair<u32, u32>> moved;
-    // The captures whose contents it may move, those it frees, and those that have to be `'static`
-    std::vector<u32> ended;
+    // The captures whose contents it may move, each with the slot it goes through
+    std::vector<std::pair<u32, u32>> ended;
+    // Those whose memory it frees, and those that have to be `'static`
     std::vector<u32> freed;
     std::vector<u32> lasting;
     // What another thread may still be using as it returns
@@ -160,6 +161,15 @@ struct body_borrows {
     std::vector<lending> lent;
     // The mutable globals whose contents it may move or release, by symbol
     std::vector<std::string_view> globals;
+    // A borrow that a parameter only holds, by the parameter and its slot, and where it is used
+    struct held {
+        u32     param;
+        u32     slot;
+        inst_id at;
+    };
+    // Those by which it may move or release what they lead to, and those whose memory it frees
+    std::vector<held> changed;
+    std::vector<held> released;
 };
 
 // What a body calls and which globals it names, for what another thread may reach through it
