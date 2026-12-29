@@ -1204,6 +1204,36 @@ test HashMap "a frozen view reads what the map holds" {
     testing.expect(!empty.frozen().contains_key(&present))?;
 }
 
+test HashMap "ends its entries, iterators and references as it changes" {
+    testing.expect_equal(
+        @compileErrors({
+            let mut map: HashMap(u32, u32) = .new(testing.allocator);
+            let entry = map.entry(1).unwrap();
+            map.clear();
+            _ = entry.insert(2);
+        }),
+        &.{ .borrow_outlived },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            let mut map: HashMap(u32, u32) = .new(testing.allocator);
+            let mut pairs = map.iter();
+            map.clear();
+            _ = pairs.next();
+        }),
+        &.{ .borrow_outlived },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            let mut map: HashMap(u32, u32) = .new(testing.allocator);
+            let found = map.get(&1u32);
+            _ = map.insert(2, 3).unwrap();
+            _ = found.is_some();
+        }),
+        &.{ .borrow_outlived },
+    )?;
+}
+
 /// A view into a single key's slot of a `HashMap`, either full or empty.
 ///
 /// An entry is invalidated by any change to its map not made through the entry itself.

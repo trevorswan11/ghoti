@@ -7,11 +7,9 @@
 #include <fmt/format.h>
 
 #include "helpers/analysis.hh"
-#include "helpers/common.hh"
 #include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
-#include "sema/warnings.hh"
 
 namespace ghoti::tests {
 
@@ -55,15 +53,13 @@ impl builtin.Drop for List { pub const drop = fn(&mut self): void { self.allocat
 const see = fn(x: []u8): void { _ = x; };
 )"};
 
-[[nodiscard]] auto warned(std::string_view source) -> std::vector<error> {
+[[nodiscard]] auto raised(std::string_view source) -> std::vector<error> {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, fmt::format("{}{}\n", PRELUDE, source));
-    const auto found{helpers::diagnostics_of(
-        loader, helpers::TEST_FILENAME, {.regions_policy = sema::warning_level::WARN}, {})};
-    helpers::check_errors<sema::diagnostic>(found.errors);
+    const auto         found{helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {})};
     std::vector<error> codes;
-    for (const auto& warning : found.warnings) {
-        const auto code{warning.get_error()};
+    for (const auto& reported : found.errors) {
+        const auto code{reported.get_error()};
         if (code == error::BORROW_OUTLIVED || code == error::UNDECLARED_OUTLIVES ||
             code == error::MISSING_REGION) {
             codes.emplace_back(code);
@@ -73,7 +69,7 @@ const see = fn(x: []u8): void { _ = x; };
 }
 
 [[nodiscard]] auto in_body(std::string_view body) -> std::vector<error> {
-    return warned(fmt::format(
+    return raised(fmt::format(
         "pub const run = fn(a: Alloc): Result(void) {{ _ = &a; {} return .ok; }};", body));
 }
 
@@ -111,7 +107,7 @@ TEST_CASE("Freed memory isn't used again") {
     outlived("let s = a.alloc(4)?; a.free(s); a.free(s);");
     outlived("let s = a.alloc(4)?; let part = s[1..]; a.free(s); see(part);");
     outlived("let s = HEAP.alloc(4)?; HEAP.free(s); see(s);");
-    CHECK(warned("pub const f = fn(a: Alloc, m: []mut u8): u8 { a.free(m); return m[0]; };") ==
+    CHECK(raised("pub const f = fn(a: Alloc, m: []mut u8): u8 { a.free(m); return m[0]; };") ==
           std::vector{error::BORROW_OUTLIVED});
     accepted("let s = a.alloc(4)?; let t = a.alloc(4)?; a.free(s); see(t);");
     accepted("for (0..3) |_| { let s = a.alloc(4)?; defer a.free(s); see(s); }");
@@ -121,7 +117,7 @@ TEST_CASE("Freed memory isn't used again") {
     // Which of several items this is isn't known
     accepted("let all: [2][]mut u8 = .{ a.alloc(1)?, a.alloc(1)? }; for (all) |m| { a.free(m); }");
     // Only a failure runs an `errdefer`
-    CHECK(warned("pub const f = fn(a: Alloc): Result([]mut u8) { let s = a.alloc(4)?; "
+    CHECK(raised("pub const f = fn(a: Alloc): Result([]mut u8) { let s = a.alloc(4)?; "
                  "errdefer a.free(s); see(a.alloc(1)?); return .ok(s); };")
               .empty());
     accepted("let s = a.alloc(4)?; errdefer a.free(s); see(a.alloc(1)?); a.free(s);");
@@ -132,7 +128,7 @@ TEST_CASE("What a value owns lives by the allocator it was made with") {
              "arena.reset(); list.push(1)?;");
     outlived("let mut list: List = .new(a); { let mut arena: Arena = .new(a); "
              "list = .new(arena.allocator()); } list.push(1)?;");
-    CHECK(warned("pub const f = fn(a: Alloc): List { let mut arena: Arena = .new(a); "
+    CHECK(raised("pub const f = fn(a: Alloc): List { let mut arena: Arena = .new(a); "
                  "return .new(arena.allocator()); };") == std::vector{error::BORROW_OUTLIVED});
     // Which a type that holds one needs no region for
     outlived("const Names = struct { list: List }; let mut arena: Arena = .new(a); "
@@ -140,7 +136,7 @@ TEST_CASE("What a value owns lives by the allocator it was made with") {
              "see(names.list.items);");
     accepted("let mut arena: Arena = .new(a); { let mut list: List = .new(arena.allocator()); "
              "list.push(1)?; } arena.reset();");
-    CHECK(warned("pub const f = fn(a: Alloc): List { return .new(a); }; "
+    CHECK(raised("pub const f = fn(a: Alloc): List { return .new(a); }; "
                  "pub const g = fn(l: &List): List { return .new(l.allocator); }; "
                  "pub const h = fn(a: Alloc, m: []mut u8): List { return .from(a, m); };")
               .empty());
@@ -148,7 +144,7 @@ TEST_CASE("What a value owns lives by the allocator it was made with") {
 
 TEST_CASE("A method keeps memory from an allocator only when its signature says so") {
     const auto sets{[](std::string_view signature, std::string_view main = "") {
-        return warned(fmt::format("const Holder = struct {{ list: List, @[invalidates] "
+        return raised(fmt::format("const Holder = struct {{ list: List, @[invalidates] "
                                   "pub const set = fn{}: void {{ self.list = .new(a); }}; }}; "
                                   "pub const run = fn(h: Alloc): Result(void) {{ "
                                   "let mut holder: Holder = .{{ .list = .new(h) }}; {} "
@@ -163,7 +159,7 @@ TEST_CASE("A method keeps memory from an allocator only when its signature says 
                "{ let mut arena: Arena = .new(h); holder.set(arena.allocator()); }") ==
           std::vector{error::BORROW_OUTLIVED});
     CHECK(
-        warned("pub const f = fn(arena: &mut Arena): List { return .new(arena.allocator()); };") ==
+        raised("pub const f = fn(arena: &mut Arena): List { return .new(arena.allocator()); };") ==
         std::vector{error::UNDECLARED_OUTLIVES});
 }
 
@@ -176,7 +172,7 @@ TEST_CASE("A handle that keeps no allocator still lives by the one it was made w
         "pub const read = fn(&self): bool { return self.at == nullptr; }; "
         "pub const detach = fn(self): void where 'self: 'static { _ = self; }; }; "};
     const auto        body{[&](std::string_view source) {
-        return warned(fmt::format("{}pub const run = fn(a: Alloc): void {{ _ = &a; "
+        return raised(fmt::format("{}pub const run = fn(a: Alloc): void {{ _ = &a; "
                                   "let mut arena: Arena = .new(a); {} }};",
                                   SHARED,
                                   source));
@@ -194,7 +190,7 @@ TEST_CASE("A handle that keeps no allocator still lives by the one it was made w
 }
 
 TEST_CASE("Two of a map's types that own memory are told apart") {
-    CHECK(warned("const Pair = fn(comptime K: type, comptime V: type): type { return struct { k: "
+    CHECK(raised("const Pair = fn(comptime K: type, comptime V: type): type { return struct { k: "
                  "K, v: V, pub const swap = fn(&mut self, v: V): V { "
                  "return builtin.mem_replace(&mut self.v, move v); }; "
                  "pub const make = fn(k: K, v: V): @This() { return .{ .k = k, .v = v }; }; }; }; "

@@ -1334,6 +1334,34 @@ test Task "a stale waker is ignored at compile time too" {
     testing.expect_equal(STALE, 1)?;
 }
 
+test Task "borrows until it is awaited, and as long as its loop once detached" {
+    testing.expect_equal(
+        @compileErrors({
+            let ev = Loop.init_virtual(testing.allocator);
+            let mut log: Log = .{};
+            ev.spawn(nap(&ev, 1, &mut log, 1)).unwrap().detach();
+        }),
+        &.{ .borrow_outlived },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            let ev = Loop.init_virtual(testing.allocator);
+            let mut log: Log = .{};
+            let task = ev.spawn(nap(&ev, 1, &mut log, 1)).unwrap();
+            std.mem.forget(move task);
+        }),
+        &.{ .undeclared_outlives },
+    )?;
+    testing.expect(@compiles({
+        let mut log: Log = .{};
+        let ev = Loop.init_virtual(testing.allocator);
+        ev.spawn(nap(&ev, 1, &mut log, 1)).unwrap().detach();
+        let task = ev.spawn(nap(&ev, 1, &mut log, 1)).unwrap();
+        _ = ev.run(move task);
+        log.add(2);
+    }))?;
+}
+
 test Task "has to be awaited, cancelled or detached, as a group has to be waited for" {
     comptime testing.expect(@implements(Task(u32), std.MustRelease))?;
     comptime testing.expect(@implements(Group, std.MustRelease))?;

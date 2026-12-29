@@ -290,7 +290,7 @@ TEST_CASE("A method's defaults reach calls through a value and through its type"
 
 TEST_CASE("`^r` of a reference is the address the reference holds") {
     const auto outcome{built_source(R"(
-        const Holder = struct { r: &i32 };
+        const Holder = struct<'r> { r: &'r i32 };
         pub const main = fn(): i32 {
             let mut x: i32 = 40;
             let r: &i32 = &x;
@@ -308,7 +308,7 @@ TEST_CASE("`^r` of a reference is the address the reference holds") {
 
 TEST_CASE("Generics, closures and references to them become erased `fn`s") {
     const auto outcome{built_source(R"(
-        const Op = struct { f: dyn Fn(n: i32): i32 };
+        const Op = struct<'r> { f: dyn (Fn(n: i32): i32 + 'r) };
         const apply = fn(g: dyn Fn(n: i32): i32, v: i32): i32 { return g(v); };
         const apply_ptr = fn(g: ^dyn Fn(n: i32): i32, v: i32): i32 { return g(v); };
         const fixed = fn(comptime g: dyn Fn(n: i32): i32, v: i32): i32 { return g(v); };
@@ -463,7 +463,7 @@ TEST_CASE("A borrowing closure literal returned directly cannot escape its defin
             };
         };
     )",
-        sema::diagnostic{sema::error::ILLEGAL_CLOSURE_ESCAPE, std::pair{3UZ, 12UZ}});
+        sema::diagnostic{sema::error::BORROW_OUTLIVED, std::pair{3UZ, 12UZ}});
 }
 
 TEST_CASE("A borrowing closure bound to a local first still cannot escape via that local") {
@@ -478,7 +478,7 @@ TEST_CASE("A borrowing closure bound to a local first still cannot escape via th
             return g;
         };
     )",
-        sema::diagnostic{sema::error::ILLEGAL_CLOSURE_ESCAPE, std::pair{7UZ, 12UZ}});
+        sema::diagnostic{sema::error::BORROW_OUTLIVED, std::pair{7UZ, 12UZ}});
 }
 
 TEST_CASE("An escaping closure is told how to copy each capture it borrows") {
@@ -493,7 +493,7 @@ TEST_CASE("An escaping closure is told how to copy each capture it borrows") {
             };
         };
     )",
-        sema::diagnostic{sema::error::ILLEGAL_CLOSURE_ESCAPE, std::pair{4UZ, 12UZ}});
+        sema::diagnostic{sema::error::BORROW_OUTLIVED, std::pair{4UZ, 12UZ}});
 
     // A capturing generic is only called, so a plain copy of it is enough
     helpers::expect_diagnostics(
@@ -504,7 +504,7 @@ TEST_CASE("An escaping closure is told how to copy each capture it borrows") {
         };
         pub const main = fn(): i32 { let f = make(3); return f(); };
     )",
-        sema::diagnostic{sema::error::ILLEGAL_CLOSURE_ESCAPE, std::pair{3UZ, 12UZ}});
+        sema::diagnostic{sema::error::BORROW_OUTLIVED, std::pair{3UZ, 12UZ}});
 }
 
 TEST_CASE("A `const` generic that captures can be listed as a copy") {

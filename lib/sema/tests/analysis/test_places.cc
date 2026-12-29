@@ -740,8 +740,8 @@ TEST_CASE("An array is as writable as the path to it, at every level") {
 }
 
 TEST_CASE("Reference-typed fields are allowed in plain structs and unions") {
-    helpers::expect_accepted("const S = struct { r: &i32, m: &mut i32 };");
-    helpers::expect_accepted("const U = union(enum) { r: &i32, n: i32 };");
+    helpers::expect_accepted("const S = struct<'r> { r: &'r i32, m: &'r mut i32 };");
+    helpers::expect_accepted("const U = union<'r>(enum) { r: &'r i32, n: i32 };");
 }
 
 TEST_CASE("A reference-typed field is rejected in an extern struct") {

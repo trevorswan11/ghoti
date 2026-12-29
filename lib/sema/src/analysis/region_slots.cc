@@ -31,7 +31,6 @@
 #include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "types/conversions.hh"
-#include "types/kinds.hh"
 #include "types/ownership.hh"
 #include "types/type.hh"
 
@@ -148,6 +147,29 @@ struct param_record {
     return {.type     = type,
             .is_self  = (bits & flags::PARAM_SELF) != 0,
             .modifier = static_cast<ast::type_modifier::modifier>(rec.u32_field())};
+}
+
+// Every region the type at `written` names, at any depth
+[[nodiscard]] auto regions_in(const module_t& m, stdx::option<ref> written)
+    -> std::vector<uir::region_ref> {
+    std::vector<uir::region_ref>          out;
+    std::vector<inst_id>                  pending;
+    ankerl::unordered_dense::set<inst_id> seen;
+    const auto                            visit{[&](ref r) {
+        const auto inst{as_inst(r)};
+        if (inst && seen.insert(*inst).second) { pending.emplace_back(*inst); }
+    }};
+    if (written) { visit(*written); }
+    while (!pending.empty()) {
+        const auto inst{pending.back()};
+        pending.pop_back();
+        const auto named{m.regions_named_by(inst)};
+        out.insert(out.end(), named.begin(), named.end());
+        uir::each_operand(m, inst, visit, [&](gsl::span<const inst_id> body) {
+            for (const auto nested : body) { visit(inst_ref(nested)); }
+        });
+    }
+    return out;
 }
 
 } // namespace
@@ -308,6 +330,51 @@ auto region_slots::borrows_unnamed(const nominal& n) -> hidden_borrow {
     return unnamed;
 }
 
+auto region_slots::declared_slots(const nominal& n) -> std::vector<region_slot> {
+    constexpr u8 READ{1U << 0U};
+    constexpr u8 WRITTEN{1U << 1U};
+    constexpr u8 ALLOCATES{1U << 2U};
+    const auto   slots{[&](const std::vector<u8>& uses) {
+        std::vector<region_slot> out;
+        for (const auto use : uses) {
+            out.emplace_back<region_slot>({.what       = slot_kind::DECLARED,
+                                           .is_mutable = (use & (READ | WRITTEN)) == WRITTEN,
+                                           .allocates  = (use & ALLOCATES) != 0});
+        }
+        return out;
+    }};
+    if (const auto found{c_.region_uses_.find(n.type)}; found != c_.region_uses_.end()) {
+        return slots(found->second);
+    }
+    std::vector<u8> uses(declared_count(n), is_allocator(n) ? ALLOCATES : u8{0});
+    if (uses.empty()) { return {}; }
+    // A type reached again through its own fields adds nothing to what it is known by
+    c_.region_uses_.insert_or_assign(n.type, uses);
+
+    const auto& data{n.type->get_data()};
+    const auto  st{data.as_opt<types::struct_t>()};
+    const auto  un{data.as_opt<types::union_t>()};
+    const auto  fields{st ? st->fields : un ? un->fields : decltype(st->fields){}};
+    const auto  own{own_terms(n)};
+    for (usize i{0}; i < fields.size(); ++i) {
+        const auto given{fields[i] ? slots_of(*fields[i]) : std::vector<region_slot>{}};
+        const auto terms{given.empty() ? std::vector<region_term>{} : field_terms(n, i)};
+        for (usize s{0}; s < given.size() && s < terms.size(); ++s) {
+            for (usize k{0}; k < uses.size() && k < own.size(); ++k) {
+                if (!own[k].same_region(terms[s])) { continue; }
+                uses[k] |= given[s].is_mutable ? WRITTEN : given[s].allocates ? u8{0} : READ;
+                if (given[s].allocates) { uses[k] |= ALLOCATES; }
+            }
+        }
+    }
+    if (n.state == nominal_state::RESOLVED) {
+        c_.region_uses_.insert_or_assign(n.type, uses);
+    } else {
+        c_.region_uses_.erase(n.type);
+    }
+    return slots(uses);
+}
+
 auto region_slots::owns_memory(const nominal& n) -> bool {
     auto& known{c_.memory_owners_};
     if (const auto found{known.find(n.type)}; found != known.end()) { return found->second; }
@@ -360,6 +427,8 @@ auto region_slots::add_slots(const types::type& t, std::vector<region_slot>& out
     case type_kind::FUNCTION:
         if (data.as<types::function>().erased) {
             out.emplace_back<region_slot>({.what = slot_kind::ERASED});
+        } else if (const auto generic{c_.closure_generic(t)}; generic && generic->env) {
+            add_slots(*generic->env->type, out);
         }
         return;
     case type_kind::DYN:      out.emplace_back<region_slot>({.what = slot_kind::OBJECT}); return;
@@ -378,9 +447,7 @@ auto region_slots::add_slots(const types::type& t, std::vector<region_slot>& out
     }
     const auto n{c_.nominal_of(t)};
     if (!n) { return; }
-    for (usize i{0}; i < declared_count(*n); ++i) {
-        out.emplace_back<region_slot>({.what = slot_kind::DECLARED, .allocates = is_allocator(*n)});
-    }
+    for (const auto& slot : declared_slots(*n)) { out.emplace_back(slot); }
     if (const auto hidden{borrows_unnamed(*n)}; hidden != hidden_borrow::NONE) {
         out.emplace_back<region_slot>(
             {.what = slot_kind::UNNAMED, .is_mutable = hidden == hidden_borrow::MUTABLE});
@@ -1175,12 +1242,16 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             continue;
         }
         for (u32 to{0}; to < out.regions.size(); ++to) {
-            const bool alike{from != to && std::ranges::any_of(parts_of(to), [&](const auto& part) {
-                                 return std::ranges::any_of(held, [&](const auto& mine) {
-                                     return mine.second == part.second &&
-                                            types::is_same_unqualified(*mine.first, *part.first);
-                                 });
-                             })};
+            const auto theirs{from == to ? decltype(held){} : parts_of(to)};
+            // Two of one type are still apart, as a map's keys and values are
+            const bool same{!theirs.empty() &&
+                            types::is_same_unqualified(*held.front().first, *theirs.front().first)};
+            const bool alike{!same && std::ranges::any_of(theirs, [&](const auto& part) {
+                return std::ranges::any_of(held, [&](const auto& mine) {
+                    return mine.second == part.second &&
+                           types::is_same_unqualified(*mine.first, *part.first);
+                });
+            })};
             if (alike) { out.outlives[from].emplace_back(to); }
         }
     }
@@ -1423,6 +1494,10 @@ auto region_slots::lent_per_call(const instance& fn, inst_id param, bool named_o
             const auto callable{as_inst(iface)};
             const auto scope{callable ? m.regions_declared_by(*callable) : stdx::none};
             if (!callable || m.tag_of(*callable) != tag::fn_type) { continue; }
+            // Its result comes after its parameters
+            stdx::option<ref> gives;
+            uir::each_operand(m, *callable, [&](ref r) { gives = r; }, [](auto) {});
+            const auto    given_back{regions_in(m, gives)};
             record_reader type{m, m.data_of(*callable).pl.extra};
             for (usize i{0}; const auto given : type.refs_field()) {
                 const auto borrow{as_inst(given)};
@@ -1433,8 +1508,15 @@ auto region_slots::lent_per_call(const instance& fn, inst_id param, bool named_o
                                    t == tag::slice_type_aligned};
                 const bool own{!named.empty() && named.front().kind == uir::region_kind::DECLARED &&
                                scope && named.front().scope == *scope};
-                // One left out is each call's own too, but a result may borrow from it
-                if (own || (!named_only && borrows && named.empty())) { out.emplace_back(i); }
+                // One left out is each call's own too, and a result naming none may borrow it
+                const bool returned{
+                    own ? std::ranges::any_of(
+                              given_back,
+                              [&](const auto& region) { return region.same_region(named.front()); })
+                        : given_back.empty()};
+                if ((own || (borrows && named.empty())) && !(named_only && returned)) {
+                    out.emplace_back(i);
+                }
                 ++i;
             }
         }
@@ -1468,7 +1550,7 @@ auto region_slots::check_given_functions() -> void {
             const auto&   m{*given->owner->uir};
             record_reader param{m, m.data_of(takes->params[place].inst).pl.extra};
             const auto    name{param.str_field()};
-            c_.report_warning(
+            c_.report_borrow(
                 *owner,
                 at,
                 sema::error::BORROW_OUTLIVED,
@@ -1670,7 +1752,7 @@ auto region_slots::check_fields(const nominal& n) -> void {
                     fixes.emplace_back(std::move(*fix));
                 }
             }
-            c_.report_warning(
+            c_.report_borrow(
                 u,
                 u.uir->src_of(*term.at),
                 sema::error::MISSING_REGION,

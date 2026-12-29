@@ -171,7 +171,7 @@ TEST_CASE("A module-level initializer slices a global array, viewing it (#592)")
         let mut arr = [4]i32{ 1, 2, 3, 4 };
         let mut s: []mut i32 = arr[1..=2];
         let t: []i32 = arr[..];
-        const S = struct { v: []mut i32 };
+        const S = struct<'r> { v: []'r mut i32 };
         let mut w = S{ .v = arr[2..] };
         pub const main = fn(): i32 {
             s[0] = 20;

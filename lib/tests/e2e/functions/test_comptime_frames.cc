@@ -507,7 +507,7 @@ class parity_program {
                                argument);
         }
         return with_executor(fmt::format(R"(
-            const Next = fn(comptime S: type): type {{ return struct {{ stream: &mut S }}; }};
+            const Next = fn(comptime S: type): type {{ return struct<'r> {{ stream: &'r mut S }}; }};
             impl(S: type) builtin.Future for Next(S) {{
                 const Output = builtin.Option(u32);
                 pub const poll = fn(&mut self, cx: &mut builtin.Context): builtin.Poll(builtin.Option(u32)) {{

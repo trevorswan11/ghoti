@@ -356,8 +356,8 @@ TEST_CASE("Capture clauses report misuse") {
     SECTION("a borrow that escapes names what to copy") {
         check("pub const f = fn(): auto { let mut n: i32 = 1; return fn(): i32 |&n| { return n; }; "
               "};",
-              "Closure borrows 'n' from its enclosing function and cannot be returned directly; "
-              "list 'n' in its capture clause to copy it");
+              "This returns a borrow of `n`, which ends with the function; list `n` in the "
+              "closure's capture clause to copy it");
     }
 
     SECTION("a pack has no place to share") {

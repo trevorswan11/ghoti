@@ -66,7 +66,7 @@ TEST_CASE("An enum that may hold any value, or that C hands over, carries no ran
 TEST_CASE("A load of a reference is never null and a load of an excluding field has its range") {
     const auto ir{ir_of(R"(
         const N = struct { @[excludes(0)] value: u32, plain: u32 = 0 };
-        const Holder = struct { r: &u32 };
+        const Holder = struct<'r> { r: &'r u32 };
         pub const get = fn(n: &N): u32 { return n.value + n.plain; };
         pub const deref = fn(h: &Holder): u32 { return *h.r; };
     )")};

@@ -51,7 +51,7 @@ TEST_CASE("A generic function satisfies an `impl Fn` bound") {
 
 TEST_CASE("A generic function becomes the erased `fn` its signature asks for") {
     CHECK(helpers::compile_and_run(R"(
-        const Op = struct { f: dyn Fn(n: i32): i32 };
+        const Op = struct<'r> { f: dyn (Fn(n: i32): i32 + 'r) };
         const apply = fn(g: dyn Fn(n: i32): i32, v: i32): i32 { return g(v); };
         const apply_ptr = fn(g: ^dyn Fn(n: i32): i32, v: i32): i32 { return g(v); };
         const twice = fn(x: auto): @TypeOf(x) { return x * 2; };
@@ -150,7 +150,7 @@ TEST_CASE("A returned generic function can't keep a reference into the returning
         };
         pub const main = fn(): i32 { let f = make(); return f(@as(u8, 4)); };
     )",
-                          sema::error::ILLEGAL_CLOSURE_ESCAPE));
+                          sema::error::BORROW_OUTLIVED));
     CHECK(helpers::raised(R"(
         const IntFn = dyn Fn(n: i32): i32;
         const make = fn(off: i32): IntFn {
@@ -158,7 +158,7 @@ TEST_CASE("A returned generic function can't keep a reference into the returning
         };
         pub const main = fn(): i32 { let f = make(3); return f(4); };
     )",
-                          sema::error::ILLEGAL_CLOSURE_ESCAPE));
+                          sema::error::BORROW_OUTLIVED));
 }
 
 TEST_CASE("A generic body names the generic itself by its own name") {

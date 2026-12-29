@@ -329,6 +329,33 @@ test ArenaAllocator "every alignment" {
     std.drop(move arena);
 }
 
+test ArenaAllocator "ends what it gave when it is reset or dropped, and leaves its handle good" {
+    testing.expect_equal(
+        @compileErrors({
+            let mut arena: ArenaAllocator = .new(testing.allocator);
+            let bytes = arena.allocator().alloc(u8, 4).unwrap();
+            _ = arena.reset(.free_all);
+            bytes[0] = 1;
+        }),
+        &.{ .borrow_outlived },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            let mut arena: ArenaAllocator = .new(testing.allocator);
+            let bytes = arena.allocator().alloc(u8, 4).unwrap();
+            std.drop(move arena);
+            bytes[0] = 1;
+        }),
+        &.{ .borrow_outlived },
+    )?;
+    testing.expect(@compiles({
+        let mut arena: ArenaAllocator = .new(testing.allocator);
+        let a = arena.allocator();
+        _ = arena.reset(.free_all);
+        _ = a.alloc(u8, 4).unwrap();
+    }))?;
+}
+
 test ArenaAllocator "only the last allocation is resized or reclaimed" {
     let mut arena: ArenaAllocator = .new(std.testing.allocator);
     let a = arena.allocator();

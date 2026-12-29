@@ -10,13 +10,11 @@
 #include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
-#include "sema/warnings.hh"
 
 namespace ghoti::tests {
 
 namespace {
 
-using sema::warning_level;
 
 constexpr std::string_view PRELUDE{R"(
 const Option = builtin.Option;
@@ -34,24 +32,21 @@ const read = fn(p: &i32): void { _ = p; };
 const text = fn(s: []u8): void { _ = s; };
 )"};
 
-[[nodiscard]] auto analyzed(std::string_view source, warning_level policy = warning_level::WARN)
-    -> helpers::program_diagnostics {
+[[nodiscard]] auto analyzed(std::string_view source) -> helpers::program_diagnostics {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, std::string{PRELUDE} + std::string{source});
-    return helpers::diagnostics_of(
-        loader, helpers::TEST_FILENAME, {.testing = true, .regions_policy = policy}, {});
+    return helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {.testing = true}, {});
 }
 
 // The text each warning points at, and the first note's
-[[nodiscard]] auto warned(std::string_view source) -> std::vector<std::string> {
+[[nodiscard]] auto raised(std::string_view source) -> std::vector<std::string> {
     INFO(source);
     const auto found{analyzed(source)};
-    helpers::check_errors<sema::diagnostic>(found.errors);
     std::vector<std::string> messages;
-    for (const auto& warning : found.warnings) {
-        CHECK(warning.get_error() == sema::error::BORROW_OUTLIVED);
-        CHECK(warning.get_notes().size() == 2);
-        messages.emplace_back(*warning.get_message());
+    for (const auto& reported : found.errors) {
+        CHECK(reported.get_error() == sema::error::BORROW_OUTLIVED);
+        CHECK(reported.get_notes().size() == 2);
+        messages.emplace_back(*reported.get_message());
     }
     return messages;
 }
@@ -62,7 +57,7 @@ const text = fn(s: []u8): void { _ = s; };
 }
 
 auto check_one(const std::string& source, std::string_view says) -> void {
-    const auto messages{warned(source)};
+    const auto messages{raised(source)};
     INFO(source);
     REQUIRE(messages.size() == 1);
     INFO(messages[0]);
@@ -70,7 +65,7 @@ auto check_one(const std::string& source, std::string_view says) -> void {
 }
 
 auto check_none(const std::string& source) -> void {
-    const auto messages{warned(source)};
+    const auto messages{raised(source)};
     INFO(source);
     for (const auto& message : messages) { UNSCOPED_INFO(message); }
     CHECK(messages.empty());
@@ -78,7 +73,7 @@ auto check_none(const std::string& source) -> void {
 
 } // namespace
 
-TEST_CASE("A returned borrow of a local warns, however it got there") {
+TEST_CASE("A returned borrow of a local is refused, however it got there") {
     const std::string_view functions[]{
         "pub const f = fn(): &i32 { let x: i32 = 7; let p = &x; return p; };",
         "pub const f = fn(): Holder { let x: i32 = 7; return .{ .p = &x }; };",
@@ -110,7 +105,7 @@ TEST_CASE("Returning a borrow of an argument, a static or a value is fine") {
     for (const auto source : functions) { check_none(std::string{source}); }
 }
 
-TEST_CASE("A borrow used after its block warns") {
+TEST_CASE("A borrow used after its block is refused") {
     constexpr std::string_view AFTER{"after the block that declares it"};
     check_one(body(R"(
     let mut s: []i32 = undefined;
@@ -257,7 +252,8 @@ TEST_CASE("Writing inside a payload, or to a union read by value, is fine") {
     match (u) { .text(|t|) => { u = .{ .num = 7 }; text(t); }, .num => {}, })"));
 }
 
-TEST_CASE("A borrow of a moved value warns, and one of a value moved out of a borrow doesn't") {
+TEST_CASE(
+    "A borrow of a moved value is refused, and one of a value moved out of a borrow doesn't") {
     check_one(body(R"(
     let h: i32 = 1;
     let p = &h;
@@ -302,16 +298,10 @@ const held = fn<'a>(r: Row(&'a i32, 4)): &'a i32 { return r.v; };
     }
 }
 
-TEST_CASE("The warning follows its family's level and NOLINT") {
-    constexpr std::string_view source{
-        "pub const f = fn(): &i32 { let x: i32 = 7; let p = &x; return p; };"};
-    CHECK(analyzed(source, warning_level::ALLOW).warnings.empty());
-    const auto denied{analyzed(source, warning_level::DENY).errors};
-    REQUIRE(denied.size() == 1);
-    CHECK(denied[0].get_error() == sema::error::BORROW_OUTLIVED);
-    CHECK(warned("pub const f = fn(): &i32 { let x: i32 = 7; let p = &x;\n return p; // "
+TEST_CASE("Nothing turns the check off") {
+    CHECK(raised("pub const f = fn(): &i32 { let x: i32 = 7; let p = &x;\n return p; // "
                  "NOLINT(regions)\n};")
-              .empty());
+              .size() == 1);
 }
 
 } // namespace ghoti::tests

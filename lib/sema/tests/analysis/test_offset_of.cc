@@ -84,7 +84,7 @@ TEST_CASE("A layout seed shuffles default-layout structs, the same way for the s
 
 TEST_CASE("`extern`, `packed` and `@[layout(.declared)]` structs keep declaration order (#1383)") {
     helpers::expect_accepted(R"(
-        @[layout(.declared)] const Declared = struct { a: u8, b: u64, c: u8, d: []u8 };
+        @[layout(.declared)] const Declared = struct { a: u8, b: u64, c: u8, d: []'static u8 };
         @[layout(.auto)] const Auto = struct { a: u8, b: u64, c: u8 };
         const Ext = extern struct { a: u8, b: u64, c: u8 };
         const Tup = extern struct { u8, u64, u8 };

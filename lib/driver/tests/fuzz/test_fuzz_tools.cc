@@ -110,6 +110,12 @@ TEST_CASE("Syntax mutations edit nodes and repeat from their seed") {
         if (mutant != PROGRAM) { ++changed; }
     }
     CHECK(changed > 32);
+    // Some give it regions, whose syntax nothing else here would write
+    usize regions{0};
+    for (usize i{0}; i < 256; ++i) {
+        regions += fuzz::mutate_syntax(PROGRAM, spans, pool, first).contains("'a") ? 1U : 0U;
+    }
+    CHECK(regions > 0);
     CHECK(fuzz::mutate_syntax(PROGRAM, {}, pool, first) == PROGRAM);
 }
 

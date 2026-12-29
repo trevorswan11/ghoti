@@ -28,8 +28,8 @@ TEST_CASE("an erased `fn(...)` local holds a plain function or a capturing closu
 
 TEST_CASE("an erased `fn(...)` struct field stores a capturing closure") {
     CHECK(helpers::compile_and_run(R"(
-        const Handler = struct {
-            on_event: dyn Fn(code: i32): i32,
+        const Handler = struct<'r> {
+            on_event: dyn (Fn(code: i32): i32 + 'r),
             pub const fire = fn(&self, code: i32): i32 { return self.on_event(code); };
         };
         pub const main = fn(): i32 {
@@ -82,7 +82,7 @@ TEST_CASE("returning a capturing closure as an erased `fn(...)` is rejected") {
         }};
     )",
                                       clause),
-                          sema::error::ILLEGAL_CLOSURE_ESCAPE));
+                          sema::error::BORROW_OUTLIVED));
 }
 
 TEST_CASE("a capturing closure is still returned by its own type through `auto`") {
@@ -253,7 +253,7 @@ TEST_CASE("a call result is called directly, chained through returned callables"
 TEST_CASE("A borrowing closure can't escape however the returned value holds it (#566)") {
     SECTION("Through a `let` erased into `fn(...)`") {
         CHECK(helpers::raised(R"(
-        const mk = fn(): fn(x: i32): i32 {
+        const mk = fn(): dyn Fn(x: i32): i32 {
             let mut k: i32 = 3;
             let f = fn(x: i32): i32 { k += 1; return x * k; };
             let g: dyn Fn(x: i32): i32 = f;
@@ -261,19 +261,31 @@ TEST_CASE("A borrowing closure can't escape however the returned value holds it 
         };
         pub const main = fn(): i32 { let s = mk(); return s(4); };
     )",
-                              sema::error::ILLEGAL_CLOSURE_ESCAPE));
+                              sema::error::BORROW_OUTLIVED));
+    }
+
+    SECTION("As the literal itself, or a generic one") {
+        const auto literal{GENERATE("fn(n: i32): i32 { return n + off; }",
+                                    "fn(x: auto): i32 { return @as(i32, @intCast(x)) + off; }")};
+        CHECK(helpers::raised(fmt::format(R"(
+        const IntFn = dyn Fn(n: i32): i32;
+        const make = fn(off: i32): IntFn {{ return {}; }};
+        pub const main = fn(): i32 {{ return make(3)(4); }};
+    )",
+                                          literal),
+                              sema::error::BORROW_OUTLIVED));
     }
 
     SECTION("In a struct field") {
         CHECK(helpers::raised(R"(
-        const H = struct { f: dyn Fn(x: i32): i32 };
+        const H = struct<'r> { f: dyn (Fn(x: i32): i32 + 'r) };
         const mk = fn(): H {
             let mut k: i32 = 3;
             return .{ .f = fn(x: i32): i32 { k += 1; return x * k; } };
         };
         pub const main = fn(): i32 { let s = mk(); return s.f(4); };
     )",
-                              sema::error::ILLEGAL_CLOSURE_ESCAPE));
+                              sema::error::BORROW_OUTLIVED));
     }
 
     SECTION("In an array element") {
@@ -284,7 +296,7 @@ TEST_CASE("A borrowing closure can't escape however the returned value holds it 
         };
         pub const main = fn(): i32 { let s = mk(); return s[0](4); };
     )",
-                              sema::error::ILLEGAL_CLOSURE_ESCAPE));
+                              sema::error::BORROW_OUTLIVED));
     }
 
     SECTION("A closure of copies may leave") {
@@ -316,7 +328,7 @@ TEST_CASE("a slice of `fn(...)` values is indexed, iterated and called") {
         const one = fn(): i32 {{ return 1; }};
         const two = fn(): i32 {{ return 2; }};
         const TABLE: []fn(): i32 = &.{{ one, two }};
-        const Holder = struct {{ fs: []fn(): i32 }};
+        const Holder = struct<'r> {{ fs: []'r fn(): i32 }};
         const pick = fn(): []fn(): i32 {{ return &.{{ one, two }}; }};
         pub const main = fn(): i32 {{
             let mut i: usize = 1;
@@ -397,7 +409,7 @@ TEST_CASE("a slice of `fn(...)` values is called at compile time") {
 TEST_CASE("a `fn` is one word, and its nullable form is `^fn`") {
     CHECK(helpers::compile_and_run(R"(
         const PTR = @sizeOf(usize);
-        const State = struct { base: i64, name: []u8 };
+        const State = struct<'r> { base: i64, name: []'r u8 };
         const step = fn(s: State, n: &mut i64): bool { *n += s.base; return s.name.len == 2; };
         const id = fn(x: auto): i32 { return x; };
         const inc = fn(x: i32): i32 { return x + 1; };
@@ -424,12 +436,13 @@ TEST_CASE("a `fn` is one word, and its nullable form is `^fn`") {
 }
 
 TEST_CASE("the address of memory holding a `fn` is told apart from a `^fn`") {
-    const auto* type{GENERATE("fn(x: i32): i32", "dyn Fn(x: i32): i32")};
+    const auto [type, field]{GENERATE(table<std::string_view, std::string_view>(
+        {{"fn(x: i32): i32", "F"}, {"dyn Fn(x: i32): i32", "dyn (Fn(x: i32): i32 + 'static)"}}))};
     CAPTURE(type);
     CHECK(helpers::compile_and_run(fmt::format(R"(
         const inc = fn(x: i32): i32 {{ return x + 1; }};
         const F = {0};
-        const S = struct {{ n: i32, f: F }};
+        const S = struct {{ n: i32, f: {1} }};
         const go = fn(f: ^{0}): i32 {{ return f(4); }};
         const by_ref = fn(f: &{0}): i32 {{ return f(4); }};
 
@@ -442,7 +455,8 @@ TEST_CASE("the address of memory holding a `fn` is told apart from a `^fn`") {
                    by_ref(&s.f) + by_ref(&inc) - 40;
         }};
     )",
-                                               type)) == 0);
+                                               type,
+                                               field)) == 0);
 }
 
 TEST_CASE("a closure that captures has no room in a `fn`") {
@@ -459,7 +473,7 @@ TEST_CASE("a closure that captures has no room in a `fn`") {
             }
         }
         return fmt::format(R"(
-const S = struct {{ f: {0}x: i32): i32 }};
+const S = struct{2};
 const apply = fn(f: {0}x: i32): i32, v: i32): i32 {{ return f(v); }};
 pub const main = fn(): i32 {{
     let mut k: i32 = 40;
@@ -470,7 +484,9 @@ pub const main = fn(): i32 {{
 }};
 )",
                            type,
-                           body);
+                           body,
+                           type == "fn(" ? "{ f: fn(x: i32): i32 }"
+                                         : "<'r> { f: dyn (Fn(x: i32): i32 + 'r) }");
     }};
     CAPTURE(use);
     CHECK(helpers::raised(source("fn("), sema::error::CLOSURE_IN_THIN_FN));

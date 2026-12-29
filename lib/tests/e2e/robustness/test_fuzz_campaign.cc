@@ -433,7 +433,7 @@ TEST_CASE("A slice of an anonymous struct or enum resolves its element (#680)") 
 
     // A struct's own slice field still needs no layout of what it holds
     CHECK(helpers::compile_and_run(R"(
-        const S = struct { a: []struct { s: S }, n: i32 };
+        const S = struct<'r> { a: []'r struct { s: S }, n: i32 };
         pub const main = fn(): i32 { let s: S = .{ .a = undefined, .n = 4 }; return s.n; };
     )") == 4);
 }
@@ -670,8 +670,8 @@ TEST_CASE("Every address of a module constant is its global's (#700)") {
 
 TEST_CASE("A slice of a type holding the slicing one by value is no cycle (#685)") {
     CHECK(helpers::compile_and_run(R"(
-        const A = struct { b: []B };
-        const B = struct { x: A };
+        const A = struct<'r> { b: []'r B<'r> };
+        const B = struct<'r> { x: A<'r> };
         pub const main = fn(): i32 { let b: B = undefined; _ = b; return 3; };
     )") == 3);
     CHECK(helpers::raised(R"(
@@ -685,8 +685,8 @@ TEST_CASE("A slice of a type holding the slicing one by value is no cycle (#685)
 TEST_CASE("A field store to an undefined @This() in a type constructor folds (#701)") {
     CHECK(helpers::compile_and_run(R"(
         const List = fn(comptime T: type): type {
-            return struct {
-                items: []T,
+            return struct<'r> {
+                items: []'r T,
                 n: T,
                 pub const init = fn(): @This() {
                     let mut self: @This() = .{ .items = undefined, .n = undefined };
@@ -883,7 +883,7 @@ TEST_CASE("A recursion past the instance limit stops making new instances (#741)
 
 TEST_CASE("A slice field of a compile-time `let mut` reads its len (#742)") {
     CHECK(helpers::compile_and_run(R"(
-        const S = struct { buf: []u8, i: usize };
+        const S = struct<'r> { buf: []'r u8, i: usize };
         const n = blk: {
             let mut s: S = .{ .buf = "abc", .i = 0 };
             break :blk s.buf.len;

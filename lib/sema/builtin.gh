@@ -489,12 +489,12 @@ pub const Option = fn(comptime T: type): type {
         };
 
         /// Takes the value out of `self`, leaving `.none` in its place.
-        pub const take = fn(&mut self): @This() {
+        @[invalidates] pub const take = fn(&mut self): @This() {
             return mem_replace(self, .none);
         };
 
         /// Replaces the contained value with `val` and returns the previous option.
-        pub const replace = fn(&mut self, val: T): @This() {
+        @[invalidates] pub const replace = fn(&mut self, val: T): @This() {
             return mem_replace(self, .some(val));
         };
 
@@ -1157,6 +1157,7 @@ const ForNext = fn<'s>(comptime Cs: type): type {
         cursors: &'s mut Cs,
         got: ForItems(Cs, true),
 
+        @[invalidates]
         pub const poll = fn(&mut self, cx: &mut Context): Poll(Option(ForItems(Cs, false))) {
             unroll for (0..@typeInfo(Cs).struct.fields.len) |i| {
                 if (self.got[i].is_none()) {
@@ -1249,7 +1250,7 @@ const for_end = fn(
 // NOLINTNEXTLINE(unused) used by sema
 const poll_dyn = fn(
     comptime T: type,
-    future: &mut dyn Future(Output = T),
+    @[invalidates] future: &mut dyn Future(Output = T),
     cx: &mut Context,
 ): Poll(T) {
     return future.poll(cx);
@@ -1259,7 +1260,7 @@ const poll_dyn = fn(
 // NOLINTNEXTLINE(unused) used by sema
 const poll_cancel_dyn = fn(
     comptime T: type,
-    future: &mut dyn Future(Output = T),
+    @[invalidates] future: &mut dyn Future(Output = T),
     cx: &mut Context,
 ): Poll(Option(T)) {
     return future.poll_cancel(cx);

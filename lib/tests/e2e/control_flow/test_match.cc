@@ -558,7 +558,7 @@ TEST_CASE("a lone call in an `if`/`match` value arm is not a discarded result") 
 TEST_CASE("a by-reference param read across sibling match arms and later blocks") {
     CHECK(helpers::compile_and_run(R"(
         const Whence = enum { start = 0, current = 1, end = 2 };
-        const S = struct { pub buf: []mut u8, pub pos: usize };
+        const S = struct<'r> { pub buf: []'r mut u8, pub pos: usize };
         const seek = fn(s: &mut S, offset: i64, whence: Whence): i64 {
             let base: i64 = match (whence) {
                 .start => 0,
@@ -783,7 +783,7 @@ TEST_CASE("A float match needs a `_` arm and rejects arms that round to the same
 TEST_CASE("A compile-time match reads through references and captures known values by reference") {
     CHECK(helpers::compile_and_run(R"(
         const S = struct { a: i32, b: i32 };
-        const R = struct { r: &i32 };
+        const R = struct<'r> { r: &'r i32 };
         const g: i32 = 5;
         const t = fn(): i32 {
             let mut s: S = .{ .a = 1, .b = 2 };

@@ -658,13 +658,13 @@ TEST_CASE("loops without a label have no value, and a labeled loop yields its `e
 
 TEST_CASE("returning a reference into the function's own frame is an error") {
     CHECK(helpers::raised("const g = fn(): &i32 { let x: i32 = 1; return &x; };",
-                          sema::error::ESCAPING_LOCAL_REFERENCE));
+                          sema::error::BORROW_OUTLIVED));
     CHECK(helpers::raised("const g = fn(x: i32): ^i32 { return ^x; };",
                           sema::error::ESCAPING_LOCAL_REFERENCE));
     CHECK(helpers::raised(R"(
         const P = struct { a: i32, pub const get = fn(self): &i32 { return &self.a; }; };
     )",
-                          sema::error::ESCAPING_LOCAL_REFERENCE));
+                          sema::error::BORROW_OUTLIVED));
     CHECK(helpers::compile_and_run(R"(
         let mut G: i32 = 3;
         const P = struct { a: i32, pub const get = fn(&self): &i32 { return &self.a; }; };

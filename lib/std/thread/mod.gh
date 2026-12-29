@@ -505,6 +505,29 @@ pub const SpawnError = enum : u8 {
         }
     }
 
+    test spawn "refuses a borrow of what may end before the thread does" {
+        testing.expect_equal(
+            @compileErrors({
+                let n: u32 = 1;
+                let started = spawn(
+                    testing.allocator,
+                    fn(): u32 |&n| {
+                        return n;
+                    },
+                );
+                _ = started.unwrap().join();
+            }),
+            &.{ .undeclared_outlives },
+        )?;
+        testing.expect_equal(
+            @compileErrors({
+                let mut arena: std.heap.ArenaAllocator = .new(testing.allocator);
+                spawn(arena.allocator(), fn(): void {}).unwrap().detach();
+            }),
+            &.{ .undeclared_outlives },
+        )?;
+    }
+
     test spawn "refuses a closure that can't cross to another thread" {
         let n: u32 = 1;
         let at: ^u32 = ^n;
@@ -917,6 +940,71 @@ pub const SpawnError = enum : u8 {
             },
         )?;
         testing.expect_equal(n.load(.relaxed), 13)?;
+    }
+
+    @[testing] let mut unguarded: u32 = 0;
+
+    @[testing] const count_unguarded = fn(): void {
+        unguarded += 1;
+    };
+
+    test Scope "refuses a borrow of its body's own locals, and a handle that leaves it" {
+        testing.expect_equal(
+            @compileErrors({
+                scope(
+                    testing.allocator,
+                    fn(s: &mut Scope): void {
+                        let mut inside: u32 = 0;
+                        _ = s.spawn(fn(): void |&mut inside| {
+                            inside += 1;
+                        });
+                    },
+                );
+            }),
+            &.{ .borrow_outlived },
+        )?;
+        testing.expect_equal(
+            @compileErrors({
+                _ = scope(
+                    testing.allocator,
+                    fn(s: &mut Scope): auto {
+                        return s.spawn(fn(): u32 {
+                            return 1;
+                        });
+                    },
+                );
+            }),
+            &.{ .borrow_outlived },
+        )?;
+    }
+
+    test Scope "lends what a thread may write to that thread alone" {
+        testing.expect_equal(
+            @compileErrors({
+                let mut n: u32 = 0;
+                scope(
+                    testing.allocator,
+                    fn(s: &mut Scope): void |&mut n| {
+                        _ = s.spawn(fn(): void |&mut n| {
+                            n += 1;
+                        });
+                        n += 1;
+                    },
+                );
+            }),
+            &.{ .lent_to_thread },
+        )?;
+        testing.expect_equal(
+            @compileErrors({
+                scope(
+                    testing.allocator,
+                    fn(s: &mut Scope): void {
+                        _ = s.spawn(count_unguarded);
+                    },
+                );
+            }),
+            &.{ .racy_global },
+        )?;
     }
 
     test Scope "takes a borrow of what is declared outside it, that may cross threads" {

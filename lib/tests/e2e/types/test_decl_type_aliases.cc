@@ -305,7 +305,7 @@ TEST_CASE("Module-scope function pointer globals are loaded, assigned, and calle
 TEST_CASE("`&dyn I` / `^dyn I` lay out as two-word fat pointers") {
     CHECK(helpers::compile_and_run(R"(
         const Shape = interface { const area = fn(&self): i32; };
-        const Holder = struct { d: &dyn Shape, tag: u8 };
+        const Holder = struct<'r> { d: &'r dyn Shape, tag: u8 };
 
         pub const main = fn(): i32 {
             return @intCast(i32, @sizeOf(&dyn Shape) + @sizeOf(^mut dyn Shape) +

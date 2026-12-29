@@ -75,8 +75,8 @@ TEST_CASE("A method calls a method on a `&T` field via `self.field.m()`") {
                 return self.base;
             };
         };
-        const Outer = struct {
-            inner: &Inner,
+        const Outer = struct<'r> {
+            inner: &'r Inner,
             pub const go = fn(&self): i32 {
                 return self.inner.get();
             };

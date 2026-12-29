@@ -23,7 +23,6 @@
 #include "sema/analysis/instance.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/uir/uir.hh"
-#include "sema/warnings.hh"
 #include "support/diagnostic.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
@@ -172,7 +171,7 @@ auto races::check() -> void {
                     notes.emplace_back(
                         c_.located_note(*by.from->owner, *by.at, "which this call reaches"));
                 }
-                c_.report_warning(
+                c_.report_borrow(
                     *owner,
                     at,
                     sema::error::RACY_GLOBAL,

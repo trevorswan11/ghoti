@@ -40,21 +40,6 @@ inline constexpr std::array WARNINGS{
     warning_info{error::HIDDEN_MODULE,
                  "hidden-module",
                  "an `import name;` whose library hides the folder `name` beside the file"},
-    warning_info{error::BORROW_OUTLIVED,
-                 "regions",
-                 "a borrow used or returned after what it borrows is gone"},
-    warning_info{error::UNDECLARED_OUTLIVES,
-                 "regions",
-                 "a body that returns or keeps a borrow its signature says nothing of"},
-    warning_info{error::MISSING_REGION, "regions", "a field that borrows and names no region"},
-    warning_info{error::UNMARKED_INVALIDATES,
-                 "regions",
-                 "a function that ends borrows of what an argument holds and doesn't say so"},
-    warning_info{
-        error::LENT_TO_THREAD, "regions", "a use of what another thread was lent and may be using"},
-    warning_info{error::RACY_GLOBAL,
-                 "regions",
-                 "a mutable global that code given to another thread reaches"},
 };
 
 // The family that stands for every warning

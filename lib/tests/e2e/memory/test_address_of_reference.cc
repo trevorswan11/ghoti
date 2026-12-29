@@ -43,7 +43,7 @@ TEST_CASE("`^mut c` on a `&mut i32` parameter aliases the caller's variable") {
 
 TEST_CASE("`^` of a reference-typed struct field points at the field's referent") {
     CHECK(helpers::compile_and_run(R"(
-        const Holder = struct { r: &i32 };
+        const Holder = struct<'r> { r: &'r i32 };
         pub const main = fn(): i32 {
             let v: i32 = 40;
             let h = Holder{ .r = &v };

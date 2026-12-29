@@ -534,8 +534,12 @@ TEST_CASE("A compile-time call returns addresses its caller gave it, and copies 
             return buf;
         };
         const fixed = fn(): []i32 {
-            let buf: [4]i32 = .{ 1, 2, 3, 4 };
-            return buf[0..2];
+            if comptime {
+                let buf: [4]i32 = .{ 1, 2, 3, 4 };
+                return buf[0..2];
+            } else {
+                return &.{};
+            }
         };
         const written = through();
         const array = copied();
@@ -703,8 +707,8 @@ TEST_CASE("`@sliceFromPtr` makes a slice at compile time") {
 
 TEST_CASE("A compile-time slice's length is assigned") {
     const auto run{helpers::analyze_accepted(R"(
-        const List = struct {
-            items: []mut i32,
+        const List = struct<'r> {
+            items: []'r mut i32,
             pub const push = fn(&mut self, item: i32): void {
                 self.items.len += 1;
                 self.items[self.items.len - 1] = item;

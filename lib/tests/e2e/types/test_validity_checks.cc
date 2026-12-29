@@ -45,7 +45,7 @@ TEST_CASE("A packed struct made of raw bits has its enum and reference fields ch
     )",
                  "invalid enum value"));
     CHECK(guards(R"(
-        const P = packed struct { r: &u8 };
+        const P = packed struct<'r> { r: &'r u8 };
         pub const make = fn(x: u64): P { return @fromBackingInt(P, x); };
     )",
                  "null reference"));

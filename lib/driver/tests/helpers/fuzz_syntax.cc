@@ -1,6 +1,7 @@
 #include "helpers/fuzz_syntax.hh"
 
 #include <array>
+#include <cctype>
 #include <random>
 #include <string>
 #include <string_view>
@@ -34,6 +35,8 @@ constexpr std::array EXPRESSION_WRAPPERS{
     "!$",
     "~$",
     "&$",
+    "&mut $",
+    "@refFromPtr($)",
     "$.*",
     "$?",
     "$!",
@@ -54,7 +57,15 @@ constexpr std::array EXPRESSION_WRAPPERS{
     "blk: { break :blk $; }",
     "match ($) { else => $ }",
     "fn() { return $; }",
+    "fn<'a>(x: &'a i32): &'a i32 { _ = $; return x; }",
 };
+
+// What a region may be written as, the last of them where there is none
+constexpr std::array REGIONS{"'a", "'b", "'static", "'self", ""};
+// Where a list of regions may follow, and what gives one
+constexpr std::array REGION_LISTS{"<'a>", "<'a, 'b>", "<'a, 'b: 'a>", "<'a: 'static>"};
+constexpr std::array REGION_MARKS{
+    "@[invalidates] ", "@[releases] ", "@[disjoint] ", "@[allocator] ", "@[must_release] "};
 
 // Statement wrappers, with `$` standing for the wrapped statement
 constexpr std::array STATEMENT_WRAPPERS{
@@ -134,6 +145,56 @@ constexpr std::array STATEMENT_WRAPPERS{
     return spans[matching[pick(rng, matching.size())]];
 }
 
+[[nodiscard]] auto is_name(char c) -> bool {
+    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
+}
+
+// Names, renames or drops a region, gives a list of them or marks what ends a borrow
+[[nodiscard]] auto edit_region(std::string_view source, std::mt19937_64& rng) -> std::string {
+    struct place {
+        usize            begin;
+        usize            end;
+        std::string_view before; // what goes between the text there and the region
+    };
+    std::vector<place> regions;
+    std::vector<usize> lists;
+    std::vector<usize> marks;
+    for (usize i{0}; i < source.size(); ++i) {
+        const auto rest{stdx::string::substr(source, i)};
+        if (source[i] == '\'' && i + 1 < source.size() && is_name(source[i + 1])) {
+            usize end{i + 1};
+            while (end < source.size() && is_name(source[end])) { ++end; }
+            // A character ends with another quote
+            if (end >= source.size() || source[end] != '\'') { regions.emplace_back(i, end, ""); }
+            i = end - 1;
+        } else if (rest.starts_with('&') || rest.starts_with("[]")) {
+            const auto after{i + (source[i] == '&' ? 1 : 2)};
+            if (after < source.size() && is_name(source[after])) {
+                regions.emplace_back(after, after, " ");
+            }
+        } else if (rest.starts_with("fn(") || rest.starts_with("struct {") ||
+                   rest.starts_with("union(")) {
+            lists.emplace_back(i + rest.find_first_of("( {"));
+        } else if (rest.starts_with("pub const ") || rest.starts_with("self")) {
+            marks.emplace_back(i);
+        }
+    }
+
+    const auto kind{pick(rng, 4)};
+    if (kind == 0 && !lists.empty()) {
+        const auto at{lists[pick(rng, lists.size())]};
+        return splice(source, at, at, REGION_LISTS[pick(rng, REGION_LISTS.size())]);
+    }
+    if (kind == 1 && !marks.empty()) {
+        const auto at{marks[pick(rng, marks.size())]};
+        return splice(source, at, at, REGION_MARKS[pick(rng, REGION_MARKS.size())]);
+    }
+    if (regions.empty()) { return std::string{source}; }
+    const auto& [begin, end, before]{regions[pick(rng, regions.size())]};
+    const std::string_view with{REGIONS[pick(rng, REGIONS.size())]};
+    return splice(source, begin, end, with.empty() ? "" : std::string{with} + std::string{before});
+}
+
 } // namespace
 
 auto node_spans(std::string_view source) -> std::vector<node_span> {
@@ -199,6 +260,7 @@ auto mutate_syntax(std::string_view              source,
         WRAP,
         INSERT_STATEMENT,
         INSERT_DECLARATION,
+        EDIT_REGION,
         EDIT_COUNT,
     };
 
@@ -265,7 +327,8 @@ auto mutate_syntax(std::string_view              source,
             return splice(source, offset, offset, with_newline(*with));
         }
         break;
-    default: break;
+    case EDIT_REGION: return edit_region(source, rng);
+    default:          break;
     }
     return std::string{source};
 }

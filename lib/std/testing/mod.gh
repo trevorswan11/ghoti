@@ -449,7 +449,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     let mut last_file: []u8 = "";
     let mut last_line: u32 = 0;
     let mut last_column: u32 = 0;
-    let mut last_msg: []u8 = "";
+    let mut last_msg: u64 = 0; /// The hash of the last message, whose text is gone by the next.
     let mut repeats: usize = 0; /// Count of consecutive identical failures.
 
     /// Prints the current test's failure header on the first reported issue.
@@ -606,8 +606,9 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     ///
     /// Consecutive identical failures from the same location are collapsed into a count.
     const report = fn(label: []u8, msg: []u8, loc: std.SourceLocation): void {
-        if (loc.line == last_line and loc.column == last_column and
-            std.mem.eql(u8, loc.file, last_file) and std.mem.eql(u8, msg, last_msg)) {
+        let msg_hash = std.hash.Wyhash.hash(0, msg);
+        if (loc.line == last_line and loc.column == last_column and msg_hash == last_msg and
+            std.mem.eql(u8, loc.file, last_file)) {
             repeats += 1;
             return;
         }
@@ -615,7 +616,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
         last_file = loc.file;
         last_line = loc.line;
         last_column = loc.column;
-        last_msg = msg;
+        last_msg = msg_hash;
 
         begin_failure();
         if (msg.len > 0) {
@@ -651,34 +652,36 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     /// Set while failing a check via `@expect` to suppress redundant default output.
     let mut failing_check = false;
 
-    /// Optional buffer capturing failure reports during `std.testing` self-tests.
-    let mut captured: std.Option([]mut u8) = .none;
+    /// Where failure reports go during `std.testing` self-tests, which capture up to so many bytes.
+    let mut captured: [1024]u8 = @splat(0);
     let mut captured_len: usize = 0;
+    let mut capture_limit: std.Option(usize) = .none;
 
     /// Writes one line of a failure report to stderr, or into `captured` when active.
     const report_line = fn(comptime fmt: []u8, args...): void {
-        let .some(|buf|) = captured else {
+        let .some(|limit|) = capture_limit else {
             std.io.eprintln(fmt, args...)!;
             return;
         }
-        let rest = buf[captured_len..];
+        let rest = captured[captured_len..limit];
         // Truncate reports that exceed the capture buffer.
         captured_len += match (std.fmt.buf_print(rest, fmt, args...)) {
             .ok(|text|) => text.len,
             .err => rest.len,
         };
-        if (captured_len < buf.len) {
-            buf[captured_len] = '\n';
+        if (captured_len < limit) {
+            captured[captured_len] = '\n';
             captured_len += 1;
         }
     };
 
     /// Executes `check` and returns its captured failure report without failing the running test.
     @[testing] const report_of = fn(buf: []mut u8, check: fn(): Check): []u8 {
-        captured = .some(buf);
+        capture_limit = .some(buf.len);
         captured_len = 0;
-        defer captured = .none;
+        defer capture_limit = .none;
         _ = check();
+        @memcpy(buf[..captured_len], captured[..captured_len]);
         return buf[..captured_len];
     };
 
@@ -825,7 +828,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
 
     /// Starts a failure report with its summary line; closed later by `close_report`.
     const open_report = fn(comptime summary: []u8, args...): void {
-        if (captured.is_none()) {
+        if (capture_limit.is_none()) {
             flush_repeats();
             last_file = "";
             check_reported = false;
@@ -837,7 +840,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     /// Finishes a failure report with its source location and fails the running test.
     @[testing] const close_report = fn(loc: std.SourceLocation): void {
         print_location(loc);
-        if (captured.is_some()) return;
+        if (capture_limit.is_some()) return;
         failing_check = true;
         _ = @expect(false);
         failing_check = false;

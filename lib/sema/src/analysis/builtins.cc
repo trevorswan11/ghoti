@@ -444,10 +444,18 @@ auto analyzer::probe_errors(gsl::span<const inst_id> body, std::vector<sema::err
         jump_   = std::move(outer_jump);
     })};
 
+    // What the block runs is no part of the function around it
+    auto       runs{runs_};
+    auto       used{used_globals_};
+    auto       outer_checks{comp_.set_aside_checks()};
     const auto reported{comp_.report_count()};
     const auto out{analyze_unemitted(body)};
     if (out && comp_.report_count() == reported) { check_definedness(body); }
+    if (out && comp_.report_count() == reported) { check_borrows(body, true); }
     comp_.analyze_probed_bodies();
+    comp_.finish_checks(std::move(outer_checks));
+    runs_         = std::move(runs);
+    used_globals_ = std::move(used);
 
     std::ranges::copy(comp_.errors_since(before), std::back_inserter(found));
     comp_.abandon(before);

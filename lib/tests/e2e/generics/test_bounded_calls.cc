@@ -88,7 +88,7 @@ pub const main = fn(): i32 { let b = Box(A){ .v = .{ .a = 7 } }; return b.get();
     SECTION("closures, nested functions and local types") {
         CHECK(run(TWO, R"(
 const g = fn(comptime T: type, x: &T): i32 where T: I1 {
-    const Holder = struct { at: &T, pub const get = fn(&self): i32 { return self.at.f(); }; };
+    const Holder = struct<'r> { at: &'r T, pub const get = fn(&self): i32 { return self.at.f(); }; };
     const nested = fn(y: &T): i32 { return y.f(); };
     let closure = fn(): i32 { return x.f(); };
     let held = Holder{ .at = x };

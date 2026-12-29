@@ -685,6 +685,19 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
         testing.expect(pool.workers() >= 1 and pool.workers() <= 4)?;
     }
 
+    test Pool "refuses a task that borrows a local, unless a scope waits for it" {
+        testing.expect_equal(
+            @compileErrors({
+                let mut pool = Pool.new(testing.allocator, .{}).unwrap();
+                let n: u32 = 1;
+                _ = pool.spawn(fn(): u32 |&n| {
+                    return n;
+                }).unwrap().join();
+            }),
+            &.{ .undeclared_outlives },
+        )?;
+    }
+
     test Task "has to be joined or detached, and so does a list of them be emptied" {
         comptime testing.expect(@implements(Task(u32), std.MustRelease))?;
         comptime testing.expect(@implements(std.ArrayList(Task(u32)), std.MustRelease))?;

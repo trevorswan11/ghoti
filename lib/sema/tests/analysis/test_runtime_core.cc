@@ -91,4 +91,14 @@ TEST_CASE("Resuming a generator that nothing calls still gives it a body") {
     CHECK(contains(gir, "fn items.resume.0("));
 }
 
+TEST_CASE("A frame first laid out in a probe still finds the functions it calls") {
+    const auto gir{
+        helpers::analyzed_gir("const one = fn(): u32 { return 1; }; "
+                              "const items = gen fn(): u32 { yield one(); }; "
+                              "const probed = @compiles({ let mut g = items(); _ = g.next(); }); "
+                              "const f = fn(): builtin.Option(u32) { _ = probed; "
+                              "let mut g = items(); return g.next(); };")};
+    CHECK(contains(gir, "fn one("));
+}
+
 } // namespace ghoti::tests
