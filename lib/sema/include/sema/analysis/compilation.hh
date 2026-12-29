@@ -210,10 +210,10 @@ class compilation {
     [[nodiscard]] auto settle_comptime_only(instance& fn, const unit& u, const source& use)
         -> result<bool>;
     // The function a runtime body declared for `inst`, if it already did
-    [[nodiscard]] auto local_function_of(const unit&                u,
-                                         inst_id                    inst,
-                                         const instance*            enclosing,
-                                         gsl::span<const ip::index> captures)
+    [[nodiscard]] auto local_function_of(const unit&                    u,
+                                         inst_id                        inst,
+                                         gsl::not_null<const instance*> enclosing,
+                                         gsl::span<const ip::index>     captures)
         -> stdx::option<operand>;
     // Declares a function literal of a runtime body, with an environment when it captures
     [[nodiscard]] auto declare_local(const unit& u, const instance& enclosing, local_decl decl)
@@ -340,10 +340,31 @@ class compilation {
     // Analyzes the body of `fn` now, for a caller that needs what it finds. False when it can't be
     [[nodiscard]] auto settle_body(instance& fn) -> bool {
         // Only a body the program has is emitted, which a check of a generic's bounds isn't
-        const bool wanted{fn.queued && checking_bounds_ == 0 && !probing()};
-        if (!wanted || fn.comptime_only || fn.sealed) { return body_analyzed(fn); }
+        const bool queued{fn.queued || requested_sealed_.contains(&fn)};
+        const bool reached{probing() && std::ranges::contains(probes_.back().reached,
+                                                              gsl::not_null<instance*>{&fn})};
+        const bool wanted{checking_bounds_ == 0 && (probing() ? reached : queued)};
+        if (!wanted || fn.comptime_only) { return body_analyzed(fn); }
         if (!body_analyzed(fn)) { DISCARD(analyze_body(fn)); }
         return true;
+    }
+    // What the body of `fn` was found to do with borrows, once it was analyzed
+    [[nodiscard]] auto borrows_of(const instance& fn) const -> stdx::option<const body_borrows&> {
+        if (const auto here{sealed_borrows_.find(&fn)}; here != sealed_borrows_.end()) {
+            return here->second;
+        }
+        return fn.borrows ? stdx::option<const body_borrows&>{*fn.borrows} : stdx::none;
+    }
+    auto set_borrows(instance& fn, body_borrows found) -> void {
+        if (fn.sealed) {
+            sealed_borrows_.insert_or_assign(&fn, std::move(found));
+        } else {
+            fn.borrows.emplace(std::move(found));
+        }
+    }
+    // Whether the body of `fn` is being analyzed, as it is where it calls itself
+    [[nodiscard]] auto in_body_of(const instance& fn) const -> bool {
+        return open_bodies_.contains(&fn);
     }
     [[nodiscard]] auto is_prelude(const unit& u) const noexcept -> bool {
         return prelude_unit_ && u.index == *prelude_unit_;
@@ -381,6 +402,15 @@ class compilation {
         return drop_function_.raw() == &g;
     }
     auto note_drop_function(generic_fn& g) noexcept -> void { drop_function_.emplace(g); }
+    // Its instance that drops a value of `type`, once something does
+    [[nodiscard]] auto dropped_by(const types::type& type) -> stdx::option<instance&> {
+        const auto found{drop_instances_.find(ctx_.pool.value_type(type))};
+        return found == drop_instances_.end() ? stdx::none
+                                              : stdx::option<instance&>{*found->second};
+    }
+    auto note_dropped_by(types::type& type, instance& fn) -> void {
+        drop_instances_.insert_or_assign(ctx_.pool.value_type(type), &fn);
+    }
     // Whether a branch a check can't decide has its arms indexed here, which no call it makes does
     [[nodiscard]] auto indexes_branches() const noexcept -> bool {
         return checking_bounds() && calls_.size() <= checked_calls_;
@@ -982,7 +1012,7 @@ class compilation {
     u32  runtime_depth_base_{0};
     bool folds_for_runtime_{false};
     // Declarations that failed while speculating, resolved again if their errors are abandoned
-    std::vector<std::function<decl_state&()>>              failed_decls_;
+    std::vector<std::function<decl_state&()>> failed_decls_;
     // And types whose fields failed then
     std::vector<gsl::not_null<nominal*>>                   failed_types_;
     ankerl::unordered_dense::map<u32, std::array<f128, 4>> literal_digits_;
@@ -1004,6 +1034,8 @@ class compilation {
         interface_names_;
     // The prelude's function that drops a value of any type, once something was dropped
     stdx::option<generic_fn&> drop_function_;
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, gsl::not_null<instance*>>
+        drop_instances_;
     // The impls of `Drop` among the first `drop_impls_seen_` impls
     std::vector<gsl::not_null<const impl_entry*>> drop_impls_;
     usize                                         drop_impls_seen_{0};
@@ -1187,8 +1219,11 @@ class compilation {
     // The patterns of every impl coherence has compared
     std::vector<impl_pattern> impl_patterns_;
     // Sealed functions whose bodies this analysis was asked for, and those it then ran
-    ankerl::unordered_dense::set<gsl::not_null<const instance*>> requested_sealed_;
-    ankerl::unordered_dense::set<gsl::not_null<const instance*>> analyzed_sealed_;
+    ankerl::unordered_dense::set<gsl::not_null<const instance*>>               requested_sealed_;
+    ankerl::unordered_dense::set<gsl::not_null<const instance*>>               analyzed_sealed_;
+    ankerl::unordered_dense::map<gsl::not_null<const instance*>, body_borrows> sealed_borrows_;
+    // The functions whose bodies are being analyzed, one inside another
+    ankerl::unordered_dense::set<gsl::not_null<const instance*>> open_bodies_;
     // The members of sealed types and applied impls first analyzed here, by owner and declaration
     ankerl::unordered_dense::map<std::pair<uptr, decl_id>, decl_state> sealed_members_;
     // The default methods of sealed applied impls first instantiated here, by method index

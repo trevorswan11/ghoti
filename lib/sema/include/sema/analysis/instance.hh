@@ -141,10 +141,18 @@ struct body_borrows {
     std::vector<std::vector<u32>> returned;
     // The captures it writes to, and the region of what each may keep
     std::vector<std::pair<u32, u32>> kept;
-    // Each capture whose borrow it puts into another one
-    std::vector<std::pair<u32, u32>> moved;
-    // The captures whose contents it may move, those it frees, and those that have to be `'static`
-    std::vector<u32> ended;
+    // Each borrow of a capture, by its slot, that it puts into another capture
+    struct moving {
+        u32 from;
+        u32 slot;
+        u32 into;
+
+        [[nodiscard]] auto operator==(const moving&) const noexcept -> bool = default;
+    };
+    std::vector<moving> moved;
+    // The captures whose contents it may move, each with the slot it goes through
+    std::vector<std::pair<u32, u32>> ended;
+    // Those whose memory it frees, and those that have to be `'static`
     std::vector<u32> freed;
     std::vector<u32> lasting;
     // What another thread may still be using as it returns
@@ -160,6 +168,15 @@ struct body_borrows {
     std::vector<lending> lent;
     // The mutable globals whose contents it may move or release, by symbol
     std::vector<std::string_view> globals;
+    // A borrow that a parameter only holds, by the parameter and its slot, and where it is used
+    struct held {
+        u32     param;
+        u32     slot;
+        inst_id at;
+    };
+    // Those by which it may move or release what they lead to, and those whose memory it frees
+    std::vector<held> changed;
+    std::vector<held> released;
 };
 
 // What a body calls and which globals it names, for what another thread may reach through it
@@ -382,11 +399,11 @@ struct local_decl {
 
 // A function literal a runtime body declares, by its instruction, enclosing function and captures
 struct local_fn {
-    u32                    unit_index;
-    inst_id                inst;
-    const instance*        enclosing;
-    std::vector<ip::index> captures;
-    operand                fn;
+    u32                            unit_index;
+    inst_id                        inst;
+    gsl::not_null<const instance*> enclosing;
+    std::vector<ip::index>         captures;
+    operand                        fn;
 };
 
 // A generic function and every parameter's interned binding: a value, or a runtime type

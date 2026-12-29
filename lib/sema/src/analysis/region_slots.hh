@@ -184,7 +184,6 @@ class region_slots {
         -> std::string;
     // Warns of each field of `n` that borrows and doesn't say from what
     auto check_fields(const nominal& n) -> void;
-    // How many regions `n` declares, before what its type arguments hold
     // How many slots of `n` come before those of its arguments
     [[nodiscard]] auto own_count(const nominal& n) -> usize;
     // The types that the constructor of `n` was given, whose slots come after `n`'s own
@@ -192,6 +191,7 @@ class region_slots {
         -> std::vector<gsl::not_null<const types::type*>>;
     // Whether memory is taken from a value of `n`, by `@[allocator]`
     [[nodiscard]] static auto is_allocator(const nominal& n) -> bool;
+    // How many regions `n` declares, before what its type arguments hold
     [[nodiscard]] static auto declared_count(const nominal& n) -> usize;
     // The list declaring them, which a type constructor may hold for the struct it returns
     [[nodiscard]] static auto scope_of(const nominal& n) -> stdx::option<uir::region_scope_id>;

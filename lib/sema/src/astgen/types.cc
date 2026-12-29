@@ -671,10 +671,16 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
                         ? ast_.get_as_opt<ast::call_expr>(*param.explicit_type)
                         : stdx::none};
     const bool builtin_type{call && ast::node_id{call->function}.get_builtin()};
-    const bool primitive{!type_insts.empty() && out_.tag_of(type_insts.back()) == tag::yield &&
-                         !as_inst(out_.data_of(type_insts.back()).un.operand)};
-    const bool named{param.explicit_type && !param.explicit_type->get_modifier().is_ref() &&
+    // A primitive, or a borrow of one, holds nothing
+    const bool primitive{[&] {
+        if (type_insts.empty() || out_.tag_of(type_insts.back()) != tag::yield) { return false; }
+        const auto yielded{as_inst(out_.data_of(type_insts.back()).un.operand)};
+        if (!yielded || out_.tag_of(*yielded) != tag::ref_type) { return !yielded; }
+        return !as_inst(*record_reader{out_, out_.data_of(*yielded).pl.extra}.ref_field());
+    }()};
+    const bool named{param.explicit_type &&
                      (param.explicit_type->get_kind() == ast::explicit_type_kind::IDENT ||
+                      param.explicit_type->get_kind() == ast::explicit_type_kind::CALL ||
                       param.explicit_type->get_kind() == ast::explicit_type_kind::DOT) &&
                      !primitive};
     // What an alias or `@TypeOf(x)` is, and each value of a pack, shows only once it is evaluated

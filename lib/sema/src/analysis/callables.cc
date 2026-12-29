@@ -87,9 +87,9 @@ auto compilation::defer_body(instance& fn) -> void {
     queue_.pop_back();
 }
 
-auto compilation::local_function_of(const unit&                u,
-                                    inst_id                    inst,
-                                    const instance*            enclosing,
+auto compilation::local_function_of(const unit&                    u,
+                                    inst_id                        inst,
+                                    gsl::not_null<const instance*> enclosing,
                                     gsl::span<const ip::index> captures) -> stdx::option<operand> {
     for (const auto& known : local_fns_) {
         if (known.unit_index == u.index && known.inst == inst && known.enclosing == enclosing &&
@@ -207,9 +207,9 @@ auto compilation::new_generic_value(generic_fn& g, types::type& signature) -> ty
     const auto& sig{signature.get_data().as<types::function>()};
     const auto  id{local_count_++};
     auto&       value_type{*ctx_.pool[types::key_t{types::type_kind::FUNCTION,
-                                                   types::mut::CONSTANT,
-                                                   GENERIC_VALUE_MARKER,
-                                                   ctx_.declared_types++}]};
+                                             types::mut::CONSTANT,
+                                             GENERIC_VALUE_MARKER,
+                                             ctx_.declared_types++}]};
     value_type.resolve<types::function>(sig.params, sig.return_type, false, false, sig.conv);
     value_type.mark_generic_value();
     if (g.sealed) {
@@ -517,7 +517,7 @@ auto callables::local_function(inst_id                                          
                                stdx::option<u32>                                   self_slot,
                                std::vector<std::pair<u32, std::vector<ip::index>>> known_packs)
     -> result<operand> {
-    if (const auto known{a_.comp_.local_function_of(a_.u_, func, &*a_.fn_, captures)}) {
+    if (const auto known{a_.comp_.local_function_of(a_.u_, func, a_.fn_.get(), captures)}) {
         return *known;
     }
 
@@ -951,7 +951,7 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
                         captures.front().name));
     }
 
-    auto declared{a_.comp_.local_function_of(a_.u_, inst, &*a_.fn_, known)};
+    auto declared{a_.comp_.local_function_of(a_.u_, inst, a_.fn_.get(), known)};
     if (!declared) {
         auto member{a_.member_context_here()};
         member.captures = std::move(known);
@@ -1339,8 +1339,8 @@ auto callables::as_erased_callable(const operand& op, types::type& target, const
         const auto  why{types::is_same_unqualified(have.return_type, erased->return_type)
                             ? std::string{"its parameters differ"}
                             : fmt::format("it returns '{}', not '{}'",
-                                          ctx.type_display_name(have.return_type),
-                                          ctx.type_display_name(erased->return_type))};
+                                         ctx.type_display_name(have.return_type),
+                                         ctx.type_display_name(erased->return_type))};
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::CLOSURE_SIGNATURE_MISMATCH,

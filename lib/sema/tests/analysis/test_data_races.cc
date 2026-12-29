@@ -279,6 +279,17 @@ TEST_CASE("Joining one of several threads gives back nothing, and joining each g
          "0..@intFromBool(usize, c)) |h, _| { h.join(); } n = 2;");
 }
 
+TEST_CASE("A function that lends what a holder borrows to a thread leaves it lent") {
+    const std::string declared{
+        "const Count = struct<'c> { n: &'c mut i32 }; const start = fn<'e>(s: &mut Scope<'e>, c: "
+        "Count<'e>): void { _ = s.spawn(fn(): void |c| { c.n += 1; }); }; const look = fn<'e>(s: "
+        "&mut Scope<'e>, c: &'e i32): void { _ = s.spawn(fn(): void |c| { _ = c; }); }; "};
+    CHECK(codes_of(declared + in_body("start(&mut s, .{ .n = &mut n }); n = 2;")) ==
+          std::vector{error::LENT_TO_THREAD});
+    CHECK(codes_of(declared + in_body("start(&mut s, .{ .n = &mut n }); m = 2;")).empty());
+    CHECK(codes_of(declared + in_body("look(&mut s, &n); look(&mut s, &n);")).empty());
+}
+
 TEST_CASE("A loop that nothing stops early waits for every handle it walks") {
     const std::string_view beside{GENERATE("hs, 0..", "hs, [2]i32{ 1, 2 }")};
     accepted(fmt::format("let t = s.spawn(fn(): void |&mut n| {{ n += 1; }}); let hs: "
