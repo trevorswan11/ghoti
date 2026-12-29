@@ -270,6 +270,9 @@ TEST_CASE("A value that holds a borrow uses it wherever it is given or called on
 TEST_CASE("Joining one of several threads gives back nothing, and joining each gives back all") {
     lent("let a = s.spawn(fn(): void |&mut n| { n += 1; }); let b = s.spawn(fn(): void |&mut m| { "
          "m += 1; }); let one = if (c) a else b; one.join(); m = 2;");
+    // A loop that may not run waits for nothing that comes from outside it
+    lent("let t = s.spawn(fn(): void |&mut n| { n += 1; }); for (0..@intFromBool(usize, c)) |_| { "
+         "t.join(); } n = 2;");
 }
 
 TEST_CASE("Walking the same items again hands out the same parts") {
@@ -304,6 +307,12 @@ TEST_CASE("A thread that couldn't be started was lent nothing") {
               .empty());
     CHECK(with("if (start(&mut s, fn(): void |&mut n| { n += 1; })) |t| { n = 1; t.join(); }") ==
           std::vector{error::LENT_TO_THREAD});
+    // One that the failure carries is still running
+    CHECK(
+        with(
+            "let t = s.spawn(fn(): void |&mut n| { n += 1; }); let r: builtin.Result(void, "
+            "@TypeOf(t)) = .err(t); match (r) { .err(|h|) => { n = 2; h.join(); }, .ok => {}, }") ==
+        std::vector{error::LENT_TO_THREAD});
 }
 
 TEST_CASE("A capture is named by its own name") {

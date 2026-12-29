@@ -318,7 +318,9 @@ pub const AllocatorVTable = interface {
 
     /// Frees memory whose caller learns from the result that it is gone, which no mark can say.
     const free_moved = fn(self, mem: []mut auto, ret_addr: usize): void {
-        self.free_with_ret_addr(@sliceFromPtr(mem.ptr, mem.len), ret_addr);
+        const has_sentinel = @typeInfo(@TypeOf(mem)).slice.sentinel;
+        let sentinel_len: usize = if comptime (has_sentinel) 1 else 0;
+        self.free_with_ret_addr(@sliceFromPtr(mem.ptr, mem.len + sentinel_len), ret_addr);
     };
 
     /// Request to modify the size of an allocation in place.
@@ -664,6 +666,15 @@ test Allocator "crosses threads as a handle" {
             }),
             &.{ .borrow_outlived },
         )?;
+    }
+
+    test Allocator "shrinking a sentinel slice to nothing releases the terminator" {
+        // The testing allocator reports a free of any other size
+        const a = testing.allocator;
+        testing.expect(a.resize(a.dupeZ(u8, "abc")?.into_owned_slice(), 0))?;
+        testing.expect(a.resize(a.dupeZ(u8, "")?.into_owned_slice(), 0))?;
+        testing.expect_equal(a.remap(a.dupeZ(u8, "abc")?.into_owned_slice(), 0)?.len, 0uz)?;
+        testing.expect_equal(a.realloc(a.dupeZ(u8, "abc")?.into_owned_slice(), 0)?.len, 0uz)?;
     }
 
     test Allocator "free of a sentinel slice releases the terminator" {

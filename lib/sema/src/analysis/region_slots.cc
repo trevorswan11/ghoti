@@ -530,24 +530,32 @@ auto region_slots::own_terms(const nominal& n) -> std::vector<region_term> {
 
 auto region_slots::refers_to(const types::type& t, usize index, const types::type& reached)
     -> bool {
-    const auto [part, own]{parts_holding(t, index).back()};
-    if (const auto borrow{part->get_data().as_opt<types::reference>()}; borrow && own == 0) {
-        return types::is_same_unqualified(borrow->underlying, reached);
-    }
-    // A field may be all that says what a type borrows by one of its regions
-    const auto n{c_.nominal_of(*part)};
-    if (!n || own >= declared_count(*n)) { return false; }
-    const auto  mine{own_terms(*n)};
-    const auto& data{part->get_data()};
-    const auto  st{data.as_opt<types::struct_t>()};
-    const auto  un{data.as_opt<types::union_t>()};
-    const auto  fields{st ? st->fields : un ? un->fields : decltype(st->fields){}};
-    for (usize i{0}; i < fields.size(); ++i) {
-        if (!fields[i]) { continue; }
-        const auto terms{field_terms(*n, i)};
-        for (usize s{0}; s < terms.size() && s < slots_of(*fields[i]).size(); ++s) {
-            if (mine[own].same_region(terms[s]) && refers_to(*fields[i], s, reached)) {
-                return true;
+    std::vector<std::pair<gsl::not_null<const types::type*>, usize>>   pending{{&t, index}};
+    ankerl::unordered_dense::set<std::pair<const types::type*, usize>> seen;
+    while (!pending.empty()) {
+        const auto [at, slot]{pending.back()};
+        pending.pop_back();
+        if (!seen.emplace(at.get(), slot).second) { continue; }
+        const auto [part, own]{parts_holding(*at, slot).back()};
+        const auto borrow{part->get_data().as_opt<types::reference>()};
+        if (borrow && own == 0) {
+            if (types::is_same_unqualified(borrow->underlying, reached)) { return true; }
+            continue;
+        }
+        // A field may be all that says what a type borrows by one of its regions
+        const auto n{c_.nominal_of(*part)};
+        if (!n || own >= declared_count(*n)) { continue; }
+        const auto  mine{own_terms(*n)};
+        const auto& data{part->get_data()};
+        const auto  st{data.as_opt<types::struct_t>()};
+        const auto  un{data.as_opt<types::union_t>()};
+        const auto  fields{st ? st->fields : un ? un->fields : decltype(st->fields){}};
+        for (usize i{0}; i < fields.size(); ++i) {
+            if (!fields[i]) { continue; }
+            const auto terms{field_terms(*n, i)};
+            const auto count{std::min(terms.size(), slots_of(*fields[i]).size())};
+            for (usize s{0}; s < count; ++s) {
+                if (mine[own].same_region(terms[s])) { pending.emplace_back(fields[i].get(), s); }
             }
         }
     }

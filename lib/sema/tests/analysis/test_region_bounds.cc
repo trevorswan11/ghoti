@@ -45,12 +45,7 @@ let GLOBAL: i32 = 1;
     loader.add(helpers::TEST_FILENAME, fmt::format("{}{}\n", PRELUDE, source));
     const auto         found{helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {})};
     std::vector<error> codes;
-    for (const auto& reported : found.errors) {
-        const auto code{reported.get_error()};
-        if (code == error::BORROW_OUTLIVED || code == error::UNDECLARED_OUTLIVES) {
-            codes.emplace_back(code);
-        }
-    }
+    for (const auto& reported : found.errors) { codes.emplace_back(reported.get_error()); }
     return codes;
 }
 

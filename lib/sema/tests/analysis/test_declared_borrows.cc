@@ -418,6 +418,16 @@ TEST_CASE("A type written in place can't hide what it borrows") {
         raised("pub const O = struct { a: struct { n: i32 } }; pub let o: O = undefined;").empty());
 }
 
+TEST_CASE("A type that refers to itself is looked through once") {
+    CHECK(
+        raised("const Ints = struct { items: []'self mut i32 }; impl builtin.Drop for Ints { pub "
+               "const drop = fn(&mut self): void { _ = self; }; } const Node = struct<'r> { next: "
+               "builtin.Option(&'r Node<'r>), data: &'r Ints }; const link = fn(d: &Ints, n: "
+               "&Node): Node { return .{ .next = .some(n), .data = d }; }; pub const run = fn(d: "
+               "&Ints, n: &Node): i32 { return link(d, n).data.items[0]; };")
+            .empty());
+}
+
 TEST_CASE("A generator gives no borrow of its own locals") {
     CHECK(raised("const it = gen fn(n: i32): &'static i32 { let k = n + 1; yield &k; }; pub const "
                  "run = fn(): void { let mut i = it(1); _ = i.next(); };") ==

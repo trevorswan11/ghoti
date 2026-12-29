@@ -240,7 +240,11 @@ TEST_CASE("A call through an interface may change what it is made on, whatever a
 TEST_CASE("The mark goes on a method, or on what is still the caller's") {
     const std::string_view source{
         GENERATE("pub const f = fn(@[invalidates] x: i32): void { _ = x; };",
-                 "pub const f = fn(@[invalidates] x: &i32): void { _ = x; };")};
+                 "pub const f = fn(@[invalidates] x: &i32): void { _ = x; };",
+                 "const f = fn(@[invalidates] xs: auto...): void { _ = xs; }; pub const g = fn(): "
+                 "void { f(1, 2); };",
+                 "const f = fn(@[releases] xs: auto...): void { _ = xs; }; pub const g = fn(x: "
+                 "&i32): void { f(x); };")};
     CAPTURE(source);
     CHECK(helpers::raised(source, error::ILLEGAL_ATTRIBUTE));
 }

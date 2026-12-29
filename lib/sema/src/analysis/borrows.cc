@@ -402,9 +402,9 @@ class borrow_check {
         for (usize i{0}; i < sig_->params.size(); ++i) {
             const auto& param{sig_->params[i]};
             const auto  type{type_of(inst_ref(param.inst))};
+            check_mark(param);
             if (!type || slot_count(*type) != param.slots.size()) { continue; }
             params_.try_emplace(param.inst, i);
-            check_mark(param, *type);
 
             // Each value of a pack is an argument of its own
             std::vector<u32> firsts;
@@ -448,15 +448,25 @@ class borrow_check {
     }
 
     // Refuses a mark on what isn't the caller's, which an alias or a computed type shows only here
-    auto check_mark(const comp::signature_regions::parameter& param, const types::type& type)
-        -> void {
+    auto check_mark(const comp::signature_regions::parameter& param) -> void {
         auto rec{a_.record(param.inst)};
         rec.skip_str().skip_body().skip_body();
         const auto bits{rec.u32_field()};
         const bool marked{(bits & (flags::PARAM_ENDS_CONTENTS | flags::PARAM_INVALIDATES)) != 0};
-        const bool lent{type.get_kind() == types::type_kind::SLICE ||
-                        (type.get_kind() == types::type_kind::REFERENCE && !type.is_constant())};
-        if (!marked || lent || !param.type || (bits & flags::PARAM_SELF) != 0) { return; }
+        // One known at compile time has no slots at all, and a pack those of each of its values
+        const auto lent{[&] {
+            if (!param.type) {
+                return std::ranges::any_of(param.slots, [](const comp::region_slot& slot) {
+                    return slot.what == comp::region_slot::kind::BORROW && slot.writes;
+                });
+            }
+            return param.type->get_kind() == types::type_kind::SLICE ||
+                   (param.type->get_kind() == types::type_kind::REFERENCE &&
+                    !param.type->is_constant());
+        }};
+        const bool empty{(bits & flags::PARAM_PACK) != 0 && param.regions.empty() &&
+                         a_.fn_->params.empty()};
+        if (!marked || (bits & flags::PARAM_SELF) != 0 || empty || lent()) { return; }
         a_.comp_.report_borrow(
             a_.u_,
             mod_.src_of(param.inst),
@@ -3371,6 +3381,13 @@ class borrow_check {
         if (one) { end_lending(over); }
     }
 
+    // What is in both. A handle from outside a loop is waited for only where the loop runs at all
+    [[nodiscard]] static auto shared_by(const loan_set& a, const loan_set& b) -> loan_set {
+        loan_set out;
+        std::ranges::set_intersection(a, b, std::back_inserter(out));
+        return out;
+    }
+
     // Whether the loans that threads have of `loans` all went to one of them
     [[nodiscard]] auto is_one_thread(const loan_set& loans) const -> bool {
         stdx::option<inst_id> started;
@@ -3411,7 +3428,12 @@ class borrow_check {
     // A value that turned out to be a failure holds no thread
     auto drop_failed(ref tested) -> void {
         if (state_.lent.empty()) { return; }
-        const auto held{all_of(loans_of(tested))};
+        auto held{all_of(loans_of(tested))};
+        // But for one that the failure itself carries
+        const auto p{place_of(tested)};
+        const auto failure{p ? field_of(*p, "err") : stdx::none};
+        const auto kept{failure ? all_of(loans_at(*failure)) : loan_set{}};
+        std::erase_if(held, [&](u32 id) { return std::ranges::binary_search(kept, id); });
         if (is_one_thread(held)) { end_lending(held); }
     }
 
@@ -4325,7 +4347,7 @@ class borrow_check {
         // One that takes every handle there is and waits for each has waited for all of them
         if (unwraps && tested) {
             state_ = std::move(*tested);
-            end_lending(waited);
+            end_lending(shared_by(waited, all_of(loans_of(tested_value(cond)))));
             tested = std::move(state_);
         }
         if (unwraps) { captured_from_.emplace_back<capture_source>({{tested_value(cond)}}); }
@@ -4392,7 +4414,7 @@ class borrow_check {
         }
         if (head) {
             state_ = std::move(*head);
-            end_lending(waited);
+            end_lending(shared_by(waited, all_of(walked_loans)));
             head = std::move(state_);
         }
         captured_from_.pop_back();
