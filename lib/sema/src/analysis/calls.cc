@@ -842,6 +842,14 @@ auto calls::call_with(instance&            target,
     } else if (a_.calling_) {
         a_.callees_.insert_or_assign(*a_.calling_, &target);
     }
+    if (a_.gir_fn_ && !a_.is_comptime() && !target.comptime_only) {
+        a_.runs_.emplace_back<body_reach::call>({.to = &target, .at = src});
+        for (const auto& arg : args) {
+            if (const auto given{arg.as_opt<function_ref>()}) {
+                a_.runs_.emplace_back<body_reach::call>({.to = given->fn, .at = src});
+            }
+        }
+    }
     // The last call a wrapper makes is the one it is there for
     if (a_.fn_ && !a_.fn_->sealed && !target.comptime_only && is_default_wrapper(*a_.fn_)) {
         a_.fn_->wraps.emplace(target);

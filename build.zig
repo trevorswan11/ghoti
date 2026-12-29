@@ -503,7 +503,8 @@ const TestArtifacts = struct {
     /// `ghoti analyze` over every declaration of the ghoti-side libraries, for each OS they support
     pub fn addAnalyzeStep(self: *const TestArtifacts, b: *std.Build) *std.Build.Step {
         const step = b.step("analyze", "Check every declaration of std, core and compiler_rt with `ghoti analyze`");
-        const roots = [_][]const u8{ ProjectPaths.stdlib_entry, ProjectPaths.core_entry, ProjectPaths.compiler_rt_entry };
+        // One file of std alone too, as a program that imports std reaches only some of it
+        const roots = [_][]const u8{ ProjectPaths.stdlib_entry, "lib/std/sort/mod.gh", ProjectPaths.core_entry, ProjectPaths.compiler_rt_entry };
         const targets = [_][]const u8{ "x86_64-windows-gnu", "x86_64-linux-gnu", "aarch64-linux-gnu", "aarch64-apple-darwin" };
         for (roots) |root| {
             for (targets) |target| {

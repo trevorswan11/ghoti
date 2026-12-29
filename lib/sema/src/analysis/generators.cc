@@ -259,7 +259,8 @@ auto comp::generators::holds_comptime_only(const types::type& type) const -> boo
 }
 
 auto comp::generators::settle_on_demand(instance& fn) -> void {
-    const auto& gen{*fn.generator};
+    auto& gen{*fn.generator};
+    gen.body.emplace(fn);
     gen.frame->get_data().as<types::frame_t>().storage->on_demand = [&c = c_, &fn] {
         auto& frame{*fn.generator->frame};
         if (!fn.analyzed) { DISCARD(c.analyze_body(fn)); }
@@ -840,6 +841,8 @@ auto generators::builtin_resume(gsl::span<const ref> args, const source& src) ->
             given, *wanted[i], src, {.what = use_site::kind::ARGUMENT, .arg_index = i + 2}))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
+    // Nothing else may have asked for it, as where only the frame's type is named
+    if (gen->body) { a_.comp_.request_body(*gen->body); }
     const auto resumed{a_.builder_.emit_call(gen->resume_symbol, std::move(values), *gen->resumed)};
     ASSERT(resumed, "a resume gives what the frame's body hands back");
     return operand{gir::value{*resumed, *gen->resumed}};

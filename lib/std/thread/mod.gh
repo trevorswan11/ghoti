@@ -731,12 +731,12 @@ pub const SpawnError = enum : u8 {
         ///   `scope` call. Locals of its body are gone before the scope joins.
         /// - The returned handle can join the thread early; dropping it leaves the join to the
         ///   scope.
-        pub const spawn = fn<'s>(
+        pub const spawn = fn<'s, 'f>(
             &'s mut self,
             f: impl Fn(): auto,
             config: SpawnConfig = .{},
-        ): std.Result(ScopedThread<'s>(std.meta.return_type(@TypeOf(f))), SpawnError) where
-            @TypeOf(f): std.Send + 'env,
+        ): std.Result(ScopedThread<'s, 'f>(std.meta.return_type(@TypeOf(f))), SpawnError) where
+            @TypeOf(f): std.Send + 'env + 'f,
             std.meta.return_type(@TypeOf(f)): std.Send {
             let thread = start(self.allocator, move f, config)?;
             let header = ^mut thread.shared.header;
@@ -764,7 +764,8 @@ pub const SpawnError = enum : u8 {
     /// Handle to a thread spawned inside a `Scope`, returning `R`.
     ///
     /// Belongs to the calling thread and to `'s`, the scope that joins it, which it can't outlive.
-    @[move_only] pub const ScopedThread = fn<'s>(comptime R: type): type {
+    /// `'f` is what the thread borrows, which nothing else may use as it writes it until `join`.
+    @[move_only] pub const ScopedThread = fn<'s, 'f>(comptime R: type): type {
         return struct {
             shared: ^mut Shared(R),
 

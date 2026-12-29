@@ -120,6 +120,8 @@ struct generator_info {
     frame_kind kind{frame_kind::GEN};
     // Its body drops its parameters when it is cancelled before its first step
     bool drops_at_start{false};
+    // The function whose body its frame runs
+    stdx::option<instance&> body{};
     // A closure over compile-time memory makes it, so no program ever resumes one
     bool only_comptime{false};
 };
@@ -139,6 +141,24 @@ struct literal_borrows {
     std::vector<std::vector<u32>> returned;
     // The captures it writes to, and the region of what each may keep
     std::vector<std::pair<u32, u32>> kept;
+};
+
+// What a body calls and which globals it names, for what another thread may reach through it
+struct body_reach {
+    struct call {
+        gsl::not_null<instance*> to;
+        source                   at;
+    };
+
+    struct global {
+        std::string_view            symbol;
+        gsl::not_null<types::type*> type;
+        bool                        is_mutable; // whether it is declared `let mut`
+        source                      at;
+    };
+
+    std::vector<call>   calls;
+    std::vector<global> globals;
 };
 
 // A function given to a parameter that lends some of its own arguments for one call at a time
@@ -217,6 +237,8 @@ struct instance {
     stdx::option<instance&> wraps{};
     // Written in a body, so its own body can say what its signature leaves out
     bool is_literal{false};
+    // What its body reaches, once it is checked
+    stdx::option<body_reach> reach{};
     // What the body of such a one was found to do with what its parameters borrow
     stdx::option<literal_borrows> borrows{};
 };

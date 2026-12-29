@@ -719,6 +719,10 @@ auto analyzer::field_ptr(inst_id          inst,
         }
 
         if (const auto g{member.as_opt<global_ref>()}) {
+            if (gir_fn_) {
+                used_globals_.emplace_back<body_reach::global>(
+                    {g->symbol, g->type, g->is_mutable, src});
+            }
             return global_place(g->symbol, *g->type, true);
         }
 

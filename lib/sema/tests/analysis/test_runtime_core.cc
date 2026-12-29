@@ -83,4 +83,12 @@ TEST_CASE("Operands without a common type are reported") {
     CHECK(codes == std::vector{sema::error::NO_PEER_TYPE});
 }
 
+TEST_CASE("Resuming a generator that nothing calls still gives it a body") {
+    const auto gir{
+        helpers::analyzed_gir("const items = gen fn(): u32 { yield 1; }; "
+                              "const f = fn(from: &mut @TypeOf(items())): builtin.Option(u32) "
+                              "{ return from.next(); };")};
+    CHECK(contains(gir, "fn items.resume.0("));
+}
+
 } // namespace ghoti::tests

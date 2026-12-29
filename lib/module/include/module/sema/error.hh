@@ -213,6 +213,8 @@ enum class error : u8 {
     UNDECLARED_OUTLIVES,
     MISSING_REGION,
     UNMARKED_INVALIDATES,
+    LENT_TO_THREAD,
+    RACY_GLOBAL,
 };
 
 using diagnostic  = diagnostic<error>;

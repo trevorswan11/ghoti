@@ -50,6 +50,11 @@ inline constexpr std::array WARNINGS{
     warning_info{error::UNMARKED_INVALIDATES,
                  "regions",
                  "a function that ends borrows of what an argument holds and doesn't say so"},
+    warning_info{
+        error::LENT_TO_THREAD, "regions", "a use of what another thread was lent and may be using"},
+    warning_info{error::RACY_GLOBAL,
+                 "regions",
+                 "a mutable global that code given to another thread reaches"},
 };
 
 // The family that stands for every warning

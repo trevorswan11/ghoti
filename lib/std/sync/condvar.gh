@@ -212,18 +212,23 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
         let mut waiting: std.ArrayList(std.Thread(void)) =
             .with_capacity(testing.allocator, WAITERS)?;
         for (0..WAITERS) |_| {
-            waiting.push_assume_capacity(std.thread.spawn(
-                testing.allocator,
-                fn(): void {
-                    gate.lock();
-                    while (!open) {
-                        opened.wait_raw(&gate);
-                    }
-                    passed += 1;
-                    gate.unlock();
-                },
-                .{ .stack_size = 64 * 1024 },
-            ).unwrap());
+            waiting.push_assume_capacity(
+                // A bare lock says nothing of what it guards, so they are reached by pointer
+                std.thread.spawn(
+                    testing.allocator,
+                    fn(): void {
+                        let is_open = ^open;
+                        let through = ^mut passed;
+                        gate.lock();
+                        while (!*is_open) {
+                            opened.wait_raw(&gate);
+                        }
+                        *through += 1;
+                        gate.unlock();
+                    },
+                    .{ .stack_size = 64 * 1024 },
+                ).unwrap(),
+            );
         }
         std.time.sleep(.from_millis(5));
         gate.lock();

@@ -789,9 +789,9 @@ pub const Run = struct<'env> {
     ///
     /// - As with `std.thread.Scope`, `f` may borrow values declared outside `explore`, but not
     ///   locals of the `explore` body.
-    /// - The thread runs only when chosen by the scheduler.
-    pub const spawn = fn(&mut self, f: impl Fn(): void): VirtualThread where
-        @TypeOf(f): std.Send + 'env {
+    /// - The thread runs only when chosen by the scheduler, one at a time, so `f` needn't be
+    ///   `Send`, and threads may share what they write.
+    pub const spawn = fn(&mut self, f: impl Fn(): void): VirtualThread where @TypeOf(f): 'env {
         self.shared.record(me, .spawn);
         return .{ .id = self.shared.add(move f) };
     };
@@ -805,7 +805,7 @@ let mut workers_run: ^mut Run = nullptr;
 pub const VirtualWorkers = struct {
     /// Binds `VirtualWorkers` to `run` for subsequent worker spawns.
     pub const attach = fn(run: &mut Run): void {
-        workers_run = ^mut *run;
+        *^mut workers_run = ^mut *run;
     };
 };
 
@@ -819,7 +819,7 @@ impl std.thread.Workers for VirtualWorkers {
         _: std.Option([]u8),
         _: usize,
     ): std.Option(Handle) {
-        return .some(workers_run.spawn(fn(): void |entry| {
+        return .some((*^mut workers_run).spawn(fn(): void |entry| {
             let run = entry.run;
             run(entry.at);
         }));

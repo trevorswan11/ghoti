@@ -170,7 +170,11 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
 ///   the task runs to completion. One of the two has to be called.
 /// - Calling `join` from a pool worker cooperatively runs other queued tasks while waiting.
 /// - A panic inside the task aborts the process.
-@[must_release] pub const TaskOver = fn(comptime R: type, comptime B: type): type where B: Backend {
+///
+/// It belongs to `'s`, the scope or the pool that runs it. `'f` is what the task borrows, which
+/// nothing else may use as it writes it until `join`.
+@[must_release]
+pub const TaskOver = fn<'s, 'f>(comptime R: type, comptime B: type): type where B: Backend {
     return struct {
         shared: ^mut Shared(R, B),
 
@@ -189,7 +193,7 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
         };
 
         /// Releases the handle while allowing the task to run to completion.
-        pub const detach = fn(self): void {
+        pub const detach = fn(self): void where 'f: 's {
             self.shared.job.release();
         };
 
@@ -231,7 +235,7 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
 
         /// Task handle type returned by `spawn` for a closure returning `R`.
         pub const Task = fn(comptime R: type): type {
-            return TaskOver(R, B);
+            return TaskOver<'static, 'static>(R, B);
         };
 
         /// Active or retired worker record awaiting join.
@@ -420,11 +424,11 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
 
             /// Allocates a task packet for `f` and enqueues it, incrementing `pending` if
             /// non-null.
-            const spawn = fn(
+            const spawn = fn<'s, 'f>(
                 &self,
                 f: impl Fn(): auto,
                 pending: ^B.Word,
-            ): std.Result(TaskOver(std.meta.return_type(@TypeOf(f)), B), PoolError) {
+            ): std.Result(TaskOver<'s, 'f>(std.meta.return_type(@TypeOf(f)), B), PoolError) {
                 const F = @TypeOf(f);
                 const R = std.meta.return_type(F);
                 let packet = match (self.allocator.create(Packet(F, R, B))) {
@@ -472,11 +476,11 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
             ///
             /// - `f` and its return value must be `Send`, and may borrow anything declared outside
             ///   the `scope` call. Locals of its body are gone before the scope waits.
-            pub const spawn = fn(
-                &mut self,
+            pub const spawn = fn<'s, 'f>(
+                &'s mut self,
                 f: impl Fn(): auto,
-            ): std.Result(TaskOver(std.meta.return_type(@TypeOf(f)), B), PoolError) where
-                @TypeOf(f): std.Send + 'env,
+            ): std.Result(TaskOver<'s, 'f>(std.meta.return_type(@TypeOf(f)), B), PoolError) where
+                @TypeOf(f): std.Send + 'env + 'f,
                 std.meta.return_type(@TypeOf(f)): std.Send {
                 return self.core.spawn(move f, ^self.pending);
             };
@@ -532,9 +536,10 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
         pub const spawn = fn(
             &self,
             f: impl Fn(): auto,
-        ): std.Result(Task(std.meta.return_type(@TypeOf(f))), PoolError) where
-            @TypeOf(f): std.Send + 'static,
-            std.meta.return_type(@TypeOf(f)): std.Send {
+        ): std.Result(
+            TaskOver<'static, 'static>(std.meta.return_type(@TypeOf(f)), B),
+            PoolError,
+        ) where @TypeOf(f): std.Send + 'static, std.meta.return_type(@TypeOf(f)): std.Send {
             return self.core.spawn(move f, nullptr);
         };
 
@@ -657,7 +662,7 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
 
     /// Handle to a task submitted to a `Pool` returning `R`.
     pub const Task = fn(comptime R: type): type {
-        return TaskOver(R, std.sync.OsBackend);
+        return TaskOver<'static, 'static>(R, std.sync.OsBackend);
     };
 
     test Pool "runs what it is handed and gives each result to its handle" {
@@ -821,8 +826,7 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
         let doubled = pool.scope(fn(
             s: &mut Pool.Scope,
         ): std.Result(u64, PoolError) |&mut sums, &total| {
-            for (0..PARTS) |part| {
-                let slot = &mut sums[part];
+            for (sums[..], 0..) |&mut slot, part| {
                 (s.spawn(fn(): void |mut slot, &total, part| {
                     for (0..EACH) |i| {
                         slot += i + part;
@@ -946,8 +950,7 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
                     return;
                 }
                 pool.scope(fn(s: &mut Virtual.Scope): void |&mut left| {
-                    for (0..2) |i| {
-                        let slot = &mut left[i];
+                    for (left[..]) |&mut slot| {
                         let made_task = s.spawn(fn(): void |mut slot| {
                             explorer.pause();
                             slot = 1;

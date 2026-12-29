@@ -321,8 +321,9 @@ test SpinBackend "makes of the mutex a lock that spins" {
                         for (0..EACH) |_| {
                             guarded.lock();
 
-                            let seen = tally;
-                            tally = seen + 1;
+                            let at = ^mut tally;
+                            let seen = *at;
+                            *at = seen + 1;
                             guarded.unlock();
                         }
                     },
@@ -479,8 +480,9 @@ test SpinBackend "makes of the mutex a lock that spins" {
                 fn(): void {
                     for (0..EACH) |_| {
                         spun.lock();
-                        let seen = tally;
-                        tally = seen + 1;
+                        let at = ^mut tally;
+                        let seen = *at;
+                        *at = seen + 1;
                         spun.unlock();
                     }
                 },

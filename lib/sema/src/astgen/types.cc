@@ -1003,7 +1003,9 @@ auto generator::lower_function(ast::node_id                             id,
         // A type constructor's regions belong to the type it makes, which may only hold pointers
         const bool makes_type{fn.explicit_return_type.get_token_type() ==
                               syntax::token_type_t::TYPE_TYPE};
-        if (!makes_type) { report_unused_regions(regions.scope); }
+        // A wrapper for defaults repeats the list, and names only some of it
+        const bool stands_in{decl && ast::wrapped_name(name_of(decl->name)).has_value()};
+        if (!makes_type && !stands_in) { report_unused_regions(regions.scope); }
     }
     in_field_type_ = outer_field;
 
