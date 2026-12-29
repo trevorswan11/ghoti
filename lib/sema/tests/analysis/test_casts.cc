@@ -599,7 +599,7 @@ TEST_CASE("Implicit reference type construction via declaration is rejected") {
 
 TEST_CASE("Explicit reference construction in struct field initialization") {
     helpers::expect_accepted(R"(
-        const RefHolder = struct { r: &i32 };
+        const RefHolder = struct<'r> { r: &'r i32 };
         const val: i32 = 10;
         const h = RefHolder{ .r = &val };
     )");

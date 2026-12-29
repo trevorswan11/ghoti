@@ -66,10 +66,10 @@ TEST_CASE("a field whose default is a null pointer keeps it") {
 TEST_CASE("a reflected default is read where the program runs, behind its erased pointer") {
     CHECK(helpers::compile_and_run(R"(
         const P = struct { x: i32, y: i64 };
-        const S = struct {
+        const S = struct<'r> {
             a: i32,
             b: i32 = 7,
-            c: []u8 = "hello",
+            c: []'r u8 = "hello",
             d: P = .{ .x = 3, .y = 40 },
             n: [3]u8 = .{ 1, 2, 3 },
         };

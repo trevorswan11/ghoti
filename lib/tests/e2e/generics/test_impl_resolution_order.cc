@@ -419,7 +419,7 @@ TEST_CASE("A second impl of the same interface still inherits its default method
     constexpr std::string_view early_gh{R"(
         import "reader.gh" as reader;
         import "res.gh" as res;
-        pub const Early = struct { pub data: []mut u8, pub pos: usize = 0 };
+        pub const Early = struct<'r> { pub data: []'r mut u8, pub pos: usize = 0 };
         impl reader.Reader for Early {
             const Error = u8;
             pub const read = fn(&mut self, buf: []mut u8): res.Result(usize, Error) {
@@ -437,7 +437,7 @@ TEST_CASE("A second impl of the same interface still inherits its default method
             import "reader.gh" as reader;
             import "res.gh" as res;
 
-            const Late = struct { pub data: []mut u8, pub pos: usize = 0 };
+            const Late = struct<'r> { pub data: []'r mut u8, pub pos: usize = 0 };
             impl reader.Reader for Late {
                 const Error = u8;
                 pub const read = fn(&mut self, buf: []mut u8): res.Result(usize, Error) {

@@ -25,7 +25,6 @@
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
 #include "sema/analysis/instance.hh"
-#include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
@@ -311,9 +310,7 @@ auto settle(flow_state& state, const slot_loans& yielded = {}) -> void {
 // Walks a function's analyzed body in order, tracking which borrows each local may carry
 class borrow_check {
   public:
-    explicit borrow_check(analyzer& a) noexcept
-        : a_{a}, mod_{a.mod()}, regions_{a.comp_},
-          level_{a.comp_.ctx().warnings.of(sema::error::BORROW_OUTLIVED)} {}
+    explicit borrow_check(analyzer& a) noexcept : a_{a}, mod_{a.mod()}, regions_{a.comp_} {}
 
     auto run(gsl::span<const inst_id> body) -> void {
         path_state in;
@@ -332,6 +329,8 @@ class borrow_check {
         std::vector<shape>                         either{}; // what each path gave
         // Whether nothing tells which slot each of `loans` is in
         bool merged{false};
+        // The closure it is, whose captures a `dyn Fn` made of it points at
+        stdx::option<ref> closure{};
     };
 
     struct walked {
@@ -716,12 +715,8 @@ class borrow_check {
             const bool lent{given.type && !given.type->is_constant() &&
                             given.type->get_kind() == types::type_kind::REFERENCE};
             if (!lent || given.ends_contents || !unmarked_.insert(base.root).second) { continue; }
-            if (a_.comp_.ctx().warnings.of(sema::error::UNMARKED_INVALIDATES) ==
-                sema::warning_level::ALLOW) {
-                continue;
-            }
             const auto name{a_.record(base.root).str_field()};
-            a_.comp_.report_warning(
+            a_.comp_.report_borrow(
                 a_.u_,
                 mod_.src_of(at),
                 sema::error::UNMARKED_INVALIDATES,
@@ -839,6 +834,11 @@ class borrow_check {
         case tag::load: return place_of(mod_.data_of(*inst).un.operand);
         default:        break;
         }
+        // Each mention of a mutable global is the same one
+        if (const auto global{a_.mutable_globals_.find(*inst)};
+            global != a_.mutable_globals_.end()) {
+            inst = globals_.try_emplace(global->second, *inst).first->second;
+        }
         std::vector<stdx::option<u32>> slots;
         for (u32 i{0}; i < slot_count(*type); ++i) { slots.emplace_back(i); }
         return lent_place{.type  = type.get(),
@@ -870,6 +870,16 @@ class borrow_check {
         const auto kind{type.get_kind()};
         return (kind != types::type_kind::REFERENCE && kind != types::type_kind::SLICE) ||
                !type.is_constant();
+    }
+
+    // Whether `root` outlives the body, as what a closure captured and a global do
+    [[nodiscard]] auto is_outer(inst_id root) const -> bool {
+        return mod_.tag_of(root) == tag::capture || a_.mutable_globals_.contains(root);
+    }
+
+    // Whether `root` has a name to show, which a temporary doesn't
+    [[nodiscard]] auto is_named(inst_id root) const -> bool {
+        return is_local(mod_.tag_of(root)) || is_outer(root);
     }
 
     // What a capture that is a borrow refers to lives further out, and is told apart by a loan
@@ -937,7 +947,7 @@ class borrow_check {
             }
             return out;
         }
-        const bool  captured{mod_.tag_of(own.root) == tag::capture};
+        const bool captured{is_outer(own.root)};
         // A temporary lives as long as what it is lent to needs
         if ((!captured && !ends(own.root)) || (p.through && !p.payload)) { return out; }
         const auto key{(u64{std::to_underlying(at)} << 32U) | part};
@@ -1010,18 +1020,17 @@ class borrow_check {
         if (by.region || by.through) { return false; }
         const auto mine{declared_at(lent.of.root)};
         const auto theirs{declared_at(by.of.root)};
-        return mine && theirs && *mine < *theirs;
+        return mine && theirs && *mine <= *theirs;
     }
 
     auto report_kept(u32 id, const keeping& how) -> void {
-        if (level_ == sema::warning_level::ALLOW || !reported_.insert(id).second) { return; }
+        if (!reported_.insert(id).second) { return; }
         const auto&                  lent{loans_[id]};
         const auto&                  by{loans_[how.by]};
         const auto                   shown{[&](const loan& of) {
             const auto& places{of.contents && !of.places.empty() ? of.places.front() : of.of};
-            const auto  t{mod_.tag_of(places.root)};
-            return is_local(t) || t == tag::capture ? fmt::format("`{}`", name_at(places.root))
-                                                    : std::string{"a temporary"};
+            return is_named(places.root) ? fmt::format("`{}`", name_at(places.root))
+                                         : std::string{"a temporary"};
         }};
         std::vector<diagnostic_note> notes;
         notes.emplace_back(a_.comp_.located_note(
@@ -1030,7 +1039,7 @@ class borrow_check {
             notes.emplace_back(
                 a_.comp_.located_note(a_.u_, mod_.src_of(gone->second.at), "and it ends here"));
         }
-        a_.comp_.report_warning(
+        a_.comp_.report_borrow(
             a_.u_,
             mod_.src_of(how.at),
             lent.region ? sema::error::UNDECLARED_OUTLIVES : sema::error::BORROW_OUTLIVED,
@@ -1142,7 +1151,7 @@ class borrow_check {
         for (const auto& borrow : p.via) { use(at, borrow); }
     }
     // Whether what is lent by `lent` may be reached at one of `bases`
-    [[nodiscard]] auto meets(const loan& lent, gsl::span<const place_base> bases) const -> bool {
+    [[nodiscard]] static auto meets(const loan& lent, gsl::span<const place_base> bases) -> bool {
         return std::ranges::any_of(bases, [&](const place_base& base) {
             const auto shared{[&](const place_base& place) {
                 return place.root == base.root && overlaps(place.path, base.path);
@@ -1341,7 +1350,7 @@ class borrow_check {
         case tag::ret:
             // A failure carries nothing of what its `errdefer`s freed
             if (failing_ && as_inst(d.un.operand) == failing_) { return false; }
-            return_loans(inst, loans_of(d.un.operand));
+            return_loans(inst, returned(inst, d.un.operand));
             check_result(inst, d.un.operand);
             note_returned(inst, d.un.operand);
             return false;
@@ -1392,7 +1401,7 @@ class borrow_check {
             [&](gsl::span<const inst_id> nested) {
                 const auto before{state_};
                 auto       ended{walk(nested, before).state};
-                if (!leaves) { out = join(std::move(out), std::move(ended)); }
+                if (!leaves) { out = join(std::move(out), ended); }
                 state_ = before;
             });
         state_ = std::move(*out);
@@ -1556,7 +1565,34 @@ class borrow_check {
                 return found->second;
             }
         }
-        return {.loans = loans_of(r)};
+        const auto type{type_of(r)};
+        const auto closure{type ? closure_in(*type) : stdx::none};
+        const bool captures{closure && !closure->captures.empty()};
+        return {.loans = loans_of(r), .closure = captures ? stdx::option<ref>{r} : stdx::none};
+    }
+
+    // The closure a value of `type` is, which a capturing generic's type keeps behind it
+    [[nodiscard]] auto closure_in(const types::type& type) const
+        -> stdx::option<const types::closure_t&> {
+        const auto  generic{a_.comp_.closure_generic(type)};
+        const auto& env{generic && generic->env ? *generic->env->type : type};
+        return env.get_data().as_opt<types::closure_t>();
+    }
+
+    [[nodiscard]] static auto is_erased_fn(const types::type& type) -> bool {
+        const auto fn{type.get_data().as_opt<types::function>()};
+        return fn && fn->erased;
+    }
+
+    // Lends the closure `r` to the `dyn Fn` it becomes, a literal's own from the temporary it is
+    [[nodiscard]] auto lend_closure(ref r) -> loan_set {
+        const auto made{*as_inst(r)};
+        const auto p{place_of(r)};
+        if (p && p->bases.front().root != made) { return lend(*p, now_, ERASED_CLOSURE); }
+        const auto key{(u64{std::to_underlying(made)} << 32U) | ERASED_CLOSURE};
+        const auto [known, fresh]{loan_ids_.try_emplace(key, static_cast<u32>(loans_.size()))};
+        if (fresh) { loans_.emplace_back<loan>({.made = made, .of = {.root = made}}); }
+        return {known->second};
     }
 
     // What `given` carries once it is a `type`
@@ -1598,6 +1634,9 @@ class borrow_check {
             }
         }
         merge(given.merged ? adapt(given.loans, out.size()) : adapt_to(given.loans, type));
+        if (given.closure && is_erased_fn(type) && !out.empty()) {
+            add_loans(out.front(), lend_closure(*given.closure));
+        }
         return out;
     }
 
@@ -1705,6 +1744,17 @@ class borrow_check {
     }
 
     // The function's locals end as it returns, so nothing it gives may borrow from them
+    // What `given` lends, and what turning it into the result's type does
+    [[nodiscard]] auto returned(inst_id at, ref given) -> slot_loans {
+        auto out{loans_of(given)};
+        if (!a_.fn_->infers_return && !a_.fn_->generator) {
+            if (auto erased{all_of(value_for(at, given, *a_.fn_->return_type))}; !erased.empty()) {
+                out.emplace_back(std::move(erased));
+            }
+        }
+        return out;
+    }
+
     auto return_loans(inst_id at, const slot_loans& given) -> void {
         use(at, given);
         for (const auto id : all_of(given)) {
@@ -1739,10 +1789,11 @@ class borrow_check {
     }
 
     // A field or an `argument` given memory that ends before what its type says it is does
-    auto check_given(memory                of,
-                     const loan_set&       loans,
-                     stdx::option<inst_id> holder,
-                     stdx::option<source>  argument = stdx::none) -> void {
+    auto check_given(memory                      of,
+                     const loan_set&             loans,
+                     stdx::option<inst_id>       holder,
+                     const stdx::option<source>& argument = stdx::none,
+                     stdx::option<inst_id>       global   = stdx::none) -> void {
         const bool owned{of == memory::OWNED};
         const auto taken{owned ? sources_in(loans) : loan_set{}};
         for (const auto id : loans) {
@@ -1751,7 +1802,7 @@ class borrow_check {
             // A value's own memory may go back into it, and an argument may hand its over
             if (owned && (lent.region || (holder && *holder == lent.of.root))) { continue; }
             if (lent.region ? may_be_static(*lent.region) : lent.through) { continue; }
-            if (level_ == sema::warning_level::ALLOW || !reported_.insert(id).second) { continue; }
+            if (!reported_.insert(id).second) { continue; }
             const auto                   name{name_at(lent.of.root)};
             std::vector<diagnostic_note> notes;
             notes.emplace_back(a_.comp_.located_note(
@@ -1760,7 +1811,7 @@ class borrow_check {
             const bool unnameable{
                 lent.region && (sig_->regions[*lent.region].what == comp::region_term::kind::LOST ||
                                 sig_->regions[*lent.region].what == comp::region_term::kind::HELD)};
-            a_.comp_.report_warning(
+            a_.comp_.report_borrow(
                 a_.u_,
                 argument.value_or(mod_.src_of(now_)),
                 sema::error::UNDECLARED_OUTLIVES,
@@ -1768,14 +1819,29 @@ class borrow_check {
                                     "is given a borrow of `{}`; allocate it, or name a region for "
                                     "the field",
                                     name)
-                      : fmt::format("This lives as long as the program, by the {}'s `'static`, "
-                                    "and it is given what `{}` borrows, which may not{}",
-                                    argument ? "parameter" : "field",
-                                    name,
-                                    unnameable ? fmt::format("; ask for it, as in `where "
-                                                             "@TypeOf({}): 'static`",
-                                                             name)
-                                               : std::string{}),
+                : global && !lent.region
+                    ? fmt::format("This keeps a borrow of {} in the global `{}`, which outlives it",
+                                  is_named(lent.of.root) ? fmt::format("`{}`", name)
+                                                         : std::string{"a temporary"},
+                                  name_at(*global))
+                : global
+                    ? fmt::format("This keeps what `{}` borrows in the global `{}`, which lives as "
+                                  "long as the program, and `{}` may not{}",
+                                  name,
+                                  name_at(*global),
+                                  name,
+                                  unnameable ? fmt::format("; ask for it, as in `where "
+                                                           "@TypeOf({}): 'static`",
+                                                           name)
+                                             : std::string{})
+                    : fmt::format("This lives as long as the program, by the {}'s `'static`, "
+                                  "and it is given what `{}` borrows, which may not{}",
+                                  argument ? "parameter" : "field",
+                                  name,
+                                  unnameable ? fmt::format("; ask for it, as in `where "
+                                                           "@TypeOf({}): 'static`",
+                                                           name)
+                                             : std::string{}),
                 std::move(notes),
                 static_fixes(owned ? stdx::none : lent.region));
         }
@@ -1842,9 +1908,9 @@ class borrow_check {
                 std::ranges::any_of(wanted, [&](u32 to) { return sig_->flows(region, to); })) {
                 continue;
             }
-            if (level_ == sema::warning_level::ALLOW || !reported_.insert(id).second) { return; }
+            if (!reported_.insert(id).second) { return; }
             const auto name{name_at(place.root)};
-            a_.comp_.report_warning(
+            a_.comp_.report_borrow(
                 a_.u_,
                 mod_.src_of(at),
                 sema::error::UNDECLARED_OUTLIVES,
@@ -1924,7 +1990,14 @@ class borrow_check {
 
     // What is written where a parameter's caller sees it has to live as long as its signature says
     auto check_kept(inst_id at, const lent_place& p, const slot_loans& loans) -> void {
-        if (!sig_ || !p.through || p.raw) { return; }
+        if (p.raw) { return; }
+        for (const auto& base : p.bases) {
+            if (!a_.mutable_globals_.contains(base.root)) { continue; }
+            for (const auto& slot : loans) {
+                check_given(memory::STATIC, slot, stdx::none, stdx::none, base.root);
+            }
+        }
+        if (!sig_ || !p.through) { return; }
         for (const auto& base : p.bases) {
             const auto param{params_.find(base.root)};
             if (param == params_.end()) { continue; }
@@ -2079,14 +2152,22 @@ class borrow_check {
     auto capture(inst_id inst) -> void {
         auto rec{a_.record(inst)};
         rec.skip_ref();
+        const auto made{type_of(inst_ref(inst))};
+        const auto closure{made ? closure_in(*made) : stdx::none};
         slot_loans out;
         for (u32 i{0}, count{rec.count()}; i < count; ++i) {
             const auto captured{*rec.ref_field()};
             const auto how{rec.u32_field()};
-            rec.skip_str();
+            const auto name{rec.str_field()};
             const auto p{place_of(captured)};
             if (!p) { continue; }
-            const bool lent{(how & (flags::CAPTURE_BY_REF | flags::CAPTURE_SHARED)) != 0};
+            // A generic that captures is borrowed to be called, which only the closure's type says
+            const bool called{
+                closure && std::ranges::any_of(closure->captures, [&](const auto& capture) {
+                    return capture.name == name && capture.captured_type->is_generic_value() &&
+                           capture.mode == types::capture_mode::MUT_REF;
+                })};
+            const bool lent{called || (how & (flags::CAPTURE_BY_REF | flags::CAPTURE_SHARED)) != 0};
             const bool writes{(how & flags::CAPTURE_BY_REF) != 0};
             touch(inst, *p, writes);
             const auto loans{lent ? borrowed(inst, *p, i) : use_place_value(inst, *p)};
@@ -2263,9 +2344,10 @@ class borrow_check {
                              !sig->params[index].slots.front().is_mutable};
             args.emplace_back(argument_of(inst, arg, static_cast<u32>(index), lent, false, reads));
             args.back().written = a_.arg_src(a_.src_of(inst), position++);
-            // A literal is laid out as the type its parameter has
+            // A literal is laid out as the type its parameter has, as what becomes a `dyn Fn` is
             const bool typed{sig && index < sig->params.size() && sig->params[index].type};
-            if (typed && as_inst(arg) && shapes_.contains(*as_inst(arg))) {
+            if (typed && as_inst(arg) &&
+                (shapes_.contains(*as_inst(arg)) || is_erased_fn(*sig->params[index].type))) {
                 args.back().loans = laid_out(shape_of(arg), *sig->params[index].type);
             }
         }
@@ -2562,7 +2644,6 @@ class borrow_check {
                               const comp::signature_regions& sig,
                               gsl::span<const ref>           written,
                               usize                          skipped) -> void {
-        if (level_ == sema::warning_level::ALLOW) { return; }
         for (usize i{0}; i < written.size() && i + skipped < sig.params.size(); ++i) {
             const auto given{literal_at(written[i])};
             if (!given) { continue; }
@@ -3021,7 +3102,7 @@ class borrow_check {
         std::vector<stdx::option<inst_id>> items;
         for (usize taken{1}; const auto walked_over : iterables) {
             const auto range{as_inst(walked_over)};
-            const bool named{!(range && mod_.tag_of(*range) == tag::range) &&
+            const bool named{(!range || mod_.tag_of(*range) != tag::range) &&
                              taken < cursors.size()};
             items.emplace_back(named ? stdx::option<inst_id>{cursors[taken]} : stdx::none);
             if (named) { taken += 2; }
@@ -3105,7 +3186,7 @@ class borrow_check {
                            inst_id                  at,
                            stdx::option<inst_id>    keeper,
                            const comp::region_term& wanted) -> void {
-        if (level_ == sema::warning_level::ALLOW || !reported_.insert(id).second) { return; }
+        if (!reported_.insert(id).second) { return; }
         const auto& lent{loans_[id]};
         const auto  name{name_at(lent.of.root)};
         const auto  to{keeper ? name_at(*keeper) : std::string{}};
@@ -3135,20 +3216,22 @@ class borrow_check {
                 fixes.emplace_back(std::move(*fix));
             }
         }
-        a_.comp_.report_warning(a_.u_,
-                                mod_.src_of(at),
-                                lent.region ? sema::error::UNDECLARED_OUTLIVES
-                                            : sema::error::BORROW_OUTLIVED,
-                                std::move(message),
-                                std::move(notes),
-                                std::move(fixes));
+        a_.comp_.report_borrow(a_.u_,
+                               mod_.src_of(at),
+                               lent.region ? sema::error::UNDECLARED_OUTLIVES
+                                           : sema::error::BORROW_OUTLIVED,
+                               std::move(message),
+                               std::move(notes),
+                               std::move(fixes));
     }
 
     // The name a local, a parameter or a capture is written with
     [[nodiscard]] auto name_at(inst_id root) const -> std::string {
-        if (mod_.tag_of(root) != tag::capture) { return std::string{a_.record(root).str_field()}; }
+        if (is_local(mod_.tag_of(root))) { return std::string{a_.record(root).str_field()}; }
+        // A member's mention starts at its `.`
         const auto at{a_.comp_.span_of(a_.u_, mod_.src_of(root))};
-        return std::string{a_.u_.source->source_between(at.start, at.end)};
+        const auto written{a_.u_.source->source_between(at.start, at.end)};
+        return std::string{written.starts_with('.') ? written.substr(1) : written};
     }
 
     // The name `term` is written with, without its `'`
@@ -3194,14 +3277,62 @@ class borrow_check {
             *a_.u_.source, sites, name, fresh ? stdx::option<sema::region_list>{list} : stdx::none);
     }
 
+    // The fix that copies what the closure `made` captures by reference into it
+    [[nodiscard]] auto copy_fixes(inst_id made) const -> std::vector<diagnostic_fix> {
+        const auto node{mod_.tag_of(made) == tag::closure ? mod_.src_of(made).as_opt<ast::node_id>()
+                                                          : stdx::none};
+        const auto type{type_of(inst_ref(made))};
+        const auto closure{type ? closure_in(*type) : stdx::none};
+        const auto& tree{a_.u_.source->ast};
+        const auto  fn{node ? tree.get_as_opt<ast::function_expr>(*node) : stdx::none};
+        if (!closure || !fn || !fn->body) { return {}; }
+
+        // Copying only some would leave the closure borrowing
+        std::vector<fix_edit> edits;
+        std::string           names;
+        std::string           unlisted;
+        for (const auto& capture : closure->captures) {
+            const bool written{capture.mode == types::capture_mode::MUT_REF};
+            if (!written && capture.mode != types::capture_mode::REF) { continue; }
+            // A capturing generic is borrowed mutably only to be called, which a plain copy can be
+            const bool keeps_writes{written && !capture.captured_type->is_generic_value()};
+            const auto copy{fmt::format("{}{}", keeps_writes ? "mut " : "", capture.name)};
+            names += fmt::format("{}'{}'", names.empty() ? "" : ", ", capture.name);
+            const auto listed{std::ranges::find_if(fn->captures, [&](const auto& entry) {
+                return tree.get_as<ast::identifier_expr>(entry.name).name == capture.name;
+            })};
+            if (listed == fn->captures.end()) {
+                unlisted += fmt::format("{}{}", unlisted.empty() ? "" : ", ", copy);
+            } else {
+                edits.emplace_back(copy_capture_edit(tree, *listed, copy));
+            }
+        }
+        if (names.empty()) { return {}; }
+        if (!unlisted.empty()) { edits.emplace_back(add_capture_edit(tree, *fn, unlisted)); }
+        return {
+            {.title = fmt::format("Copy {} into the closure", names), .edits = std::move(edits)}};
+    }
+
     auto report(u32 id, inst_id at, stdx::option<ending> how) -> void {
-        if (level_ == sema::warning_level::ALLOW || !reported_.insert(id).second) { return; }
+        if (!reported_.insert(id).second) { return; }
         const auto& lent{loans_[id]};
         if (lent.contents) { return report_contents(lent, at, *how); }
-        const bool  temporary{!is_local(mod_.tag_of(lent.of.root))};
-        const auto  name{temporary ? std::string{"the temporary"}
-                                   : fmt::format("`{}`", a_.record(lent.of.root).str_field())};
-        auto        message{[&] {
+        const bool                   temporary{!is_named(lent.of.root)};
+        const auto                   name{temporary ? std::string{"the temporary"}
+                                                    : fmt::format("`{}`", name_at(lent.of.root))};
+        auto                         message{[&] {
+            const bool closure{mod_.tag_of(lent.made) == tag::closure};
+            if (!how && closure && lent.of.root == lent.made) {
+                return std::string{
+                    "This returns a `dyn Fn` of a closure, which borrows what the closure captured "
+                    "and ends with the function; return the closure by its own type, as an `auto` "
+                    "result does"};
+            }
+            if (!how && closure) {
+                return fmt::format("This returns a borrow of {0}, which ends with the function; "
+                                   "list {0} in the closure's capture clause to copy it",
+                                   name);
+            }
             if (!how) {
                 return fmt::format("This returns a borrow of {}, which ends with the function; "
                                    "return the value itself, or borrow from an argument",
@@ -3254,26 +3385,22 @@ class borrow_check {
                 mod_.src_of(lent.of.root),
                 fmt::format("{} is {} here", name, temporary ? "made" : "declared")));
         }
-        a_.comp_.report_warning(a_.u_,
-                                mod_.src_of(at),
-                                sema::error::BORROW_OUTLIVED,
-                                std::move(message),
-                                std::move(notes),
-                                temporary && how ? let_fixes(lent.of.root, how->at)
-                                                 : std::vector<diagnostic_fix>{});
+        a_.comp_.report_borrow(a_.u_,
+                               mod_.src_of(at),
+                               sema::error::BORROW_OUTLIVED,
+                               std::move(message),
+                               std::move(notes),
+                               temporary && how ? let_fixes(lent.of.root, how->at)
+                                                : copy_fixes(lent.made));
     }
 
     auto report_lent(u32 id, inst_id at, const lending& how) -> void {
-        if (a_.comp_.ctx().warnings.of(sema::error::LENT_TO_THREAD) == sema::warning_level::ALLOW ||
-            !reported_lent_.insert(id).second) {
-            return;
-        }
+        if (!reported_lent_.insert(id).second) { return; }
         const auto& lent{loans_[id]};
-        const bool  named{is_local(mod_.tag_of(lent.of.root)) ||
-                          mod_.tag_of(lent.of.root) == tag::capture};
+        const bool  named{is_named(lent.of.root)};
         const auto  name{named ? fmt::format("`{}`", name_at(lent.of.root)) : "this"};
         const bool  again{how.at == at};
-        a_.comp_.report_warning(
+        a_.comp_.report_borrow(
             a_.u_,
             mod_.src_of(at),
             sema::error::LENT_TO_THREAD,
@@ -3292,7 +3419,7 @@ class borrow_check {
 
     auto report_contents(const loan& lent, inst_id at, const ending& how) -> void {
         if (how.why == ending_kind::FREED) {
-            return a_.comp_.report_warning(
+            return a_.comp_.report_borrow(
                 a_.u_,
                 mod_.src_of(at),
                 sema::error::BORROW_OUTLIVED,
@@ -3300,12 +3427,11 @@ class borrow_check {
                 {a_.comp_.located_note(a_.u_, mod_.src_of(lent.made), "It is allocated here"),
                  a_.comp_.located_note(a_.u_, mod_.src_of(how.at), "and freed here")});
         }
-        const auto  named{std::ranges::find_if(lent.places, [&](const place_base& place) {
-            return is_local(mod_.tag_of(place.root));
-        })};
+        const auto  named{std::ranges::find_if(
+            lent.places, [&](const place_base& place) { return is_named(place.root); })};
         std::string name;
         if (named != lent.places.end()) {
-            name = a_.record(named->root).str_field();
+            name = name_at(named->root);
             // The field that owns the memory says less than what it is a field of
             const auto steps{
                 gsl::span{named->path}.first(named->path.size() - (lent.exact ? 1 : 0))};
@@ -3317,7 +3443,7 @@ class borrow_check {
         }
         const auto shown{name.empty() ? std::string{"the value"} : fmt::format("`{}`", name)};
         const bool replaced{how.why == ending_kind::OVERWRITTEN};
-        a_.comp_.report_warning(
+        a_.comp_.report_borrow(
             a_.u_,
             mod_.src_of(at),
             sema::error::BORROW_OUTLIVED,
@@ -3365,14 +3491,14 @@ class borrow_check {
     // Parts of a loan's key: of memory the value owns, and of what a value holds
     static constexpr u32 OWN_PARTS{1U << 31U};
     static constexpr u32 CONTENTS{1U << 30U};
+    static constexpr u32 ERASED_CLOSURE{1U << 29U};
 
   private:
-    analyzer&           a_;
-    const module_t&     mod_;
-    comp::region_slots  regions_;
-    sema::warning_level level_;
-    path_state          state_;
-    std::vector<loan>   loans_;
+    analyzer&          a_;
+    const module_t&    mod_;
+    comp::region_slots regions_;
+    path_state         state_;
+    std::vector<loan>  loans_;
     // The function's own signature, and which of its parameters each `param` is
     stdx::option<const comp::signature_regions&> sig_;
     ankerl::unordered_dense::map<inst_id, usize> params_;
@@ -3399,6 +3525,8 @@ class borrow_check {
     ankerl::unordered_dense::set<inst_id> unmarked_;
     // What this body, of a function written in another, does with its parameters' borrows
     literal_borrows own_borrows_;
+    // The first mention of each mutable global, by its symbol
+    ankerl::unordered_dense::map<std::string_view, inst_id> globals_;
     // The first mention of each capture, by its slot
     ankerl::unordered_dense::map<u32, inst_id> captures_;
     // The parts `@[disjoint]` calls gave, by the call and its slot, then what each is part of
@@ -3409,15 +3537,12 @@ class borrow_check {
     ankerl::unordered_dense::set<u32> later_;
 };
 
-auto analyzer::check_borrows(gsl::span<const inst_id> body) -> void {
+auto analyzer::check_borrows(gsl::span<const inst_id> body, bool is_probe) -> void {
     PROFILE_FUNCTION();
-    if (comp_.ctx().warnings.of(sema::error::BORROW_OUTLIVED) == sema::warning_level::ALLOW) {
-        return;
-    }
     // A call that leaves defaults off is checked against the function itself
     if (fn_ && is_default_wrapper(*fn_)) { return; }
     borrow_check{*this}.run(body);
-    comp::races::note_body(*this);
+    if (!is_probe) { comp::races::note_body(*this); }
 }
 
 } // namespace ghoti::sema::analysis

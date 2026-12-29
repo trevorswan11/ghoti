@@ -8,7 +8,7 @@ TEST_CASE("@offsetOf agrees with where a field's address really is") {
     CHECK(helpers::compile_and_run(R"(
         const Ext = extern struct { a: u8, b: u32, c: u8, d: u64, e: [3]u8, f: u16 };
         const Packed = extern packed struct { a: u8, @[align(2)] b: u32, c: u64 };
-        const Plain = struct { a: u8, b: u64, c: u16, d: []u8, e: bool };
+        const Plain = struct<'r> { a: u8, b: u64, c: u16, d: []'r u8, e: bool };
 
         const at = fn(base: usize, field: usize): usize { return field - base; };
 

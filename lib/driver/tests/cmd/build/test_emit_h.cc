@@ -181,7 +181,7 @@ TEST_CASE("--emit-h declares the types exports name, in the order C needs them")
 const Node = extern struct {
     /// What it holds.
     value: c_int,
-    next: builtin.Option(&mut Node),
+    next: builtin.Option(&'static mut Node),
     owner: ^Tree,
 };
 
@@ -194,7 +194,7 @@ const Number = extern union { i: i64, f: f64 };
 const Flags = packed struct(u16) { lo: u8, hi: u8 };
 
 // Laid out ghoti's way, so C sees only that it exists
-const Session = struct { names: []u8 };
+const Session = struct { names: []'static u8 };
 
 export const grow = fn(_t: ^mut Tree, _n: Number, _f: Flags): Kind {
     return .plain;

@@ -722,6 +722,7 @@ auto analyzer::field_ptr(inst_id          inst,
             if (gir_fn_) {
                 used_globals_.emplace_back<body_reach::global>(
                     {g->symbol, g->type, g->is_mutable, src});
+                if (g->is_mutable) { mutable_globals_.insert_or_assign(inst, g->symbol); }
             }
             return global_place(g->symbol, *g->type, true);
         }

@@ -12,7 +12,6 @@
 #include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
-#include "sema/warnings.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::tests {
@@ -41,15 +40,13 @@ const scope = fn<'env>(
 let GLOBAL: i32 = 1;
 )"};
 
-[[nodiscard]] auto warned(std::string_view source) -> std::vector<error> {
+[[nodiscard]] auto raised(std::string_view source) -> std::vector<error> {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, fmt::format("{}{}\n", PRELUDE, source));
-    const auto found{helpers::diagnostics_of(
-        loader, helpers::TEST_FILENAME, {.regions_policy = sema::warning_level::WARN}, {})};
-    helpers::check_errors<sema::diagnostic>(found.errors);
+    const auto         found{helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {})};
     std::vector<error> codes;
-    for (const auto& warning : found.warnings) {
-        const auto code{warning.get_error()};
+    for (const auto& reported : found.errors) {
+        const auto code{reported.get_error()};
         if (code == error::BORROW_OUTLIVED || code == error::UNDECLARED_OUTLIVES) {
             codes.emplace_back(code);
         }
@@ -59,13 +56,13 @@ let GLOBAL: i32 = 1;
 
 auto refused(std::string_view body, error expected = error::UNDECLARED_OUTLIVES) -> void {
     CAPTURE(body);
-    CHECK(warned(fmt::format("pub const test_body = fn(p: &i32): void {{ _ = p; {} }};", body)) ==
+    CHECK(raised(fmt::format("pub const test_body = fn(p: &i32): void {{ _ = p; {} }};", body)) ==
           std::vector{expected});
 }
 
 auto accepted(std::string_view body) -> void {
     CAPTURE(body);
-    CHECK(warned(fmt::format("pub const test_body = fn(p: &i32): void {{ _ = p; {} }};", body))
+    CHECK(raised(fmt::format("pub const test_body = fn(p: &i32): void {{ _ = p; {} }};", body))
               .empty());
 }
 
@@ -85,7 +82,7 @@ TEST_CASE("A `'static` bound takes what lives as long as the program") {
 
 TEST_CASE("A function handing a parameter on asks for what the next one does") {
     const auto wraps{[](std::string_view signature) {
-        return warned(fmt::format("const go = fn{} {{ spawn(g); }}; "
+        return raised(fmt::format("const go = fn{} {{ spawn(g); }}; "
                                   "pub const run = fn(): void {{ go(fn(): void |at = &GLOBAL| {{ _ "
                                   "= at; }}); }};",
                                   signature));
@@ -98,23 +95,23 @@ TEST_CASE("A function handing a parameter on asks for what the next one does") {
 TEST_CASE("A bound on a type parameter holds for all that a value of it borrows") {
     constexpr std::string_view KEEP{"const keep = fn(comptime T: type, v: T): void where T: "
                                     "'static { _ = v; }; "};
-    CHECK(warned(fmt::format("{}pub const run = fn(x: &i32): void {{ keep(&i32, x); }};", KEEP)) ==
+    CHECK(raised(fmt::format("{}pub const run = fn(x: &i32): void {{ keep(&i32, x); }};", KEEP)) ==
           std::vector{error::UNDECLARED_OUTLIVES});
     CHECK(
-        warned(fmt::format("{}pub const run = fn(): void {{ keep(&i32, &GLOBAL); keep(i32, 1); }};",
+        raised(fmt::format("{}pub const run = fn(): void {{ keep(&i32, &GLOBAL); keep(i32, 1); }};",
                            KEEP))
             .empty());
     // As a method of the type that holds it
     constexpr std::string_view BOX{"const Box = fn(comptime T: type): type { return struct { v: T, "
                                    "pub const send = fn(self): void where T: 'static { _ = self; "
                                    "}; }; }; "};
-    CHECK(warned(
+    CHECK(raised(
               fmt::format("{}pub const run = fn(x: &i32): void {{ let b: Box(i32) = .{{ .v = 1 }}; "
                           "_ = &b; _ = x; }};",
                           BOX))
               .empty());
     CHECK(
-        warned(fmt::format("{}const W = struct<'w> {{ at: &'w i32 }}; pub const run = fn(x: &i32): "
+        raised(fmt::format("{}const W = struct<'w> {{ at: &'w i32 }}; pub const run = fn(x: &i32): "
                            "void {{ let b = Box(W){{ .v = .{{ .at = x }} }}; b.send(); }};",
                            BOX)) == std::vector{error::UNDECLARED_OUTLIVES});
 }
@@ -167,7 +164,7 @@ TEST_CASE("`: impl (I + 'a)` says what the result borrows") {
                                     "impl Show for V { pub const show = fn(&self): i32 { return "
                                     "*self.at; }; } "};
     const auto                 of{[&](std::string_view result) {
-        return warned(
+        return raised(
             fmt::format("{}pub const run = fn<'a, 'b>(x: &'a i32, y: &'b i32): impl (Show "
                         "+ 'a) {{ _ = x; _ = y; return V{{ .at = {} }}; }};",
                         SHOW,
@@ -179,7 +176,7 @@ TEST_CASE("`: impl (I + 'a)` says what the result borrows") {
 
 TEST_CASE("A constructor may bound what its type parameter borrows") {
     const auto gives{[](std::string_view bound) {
-        return warned(fmt::format(
+        return raised(fmt::format(
             "const Items = fn<'m>(comptime R: type): type{} {{ return struct {{ at: R, "
             "pub const next = fn(&mut self): &'m i32 {{ return self.at; }}; }}; }}; "
             "pub const run = fn(x: &i32): &i32 {{ let mut it: Items(&i32) = .{{ .at = x }}; "
@@ -188,6 +185,23 @@ TEST_CASE("A constructor may bound what its type parameter borrows") {
     }};
     CHECK(gives(" where R: 'm").empty());
     CHECK(gives("") == std::vector{error::UNDECLARED_OUTLIVES});
+}
+
+TEST_CASE("A function given may give back only what its bound's result names") {
+    const auto [use, accepted]{GENERATE(table<std::string_view, bool>({
+        {"each(fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = y; return x; })", true},
+        {"each(fn(x: &i32, y: &i32): &i32 { _ = y; return x; })", true},
+        {"each(fn(x: &i32, y: &i32): &i32 { _ = x; return y; })", false},
+        {"unnamed(fn(x: &i32, y: &i32): &i32 { _ = x; return y; })", true},
+    }))};
+    CAPTURE(use);
+    const auto codes{raised(fmt::format(R"(
+const each = fn(f: impl Fn<'a>(x: &'a i32, y: &i32): &'a i32): i32 {{ return *f(&3, &4); }};
+const unnamed = fn(f: impl Fn(x: &i32, y: &i32): &i32): i32 {{ return *f(&3, &4); }};
+pub const main = fn(): i32 {{ return {}; }};
+)",
+                                        use))};
+    CHECK(codes == (accepted ? std::vector<error>{} : std::vector{error::BORROW_OUTLIVED}));
 }
 
 } // namespace ghoti::tests

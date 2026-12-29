@@ -81,8 +81,7 @@ TEST_CASE("A region reaches everything inside what declares it") {
         pub const run = fn(): i32 {
             let a = 1;
             let b = 2;
-            let mut bytes: [1]u8 = .{ 0 };
-            let w: Words<'static> = .{ .rest = "abc", .held = &mut bytes };
+            let w: Words<'static> = .{ .rest = "abc", .held = &.{} };
             let t: Tokens(u8) = .{ .rest = "x" };
             _ = all(move w, &t);
             none(&a);

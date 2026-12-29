@@ -408,6 +408,29 @@ class compilation {
                               std::string                          message,
                               const stdx::option<diagnostic_note>& note  = stdx::none,
                               std::vector<diagnostic_fix>          fixes = {}) -> stdx::err<stop>;
+    // The same with any number of notes
+    [[nodiscard]] auto report_noted(const unit&                  u,
+                                    const source&                src,
+                                    sema::error                  code,
+                                    std::string                  message,
+                                    std::vector<diagnostic_note> notes,
+                                    std::vector<diagnostic_fix>  fixes) -> stdx::err<stop>;
+    // Where functions were given to another thread
+    struct crossing {
+        gsl::not_null<const unit*>            owner;
+        source                                at;
+        std::vector<gsl::not_null<instance*>> functions;
+    };
+    // Checks that wait for every body they follow
+    struct late_checks {
+        std::vector<given_function> given;
+        std::vector<crossing>       crossings;
+    };
+    // Starts a block's own late checks, handing back those of what is around it
+    [[nodiscard]] auto set_aside_checks() -> late_checks {
+        return {std::exchange(given_functions_, {}), std::exchange(crossings_, {})};
+    }
+    auto finish_checks(late_checks outer) -> void;
     // The errors so far, for a caller explaining further those its own work caused
     [[nodiscard]] auto reported() noexcept -> sema::diagnostics& { return diagnostics_; }
     // Reports a diagnostic lowering built for Sema to confirm, without stopping analysis
@@ -501,6 +524,13 @@ class compilation {
                         std::string                  message,
                         std::vector<diagnostic_note> notes = {},
                         std::vector<diagnostic_fix>  fixes = {}) -> void;
+    // An error about what is borrowed, which any number of notes may explain, once a place
+    auto report_borrow(const unit&                  u,
+                       const source&                src,
+                       sema::error                  code,
+                       std::string                  message,
+                       std::vector<diagnostic_note> notes = {},
+                       std::vector<diagnostic_fix>  fixes = {}) -> void;
     // A `@compileLog` message, once a site and text however often the code holding it is analyzed
     auto report_log(const unit& u, const source& src, std::string message) -> void;
 
@@ -861,6 +891,8 @@ class compilation {
     auto end_probe() -> void;
     // Gives a body to each function named by what a probe made and kept code now refers to
     auto settle_probe_leftovers() -> void;
+    // Gives a body to each function called from one that a probe left, as a frame's is
+    auto settle_probed_calls() -> void;
     // Resolves the fields of each type declared while others resolved theirs
     auto resolve_pending_fields() -> void;
     // A copy of `fn` over the known `captures`, named for `named` and a value of `type`
@@ -1101,6 +1133,8 @@ class compilation {
     // Whether each struct or union met so far borrows in a field that names no region
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, comp::hidden_borrow>
         unnamed_borrows_;
+    // What each one does with each region it declares, as bits: read, written, allocated from
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, std::vector<u8>> region_uses_;
     // Whether each one owns memory, by a `'self` of its own or of what it holds
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, bool> memory_owners_;
     // Each called function's regions, worked out once
@@ -1112,11 +1146,6 @@ class compilation {
     // Functions whose own bodies decide whether they fit where they were given
     std::vector<given_function> given_functions_;
     // Where functions were given to another thread, for `comp::races` to follow
-    struct crossing {
-        gsl::not_null<const unit*>            owner;
-        source                                at;
-        std::vector<gsl::not_null<instance*>> functions;
-    };
     std::vector<crossing> crossings_;
     // The targets each written derive matched, whether or not their fields could take it
     ankerl::unordered_dense::set<impl_key, impl_key_hash> derived_matches_;

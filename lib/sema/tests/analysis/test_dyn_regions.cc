@@ -12,7 +12,6 @@
 #include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
-#include "sema/warnings.hh"
 
 namespace ghoti::tests {
 
@@ -23,15 +22,13 @@ using sema::error;
 [[nodiscard]] auto analyzed(std::string_view source) -> helpers::program_diagnostics {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, std::string{source});
-    return helpers::diagnostics_of(
-        loader, helpers::TEST_FILENAME, {.regions_policy = sema::warning_level::WARN}, {});
+    return helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {});
 }
 
-[[nodiscard]] auto warned(std::string_view source) -> std::vector<error> {
+[[nodiscard]] auto raised(std::string_view source) -> std::vector<error> {
     const auto found{analyzed(source)};
-    helpers::check_errors<sema::diagnostic>(found.errors);
     std::vector<error> codes;
-    for (const auto& warning : found.warnings) { codes.emplace_back(warning.get_error()); }
+    for (const auto& reported : found.errors) { codes.emplace_back(reported.get_error()); }
     return codes;
 }
 
@@ -39,9 +36,7 @@ constexpr std::string_view HANDLER{R"(
 pub const Handler = struct<'r> { run: dyn (Fn(): i32 + 'r) };
 pub const Plain = struct { run: dyn (Fn(): i32 + 'static) };
 const one = fn(): i32 { return 1; };
-const keep = fn<'a>(h: &mut Handler<'a>, n: &'a i32): void {
-    h.run = fn(): i32 |n| { return *n; };
-};
+const keep = fn<'a>(h: &mut Handler<'a>, g: dyn (Fn(): i32 + 'a)): void { h.run = g; };
 )"};
 
 constexpr std::string_view SHAPE{R"(
@@ -79,48 +74,50 @@ TEST_CASE("A field holding a `dyn Fn` names a region, and either fix settles it"
     }))};
     CAPTURE(source);
     const auto found{analyzed(source)};
-    helpers::check_errors<sema::diagnostic>(found.errors);
-    REQUIRE(found.warnings.size() == 1);
-    const auto& warning{*found.warnings.begin()};
-    CHECK(warning.get_error() == error::MISSING_REGION);
-    REQUIRE(warning.get_fixes().size() == 2);
-    CHECK(helpers::edited(source, warning.get_fixes()[0].edits) == declared);
-    CHECK(helpers::edited(source, warning.get_fixes()[1].edits) == fixed);
-    CHECK(warned(declared).empty());
-    CHECK(warned(fixed).empty());
+    REQUIRE(found.errors.size() == 1);
+    const auto& reported{*found.errors.begin()};
+    CHECK(reported.get_error() == error::MISSING_REGION);
+    REQUIRE(reported.get_fixes().size() == 2);
+    CHECK(helpers::edited(source, reported.get_fixes()[0].edits) == declared);
+    CHECK(helpers::edited(source, reported.get_fixes()[1].edits) == fixed);
+    CHECK(raised(declared).empty());
+    CHECK(raised(fixed).empty());
 }
 
 TEST_CASE("The `&` of a `&dyn Fn` may name what the function captured") {
-    CHECK(warned("pub const S = struct<'r> { f: &'r dyn Fn(): i32 }; pub let s: S = undefined;")
+    CHECK(raised("pub const S = struct<'r> { f: &'r dyn Fn(): i32 }; pub let s: S = undefined;")
               .empty());
 }
 
 TEST_CASE("A field holding the address of a function borrows nothing") {
-    CHECK(warned("pub const S = struct { f: fn(): i32 }; pub let s: S = undefined;").empty());
+    CHECK(raised("pub const S = struct { f: fn(): i32 }; pub let s: S = undefined;").empty());
 }
 
 TEST_CASE("What a stored closure captured lives as long as the field's region") {
     const auto with{
-        [](std::string_view source) { return warned(std::string{HANDLER} + std::string{source}); }};
-    CHECK(with("pub const f = fn<'a>(h: &mut Handler<'a>, n: &'a i32): void { keep(h, n); };")
+        [](std::string_view source) { return raised(std::string{HANDLER} + std::string{source}); }};
+    CHECK(with("pub const f = fn<'a>(h: &mut Handler<'a>, g: dyn (Fn(): i32 + 'a)): void { "
+               "keep(h, g); };")
               .empty());
-    CHECK(with("pub const f = fn(h: &mut Handler, n: &i32): void { "
-               "h.run = fn(): i32 |n| { return *n; }; };") ==
+    CHECK(with("pub const f = fn(h: &mut Handler, g: dyn Fn(): i32): void { h.run = g; };") ==
           std::vector{error::UNDECLARED_OUTLIVES});
-    CHECK(with("pub const f = fn(h: &mut Handler): void { let n: i32 = 1; keep(h, &n); };") ==
+    // One made here is this function's own, whatever it captured
+    CHECK(with("pub const f = fn(h: &mut Handler, n: i32): void { "
+               "h.run = fn(): i32 |n| { return n; }; };") == std::vector{error::BORROW_OUTLIVED});
+    CHECK(with("pub const f = fn(h: &mut Handler): void { let n: i32 = 1; "
+               "let g = fn(): i32 { return n; }; keep(h, g); };") ==
           std::vector{error::BORROW_OUTLIVED});
     CHECK(with("pub const f = fn(): i32 { let mut h: Handler = .{ .run = one }; "
-               "{ let n: i32 = 1; keep(&mut h, &n); } return h.run(); };") ==
-          std::vector{error::BORROW_OUTLIVED});
+               "{ let n: i32 = 1; let g = fn(): i32 { return n; }; keep(&mut h, g); } "
+               "return h.run(); };") == std::vector{error::BORROW_OUTLIVED});
     CHECK(with("pub const f = fn(): Plain { return .{ .run = one }; };").empty());
-    CHECK(with("pub const f = fn(n: &i32): Plain { "
-               "return .{ .run = fn(): i32 |n| { return *n; } }; };") ==
+    CHECK(with("pub const f = fn(g: dyn Fn(): i32): Plain { return .{ .run = g }; };") ==
           std::vector{error::UNDECLARED_OUTLIVES});
 }
 
 TEST_CASE("A trait object holds nothing that ends before its reference, unless it says more") {
     const auto with{
-        [](std::string_view source) { return warned(std::string{SHAPE} + std::string{source}); }};
+        [](std::string_view source) { return raised(std::string{SHAPE} + std::string{source}); }};
     const std::string_view accepted{
         GENERATE("pub const f = fn(p: &Side): &dyn Shape { return p; };",
                  "pub const f = fn<'a, 's>(p: &'a Side<'s>): &'a dyn Shape { return p; };",
@@ -148,7 +145,7 @@ TEST_CASE("A call that says nothing of its result leaves what the object holds u
         GENERATE("fn(s: &Side): &dyn Shape", "dyn Fn(s: &Side): &dyn Shape")};
     CAPTURE(callee);
     const auto with{[&](std::string_view result) {
-        return warned(std::string{SHAPE} + "pub const f = fn<'a>(g: " + std::string{callee} +
+        return raised(std::string{SHAPE} + "pub const f = fn<'a>(g: " + std::string{callee} +
                       ", s: &'a Side<'a>): &'a dyn " + std::string{result} + " { return g(s); };");
     }};
     CHECK(std::ranges::contains(with("(Shape + 'static)"), error::UNDECLARED_OUTLIVES));
@@ -161,8 +158,8 @@ TEST_CASE("What a trait object gives may outlive the reference to it when its re
                "pub const f = fn<'a, 's>(d: &'a dyn " +
                std::string{object} + "): &'s i32 { return d.get(); };";
     }};
-    CHECK(warned(source("(Get(Item = &'s i32) + 's)")).empty());
-    CHECK(warned(source("(Get(Item = &'s i32) + 'a)")) == std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(raised(source("(Get(Item = &'s i32) + 's)")).empty());
+    CHECK(raised(source("(Get(Item = &'s i32) + 'a)")) == std::vector{error::UNDECLARED_OUTLIVES});
 }
 
 TEST_CASE("A `&dyn I` field needs one region, and one held by value its own") {
@@ -170,8 +167,8 @@ TEST_CASE("A `&dyn I` field needs one region, and one held by value its own") {
     const std::string held{std::string{start} +
                            "pub const S = struct { p: &dyn I }; pub let s: S = undefined;"};
     const auto        found{analyzed(held)};
-    REQUIRE(found.warnings.size() == 1);
-    CHECK(helpers::edited(held, found.warnings.begin()->get_fixes()[0].edits) ==
+    REQUIRE(found.errors.size() == 1);
+    CHECK(helpers::edited(held, found.errors.begin()->get_fixes()[0].edits) ==
           std::string{start} +
               "pub const S = struct<'r> { p: &'r dyn I }; pub let s: S = undefined;");
 
@@ -179,11 +176,10 @@ TEST_CASE("A `&dyn I` field needs one region, and one held by value its own") {
         std::string{start} + "const At = fn(comptime T: type): type { return struct { p: ^T }; }; "
                              "pub const S = struct { p: At(dyn I) }; pub let s: S = undefined;"};
     const auto inner{analyzed(argument)};
-    helpers::check_errors<sema::diagnostic>(inner.errors);
-    REQUIRE(inner.warnings.size() == 1);
-    const auto& fixes{inner.warnings.begin()->get_fixes()};
+    REQUIRE(inner.errors.size() == 1);
+    const auto& fixes{inner.errors.begin()->get_fixes()};
     REQUIRE(fixes.size() == 1);
-    CHECK(warned(helpers::edited(argument, fixes[0].edits)).empty());
+    CHECK(raised(helpers::edited(argument, fixes[0].edits)).empty());
 }
 
 } // namespace ghoti::tests

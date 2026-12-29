@@ -112,6 +112,30 @@ test MutexOver "gives its value to one guard at a time" {
     testing.expect_equal(*second.get(), 42)?;
 }
 
+test MutexGuard "can't outlive its mutex, nor a reference it gave the guard" {
+    testing.expect_equal(
+        @compileErrors({
+            let mut kept: std.Option(Spun.Guard) = .none;
+            {
+                let counter: Spun = .new(1);
+                kept = .some(counter.lock());
+            }
+            std.drop(move kept);
+        }),
+        &.{ .borrow_outlived },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            let counter: Spun = .new(1);
+            let mut guard = counter.lock();
+            let value = guard.get();
+            guard.unlock();
+            value += 1;
+        }),
+        &.{ .borrow_outlived },
+    )?;
+}
+
 test MutexOver "is opened without its lock by whoever owns it" {
     let mut counter: Spun = .new(1);
     counter.get_mut() += 1;

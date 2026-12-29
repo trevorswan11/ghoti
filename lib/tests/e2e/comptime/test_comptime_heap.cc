@@ -46,7 +46,7 @@ TEST_CASE("A table built on the compile-time heap is read by runtime code") {
 
 TEST_CASE("Two addresses into one compile-time block share its global") {
     CHECK(run(R"(
-        const Pair = struct { whole: []u32, tail: []u32 };
+        const Pair = struct<'r> { whole: []'r u32, tail: []'r u32 };
         const split = fn(): Pair {
             let s = alloc_of(u32, 3);
             s[0] = 1;

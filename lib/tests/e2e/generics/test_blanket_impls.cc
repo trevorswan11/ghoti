@@ -60,7 +60,7 @@ TEST_CASE("A blanket impl of a parameterized interface covers its own type") {
         impl(K: type) Equivalent(K) for K where K: builtin.Equatable {
             pub const equivalent = fn(&self, key: &K): bool { return *self == *key; };
         }
-        const Name = struct { s: []u8 };
+        const Name = struct<'r> { s: []'r u8 };
         impl Equivalent(Name) for []u8 {
             pub const equivalent = fn(&self, key: &Name): bool { return *self == key.s; };
         }
@@ -85,7 +85,7 @@ TEST_CASE("A blanket impl of a parameterized interface covers its own type") {
         impl(K: type) Equivalent(K) for K where K: builtin.Equatable {
             pub const equivalent = fn(&self, key: &K): bool { return *self == *key; };
         }
-        const Name = struct { s: []u8 };
+        const Name = struct<'r> { s: []'r u8 };
         impl Equivalent(Name) for []u8 {
             pub const equivalent = fn(&self, key: &Name): bool { return *self == key.s; };
         }

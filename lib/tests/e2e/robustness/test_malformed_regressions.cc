@@ -602,15 +602,15 @@ TEST_CASE("An 'opaque' is refused wherever a size is needed") {
 }
 
 TEST_CASE("A pointer or reference to 'opaque' is a handle that needs no size") {
-    const auto source{
-        GENERATE("pub const f = fn(p: ^mut opaque): ^opaque { return p; };",
-                 "pub const f = fn(r: &mut opaque): &opaque { return r; };",
-                 "const S = extern struct { handle: ^mut opaque, next: builtin.Option(&opaque) };"
-                 " pub const f = fn(s: ^S): usize { _ = s; return @sizeOf(S); };",
-                 "pub const f = fn(p: ^mut ^mut opaque): ^mut opaque { return *p; };",
-                 // Naming where one lies reads nothing
-                 "pub const f = fn(r: &mut opaque): ^mut opaque { return ^mut *r; };",
-                 "pub const f = fn(p: ^[2]^opaque): ^opaque { return (*p)[1]; };")};
+    const auto source{GENERATE(
+        "pub const f = fn(p: ^mut opaque): ^opaque { return p; };",
+        "pub const f = fn(r: &mut opaque): &opaque { return r; };",
+        "const S = extern struct<'r> { handle: ^mut opaque, next: builtin.Option(&'r opaque) };"
+        " pub const f = fn(s: ^S): usize { _ = s; return @sizeOf(S); };",
+        "pub const f = fn(p: ^mut ^mut opaque): ^mut opaque { return *p; };",
+        // Naming where one lies reads nothing
+        "pub const f = fn(r: &mut opaque): ^mut opaque { return ^mut *r; };",
+        "pub const f = fn(p: ^[2]^opaque): ^opaque { return (*p)[1]; };")};
     CAPTURE(source);
     helpers::expect_accepted(source);
 }

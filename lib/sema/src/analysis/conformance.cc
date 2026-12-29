@@ -927,7 +927,7 @@ auto comp::conformance::check_regions(impl_instance&          applied,
     }};
     for (usize i{0}; i < given.params.size() && i < required.params.size(); ++i) {
         if (!given.params[i].ends_contents || required.params[i].ends_contents) { continue; }
-        c_.report_warning(
+        c_.report_borrow(
             u,
             at,
             sema::error::UNMARKED_INVALIDATES,
@@ -941,7 +941,7 @@ auto comp::conformance::check_regions(impl_instance&          applied,
 
     const auto misfit{comp::region_slots::unmet_requirement(given, required)};
     if (!misfit) { return; }
-    c_.report_warning(
+    c_.report_borrow(
         u,
         at,
         sema::error::UNDECLARED_OUTLIVES,

@@ -13,7 +13,6 @@
 #include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
-#include "sema/warnings.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::tests {
@@ -49,17 +48,15 @@ const sum = fn(s: []i32): i32 { return s[0]; };
 [[nodiscard]] auto analyzed(std::string_view source) -> helpers::program_diagnostics {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, std::string{source});
-    return helpers::diagnostics_of(
-        loader, helpers::TEST_FILENAME, {.regions_policy = sema::warning_level::WARN}, {});
+    return helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {});
 }
 
-[[nodiscard]] auto warned(std::string_view declared, std::string_view body) -> std::vector<error> {
+[[nodiscard]] auto raised(std::string_view declared, std::string_view body) -> std::vector<error> {
     const auto source{fmt::format(
         "{}{}\npub const f = fn(on: bool): void {{ _ = on; {} }};\n", PRELUDE, declared, body)};
     const auto found{analyzed(source)};
-    helpers::check_errors<sema::diagnostic>(found.errors);
     std::vector<error> out;
-    for (const auto& d : found.warnings) {
+    for (const auto& d : found.errors) {
         const auto code{d.get_error()};
         if (code == error::BORROW_OUTLIVED || code == error::UNMARKED_INVALIDATES ||
             code == error::UNDECLARED_OUTLIVES) {
@@ -71,12 +68,12 @@ const sum = fn(s: []i32): i32 { return s[0]; };
 
 auto outlived(std::string_view body, std::string_view declared = "") -> void {
     CAPTURE(body, declared);
-    CHECK(warned(declared, body) == std::vector{error::BORROW_OUTLIVED});
+    CHECK(raised(declared, body) == std::vector{error::BORROW_OUTLIVED});
 }
 
 auto accepted(std::string_view body, std::string_view declared = "") -> void {
     CAPTURE(body, declared);
-    CHECK(warned(declared, body).empty());
+    CHECK(raised(declared, body).empty());
 }
 
 } // namespace
@@ -147,7 +144,7 @@ TEST_CASE("A closure or a future may move what it was lent to write") {
              "_ = sum(s);",
              "const run = fn(g: impl Fn(): void): void { g(); };");
     // A future's body may run at any time until it is awaited
-    CHECK(warned("const more = async fn(@[invalidates] l: &mut Ints): void { l.push(1); }; "
+    CHECK(raised("const more = async fn(@[invalidates] l: &mut Ints): void { l.push(1); }; "
                  "pub const g = async fn(): void { let mut l: Ints = .new(); "
                  "let later = more(&mut l); let s = l.items; later.await; _ = sum(s); };",
                  "") == std::vector{error::BORROW_OUTLIVED});
@@ -178,7 +175,7 @@ TEST_CASE("A value that writes through a borrow moves what that borrow reaches")
 TEST_CASE("A function that moves what its own argument holds has to say so") {
     const auto unmarked{[](std::string_view declared) {
         CAPTURE(declared);
-        CHECK(warned(declared, "") == std::vector{error::UNMARKED_INVALIDATES});
+        CHECK(raised(declared, "") == std::vector{error::UNMARKED_INVALIDATES});
     }};
     unmarked("pub const g = fn(l: &mut Ints): void { l.push(1); l.push(2); };");
     unmarked("pub const W = struct { l: Ints, pub const g = fn(&mut self): void { "
@@ -202,25 +199,22 @@ TEST_CASE("The fix for an unmarked function writes the mark where it goes") {
                  "self.l.push(1); }; };")};
     const auto source{fmt::format("{}{}\n", PRELUDE, declared)};
     const auto found{analyzed(source)};
-    const auto at{std::ranges::find_if(found.warnings, [](const auto& d) {
-        return d.get_error() == error::UNMARKED_INVALIDATES;
-    })};
-    REQUIRE(at != found.warnings.end());
+    const auto at{std::ranges::find_if(
+        found.errors, [](const auto& d) { return d.get_error() == error::UNMARKED_INVALIDATES; })};
+    REQUIRE(at != found.errors.end());
     REQUIRE(at->get_fixes().size() == 1);
     const auto fixed{helpers::edited(source, at->get_fixes()[0].edits)};
     CAPTURE(fixed);
     const auto after{analyzed(fixed)};
-    helpers::check_errors<sema::diagnostic>(after.errors);
-    CHECK(std::ranges::none_of(after.warnings, [](const auto& d) {
-        return d.get_error() == error::UNMARKED_INVALIDATES;
-    }));
+    CHECK(std::ranges::none_of(
+        after.errors, [](const auto& d) { return d.get_error() == error::UNMARKED_INVALIDATES; }));
 }
 
 TEST_CASE("An impl may not end more borrows than its interface says") {
     constexpr std::string_view IMPL{
         "impl Grows for Ints { pub const grow = @[invalidates] fn(&mut self): void { "
         "self.push(1); }; }"};
-    CHECK(warned(fmt::format("const Grows = interface {{ pub const grow = fn(&mut self): void; }}; "
+    CHECK(raised(fmt::format("const Grows = interface {{ pub const grow = fn(&mut self): void; }}; "
                              "{}",
                              IMPL),
                  "") == std::vector{error::UNMARKED_INVALIDATES});

@@ -2714,6 +2714,9 @@ auto analyzer::analyze_decl_val(inst_id inst, bool as_place) -> result<operand> 
         }
     }
 
+    if (const auto g{value.as_opt<global_ref>()}; g && g->is_mutable && gir_fn_) {
+        mutable_globals_.insert_or_assign(inst, g->symbol);
+    }
     return declaration_use(value, as_place, src);
 }
 

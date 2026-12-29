@@ -2576,7 +2576,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A type takes all of its regions or none, else it is `REGION_ARITY`. A region nothing borrows from is `UNUSED_REGION`, except on a type that may hold a raw pointer
 - **Breaking:** a reference made from a raw pointer is written `@refFromPtr(p)`, as mutable as `p` is. `&*p` and `&mut *p` are `UNMARKED_REF_FROM_PTR`, with a fix. `p.method()` needs no mark (#1678)
 - `std.mem.split_at` and `std.mem.chunks` hand out parts of a slice that never overlap, as mutable as the slice (#1678)
-- A borrow used or returned after what it borrows is gone warns, `BORROW_OUTLIVED`, in a new `-W` family `regions` (#1657). It follows a borrow through locals, fields, literals, closures and calls, whose signatures say what a result borrows from
+- A borrow used or returned after what it borrows is gone is `BORROW_OUTLIVED` (#1657). It follows a borrow through locals, fields, literals, closures and calls, whose signatures say what a result borrows from
     - It ends when the block declaring the value does, when the value is moved, and for what a union, `Option` or `Result` holds, when that is given another value
     - Any number of `&mut` to one value stays fine, and nothing behind a raw pointer is checked
     - A body that returns or keeps a borrow its signature says nothing of is `UNDECLARED_OUTLIVES` (#1658), with a fix that names the region or adds the bound. Keeping a local's borrow where the caller sees it is `BORROW_OUTLIVED`
@@ -2642,7 +2642,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Unwrapping a type of your own that holds more than it gives is an error where the rest would never be dropped (`ILLEGAL_MOVE`)
 - `MOVE_ONLY_COPY` on a capture such as `|x|` offers to borrow instead, as `|&x|`
 - A field whose type an `if` picks, such as `if (Z) [:0]'r u8 else []'r u8`, takes its region from the arms when they agree
-- The types a package's `ghoti.gh` is checked against say how long their text lives, so a package no longer warns about them under `-W regions=warn`
+- The types a package's `ghoti.gh` is checked against say how long their text lives
 - Filling an array by a loop over a slice or an array, as in `for (v, 0..) |x, i| { out[i] = x; }`, no longer crashes the compiler (#1711). It counts as writing the whole array where everything it walks is at least as long. A slice may be shorter, so it counts only for items with nothing to drop
 - `@compiles` and `@compileErrors` give the same answer each time they are asked about a block that reaches a function (#1712), one it declares, or one behind a `&dyn` or a type constructor. Asked again, they used to miss the errors in its body
 - Breaking: `p[i]` on a raw pointer is always the item `i` after `p`, the same as `*(p + i)` (#1713). It used to look through a pointer to a slice or an array and index that one value, which is written `(*p)[i]` now. References still look through
@@ -2657,7 +2657,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A closure that owns something as the value of a `dyn Fn` binding or field, which only points at it. Give the closure a `let` of its own
     - `Allocator.remap`, `Allocator.realloc` and `ArrayList.unused_capacity_slice` for items with something to release, as `alloc` is
 - Breaking: `continue` in the `else` of a loop that unwraps, as `while (next()) |x| { ... } else { ... }` does, is an error, since no turn is left to go on to
-- Breaking: `HashMap.frozen()` and `HashSet.frozen()` borrow the map, so returning the view of a local one warns. `into_frozen()` gives one that lasts
+- Breaking: `HashMap.frozen()` and `HashSet.frozen()` borrow the map, so returning the view of a local one is an error. `into_frozen()` gives one that lasts
 - Dropping a generator, a future or a stream that started and then moved panics in safe builds, as resuming one does. `_ = x` lets go of one where it is
 - `File.close` must have its result looked at, or let the file close itself by going out of scope
 - `T: !std.NeedsDrop` bounds a type with nothing to drop
@@ -2681,29 +2681,29 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a global `^dyn I` that starts as `nullptr` crashed the compiler
 - `Box(T).from_owned_ptr(allocator, ptr)` takes a value built where it is by way of `Allocator.create`, for one too large to move through the stack, and `into_owned_ptr()` gives it back (#1742)
 - Fixed: a function whose result type is computed, as `@TypeOf(x)` is, could return what another argument borrows with no warning
-- `@[invalidates]` on a method or a `&mut` parameter says that a call may move or release what the value holds, as growing a list does. Using what was borrowed from its contents afterwards warns under `-W regions`, and so does a function that does this to its own `&mut` parameter without saying so. `@[releases]` ends such borrows too. A borrow of the value itself stays good
+- `@[invalidates]` on a method or a `&mut` parameter says that a call may move or release what the value holds, as growing a list does. Using what was borrowed from its contents afterwards is `BORROW_OUTLIVED`, and a function that does this to its own `&mut` parameter without saying so is `UNMARKED_INVALIDATES`. `@[releases]` ends such borrows too. A borrow of the value itself stays good
     - std's containers, `Option.take` and `replace`, `std.mem.replace` and `swap`, `Drop.drop`, `Future.poll` and arena resets carry it. An impl has what its interface's method says
 - A region bounds a type or an `impl` parameter: `where T: 'a`, `where @TypeOf(f): std.Send + 'static` and `f: impl (Fn(): void + 'a)` ask that all it borrows outlives the region, and `: impl (I + 'a)` says what a result borrows
     - `impl Fn<'s>(x: &'s T): auto` lends `x` for one call, so a function given for it may not return or keep what `x` borrows
     - A closure that keeps an argument in something it captured, and one that returns what an argument borrows, are now followed to where they are called
 - `std.thread.spawn`, `Pool.spawn` and `Executor.blocking` ask `Send + 'static` where they asked `Send + Owned`, so a closure may capture a string literal or a reference to a global
-- A `ScopedThread` that leaves its scope, or a scoped thread that borrows a local of the body, is a `regions` warning (#1562). It no longer panics when it is used
+- A `ScopedThread` that leaves its scope, or a scoped thread that borrows a local of the body, is an error (#1562), where it panicked when it was used
 - Breaking: `@[escaping]` is gone. A parameter that is kept after its caller returns has a region bound instead
 - Breaking: `std.Static(T)` is gone, as a slice of a literal or a `&GLOBAL` needs no wrapper to cross to a thread
-- What a `Send` bound lets cross to another thread is lent to it: until the thread is joined, using what it may write, or writing what it reads, is `LENT_TO_THREAD`, a `regions` warning (#1678). Fields are separate, as are elements at known indices and the items of a `for`
+- What a `Send` bound lets cross to another thread is lent to it: until the thread is joined, using what it may write, or writing what it reads, is `LENT_TO_THREAD` (#1678). Fields are separate, as are elements at known indices and the items of a `for`
     - `@[disjoint]` on a function says that the parts it gives never overlap, as those of `std.mem.split_at` and `std.mem.chunks` don't, so each may go to a thread of its own
     - `RACY_GLOBAL` is a function given to another thread that reaches a mutable global, itself, through its calls or by a drop, where the global is neither `threadlocal` nor `Sync`. It lists the calls that led there
 - Breaking: `ScopedThread` and the pool's scoped `Task` carry what their thread borrows, as `ScopedThread<'s, 'f>(R)`. One of a scope's threads can't be let go with `detach` while it borrows less than the scope does
 - `GeneralPurposeAllocator` is `Sync` when it is `thread_safe`
 - What an `.await` gives borrows only what the `async fn`'s signature says, where it was taken to borrow every argument, and the body of an `async fn` or a `gen fn` is checked against that signature
 - Fixed: `ghoti analyze --test` aborted on a file that only imports `std`, since a generator whose type is named and never called had no body
-- A task may borrow, and its handle carries what it does: `Task<'ev, 'f>(T)`, `Group<'ev, 'f>` and `ThreadedGroup<'ev, 'f>`. What a detached task borrows has to outlive the loop, by `where 'f: 'ev` on `detach`, and warns under `-W regions` where it may not (#1662)
+- A task may borrow, and its handle carries what it does: `Task<'ev, 'f>(T)`, `Group<'ev, 'f>` and `ThreadedGroup<'ev, 'f>`. What a detached task borrows has to outlive the loop, by `where 'f: 'ev` on `detach` (#1662)
     - A bound between two regions of a method's own type, as `where 'f: 'ev` is, now also holds for the caller's locals: what `'f` borrows has to be declared before what `'ev` does, and can't be let go of first
 - An interface's method may have a `where` clause that only bounds regions
 - Breaking: `std.mem.forget` takes only a value that borrows what is `'static`, as leaking a task or a thread that borrows would leave it running. `std.mem.forget_unchecked` takes any value
-- `Allocator<'r>` carries what its memory comes from, so memory doesn't outlive it (#1679). `arena.allocator()` borrows the arena, and `page_allocator` and the like borrow nothing, so code that uses only those needs no change. Under `-W regions`:
-    - Using memory after the allocator it came from has gone warns, and so does using it after `ArenaAllocator.reset`, which leaves the `Allocator` itself good
-    - Using a slice after `free` warns, under any name the function sees, and so does freeing it twice. `create` and `destroy` work with raw pointers and stay unchecked
+- `Allocator<'r>` carries what its memory comes from, so memory doesn't outlive it (#1679). `arena.allocator()` borrows the arena, and `page_allocator` and the like borrow nothing, so code that uses only those needs no change
+    - Using memory after the allocator it came from has gone is an error, and so is using it after `ArenaAllocator.reset`, which leaves the `Allocator` itself good
+    - Using a slice after `free` is an error, under any name the function sees, and so is freeing it twice. `create` and `destroy` work with raw pointers and stay unchecked
     - A type that keeps its allocator writes `allocator: Allocator<'self>`, the memory its value lives by. It needs no region of its own, nor does a type that holds one: a list made with an arena can't outlive the arena, whatever it is stored in
     - `fn<'r: 'self>(&mut self, a: Allocator<'r>)` lets a method keep memory from an allocator it is given
     - `@[allocator]` marks a struct of one's own as such a handle, and `@[releases]` goes on a slice parameter whose memory the function frees
@@ -2713,3 +2713,13 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `Thread.detach` asks for an allocator that lives as long as the program, by `where 'self: 'static`
 - A bound may go on a type parameter of a constructor, `fn<'m>(comptime R: type): type where R: 'm`, which the type's methods then rely on
 - A call that takes a move-only value by value, as `guard.unlock()` does, ends what was borrowed from the value
+- Breaking: what is borrowed is checked in every body, and a borrow that outlives what it borrows is an error (#1664). `BORROW_OUTLIVED` replaces `ESCAPING_LOCAL_REFERENCE` for references at run time and `ILLEGAL_CLOSURE_ESCAPE`, which is gone. To migrate:
+    - A field that borrows names a region: `struct<'r> { text: []'r u8 }`, `'static` for literals and globals, or `'self` for memory the type frees itself. Each error has a fix that writes it
+    - A function whose result borrows from only one of its arguments, or that keeps one argument in another, names the regions, as `fn<'a>(x: &'a T, y: &T): &'a T`. This has a fix too
+    - What was borrowed from a container is borrowed again after a call that may change it, or copied before
+    - A closure that is returned copies or moves what it captures, by its capture clause
+    - `@refFromPtr(p)` takes a borrow out of the check, and a `^T` was never in it
+- A mutable global keeps only what lives as long as the program: storing a shorter borrow in one is `UNDECLARED_OUTLIVES`, whether by name, through a `&mut` to it or by a call that keeps it there
+- A closure given to a `dyn Fn` that outlives it is an error, since the `dyn Fn` points at what the closure captured. Give the closure a `let` that lives as long
+- A bound's result says which argument a function given may give back, as `impl Fn<'a>(x: &'a T, y: &T): &'a T` does
+- Fixed: `std.testing` compared a failure with the text of the last one after that text was gone

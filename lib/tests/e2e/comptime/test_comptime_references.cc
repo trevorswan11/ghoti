@@ -182,7 +182,7 @@ TEST_CASE("compile-time pointers step through array elements") {
 
 TEST_CASE("assigning a reference field writes through it at compile time") {
     check_both(R"(
-        const Box = struct { pub r: &mut i32 };
+        const Box = struct<'r> { pub r: &'r mut i32 };
         const t = fn(): i32 { let mut x: i32 = 1; let b = Box{ .r = &mut x }; b.r = 20; return x; };
     )",
                20);
@@ -205,7 +205,7 @@ TEST_CASE("assigning a reference field writes through it at compile time") {
                17);
 
     CHECK(helpers::raised(R"(
-        const Box = struct { pub r: &i32 };
+        const Box = struct<'r> { pub r: &'r i32 };
         const t = fn(): i32 { let x: i32 = 1; let b = Box{ .r = &x }; b.r = 2; return x; };
         const v = t();
     )",

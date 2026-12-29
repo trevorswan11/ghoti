@@ -33,7 +33,7 @@ TEST_CASE("an empty impl derives a struct's comparisons field by field") {
         impl builtin.PartialComparable for Point {}
         impl builtin.Comparable for Point {}
 
-        const Line = struct { from: Point, to: Point, label: []u8 };
+        const Line = struct<'r> { from: Point, to: Point, label: []'r u8 };
         impl builtin.PartialEquatable for Line {}
         impl builtin.PartialComparable for Line {}
 

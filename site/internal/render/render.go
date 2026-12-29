@@ -32,6 +32,7 @@ var Nav = []NavSection{
 			{Title: "Control Flow", Slug: "syntax/control_flow", Component: pages.SyntaxControlFlowPage},
 			{Title: "Declarations", Slug: "syntax/declarations", Component: pages.SyntaxDeclarationsPage},
 			{Title: "Drop", Slug: "syntax/drop", Component: pages.SyntaxDropPage},
+			{Title: "Regions", Slug: "syntax/regions", Component: pages.SyntaxRegionsPage},
 			{Title: "Enums", Slug: "syntax/enums", Component: pages.SyntaxEnumsPage},
 			{Title: "Functions", Slug: "syntax/functions", Component: pages.SyntaxFunctionsPage},
 			{Title: "Imports", Slug: "syntax/imports", Component: pages.SyntaxImportsPage},

@@ -57,8 +57,8 @@ TEST_CASE("run command execution") {
                         return self.bump(by);
                     }};
                 }};
-                const Tally = struct {{
-                    pub buf: []mut u8,
+                const Tally = struct<'r> {{
+                    pub buf: []'r mut u8,
                     pub len: u32 = 0,
                     pub const total = fn(self): u32 {{ return self.len; }};
                 }};

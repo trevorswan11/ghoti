@@ -9,7 +9,7 @@ namespace ghoti::tests {
 
 TEST_CASE("A struct can store a &i32 field and read through it") {
     CHECK(helpers::compile_and_run(R"(
-        const RefHolder = struct { r: &i32 };
+        const RefHolder = struct<'r> { r: &'r i32 };
         pub const main = fn(): i32 {
             let mut x: i32 = 41;
             let h = RefHolder{ .r = &x };
@@ -20,7 +20,7 @@ TEST_CASE("A struct can store a &i32 field and read through it") {
 
 TEST_CASE("A struct &mut i32 field writes through to the referent") {
     CHECK(helpers::compile_and_run(R"(
-        const MutHolder = struct { r: &mut i32 };
+        const MutHolder = struct<'r> { r: &'r mut i32 };
         pub const main = fn(): i32 {
             let mut x: i32 = 5;
             let h = MutHolder{ .r = &mut x };
@@ -32,7 +32,7 @@ TEST_CASE("A struct &mut i32 field writes through to the referent") {
 
 TEST_CASE("A reference struct field aliases the live value after it changes") {
     CHECK(helpers::compile_and_run(R"(
-        const RefHolder = struct { r: &mut i32 };
+        const RefHolder = struct<'r> { r: &'r mut i32 };
         pub const main = fn(): i32 {
             let mut x: i32 = 1;
             let h = RefHolder{ .r = &mut x };
@@ -44,8 +44,8 @@ TEST_CASE("A reference struct field aliases the live value after it changes") {
 
 TEST_CASE("A nested struct reference field reads through two hops") {
     CHECK(helpers::compile_and_run(R"(
-        const Inner = struct { r: &i32 };
-        const Outer = struct { inner: Inner };
+        const Inner = struct<'r> { r: &'r i32 };
+        const Outer = struct<'r> { inner: Inner<'r> };
         pub const main = fn(): i32 {
             let mut x: i32 = 41;
             let o = Outer{ .inner = Inner{ .r = &x } };
@@ -56,7 +56,7 @@ TEST_CASE("A nested struct reference field reads through two hops") {
 
 TEST_CASE("A struct with a &mut field is passed by value and mutates its referent") {
     CHECK(helpers::compile_and_run(R"(
-        const Sink = struct { out: &mut i32 };
+        const Sink = struct<'r> { out: &'r mut i32 };
         const bump = fn(s: Sink): void {
             *s.out = *s.out + 1;
         };
@@ -71,7 +71,7 @@ TEST_CASE("A struct with a &mut field is passed by value and mutates its referen
 
 TEST_CASE("A function returns a struct carrying a reference into a caller-owned value") {
     CHECK(helpers::compile_and_run(R"(
-        const Ref = struct { r: &i32 };
+        const Ref = struct<'r> { r: &'r i32 };
         const wrap = fn(v: &i32): Ref {
             return Ref{ .r = v };
         };

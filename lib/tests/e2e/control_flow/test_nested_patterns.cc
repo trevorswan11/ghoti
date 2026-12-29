@@ -39,8 +39,8 @@ constexpr std::string_view SHAPES{R"(
 TEST_CASE("Slices match their length and strings their bytes") {
     SECTION("a slice's length, binding the whole slice") {
         CHECK(helpers::compile_and_run(R"(
-            const O = union(enum) { some: []u8, none: void };
-            const R = union(enum) { ok: O, err: i32 };
+            const O = union<'r>(enum) { some: []'r u8, none: void };
+            const R = union<'r>(enum) { ok: O<'r>, err: i32 };
             const f = fn(r: R): usize {
                 return match (r) {
                     .ok(.some(.{ .len = 1.. } |raw|)) => raw.len,
@@ -77,7 +77,7 @@ TEST_CASE("Slices match their length and strings their bytes") {
 
     SECTION("a string nested in a struct") {
         CHECK(helpers::compile_and_run(R"(
-            const N = struct { pub name: []u8, pub n: i32 };
+            const N = struct<'r> { pub name: []'r u8, pub n: i32 };
             const f = fn(v: N): i32 {
                 return match (v) {
                     .{ .name = "add", .n = |n| } => n + 1,
@@ -992,7 +992,7 @@ TEST_CASE("Patterns look through a reference but not a pointer") {
     SECTION("a reference field") {
         CHECK(helpers::compile_and_run(R"(
             const P = struct { pub v: i32 };
-            const W = struct { pub r: &P };
+            const W = struct<'r> { pub r: &'r P };
             const f = fn(w: W): i32 {
                 return match (w) {
                     .{ .r = .{ .v = 0 } } => 1,

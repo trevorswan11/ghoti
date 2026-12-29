@@ -177,7 +177,7 @@ class region_slots {
     [[nodiscard]] auto        signature_of(const instance& fn) -> signature_regions;
     [[nodiscard]] auto        signature_of(const written_signature& fn) -> signature_regions;
     // Which arguments of `fn`'s `param`, an `impl Fn<'s>(x: &'s T)`, are lent for each call alone
-    [[nodiscard]] auto lent_per_call(const instance& fn, inst_id param, bool named_only)
+    [[nodiscard]] static auto lent_per_call(const instance& fn, inst_id param, bool named_only)
         -> std::vector<usize>;
     // Keeps `given` until its body is known, which `check_given_functions` then goes by
     auto check_later(given_function given) -> void;
@@ -212,6 +212,8 @@ class region_slots {
         -> void;
     // What `n` borrows in fields that name no region
     [[nodiscard]] auto borrows_unnamed(const nominal& n) -> hidden_borrow;
+    // The slot of each region `n` declares, by what its fields do with it
+    [[nodiscard]] auto declared_slots(const nominal& n) -> std::vector<region_slot>;
     // Whether a value of `n` owns memory, by a field's `'self` or a field that does
     [[nodiscard]] auto owns_memory(const nominal& n) -> bool;
     // What the constructor that made `n` was given, in order, none for one that is no type

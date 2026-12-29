@@ -634,7 +634,7 @@ class analyzer {
     // Reports by-value reads of locals that hold no value on some path to the read
     auto check_definedness(gsl::span<const inst_id> body, bool evaluated = false) -> void;
     // Warns where a borrow is used after what it borrows has ended
-    auto check_borrows(gsl::span<const inst_id> body) -> void;
+    auto check_borrows(gsl::span<const inst_id> body, bool is_probe = false) -> void;
     // Whether a test of `tested` leaves it where it is, so capturing a part by value copies that
     [[nodiscard]] auto stays_where_it_is(ref tested) const -> bool;
     // The type of the value an instruction made, or of what a binding holds
@@ -1172,11 +1172,6 @@ class analyzer {
     auto               note_arm(inst_id inst, bool taken) -> void;
     [[nodiscard]] auto analyze_break(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_repeat(inst_id inst) -> result<operand>;
-    // Closure literals `written` reaches via `let` bindings and aggregate fields/returns
-    [[nodiscard]] auto closures_reached(ref written) -> std::vector<inst_id>;
-    // Reports a returned closure whose environment the returning frame owns
-    [[nodiscard]] auto reject_closure_escape(ref written, const operand& value, const source& src)
-        -> result<void>;
     // Reports a `return` reached with no function to return from
     [[nodiscard]] auto return_outside_function(const source& src) -> result<operand>;
     [[nodiscard]] auto analyze_ret(inst_id inst) -> result<operand>;
@@ -1759,6 +1754,8 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, gir::value> entry_strings_;
     // The global a compile-time `T.member` or `*p` read folded to its value, which `^` names
     ankerl::unordered_dense::map<inst_id, std::string_view> addressed_globals_;
+    // The mutable global each instruction that runs names, by its symbol
+    ankerl::unordered_dense::map<inst_id, std::string_view> mutable_globals_;
     // Local `const` whose initializer is folding (rewritten to `let` by a fix).
     stdx::option<inst_id> folding_local_;
     // Frame `folding_local_` is folded in, comptime callees do not share it.

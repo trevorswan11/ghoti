@@ -7,9 +7,9 @@ namespace ghoti::tests {
 TEST_CASE("A union with one payload keeps its tag in a pointer that is never null") {
     CHECK(helpers::compile_and_run_tests(R"(
         const Option = builtin.Option;
-        const Pair = struct { n: u32, r: &u8 };
-        const Slot = union(enum) { empty: void, full: []u8 };
-        const Lone = union(enum) { only: &u8 };
+        const Pair = struct<'r> { n: u32, r: &'r u8 };
+        const Slot = union<'r>(enum) { empty: void, full: []'r u8 };
+        const Lone = union<'r>(enum) { only: &'r u8 };
         const PTR = @sizeOf(usize);
 
         test "references, slices and functions" {
@@ -35,8 +35,8 @@ TEST_CASE("A union with one payload keeps its tag in a pointer that is never nul
 TEST_CASE("A union falls back to a separate tag when its payload has too few spare values") {
     CHECK(helpers::compile_and_run_tests(R"(
         const Option = builtin.Option;
-        const Three = union(enum) { a: &u8, b: void, c: void };
-        const Two = union(enum) { a: &u8, b: &u8 };
+        const Three = union<'r>(enum) { a: &'r u8, b: void, c: void };
+        const Two = union<'r>(enum) { a: &'r u8, b: &'r u8 };
         const Raw = extern struct { r: ^u8 };
         const PTR = @sizeOf(usize);
 
@@ -99,7 +99,7 @@ TEST_CASE("A union whose tag is a null pointer matches, unwraps and compares as 
 TEST_CASE("A write through a payload reference keeps the variant active") {
     CHECK(helpers::compile_and_run_tests(R"(
         const Option = builtin.Option;
-        const Pair = struct { n: u32, r: &mut u8 };
+        const Pair = struct<'r> { n: u32, r: &'r mut u8 };
 
         test "captures by reference, take and get_or_insert" {
             let mut x: u8 = 1;
@@ -120,7 +120,7 @@ TEST_CASE("A write through a payload reference keeps the variant active") {
         }
 
         test "a field assignment makes its variant the active one" {
-            const Slot = union(enum) { empty: void, full: []u8 };
+            const Slot = union<'r>(enum) { empty: void, full: []'r u8 };
             let mut s: Slot = .empty;
             @expect(s == .empty);
             s.full = "abc";
@@ -136,7 +136,7 @@ TEST_CASE("A write through a payload reference keeps the variant active") {
 TEST_CASE("Constants and globals of a union whose tag is a null pointer hold each variant") {
     CHECK(helpers::compile_and_run_tests(R"(
         const Option = builtin.Option;
-        const Pair = struct { n: u32, r: &u8 };
+        const Pair = struct<'r> { n: u32, r: &'r u8 };
         const K: u8 = 7;
         let mut g_none: Option(&u8) = .none;
         let mut g_some: Option(&u8) = .some(&K);

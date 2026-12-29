@@ -639,6 +639,28 @@ test Allocator "crosses threads as a handle" {
         testing.expect(x.realloc_free == x.realloc_remap, "realloc free")?;
     }
 
+    test Allocator "refuses a slice that was freed, under any name" {
+        testing.expect_equal(
+            @compileErrors({
+                let a = testing.allocator;
+                let bytes = a.alloc(u8, 4).unwrap();
+                let part = bytes[1..];
+                a.free(bytes);
+                part[0] = 1;
+            }),
+            &.{ .borrow_outlived },
+        )?;
+        testing.expect_equal(
+            @compileErrors({
+                let a = testing.allocator;
+                let bytes = a.alloc(u8, 4).unwrap();
+                a.free(bytes);
+                a.free(bytes);
+            }),
+            &.{ .borrow_outlived },
+        )?;
+    }
+
     test Allocator "free of a sentinel slice releases the terminator" {
         let mut state: FailingAllocator(.{}) = .new(std.heap.page_allocator);
         let a = state.allocator();

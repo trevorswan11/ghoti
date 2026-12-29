@@ -645,166 +645,6 @@ auto analyzer::analyze_repeat(inst_id inst) -> result<operand> {
     return void_value();
 }
 
-auto analyzer::closures_reached(ref written) -> std::vector<inst_id> {
-    std::vector<inst_id>                  found;
-    std::vector<ref>                      pending{written};
-    ankerl::unordered_dense::set<inst_id> visited;
-    while (!pending.empty()) {
-        const auto inst{as_inst(pending.back())};
-        pending.pop_back();
-        if (!inst || !visited.insert(*inst).second) { continue; }
-
-        auto rec{record(*inst)};
-        switch (mod().tag_of(*inst)) {
-        case tag::closure: found.emplace_back(*inst); break;
-        case tag::let_value:
-            rec.skip_str();
-            DISCARD(rec.ref_field());
-            pending.emplace_back(*rec.ref_field());
-            break;
-        case tag::init_struct:
-            rec.skip_ref();
-            for (u32 i{0}, count{rec.count()}; i < count; ++i) {
-                rec.skip_str();
-                pending.emplace_back(*rec.ref_field());
-            }
-            break;
-        case tag::with_init:
-            pending.emplace_back(*rec.ref_field());
-            for (u32 i{0}, count{rec.count()}; i < count; ++i) {
-                rec.skip_str();
-                pending.emplace_back(*rec.ref_field());
-            }
-            break;
-        case tag::init_array: {
-            rec.skip_ref();
-            const auto values{rec.refs_field()};
-            pending.insert(pending.end(), values.begin(), values.end());
-            break;
-        }
-        case tag::array_lit: {
-            rec.skip_ref().skip_ref().skip_u32();
-            const auto items{rec.refs_field()};
-            pending.insert(pending.end(), items.begin(), items.end());
-            break;
-        }
-        default: break;
-        }
-    }
-    return found;
-}
-
-auto analyzer::reject_closure_escape(ref written, const operand& value, const source& src)
-    -> result<void> {
-    // A capturing generic's value is a function type, its environment the closure behind it
-    const auto closure_of{[&](const operand& op) -> stdx::option<const types::closure_t&> {
-        const auto generic{comp_.closure_generic(type_of(op))};
-        auto&      env_type{generic && generic->env ? *generic->env->type : type_of(op)};
-        return env_type.get_data().as_opt<types::closure_t>();
-    }};
-    // A capture borrowed from this frame, and the capture clause entry that copies it instead
-    struct borrow {
-        std::string_view name;
-        std::string      copy;
-    };
-    const auto borrowed{[](const types::closure_t& closure) {
-        std::vector<borrow> borrows;
-        for (const auto& capture : closure.captures) {
-            const bool written{capture.mode == types::capture_mode::MUT_REF};
-            if (!written && capture.mode != types::capture_mode::REF) { continue; }
-            // A capturing generic is borrowed mutably only to be called, which a plain copy can be
-            const bool keeps_writes{written && !capture.captured_type->is_generic_value()};
-            borrows.emplace_back<borrow>({
-                .name = capture.name,
-                .copy = fmt::format("{}{}", keeps_writes ? "mut " : "", capture.name),
-            });
-        }
-        return borrows;
-    }};
-    const auto quoted{[](const std::vector<borrow>& borrows, auto part) {
-        std::string out;
-        for (const auto& b : borrows) {
-            out += fmt::format("{}'{}'", out.empty() ? "" : ", ", std::invoke(part, b));
-        }
-        return out;
-    }};
-    const bool generic{comp_.closure_generic(type_of(value)).has_value()};
-
-    // One fix copies every borrowed name, since copying only some leaves the closure borrowing
-    const auto copy_fixes{[&](inst_id literal, const std::vector<borrow>& borrows) {
-        std::vector<diagnostic_fix> fixes;
-        const auto                  node{src_of(literal).as_opt<ast::node_id>()};
-        if (!node) { return fixes; }
-        const auto& tree{u_.source->ast};
-        const auto  fn{tree.get_as_opt<ast::function_expr>(*node)};
-        if (!fn || !fn->body) { return fixes; }
-
-        std::vector<fix_edit> edits;
-        std::string           unlisted;
-        for (const auto& b : borrows) {
-            const auto listed{std::ranges::find_if(fn->captures, [&](const auto& entry) {
-                return tree.get_as<ast::identifier_expr>(entry.name).name == b.name;
-            })};
-            if (listed == fn->captures.end()) {
-                unlisted += fmt::format("{}{}", unlisted.empty() ? "" : ", ", b.copy);
-            } else {
-                edits.emplace_back(copy_capture_edit(tree, *listed, b.copy));
-            }
-        }
-        if (!unlisted.empty()) { edits.emplace_back(add_capture_edit(tree, *fn, unlisted)); }
-        fixes.emplace_back<diagnostic_fix>({
-            .title = fmt::format("Copy {} into the closure", quoted(borrows, &borrow::name)),
-            .edits = std::move(edits),
-        });
-        return fixes;
-    }};
-
-    // Frame-borrowing literals cannot escape via returns, `let`s, `fn(...)`, or aggregates
-    for (const auto literal : closures_reached(written)) {
-        const auto made{values_.find(literal)};
-        if (made == values_.end()) { continue; }
-        const auto closure{closure_of(made->second)};
-        const auto borrows{closure ? borrowed(*closure) : std::vector<borrow>{}};
-        if (borrows.empty()) { continue; }
-        const bool direct{closure_of(value).has_value()};
-        const auto listed{quoted(borrows, &borrow::name)};
-        const auto advice{fmt::format("list {} in its capture clause to copy {}",
-                                      quoted(borrows, &borrow::copy),
-                                      borrows.size() == 1 ? "it" : "them")};
-        return comp_.report(
-            u_,
-            src,
-            sema::error::ILLEGAL_CLOSURE_ESCAPE,
-            direct ? fmt::format("{} borrows {} from its enclosing function and cannot be "
-                                 "returned directly; {}",
-                                 generic ? "Generic function" : "Closure",
-                                 listed,
-                                 advice)
-                   : fmt::format("The returned value holds a closure that borrows {} from its "
-                                 "enclosing function; {}",
-                                 listed,
-                                 advice),
-            stdx::none,
-            copy_fixes(literal, borrows));
-    }
-
-    // An erased callable borrows its closure's environment from this frame
-    const auto closure{closure_of(value)};
-    if (!closure || closure->captures.empty()) { return {}; }
-    const auto erased{fn_->return_type->get_data().as_opt<types::function>()};
-    if (erased && erased->erased) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::ILLEGAL_CLOSURE_ESCAPE,
-                            fmt::format("A capturing {} erased into `dyn Fn(...)` borrows its "
-                                        "environment from this function and cannot be returned; "
-                                        "return it by its own type with an `auto` return instead",
-                                        generic ? "generic function" : "closure"));
-    }
-
-    return {};
-}
-
 auto analyzer::return_outside_function(const source& src) -> result<operand> {
     return comp_.report(
         u_, src, sema::error::ILLEGAL_CONTROL_FLOW, "A return must be inside a function body");
@@ -883,7 +723,6 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
         return void_value();
     }
     auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
-    TRY(reject_closure_escape(mod().data_of(inst).un.operand, value, src));
 
     // An untyped `.{ ... }` returned with no type to take has the type its values make, as a pack
     // does. A `Ctor(auto)` return type settles the literal on an instance of its own
@@ -968,14 +807,13 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
         return void_value();
     }
 
-    // An address of a local or parameter dangles once the function returns
-    if ((ret.get_kind() == types::type_kind::POINTER ||
-         ret.get_kind() == types::type_kind::REFERENCE) &&
+    // A raw pointer into the frame is checked by nothing else
+    if (ret.get_kind() == types::type_kind::POINTER &&
         addresses_frame(mod().data_of(inst).un.operand)) {
         return comp_.report(u_,
                             src,
                             sema::error::ESCAPING_LOCAL_REFERENCE,
-                            "Returning a reference into a local, which ends with this function's "
+                            "Returning a pointer into a local, which ends with this function's "
                             "frame");
     }
 

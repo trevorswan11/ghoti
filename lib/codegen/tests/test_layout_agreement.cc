@@ -49,12 +49,12 @@ constexpr std::string_view TYPES{R"(
     pub const Aligned = struct { a: u8, @[align(16)] b: u8, c: u8 };
     // Needs no padding, so only the recorded alignment says it is 64
     pub const AlignedFull = struct { @[align(64)] a: [64]u8 };
-    pub const Nested = struct { inner: Mixed, arr: [3]u16, p: ^u8, s: []u8, w: Wide };
+    pub const Nested = struct<'r> { inner: Mixed, arr: [3]u16, p: ^u8, s: []'r u8, w: Wide };
     pub const Ext = extern struct { a: u8, b: f64, c: u16, d: i64 };
     pub const Bits = packed struct { a: u3, b: u5, c: u24 };
     pub const Tagged = union(enum) { a: u8, b: u64, c: void };
     pub const TaggedWide = union(enum) { a: f80, b: u8 };
-    pub const Niche = union(enum) { some: &u8, none: void };
+    pub const Niche = union<'r>(enum) { some: &'r u8, none: void };
     pub const NicheBool = union(enum) { some: bool, none: void, other: void };
     pub const Untagged = extern union { a: f32, b: [3]f32, d: f64 };
     pub const V2u8 = @Vector(2, u8);

@@ -139,8 +139,8 @@ TEST_CASE("a growable buffer over a backing array can append and hand out its it
 
 TEST_CASE("A global struct's slice field keeps the anonymous array it points at") {
     CHECK(helpers::compile_and_run(R"(
-        const S = struct { xs: []i32 };
-        const T = struct { s: S };
+        const S = struct<'r> { xs: []'r i32 };
+        const T = struct { s: S<'static> };
         const g: T = .{ .s = .{ .xs = &[3]i32{ 1, 2, 3 } } };
         const f = fn(x: i32, y: i32): i32 { return x + y; };
         const info = @typeInfo(@TypeOf(f));

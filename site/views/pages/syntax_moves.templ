@@ -9,7 +9,7 @@ templ SyntaxMovesPage() {
 		<li>
 			A move hands a value on instead of copying it. Moves are explicit: nothing is moved unless <code>move</code> says so, bar a <code>return</code>
 		</li>
-		<li>There are no destructors and no borrow checker. Cleanup stays with <a href="/doc/syntax/control_flow">defer</a></li>
+		<li>A type with something to release has a <a href="/doc/syntax/drop">drop</a>, and what is borrowed from a value ends when it is moved, by its <a href="/doc/syntax/regions">region</a></li>
 	</ul>
 	<h2>Undefined Locals</h2>
 	<ul>
@@ -164,7 +164,7 @@ std.mem.swap(&mut a, &mut b);` }
 			</ul>
 		</li>
 		<li>
-			<a href="/syntax/drop"><code>std.Drop</code></a> is how a value is released, which happens by itself where its scope ends. Implementing it makes a type move-only
+			<a href="/doc/syntax/drop"><code>std.Drop</code></a> is how a value is released, which happens by itself where its scope ends. Implementing it makes a type move-only
 		</li>
 		<li>
 			<code>{ "std.Box(T)" }</code> owns one value on the heap, and <code>{ "std.Box([]T)" }</code> a slice. A field, a map's key or a result that owns its bytes is a <code>{ "std.Box([]u8)" }</code>, since a plain <code>{ "[]mut u8" }</code> doesn't say who frees it

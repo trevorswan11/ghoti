@@ -14,7 +14,6 @@
 #include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
-#include "sema/warnings.hh"
 
 namespace ghoti::tests {
 
@@ -25,15 +24,13 @@ using sema::error;
 [[nodiscard]] auto analyzed(std::string_view source) -> helpers::program_diagnostics {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, std::string{source});
-    return helpers::diagnostics_of(
-        loader, helpers::TEST_FILENAME, {.regions_policy = sema::warning_level::WARN}, {});
+    return helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {});
 }
 
-[[nodiscard]] auto warned(std::string_view source) -> std::vector<error> {
+[[nodiscard]] auto raised(std::string_view source) -> std::vector<error> {
     const auto found{analyzed(source)};
-    helpers::check_errors<sema::diagnostic>(found.errors);
     std::vector<error> codes;
-    for (const auto& warning : found.warnings) { codes.emplace_back(warning.get_error()); }
+    for (const auto& reported : found.errors) { codes.emplace_back(reported.get_error()); }
     return codes;
 }
 
@@ -56,12 +53,12 @@ const text = fn(s: []u8): void { _ = s; };
 )"};
 
 [[nodiscard]] auto with_list(std::string_view source) -> std::vector<error> {
-    return warned(std::string{LIST} + std::string{source});
+    return raised(std::string{LIST} + std::string{source});
 }
 
 } // namespace
 
-TEST_CASE("A field that borrows and names no region warns, and either fix settles it") {
+TEST_CASE("A field that borrows and names no region is refused, and either fix settles it") {
     const auto [plain,
                 plain_declared,
                 plain_owned]{GENERATE(table<std::string_view, std::string_view, std::string_view>({
@@ -96,12 +93,11 @@ TEST_CASE("A field that borrows and names no region warns, and either fix settle
     CAPTURE(plain);
     // Only a type with a `drop` can own memory, so only one is offered `'self`
     const auto unowned{analyzed(plain)};
-    helpers::check_errors<sema::diagnostic>(unowned.errors);
-    REQUIRE(unowned.warnings.size() == 1);
-    CHECK(unowned.warnings.begin()->get_error() == error::MISSING_REGION);
-    REQUIRE(unowned.warnings.begin()->get_fixes().size() == 1);
-    CHECK(helpers::edited(plain, unowned.warnings.begin()->get_fixes()[0].edits) == plain_declared);
-    CHECK(warned(plain_declared).empty());
+    REQUIRE(unowned.errors.size() == 1);
+    CHECK(unowned.errors.begin()->get_error() == error::MISSING_REGION);
+    REQUIRE(unowned.errors.begin()->get_fixes().size() == 1);
+    CHECK(helpers::edited(plain, unowned.errors.begin()->get_fixes()[0].edits) == plain_declared);
+    CHECK(raised(plain_declared).empty());
 
     const auto dropped{[&](std::string_view program) {
         const bool generic{plain.contains("L(u8)")};
@@ -113,32 +109,32 @@ TEST_CASE("A field that borrows and names no region warns, and either fix settle
     }};
     const auto source{dropped(plain)};
     const auto found{analyzed(source)};
-    helpers::check_errors<sema::diagnostic>(found.errors);
-    REQUIRE(found.warnings.size() == 1);
-    const auto& fixes{found.warnings.begin()->get_fixes()};
+    REQUIRE(found.errors.size() == 1);
+    const auto& fixes{found.errors.begin()->get_fixes()};
     REQUIRE(fixes.size() == 2);
     CHECK(helpers::edited(source, fixes[0].edits) == dropped(plain_declared));
     CHECK(helpers::edited(source, fixes[1].edits) == dropped(plain_owned));
-    CHECK(warned(dropped(plain_declared)).empty());
-    CHECK(warned(dropped(plain_owned)).empty());
+    CHECK(raised(dropped(plain_declared)).empty());
+    CHECK(raised(dropped(plain_owned)).empty());
 }
 
 TEST_CASE("A field of a type parameter, a raw pointer or a value needs no region") {
-    CHECK(warned("pub const L = fn(comptime T: type): type { return struct { a: T, b: ^T, c: [2]T, "
+    CHECK(raised("pub const L = fn(comptime T: type): type { return struct { a: T, b: ^T, c: [2]T, "
                  "d: fn(x: &T): &T }; }; pub let s: L([]u8) = undefined;")
               .empty());
 }
 
-TEST_CASE("A field whose type declares several regions warns once, and an opaque type never does") {
+TEST_CASE(
+    "A field whose type declares several regions is reported once, and an opaque type never is") {
     const auto found{analyzed("const P = struct<'x, 'y> { l: []'x u8, r: []'y u8 };\n"
                               "pub const S = struct { p: P }; pub let s: S = undefined;")};
-    REQUIRE(found.warnings.size() == 1);
-    CHECK(found.warnings.begin()->get_error() == error::MISSING_REGION);
-    CHECK(found.warnings.begin()->get_fixes().empty());
-    CHECK(warned("const P = struct<'x, 'y> { l: []'x u8, r: []'y u8 };\n"
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_error() == error::MISSING_REGION);
+    CHECK(found.errors.begin()->get_fixes().empty());
+    CHECK(raised("const P = struct<'x, 'y> { l: []'x u8, r: []'y u8 };\n"
                  "pub const S = struct<'r> { p: P<'r, 'r> }; pub let s: S = undefined;")
               .empty());
-    CHECK(warned("pub const O = opaque { pub const f = fn(x: &i32): i32 { return *x; }; };\n"
+    CHECK(raised("pub const O = opaque { pub const f = fn(x: &i32): i32 { return *x; }; };\n"
                  "pub const g = fn(o: ^O): i32 { _ = o; return O.f(&1); };")
               .empty());
 }
@@ -169,7 +165,7 @@ TEST_CASE("Reading memory a value owns borrows the value") {
 TEST_CASE("A `'static` field takes only what lives as long as the program") {
     constexpr std::string_view held{"const Name = struct { text: []'static u8 };\n"};
     const auto                 with{
-        [&](std::string_view source) { return warned(std::string{held} + std::string{source}); }};
+        [&](std::string_view source) { return raised(std::string{held} + std::string{source}); }};
     CHECK(with("pub const f = fn(): []u8 { let b: [2]u8 = .{ 1, 2 }; "
                "let n: Name = .{ .text = b[..] }; return n.text; };") ==
           std::vector{error::UNDECLARED_OUTLIVES});
@@ -182,7 +178,57 @@ TEST_CASE("A `'static` field takes only what lives as long as the program") {
     CHECK(with("pub const f = fn(n: Name): []'static u8 { return n.text; };").empty());
 }
 
-TEST_CASE("A field whose type is an alias warns, with no fix that would change the alias") {
+TEST_CASE("A mutable global keeps only what lives as long as the program") {
+    constexpr std::string_view globals{R"(
+let mut text: []'static u8 = "";
+let mut both: [2][]'static u8 = @splat("");
+let mut kept: dyn (Fn(n: i32): i32 + 'static) = undefined;
+const Word = struct<'r> { text: []'r u8 };
+let mut word: Word = .{ .text = "" };
+const Types = struct { let mut text: []'static u8 = ""; };
+)"};
+    const auto                 with{[&](std::string_view source) {
+        return raised(std::string{globals} + std::string{source});
+    }};
+    const auto [body, expected]{GENERATE(table<std::string_view, bool>({
+        {"(): void { let b: [2]u8 = .{ 1, 2 }; text = b[..]; }", false},
+        {"(s: []u8): void { text = s; }", false},
+        {"(s: []u8): void { both[0] = s; }", false},
+        {"(s: []u8): void { word.text = s; }", false},
+        {"(s: []u8): void { word = .{ .text = s }; }", false},
+        {"(s: []u8): void { Types.text = s; }", false},
+        {"(s: []u8): void { let t = &mut text; *t = s; }", false},
+        {"(k: i32): void { let g = fn(n: i32): i32 { return n + k; }; kept = g; }", false},
+        {"(k: i32): void { kept = fn(n: i32): i32 { return n + k; }; }", false},
+        {"(s: []'static u8): void { text = s; both[0] = s; word.text = s; Types.text = s; }", true},
+        {"(): void { text = \"ab\"; kept = fn(n: i32): i32 { return n; }; }", true},
+        {"(): []'static u8 { let t = &mut text; *t = \"ab\"; return text; }", true},
+    }))};
+    CAPTURE(body);
+    CHECK(with(fmt::format("pub const f = fn{};", body)) ==
+          (expected ? std::vector<error>{} : std::vector{error::UNDECLARED_OUTLIVES}));
+}
+
+TEST_CASE("What a global holds is borrowed only until a call may move it") {
+    constexpr std::string_view source{R"(
+const Buffer = struct {
+    items: []'self mut u8,
+
+    pub const all = fn(&self): []u8 { return self.items; };
+    @[invalidates] pub const grow = fn(&mut self): void { _ = self; };
+};
+impl builtin.Drop for Buffer { pub const drop = fn(&mut self): void { _ = self; }; }
+let mut buffer: Buffer = .{ .items = &.{} };
+)"};
+    CHECK(raised(std::string{source} + "pub const f = fn(): u8 { let s = buffer.all(); "
+                                       "buffer.grow(); return s[0]; };") ==
+          std::vector{error::BORROW_OUTLIVED});
+    CHECK(raised(std::string{source} + "pub const f = fn(): usize { let n = buffer.all().len; "
+                                       "buffer.grow(); return n + buffer.all().len; };")
+              .empty());
+}
+
+TEST_CASE("A field whose type is an alias is refused, with no fix that would change the alias") {
     const std::string_view source{
         GENERATE("const T = []u8; pub const S = struct { p: T }; pub let s: S = undefined;",
                  "const T = &i32; pub const S = struct { p: T }; pub let s: S = undefined;",
@@ -190,10 +236,9 @@ TEST_CASE("A field whose type is an alias warns, with no fix that would change t
                  "const B = L(u8); pub const S = struct { p: B }; pub let s: S = undefined;")};
     CAPTURE(source);
     const auto found{analyzed(source)};
-    helpers::check_errors<sema::diagnostic>(found.errors);
-    REQUIRE(found.warnings.size() == 1);
-    CHECK(found.warnings.begin()->get_error() == error::MISSING_REGION);
-    CHECK(found.warnings.begin()->get_fixes().empty());
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_error() == error::MISSING_REGION);
+    CHECK(found.errors.begin()->get_fixes().empty());
 }
 
 TEST_CASE("A field whose type a condition picks takes its region from the arms") {
@@ -201,7 +246,7 @@ TEST_CASE("A field whose type a condition picks takes its region from the arms")
         "const Text = fn<'r>(comptime Z: bool): type { return struct { t: if (Z) [:0]'r u8 else "
         "[]'r u8 }; };\n"};
     const auto of{[&](std::string_view function) {
-        return warned(fmt::format("{}pub const f = {};\n", text, function));
+        return raised(fmt::format("{}pub const f = {};\n", text, function));
     }};
     CHECK(of("fn<'a>(t: Text<'a>(false)): []'a u8 { return t.t; }").empty());
     CHECK(of("fn<'a>(t: Text<'a>(true)): [:0]'a u8 { return t.t; }").empty());
@@ -210,14 +255,14 @@ TEST_CASE("A field whose type a condition picks takes its region from the arms")
 
     // Arms that name different regions, or none, are told apart by the one the instance took
     const std::string_view other{GENERATE("[]'static u8", "[]u8")};
-    CHECK(warned(fmt::format("const T = fn<'r>(comptime Z: bool): type {{ return struct {{ t: if "
+    CHECK(raised(fmt::format("const T = fn<'r>(comptime Z: bool): type {{ return struct {{ t: if "
                              "(Z) {} else []'r u8 }}; }};\npub const f = fn<'a, 'b>(t: "
                              "T<'a>(false), u: []'b u8): []'b u8 {{ _ = u; return t.t; }};\n",
                              other)) == std::vector{error::UNDECLARED_OUTLIVES});
 
     // Either arm gives its own region, and one that names none is reported where it's written
     const auto taken{[&](std::string_view first, std::string_view function) {
-        return warned(fmt::format("const T = fn<'r, 's>(comptime Z: bool): type {{ return struct "
+        return raised(fmt::format("const T = fn<'r, 's>(comptime Z: bool): type {{ return struct "
                                   "{{ t: if (Z) {} else []'s u8 }}; }};\npub const f = {};\n",
                                   first,
                                   function));
@@ -239,9 +284,8 @@ TEST_CASE("A fix picks a region that nothing around the type or inside it declar
                  "pub let s: O = undefined;")};
     CAPTURE(source);
     const auto found{analyzed(source)};
-    helpers::check_errors<sema::diagnostic>(found.errors);
-    REQUIRE(found.warnings.size() == 1);
-    CHECK(warned(helpers::edited(source, found.warnings.begin()->get_fixes()[0].edits)).empty());
+    REQUIRE(found.errors.size() == 1);
+    CHECK(raised(helpers::edited(source, found.errors.begin()->get_fixes()[0].edits)).empty());
 }
 
 TEST_CASE("A fix finds a free region when every letter is taken") {
@@ -257,9 +301,8 @@ TEST_CASE("A fix finds a free region when every letter is taken") {
                     list,
                     fields)};
     const auto found{analyzed(source)};
-    helpers::check_errors<sema::diagnostic>(found.errors);
-    REQUIRE(found.warnings.size() == 1);
-    CHECK(warned(helpers::edited(source, found.warnings.begin()->get_fixes()[0].edits)).empty());
+    REQUIRE(found.errors.size() == 1);
+    CHECK(raised(helpers::edited(source, found.errors.begin()->get_fixes()[0].edits)).empty());
 }
 
 TEST_CASE("Memory a value owns can't be a local's") {
@@ -282,8 +325,8 @@ const Word = struct<'r> { text: []'r u8 };
 const Mixed = struct<'r> { own: []'self u8, lent: []'r u8 };
 const Rows = struct { p: [2][]'self u8 };
 const Tupled = struct { p: struct { []'self u8, i32 } };
-const Lent = struct { p: [2][]'self []u8 };
-const Half = struct { p: struct { []'self u8, []u8 } };
+const Lent = struct<'r> { p: [2][]'self []'r u8 };
+const Half = struct<'r> { p: struct { []'self u8, []'r u8 } };
 impl(T: type) builtin.Drop for List(T) { pub const drop = fn(&mut self): void { _ = self; }; }
 impl builtin.Drop for Deep { pub const drop = fn(&mut self): void { _ = self; }; }
 impl builtin.Drop for Mixed { pub const drop = fn(&mut self): void { _ = self; }; }
@@ -308,7 +351,7 @@ comptime {
 
 TEST_CASE("A result whose type is computed borrows only from what computes it") {
     const auto of{[](std::string_view source) {
-        return warned(fmt::format("const View = struct<'r> {{ t: []'r u8 }};\n"
+        return raised(fmt::format("const View = struct<'r> {{ t: []'r u8 }};\n"
                                   "const seen: View = .{{ .t = \"x\" }};\n{}\n",
                                   source));
     }};
@@ -341,13 +384,13 @@ TEST_CASE("A result whose type is computed borrows only from what computes it") 
 TEST_CASE("What an `async fn` or a generator gives borrows only what its signature says") {
     const std::vector undeclared{error::UNDECLARED_OUTLIVES};
     CHECK(
-        warned("pub const f = async fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = x; return y; };") ==
+        raised("pub const f = async fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = x; return y; };") ==
         undeclared);
-    CHECK(warned("pub const f = async fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = y; return x; };")
+    CHECK(raised("pub const f = async fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = y; return x; };")
               .empty());
-    CHECK(warned("pub const f = gen fn<'a>(x: &'a i32, y: &i32): &'a i32 { yield x; yield y; };") ==
+    CHECK(raised("pub const f = gen fn<'a>(x: &'a i32, y: &i32): &'a i32 { yield x; yield y; };") ==
           undeclared);
-    CHECK(warned("pub const f = gen fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = y; yield x; };")
+    CHECK(raised("pub const f = gen fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = y; yield x; };")
               .empty());
 
     // So awaiting one leaves the other arguments alone

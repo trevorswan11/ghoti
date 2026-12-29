@@ -11,7 +11,6 @@
 #include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
-#include "sema/warnings.hh"
 
 namespace ghoti::tests {
 
@@ -38,15 +37,13 @@ const Owner = struct { n: i32, };
 impl builtin.Drop for Owner { pub const drop = fn(&mut self): void { _ = self; }; }
 )"};
 
-[[nodiscard]] auto warned(std::string_view source) -> std::vector<error> {
+[[nodiscard]] auto raised(std::string_view source) -> std::vector<error> {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, fmt::format("{}{}\n", PRELUDE, source));
-    const auto found{helpers::diagnostics_of(
-        loader, helpers::TEST_FILENAME, {.regions_policy = sema::warning_level::WARN}, {})};
-    helpers::check_errors<sema::diagnostic>(found.errors);
+    const auto         found{helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {})};
     std::vector<error> codes;
-    for (const auto& warning : found.warnings) {
-        const auto code{warning.get_error()};
+    for (const auto& reported : found.errors) {
+        const auto code{reported.get_error()};
         if (code == error::BORROW_OUTLIVED || code == error::UNDECLARED_OUTLIVES) {
             codes.emplace_back(code);
         }
@@ -56,7 +53,7 @@ impl builtin.Drop for Owner { pub const drop = fn(&mut self): void { _ = self; }
 
 [[nodiscard]] auto in_body(std::string_view body) -> std::vector<error> {
     CAPTURE(body);
-    return warned(fmt::format("pub const run = fn(c: bool): void {{ _ = c; {} }};", body));
+    return raised(fmt::format("pub const run = fn(c: bool): void {{ _ = c; {} }};", body));
 }
 
 const std::vector OUTLIVED{error::BORROW_OUTLIVED};
@@ -75,6 +72,10 @@ TEST_CASE("What a call keeps for as long as another borrow has to last as long")
     CHECK(in_body(fmt::format("let n = 1i32; if (c) {{ let ev: Loop = .{{ .at = nullptr }}; {} }}",
                               LET_GO))
               .empty());
+    // As the loop itself does
+    CHECK(in_body("let ev: Loop = .{ .at = nullptr }; "
+                  "ev.spawn(fn(): void |&ev| { _ = ev.at; }).detach();")
+              .empty());
     // Waiting for it keeps nothing
     CHECK(in_body("let ev: Loop = .{ .at = nullptr }; let n = 1i32; "
                   "ev.spawn(fn(): void |&n| { _ = n; }).join();")
@@ -92,7 +93,7 @@ TEST_CASE("What was kept can't be let go of while its keeper lasts") {
 
 TEST_CASE("A parameter's borrow is kept only as its signature says") {
     const auto with{[](std::string_view signature) {
-        return warned(fmt::format(
+        return raised(fmt::format(
             "pub const go = fn{}: void {{ ev.spawn(fn(): void |n| {{ _ = n; }}).detach(); }};",
             signature));
     }};
@@ -100,7 +101,7 @@ TEST_CASE("A parameter's borrow is kept only as its signature says") {
     CHECK(with("<'ev, 'n: 'ev>(ev: &'ev Loop, n: &'n i32)").empty());
     CHECK(with("<'a>(ev: &'a Loop, n: &'a i32)").empty());
     // What the function makes itself is gone before its caller's loop is
-    CHECK(warned("pub const go = fn(ev: &Loop): void { let n = 1i32; "
+    CHECK(raised("pub const go = fn(ev: &Loop): void { let n = 1i32; "
                  "ev.spawn(fn(): void |&n| { _ = n; }).detach(); };") == OUTLIVED);
 }
 
@@ -110,12 +111,12 @@ TEST_CASE("An interface's method may bound its regions, and a call through it is
         "Task<'ev, 'f>(@TypeOf(f)) where @TypeOf(f): 'f; }; "
         "impl Spawns for Loop { pub const start = fn<'ev, 'f>(&'ev self, f: auto): "
         "Task<'ev, 'f>(@TypeOf(f)) where @TypeOf(f): 'f { _ = f; return .{ .at = nullptr }; }; } "};
-    CHECK(warned(fmt::format("{}pub const run = fn(ev: &impl Spawns): void {{ let n = 1i32; "
+    CHECK(raised(fmt::format("{}pub const run = fn(ev: &impl Spawns): void {{ let n = 1i32; "
                              "ev.start(&n).detach(); }}; "
                              "pub const main = fn(): void {{ let ev: Loop = .{{ .at = nullptr }}; "
                              "run(&ev); }};",
                              SPAWNS)) == OUTLIVED);
-    CHECK(warned(fmt::format("{}pub const run = fn(ev: &impl Spawns): void {{ let n = 1i32; "
+    CHECK(raised(fmt::format("{}pub const run = fn(ev: &impl Spawns): void {{ let n = 1i32; "
                              "ev.start(&n).join(); }}; "
                              "pub const main = fn(): void {{ let ev: Loop = .{{ .at = nullptr }}; "
                              "run(&ev); }};",

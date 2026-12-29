@@ -16,11 +16,11 @@ namespace ghoti::tests {
 
 TEST_CASE("Well-formed arrays with structural types") {
     helpers::expect_accepted("const A = struct { a: i32, const b = [_]A{}; };");
-    helpers::expect_accepted("const A = struct { a: []A, };");
+    helpers::expect_accepted("const A = struct<'r> { a: []'r A, };");
     helpers::expect_accepted(
         "const A = struct { a: [6]^@This(), const b = fn(c: ^@This()): i32 { return 0; }; };");
     helpers::expect_accepted("const A = union(enum) { a: [4]^@This(), };");
-    helpers::expect_accepted("const A = union(enum) { a: []@This(), };");
+    helpers::expect_accepted("const A = union<'r>(enum) { a: []'r @This(), };");
 }
 
 TEST_CASE("an array is not a slice until it is sliced or referenced") {
@@ -57,7 +57,7 @@ TEST_CASE("A reference element reached through a type parameter is reported wher
     // Each is reported once, at the use the program wrote and not inside the generic
     helpers::expect_diagnostics(
         R"(
-const List = fn(comptime T: type): type { return struct { items: []mut T = &.{} }; };
+const List = fn(comptime T: type): type { return struct<'r> { items: []'r mut T = &.{} }; };
 const Outer = fn(comptime T: type): type { return struct { inner: List(T) = .{} }; };
 const pair = fn(comptime T: type, xs: [2]T): usize { return xs.len; };
 pub const main = fn(): i32 {
@@ -76,7 +76,7 @@ pub const main = fn(): i32 {
 
     // A raw pointer is what a generic container of addresses holds
     helpers::expect_accepted(R"(
-const List = fn(comptime T: type): type { return struct { items: []mut T = &.{} }; };
+const List = fn(comptime T: type): type { return struct<'r> { items: []'r mut T = &.{} }; };
 const gen = fn(comptime T: type, xs: [2]T): [2]T { return xs; };
 const use = fn(): void {
     let mut x: i32 = 0;

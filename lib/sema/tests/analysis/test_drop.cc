@@ -10,7 +10,6 @@
 #include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
-#include "sema/warnings.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::tests {
@@ -34,14 +33,11 @@ auto accepts(std::string_view body) -> void {
     helpers::expect_accepted(fmt::format("{}{}", PRELUDE, body));
 }
 
-// What analysis reports with the `regions` warnings on
+// What analysis reports
 [[nodiscard]] auto regions_of(std::string_view body) -> helpers::program_diagnostics {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, fmt::format("{}{}", PRELUDE, body));
-    return helpers::diagnostics_of(loader,
-                                   helpers::TEST_FILENAME,
-                                   {.testing = true, .regions_policy = sema::warning_level::WARN},
-                                   {});
+    return helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {.testing = true}, {});
 }
 
 auto rejects(std::string_view body, error code, usize line, usize column) -> void {
@@ -202,10 +198,9 @@ TEST_CASE("What is lent of a value ends as the value is dropped") {
             body)};
         INFO(source);
         const auto found{regions_of(source)};
-        helpers::check_errors<sema::diagnostic>(found.errors);
         usize outlived{0};
-        for (const auto& warning : found.warnings) {
-            outlived += warning.get_error() == error::BORROW_OUTLIVED ? 1U : 0U;
+        for (const auto& reported : found.errors) {
+            outlived += reported.get_error() == error::BORROW_OUTLIVED ? 1U : 0U;
         }
         return outlived;
     }};
@@ -269,14 +264,13 @@ TEST_CASE("A borrow of a temporary ends with its statement or its condition") {
     const auto outlived{warnings("pub const run = fn(): i32 {\n    let mut n: i32 = 0;\n"
                                  "    for (list(ONE[..]).items) |x| {\n        n += x;\n    }\n"
                                  "    return n;\n};\n")};
-    helpers::check_errors<sema::diagnostic>(outlived.errors);
-    REQUIRE(outlived.warnings.size() == 1);
-    const auto& warning{*outlived.warnings.begin()};
-    CHECK(warning.get_error() == error::BORROW_OUTLIVED);
-    REQUIRE(warning.get_fixes().size() == 1);
-    CHECK(warning.get_fixes()[0].edits.size() == 2);
+    REQUIRE(outlived.errors.size() == 1);
+    const auto& reported{*outlived.errors.begin()};
+    CHECK(reported.get_error() == error::BORROW_OUTLIVED);
+    REQUIRE(reported.get_fixes().size() == 1);
+    CHECK(reported.get_fixes()[0].edits.size() == 2);
     CHECK(warnings("pub const run = fn(): usize { return list(ONE[..]).items.len; };\n")
-              .warnings.empty());
+              .errors.empty());
 }
 
 TEST_CASE("What a cancelled wait drops is still lent on the way past it") {
@@ -286,8 +280,7 @@ TEST_CASE("What a cancelled wait drops is still lent on the way past it") {
                    "pub const run = async fn(): i32 {\n    let mut f = open(1);\n"
                    "    let r: Reader = .{ .from = &mut f };\n    let n = wait().await;\n"
                    "    return r.from.fd + n;\n};\n")};
-    helpers::check_errors<sema::diagnostic>(found.errors);
-    CHECK(found.warnings.empty());
+    CHECK(found.errors.empty());
 }
 
 TEST_CASE("Memory a value says is its own needs a `drop` to free it") {
@@ -406,9 +399,8 @@ TEST_CASE("The drops of a value's other parts count when one was moved out") {
         "    two.b = .{ .f = &last };\n"
         "    builtin.drop(move two.a);\n"
         "};\n")};
-    CHECK(found.errors.empty());
-    REQUIRE(found.warnings.size() == 1);
-    CHECK(found.warnings.begin()->get_error() == error::BORROW_OUTLIVED);
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_error() == error::BORROW_OUTLIVED);
 }
 
 TEST_CASE("A borrow used after a `yield` is of a local that is still there") {
@@ -419,7 +411,6 @@ TEST_CASE("A borrow used after a `yield` is of a local that is still there") {
                                 "    yield r.fd + 1;\n"
                                 "};\n")};
     CHECK(found.errors.empty());
-    CHECK(found.warnings.empty());
 }
 
 TEST_CASE("An array that isn't known to be filled can't be given items to drop") {

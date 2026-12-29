@@ -44,7 +44,7 @@ TEST_CASE("Field defaults survive a `.{ ... }` implicit-type literal") {
 
 TEST_CASE("A defaulted slice field is initialized, not garbage") {
     CHECK(helpers::compile_and_run(R"(
-        const Buf = struct { pub data: []mut u8, pub pos: usize = 0 };
+        const Buf = struct<'r> { pub data: []'r mut u8, pub pos: usize = 0 };
         const room = fn(b: &Buf): usize { return b.data.len - b.pos; };
         pub const main = fn(): i32 {
             let mut backing: [16]u8 = undefined;
@@ -57,7 +57,7 @@ TEST_CASE("A defaulted slice field is initialized, not garbage") {
 TEST_CASE("A field default that references another module resolves") {
     constexpr std::string_view opts_gh{R"(
         pub const LIMIT = 256;
-        pub const Options = struct { pub name: []u8, pub cap: i32 = LIMIT };
+        pub const Options = struct<'r> { pub name: []'r u8, pub cap: i32 = LIMIT };
     )"};
 
     CHECK(helpers::compile_and_run(

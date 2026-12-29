@@ -103,9 +103,9 @@ TEST_CASE("Top-level sentinel-string const iterated at runtime") {
 
 TEST_CASE("Module-scope struct const with scalar and slice fields referenced by value") {
     CHECK(helpers::compile_and_run(R"(
-        const Config = struct {
+        const Config = struct<'r> {
             id: i32,
-            name: []u8,
+            name: []'r u8,
         };
         const CFG = Config{ .id = 42, .name = "hello" };
 

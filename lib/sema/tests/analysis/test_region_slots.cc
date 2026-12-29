@@ -32,8 +32,8 @@ const Words = struct<'r> {
     pub const peek = fn(&self): []u8 { return self.rest; };
     pub const own = fn(self): []u8 { return self.rest; };
 };
-const Plain = struct {
-    p: &i32,
+const Plain = struct<'r> {
+    p: &'r i32,
 
     pub const get = fn(&self): &i32 { return self.p; };
 };
@@ -209,8 +209,8 @@ pub const run = fn(x: &i32): i32 { return *f(x, 1, x, 2, x, x); };
 
 TEST_CASE("A type that only borrows `mut` leaves out what can only be read") {
     constexpr std::string_view source{R"(
-const Buffer = struct { items: []mut u8 };
-const View = struct { items: []u8 };
+const Buffer = struct<'r> { items: []'r mut u8 };
+const View = struct<'r> { items: []'r u8 };
 const copy = fn(from: []u8, to: []mut u8): Buffer { _ = from; return .{ .items = to }; };
 const view = fn(from: []u8, to: []mut u8): View { _ = to; return .{ .items = from }; };
 pub const run = fn(a: []u8, b: []mut u8): usize {

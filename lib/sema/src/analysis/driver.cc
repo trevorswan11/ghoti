@@ -335,6 +335,7 @@ auto compilation::run(bool keep) -> outcome {
     }
     analyze_roots();
     drain_queue();
+    settle_probed_calls();
     settle_probe_leftovers();
     comp::bounded_bodies{*this}.check_bounded_generics();
     comp::conformance{*this}.check_deferred_twins();
@@ -693,6 +694,18 @@ auto compilation::drain_queue() -> void {
     }
 }
 
+auto compilation::settle_probed_calls() -> void {
+    // A frame's body is laid out once, so real code that reaches it later analyzes nothing
+    for (usize i{0}; !probe_reached_.empty() && i < gir_.get_functions().size(); ++i) {
+        for (const auto segment : gir_.get_functions()[i]->get_segments()) {
+            for (const auto inst : segment->get_instructions()) {
+                if (inst->callee_name) { reach_again(*inst->callee_name); }
+            }
+        }
+        if (i + 1 == gir_.get_functions().size()) { drain_queue(); }
+    }
+}
+
 auto compilation::settle_probe_leftovers() -> void {
     if (probe_made_.empty()) { return; }
     PROFILE_FUNCTION();
@@ -824,6 +837,7 @@ auto compilation::freeze() -> void {
     }
     DISCARD(declared_names());
     drain_queue();
+    settle_probed_calls();
     settle_probe_leftovers();
     // A layer can't analyze a body made here, so a frame still unsplit settles now
     settle_frames();
@@ -1247,6 +1261,17 @@ auto compilation::report(const unit&                          u,
                          std::string                          message,
                          const stdx::option<diagnostic_note>& note,
                          std::vector<diagnostic_fix>          fixes) -> stdx::err<stop> {
+    std::vector<diagnostic_note> notes;
+    if (note) { notes.emplace_back(*note); }
+    return report_noted(u, src, code, std::move(message), std::move(notes), std::move(fixes));
+}
+
+auto compilation::report_noted(const unit&                  u,
+                               const source&                src,
+                               sema::error                  code,
+                               std::string                  message,
+                               std::vector<diagnostic_note> notes,
+                               std::vector<diagnostic_fix>  fixes) -> stdx::err<stop> {
     auto        span{span_of(u, src)};
     const auto* origin{u.source.get()};
     ++reports_;
@@ -1273,7 +1298,7 @@ auto compilation::report(const unit&                          u,
 
     sema::diagnostic d{std::move(message), code, span};
     d.set_origin(*origin);
-    if (note) { d.with_note(note->text, note->at); }
+    for (auto& note : notes) { d.with_note(std::move(note.text), std::move(note.at)); }
     for (auto& fix : fixes) {
         d.with_fix(std::move(fix.title), std::move(fix.edits), fix.applicability);
     }
@@ -1496,6 +1521,30 @@ auto compilation::report_hidden_modules() -> void {
                                        path_utils::DIRECTORY_MODULE));
         }
     }
+}
+
+auto compilation::finish_checks(late_checks outer) -> void {
+    comp::region_slots{*this}.check_given_functions();
+    comp::races{*this}.check();
+    given_functions_ = std::move(outer.given);
+    crossings_       = std::move(outer.crossings);
+}
+
+auto compilation::report_borrow(const unit&                  u,
+                                const source&                src,
+                                sema::error                  code,
+                                std::string                  message,
+                                std::vector<diagnostic_note> notes,
+                                std::vector<diagnostic_fix>  fixes) -> void {
+    // Each instance of a generic finds the same mistake, and may word it by its own types
+    const auto span{span_of(u, src)};
+    if (std::ranges::any_of(diagnostics_, [&](const sema::diagnostic& seen) {
+            return seen.get_error() == code && seen.get_span() == span &&
+                   seen.origin().get() == u.source.get();
+        })) {
+        return;
+    }
+    DISCARD(report_noted(u, src, code, std::move(message), std::move(notes), std::move(fixes)));
 }
 
 auto compilation::report_warning(const unit&                  u,

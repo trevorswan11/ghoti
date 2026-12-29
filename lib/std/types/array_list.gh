@@ -714,6 +714,28 @@ test ArrayList "clones items that borrow by its own method, but not as a `Clone`
     comptime testing.expect(!@implements(ArrayList([]u8), std.Clone))?;
 }
 
+test ArrayList "ends what was borrowed from its items as it grows" {
+    testing.expect_equal(
+        @compileErrors({
+            let mut list: ArrayList(u8) = .new(testing.allocator);
+            list.push(1).unwrap();
+            let first = &mut list.items[0];
+            list.push(2).unwrap();
+            first = 3;
+        }),
+        &.{ .borrow_outlived },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            let mut arena: std.heap.ArenaAllocator = .new(testing.allocator);
+            let mut list: ArrayList(u8) = .new(arena.allocator());
+            std.drop(move arena);
+            list.push(1).unwrap();
+        }),
+        &.{ .borrow_outlived },
+    )?;
+}
+
 test ArrayList "clones each item that owns something" {
     comptime testing.expect(@implements(ArrayList(ArrayList(u8)), std.Clone))?;
     let allocator = std.testing.allocator;

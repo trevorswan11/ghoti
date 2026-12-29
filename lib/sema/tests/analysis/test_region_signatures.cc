@@ -50,25 +50,22 @@ const id = fn(x: &i32): &i32 { return x; };
 [[nodiscard]] auto analyzed(std::string_view source) -> helpers::program_diagnostics {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, std::string{PRELUDE} + std::string{source});
-    return helpers::diagnostics_of(
-        loader, helpers::TEST_FILENAME, {.regions_policy = sema::warning_level::WARN}, {});
+    return helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {});
 }
 
 // Each warning's code, in order
-[[nodiscard]] auto warned(std::string_view source) -> std::vector<error> {
-    const auto found{analyzed(source)};
-    helpers::check_errors<sema::diagnostic>(found.errors);
+[[nodiscard]] auto raised(std::string_view source) -> std::vector<error> {
+    const auto         found{analyzed(source)};
     std::vector<error> codes;
-    for (const auto& warning : found.warnings) { codes.emplace_back(warning.get_error()); }
+    for (const auto& reported : found.errors) { codes.emplace_back(reported.get_error()); }
     return codes;
 }
 
 // `source` with the first fix of its only warning applied
 [[nodiscard]] auto fixed(std::string_view source) -> std::string {
     const auto found{analyzed(source)};
-    helpers::check_errors<sema::diagnostic>(found.errors);
-    REQUIRE(found.warnings.size() == 1);
-    const auto& fixes{found.warnings.begin()->get_fixes()};
+    REQUIRE(found.errors.size() == 1);
+    const auto& fixes{found.errors.begin()->get_fixes()};
     REQUIRE(fixes.size() == 1);
     const auto out{
         helpers::edited(std::string{PRELUDE} + std::string{source}, fixes.front().edits)};
@@ -77,7 +74,8 @@ const id = fn(x: &i32): &i32 { return x; };
 
 } // namespace
 
-TEST_CASE("A body that returns or keeps more than its signature says warns, and the fix says it") {
+TEST_CASE(
+    "A body that returns or keeps more than its signature says is refused, and the fix says it") {
     const auto [source, says]{GENERATE(table<std::string_view, std::string_view>({
         {"pub const f = fn<'a>(x: &'a i32, y: &i32): &'a i32 { _ = x; return y; };",
          "pub const f = fn<'a>(x: &'a i32, y: &'a i32): &'a i32 { _ = x; return y; };"},
@@ -115,10 +113,10 @@ TEST_CASE("A body that returns or keeps more than its signature says warns, and 
          "d.put(s); };"},
     }))};
     CAPTURE(source);
-    CHECK(warned(source) == std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(raised(source) == std::vector{error::UNDECLARED_OUTLIVES});
     const auto after{fixed(source)};
     CHECK(after == says);
-    CHECK(warned(after).empty());
+    CHECK(raised(after).empty());
 }
 
 TEST_CASE("A body may return and keep what its signature says, or less") {
@@ -158,14 +156,14 @@ TEST_CASE("A body may return and keep what its signature says, or less") {
         "pub const g = async fn(x: &i32): i32 { return *x; };\n"
         "pub const f = async fn(x: &i32): i32 { return g(x).await; };")};
     CAPTURE(source);
-    CHECK(warned(source).empty());
+    CHECK(raised(source).empty());
 }
 
-TEST_CASE("A local's borrow kept where the caller sees it warns") {
-    CHECK(warned(
+TEST_CASE("A local's borrow kept where the caller sees it is refused") {
+    CHECK(raised(
               "pub const f = fn(w: &mut Words): void { let b: [2]u8 = .{ 1, 2 }; w.text = b[0..1]; "
               "};") == std::vector{error::BORROW_OUTLIVED});
-    CHECK(warned("pub const f = fn(w: &mut Words): void { let b: [2]u8 = .{ 1, 2 }; let v = w; "
+    CHECK(raised("pub const f = fn(w: &mut Words): void { let b: [2]u8 = .{ 1, 2 }; let v = w; "
                  "v.text = b[0..1]; };") == std::vector{error::BORROW_OUTLIVED});
 }
 
@@ -174,7 +172,7 @@ TEST_CASE("A borrow of part of a parameter keeps what is written through it") {
         "const Outer = struct<'r> { inner: Words<'r>, n: i32, "
         "pub const get = fn(&mut self): &mut Words<'r> { return &mut self.inner; }; };\n"};
     const auto with{
-        [&](std::string_view source) { return warned(std::string{held} + std::string{source}); }};
+        [&](std::string_view source) { return raised(std::string{held} + std::string{source}); }};
     CHECK(with("pub const f = fn(o: &mut Outer): void { let b: [2]u8 = .{ 1, 2 }; "
                "o.get().text = b[0..1]; };") == std::vector{error::BORROW_OUTLIVED});
     CHECK(with("pub const f = fn(o: &mut Outer): void { let b: [2]u8 = .{ 1, 2 }; "
@@ -188,9 +186,9 @@ TEST_CASE("A borrow of part of a parameter keeps what is written through it") {
 TEST_CASE("No fix gives a type only some of its regions") {
     const auto found{analyzed("const Pair = struct<'x, 'y> { l: []'x u8, r: []'y u8 };\n"
                               "pub const f = fn(p: &mut Pair, s: []u8): void { p.l = s; };")};
-    REQUIRE(found.warnings.size() == 1);
-    CHECK(found.warnings.begin()->get_error() == error::UNDECLARED_OUTLIVES);
-    CHECK(found.warnings.begin()->get_fixes().empty());
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()->get_error() == error::UNDECLARED_OUTLIVES);
+    CHECK(found.errors.begin()->get_fixes().empty());
 }
 
 TEST_CASE("A type nested in itself many times over is analyzed quickly") {
@@ -198,24 +196,24 @@ TEST_CASE("A type nested in itself many times over is analyzed quickly") {
     for (usize i{1}; i <= 40; ++i) {
         source += fmt::format("const S{0} = struct {{ a: S{1}, b: S{1} }};\n", i, i - 1);
     }
-    CHECK(warned(source + "pub const f = fn(p: &S40): void { _ = p; };").empty());
+    CHECK(raised(source + "pub const f = fn(p: &S40): void { _ = p; };").empty());
 }
 
 TEST_CASE("Regions apart in a type argument stay apart through it") {
-    CHECK(warned("pub const f = fn<'a, 'b>(x: struct { []'a u8, []'b u8 }): []'a u8 "
+    CHECK(raised("pub const f = fn<'a, 'b>(x: struct { []'a u8, []'b u8 }): []'a u8 "
                  "{ return x.1; };") == std::vector{error::UNDECLARED_OUTLIVES});
-    CHECK(warned("pub const f = fn<'a, 'b>(x: struct { []'a u8, []'b u8 }): []'b u8 "
+    CHECK(raised("pub const f = fn<'a, 'b>(x: struct { []'a u8, []'b u8 }): []'b u8 "
                  "{ return x.1; };")
               .empty());
 }
 
 TEST_CASE("What a closure captured may come back from a call of it") {
-    CHECK(warned("pub const f = fn(): &i32 { let n: i32 = 1; let g = fn(): &i32 |&n| { return &n; "
+    CHECK(raised("pub const f = fn(): &i32 { let n: i32 = 1; let g = fn(): &i32 |&n| { return &n; "
                  "}; return g(); };") == std::vector{error::BORROW_OUTLIVED});
     CHECK(
-        warned("pub const f = fn(x: &i32): &i32 { let g = fn(): &i32 { return x; }; return g(); };")
+        raised("pub const f = fn(x: &i32): &i32 { let g = fn(): &i32 { return x; }; return g(); };")
             .empty());
-    CHECK(warned("pub const f = fn(x: &i32): &i32 { let n: i32 = 1; let g = fn<'a>(z: &'a i32): "
+    CHECK(raised("pub const f = fn(x: &i32): &i32 { let n: i32 = 1; let g = fn<'a>(z: &'a i32): "
                  "&'a i32 |&n| { _ = n; return z; }; return g(x); };")
               .empty());
 }
@@ -225,7 +223,7 @@ TEST_CASE("An impl borrows no longer than its interface says") {
         "const Pick = interface { const pick = fn(&self, o: &i32): &i32; "
         "const keep = fn(&self, w: &mut Words, s: []u8): void; };\nconst S = struct { n: i32 };\n"};
     const auto with{[&](std::string_view methods) {
-        return warned(
+        return raised(
             std::string{iface} + "impl Pick for S { " + std::string{methods} +
             " }\npub const f = fn(s: &S): &i32 { let p: &dyn Pick = s; return p.pick(&s.n); };");
     }};
@@ -244,7 +242,7 @@ TEST_CASE("An impl borrows no longer than its interface says") {
 
 TEST_CASE("An argument for a `'static` parameter lives as long as the program") {
     const auto             with{[](std::string_view body) {
-        return warned(
+        return raised(
             "const Shape = interface { pub const area = fn(&self): i32; }; "
             "const Side = struct<'r> { at: &'r i32 }; "
             "impl<'r> Shape for Side<'r> { pub const area = fn(&self): i32 { return *self.at; }; } "
@@ -264,6 +262,8 @@ TEST_CASE("An argument for a `'static` parameter lives as long as the program") 
                                             "_ = bound(&n);",
                                             "let b: [2]u8 = .{ 1, 2 }; _ = text(b[..]);",
                                             "_ = run(fn(): i32 |&n| { return n; });",
+                                            // It captured a copy, and is a local of its own
+                                            "_ = run(fn(): i32 |n| { return n; });",
                                             "let s: Side = .{ .at = &n }; _ = object(&s);")};
     CAPTURE(refused);
     CHECK(with(refused) == std::vector{error::UNDECLARED_OUTLIVES});
@@ -272,7 +272,7 @@ TEST_CASE("An argument for a `'static` parameter lives as long as the program") 
                                              "_ = bound(last);",
                                              "_ = text(\"ab\");",
                                              "_ = run(one);",
-                                             "_ = run(fn(): i32 |n| { return n; });",
+                                             "_ = run(fn(): i32 { return 2; });",
                                              "let s: Side = .{ .at = last }; _ = object(&s);",
                                              "let u: Unit = .{ .n = n }; _ = object(&u);")};
     CAPTURE(accepted);
@@ -284,15 +284,14 @@ TEST_CASE("An argument that may end too early is reported where it is written") 
         "const keep = fn(k: i32, n: &'static i32): i32 { return *n + k; };\n"
         "pub const f = fn(p: &i32): i32 { return keep(1, p); };"};
     const auto found{analyzed(source)};
-    helpers::check_errors<sema::diagnostic>(found.errors);
-    REQUIRE(found.warnings.size() == 1);
-    const auto& warning{*found.warnings.begin()};
-    const auto  at{UNWRAP(warning.location())};
+    REQUIRE(found.errors.size() == 1);
+    const auto& reported{*found.errors.begin()};
+    const auto  at{UNWRAP(reported.location())};
     CHECK(at.line == static_cast<usize>(std::ranges::count(PRELUDE, '\n')) + 1);
     CHECK(at.column == 48);
     const auto settled{fixed(source)};
     CHECK(settled.contains("fn(p: &'static i32)"));
-    CHECK(warned(settled).empty());
+    CHECK(raised(settled).empty());
 }
 
 TEST_CASE("A call through `dyn` or a bound goes by what the interface says") {
@@ -304,7 +303,7 @@ TEST_CASE("A call through `dyn` or a bound goes by what the interface says") {
         CAPTURE(taken);
         const auto calls{[&](std::string_view result, std::string_view body) {
             // The bound's instance has to say as much as the interface does
-            return warned(
+            return raised(
                 std::string{iface} +
                 "const S = struct { n: i32 };\nimpl Pick for S { "
                 "const mine = fn(&self, o: &i32): &i32 { _ = o; return &self.n; };"
@@ -321,14 +320,6 @@ TEST_CASE("A call through `dyn` or a bound goes by what the interface says") {
         CHECK(calls("i32", "let b: [2]u8 = .{ 1, 2 }; p.keep(w, b[0..1]); return 1;") ==
               std::vector{error::BORROW_OUTLIVED});
     }
-}
-
-TEST_CASE("`-W regions` sets every warning of its family") {
-    sema::warning_levels levels;
-    CHECK(levels.set("regions", sema::warning_level::DENY));
-    CHECK(levels.of(error::BORROW_OUTLIVED) == sema::warning_level::DENY);
-    CHECK(levels.of(error::UNDECLARED_OUTLIVES) == sema::warning_level::DENY);
-    CHECK(levels.of(error::UNUSED_MUT) == sema::warning_level::WARN);
 }
 
 } // namespace ghoti::tests

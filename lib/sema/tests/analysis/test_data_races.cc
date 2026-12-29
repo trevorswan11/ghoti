@@ -11,7 +11,6 @@
 #include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
-#include "sema/warnings.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::tests {
@@ -77,15 +76,13 @@ const bump = fn(): void { HITS += 1; };
 [[nodiscard]] auto warnings_of(std::string_view source) -> std::vector<sema::diagnostic> {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, fmt::format("{}{}\n", PRELUDE, source));
-    const auto found{helpers::diagnostics_of(
-        loader, helpers::TEST_FILENAME, {.regions_policy = sema::warning_level::WARN}, {})};
-    helpers::check_errors<sema::diagnostic>(found.errors);
+    const auto found{helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {})};
     std::vector<sema::diagnostic> out;
-    for (const auto& warning : found.warnings) {
-        const auto code{warning.get_error()};
+    for (const auto& reported : found.errors) {
+        const auto code{reported.get_error()};
         if (code == error::LENT_TO_THREAD || code == error::RACY_GLOBAL ||
             code == error::BORROW_OUTLIVED || code == error::UNDECLARED_OUTLIVES) {
-            out.emplace_back(warning);
+            out.emplace_back(reported);
         }
     }
     return out;
@@ -93,7 +90,7 @@ const bump = fn(): void { HITS += 1; };
 
 [[nodiscard]] auto codes_of(std::string_view source) -> std::vector<error> {
     std::vector<error> codes;
-    for (const auto& warning : warnings_of(source)) { codes.emplace_back(warning.get_error()); }
+    for (const auto& reported : warnings_of(source)) { codes.emplace_back(reported.get_error()); }
     return codes;
 }
 

@@ -499,8 +499,8 @@ TEST_CASE("a type declared inside a checked type has its methods checked") {
         const Box = fn(comptime T: type): type where T: Sized {
             return struct {
                 x: T,
-                pub const View = struct {
-                    x: &T,
+                pub const View = struct<'r> {
+                    x: &'r T,
                     pub const good = fn(&self): i32 { return self.x.area(); };
                     pub const bad = fn(&self): i32 { return self.x.missing(); };
                 };
