@@ -418,6 +418,13 @@ TEST_CASE("A type written in place can't hide what it borrows") {
         raised("pub const O = struct { a: struct { n: i32 } }; pub let o: O = undefined;").empty());
 }
 
+TEST_CASE("A number that a cast reads through a reference borrows nothing") {
+    CHECK(raised("pub const f = fn(): u8 { let n: i32 = 5; return @truncate(&n); };").empty());
+    CHECK(raised("pub const f = fn(): i64 { let mut n: i32 = 5; n += 1; let r = &mut n; return "
+                 "@intCast(r); };")
+              .empty());
+}
+
 TEST_CASE("A type that refers to itself is looked through once") {
     CHECK(
         raised("const Ints = struct { items: []'self mut i32 }; impl builtin.Drop for Ints { pub "

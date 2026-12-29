@@ -71,6 +71,20 @@ constexpr std::string_view ELEMENT{"[]"};
 [[nodiscard]] auto is_element(std::string_view step) noexcept -> bool {
     return step.starts_with('[');
 }
+[[nodiscard]] auto gives_number(syntax::builtin_t which) noexcept -> bool {
+    using syntax::builtin_t;
+    switch (which) {
+    case builtin_t::INT_CAST:
+    case builtin_t::TRUNCATE:
+    case builtin_t::INT_FROM_BOOL:
+    case builtin_t::INT_FROM_FLOAT:
+    case builtin_t::FLOAT_FROM_INT:
+    case builtin_t::FLOAT_CAST:
+    case builtin_t::BACKING_INT:    return true;
+    default:                        return false;
+    }
+}
+
 // A part that a `@[disjoint]` call gave is `#call.slot`, with a `'` for one of an earlier turn
 [[nodiscard]] auto is_part(std::string_view step) noexcept -> bool { return step.starts_with('#'); }
 
@@ -1882,6 +1896,12 @@ class borrow_check {
             if (static_cast<syntax::builtin_t>(a_.record(inst).u32_field()) ==
                 syntax::builtin_t::MEMCPY) {
                 copy_items(inst);
+                return true;
+            }
+            // The type of a number may not be known yet, but it borrows nothing
+            if (gives_number(static_cast<syntax::builtin_t>(a_.record(inst).u32_field()))) {
+                each_operand(inst, [&](ref r) { DISCARD(use_value(inst, r)); }, [](auto) {});
+                make(inst, {});
                 return true;
             }
             break;
