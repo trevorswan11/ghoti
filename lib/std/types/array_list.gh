@@ -178,7 +178,11 @@ pub const ArrayList = fn(comptime T: type): type {
         ///   When `index == items.len`, this behaves like `push_assume_capacity`.
         /// - Runs in O(n) time.
         /// - Invalidates element pointers at and past `index`.
-        pub const insert_assume_capacity = fn(&mut self, index: usize, item: T): void {
+        @[invalidates] pub const insert_assume_capacity = fn(
+            &mut self,
+            index: usize,
+            item: T,
+        ): void {
             @assert(index <= self.items.len);
             let old_len = self.items.len++;
             @assert(old_len < self.capacity);
@@ -790,4 +794,17 @@ test ArrayList "holds move-only items, handing each on once" {
     let last = handles.pop().unwrap();
     testing.expect_equal(last.id, 2)?;
     testing.expect_equal(handles.items.len, 0)?;
+}
+
+test ArrayList "ends a borrow of an item that an insert moves" {
+    testing.expect_equal(
+        @compileErrors({
+            let mut list: ArrayList(u8) = .new(testing.allocator);
+            list.reserve(4).unwrap();
+            let first = &list.items[0];
+            list.insert_assume_capacity(0, 9);
+            _ = *first == 9;
+        }),
+        &.{ .borrow_outlived },
+    )?;
 }
