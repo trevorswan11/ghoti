@@ -55,7 +55,7 @@ pub const HashTable = fn(comptime T: type): type {
     return struct {
         raw: RawTable(T),
         /// Where the table's memory comes from. It must not change while the table holds any.
-        pub allocator: Allocator,
+        pub allocator: Allocator<'self>,
 
         const Self = @This();
 

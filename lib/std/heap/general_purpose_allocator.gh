@@ -237,7 +237,7 @@ const DebugLayout = struct {
 pub const GeneralPurposeAllocator = fn(comptime config: Config): type {
     return struct {
         /// Backing allocator used for slabs and large allocations.
-        pub backing: Allocator = std.heap.page_allocator,
+        pub backing: Allocator<'self> = std.heap.page_allocator,
         /// Total length in bytes of all live allocations (tracked when `enable_memory_limit` is
         /// true).
         pub total_requested_bytes: usize = 0uz,
@@ -1203,8 +1203,10 @@ test GeneralPurposeAllocator "invalid free" {
     testing.expect(safety_errors == 4uz and last_report.kind == .invalid_free)?;
 
     // Large double free: the memory has already been released to `backing`.
+    // A view that isn't followed, as this frees it twice on purpose
+    let gone = @sliceFromPtr(big.ptr, big.len);
     a.free(big);
-    a.free(big);
+    a.free(gone);
     testing.expect(safety_errors == 5uz and last_report.kind == .invalid_free)?;
 
     a.free(buf);
@@ -1252,10 +1254,12 @@ test GeneralPurposeAllocator "resize of freed memory" {
     let a = gpa.allocator();
     let keep = a.alloc(u8, 16uz)?;
     let buf = a.alloc(u8, 16uz)?;
+    // A view that isn't followed, as this uses freed memory on purpose
+    let gone = @sliceFromPtr(buf.ptr, buf.len);
     a.free(buf);
-    testing.expect(!a.resize(buf, 12uz))?;
+    testing.expect(!a.resize(gone, 12uz))?;
     testing.expect(safety_errors == 1uz and last_report.kind == .use_after_free)?;
-    testing.expect_equal(a.remap(buf, 12uz), .none)?;
+    testing.expect_equal(a.remap(gone, 12uz), .none)?;
     testing.expect_equal(safety_errors, 2uz)?;
     a.free(keep);
     testing.expect(!gpa.finish())?;
@@ -1501,7 +1505,7 @@ test GeneralPurposeAllocator "random stress" {
 
 /// Fails every allocation once `remaining` reaches zero
 @[testing] const LimitedAllocator = struct {
-    pub inner: Allocator,
+    pub inner: Allocator<'self>,
     pub remaining: usize,
 };
 

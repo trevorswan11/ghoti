@@ -317,7 +317,8 @@ auto attributes::fold_attributes(gsl::span<const inst_id> body, const attribute_
         // A parameter takes it, which AstGen records on the parameter
         case attribute_kind::INVALIDATES:  break;
         // Only the borrow check reads it, where the function is called
-        case attribute_kind::DISJOINT:     break;
+        case attribute_kind::DISJOINT:
+        case attribute_kind::ALLOCATOR:    break;
         case attribute_kind::NO_BUILTINS:  resolved.no_builtins = attribute_bool(item); break;
         case attribute_kind::TARGET_FEATURES:
             resolved.target_features = attribute_features(item);

@@ -20,7 +20,7 @@ pub const Config = struct {
 
 pub const FailingAllocator = fn(comptime _config: Config): type {
     return struct {
-        pub internal_allocator: Allocator,
+        pub internal_allocator: Allocator<'self>,
 
         /// Number of allocations that have succeeded so far.
         pub alloc_index: usize = 0uz,

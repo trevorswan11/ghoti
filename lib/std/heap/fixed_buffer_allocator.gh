@@ -34,7 +34,7 @@ pub const FixedBufferAllocator = struct<'b> {
 
     /// Resets the allocator, making the entire buffer available again.
     /// Invalidates all previously returned pointers.
-    pub const reset = fn(&mut self): void {
+    @[invalidates] pub const reset = fn(&mut self): void {
         self.end_index = 0uz;
     };
 
@@ -250,10 +250,12 @@ test FixedBufferAllocator "only the last allocation is reclaimed" {
     let second = a.alloc(u8, 4uz)?;
     testing.expect(fba.is_last_allocation(second) and !fba.is_last_allocation(first))?;
 
+    // A view that isn't followed, as this uses freed memory on purpose
+    let gone = @sliceFromPtr(first.ptr, first.len);
     a.free(first);
     testing.expect(fba.end_index == 8uz, "freeing an earlier allocation is a no-op")?;
-    testing.expect(a.resize(first, 2uz), "earlier allocations can still shrink in place")?;
-    testing.expect(!a.resize(first, 5uz), "but not grow")?;
+    testing.expect(a.resize(gone, 2uz), "earlier allocations can still shrink in place")?;
+    testing.expect(!a.resize(gone, 5uz), "but not grow")?;
     testing.expect_equal(fba.end_index, 8uz)?;
 
     testing.expect(a.resize(second, 2uz))?;

@@ -91,7 +91,7 @@ pub const AllocatorVTable = interface {
 ///
 /// `Allocator` handles are `Send` and `Sync`. Concurrent allocation through the same handle is
 /// only safe if the backing allocator implementation guarantees thread safety.
-pub const Allocator = struct {
+@[allocator] pub const Allocator = struct<'r> {
     pub vtable: ^mut dyn AllocatorVTable,
 
     /// This function is not intended to be called except from within the
@@ -269,14 +269,14 @@ pub const Allocator = struct {
     /// Frees memory allocated with `alloc_layout`.
     ///
     /// `mem` must be the slice `alloc_layout` returned, and `layout` the one passed to it.
-    pub const free_layout = fn(self, mem: []mut u8, layout: Layout): void {
+    pub const free_layout = fn(self, @[releases] mem: []mut u8, layout: Layout): void {
         return self.free_layout_with_ret_addr(mem, layout, @returnAddress());
     };
 
     /// Same as `free_layout`, forwarding `ret_addr` as the caller return address.
     pub const free_layout_with_ret_addr = fn(
         self,
-        mem: []mut u8,
+        @[releases] mem: []mut u8,
         layout: Layout,
         ret_addr: usize,
     ): void {
@@ -288,7 +288,7 @@ pub const Allocator = struct {
     /// Free an array allocated with `alloc`.
     /// If memory has length 0, free is a no-op.
     /// To free a single item, see `destroy`.
-    pub const free = fn(self, mem: []mut auto): void {
+    pub const free = fn(self, @[releases] mem: []mut auto): void {
         return self.free_with_ret_addr(mem, @returnAddress());
     };
 
@@ -296,7 +296,7 @@ pub const Allocator = struct {
     ///
     /// For sentinel-terminated slices (such as from `dupeZ`), the terminator is
     /// included in the freed size so the vtable sees the originally allocated length.
-    pub const free_with_ret_addr = fn(self, mem: []mut auto, ret_addr: usize): void {
+    pub const free_with_ret_addr = fn(self, @[releases] mem: []mut auto, ret_addr: usize): void {
         const info = @typeInfo(@TypeOf(mem));
         const T = info.slice.child;
         const sentinel_len: usize = if comptime (info.slice.sentinel) 1uz else 0uz;

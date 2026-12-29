@@ -174,6 +174,12 @@ auto signature_regions::flows(u32 longer, u32 shorter) const -> bool {
            std::ranges::contains(outlives[longer], shorter);
 }
 
+auto region_slots::is_allocator(const nominal& n) -> bool {
+    if (n.synthesized || n.owner->uir->tag_of(n.inst) != tag::struct_decl) { return false; }
+    record_reader rec{*n.owner->uir, n.owner->uir->data_of(n.inst).pl.extra};
+    return (rec.u32_field() & flags::AGG_ALLOCATOR) != 0;
+}
+
 auto region_slots::scope_of(const nominal& n) -> stdx::option<uir::region_scope_id> {
     if (n.synthesized) { return stdx::none; }
     const auto& m{*n.owner->uir};
@@ -250,8 +256,7 @@ auto region_slots::parts_holding(const types::type& t, usize index)
             }
             enter(fields);
         } else if (const auto n{c_.nominal_of(*at)}) {
-            const auto own{declared_count(*n) +
-                           (borrows_unnamed(*n) != hidden_borrow::NONE ? 1UZ : 0UZ)};
+            const auto own{own_count(*n)};
             if (index < own) { break; }
             index -= own;
             enter(type_arguments(*n));
@@ -303,6 +308,35 @@ auto region_slots::borrows_unnamed(const nominal& n) -> hidden_borrow {
     return unnamed;
 }
 
+auto region_slots::owns_memory(const nominal& n) -> bool {
+    auto& known{c_.memory_owners_};
+    if (const auto found{known.find(n.type)}; found != known.end()) { return found->second; }
+    // A type reached again through its own fields adds nothing to what it is known by
+    known.insert_or_assign(n.type, false);
+
+    const auto& data{n.type->get_data()};
+    const auto  st{data.as_opt<types::struct_t>()};
+    const auto  un{data.as_opt<types::union_t>()};
+    const auto  count{st ? st->fields.size() : un ? un->fields.size() : 0UZ};
+    bool        owns{false};
+    for (usize i{0}; i < count && !owns && !n.synthesized; ++i) {
+        owns = std::ranges::any_of(field_terms(n, i), [](const region_term& term) {
+            return term.what == term_kind::SELF || term.what == term_kind::ORIGIN;
+        });
+    }
+    if (n.state == nominal_state::RESOLVED) {
+        known.insert_or_assign(n.type, owns);
+    } else {
+        known.erase(n.type);
+    }
+    return owns;
+}
+
+auto region_slots::own_count(const nominal& n) -> usize {
+    return declared_count(n) + (borrows_unnamed(n) != hidden_borrow::NONE ? 1UZ : 0UZ) +
+           (owns_memory(n) ? 1UZ : 0UZ);
+}
+
 auto region_slots::slots_of(const types::type& t) -> std::vector<region_slot> {
     std::vector<region_slot> out;
     add_slots(t, out);
@@ -345,12 +379,13 @@ auto region_slots::add_slots(const types::type& t, std::vector<region_slot>& out
     const auto n{c_.nominal_of(t)};
     if (!n) { return; }
     for (usize i{0}; i < declared_count(*n); ++i) {
-        out.emplace_back<region_slot>({.what = slot_kind::DECLARED});
+        out.emplace_back<region_slot>({.what = slot_kind::DECLARED, .allocates = is_allocator(*n)});
     }
     if (const auto hidden{borrows_unnamed(*n)}; hidden != hidden_borrow::NONE) {
         out.emplace_back<region_slot>(
             {.what = slot_kind::UNNAMED, .is_mutable = hidden == hidden_borrow::MUTABLE});
     }
+    if (owns_memory(*n)) { out.emplace_back<region_slot>({.what = slot_kind::ORIGIN}); }
     for (const auto arg : type_arguments(*n)) { add_slots(*arg, out); }
 }
 
@@ -406,6 +441,9 @@ auto region_slots::own_terms(const nominal& n) -> std::vector<region_term> {
     if (borrows_unnamed(n) != hidden_borrow::NONE) {
         out.emplace_back<region_term>({.what = term_kind::HIDDEN, .type = *n.type});
     }
+    if (owns_memory(n)) {
+        out.emplace_back<region_term>({.what = term_kind::ORIGIN, .type = *n.type});
+    }
     for (const auto arg : type_arguments(n)) { hold(*arg, out); }
     return out;
 }
@@ -453,6 +491,20 @@ auto region_slots::field_terms(const nominal& n, usize field) -> std::vector<reg
                 term = {.what = term_kind::HELD, .index = static_cast<u32>(index), .type = *part};
                 break;
             }
+        }
+    }
+
+    // What the field owns came from where the value's own memory did
+    const auto slots{slots_of(type)};
+    for (usize i{0}; i < slots.size() && i < out.size(); ++i) {
+        if (slots[i].allocates && out[i].what == term_kind::SELF) {
+            out[i] = {.what = term_kind::ORIGIN, .type = *n.type};
+        }
+        for (usize k{i + 1}; k <= i + slots[i].reaches && k < out.size(); ++k) {
+            // One behind a borrow is there for at least as long as the borrow
+            if (out[k].what != term_kind::ORIGIN || out[i].what == term_kind::SELF) { continue; }
+            out[k]         = out[i];
+            out[k].follows = true;
         }
     }
     return out;
@@ -515,6 +567,9 @@ auto region_slots::read_nominal(const reading&            in,
     }
     if (borrows_unnamed(n) != hidden_borrow::NONE) {
         out.emplace_back<region_term>({.unnamed = true});
+    }
+    if (owns_memory(n)) {
+        out.emplace_back<region_term>({.what = term_kind::ORIGIN, .type = *n.type});
     }
 
     // A type argument is written at its own place among those that are values
@@ -682,7 +737,10 @@ auto region_slots::read(const reading&            in,
             if (std::ranges::contains(terms, term_kind::LOST, &region_term::what)) { continue; }
             if (said.empty()) {
                 said = std::move(terms);
-            } else if (!std::ranges::equal(said, terms, &region_term::same_region)) {
+            } else if (!std::ranges::equal(said, terms, [](const auto& a, const auto& b) {
+                           return a.same_region(b) || (a.what == term_kind::UNWRITTEN &&
+                                                       b.what == term_kind::UNWRITTEN);
+                       })) {
                 said.clear();
                 break;
             }
@@ -975,6 +1033,25 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         }
         return all;
     }};
+    // What a value owns came from an allocator, from what owns some already, or was handed over
+    const auto taken_from{[&] {
+        std::vector<u32> from;
+        for (const auto& param : out.params) {
+            for (usize s{0}; s < param.slots.size(); ++s) {
+                const auto& slot{param.slots[s]};
+                const bool  handed{s == 0 && slot.is_mutable && param.type &&
+                                   param.type->get_kind() == types::type_kind::SLICE};
+                const bool  held{out.regions[param.regions[s]].what == term_kind::HELD};
+                if (!handed && !slot.allocates && (slot.what != slot_kind::ORIGIN || held)) {
+                    continue;
+                }
+                if (!std::ranges::contains(from, param.regions[s])) {
+                    from.emplace_back(param.regions[s]);
+                }
+            }
+        }
+        return from;
+    }};
     // A computed type that some argument has or reaches too borrows what that argument does
     const auto computed{[&](const region_term& term, const region_slot& slot) {
         std::vector<std::vector<std::pair<gsl::not_null<const types::type*>, usize>>> held;
@@ -1013,14 +1090,17 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             }
         }
 
-        if (!read.empty() && !named) { return read; }
+        const bool owns{slot.what == slot_kind::ORIGIN && !fn.infers};
+        if (!read.empty() && !named && !owns) { return read; }
 
         // The largest part they share says the most
         if (term.type) {
             for (const auto& [part, index] : parts_holding(*term.type, term.index)) {
                 std::vector<u32> alike;
                 for (usize i{0}; i < held.size(); ++i) {
-                    if (!read.empty() && !std::ranges::contains(read, regions[i])) { continue; }
+                    if (!read.empty() && !owns && !std::ranges::contains(read, regions[i])) {
+                        continue;
+                    }
                     if (std::ranges::any_of(held[i], [&](const auto& other) {
                             return index == other.second &&
                                    types::is_same_unqualified(*part, *other.first);
@@ -1031,6 +1111,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                 if (!alike.empty()) { return alike; }
             }
         }
+        if (owns) { return taken_from(); }
         if (!read.empty()) { return read; }
         // Otherwise nothing was written for it
         if (!fn.infers && slot.what != slot_kind::ERASED) { return borrowed_from(slot.is_mutable); }
@@ -1047,6 +1128,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             : result[i].what == term_kind::HELD && !taken(result[i]) &&
                     (fn.required || (has_self && result[i].outer))
                 ? held_by_arguments()
+            : result[i].what == term_kind::ORIGIN ? taken_from()
             : result[i].what == term_kind::UNWRITTEN
                 ? slot.what == slot_kind::ERASED ? everything() : borrowed_from(slot.is_mutable)
                 : std::vector{numbering.number(result[i])});
@@ -1078,6 +1160,64 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             }
         }
     }
+    // What a function given gives may own memory from what the function captured
+    for (usize i{0}; i < out.params.size() && i < param_terms.size(); ++i) {
+        const auto& given{out.params[i]};
+        if (!given.type) { continue; }
+        const auto body{c_.closure_body(*given.type)};
+        const auto plain{given.type->get_data().as_opt<types::function>()};
+        if (!body && !plain) { continue; }
+        const types::type&       gives{body ? *body->return_type : plain->return_type};
+        const auto               slots{slots_of(gives)};
+        std::vector<region_term> terms;
+        hold(gives, terms);
+        for (usize s{0}; s < slots.size(); ++s) {
+            const auto known{std::ranges::find_if(
+                out.regions, [&](const region_term& term) { return term.same_region(terms[s]); })};
+            if (slots[s].what != slot_kind::ORIGIN || known == out.regions.end()) { continue; }
+            for (const auto region : given.regions) {
+                out.outlives[region].emplace_back(static_cast<u32>(known - out.regions.begin()));
+            }
+        }
+    }
+
+    // A value given away takes what it owns along, wherever the call may put it
+    for (const auto& given : out.params) {
+        const bool lent{!given.slots.empty() && given.slots.front().what == slot_kind::BORROW};
+        for (usize s{0}; !lent && s < given.slots.size(); ++s) {
+            // One of a type parameter's goes only where that parameter's do
+            if (given.slots[s].what != slot_kind::ORIGIN ||
+                out.regions[given.regions[s]].what == term_kind::HELD) {
+                continue;
+            }
+            for (const auto& into : out.params) {
+                if (into.slots.empty() || into.slots.front().what != slot_kind::BORROW ||
+                    !into.slots.front().is_mutable) {
+                    continue;
+                }
+                // Into the very part it has the type of, where there is one
+                const auto         fits{[&](usize k) {
+                    if (!given.type || !into.type) { return false; }
+                    const auto parts{parts_holding(*given.type, s)};
+                    return std::ranges::any_of(parts_holding(*into.type, k), [&](const auto& at) {
+                        return std::ranges::any_of(parts, [&](const auto& part) {
+                            return at.second == part.second &&
+                                   types::is_same_unqualified(*at.first, *part.first);
+                        });
+                    });
+                }};
+                std::vector<usize> owners;
+                for (usize k{1}; k < into.slots.size(); ++k) {
+                    if (into.slots[k].what == slot_kind::ORIGIN) { owners.emplace_back(k); }
+                }
+                const bool exact{std::ranges::any_of(owners, fits)};
+                for (const auto k : owners) {
+                    if (into.regions[k] == given.regions[s] || (exact && !fits(k))) { continue; }
+                    out.outlives[given.regions[s]].emplace_back(into.regions[k]);
+                }
+            }
+        }
+    }
     const auto number_of{[&](const region_term& term) {
         return static_cast<usize>(
             std::ranges::find_if(out.regions,
@@ -1086,6 +1226,20 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     }};
     const auto outlive{[&](const unit& u, usize from, const uir::region_ref& shorter) {
         if (from >= out.regions.size()) { return; }
+        // `'r: 'self` is for memory that `self` is to own
+        if (shorter.kind == uir::region_kind::SELF) {
+            if (!has_self || out.params.empty()) { return; }
+            const auto& own{out.params.front()};
+            for (usize s{0}; s < own.slots.size(); ++s) {
+                const auto region{own.regions[s]};
+                if (own.slots[s].what != slot_kind::ORIGIN ||
+                    out.regions[region].what == term_kind::HELD) {
+                    continue;
+                }
+                out.outlives[from].emplace_back(region);
+            }
+            return;
+        }
         // A bound may be all that names `'static`
         if (shorter.kind == uir::region_kind::STATIC) {
             DISCARD(numbering.number(term_of(u, shorter)));

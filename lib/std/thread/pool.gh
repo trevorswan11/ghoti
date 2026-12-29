@@ -82,7 +82,7 @@ const Job = fn(comptime B: type): type where B: Backend {
         done: B.Word,
         /// Enclosing scope's unfinished task counter, or null for unscoped tasks.
         pending: ^B.Word,
-        allocator: Allocator,
+        allocator: Allocator<'self>,
         whole: ^mut opaque,
         run_whole: fn(whole: ^mut opaque): void,
         free_whole: fn(whole: ^mut opaque): void,
@@ -303,7 +303,7 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
             work: std.sync.CondVarOver(B),
             /// Signaled when the pool becomes idle or all workers exit.
             settled: std.sync.CondVarOver(B),
-            allocator: Allocator,
+            allocator: Allocator<'self>,
             max: usize,
             min: usize,
             idle_timeout: Duration,
