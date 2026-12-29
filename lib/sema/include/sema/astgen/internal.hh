@@ -391,8 +391,8 @@ class generator {
         -> ref;
     // Checks the regions a `where` clause names, keeping its bounds on an outer list's
     [[nodiscard]] auto lower_region_bounds(const std::vector<ast::where_item>&   items,
-                                           const std::vector<ast::region_param>& own)
-        -> region_requirements;
+                                           const std::vector<ast::region_param>& own,
+                                           bool is_function) -> region_requirements;
 
     // astgen.cc: modules, declarations, namespaces
     auto lower_roots() -> void;
@@ -829,7 +829,7 @@ class generator {
     std::vector<ast::expr_handle> returned_derives_;
     bool                          derives_returned_{false}; // a `return` took the function's
     ownership_marks               pending_fn_marks_; // the marks of the function being lowered next
-    ownership_marks returned_marks_; // what the function being lowered marks its result with
+    ownership_marks returned_marks_;       // what the function being lowered marks its result with
     bool            marked_result_{false}; // whether one of its `return`s wrote a type to mark
     stdx::option<std::string_view> pending_label_; // a label waiting for the loop it names
     // The locals whose initializers are being lowered, named before they are bound

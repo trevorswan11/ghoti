@@ -164,8 +164,8 @@ auto generator::given_regions(ref named, gsl::span<const ast::region_name> args,
 }
 
 auto generator::lower_region_bounds(const std::vector<ast::where_item>&   items,
-                                    const std::vector<ast::region_param>& own)
-    -> region_requirements {
+                                    const std::vector<ast::region_param>& own,
+                                    bool is_function) -> region_requirements {
     region_requirements needs;
     for (const auto& item : items) {
         std::vector<region_ref> outlived;
@@ -185,9 +185,10 @@ auto generator::lower_region_bounds(const std::vector<ast::where_item>&   items,
         const auto declared{std::ranges::find_if(own, [&](const ast::region_param& param) {
             return param.region.name == item.region->name;
         })};
-        if (declared != own.end()) {
+        // On a function it asks more than the list does: what the one borrows is kept as long
+        if (declared != own.end() && !is_function) {
             sema::diagnostic d{
-                fmt::format("`'{0}` is declared by this signature, so its bound goes in the list: "
+                fmt::format("`'{0}` is declared by this `impl`, so its bound goes in the list: "
                             "`<'{0}: '{1}>`",
                             item.region->name,
                             item.regions.front().name),

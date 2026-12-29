@@ -315,13 +315,13 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
         ///
         /// Fails (returning `value`) if the channel is closed or if allocating storage for an
         /// unbounded channel fails.
-        pub const send = fn(&self, value: T): std.Result(void, SendError(T)) {
+        pub const send = fn(&self, value: T): std.Result(void, SendError(T)) where T: 'self {
             return self.inner.put(move value, .forever);
         };
 
         /// Attempts to send `value` without blocking, failing with `.full` if a bounded channel is
         /// full.
-        pub const try_send = fn(&self, value: T): std.Result(void, SendError(T)) {
+        pub const try_send = fn(&self, value: T): std.Result(void, SendError(T)) where T: 'self {
             return self.inner.put(move value, .never);
         };
 
@@ -330,7 +330,7 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
         pub const send_timeout = fn(&self, value: T, limit: Duration): std.Result(
             void,
             SendError(T)
-        ) {
+        ) where T: 'self {
             return self.inner.put(move value, .until(B.now().after(limit)));
         };
 
@@ -842,6 +842,20 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
             },
         )?;
         testing.expect_equal(sum, 3)?;
+    }
+
+    test bounded "hands on nothing that ends before it is received" {
+        testing.expect_equal(
+            @compileErrors({
+                let ends = bounded(std.Option(&u32), testing.allocator, 1).unwrap();
+                {
+                    let short = 1u32;
+                    ends.sender.send(.some(&short)).unwrap();
+                }
+                _ = ends.receiver.recv().is_some();
+            }),
+            &.{ .borrow_outlived },
+        )?;
     }
 
     test SenderOver "is woken with its value back when the channel closes under it" {

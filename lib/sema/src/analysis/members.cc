@@ -173,8 +173,9 @@ auto analyzer::analyze_own_type(inst_id inst) -> result<operand> {
 auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     const bool  further{!declaring_ && declared_ && is_comptime()};
-    if (!further && (!declaring_ || !is_comptime())) {
-        ASSERT(fn_ && !declaring_, "a closure outside a function is part of a declaration");
+    // A probe in a declaration's value has no function for a closure in it to belong to
+    if (!further && !declaring_) {
+        ASSERT(fn_, "a closure outside a function is part of a declaration");
         return callables{*this}.local_closure(inst);
     }
 
@@ -188,16 +189,23 @@ auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
         const auto value_ref{*rec.ref_field()};
         const auto by_ref{rec.u32_field() & flags::CAPTURE_BY_REF};
         rec.skip_str();
+        if (by_ref != 0) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_BINDING_KIND,
+                                "A closure outside a function can capture only values known at "
+                                "compile time, by value");
+        }
         const auto value{TRY(resolve_value(value_ref, src))};
 
         // A pack is captured as an array of its values, as a type captures one
-        if (const auto pack{value.as_opt<pack_ref>()}; pack && by_ref == 0) {
+        if (const auto pack{value.as_opt<pack_ref>()}) {
             member.captures.emplace_back(TRY(pack_as_array(packs_[pack->index], src)));
             member.pack_captures.emplace_back(i);
             continue;
         }
         const auto index{TRY(callables{*this}.known_capture(value))};
-        if (by_ref != 0 || !index) {
+        if (!index) {
             return comp_.report(u_,
                                 src,
                                 sema::error::ILLEGAL_BINDING_KIND,

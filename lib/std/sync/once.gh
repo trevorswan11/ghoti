@@ -217,7 +217,7 @@ pub const OnceCellOver = fn(comptime T: type, comptime B: type): type where B: B
         };
 
         /// Removes and returns the value, resetting the cell to empty.
-        pub const take = fn(&mut self): std.Option(T) {
+        @[invalidates] pub const take = fn(&mut self): std.Option(T) {
             self.once = .new();
             return std.mem.replace(&mut self.value, .none);
         };

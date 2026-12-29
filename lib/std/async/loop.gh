@@ -922,10 +922,10 @@ impl !std.Sync for Loop {}
     return tag;
 };
 
-@[testing] const spawn_three = async fn<'ev, 'l: 'ev>(
+@[testing] const spawn_three = async fn<'ev, 'l>(
     ev: &'ev Loop,
     log: &'l mut Log,
-): std.Result(u32, AllocError) {
+): std.Result(u32, AllocError) where 'l: 'ev {
     let a = ev.spawn(nap(ev, 30, log, 3))?;
     errdefer a.detach();
     let b = ev.spawn(nap(ev, 10, log, 1))?;
@@ -1181,10 +1181,10 @@ impl(T: type) std.async.Future for Task(T) {
     return tag;
 };
 
-@[testing] const cancel_one = async fn<'ev, 'l: 'ev>(
+@[testing] const cancel_one = async fn<'ev, 'l>(
     ev: &'ev Loop,
     log: &'l mut Log,
-): std.Result(bool, AllocError) {
+): std.Result(bool, AllocError) where 'l: 'ev {
     let slow = ev.spawn(nap_with_cleanup(ev, 50, log, 5))?;
     errdefer slow.detach();
     sleep(ev, Duration.from_millis(10)).await;
@@ -1199,10 +1199,10 @@ test Task "cancelling a task runs its cleanups and gives nothing" {
     testing.expect_equal(ev.now().nanos, Duration.from_millis(10).nanos)?;
 }
 
-@[testing] const cancel_finished = async fn<'ev, 'l: 'ev>(
+@[testing] const cancel_finished = async fn<'ev, 'l>(
     ev: &'ev Loop,
     log: &'l mut Log,
-): std.Result(Option(u32), AllocError) {
+): std.Result(Option(u32), AllocError) where 'l: 'ev {
     let quick = ev.spawn(nap(ev, 5, log, 7))?;
     errdefer quick.detach();
     sleep(ev, Duration.from_millis(10)).await;
@@ -1215,10 +1215,10 @@ test Task "cancelling a task that finished anyway gives its output" {
     testing.expect_equal(ev.run(cancel_finished(&mut ev, &mut log))???, 7)?;
 }
 
-@[testing] const detach_one = async fn<'ev, 'l: 'ev>(
+@[testing] const detach_one = async fn<'ev, 'l>(
     ev: &'ev Loop,
     log: &'l mut Log,
-): std.Result(void, AllocError) {
+): std.Result(void, AllocError) where 'l: 'ev {
     ev.spawn(nap(ev, 5, log, 4))?.detach();
     sleep(ev, Duration.from_millis(20)).await;
     return .ok;
@@ -1254,11 +1254,11 @@ test Task "a detached task runs on and frees itself" {
 
 /// Spawns a task that captures its waker, awaits it, spawns a second task reusing the slot, and
 /// invokes the stale waker. Returns `log.len` before the second task completes.
-@[testing] const wake_after_the_end = async fn<'ev, 'l: 'ev>(
+@[testing] const wake_after_the_end = async fn<'ev, 'l>(
     ev: &'ev Loop,
     log: &'l mut Log,
     kept: &mut Option(Waker),
-): std.Result(usize, AllocError) {
+): std.Result(usize, AllocError) where 'l: 'ev {
     let first = ev.spawn(KeepWaker{ .kept = kept })?;
     first.await;
     // Long enough that coarse real-clock sleeps do not finish before the stale wake fires.

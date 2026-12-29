@@ -56,13 +56,7 @@ const sum = fn(s: []i32): i32 { return s[0]; };
         "{}{}\npub const f = fn(on: bool): void {{ _ = on; {} }};\n", PRELUDE, declared, body)};
     const auto found{analyzed(source)};
     std::vector<error> out;
-    for (const auto& d : found.errors) {
-        const auto code{d.get_error()};
-        if (code == error::BORROW_OUTLIVED || code == error::UNMARKED_INVALIDATES ||
-            code == error::UNDECLARED_OUTLIVES) {
-            out.emplace_back(code);
-        }
-    }
+    for (const auto& d : found.errors) { out.emplace_back(d.get_error()); }
     return out;
 }
 
@@ -206,17 +200,29 @@ TEST_CASE("The fix for an unmarked function writes the mark where it goes") {
     const auto fixed{helpers::edited(source, at->get_fixes()[0].edits)};
     CAPTURE(fixed);
     const auto after{analyzed(fixed)};
-    CHECK(std::ranges::none_of(
-        after.errors, [](const auto& d) { return d.get_error() == error::UNMARKED_INVALIDATES; }));
+    CHECK(after.errors.empty());
 }
 
-TEST_CASE("An impl may not end more borrows than its interface says") {
-    constexpr std::string_view IMPL{
-        "impl Grows for Ints { pub const grow = @[invalidates] fn(&mut self): void { "
-        "self.push(1); }; }"};
-    CHECK(raised(fmt::format("const Grows = interface {{ pub const grow = fn(&mut self): void; }}; "
-                             "{}",
-                             IMPL),
+TEST_CASE("A call through an interface may change what it is made on, whatever an impl does") {
+    const std::string unmarked{
+        "const Grows = interface { pub const grow = fn(&mut self): void; "
+        "pub const twice = fn(&mut self): void { self.grow(); self.grow(); }; }; "
+        "impl Grows for Ints { @[invalidates] pub const grow = fn(&mut self): void { "
+        "self.push(1); }; } const Still = struct { n: []'self mut i32 }; impl builtin.Drop for "
+        "Still { pub const drop = fn(&mut self): void { _ = self; }; } impl Grows for Still { pub "
+        "const grow = fn(&mut self): void { _ = self; }; } "};
+    accepted("", unmarked);
+    outlived("let mut l: Ints = .new(); let s = l.items; let d: &mut dyn Grows = &mut l; "
+             "d.grow(); _ = sum(s);",
+             unmarked);
+    outlived("let mut l: Ints = .new(); let s = l.items; l.twice(); _ = sum(s);", unmarked);
+    outlived("let mut l: Ints = .new(); let s = l.items; twice(&mut l); _ = sum(s);",
+             unmarked + "const twice = fn(g: &mut impl Grows): void { g.grow(); };");
+    // An impl's own method is known to leave it alone
+    accepted("let mut l: Still = .{ .n = &.{} }; let s = l.n; l.grow(); _ = sum(s);", unmarked);
+    CHECK(raised("const Fills = interface { pub const fill = fn(&self, into: &mut Ints): void; }; "
+                 "impl Fills for i32 { pub const fill = fn(&self, @[invalidates] into: &mut Ints): "
+                 "void { into.push(*self); }; }",
                  "") == std::vector{error::UNMARKED_INVALIDATES});
     // What the interface says holds for each impl, and for a call that only knows the interface
     const std::string marked{"const Grows = interface { @[invalidates] pub const grow = "
@@ -231,16 +237,103 @@ TEST_CASE("An impl may not end more borrows than its interface says") {
              marked + "const twice = fn(@[invalidates] g: &mut impl Grows): void { g.grow(); };");
 }
 
-TEST_CASE("The mark goes on what is taken by `&mut`") {
+TEST_CASE("The mark goes on a method, or on what is still the caller's") {
     const std::string_view source{
         GENERATE("pub const f = fn(@[invalidates] x: i32): void { _ = x; };",
-                 "pub const f = fn(@[invalidates] x: &i32): void { _ = x; };",
-                 "pub const S = struct { @[invalidates] pub const f = fn(&self): void { _ = self; "
-                 "}; };",
-                 "pub const S = struct { @[invalidates] pub const f = fn(self): void { _ = self; "
-                 "}; };")};
+                 "pub const f = fn(@[invalidates] x: &i32): void { _ = x; };")};
     CAPTURE(source);
     CHECK(helpers::raised(source, error::ILLEGAL_ATTRIBUTE));
+}
+
+TEST_CASE("What a call picked from a value goes when any such part of it may move") {
+    const std::string held{"const Held = struct { l: Ints, n: List(u8), pub const list = "
+                           "fn(&mut self): &mut Ints { return &mut self.l; }; pub const bytes = "
+                           "fn(&mut self): &mut List(u8) { return &mut self.n; }; }; "};
+    const std::string_view made{"let mut h: Held = .{ .l = .new(), .n = .new() }; "};
+    outlived(fmt::format("{}let s = h.list().items; h.list().push(1); _ = sum(s);", made), held);
+    outlived(fmt::format("{}let s = h.l.items; h.list().push(1); _ = sum(s);", made), held);
+    outlived(fmt::format("{}let s = h.list().items; h.l.push(1); _ = sum(s);", made), held);
+    accepted(fmt::format("{}let s = h.list().items; h.bytes().push(1); _ = sum(s);", made), held);
+    accepted(fmt::format("{}let s = h.l.items; h.bytes().push(1); _ = sum(s);", made), held);
+}
+
+TEST_CASE("A closure ends what it changes, by any name, and nothing else") {
+    const auto called{[](std::string_view body) {
+        return fmt::format("let mut l: Ints = .new(); let s = l.items; let g = fn(): void |&mut l| "
+                           "{{ {} }}; g(); _ = sum(s);",
+                           body);
+    }};
+    outlived(called("l.push(1);"));
+    outlived(called("l = .new();"));
+    outlived(called("let r = &mut l; r.push(1);"));
+    accepted(called("l.push_assume(1);"));
+}
+
+TEST_CASE("A function known only by its type may change what it is lent") {
+    const std::string grow{"const grow = fn(@[invalidates] x: &mut Ints): void { x.push(1); }; "};
+    outlived("let mut l: Ints = .new(); let s = l.items; let g: fn(x: &mut Ints): void = grow; "
+             "g(&mut l); _ = sum(s);",
+             grow);
+    CHECK(raised(grow + "const S = struct { g: fn(x: &mut Ints): void }; pub const by = fn(s: &S, "
+                        "x: &mut Ints): void { s.g(x); };",
+                 "") == std::vector{error::UNMARKED_INVALIDATES});
+    accepted("let mut l: Ints = .new(); let s = l.items; let g: fn(x: &Ints): void = see; "
+             "g(&l); _ = sum(s);",
+             "const see = fn(x: &Ints): void { _ = x; };");
+}
+
+TEST_CASE("Items of a slice, values of a pack and generic holders are changed through too") {
+    CHECK(raised("pub const each = fn(ls: []mut Ints): void { ls[0].push(1); };", "") ==
+          std::vector{error::UNMARKED_INVALIDATES});
+    outlived("let mut ls: [1]Ints = .{ .new() }; let s = ls[0].items; each(ls[..]); _ = sum(s);",
+             "const each = fn(@[invalidates] ls: []mut Ints): void { ls[0].push(1); };");
+    outlived("let mut l: Ints = .new(); let s = l.items; each(1, &mut l); _ = sum(s);",
+             "const each = fn(n: i32, args...): void { _ = n; args[0].push(1); };");
+    outlived("let mut l: Ints = .new(); let s = l.items; let mut w: W(&mut Ints) = .{ .to = &mut l "
+             "}; w.put(); _ = sum(s);",
+             "const W = fn(comptime T: type): type { return struct { to: T, @[invalidates] pub "
+             "const put = fn(&mut self): void { self.to.push(1); }; }; };");
+    outlived("let mut l: Ints = .new(); let s = l.items; let mut ws = [1]W{ .{ .to = &mut l } }; "
+             "put_all(&mut ws); _ = sum(s);",
+             "const W = struct<'r> { to: &'r mut Ints, @[invalidates] pub const put = "
+             "fn(&mut self): void { self.to.push(1); }; }; const put_all = "
+             "fn(@[invalidates] ws: &mut [1]W): void { ws[0].put(); };");
+}
+
+TEST_CASE("A borrow made again in a later turn leaves the earlier one ended") {
+    outlived("let mut l: Ints = .new(); let mut s: []i32 = &.{ 1 }; for (0..3) |_| { "
+             "let fresh = l.items; _ = sum(s); s = fresh; l.push(1); }");
+    accepted("let mut l: Ints = .new(); for (0..3) |_| { let fresh = l.items; _ = sum(fresh); "
+             "l.push(1); }");
+}
+
+TEST_CASE("A call that leaves defaults off ends as much as one that gives them") {
+    const std::string_view declared{
+        "const grow = fn(@[invalidates] x: &mut Ints, n: i32 = 1): void "
+        "{ x.push(n); };"};
+    outlived("let mut l: Ints = .new(); let s = l.items; grow(&mut l); _ = sum(s);", declared);
+    outlived("let mut l: Ints = .new(); let s = l.items; grow(&mut l, 2); _ = sum(s);", declared);
+}
+
+TEST_CASE("What a global holds goes when a call may change it, however far away") {
+    const std::string declared{
+        "let mut every: Ints = .new(); const grow = fn(): void { every.push(1); "
+        "}; const through = fn(): void { grow(); }; const see = fn(): i32 { "
+        "return sum(every.items); }; "};
+    outlived("let s = every.items; grow(); _ = sum(s);", declared);
+    outlived("let s = every.items; through(); _ = sum(s);", declared);
+    accepted("let s = every.items; _ = see(); _ = sum(s);", declared);
+    CHECK(raised(declared + "pub const lasting = fn(): []'static i32 { return every.items; };",
+                 "") == std::vector{error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("Reading a temporary's memory ends with the function, or as a later turn makes another") {
+    outlived("", "pub const g = fn(n: i32): []i32 { return &.{ n, n + 1 }; };");
+    outlived("", "pub const g = fn(n: i32): &i32 { return &(n + 1); };");
+    accepted("", "pub const g = fn(): []i32 { return &.{ 1, 2 }; };");
+    accepted("", "pub const g = fn(n: i32): i32 { let s: []i32 = &.{ n, n + 1 }; return s[0]; };");
+    outlived("let mut fs: [3]dyn Fn(): i32 = undefined; for (0..3) |i| { let n = @intCast(i32, i); "
+             "fs[i] = fn(): i32 { return n; }; } _ = fs[0]();");
 }
 
 } // namespace ghoti::tests

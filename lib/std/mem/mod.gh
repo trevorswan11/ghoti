@@ -838,7 +838,7 @@ pub const forget_unchecked = builtin.mem_forget;
 pub const drop_in_place = builtin.mem_drop_in_place;
 
 /// Drops every item of `items` where it is, first to last, leaving memory that holds nothing.
-pub const drop_items = fn(items: []mut auto): void {
+pub const drop_items = fn(@[invalidates] items: []mut auto): void {
     if comptime (@implements(std.meta.Elem(@TypeOf(items)), std.NeedsDrop)) {
         for (items) |&mut item| {
             drop_in_place(item);

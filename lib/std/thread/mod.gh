@@ -139,9 +139,14 @@ pub const SpawnError = enum : u8 {
         return current;
     };
 
-    /// Storage type for a thread's return value (`void` for `noreturn` closures).
+    /// Storage type for a thread's return value (`void` for `noreturn` closures, and an option for a
+    /// reference, which a field can't hold before it has one).
     const Slot = fn(comptime R: type): type {
-        return if (R == noreturn) void else R;
+        return if (R == noreturn) void else if (is_ref(R)) std.Option(R) else R;
+    };
+
+    const is_ref = fn(comptime R: type): bool {
+        return @typeInfo(R) == .reference;
     };
 
     /// State shared between a thread and its handle: header, completion flag, result, and name.
@@ -162,6 +167,7 @@ pub const SpawnError = enum : u8 {
                 if comptime (R == noreturn) {
                     @panic("a thread whose closure never returns was joined");
                 } else if comptime (R != void) {
+                    if comptime (is_ref(R)) return self.result.unwrap();
                     return std.mem.read(&self.result);
                 }
             };
@@ -187,7 +193,7 @@ pub const SpawnError = enum : u8 {
                 if comptime (R == void or R == noreturn) {
                     packet.f();
                 } else {
-                    shared.result = packet.f();
+                    shared.result = if comptime (is_ref(R)) .some(packet.f()) else packet.f();
                 }
                 std.mem.drop_in_place(&mut packet.f);
                 shared.finished.store(true, .release);
@@ -214,7 +220,7 @@ pub const SpawnError = enum : u8 {
             mem: std.mem.Origin<'self> = .{},
 
             /// Blocks until the thread finishes and returns its closure's result.
-            pub const join = fn(self): R {
+            @[releases] pub const join = fn(self): R {
                 let shared = self.shared;
                 let handle = self.handle;
                 native.join(handle);
@@ -359,6 +365,17 @@ pub const SpawnError = enum : u8 {
             },
         )?).join();
         testing.expect_equal(failed.err_value(), .some(.limit_reached))?;
+    }
+
+    test spawn "joins a reference to what lives as long as the program" {
+        const LIMIT: u32 = 7;
+        let thread = spawn(
+            testing.allocator,
+            fn(): &'static u32 {
+                return &LIMIT;
+            },
+        )?;
+        testing.expect_equal(*thread.join(), 7)?;
     }
 
     test spawn "moves a container to the thread and one back" {
@@ -796,7 +813,7 @@ pub const SpawnError = enum : u8 {
             shared: ^mut Shared(R),
 
             /// Blocks until the thread finishes and returns its result.
-            pub const join = fn(self): R {
+            @[releases] pub const join = fn(self): R {
                 let header = ^mut self.shared.header;
                 native.join(header.os_thread);
                 // Mark joined so scope cleanup frees the header without joining twice.

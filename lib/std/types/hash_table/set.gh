@@ -353,7 +353,10 @@ pub const HashSet = fn(
         ///
         /// This reserves room for one more value up front, so inserting into a vacant entry
         /// can't fail.
-        @[invalidates] pub const entry = fn(&mut self, value: K): Result(Entry(K), AllocError) {
+        @[invalidates] pub const entry = fn<'t>(&'t mut self, value: K): Result(
+            Entry<'t>(K),
+            AllocError
+        ) {
             self.settle_seed();
             let seed = self.hash_seed();
 
@@ -952,7 +955,7 @@ pub const Entry = fn<'t>(comptime K: type): type {
         vacant: VacantEntry<'t>(K),
 
         /// Inserts the value if it's missing, and returns the entry.
-        pub const insert = fn(self): OccupiedEntry(K) {
+        pub const insert = fn(self): OccupiedEntry(K) where K: 't {
             return match (self) {
                 .occupied(|occupied|) => occupied,
                 .vacant(|vacant|) => vacant.insert(),
@@ -960,7 +963,7 @@ pub const Entry = fn<'t>(comptime K: type): type {
         };
 
         /// Inserts the value if it's missing.
-        pub const or_insert = fn(self): void {
+        pub const or_insert = fn(self): void where K: 't {
             _ = self.insert();
         };
 
@@ -994,7 +997,7 @@ pub const OccupiedEntry = fn<'t>(comptime K: type): type {
         };
 
         /// Removes and returns the stored value.
-        pub const remove = fn(self): K {
+        @[invalidates] pub const remove = fn(self): K {
             return self.inner.remove().0;
         };
     };
@@ -1016,7 +1019,7 @@ pub const VacantEntry = fn<'t>(comptime K: type): type {
 
         /// Inserts the value and returns the now-occupied entry.
         /// Room was reserved when the entry was made so this cannot fail.
-        pub const insert = fn(self): OccupiedEntry(K) {
+        pub const insert = fn(self): OccupiedEntry(K) where K: 't {
             return .{ .inner = self.inner.insert(self.value) };
         };
     };
@@ -1049,7 +1052,7 @@ pub const Drain = fn<'t>(comptime K: type): type {
         inner: table_.Drain<'t>(K),
 
         /// Removes and returns the next value.
-        pub const next = fn(&mut self): Option(K) {
+        @[invalidates] pub const next = fn(&mut self): Option(K) {
             return self.inner.next();
         };
 
@@ -1072,7 +1075,7 @@ pub const ExtractIf = fn<'t>(comptime K: type): type {
 
         /// Removes and returns the next value `pred` selects, or `.none` once every value has
         /// been checked.
-        pub const next = fn(&mut self, pred: impl Fn(value: &K): bool): Option(K) {
+        @[invalidates] pub const next = fn(&mut self, pred: impl Fn(value: &K): bool): Option(K) {
             return self.inner.next(fn(value: &mut K): bool {
                 return pred(value);
             });

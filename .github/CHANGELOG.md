@@ -2723,3 +2723,14 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A closure given to a `dyn Fn` that outlives it is an error, since the `dyn Fn` points at what the closure captured. Give the closure a `let` that lives as long
 - A bound's result says which argument a function given may give back, as `impl Fn<'a>(x: &'a T, y: &T): &'a T` does
 - Fixed: `std.testing` compared a failure with the text of the last one after that text was gone
+- What a call picked out of a value is followed: growing `box.get()`, `guard.get()` or `map.get(k).unwrap()` ends what was borrowed from inside, and what is written through one is kept by the value it came from
+- A `&mut` to a type that only the caller knows, as `&mut impl I`, `&mut auto` and an interface's `&mut self` are, counts as changed by the call without `@[invalidates]`, so a type that owns a list can implement `std.Iterator` or `std.io.Writer`
+- A function known only by its type, by a `dyn Fn` or a `fn` in a field, counts as changing each `&mut` it is given
+- `@[invalidates]` also goes on a slice parameter and on a method that takes `self` or `&self`, for what they borrow. `@[releases]` on a method that takes a handle by value says that it waited, as `ScopedThread.join` does, and only such a method ends `LENT_TO_THREAD`
+- A function that frees a slice it was given has to mark it `@[releases]`, else `UNMARKED_INVALIDATES`
+- Breaking: a function that detaches a task over its own parameters asks for it by `where 'n: 'ev`, where `<'ev, 'n: 'ev>` was enough. The bound in the list says only that one outlives the other during the call
+- `where T: 'self` on a `&self` method says that it keeps what it is given, as `Sender.send` does
+- `RACY_GLOBAL` covers giving a global `Mutex` or an `Option` of an `Atomic` another value, which goes around the guard
+- What a helper function or a closure leaves lent to a thread stays lent in its caller, and a value that holds a `&mut` counts as using it wherever it is given
+- `std.thread.spawn` and `Pool.spawn` take a function that returns a reference
+- `std.mem.TokenIterator` has a region of its own for its delimiters, so a token may outlive them

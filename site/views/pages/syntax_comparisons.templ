@@ -93,7 +93,7 @@ const Entry = struct {
 	</ul>
 	<pre>
 		<code class="language-ghoti">
-			{ `const User = struct { id: u64, name: []u8 };
+			{ `const User = struct<'r> { id: u64, name: []'r u8 };
 
 // Two records of one user are the same user, whatever name each has
 impl std.cmp.PartialEquatable for User {

@@ -669,8 +669,10 @@ pub const Address = union(enum) {
     };
 
     /// Accepts `n` connections through `incoming` and counts the lines each sends
-    @[testing]
-    const count_lines = async fn(listener: &mut TcpListener, n: usize): Result(usize, Error) {
+    @[testing] const count_lines = async fn(
+        @[invalidates] listener: &mut TcpListener,
+        n: usize,
+    ): Result(usize, Error) {
         let mut lines: usize = 0;
         for (0..n, listener.incoming()) |_, accepted| .await {
             let mut conn = move accepted?;

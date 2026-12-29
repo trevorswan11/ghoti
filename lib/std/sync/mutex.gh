@@ -136,6 +136,22 @@ test MutexGuard "can't outlive its mutex, nor a reference it gave the guard" {
     )?;
 }
 
+test MutexOver "keeps what is written through its guard" {
+    testing.expect_equal(
+        @compileErrors({
+            let held: MutexOver(std.Option(&u32), std.sync.SpinLock) = .new(.none);
+            {
+                let short = 1u32;
+                let mut guard = held.lock();
+                *guard.get() = .some(&short);
+            }
+            let mut guard = held.lock();
+            _ = guard.get().is_some();
+        }),
+        &.{ .borrow_outlived },
+    )?;
+}
+
 test MutexOver "is opened without its lock by whoever owns it" {
     let mut counter: Spun = .new(1);
     counter.get_mut() += 1;

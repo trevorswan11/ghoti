@@ -58,13 +58,7 @@ const see = fn(x: []u8): void { _ = x; };
     loader.add(helpers::TEST_FILENAME, fmt::format("{}{}\n", PRELUDE, source));
     const auto         found{helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {})};
     std::vector<error> codes;
-    for (const auto& reported : found.errors) {
-        const auto code{reported.get_error()};
-        if (code == error::BORROW_OUTLIVED || code == error::UNDECLARED_OUTLIVES ||
-            code == error::MISSING_REGION) {
-            codes.emplace_back(code);
-        }
-    }
+    for (const auto& reported : found.errors) { codes.emplace_back(reported.get_error()); }
     return codes;
 }
 
@@ -107,8 +101,8 @@ TEST_CASE("Freed memory isn't used again") {
     outlived("let s = a.alloc(4)?; a.free(s); a.free(s);");
     outlived("let s = a.alloc(4)?; let part = s[1..]; a.free(s); see(part);");
     outlived("let s = HEAP.alloc(4)?; HEAP.free(s); see(s);");
-    CHECK(raised("pub const f = fn(a: Alloc, m: []mut u8): u8 { a.free(m); return m[0]; };") ==
-          std::vector{error::BORROW_OUTLIVED});
+    CHECK(raised("pub const f = fn(a: Alloc, @[releases] m: []mut u8): u8 { a.free(m); return "
+                 "m[0]; };") == std::vector{error::BORROW_OUTLIVED});
     accepted("let s = a.alloc(4)?; let t = a.alloc(4)?; a.free(s); see(t);");
     accepted("for (0..3) |_| { let s = a.alloc(4)?; defer a.free(s); see(s); }");
     // Each turn frees the one before it
@@ -191,7 +185,7 @@ TEST_CASE("A handle that keeps no allocator still lives by the one it was made w
 
 TEST_CASE("Two of a map's types that own memory are told apart") {
     CHECK(raised("const Pair = fn(comptime K: type, comptime V: type): type { return struct { k: "
-                 "K, v: V, pub const swap = fn(&mut self, v: V): V { "
+                 "K, v: V, @[invalidates] pub const swap = fn(&mut self, v: V): V { "
                  "return builtin.mem_replace(&mut self.v, move v); }; "
                  "pub const make = fn(k: K, v: V): @This() { return .{ .k = k, .v = v }; }; }; }; "
                  "pub const run = fn(a: Alloc): void { let mut p: Pair(List, List) = "
@@ -213,8 +207,60 @@ TEST_CASE("`@[allocator]` goes on a struct, and `@[releases]` on a slice") {
     CHECK(refused("pub const f = fn(@[releases] m: []mut u8): void { _ = m; };").empty());
     CHECK(refused("pub const f = fn(@[releases] m: &u8): void { _ = m; };") ==
           std::vector{error::ILLEGAL_ATTRIBUTE});
-    CHECK(refused("pub const f = fn(@[invalidates] m: []mut u8): void { _ = m; };") ==
+    CHECK(refused("pub const f = fn(@[invalidates] m: []mut u8): void { _ = m; };").empty());
+    // An alias or a computed type shows what it is only later
+    CHECK(refused("const Bytes = []mut u8; pub const f = fn(@[releases] m: Bytes): void { _ = m; "
+                  "};")
+              .empty());
+    CHECK(refused("const N = i32; pub const f = fn(@[releases] m: N): void { _ = m; };") ==
           std::vector{error::ILLEGAL_ATTRIBUTE});
+    CHECK(refused("pub const f = fn(@[invalidates] m: @TypeOf(0i32)): void { _ = m; };") ==
+          std::vector{error::ILLEGAL_ATTRIBUTE});
+}
+
+TEST_CASE("Freeing memory is said by the signature, and ends every way to reach it") {
+    CHECK(raised("pub const drop_it = fn(m: []mut u8): void { HEAP.free(m); };") ==
+          std::vector{error::UNMARKED_INVALIDATES});
+    CHECK(raised("pub const run = fn(): Result(void) { let s = HEAP.alloc(4)?; let f = fn(): void "
+                 "|s| { HEAP.free(s); }; f(); see(s); return .ok; };") ==
+          std::vector{error::BORROW_OUTLIVED});
+    CHECK(raised("let mut kept: []'static u8 = \"\"; pub const run = fn(): Result(void) { let s = "
+                 "HEAP.alloc(4)?; kept = s; HEAP.free(s); return .ok; };") ==
+          std::vector{error::BORROW_OUTLIVED});
+    // Which of two it is isn't known
+    CHECK(raised("pub const run = fn(c: bool): Result(void) { let a = HEAP.alloc(4)?; let b = "
+                 "HEAP.alloc(4)?; let x = if (c) a else b; let y = if (c) b else a; HEAP.free(x); "
+                 "HEAP.free(y); return .ok; };")
+              .empty());
+    CHECK(
+        raised("pub const run = fn(bad: bool): builtin.Result(i32, []u8) { let s = match "
+               "(HEAP.alloc(4)) { .ok(|m|) => m, .err => return .ok(0), }; errdefer HEAP.free(s); "
+               "if (bad) return .err(s); HEAP.free(s); return .ok(1); };") ==
+        std::vector{error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("Memory is followed through closures, accessors and the value that holds its arena") {
+    CHECK(raised("pub const run = fn(): Result(void) { let mut arena: Arena = .new(HEAP); let a = "
+                 "arena.allocator(); let make = fn(): Result([]mut u8) |a| { return a.alloc(3); }; "
+                 "let s = make()?; arena.reset(); see(s); return .ok; };") ==
+          std::vector{error::BORROW_OUTLIVED});
+    CHECK(raised("const App = struct { arena: Arena, name: List }; pub const run = fn(): void { "
+                 "let mut app: App = .{ .arena = .new(HEAP), .name = .new(HEAP) }; app.name = "
+                 ".new(app.arena.allocator()); app.arena.reset(); see(app.name.items); };") ==
+          std::vector{error::BORROW_OUTLIVED});
+    CHECK(raised("const Cell = struct { l: List, pub const get = fn(&mut self): &mut List { return "
+                 "&mut self.l; }; }; pub const run = fn(): void { let mut c: Cell = .{ .l = "
+                 ".new(HEAP) }; { let mut arena: Arena = .new(HEAP); *c.get() = "
+                 ".new(arena.allocator()); } see(c.l.items); };") ==
+          std::vector{error::BORROW_OUTLIVED});
+    CHECK(raised("const Kept = struct { a: Alloc<'self>, items: []'self mut u8, pub const set = "
+                 "fn(&mut self, a: Alloc): void { self.a = a; }; }; impl builtin.Drop for Kept { "
+                 "pub const drop = fn(&mut self): void { _ = self; }; }") ==
+          std::vector{error::UNDECLARED_OUTLIVES});
+    CHECK(raised("const give = fn(comptime T: type, x: T): List { return move x; }; pub const run "
+                 "= fn(): void { let mut arena: Arena = .new(HEAP); let l: List = "
+                 ".new(arena.allocator()); let m = give(List, move l); arena.reset(); "
+                 "see(m.items); };") == std::vector{error::BORROW_OUTLIVED});
 }
 
 } // namespace ghoti::tests

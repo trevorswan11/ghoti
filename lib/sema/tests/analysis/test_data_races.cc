@@ -24,7 +24,7 @@ constexpr std::string_view PRELUDE{R"(
 const Handle = fn<'s, 'f>(comptime R: type): type {
     return struct {
         at: ^R,
-        pub const join = fn(self): void { _ = self; };
+        @[releases] pub const join = fn(self): void { _ = self; };
         pub const detach = fn(self): void where 'f: 's { _ = self; };
         pub const is_finished = fn(&self): bool { return self.at == nullptr; };
     };
@@ -78,13 +78,7 @@ const bump = fn(): void { HITS += 1; };
     loader.add(helpers::TEST_FILENAME, fmt::format("{}{}\n", PRELUDE, source));
     const auto found{helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {})};
     std::vector<sema::diagnostic> out;
-    for (const auto& reported : found.errors) {
-        const auto code{reported.get_error()};
-        if (code == error::LENT_TO_THREAD || code == error::RACY_GLOBAL ||
-            code == error::BORROW_OUTLIVED || code == error::UNDECLARED_OUTLIVES) {
-            out.emplace_back(reported);
-        }
-    }
+    for (const auto& reported : found.errors) { out.emplace_back(reported); }
     return out;
 }
 
@@ -230,6 +224,94 @@ TEST_CASE("The calls that led to a global are listed") {
     CHECK(warnings.front().get_error() == error::RACY_GLOBAL);
     // The use, the call of `bump` and the call of `twice`
     CHECK(warnings.front().get_notes().size() == 3);
+}
+
+TEST_CASE("A closure's own captures are followed to the threads it starts") {
+    lent("let r = &mut n; let go = fn(): void |&mut s, mut r| { _ = s.spawn(fn(): void |mut r| { r "
+         "+= 1; "
+         "}); r = 4; }; go();");
+    lent("let v = xs[..]; let go = fn(): void |&mut s, v| { _ = s.spawn(fn(): void |v| { v[0] += "
+         "1; }); "
+         "_ = s.spawn(fn(): void |v| { v[0] += 1; }); }; go();");
+}
+
+TEST_CASE("What a function leaves with a thread stays lent after its call") {
+    const std::string_view go{"const go = fn<'e>(s: &mut Scope<'e>, n: &'e mut i32): void { "
+                              "_ = s.spawn(fn(): void |mut n| { n += 1; }); };"};
+    CHECK(codes_of(fmt::format("{} {}", go, in_body("go(&mut s, &mut n); go(&mut s, &mut n);"))) ==
+          std::vector{error::LENT_TO_THREAD});
+    CHECK(codes_of(fmt::format("{} {}", go, in_body("go(&mut s, &mut n); go(&mut s, &mut m);")))
+              .empty());
+    lent("let go = fn(): void |&mut s, &mut n| { _ = s.spawn(fn(): void |&mut n| { n += 1; }); }; "
+         "go(); "
+         "n = 3;");
+}
+
+TEST_CASE("A value that holds a borrow uses it wherever it is given or called on") {
+    const std::string_view held{"const Counter = struct<'r> { at: &'r mut i32, pub const bump = "
+                                "fn(&self): void { *self.at += 1; }; pub const get = fn(self): i32 "
+                                "{ return *self.at; }; }; const poke = fn(h: Counter): void { "
+                                "h.bump(); };"};
+    const auto             with{[&](std::string_view use) {
+        return codes_of(fmt::format(
+            "{} {}",
+            held,
+            in_body(fmt::format("let h: Counter = .{{ .at = &mut n }}; _ = s.spawn(fn(): void |h| "
+                                "{{ h.bump(); }}); {}",
+                                use))));
+    }};
+    CHECK(with("h.bump();") == std::vector{error::LENT_TO_THREAD});
+    CHECK(with("poke(h);") == std::vector{error::LENT_TO_THREAD});
+    // Only a method marked `@[releases]` waits for the thread
+    CHECK(with("_ = h.get();") == std::vector{error::LENT_TO_THREAD});
+    CHECK(with("m = 1;").empty());
+}
+
+TEST_CASE("Joining one of several threads gives back nothing, and joining each gives back all") {
+    lent("let a = s.spawn(fn(): void |&mut n| { n += 1; }); let b = s.spawn(fn(): void |&mut m| { "
+         "m += 1; }); let one = if (c) a else b; one.join(); m = 2;");
+}
+
+TEST_CASE("Walking the same items again hands out the same parts") {
+    lent(
+        "let v = xs[..]; for (0..2) |_| { for (v) |&mut x| { _ = s.spawn(fn(): void |mut x| { x += "
+        "1; }); } }");
+    lent("let first: Parts = .{ .left = xs[..] }; for (0..2) |_| { let mut it = first; while "
+         "(it.next()) |part| { _ = s.spawn(fn(): void |part| { part[0] += 1; }); } }");
+}
+
+TEST_CASE("Giving a guard another value goes around it") {
+    racy("let mut WHOLE: Locked = .{ .n = 0 };",
+         "_ = s.spawn(fn(): void { WHOLE = .{ .n = 1 }; });");
+    CHECK(codes_of(fmt::format("let mut WHOLE: Locked = .{{ .n = 0 }}; {}",
+                               in_body("_ = s.spawn(fn(): void { _ = &WHOLE; });")))
+              .empty());
+}
+
+TEST_CASE("A thread that couldn't be started was lent nothing") {
+    const std::string_view starts{
+        "const start = fn<'s, 'e, 'f>(s: &'s mut Scope<'e>, f: impl Fn(): auto): "
+        "builtin.Option(Handle<'s, 'f>(i32)) where @TypeOf(f): builtin.Send + 'e + 'f { "
+        "return .some(s.spawn(f)); };"};
+    const auto with{
+        [&](std::string_view use) { return codes_of(fmt::format("{} {}", starts, in_body(use))); }};
+    CHECK(
+        with("if (start(&mut s, fn(): void |&mut n| { n += 1; })) |t| { t.join(); n = 1; } else { "
+             "n = 5; }")
+            .empty());
+    CHECK(with("match (start(&mut s, fn(): void |&mut n| { n += 1; })) { .some(|t|) => t.join(), "
+               ".none => { n = 4; }, }")
+              .empty());
+    CHECK(with("if (start(&mut s, fn(): void |&mut n| { n += 1; })) |t| { n = 1; t.join(); }") ==
+          std::vector{error::LENT_TO_THREAD});
+}
+
+TEST_CASE("A capture is named by its own name") {
+    const auto found{warnings_of(in_body("let go = fn(): void |&mut s, &mut n| { _ = s.spawn(fn(): "
+                                         "void |&mut n| { n += 1; }); n = 4; }; "
+                                         "go();"))};
+    REQUIRE(found.size() == 1);
+    CHECK(found.front().get_message()->starts_with("`n` is lent to another thread"));
 }
 
 } // namespace ghoti::tests

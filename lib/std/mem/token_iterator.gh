@@ -9,12 +9,15 @@ const mem = std.mem;
 const starts_with = mem.starts_with;
 const DelimiterType = mem.DelimiterType;
 
-pub const TokenIterator = fn<'b>(comptime T: type, comptime delimiter_type: DelimiterType): type {
+pub const TokenIterator = fn<'b, 'd>(
+    comptime T: type,
+    comptime delimiter_type: DelimiterType,
+): type {
     return struct {
         buffer: []'b T,
         delimiter: match comptime (delimiter_type) {
             .scalar => T,
-            .any, .sequence => []'b T,
+            .any, .sequence => []'d T,
         },
         index: usize,
 
@@ -141,15 +144,15 @@ test TokenIterator "reset" {
 ///
 /// If `buffer` is empty, the iterator returns `.none`. If `delimiter` never
 /// occurs in `buffer`, the iterator returns `buffer`, then `.none`.
-pub const tokenize = fn(
+pub const tokenize = fn<'b, 'd>(
     comptime T: type,
     comptime delimiter_type: DelimiterType,
-    buffer: []T,
+    buffer: []'b T,
     delimiter: match comptime (delimiter_type) {
         .scalar => T,
-        .any, .sequence => []T,
+        .any, .sequence => []'d T,
     },
-): TokenIterator(T, delimiter_type) {
+): TokenIterator<'b, 'd>(T, delimiter_type) {
     if comptime (delimiter_type == .sequence) @assert(delimiter.len != 0);
     return .{
         .index = 0,
@@ -228,4 +231,14 @@ test tokenize "at compile time" {
         break :blk n;
     };
     testing.expect_equal(count, 3)?;
+}
+
+test tokenize "gives tokens that outlive the delimiters" {
+    const first = fn(text: []u8): []u8 {
+        let between: [2]u8 = .{ ' ', ',' };
+        let mut words = tokenize(u8, .any, text, between[..]);
+        return words.next().unwrap_or("");
+    };
+
+    testing.expect(eql(u8, first(",a b"), "a"))?;
 }

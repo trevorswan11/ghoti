@@ -30,9 +30,10 @@ TEST_CASE("A region has to be declared, once, and not by a built-in name") {
         {"const S = struct<'r> { p: &'r i32, const f = fn<'r>(x: &'r i32): void { _ = x; }; };",
          error::DUPLICATE_REGION,
          48},
-        {"const f = fn<'a, 'b>(x: &'a i32): void where 'b: 'a { _ = x; };",
+        {"const I = interface {}; const T = struct<'a, 'b> { a: &'a i32, b: &'b i32 }; "
+         "impl<'a, 'b> I for T<'a, 'b> where 'b: 'a {}",
          error::MISPLACED_REGION_BOUND,
-         45},
+         112},
         {"const f = fn(x: i32): void where @TypeOf(x): 'a { _ = x; };", error::UNKNOWN_REGION, 45},
     }))};
     CAPTURE(source);
@@ -41,11 +42,14 @@ TEST_CASE("A region has to be declared, once, and not by a built-in name") {
 
 TEST_CASE("Moving a misplaced bound into its list leaves the rest as it was") {
     const auto [source, says]{GENERATE(table<std::string_view, std::string_view>({
-        {"const f = fn<'a, 'b>(x: &'a i32, y: &'b i32): void where 'b: 'a { _ = x; _ = y; };",
-         "const f = fn<'a, 'b: 'a>(x: &'a i32, y: &'b i32): void { _ = x; _ = y; };"},
-        {"const f = fn<'a, 'b: 'a, 'c>(x: &'c i32, y: &'b i32): void where 'b: 'c { _ = x; _ = y; "
-         "};",
-         "const f = fn<'a, 'b: 'a + 'c, 'c>(x: &'c i32, y: &'b i32): void { _ = x; _ = y; };"},
+        {"const I = interface {}; const T = struct<'a, 'b> { a: &'a i32, b: &'b i32 }; "
+         "impl<'a, 'b> I for T<'a, 'b> where 'b: 'a {}",
+         "const I = interface {}; const T = struct<'a, 'b> { a: &'a i32, b: &'b i32 }; "
+         "impl<'a, 'b: 'a> I for T<'a, 'b> {}"},
+        {"const I = interface {}; const T = struct<'a, 'b> { a: &'a i32, b: &'b i32 }; "
+         "impl<'a, 'b: 'static> I for T<'a, 'b> where 'b: 'a {}",
+         "const I = interface {}; const T = struct<'a, 'b> { a: &'a i32, b: &'b i32 }; "
+         "impl<'a, 'b: 'static + 'a> I for T<'a, 'b> {}"},
     }))};
     CAPTURE(source);
     const auto found{helpers::analysis_diagnostics(source)};
@@ -114,16 +118,9 @@ TEST_CASE("UIR carries the regions a signature declares and its types name") {
     CHECK(dump.contains("regions=<'static>"));
 }
 
-TEST_CASE("A bound on a region its own signature declares moves into the list") {
-    const auto found{helpers::analysis_diagnostics(
-        "const f = fn<'a, 'b>(x: &'a i32): void where 'b: 'a { _ = x; };")};
-    REQUIRE(found.errors.size() == 1);
-    const auto fixes{found.errors[0].get_fixes()};
-    REQUIRE(fixes.size() == 1);
-    REQUIRE(fixes[0].edits.size() == 2);
-    CHECK(fixes[0].edits[0].replacement == ": 'a");
-    CHECK(fixes[0].edits[0].span.start.column == 19);
-    CHECK(fixes[0].edits[1].span == source_span{{0, 38}, {0, 51}});
+TEST_CASE("A function may keep what one of its own regions borrows for as long as another does") {
+    helpers::expect_accepted(
+        "const f = fn<'a, 'b>(x: &'a i32, y: &'b i32): void where 'b: 'a { _ = x; _ = y; };");
 }
 
 } // namespace ghoti::tests

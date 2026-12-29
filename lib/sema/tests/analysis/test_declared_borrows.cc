@@ -407,4 +407,40 @@ TEST_CASE("What an `async fn` or a generator gives borrows only what its signatu
     CHECK(awaits("gone.all(), kept.all()") == std::vector{error::BORROW_OUTLIVED});
 }
 
+TEST_CASE("A type written in place can't hide what it borrows") {
+    CHECK(raised(
+              "pub const O = struct { a: struct<'r> { p: &'r i32 } }; pub let o: O = undefined;") ==
+          std::vector{error::MISSING_REGION});
+    CHECK(raised(
+              "pub const O = struct<'r> { a: struct { p: &'r i32 } }; pub let o: O = undefined;") ==
+          std::vector{error::MISSING_REGION});
+    CHECK(
+        raised("pub const O = struct { a: struct { n: i32 } }; pub let o: O = undefined;").empty());
+}
+
+TEST_CASE("A generator gives no borrow of its own locals") {
+    CHECK(raised("const it = gen fn(n: i32): &'static i32 { let k = n + 1; yield &k; }; pub const "
+                 "run = fn(): void { let mut i = it(1); _ = i.next(); };") ==
+          std::vector{error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("What a type reads from an argument borrows no more than that part does") {
+    const std::string_view types{
+        "const V = struct<'r> { t: []'r u8 }; const S = struct<'r> { a: "
+        "V<'r>, pub const get = fn(&self): @TypeOf(self.a) { return "
+        "self.a; }; }; const first = fn(xs: auto): @TypeOf(xs[0]) { return "
+        "xs[0]; }; "};
+    CHECK(raised(fmt::format("{}pub const g = fn(v: V): V {{ let s: S = .{{ .a = v }}; return "
+                             "s.get(); }};",
+                             types))
+              .empty());
+    CHECK(raised(fmt::format("{}pub const h = fn(v: V): V {{ let a: [1]V = .{{v}}; return "
+                             "first(a[0..]); }};",
+                             types))
+              .empty());
+    CHECK(raised("const f = fn(x: &[]u8, y: @TypeOf(*x)): @TypeOf(y) { _ = x; return y; }; pub "
+                 "const g = fn(a: []u8): []u8 { return f(&a, a); };")
+              .empty());
+}
+
 } // namespace ghoti::tests

@@ -45,11 +45,27 @@ auto races::note_body(const analyzer& a) -> void {
             at = as_inst(*a.record(*at).ref_field());
         }
     }
+    // What replaces a guard goes around it, as giving a whole `Mutex` another value does
+    ankerl::unordered_dense::set<std::string_view> overwritten;
+    const auto                                     note{[&](ref r) {
+        const auto inst{as_inst(r)};
+        const auto global{inst ? a.mutable_globals_.find(*inst) : a.mutable_globals_.end()};
+        if (global != a.mutable_globals_.end()) { overwritten.insert(global->second); }
+    }};
+    for (const auto& [inst, value] : a.values_) {
+        const auto t{a.mod().tag_of(inst)};
+        if (t == tag::store) { note(a.mod().data_of(inst).bin.lhs); }
+        if (t == tag::ref_of) {
+            const auto type{a.type_held(inst_ref(inst))};
+            if (type && !type->is_constant()) { note(*a.record(inst).ref_field()); }
+        }
+    }
     std::ranges::copy_if(
         a.used_globals_, std::back_inserter(reach.globals), [&](const body_reach::global& global) {
             return std::ranges::none_of(pointed_at,
                                         [&](const source& at) { return same_node(at, global.at); });
         });
+    for (auto& global : reach.globals) { global.overwritten = overwritten.contains(global.symbol); }
     a.fn_->reach.emplace(std::move(reach));
 }
 
@@ -132,7 +148,8 @@ auto races::is_racy(const body_reach::global& global) -> bool {
     const auto held{c_.global_named(global.symbol)};
     if (held && held->is_thread_local) { return false; }
     // One declared `let` changes only through a `mut` field, which a `Sync` type guards
-    return global.is_mutable ? !is_guarded(*global.type) : !is_shared(*global.type);
+    return global.is_mutable ? global.overwritten || !is_guarded(*global.type)
+                             : !is_shared(*global.type);
 }
 
 auto races::check() -> void {

@@ -128,11 +128,15 @@ const Job = fn(comptime B: type): type where B: Backend {
     };
 };
 
+const is_ref = fn(comptime R: type): bool {
+    return @typeInfo(R) == .reference;
+};
+
 /// State shared between a task job and its handle.
 const Shared = fn(comptime R: type, comptime B: type): type where B: Backend {
     return struct {
         job: Job(B),
-        result: R,
+        result: if (is_ref(R)) std.Option(R) else R,
         /// Set once the handle has handed `result` on, so freeing the packet leaves it alone.
         taken: bool,
     };
@@ -151,7 +155,7 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
             if comptime (R == void) {
                 packet.f();
             } else {
-                packet.shared.result = packet.f();
+                packet.shared.result = if comptime (is_ref(R)) .some(packet.f()) else packet.f();
             }
             std.mem.drop_in_place(&mut packet.f);
         };
@@ -180,13 +184,14 @@ pub const TaskOver = fn<'s, 'f>(comptime R: type, comptime B: type): type where 
         mem: std.mem.Origin<'self> = .{},
 
         /// Blocks until the task completes and returns its result.
-        pub const join = fn(self): R {
+        @[releases] pub const join = fn(self): R {
             let shared = self.shared;
             shared.job.wait();
             if comptime (R == void) {
                 shared.job.release();
             } else {
-                let result = std.mem.read(&shared.result);
+                let result = if comptime (is_ref(R)) shared.result.unwrap()
+                    else std.mem.read(&shared.result);
                 shared.taken = true;
                 shared.job.release();
                 return result;

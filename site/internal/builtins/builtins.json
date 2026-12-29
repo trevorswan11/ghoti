@@ -286,7 +286,7 @@
                             "signature": "@compiles(code: { ... }): bool",
                             "doc": [
                                 "Whether a block of code compiles where it is written. The block is real code: it is parsed with the file, so a syntax error in it is still an error, and it sees every name in scope. It is analyzed and never run, and nothing it does is kept: no diagnostic is reported, no code is emitted, a name it declares is gone after it, and compile-time memory it writes is put back.",
-                                "The answer is `true` exactly when writing the block there for real would add no error, so the body of every function it reaches is analyzed too. A warning doesn't count. Inside a generic the answer is per instance, as with `if comptime`. A misspelled name reads as code that doesn't compile, so a test should prefer `@compileErrors`, and a generic should prefer a bound where one says the same thing."
+                                "The answer is `true` exactly when writing the block there for real would add no error, so the body of every function it reaches is analyzed too. A warning doesn't count. What it borrows is checked too, but only against what the block itself does: whether a borrow made before it is still good isn't known yet. Inside a generic the answer is per instance, as with `if comptime`. A misspelled name reads as code that doesn't compile, so a test should prefer `@compileErrors`, and a generic should prefer a bound where one says the same thing."
                             ]
                         },
                         {

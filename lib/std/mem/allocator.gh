@@ -316,6 +316,11 @@ pub const AllocatorVTable = interface {
         return self.raw_free(raw, .of(T), ret_addr);
     };
 
+    /// Frees memory whose caller learns from the result that it is gone, which no mark can say.
+    const free_moved = fn(self, mem: []mut auto, ret_addr: usize): void {
+        self.free_with_ret_addr(@sliceFromPtr(mem.ptr, mem.len), ret_addr);
+    };
+
     /// Request to modify the size of an allocation in place.
     ///
     /// It is guaranteed to not move the pointer, however the allocator
@@ -328,7 +333,7 @@ pub const AllocatorVTable = interface {
     pub const resize = fn(self, mem: []mut auto, new_len: usize): bool {
         let ret_addr = @returnAddress();
         if (new_len == 0uz) {
-            self.free_with_ret_addr(mem, ret_addr);
+            self.free_moved(mem, ret_addr);
             return true;
         }
         if (mem.len == 0uz) {
@@ -380,7 +385,7 @@ pub const AllocatorVTable = interface {
     ): std.Option([]mut std.meta.Elem(@TypeOf(mem))) {
         const T = std.meta.Elem(@TypeOf(mem));
         if (new_len == 0uz) {
-            self.free_with_ret_addr(mem, ret_addr);
+            self.free_moved(mem, ret_addr);
             return .some(@sliceFromPtr(mem.ptr, 0uz));
         }
         if (mem.len == 0uz) {
@@ -429,7 +434,7 @@ pub const AllocatorVTable = interface {
             return self.alloc_with_ret_addr(T, new_len, ret_addr);
         }
         if (new_len == 0uz) {
-            self.free_with_ret_addr(mem, ret_addr);
+            self.free_moved(mem, ret_addr);
             return .ok(@sliceFromPtr(mem.ptr, 0uz));
         }
         if comptime (@sizeOf(T) == 0) {
@@ -442,7 +447,7 @@ pub const AllocatorVTable = interface {
         let new_mem = self.alloc_with_ret_addr(T, new_len, ret_addr)?;
         let copy_len = @min(new_len, mem.len);
         @memcpy(new_mem[..copy_len], mem[..copy_len]);
-        self.free_with_ret_addr(mem, ret_addr);
+        self.free_moved(mem, ret_addr);
         return .ok(new_mem);
     };
 

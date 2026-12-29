@@ -184,7 +184,7 @@
                 "param"
             ],
             "doc": [
-                "Says that a method releases the `@[must_release]` value it is called on through `&mut self`, which stays defined. On a `&mut` parameter, that the function releases what it is given for it. On a slice, that it frees the memory the slice borrows. A method taking `self` by value needs no mark. On an interface's method, every impl's has it."
+                "Says that a method releases the `@[must_release]` value it is called on through `&mut self`, which stays defined. On a `&mut` parameter, that the function releases what it is given for it. On a slice, that it frees the memory the slice borrows. On a method that takes a handle by value, that it waited for the thread or task, so what that borrowed is free again. On an interface's method, every impl's has it."
             ]
         },
         {
@@ -198,7 +198,7 @@
                 "param"
             ],
             "doc": [
-                "Says that a method may move or release what the value it is called on holds, as a list does when it grows. Whatever was borrowed from the contents ends with the call, while a borrow of the value itself stays good. On a `&mut` parameter, the same of what is given for it. A function that does this to its own `&mut` parameter or to a field of one has to say so too. On an interface's method, every impl's has it."
+                "Says that a method may move or release what the value it is called on holds, as a list does when it grows. Whatever was borrowed from the contents ends with the call, while a borrow of the value itself stays good. On a `&mut` parameter, the same of what is given for it. A function that does this to its own `&mut` parameter or to a field of one has to say so too. On a slice, the same of its items. On a method that takes `self` or `&self`, that it changes what `self` borrows, as an entry of a map does. A `&mut` to a type only the caller knows, such as `&mut impl I` or an interface's `&mut self`, needs no mark. On an interface's method, every impl's has it."
             ]
         },
         {
