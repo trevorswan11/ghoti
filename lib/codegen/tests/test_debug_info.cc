@@ -13,11 +13,13 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <llvm/ADT/APInt.h>
 #include <llvm/Analysis/ValueTracking.h>
 #include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/DebugInfo/DIContext.h>
 #include <llvm/DebugInfo/DWARF/DWARFContext.h>
 #include <llvm/IR/Constants.h>
+#include <llvm/IR/DebugInfo.h>
 #include <llvm/IR/DebugInfoMetadata.h>
 #include <llvm/IR/DebugProgramInstruction.h>
 #include <llvm/IR/Function.h>
@@ -621,6 +623,44 @@ TEST_CASE("A macOS object carries its DWARF for the link's debug map") {
     REQUIRE(helpers::emit_object(*ctx, context, object, target_opts, {.debug_info = true}));
     CHECK(std::ranges::contains(section_names(object.path), "__debug_info"));
     CHECK(std::ranges::contains(section_names(object.path), "__debug_line"));
+}
+
+TEST_CASE("An enum past 128 bits keeps every variant's whole value") {
+    const codegen::llvm_scope scope;
+    const auto                triple{
+        GENERATE(as<std::string>{}, "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu")};
+    INFO(triple);
+    llvm::LLVMContext context;
+    auto              ctx{helpers::checked_program(R"(
+        const Big = enum : u200 { low = 1, high = 1 << 150, top = (1 << 200) - 1 };
+        const Neg = enum : i200 { min = -(1 << 199), one = -1 };
+        pub const f = fn(b: Big, n: Neg): bool { return b == .high and n == .min; };
+    )")};
+    auto              mod{UNWRAP(helpers::emit_llvm_ir(*ctx, context, {.debug_info = true}))};
+    REQUIRE(verifies(*mod));
+
+    ankerl::unordered_dense::map<std::string, llvm::APInt> values;
+    llvm::DebugInfoFinder                                  finder;
+    finder.processModule(*mod);
+    for (const auto* type : finder.types()) {
+        const auto* composite{llvm::dyn_cast<llvm::DICompositeType>(type)};
+        if (composite == nullptr) { continue; }
+        for (const auto* element : composite->getElements()) {
+            if (const auto* item{llvm::dyn_cast<llvm::DIEnumerator>(element)}) {
+                values.emplace(item->getName().str(), item->getValue());
+            }
+        }
+    }
+    REQUIRE(values.size() == 5);
+    CHECK(values.at("low").isOne());
+    CHECK((values.at("high").isPowerOf2() && values.at("high").logBase2() == 150));
+    CHECK(values.at("top").popcount() == 200);
+    CHECK((values.at("min").isNegative() && values.at("min").getSignificantBits() == 200));
+    CHECK(values.at("one").isAllOnes());
+
+    const tempfile               object{"test_debug_wide_enum"};
+    const target::target_options target_opts{.triple_str = triple};
+    CHECK(helpers::emit_object(*ctx, context, object, target_opts, {.debug_info = true}));
 }
 
 TEST_CASE("The line table of an image leads back to the line a function's code is on") {

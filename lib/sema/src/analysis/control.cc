@@ -919,12 +919,22 @@ auto analyzer::folded_condition(ref cond, const source& src) -> stdx::option<boo
 }
 
 auto analyzer::speculated_value(ref r, const source& src) -> stdx::option<ip::index> {
+    return speculated([&] { return reevaluate(r, src); });
+}
+
+auto analyzer::speculated_operand(ref r, const source& src) -> stdx::option<ip::index> {
+    return speculated(
+        [&] -> result<operand> { return read_through_reference(TRY(reevaluate(r, src)), src); });
+}
+
+template <typename Evaluate>
+auto analyzer::speculated(const Evaluate& evaluate) -> stdx::option<ip::index> {
     // A failure only means the value stays at runtime, so nothing it records is kept
     const auto before{comp_.speculate()};
     const auto folding{comp_.folding_scope(comp_.folds_for_runtime() || !is_comptime())};
     const auto folded{[&] {
         const auto scope{comptime_scope()};
-        return reevaluate(r, src);
+        return evaluate();
     }()};
     comp_.abandon(before);
     if (!folded) { return stdx::option<ip::index>{}; }

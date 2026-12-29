@@ -525,12 +525,16 @@ auto debug_info::enum_type_of(const types::type& type, const types::enum_t& e) -
     const bool is_signed{types::is_signed_integer(e.underlying)};
 
     std::vector<llvm::Metadata*> variants;
+    const auto words{e.variant_names.empty() ? 0 : e.variant_words.size() / e.variant_names.size()};
     for (usize i{0}; i < e.variant_names.size(); ++i) {
         // An enum no declaration made numbers its variants from 0
-        const u128        held{i < e.variant_values.size() ? e.variant_values[i] : u128{i}};
-        const llvm::APInt wide{128, {static_cast<u64>(held), static_cast<u64>(held >> 64U)}};
-        variants.emplace_back(builder_.createEnumerator(
-            as_ref(e.variant_names[i]), llvm::APSInt{wide.trunc(bits), !is_signed}));
+        const auto wide{words == 0
+                            ? llvm::APInt{64, i}
+                            : llvm::APInt{static_cast<u32>(words * 64),
+                                          llvm::ArrayRef<u64>{&e.variant_words[i * words], words}}};
+        const auto fitted{is_signed ? wide.sextOrTrunc(bits) : wide.zextOrTrunc(bits)};
+        variants.emplace_back(builder_.createEnumerator(as_ref(e.variant_names[i]),
+                                                        llvm::APSInt{fitted, !is_signed}));
     }
     return builder_.createEnumerationType(at.file,
                                           as_ref(name),

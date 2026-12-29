@@ -10,6 +10,7 @@
 
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
+#include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
 
@@ -81,6 +82,15 @@ TEST_CASE("A destructuring checks its pattern and binds its names") {
         )")};
         CHECK(only(run, sema::error::ILLEGAL_MATCH_PATTERN));
     }
+}
+
+TEST_CASE("An assignment inside a pattern is an error, whatever it is matched against") {
+    const std::string_view type{GENERATE("struct { a: i32 }", "struct { i32 }", "[1]i32")};
+    INFO(type);
+    const auto source{fmt::format(
+        "pub const f = fn(v: {}): u8 {{ return match (v) {{ .{{ 0 = 0 }} => 0, _ => 1 }}; }};",
+        type)};
+    CHECK(helpers::raised(source, sema::error::ILLEGAL_MATCH_PATTERN));
 }
 
 TEST_CASE("A capture's pattern that can fail is told apart from a `let` that can add an else") {

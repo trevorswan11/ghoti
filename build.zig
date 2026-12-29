@@ -67,6 +67,7 @@ pub fn build(b: *std.Build) !void {
     var fuzz_flags = compiler_flags.clone();
     fuzz_flags.appendSlice(&.{
         "-DGHOTI_RELEASE",
+        "-DGHOTI_FUZZ", // compiles in the hooks that the coverage flag calls
         "-g", // so a failed assertion's stack trace names functions and lines
         "-fsanitize-coverage=trace-pc-guard",
         "-fno-autolink", // off so the coverage flag doesn't pull in a sanitizer runtime, since support has the hooks

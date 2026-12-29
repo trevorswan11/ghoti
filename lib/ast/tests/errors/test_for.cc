@@ -18,6 +18,9 @@ TEST_CASE("Missing iterables") {
         "for () |i| { a; } else return b;",
         syntax::diagnostic{syntax::error::FOR_MISSING_ITERABLES, std::pair{0UZ, 0UZ}});
 
+    helpers::test_parser_fail(
+        "for (", syntax::diagnostic{syntax::error::FOR_MISSING_ITERABLES, std::pair{0UZ, 0UZ}});
+
     helpers::test_parser_fail("for |i| { a; } else return b;",
                               syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, 0, 4});
 }

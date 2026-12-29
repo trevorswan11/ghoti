@@ -52,19 +52,22 @@ auto comp::synthesized::enum_valid_range(const nominal& n,
                                          bool           non_exhaustive) const
     -> stdx::option<types::valid_range> {
     if (non_exhaustive) { return stdx::none; }
-    const auto bits{underlying.get_kind() == types::type_kind::INT
-                        ? types::int_width(underlying)
-                        : static_cast<u16>(c_.ptr_bits())};
-    return types::covering_range(n.enum_values, bits);
+    return types::covering_range(n.enum_values, backing_bits(underlying));
 }
 
-auto comp::synthesized::enum_variant_values(const nominal& n) -> gsl::span<const u128> {
-    const auto bits{make_uninit_span<u128>(c_.ctx_.arena, n.enum_values.size())};
+auto comp::synthesized::backing_bits(const types::type& underlying) const -> u16 {
+    return underlying.get_kind() == types::type_kind::INT ? types::int_width(underlying)
+                                                          : static_cast<u16>(c_.ptr_bits());
+}
+
+auto comp::synthesized::enum_variant_words(const nominal& n, const types::type& underlying)
+    -> gsl::span<const u64> {
+    const auto each{(usize{backing_bits(underlying)} + 63) / 64};
+    const auto out{make_uninit_span<u64>(c_.ctx_.arena, n.enum_values.size() * each)};
     for (usize i{0}; i < n.enum_values.size(); ++i) {
-        const auto words{n.enum_values[i].to_words(128)};
-        bits[i] = (static_cast<u128>(words[1]) << 64U) | words[0];
+        std::ranges::copy(n.enum_values[i].to_words(each * 64), out.subspan(i * each).begin());
     }
-    return bits;
+    return out;
 }
 
 auto comp::synthesized::synthesize_enum(nominal&                                     n,
@@ -91,7 +94,7 @@ auto comp::synthesized::synthesize_enum(nominal&                                
                                    gsl::span<const std::string_view>{variant_names},
                                    stdx::option<ast::node_id>{},
                                    enum_valid_range(n, underlying, non_exhaustive),
-                                   enum_variant_values(n));
+                                   enum_variant_words(n, underlying));
     n.state       = nominal_state::RESOLVED;
     n.synthesized = true;
 }

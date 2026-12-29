@@ -88,7 +88,8 @@ class synthesized {
     enum_valid_range(const nominal& n, types::type& underlying, bool non_exhaustive) const
         -> stdx::option<types::valid_range>;
     // `n`'s variant values as the type keeps them, for what reads it without the analysis
-    [[nodiscard]] auto enum_variant_values(const nominal& n) -> gsl::span<const u128>;
+    [[nodiscard]] auto enum_variant_words(const nominal& n, const types::type& underlying)
+        -> gsl::span<const u64>;
     // An enum with no declaration in any AST, its variants given here
     auto synthesize_enum(nominal&                                     n,
                          gsl::span<const std::string>                 names,
@@ -107,6 +108,10 @@ class synthesized {
     // `A || B`, one enum per pair of enums however many merges name it
     [[nodiscard]] auto merged_enum(const merge_key& key) -> stdx::option<types::type&>;
     auto               remember_merge(const merge_key& key, types::type& merged) -> void;
+
+  private:
+    // How wide an enum's backing integer is
+    [[nodiscard]] auto backing_bits(const types::type& underlying) const -> u16;
 
   private:
     compilation& c_;

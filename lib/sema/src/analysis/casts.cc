@@ -485,7 +485,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, re
 
     TRY(require_runtime(src));
     if (!known && folds_whole(which, from, target)) {
-        if (const auto folded{speculated_value(operand_ref, src)}) {
+        if (const auto folded{speculated_operand(operand_ref, src)}) {
             return fold_cast(which, *folded, type_of(operand{*folded}), target, src, operand_src);
         }
     }
@@ -497,7 +497,7 @@ auto analyzer::apply_cast(inst_id inst, builtin_t which, types::type& target, re
     switch (which) {
     case builtin_t::INT_CAST: {
         // An operand known at compile time is checked there instead of guarded
-        const auto checked{known ? known : speculated_value(operand_ref, src)};
+        const auto checked{known ? known : speculated_operand(operand_ref, src)};
         if (checked) {
             DISCARD(TRY(fold_cast(which, *checked, from, target, src, operand_src)));
         } else {
@@ -1368,7 +1368,7 @@ auto analyzer::unary_cast(inst_id inst, builtin_t which, ref operand_ref) -> res
         }
 
         // An operand a runtime body could evaluate at compile time folds too
-        const auto folded{known || is_comptime() ? known : speculated_value(operand_ref, src)};
+        const auto folded{known || is_comptime() ? known : speculated_operand(operand_ref, src)};
         if (folded) {
             const auto& v{pool.value_at(*folded)};
             if (v.data.is<ip::undefined_value>()) {
@@ -1615,7 +1615,7 @@ auto analyzer::enum_cast_guard(const operand&    cast,
     if (!en || en->non_exhaustive || !n || n->enum_values.empty()) { return {}; }
 
     // A value known at compile time to land on a variant needs no check
-    if (const auto known{speculated_value(operand_ref, src)}) {
+    if (const auto known{speculated_operand(operand_ref, src)}) {
         const auto exact{int_of(comp_.constants(), *known)};
         if (exact && std::ranges::contains(n->enum_values, *exact)) { return {}; }
     }

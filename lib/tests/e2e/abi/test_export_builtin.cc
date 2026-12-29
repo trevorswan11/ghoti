@@ -44,6 +44,35 @@ TEST_CASE("@export defines a function under another symbol, with linkage and vis
     CHECK(alias->hasDefaultVisibility());
 }
 
+TEST_CASE("Exporting one function under another's name leaves calls of the other alone") {
+    const auto source{GENERATE(
+        // Either may be lowered first, whichever the program reaches first
+        R"(
+            const a = fn(x: u32) callconv(.c): u32 { return x; };
+            const g = fn(x: u32) callconv(.c): u32 { return 40 + x; };
+            pub const main = fn(): i32 { return @intCast(i32, mid()); };
+            comptime { @export(a, .{ .name = "g" }); }
+            const mid = fn(): u32 { return g(2); };
+        )",
+        R"(
+            const a = fn(x: u32) callconv(.c): u32 { return x; };
+            const g = fn(x: u32) callconv(.c): u32 { return 40 + x; };
+            comptime { @export(a, .{ .name = "g" }); }
+            pub const main = fn(): i32 { return @intCast(i32, g(2)); };
+        )",
+        // A function given to a `comptime` parameter is exported as a copy
+        R"(
+            const symbol = fn(comptime func: auto, name: [:0]u8): void {
+                @export(func, .{ .name = name });
+            };
+            const g = fn(x: u32) callconv(.c): u32 { return 40 + x; };
+            comptime { symbol(g, "g"); }
+            pub const main = fn(): i32 { return @intCast(i32, g(2)); };
+        )")};
+    INFO(source);
+    CHECK(helpers::compile_and_run(source) == 42);
+}
+
 TEST_CASE("@export works on every object format") {
     const auto        triple{GENERATE("x86_64-unknown-linux-gnu",
                                       "x86_64-pc-windows-msvc",

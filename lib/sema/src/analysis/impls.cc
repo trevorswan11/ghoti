@@ -2379,7 +2379,19 @@ auto comp::impls::impl_interface(const impl_entry& entry, gsl::span<const ip::in
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
     if (shape.interface.empty()) { return stdx::option<types::type&>{}; }
-    analyzer a{c_, *entry.owner};
+    // Which interfaces a type has can't depend on one that naming it would find
+    const auto src{m.src_of(entry.inst)};
+    const bool derived{is_derived(entry)};
+    if (derived && !c_.reading_derives_.insert(&entry).second) {
+        return c_.report(*entry.owner,
+                         src,
+                         sema::error::CYCLIC_DEPENDENCY,
+                         "What a type derives can't be named by way of the type itself");
+    }
+    const auto done{gsl::finally([&] {
+        if (derived) { c_.reading_derives_.erase(&entry); }
+    })};
+    analyzer   a{c_, *entry.owner};
     // A nested or local type's derive reads what the type captured
     if (entry.derived_for) { a.enter(*c_.nominal_of(*entry.derived_for)); }
 

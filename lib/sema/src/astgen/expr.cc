@@ -1276,7 +1276,7 @@ auto generator::pattern(ast::node_id id, pattern_slots& slots) -> ref {
                    sema::error::ILLEGAL_MATCH_PATTERN,
                    "Unmatchable expression '{}' used as a pattern",
                    at.display_name());
-            return to_ref(well_known::undefined);
+            return add(tag::pat_wildcard, {}, at);
         }
         return add_pl(tag::pat_value, writer().body_field(value_body(ast::expr_handle{at})), at);
     }};
