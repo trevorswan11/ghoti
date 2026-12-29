@@ -2738,3 +2738,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an enum backed by an integer past 128 bits crashed debug builds, and a debugger sees each value whole
 - Fixed: a file ending in `for (`, an assignment inside a pattern such as `.{ 0 = 0 }`, a module-level `@require` or `@fail`, and a global that starts as what a method of a `let mut` global gives crashed the compiler instead of being reported
 - Fixed: `return &K` of a compile-time constant, and `return &1`, gave the address of a stack slot that was gone; both point at a constant now
+- Fixed: a cast of a reference to a value known at compile time, as `@intCast(&n)`, crashed the compiler, and `@truncate(&n)` was refused as a borrow that escapes
+- Fixed: a derive or an attribute named by way of what it is on, as `@[derive(L.X)] const L`, crashed the compiler. It is a `CYCLIC_DEPENDENCY` now
+- Fixed: a field that no value can have, as `n: noreturn`, wasn't reported when an `impl` reached its type first

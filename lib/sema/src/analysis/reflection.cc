@@ -435,6 +435,13 @@ auto reflection::field_default_value(types::type& type, usize index, const sourc
 auto reflection::generic_attributes(generic_fn& g, const source& src)
     -> result<sema::resolved_attributes> {
     if (g.attributes) { return *g.attributes; }
+    if (!a_.comp_.enter_attributes(g)) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::CYCLIC_DEPENDENCY,
+                               fmt::format("'{}' is used during its own resolution", g.name));
+    }
+    const auto    done{gsl::finally([&] { a_.comp_.leave_attributes(g); })};
     const auto&   m{*g.owner->uir};
     record_reader rec{m, m.data_of(g.func).pl.extra};
     rec.skip_body().skip_body();

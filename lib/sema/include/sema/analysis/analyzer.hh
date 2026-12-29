@@ -1270,6 +1270,10 @@ class analyzer {
     [[nodiscard]] auto folded_condition(ref cond, const source& src) -> stdx::option<bool>;
     // What `r` computes when run again at compile time, keeping nothing that records, if computable
     [[nodiscard]] auto speculated_value(ref r, const source& src) -> stdx::option<ip::index>;
+    // As that, reading what a reference refers to as a cast does
+    [[nodiscard]] auto speculated_operand(ref r, const source& src) -> stdx::option<ip::index>;
+    template <typename Evaluate>
+    [[nodiscard]] auto speculated(const Evaluate& evaluate) -> stdx::option<ip::index>;
     [[nodiscard]] auto finish_merge(const std::vector<incoming>& arrivals,
                                     gir::segment_id              merge,
                                     const source&                src) -> result<operand>;

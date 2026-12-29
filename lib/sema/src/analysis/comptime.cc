@@ -212,15 +212,17 @@ auto compilation::note_store(const comptime_place& p) -> void {
 compilation::speculation::speculation(compilation& comp) noexcept
     : diagnostics{comp.diagnostics_.size()}, reports{comp.reports_}, logs{comp.logs_.size()},
       memo{comp.memo_.size()}, failed_decls{comp.failed_decls_.size()},
-      broken_impls{comp.broken_order_.size()}, failed_checks{comp.failed_checks_.size()},
-      runtime_site{comp.runtime_site_.has_value()},
+      failed_types{comp.failed_types_.size()}, broken_impls{comp.broken_order_.size()},
+      failed_checks{comp.failed_checks_.size()}, runtime_site{comp.runtime_site_.has_value()},
       outer_allocs{std::exchange(comp.speculation_allocs_, comp.alloc_count())}, owner{comp} {
     ++comp.speculating_;
 }
 
 compilation::speculation::~speculation() {
     owner.speculation_allocs_ = outer_allocs;
-    if (--owner.speculating_ == 0) { owner.failed_decls_.clear(); }
+    if (--owner.speculating_ > 0) { return; }
+    owner.failed_decls_.clear();
+    owner.failed_types_.clear();
 }
 
 auto compilation::speculate() -> speculation { return speculation{*this}; }
@@ -354,6 +356,11 @@ auto compilation::abandon(const speculation& s) -> void {
         if (state.status == decl_status::FAILED) { state.status = decl_status::UNRESOLVED; }
     }
     failed_decls_.resize(std::min(failed_decls_.size(), s.failed_decls));
+    while (failed_types_.size() > s.failed_types) {
+        auto& n{*failed_types_.back()};
+        if (n.state == nominal_state::FAILED) { n.state = nominal_state::DECLARED; }
+        failed_types_.pop_back();
+    }
 
     // And an impl found broken here, whose error went with them, so its next match reports it
     for (usize i{s.broken_impls}; i < broken_order_.size(); ++i) {

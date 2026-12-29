@@ -605,6 +605,32 @@ TEST_CASE("a global can't start as what a method of a global that changes gives"
     CHECK(run.codes() == std::vector{sema::error::COMPTIME_EVALUATION_FAILED});
 }
 
+TEST_CASE("a derive or an attribute that goes by way of what it is on is a cycle") {
+    const std::string_view source{
+        GENERATE("@[derive(L.Comparable)] const L = enum : u8 { low = 1 }; "
+                 "pub const f = fn(a: L): L { return a; };",
+                 "@[derive(S.X)] const S = struct { a: i32 };",
+                 "@[inline(@typeInfo(g).function.inline_mode)] const g = fn(comptime T: type, x: "
+                 "T): T { return x; }; pub const f = fn(): i32 { return g(i32, 1); };")};
+    INFO(source);
+    const auto run{helpers::analyze_rejected(source)};
+    CHECK(run.codes().front() == sema::error::CYCLIC_DEPENDENCY);
+}
+
+TEST_CASE("a field no value can have is reported whichever way its type is first reached") {
+    const std::string_view field{GENERATE("noreturn", "@TypeOf(undefined)")};
+    const std::string_view use{
+        GENERATE("", "pub const f = fn(a: C, b: C): bool { return a == b; };")};
+    INFO(field << " " << use);
+    const auto run{helpers::analyze_rejected(
+        fmt::format("const C = struct {{ n: {} }}; impl builtin.PartialEquatable for C {{}} impl "
+                    "builtin.Equatable for C {{}} impl builtin.PartialComparable for C {{}} impl "
+                    "builtin.Comparable for C {{}} {}",
+                    field,
+                    use))};
+    CHECK(run.out().diagnostics.size() == 1);
+}
+
 TEST_CASE("reading the backing integer of an undefined enum is an error") {
     const auto run{helpers::analyze_rejected(R"(
         const E = enum { a, b };

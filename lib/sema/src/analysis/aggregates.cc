@@ -346,10 +346,11 @@ auto compilation::require_fields(const unit& u, const source& use, types::type& 
     const auto resolved{a.resolve_fields(*n)};
     --fields_depth_;
     n->state = resolved ? nominal_state::RESOLVED : nominal_state::FAILED;
-    // A probe's errors are dropped, so a type it found broken is resolved again by its next use
+    // Its error may be dropped, so a type found broken in a trial is resolved again by its next use
     const auto failed{[&] {
         n->state = nominal_state::FAILED;
         if (probing()) { probes_.back().failed_types.emplace_back(n.raw()); }
+        if (speculating()) { failed_types_.emplace_back(n.raw()); }
     }};
     if (!resolved) { failed(); }
     if (fields_depth_ == 0) { resolve_pending_fields(); }

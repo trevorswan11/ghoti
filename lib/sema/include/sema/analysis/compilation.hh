@@ -106,6 +106,7 @@ class compilation {
         usize        logs;
         usize        memo;
         usize        failed_decls;
+        usize        failed_types;
         usize        broken_impls;
         usize        failed_checks;
         bool         runtime_site;
@@ -324,6 +325,11 @@ class compilation {
     [[nodiscard]] auto running_frame() const noexcept -> stdx::option<u32> {
         return running_frame_;
     }
+    // Starts reading `g`'s attributes, unless one of them is what is asking
+    [[nodiscard]] auto enter_attributes(const generic_fn& g) -> bool {
+        return reading_attributes_.insert(&g).second;
+    }
+    auto leave_attributes(const generic_fn& g) -> void { reading_attributes_.erase(&g); }
     // Starts reading the return type of the instance `key` names, which may call the generic again
     [[nodiscard]] auto enter_return_type(const instance_key& key, const unit& u, const source& src)
         -> result<void>;
@@ -977,6 +983,8 @@ class compilation {
     bool folds_for_runtime_{false};
     // Declarations that failed while speculating, resolved again if their errors are abandoned
     std::vector<std::function<decl_state&()>>              failed_decls_;
+    // And types whose fields failed then
+    std::vector<gsl::not_null<nominal*>>                   failed_types_;
     ankerl::unordered_dense::map<u32, std::array<f128, 4>> literal_digits_;
     std::string                                            pending_skip_;
     std::vector<gsl::not_null<generic_fn*>>                generics_;
@@ -1040,6 +1048,9 @@ class compilation {
     usize live_frames_{0};
     // The generic instances whose return types are being read, innermost last
     std::vector<instance_key> return_types_;
+    // The generics whose attributes are being read, and the derives whose interfaces are
+    ankerl::unordered_dense::set<gsl::not_null<const generic_fn*>> reading_attributes_;
+    ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> reading_derives_;
     // How many of `calls_` began outside the declaration being resolved
     usize                                                             call_floor_{0};
     ankerl::unordered_dense::map<memo_key, memo_entry, memo_key_hash> memo_;
