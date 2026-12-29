@@ -696,9 +696,9 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
                        true,
                        is_slice);
     }
-    if (param.attributes && param.attributes->find(ast::attribute_kind::RELEASES)) {
-        bits |= flags::PARAM_RELEASES;
-    }
+    const auto releases{param.attributes ? param.attributes->find(ast::attribute_kind::RELEASES)
+                                         : stdx::none};
+    if (releases && releases->args.empty()) { bits |= flags::PARAM_RELEASES; }
     bits |= ending_flags(param.attributes);
 
     const auto added{add_pl(tag::param,

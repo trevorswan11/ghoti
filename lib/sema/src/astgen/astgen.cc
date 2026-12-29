@@ -340,7 +340,11 @@ auto generator::check_releases(const stdx::option<ast::attribute_list>& on,
                                stdx::option<ast::type_modifier>         given,
                                bool                                     is_param,
                                bool                                     is_slice) -> void {
-    if (!on || (given && given->is_mutable_ref())) { return; }
+    if (!on) { return; }
+    if (const auto marked{on->find(ast::attribute_kind::RELEASES)}) {
+        check_on_success(*marked, is_param);
+    }
+    if (given && given->is_mutable_ref()) { return; }
     for (const auto kind : {ast::attribute_kind::RELEASES, ast::attribute_kind::INVALIDATES}) {
         const auto marked{on->find(kind)};
         // Any method may change what it borrows, and one that takes `self` may let go of it
@@ -360,7 +364,24 @@ auto generator::ending_flags(const stdx::option<ast::attribute_list>& on) -> u32
     if (on->find(ast::attribute_kind::INVALIDATES)) {
         return flags::PARAM_INVALIDATES | flags::PARAM_ENDS_CONTENTS;
     }
-    return on->find(ast::attribute_kind::RELEASES) ? flags::PARAM_ENDS_CONTENTS : 0U;
+    const auto releases{on->find(ast::attribute_kind::RELEASES)};
+    if (!releases) { return 0U; }
+    return flags::PARAM_ENDS_CONTENTS | (releases->args.empty() ? 0U : flags::PARAM_ON_SUCCESS);
+}
+
+auto generator::check_on_success(const ast::attribute& marked, bool is_param) -> void {
+    if (marked.args.empty()) { return; }
+    const auto arg{marked.args.front()};
+    const bool known{arg.is<ast::implicit_access_expr>() &&
+                     name_of(ast_.get_as<ast::implicit_access_expr>(arg).member) == "on_success"};
+    if (known && is_param) { return; }
+    report(location_of(known ? ast::node_id{marked.name} : ast::node_id{arg}),
+           sema::error::ILLEGAL_ATTRIBUTE,
+           "{}",
+           known ? "`@[releases(.on_success)]` goes on a parameter that is a slice, whose memory "
+                   "the caller keeps where the call fails"
+                 : "Attribute 'releases' takes nothing, or `.on_success` where a call that fails "
+                   "leaves the memory with its caller");
 }
 
 auto generator::release_condition(const ownership_marks& marks) -> std::vector<inst_id> {
@@ -404,9 +425,9 @@ auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> voi
                                             : lower_function(value, fn, decl);
         } else {
             if (is_aggregate_value(value)) { pending_type_name_ = name_of(decl.name); }
-            pending_pinned_    = pins_struct(decl);
-            pending_marks_     = marks_of(decl);
-            pending_declared_  = keeps_declared_layout(decl);
+            pending_pinned_   = pins_struct(decl);
+            pending_marks_    = marks_of(decl);
+            pending_declared_ = keeps_declared_layout(decl);
             if (out_.decl_at(id).owner) { pending_derives_ = nested_derives(decl); }
             result = expr(value);
             pending_derives_.clear();

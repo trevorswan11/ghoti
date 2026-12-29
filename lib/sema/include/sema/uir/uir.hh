@@ -299,6 +299,7 @@ enum : u32 {
     PARAM_RELEASES         = 1U << 6,
     PARAM_INVALIDATES      = 1U << 7,
     PARAM_ENDS_CONTENTS    = 1U << 8, // releases or invalidates, `self` included
+    PARAM_ON_SUCCESS       = 1U << 9, // with it: only where the call succeeds
 
     // slice, range
     INCLUSIVE = 1U << 0,

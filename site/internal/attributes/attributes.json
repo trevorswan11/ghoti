@@ -175,16 +175,16 @@
         },
         {
             "name": "releases",
-            "signature": "releases",
+            "signature": "releases(.on_success?)",
             "min_args": 0,
-            "max_args": 0,
+            "max_args": 1,
             "targets": [
                 "fn_decl",
                 "fn",
                 "param"
             ],
             "doc": [
-                "Says that a method releases the `@[must_release]` value it is called on through `&mut self`, which stays defined. On a `&mut` parameter, that the function releases what it is given for it. On a slice, that it frees the memory the slice borrows. On a method that takes a handle by value, that it waited for the thread or task, so what that borrowed is free again. On an interface's method, every impl's has it."
+                "Says that a method releases the `@[must_release]` value it is called on through `&mut self`, which stays defined. On a `&mut` parameter, that the function releases what it is given for it. On a slice, that it frees the memory the slice borrows; with `.on_success`, only where the call gives an `.ok` or a `.some`, so where it fails the slice is still the caller's to use and to free. On a method that takes a handle by value, that it waited for the thread or task, so what that borrowed is free again. On an interface's method, every impl's has it."
             ]
         },
         {

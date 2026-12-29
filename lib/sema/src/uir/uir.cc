@@ -90,7 +90,8 @@ constexpr auto PARAM_FLAGS{std::to_array<std::string_view>({"comptime",
                                                             "written",
                                                             "releases",
                                                             "invalidates",
-                                                            "ends_contents"})};
+                                                            "ends_contents",
+                                                            "on_success"})};
 constexpr auto RANGE_FLAGS{std::to_array<std::string_view>({"inclusive", "", "", "", "place"})};
 constexpr auto LOOP_FLAGS{
     std::to_array<std::string_view>({"unroll", "do_while", "unwraps", "has_cond"})};

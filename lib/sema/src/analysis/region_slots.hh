@@ -99,8 +99,11 @@ struct signature_regions {
         bool ends_contents{false};
         // Whether it may do so by writing, which reaches what the argument borrows to write too
         bool invalidates{false};
+        // Whether it ends it only where the call succeeds
+        bool on_success{false};
 
-        auto mark(u32 bit) -> void {
+        auto mark(u32 bit, bool only_on_success = false) -> void {
+            on_success    = only_on_success && (on_success || !ends_contents);
             ends_contents = true;
             invalidates   = invalidates || bit == uir::flags::PARAM_INVALIDATES;
         }

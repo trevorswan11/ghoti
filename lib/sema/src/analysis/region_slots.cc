@@ -1042,9 +1042,11 @@ namespace {
 
 // Notes in `out` which arguments a call of `func` ends the contents of, as its attributes say
 auto mark_ending(const module_t& m, inst_id func, signature_regions& out) -> void {
+    const auto on_success{params_marked(m, func, flags::PARAM_ON_SUCCESS)};
     for (const auto bit : {flags::PARAM_ENDS_CONTENTS, flags::PARAM_INVALIDATES}) {
         for (const auto place : params_marked(m, func, bit)) {
-            if (place < out.params.size()) { out.params[place].mark(bit); }
+            if (place >= out.params.size()) { continue; }
+            out.params[place].mark(bit, std::ranges::contains(on_success, place));
         }
     }
 }
@@ -1301,10 +1303,15 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
 
     // What an unwritten result borrows from: the receiver, else every argument that borrows
     const bool has_self{!written.params.empty() && param_of(m, written.params.front()).is_self};
+    // A result doesn't borrow the memory of a slice that the call frees
+    const auto frees{[](const signature_regions::parameter& param) {
+        return param.ends_contents && !param.invalidates && param.type &&
+               param.type->get_kind() == types::type_kind::SLICE;
+    }};
     const auto borrowed_from{[&](bool is_mutable) {
         std::vector<u32> from;
         const auto       take{[&](const signature_regions::parameter& param) {
-            for (usize i{0}; i < param.slots.size(); ++i) {
+            for (usize i{frees(param) ? 1UZ : 0UZ}; i < param.slots.size(); ++i) {
                 const auto region{param.regions[i]};
                 if (out.regions[region].what == term_kind::HELD) { continue; }
                 // A trait object that names no region is borrowed from as its reference is
@@ -1368,7 +1375,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         for (const auto& param : out.params) {
             for (usize s{0}; s < param.slots.size(); ++s) {
                 const auto& slot{param.slots[s]};
-                const bool  handed{s == 0 && slot.is_mutable && param.type &&
+                const bool  handed{s == 0 && slot.is_mutable && !frees(param) && param.type &&
                                    param.type->get_kind() == types::type_kind::SLICE};
                 const bool  held{out.regions[param.regions[s]].what == term_kind::HELD &&
                                  !fits(param, s)};
@@ -1406,6 +1413,10 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                 const auto& type{*fn.params[at++]};
                 const auto  count{slots_of(type).size()};
                 for (usize s{0}; s < count && region < out.params[i].regions.size(); ++s) {
+                    if (s == 0 && frees(out.params[i])) {
+                        ++region;
+                        continue;
+                    }
                     held.emplace_back(parts_holding(type, s));
                     regions.emplace_back(out.params[i].regions[region++]);
                 }
@@ -1416,8 +1427,9 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         std::vector<u32> read;
         if (term.at) {
             for (const auto i : params_read(m, *term.at, written.params)) {
-                for (const auto region : out.params[i].regions) {
-                    if (!std::ranges::contains(read, region)) { read.emplace_back(region); }
+                const auto& given{out.params[i].regions};
+                for (usize s{frees(out.params[i]) ? 1UZ : 0UZ}; s < given.size(); ++s) {
+                    if (!std::ranges::contains(read, given[s])) { read.emplace_back(given[s]); }
                 }
             }
         }

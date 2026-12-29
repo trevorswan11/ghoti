@@ -128,25 +128,23 @@ test PageAllocator "shrinking releases the tail pages" {
     buf[0] = 1u8;
     testing.expect(std.os.is_mapped(buf.ptr, 4uz * ps))?;
 
-    testing.expect(a.resize(buf, ps + 1uz), "shrink to two pages")?;
+    let .some(|shrunk|) = a.resize(buf, ps + 1uz) else @fail("shrink to two pages");
     testing.expect(std.os.is_mapped(buf.ptr, 2uz * ps), "kept pages stay mapped")?;
     testing.expect(
         !std.os.is_mapped(@ptrFromInt(^mut u8, @intFromPtr(buf.ptr) + 2uz * ps), 2uz * ps),
     )?;
-    testing.expect(buf[0] == 1u8, "contents survive the shrink")?;
+    testing.expect(shrunk[0] == 1u8, "contents survive the shrink")?;
 
     // Growing within the kept pages works
-    let shrunk = buf[..ps + 1uz];
-    testing.expect(a.resize(shrunk, 2uz * ps))?;
+    let .some(|grown|) = a.resize(shrunk, 2uz * ps) else @fail("grow within the kept pages");
 
     // Growing into released pages doesn't work
-    let grown = buf[..2uz * ps];
-    testing.expect(!a.resize(grown, 3uz * ps))?;
+    testing.expect(a.resize(grown, 3uz * ps) == .none)?;
 
     // Same page count so there's nothing to release
-    testing.expect(a.resize(grown, 2uz * ps - 7uz))?;
+    let .some(|less|) = a.resize(grown, 2uz * ps - 7uz) else @fail("shrink within a page");
     testing.expect(std.os.is_mapped(buf.ptr, 2uz * ps))?;
-    a.free(buf[..2uz * ps - 7uz]);
+    a.free(less);
 }
 
 test PageAllocator "shrinking an over-aligned allocation" {

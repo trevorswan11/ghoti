@@ -173,10 +173,23 @@ struct body_borrows {
         u32     param;
         u32     slot;
         inst_id at;
+        // Whether it is freed only where what the function gives is no failure
+        bool on_success{true};
+        // Whether something else is stored where it was held once it is freed
+        bool replaced{false};
     };
     // Those by which it may move or release what they lead to, and those whose memory it frees
     std::vector<held> changed;
     std::vector<held> released;
+    // That a parameter was a success or `true`, or else the reverse, where the result is `where`
+    struct telling {
+        u32  param;
+        bool held;
+        bool where;
+
+        [[nodiscard]] auto operator==(const telling&) const noexcept -> bool = default;
+    };
+    std::vector<telling> told;
 };
 
 // What a body calls and which globals it names, for what another thread may reach through it
