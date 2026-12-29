@@ -1373,6 +1373,8 @@ auto llvm_lowering::declare_function(const gir::function& fn) -> llvm::Function*
     } else if (!fn.get_link_name().empty()) {
         fn_name      = std::string{fn.get_link_name()};
         fixed_symbol = true;
+    } else if (fn.get_linkage() == gir::linkage::EXPORT) {
+        fixed_symbol = true;
     }
 
     if (fn.get_is_weak() && g_linkage != llvm::GlobalValue::InternalLinkage) {
@@ -1383,7 +1385,7 @@ auto llvm_lowering::declare_function(const gir::function& fn) -> llvm::Function*
     }
 
     auto* existing{llvm_module_->getFunction(fn_name)};
-    if (existing && (fixed_symbol || existing->getFunctionType() == fn_ty)) {
+    if (existing && fixed_symbol) {
         // Another declaration may bind the same symbol under a different name
         globals_[fn.get_name()] = existing;
         return existing;
