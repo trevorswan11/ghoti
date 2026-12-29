@@ -3,6 +3,7 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_message.hpp>
@@ -109,9 +110,27 @@ TEST_CASE("the regions in force are the innermost first") {
           names{"r"});
     CHECK(names_at("const f = fn<'a, 'b>(x: &'a T): U where 'a: 'b, 'b: 'a { let y: &'", {0, 67}) ==
           names{"a", "b"});
+    // Nor does a list of regions, an attribute or a function type end what it is written in
+    CHECK(names_at("const f = fn<'a, 'b>(p: Pair<'a, 'b>): Pair<'a, 'b> { let y: &'", {0, 64}) ==
+          names{"a", "b"});
+    CHECK(names_at("const f = fn<'a>(@[releases] p: []mut u8): &'a u8 { @[testing] let y: &'",
+                   {0, 72}) == names{"a"});
+    CHECK(names_at("const f = fn(): fn<'a>(p: &'a u8): &'a u8 { let y: &'", {0, 53}).empty());
+    CHECK(names_at("const f = fn(g: impl (I + Fn<'s>(p: &'", {0, 38}) == names{"s"});
     // A return type's own braces aren't the body
     CHECK(names_at("const f = fn<'a>(x: &'a T): struct { y: &'a T } { let y: &'", {0, 60}) ==
           names{"a"});
+}
+
+TEST_CASE("every use is found past an attribute and a list of regions") {
+    const auto count{[](std::string_view source, source_location at) {
+        return lsp::region_table{source}.written_at(at).size();
+    }};
+    CHECK(count("const f = fn<'a, 'b>(p: Pair<'a, 'b>): Pair<'a, 'b> { let q: &'b u8 = p.b; };",
+                {0, 17}) == 4);
+    CHECK(count("const f = fn<'a>(@[releases] p: []'a mut u8, q: &'a u8): &'a u8 { return q; };",
+                {0, 13}) == 4);
+    CHECK(count("const f = fn(g: dyn (Fn<'s>(p: &'s i32): &'s i32)): void {};", {0, 24}) == 3);
 }
 
 TEST_CASE("definition and highlights follow a region") {
@@ -186,6 +205,8 @@ TEST_CASE("a completion context tells a region from a character") {
                                         "const f = fn<'a, 'b: '",
                                         "const f = fn<'a>(x: &dyn (I + '",
                                         "const f = fn<'a>(x: T): void where '",
+                                        "const f = fn(x: T): void where T: I + '",
+                                        "const f = fn<'a>(x: []&'",
                                         "const f = fn<'a, 'b>(x: T): void where 'a: '"}) {
         CAPTURE(text);
         CHECK(place_at_end(text) == completion_place::REGION);
@@ -195,10 +216,16 @@ TEST_CASE("a completion context tells a region from a character") {
                                         "const c = f('a', '",
                                         "const c = x == '",
                                         "const c = x < '",
+                                        "const c = 'a' + '",
+                                        "const c = f(x + '",
+                                        "const c = x & '",
+                                        "const c = xs[0] & '",
                                         "const f = fn<'"}) {
         CAPTURE(text);
         CHECK(place_at_end(text) == completion_place::NOWHERE);
     }
+    CHECK(lsp::completion_context_at("const c = 'a' + 'b';", {0, 17}).place ==
+          completion_place::NOWHERE);
     // What a later quote on the line makes a character is still one being typed
     CHECK(lsp::completion_context_at("const f = fn<'a>(x: &' T, y: &'a T): void {};", {0, 22})
               .place == completion_place::REGION);
@@ -222,6 +249,24 @@ TEST_CASE("ghoti lsp completes, finds and renames a region") {
     }};
     CHECK(labels("typed") == std::vector<std::string>{"'long", "'b", "'static"});
     CHECK(labels("field") == std::vector<std::string>{"'self", "'static"});
+
+    // A client sorts by `sortText`, which keeps the innermost first
+    session.change(
+        uri,
+        "const S = struct<'a> { x: &'a u8, const f = fn<'z>(self, y: &'$inner z u8): u8 "
+        "{ return *y; }; };\n"
+        "const T = struct { x: u8 };\n"
+        "impl std.Drop for T { const f = fn(self, t: auto): void where T: '$bound {}; }\n");
+    const auto answer = session.request("textDocument/completion", session.at(uri, "inner"));
+    std::vector<std::pair<std::string, std::string>> sorted;
+    for (const auto item : answer["result"]["items"]) {
+        sorted.emplace_back(read<std::string>(item["sortText"]), read<std::string>(item["label"]));
+    }
+    std::ranges::sort(sorted);
+    REQUIRE(sorted.size() >= 2);
+    CHECK(sorted[0].second == "'z");
+    CHECK(sorted[1].second == "'a");
+    CHECK(std::ranges::contains(labels("bound"), "'self"));
 
     session.change(uri,
                    "const f = fn<'${list}long>(x: &'long i32): &'${use}long i32 { return x; };\n"

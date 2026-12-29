@@ -44,7 +44,7 @@ constexpr usize KIND_WRITE{3};
 
 [[nodiscard]] auto opens(token_type_t type) noexcept -> bool {
     return type == token_type_t::LBRACE || type == token_type_t::LPAREN ||
-           type == token_type_t::LBRACKET;
+           type == token_type_t::LBRACKET || type == token_type_t::AT_LBRACKET;
 }
 [[nodiscard]] auto closes(token_type_t type) noexcept -> bool {
     return type == token_type_t::RBRACE || type == token_type_t::RPAREN ||
@@ -87,12 +87,33 @@ constexpr usize KIND_WRITE{3};
     return tokens.size();
 }
 
+// Whether the function at `at` is a type, which has no body: whatever brace follows isn't its own
+[[nodiscard]] auto is_function_type(gsl::span<const token_t> tokens, usize at) -> bool {
+    // `async`, `gen` and `extern` come between what it follows and the `fn`
+    while (at > 0 && (tokens[at - 1].type == token_type_t::EXTERN ||
+                      (tokens[at - 1].type == token_type_t::IDENT &&
+                       (tokens[at - 1].slice == "async" || tokens[at - 1].slice == "gen")))) {
+        --at;
+    }
+    if (at == 0) { return false; }
+    switch (tokens[at - 1].type) {
+    case token_type_t::COLON:
+    case token_type_t::CARET:
+    case token_type_t::CARET_MUT:
+    case token_type_t::BW_AND:
+    case token_type_t::MUT:
+    case token_type_t::RBRACKET:  return true;
+    default:                      return false;
+    }
+}
+
 // Where a function whose parameters open at `at` ends, and the brace of its body when it has one
 struct function_end {
     usize          past;
     stdx::opt_size body{};
 };
-[[nodiscard]] auto end_of_function(gsl::span<const token_t> tokens, usize at) -> function_end {
+[[nodiscard]] auto end_of_function(gsl::span<const token_t> tokens, usize at, bool is_type)
+    -> function_end {
     if (at < tokens.size() && tokens[at].type == token_type_t::LPAREN) {
         at = past_bracket(tokens, at);
     }
@@ -100,7 +121,14 @@ struct function_end {
     bool in_type{false};
     while (at < tokens.size()) {
         const auto type{tokens[at].type};
-        if (type == token_type_t::LBRACE && !in_type) { return {past_bracket(tokens, at), at}; }
+        // The commas of `Pair<'a, 'b>` end nothing
+        if (const auto list{past_list(tokens, at)}) {
+            at = *list;
+            continue;
+        }
+        if (type == token_type_t::LBRACE && !in_type) {
+            return is_type ? function_end{at} : function_end{past_bracket(tokens, at), at};
+        }
         if (opens(type)) {
             in_type = in_type && type != token_type_t::LBRACE;
             at      = past_bracket(tokens, at);
@@ -161,9 +189,12 @@ region_table::region_table(std::string_view source) {
     std::vector<bool> declares(tokens.size());
     for (usize i{0}; i < tokens.size(); ++i) {
         const auto type{tokens[i].type};
-        const bool callable{
-            type == token_type_t::IDENT && tokens[i].slice == "Fn" && i > 0 &&
-            (tokens[i - 1].type == token_type_t::DYN || tokens[i - 1].type == token_type_t::IMPL)};
+        // `Fn<'a>(...)`, alone or among the bounds of a `dyn (...)` or an `impl (...)`
+        const auto called{type == token_type_t::IDENT && tokens[i].slice == "Fn"
+                              ? past_list(tokens, i + 1)
+                              : stdx::none};
+        const bool callable{called && *called < tokens.size() &&
+                            tokens[*called].type == token_type_t::LPAREN};
         const bool function{type == token_type_t::FUNCTION || callable};
         const bool aggregate{type == token_type_t::STRUCT || type == token_type_t::UNION};
         if (!function && !aggregate && type != token_type_t::IMPL) { continue; }
@@ -172,7 +203,7 @@ region_table::region_table(std::string_view source) {
         const auto  after{list.value_or(i + 1)};
         source_span scope{span_of(tokens[i]).start, {}};
         if (function) {
-            const auto end{end_of_function(tokens, after)};
+            const auto end{end_of_function(tokens, after, callable || is_function_type(tokens, i))};
             scope.end = end_before(end.past);
             if (end.body) { functions_.emplace_back(span_of(tokens[*end.body]).start, scope.end); }
         } else if (list || aggregate) {
@@ -340,17 +371,17 @@ auto region_completions(const mod::module_t&      module,
     const region_table table{std::string_view{module.source}};
     const json         replaced = range_of(context.replaced, module.source);
     auto               out      = json::array();
-    const auto         add{[&](std::string_view name, std::string detail, completion_rank rank) {
+    const auto         add{[&](std::string_view name, std::string detail) {
         const auto label{fmt::format("'{}", name)};
-        out.push_back(ranked(
-            {
-                {"label", label},
-                {"kind", completion_kind::VARIABLE},
-                {"detail", std::move(detail)},
-                {"filterText", label},
-                {"textEdit", {{"range", replaced}, {"newText", label}}},
-            },
-            rank));
+        // In the order they are added, the innermost first
+        out.push_back({
+            {"label", label},
+            {"kind", completion_kind::VARIABLE},
+            {"detail", std::move(detail)},
+            {"filterText", label},
+            {"sortText", fmt::format("{:03}", out.size())},
+            {"textEdit", {{"range", replaced}, {"newText", label}}},
+        });
     }};
 
     std::vector<std::string_view> added;
@@ -360,13 +391,13 @@ auto region_completions(const mod::module_t&      module,
         add(region->name,
             region->bounds.empty()
                 ? std::string{"region"}
-                : fmt::format("region that outlives '{}", fmt::join(region->bounds, " and '")),
-            completion_rank::LOCAL);
+                : fmt::format("region that outlives '{}", fmt::join(region->bounds, " and '")));
     }
-    if (table.among_fields(target)) {
-        add("self", std::string{reserved_region_doc("self")}, completion_rank::KEYWORD);
+    // A field's type and a bound may name it, and nothing else
+    if (context.region_bound || table.among_fields(target)) {
+        add("self", std::string{reserved_region_doc("self")});
     }
-    add("static", std::string{reserved_region_doc("static")}, completion_rank::KEYWORD);
+    add("static", std::string{reserved_region_doc("static")});
     return out;
 }
 

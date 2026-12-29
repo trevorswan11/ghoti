@@ -31,6 +31,7 @@ struct completion_context {
     bool             statement_start{false}; // A `NAME` that begins a statement
     bool             top_level{false};       // Outside every brace
     bool             import_name{false};     // A `NAME` right after `import`, naming a library
+    bool             region_bound{false};    // A `REGION` that says what something outlives
     // An `IMPORT_PATH`'s folders written so far, which `word` is the next part after
     std::string_view import_folder{};
     // The last character of a `MEMBER`'s receiver
