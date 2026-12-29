@@ -28,7 +28,7 @@ using sema::error;
 }
 
 [[nodiscard]] auto raised(std::string_view source) -> std::vector<error> {
-    const auto found{analyzed(source)};
+    const auto         found{analyzed(source)};
     std::vector<error> codes;
     for (const auto& reported : found.errors) { codes.emplace_back(reported.get_error()); }
     return codes;

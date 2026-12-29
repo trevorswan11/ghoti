@@ -916,8 +916,8 @@ auto arith::compare_pointers(const binary_info& info,
             return operand{pool.intern(equal == (info.kind == instruction_kind::EQ),
                                        a_.builtin(types::type_kind::BOOL))};
         }
-        const auto  l_at{ld.as_opt<ip::address_value>()};
-        const auto  r_at{rd.as_opt<ip::address_value>()};
+        const auto l_at{ld.as_opt<ip::address_value>()};
+        const auto r_at{rd.as_opt<ip::address_value>()};
         // The elements of a slice of a constant are a copy, which doesn't say where they are
         const bool one_copied{l_at && r_at && l_at->symbol.empty() != r_at->symbol.empty()};
         const bool differ{one_copied && !l_at->pointee.empty() && !r_at->pointee.empty() &&

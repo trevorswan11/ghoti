@@ -15,7 +15,6 @@ namespace ghoti::tests {
 
 namespace {
 
-
 constexpr std::string_view PRELUDE{R"(
 const Option = builtin.Option;
 const Holder = struct<'r> { p: &'r i32, n: i32 = 0 };
@@ -41,7 +40,7 @@ const text = fn(s: []u8): void { _ = s; };
 // The text each warning points at, and the first note's
 [[nodiscard]] auto raised(std::string_view source) -> std::vector<std::string> {
     INFO(source);
-    const auto found{analyzed(source)};
+    const auto               found{analyzed(source)};
     std::vector<std::string> messages;
     for (const auto& reported : found.errors) {
         CHECK(reported.get_error() == sema::error::BORROW_OUTLIVED);

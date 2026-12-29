@@ -11,10 +11,10 @@ namespace ghoti::ast {
 auto AST::borrow(ghoti::arena& arena) const -> AST {
     PROFILE_FUNCTION();
     AST out;
-    out.nodes_          = nodes_;
-    out.explicit_types_ = explicit_types_;
-    out.doc_comments_   = doc_comments_;
-    out.module_doc_     = module_doc_;
+    out.nodes_            = nodes_;
+    out.explicit_types_   = explicit_types_;
+    out.doc_comments_     = doc_comments_;
+    out.module_doc_       = module_doc_;
     out.borrow_regions_   = borrow_regions_;
     out.slice_regions_    = slice_regions_;
     out.type_region_args_ = type_region_args_;

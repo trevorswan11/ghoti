@@ -198,7 +198,7 @@ TEST_CASE("What is lent of a value ends as the value is dropped") {
             body)};
         INFO(source);
         const auto found{regions_of(source)};
-        usize outlived{0};
+        usize      outlived{0};
         for (const auto& reported : found.errors) {
             outlived += reported.get_error() == error::BORROW_OUTLIVED ? 1U : 0U;
         }
