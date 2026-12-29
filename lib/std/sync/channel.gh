@@ -307,6 +307,7 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
 @[move_only] pub const SenderOver = fn(comptime T: type, comptime B: type): type where B: Backend {
     return struct {
         inner: ^mut Inner(T, B),
+        mem: std.mem.Origin<'self> = .{},
 
         const Self = @This();
 
@@ -372,6 +373,7 @@ const Inner = fn(comptime T: type, comptime B: type): type where B: Backend {
 pub const ReceiverOver = fn(comptime T: type, comptime B: type): type where B: Backend {
     return struct {
         inner: ^mut Inner(T, B),
+        mem: std.mem.Origin<'self> = .{},
 
         const Self = @This();
 

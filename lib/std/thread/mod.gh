@@ -211,6 +211,7 @@ pub const SpawnError = enum : u8 {
         return struct {
             shared: ^mut Shared(R),
             handle: native.Native,
+            mem: std.mem.Origin<'self> = .{},
 
             /// Blocks until the thread finishes and returns its closure's result.
             pub const join = fn(self): R {
@@ -222,8 +223,9 @@ pub const SpawnError = enum : u8 {
             };
 
             /// Detaches the thread so it runs independently; its return value is discarded.
-            /// Remaining detached threads terminate when the process exits.
-            pub const detach = fn(self): void {
+            /// Remaining detached threads terminate when the process exits, so the allocator the
+            /// thread was given has to live as long as the program.
+            pub const detach = fn(self): void where 'self: 'static {
                 native.detach(self.handle);
                 self.shared.header.release();
             };
@@ -673,11 +675,13 @@ pub const SpawnError = enum : u8 {
         };
     }
 
+    // A detached thread's allocator has to live as long as the program
+    @[testing] let mut COUNTING: Counting = .new(std.heap.page_allocator);
+
     test Thread "detached, runs to its end with no one waiting" {
         signal.store(0, .relaxed);
-        let mut counting: Counting = .new(testing.allocator);
         let alone = spawn(
-            counting.allocator(),
+            COUNTING.allocator(),
             fn(): u64 {
                 signal.store(1, .release);
                 std.sync.futex.wake_all(&signal);
@@ -689,13 +693,12 @@ pub const SpawnError = enum : u8 {
             _ = std.sync.futex.wait(&signal, 0);
         }
         // Detached threads free their own packet after the closure returns.
-        counting.settle();
+        COUNTING.settle();
     }
 
     test Thread "detached after it finished, frees what the thread left" {
-        let mut counting: Counting = .new(testing.allocator);
         let done = spawn(
-            counting.allocator(),
+            COUNTING.allocator(),
             fn(): u64 {
                 return 1;
             },
@@ -704,7 +707,7 @@ pub const SpawnError = enum : u8 {
             std.atomic.spin_loop_hint();
         }
         done.detach();
-        counting.settle();
+        COUNTING.settle();
     }
 
     test Thread "crosses threads when its result does" {
@@ -954,6 +957,7 @@ pub const SpawnError = enum : u8 {
     /// Remains safe to call after the target thread has exited (becoming a no-op).
     @[move_only] pub const Unparker = struct {
         header: ^mut Header,
+        mem: std.mem.Origin<'self> = .{},
 
         /// Wakes the thread if parked, or stores a wake token for its next `park`.
         /// Multiple calls before a `park` coalesce into a single token.

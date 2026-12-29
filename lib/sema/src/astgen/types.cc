@@ -300,7 +300,8 @@ auto generator::struct_decl(const source& src, const ast::struct_expr& node) -> 
     }
     const bool points{std::ranges::any_of(
         lowered_fields, [&](const field_record& field) { return may_hold_pointer(field.type); })};
-    if (!points) { report_unused_regions(regions.scope); }
+    // An allocator's stands for what memory it gives
+    if (!points && !marks.allocator) { report_unused_regions(regions.scope); }
     const auto [captures, outer]{finish_aggregate(src)};
 
     u32 bits{0};
@@ -368,7 +369,8 @@ auto generator::union_decl(const source& src, const ast::union_expr& node) -> re
     }
     const bool points{std::ranges::any_of(
         lowered_fields, [&](const field_record& field) { return may_hold_pointer(field.type); })};
-    if (!points) { report_unused_regions(regions.scope); }
+    // An allocator's stands for what memory it gives
+    if (!points && !marks.allocator) { report_unused_regions(regions.scope); }
     const auto [captures, outer]{finish_aggregate(src)};
 
     u32 bits{0};

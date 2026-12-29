@@ -251,7 +251,10 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
 
         /// Returns the pool, initializing it with `alloc` on first call.
         /// Must be called from the executor's thread.
-        pub const get = fn(&self, alloc: Allocator): std.Result(&ThreadPool, AllocError) {
+        pub const get = fn<'r: 'self>(
+            &self,
+            alloc: Allocator<'r>,
+        ): std.Result(&ThreadPool, AllocError) {
             if (self.pool.is_none()) {
                 self.pool = .some(
                     std.thread.Pool.new(

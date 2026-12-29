@@ -177,6 +177,7 @@ const Packet = fn(comptime F: type, comptime R: type, comptime B: type): type wh
 pub const TaskOver = fn<'s, 'f>(comptime R: type, comptime B: type): type where B: Backend {
     return struct {
         shared: ^mut Shared(R, B),
+        mem: std.mem.Origin<'self> = .{},
 
         /// Blocks until the task completes and returns its result.
         pub const join = fn(self): R {
@@ -229,6 +230,7 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
 @[move_only] pub const PoolOver = fn(comptime W: type): type where W: Workers {
     return struct {
         core: ^mut Core,
+        mem: std.mem.Origin<'self> = .{},
 
         const Self = @This();
         const B = W.Backend;

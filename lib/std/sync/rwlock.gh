@@ -416,7 +416,7 @@ impl(T: type, L: type) std.Send for RwLockOver(T, L) where T: std.Send, L: Share
 /// Lets go of the lock at the end of its scope, or sooner with `unlock`, which uses the guard up.
 /// Must remain on the thread that acquired the lock (`!Send`).
 @[move_only]
-pub const RwLockReadGuard = fn(comptime T: type, comptime L: type): type where L: SharedLock {
+pub const RwLockReadGuard = fn<'l>(comptime T: type, comptime L: type): type where L: SharedLock {
     return struct {
         raw: ^L,
         value: ^T,
@@ -441,7 +441,7 @@ pub const RwLockReadGuard = fn(comptime T: type, comptime L: type): type where L
 /// Lets go of the lock at the end of its scope, or sooner with `unlock`, which uses the guard up.
 /// Must remain on the thread that acquired the lock (`!Send`).
 @[move_only]
-pub const RwLockWriteGuard = fn(comptime T: type, comptime L: type): type where L: SharedLock {
+pub const RwLockWriteGuard = fn<'l>(comptime T: type, comptime L: type): type where L: SharedLock {
     return struct {
         raw: ^L,
         value: ^mut T,

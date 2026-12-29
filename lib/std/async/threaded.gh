@@ -574,6 +574,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     @[move_only] pub const ThreadedLoop = struct {
         core: ^mut Core,
         io: ^mut Io,
+        mem: std.mem.Origin<'self> = .{},
 
         /// Initializes a `ThreadedLoop` and starts its worker threads.
         pub const init = fn(allocator: Allocator, config: ThreadedConfig): std.Result(
@@ -765,7 +766,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     impl std.Sync for ThreadedLoop {}
 
     /// Future returned by `ThreadedLoop.sleep`
-    @[pinned] pub const ThreadedSleep = struct {
+    @[pinned] pub const ThreadedSleep = struct<'ev> {
         io: ^Io,
         duration: Duration,
         timer: Timer,
@@ -812,7 +813,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     impl std.Send for ThreadedSleep {}
 
     /// Future returned by `ThreadedLoop.ready_for`
-    @[must_release] pub const ThreadedReadyFor = struct {
+    @[must_release] pub const ThreadedReadyFor = struct<'ev> {
         io: ^Io,
         fd: i32,
         interest: Interest,
@@ -862,7 +863,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         const iocp = std.async.iocp;
 
         /// Future returned by `ThreadedLoop.completed` for an in-flight overlapped operation.
-        @[must_release] pub const ThreadedCompleted = struct<'op> {
+        @[must_release] pub const ThreadedCompleted = struct<'ev, 'op> {
             io: ^Io,
             op: &'op mut iocp.Completion,
 
@@ -919,10 +920,10 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             };
 
             /// Returns a future waiting for the already-started overlapped operation `op`.
-            pub const completed = fn<'op>(
-                &self,
+            pub const completed = fn<'ev, 'op>(
+                &'ev self,
                 op: &'op mut iocp.Completion,
-            ): ThreadedCompleted<'op> {
+            ): ThreadedCompleted<'ev, 'op> {
                 self.io.enter();
                 // The operation may already have completed on the `run` thread.
                 if (!op.done) {

@@ -265,6 +265,16 @@ TEST_CASE("A borrow of a moved value warns, and one of a value moved out of a bo
     read(&g);
     read(p);)"),
               "was moved");
+    // A method that takes a move-only value uses it up
+    check_one("@[move_only] const Held = struct { n: i32, "
+              "const at = fn(&self): &i32 { return &self.n; }; "
+              "const done = fn(self): void { _ = self; }; };\n" +
+                  body(R"(
+    let h: Held = .{ .n = 1 };
+    let p = h.at();
+    h.done();
+    read(p);)"),
+              "was moved");
 }
 
 TEST_CASE("A closure carries what it borrows") {

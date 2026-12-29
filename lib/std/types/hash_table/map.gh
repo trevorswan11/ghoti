@@ -89,7 +89,7 @@ pub const HashMap = fn(
             seed: u64,
 
             /// Returns a reference to the value for the key equivalent to `q`.
-            pub const get = fn(&self, q: &auto): Option(&V) where
+            pub const get = fn(&self, q: &auto): Option(&'m V) where
                 std.meta.Child(@TypeOf(q)): Equivalent(K),
                 std.meta.Child(@TypeOf(q)): Hashable {
                 let kv = self.find_pair(q)?;
@@ -97,7 +97,7 @@ pub const HashMap = fn(
             };
 
             /// Returns references to the stored key and its value for the key equivalent to `q`.
-            pub const get_key_value = fn(&self, q: &auto): Option(struct { &K, &V }) where
+            pub const get_key_value = fn(&self, q: &auto): Option(struct { &'m K, &'m V }) where
                 std.meta.Child(@TypeOf(q)): Equivalent(K),
                 std.meta.Child(@TypeOf(q)): Hashable {
                 let kv = self.find_pair(q)?;
@@ -126,7 +126,7 @@ pub const HashMap = fn(
                 return self.table.iter();
             };
 
-            const find_pair = fn(&self, q: &auto): Option(&Pair) where
+            const find_pair = fn(&self, q: &auto): Option(&'m Pair) where
                 std.meta.Child(@TypeOf(q)): Equivalent(K),
                 std.meta.Child(@TypeOf(q)): Hashable {
                 let mut h = H.new(self.seed);
@@ -1207,12 +1207,12 @@ test HashMap "a frozen view reads what the map holds" {
 /// A view into a single key's slot of a `HashMap`, either full or empty.
 ///
 /// An entry is invalidated by any change to its map not made through the entry itself.
-pub const Entry = fn(comptime K: type, comptime V: type): type {
+pub const Entry = fn<'t>(comptime K: type, comptime V: type): type {
     return union(enum) {
         /// The key is in the map.
-        occupied: OccupiedEntry(K, V),
+        occupied: OccupiedEntry<'t>(K, V),
         /// The key isn't in the map but room for it is reserved.
-        vacant: VacantEntry(K, V),
+        vacant: VacantEntry<'t>(K, V),
 
         const Self = @This();
 
@@ -1278,9 +1278,9 @@ pub const Entry = fn(comptime K: type, comptime V: type): type {
 /// A view into a full slot of a `HashMap`.
 ///
 /// An entry is invalidated by any change to its map not made through the entry itself.
-pub const OccupiedEntry = fn(comptime K: type, comptime V: type): type {
+pub const OccupiedEntry = fn<'t>(comptime K: type, comptime V: type): type {
     return struct {
-        inner: table_.OccupiedEntry(KeyValue(K, V)),
+        inner: table_.OccupiedEntry<'t>(KeyValue(K, V)),
 
         const Self = @This();
 
@@ -1295,7 +1295,7 @@ pub const OccupiedEntry = fn(comptime K: type, comptime V: type): type {
         };
 
         /// Returns a mutable reference to the value regardless of the entry's mutability.
-        const slot = fn(&self): &mut V {
+        const slot = fn(&self): &'t mut V {
             return &mut self.inner.into_mut().1;
         };
 
@@ -1322,9 +1322,9 @@ pub const OccupiedEntry = fn(comptime K: type, comptime V: type): type {
 /// A view into an empty slot of a `HashMap`, with room reserved for the key.
 ///
 /// An entry is invalidated by any change to its map not made through the entry itself.
-pub const VacantEntry = fn(comptime K: type, comptime V: type): type {
+pub const VacantEntry = fn<'t>(comptime K: type, comptime V: type): type {
     return struct {
-        inner: table_.VacantEntry(KeyValue(K, V)),
+        inner: table_.VacantEntry<'t>(KeyValue(K, V)),
         /// The key given to `HashMap.entry`.
         pub key: K,
 
@@ -1347,10 +1347,10 @@ pub const VacantEntry = fn(comptime K: type, comptime V: type): type {
 };
 
 /// The error from `HashMap.try_insert` when the key is already there.
-pub const OccupiedError = fn(comptime K: type, comptime V: type): type {
+pub const OccupiedError = fn<'t>(comptime K: type, comptime V: type): type {
     return struct {
         /// The entry for the key that was already there.
-        pub entry: OccupiedEntry(K, V),
+        pub entry: OccupiedEntry<'t>(K, V),
         /// The value that wasn't inserted.
         pub value: V,
     };
@@ -1363,13 +1363,19 @@ const ValueRef = fn(comptime PairRef: type, comptime V: type): type {
 
 /// Iterator over every key and value of a `HashMap`, from `HashMap.iter`. `PairRef` is how
 /// the entries are reached: `&KeyValue(K, V)`, or `&mut` for a mutable map.
-pub const Iter = fn(comptime K: type, comptime V: type, comptime PairRef: type): type {
+pub const Iter = fn<'m>(
+    comptime K: type,
+    comptime V: type,
+    comptime PairRef: type,
+): type where PairRef: 'm {
     return struct {
         inner: table_.Iter(KeyValue(K, V), PairRef),
 
         /// Returns the next key-value pair. The value is mutable when the map is;
         /// the key is always immutable.
-        pub const next = fn(&mut self): Option(struct { &K, ValueRef(PairRef, V) }) {
+        pub const next = fn(&mut self): Option(
+            struct { &'m K, if (@typeInfo(PairRef).reference.is_mut) &'m mut V else &'m V }
+        ) {
             let kv = self.inner.next()?;
             if comptime (@typeInfo(PairRef).reference.is_mut) return .some(.{ &kv.0, &mut kv.1 });
             return .some(.{ &kv.0, &kv.1 });
@@ -1392,7 +1398,7 @@ pub const Keys = fn<'m>(comptime K: type, comptime V: type): type {
         inner: table_.Iter(KeyValue(K, V), &'m KeyValue(K, V)),
 
         /// Returns the next key.
-        pub const next = fn(&mut self): Option(&K) {
+        pub const next = fn(&mut self): Option(&'m K) {
             return .some(&self.inner.next()?.0);
         };
 
@@ -1408,12 +1414,18 @@ impl(K: type, V: type) std.Iterator for Keys(K, V) {
 }
 
 /// Iterator over every value of a `HashMap`, from `HashMap.values`.
-pub const Values = fn(comptime K: type, comptime V: type, comptime PairRef: type): type {
+pub const Values = fn<'m>(
+    comptime K: type,
+    comptime V: type,
+    comptime PairRef: type,
+): type where PairRef: 'm {
     return struct {
         inner: table_.Iter(KeyValue(K, V), PairRef),
 
         /// Returns the next value (mutable when the map is).
-        pub const next = fn(&mut self): Option(ValueRef(PairRef, V)) {
+        pub const next = fn(&mut self): Option(
+            if (@typeInfo(PairRef).reference.is_mut) &'m mut V else &'m V,
+        ) {
             let kv = self.inner.next()?;
             if comptime (@typeInfo(PairRef).reference.is_mut) return .some(&mut kv.1);
             return .some(&kv.1);
@@ -1431,9 +1443,9 @@ impl(K: type, V: type, R: type) std.Iterator for Values(K, V, R) {
 }
 
 /// Iterator that removes and returns every entry of a `HashMap`, from `HashMap.drain`.
-pub const Drain = fn(comptime K: type, comptime V: type): type {
+pub const Drain = fn<'t>(comptime K: type, comptime V: type): type {
     return struct {
-        inner: table_.Drain(KeyValue(K, V)),
+        inner: table_.Drain<'t>(KeyValue(K, V)),
 
         /// Removes and returns the next entry.
         pub const next = fn(&mut self): Option(KeyValue(K, V)) {
@@ -1453,9 +1465,9 @@ impl(K: type, V: type) std.Iterator for Drain(K, V) {
 
 /// Iterator that removes and returns the entries a predicate selects, from
 /// `HashMap.extract_if`.
-pub const ExtractIf = fn(comptime K: type, comptime V: type): type {
+pub const ExtractIf = fn<'t>(comptime K: type, comptime V: type): type {
     return struct {
-        inner: table_.ExtractIf(KeyValue(K, V)),
+        inner: table_.ExtractIf<'t>(KeyValue(K, V)),
 
         /// Removes and returns the next entry `pred` selects, or `.none` once every entry has
         /// been checked. `pred` may change the values it keeps.

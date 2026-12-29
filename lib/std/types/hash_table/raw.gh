@@ -2255,7 +2255,7 @@ const RawTableInner = struct {
 /// Iterator over the indices of the full buckets in a table.
 ///
 /// Must not outlive the table it was made from, and the table must not change while it's in use.
-pub const FullBucketsIndices = struct {
+pub const FullBucketsIndices = struct<'t> {
     /// Mask of full buckets in the current group. Bits are cleared from this
     /// mask as each element is processed.
     current_group: control.BitMaskIter(Group.Mask),
@@ -2305,7 +2305,7 @@ pub const FrozenTable = fn<'t>(comptime T: type): type {
         const Self = @This();
 
         /// Returns the element stored with `hash` that satisfies `eq`, or `.none` if not found.
-        pub const find = fn(&self, hash: u64, eq: impl Fn(item: &T): bool): Option(&T) {
+        pub const find = fn(&self, hash: u64, eq: impl Fn(item: &T): bool): Option(&'t T) {
             if (self.items == 0) return .none;
             let tag_hash: Tag = .new(hash);
             let mut probe: ProbeSeq = .{ .pos = h1(hash) & self.bucket_mask, .stride = 0 };
@@ -2321,7 +2321,7 @@ pub const FrozenTable = fn<'t>(comptime T: type): type {
         };
 
         /// Returns a reference to the element in full bucket `index`.
-        pub const bucket = fn(&self, index: usize): &T {
+        pub const bucket = fn(&self, index: usize): &'t T {
             return @refFromPtr(@ptrCast(^T, self.ctrl) - (index + 1));
         };
 
@@ -2363,7 +2363,7 @@ pub const FrozenIter = fn<'t>(comptime T: type): type {
         table: FrozenTable<'t>(T),
         index: usize,
 
-        pub const next = fn(&mut self): Option(&T) {
+        pub const next = fn(&mut self): Option(&'t T) {
             if (self.table.items == 0) return .none;
             while (self.index <= self.table.bucket_mask) {
                 let at = self.index;
@@ -2592,7 +2592,7 @@ test RawIter "copies iterate independently" {
 ///
 /// Erasing the bucket just yielded is safe, but modification of the table outside of this
 /// iterator is unsafe.
-pub const RawExtractIf = fn(comptime T: type): type {
+pub const RawExtractIf = fn<'t>(comptime T: type): type {
     return struct {
         iter: RawIter(T),
         table: ^mut RawTable(T),

@@ -84,6 +84,13 @@ pub const AllocatorVTable = interface {
     ): void;
 };
 
+/// Stands for the allocator a value's memory came from, where the value keeps no allocator itself,
+/// as a handle to what several share doesn't. It takes no room.
+///
+/// `mem: std.mem.Origin<'self> = .{}` in a type makes its values live by the allocator they were
+/// made with, as an `Allocator<'self>` does.
+@[allocator] pub const Origin = struct<'r> {};
+
 /// The standard memory allocation interface.
 ///
 /// Resizing or remapping to length 0 frees the allocation instead of passing
