@@ -1,7 +1,9 @@
 #include <algorithm>
+#include <string>
 #include <string_view>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -583,6 +585,24 @@ TEST_CASE("an argument to a bounded type's method meets the bounds the interface
         const good = fn(comptime T: type, x: T, out: &mut impl Sink): void where T: Sends { x.send(out); };
         const bad = fn(comptime T: type, x: T, out: &mut impl Sends): void where T: Sends { x.send(out); };
     )") == std::vector<usize>{4});
+}
+
+TEST_CASE("an unrolled loop over what can't be iterated is reported where it is used") {
+    const std::string body{"const f = fn(comptime n: i32): bool { unroll for (0) |x| { _ = x; } "
+                           "_ = n; return true; }; "};
+    DISCARD(helpers::analyze_accepted(body));
+    const auto run{helpers::analyze_rejected(body + "pub const g = fn(): bool { return f(2); };")};
+    CHECK(run.codes() == std::vector{sema::error::UNROLLED_LOOP_COUNT_NOT_STATIC});
+}
+
+TEST_CASE("a global can't start as what a method of a global that changes gives") {
+    const std::string_view self{GENERATE("&self", "&mut self")};
+    INFO(self);
+    const auto run{helpers::analyze_rejected(
+        fmt::format("const S = struct {{ n: i32, pub const get = fn({}): i32 {{ return self.n; }}; "
+                    "}}; let mut s: S = .{{ .n = 1 }}; pub let k = s.get();",
+                    self))};
+    CHECK(run.codes() == std::vector{sema::error::COMPTIME_EVALUATION_FAILED});
 }
 
 TEST_CASE("reading the backing integer of an undefined enum is an error") {

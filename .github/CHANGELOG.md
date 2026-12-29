@@ -2734,3 +2734,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - What a helper function or a closure leaves lent to a thread stays lent in its caller, and a value that holds a `&mut` counts as using it wherever it is given
 - `std.thread.spawn` and `Pool.spawn` take a function that returns a reference
 - `std.mem.TokenIterator` has a region of its own for its delimiters, so a token may outlive them
+- Fixed: with one function exported under another's name, as `@export(a, .{ .name = "g" })` beside a private `g`, calls of `g` could run `a`, or a debug build failed to verify
+- Fixed: an enum backed by an integer past 128 bits crashed debug builds, and a debugger sees each value whole
+- Fixed: a file ending in `for (`, an assignment inside a pattern such as `.{ 0 = 0 }`, a module-level `@require` or `@fail`, and a global that starts as what a method of a `let mut` global gives crashed the compiler instead of being reported
+- Fixed: `return &K` of a compile-time constant, and `return &1`, gave the address of a stack slot that was gone; both point at a constant now

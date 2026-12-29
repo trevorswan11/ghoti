@@ -926,7 +926,8 @@ auto for_loop_expr::parse(ast::parser& parser, bool is_unrolled)
 
     // Iterables have to be surrounded by parentheses
     TRY(parser.expect_peek(syntax::token_type_t::LPAREN));
-    if (parser.peek_token_is(syntax::token_type_t::RPAREN)) {
+    if (parser.peek_token_is(syntax::token_type_t::RPAREN) ||
+        parser.peek_token_is(syntax::token_type_t::END)) {
         return make_syntax_err("For loops must contain at least one iterable",
                                syntax::error::FOR_MISSING_ITERABLES,
                                start_token);

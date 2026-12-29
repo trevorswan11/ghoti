@@ -1281,16 +1281,17 @@ auto iteration::index_unrolled(gsl::span<const ref>     iterables,
             if (!held) { return stdx::none; }
             return element_type_of(a_.type_of(*held));
         }()};
-        if (!elem) { continue; }
+        // The body can't be read with a name in it that stands for nothing
+        if (!elem) { return; }
 
         const auto modifier{captures.modifiers[i]};
         const auto alias{modifier.is_ref() || modifier.is_ptr()
                              ? for_capture_type(src, i, modifier, *elem, false, false)
                              : result<gsl::not_null<types::type*>>{elem.get()}};
-        if (!alias) { continue; }
-        if (auto value{a_.unjudged_value(std::array{stdx::option<types::type&>{**alias}})}) {
-            a_.values_.insert_or_assign(*bind, std::move(*value));
-        }
+        if (!alias) { return; }
+        auto value{a_.unjudged_value(std::array{stdx::option<types::type&>{**alias}})};
+        if (!value) { return; }
+        a_.values_.insert_or_assign(*bind, std::move(*value));
     }
     DISCARD(a_.index_unjudged(body));
 }

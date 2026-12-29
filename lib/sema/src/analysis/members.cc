@@ -335,7 +335,7 @@ auto analyzer::receiver(modifier how, types::type& self_type, ref object_ref, co
         const bool reads_only{how == modifier::REF || how == modifier::POLY_REF || pointer};
         // An object in runtime storage needs the call to run at runtime
         const auto stored{TRY(resolve(object_ref, src))};
-        if (stored.is<place>()) { return comp_.needs_runtime(u_, src); }
+        if (stored.is<place>() || stored.is<global_ref>()) { return comp_.needs_runtime(u_, src); }
 
         const auto object{TRY(resolve_value(object_ref, src))};
         const auto known{comptime_value(object)};

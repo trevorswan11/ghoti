@@ -1663,7 +1663,7 @@ auto analyzer::set_test_flag(std::string_view flag, bool held) -> void {
 
 auto analyzer::leave_test() -> void {
     // The test's own result folds in the failed flag, so a skip passes and a require fails
-    if (fn_->is_test) {
+    if (fn_ && fn_->is_test) {
         auto& bool_type{builtin(types::type_kind::BOOL)};
         builder_.emit_return(constant(comp_.constants().intern(true, bool_type), bool_type));
         return;
