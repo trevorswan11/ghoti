@@ -402,6 +402,15 @@ class compilation {
         return drop_function_.raw() == &g;
     }
     auto note_drop_function(generic_fn& g) noexcept -> void { drop_function_.emplace(g); }
+    // Its instance that drops a value of `type`, once something does
+    [[nodiscard]] auto dropped_by(const types::type& type) -> stdx::option<instance&> {
+        const auto found{drop_instances_.find(ctx_.pool.value_type(type))};
+        return found == drop_instances_.end() ? stdx::none
+                                              : stdx::option<instance&>{*found->second};
+    }
+    auto note_dropped_by(types::type& type, instance& fn) -> void {
+        drop_instances_.insert_or_assign(ctx_.pool.value_type(type), &fn);
+    }
     // Whether a branch a check can't decide has its arms indexed here, which no call it makes does
     [[nodiscard]] auto indexes_branches() const noexcept -> bool {
         return checking_bounds() && calls_.size() <= checked_calls_;
@@ -1025,6 +1034,8 @@ class compilation {
         interface_names_;
     // The prelude's function that drops a value of any type, once something was dropped
     stdx::option<generic_fn&> drop_function_;
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, gsl::not_null<instance*>>
+        drop_instances_;
     // The impls of `Drop` among the first `drop_impls_seen_` impls
     std::vector<gsl::not_null<const impl_entry*>> drop_impls_;
     usize                                         drop_impls_seen_{0};

@@ -836,6 +836,10 @@ auto calls::call_with(instance&            target,
         const auto name{target.owner->uir->string(target.owner->uir->decl_at(target.decl).name)};
         TRY(drops{a_}.check_direct_call(*target.impl->interface, name, src));
     }
+    if (target.from_generic && a_.comp_.is_drop_function(*target.from_generic)) {
+        const auto dropped{types::pointee_of(*target.params.front())};
+        if (dropped) { a_.comp_.note_dropped_by(*dropped, target); }
+    }
     // Working out the call's types may run type constructors, which don't take its place
     if (a_.calling_ && target.comptime_only) {
         a_.callees_.try_emplace(*a_.calling_, &target);

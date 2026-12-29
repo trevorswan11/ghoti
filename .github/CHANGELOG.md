@@ -2743,3 +2743,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a field that no value can have, as `n: noreturn`, wasn't reported when an `impl` reached its type first
 - A function that changes a list through a `&mut` its argument only holds, as one given a writer does, ends borrows of the list's items for its callers. They know it from the body and nothing has to be marked. `@[invalidates]` may go on such a parameter to promise it (#1762)
 - A function that frees memory through what holds it ends the caller's use of that memory
+- So does dropping a value whose `drop` writes through what it holds, and a closure that captured such a value and was handed to another function

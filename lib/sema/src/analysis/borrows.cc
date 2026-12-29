@@ -972,12 +972,9 @@ class borrow_check {
         const auto                        end_contents{[&](gsl::span<const place_base> bases) {
             for (const auto& base : bases) {
                 if (mod_.tag_of(base.root) == tag::capture) {
-                    // One reached through a borrow that a field holds is named by its slot too
-                    const auto step{base.path.empty() ? THROUGH : base.path.front()};
-                    const bool twice{base.foreign && step != THROUGH && !is_behind_slot(step)};
-                    if (!twice) {
+                    if (const auto slot{captured_slot(base)}) {
                         note_once(own_borrows_.ended,
-                                  std::pair{mod_.data_of(base.root).un.aux, slot_behind(step)});
+                                  std::pair{mod_.data_of(base.root).un.aux, *slot});
                     }
                 } else if (const auto global{a_.mutable_globals_.find(base.root)};
                            global != a_.mutable_globals_.end()) {
@@ -2104,7 +2101,10 @@ class borrow_check {
                                                      : gsl::span{gone->second}};
         if (std::ranges::any_of(parts, [](const auto& path) { return path.empty(); })) { return; }
         analyzer::part_path path;
-        if (const auto p{place_of(inst_ref(root))}) { read_dropped(at, *p, parts, path); }
+        if (const auto p{place_of(inst_ref(root))}) {
+            read_dropped(at, *p, parts, path);
+            if (parts.empty()) { change_dropped(at, *p); }
+        }
         end_loans({ending_kind::DROPPED, at},
                   [&](const loan& l) { return !l.through && l.of.root == root; });
     }
@@ -2117,11 +2117,33 @@ class borrow_check {
         const auto& drops{a_.comp_.ctx().drop_types};
         if (!types::needs_drop(drops, *p.type) || std::ranges::contains(gone, path)) { return; }
         const auto st{p.type->get_data().as_opt<types::struct_t>()};
-        if (!st || drops.contains(p.type.get())) { return use(at, loans_at(p)); }
+        if (!st || drops.contains(p.type.get())) {
+            use(at, loans_at(p));
+            // With parts gone, each that is left is dropped by itself
+            if (!gone.empty()) { change_dropped(at, p); }
+            return;
+        }
         for (const auto name : st->field_names) {
             path.emplace_back(name);
             if (const auto field{field_of(p, name)}) { read_dropped(at, *field, gone, path); }
             path.pop_back();
+        }
+    }
+
+    // Ends what dropping the value at `p` changes through what it holds, as a buffer it flushes to
+    auto change_dropped(inst_id at, const lent_place& p) -> void {
+        const auto held{loans_at(p)};
+        const bool any{
+            std::ranges::any_of(all_of(held), [&](u32 id) { return !loans_[id].contents; })};
+        const auto fn{any ? a_.comp_.dropped_by(*p.type) : stdx::none};
+        const auto found{fn && a_.comp_.settle_body(*fn) ? a_.comp_.borrows_of(*fn) : stdx::none};
+        if (!found) { return; }
+        const auto changed{found->changed};
+        const auto own{all_of(held)};
+        for (const auto& one : changed) {
+            // The function is given a borrow of the value, whose own slots follow it
+            if (one.param != 0 || one.slot == 0 || one.slot > held.size()) { continue; }
+            for (const auto id : held[one.slot - 1]) { change_lent(at, id, own); }
         }
     }
 
@@ -2647,7 +2669,10 @@ class borrow_check {
                 } else if (!lent.through) {
                     report_undeclared(id, at, base.root, {});
                 } else if (const auto from{capture_of(lent)}; from && *from != slot) {
-                    note_once(own_borrows_.moved, std::pair{*from, slot});
+                    if (const auto by{captured_slot(lent.of)}) {
+                        note_once(own_borrows_.moved,
+                                  body_borrows::moving{.from = *from, .slot = *by, .into = slot});
+                    }
                 }
             }
         }
@@ -3094,8 +3119,9 @@ class borrow_check {
         const bool constructs{as_inst(callee) &&
                               mod_.tag_of(*as_inst(callee)) == tag::implicit_access};
         if (!fn && !sig && !constructs) { may_change(inst, type_of(callee), args); }
-        if (!constructs) { change_held(inst, callee, called, sig, args, written, skipped); }
         run_later(inst, args);
+        // After what ran already, as a frame that this call makes runs later
+        if (!constructs) { change_held(inst, callee, called, sig, args, written, skipped); }
         if (fn && sig && !packed) { gather_packs(*fn, args); }
         if (sig && called && called.get() != target_of(inst)) {
             add_defaults(*target->second, *sig, args);
@@ -3854,20 +3880,11 @@ class borrow_check {
 
         const bool later{called && called->generator};
         const auto change{[&](u32 id, const loan_set& own) {
-            const auto& of{loans_[id].of};
-            // What a trait object holds has no type to change, but whoever gave it knows
-            if (loans_[id].region && !of.path.empty()) {
-                note_held(own_borrows_.changed, of.root, of.path.front(), inst);
-            }
             if (later) {
+                note_through(id, inst);
                 later_.insert(id);
             } else {
-                invalidate_lent(inst, id, own, false);
-                // Nothing says what a region that a parameter only names leads to
-                if (loans_[id].type) { return; }
-                end_loans({ending_kind::INVALIDATED, inst}, [&](const loan& l) {
-                    return l.contents && std::ranges::binary_search(l.reached_by, id);
-                });
+                change_lent(inst, id, own);
             }
         }};
         const bool settled{called && a_.comp_.settle_body(*called)};
@@ -3915,6 +3932,49 @@ class borrow_check {
                 end_freed(inst, {.loans = {ids}});
             }
         }
+    }
+
+    // The slot of what a closure holds for a capture that leads to `at`, a place in the capture
+    [[nodiscard]] auto captured_slot(const place_base& at) -> stdx::option<u32> {
+        if (at.path.empty()) { return 0U; }
+        const auto step{at.path.front()};
+        const bool by_borrow{step == THROUGH || is_behind_slot(step)};
+        // What a borrow in a field leads to is named by the borrow's slot as well
+        if (!by_borrow) { return at.foreign ? stdx::option<u32>{} : stdx::option<u32>{0U}; }
+        // A variable captured by reference comes with the borrow of it before its own slots
+        const auto slot{mod_.data_of(at.root).un.aux};
+        const auto env{a_.fn_ ? a_.fn_->env : stdx::none};
+        const auto field{env && slot < env->fields.size() ? env->fields[slot] : stdx::none};
+        const auto type{type_of(inst_ref(at.root))};
+        if (!field || !type) { return slot_behind(step); }
+        const auto& closure{env->type->get_data().as<types::closure_t>()};
+        const auto  held{slot_count(*closure.captures[*field].storage_type)};
+        const auto  own{slot_count(*type)};
+        return slot_behind(step) + static_cast<u32>(held > own ? held - own : 0);
+    }
+
+    // Notes that something is changed through the borrow `id` that whoever called this lent
+    auto note_through(u32 id, inst_id at) -> void {
+        const auto& of{loans_[id].of};
+        if (of.path.empty()) { return; }
+        if (loans_[id].region) {
+            note_held(own_borrows_.changed, of.root, of.path.front(), at);
+        } else if (const auto capture{capture_of(loans_[id])}) {
+            if (const auto slot{captured_slot(of)}) {
+                note_once(own_borrows_.ended, std::pair{*capture, *slot});
+            }
+        }
+    }
+
+    // Ends what was borrowed from inside what `id` lends, which something changed by it
+    auto change_lent(inst_id at, u32 id, const loan_set& own = {}, bool handles = false) -> void {
+        note_through(id, at);
+        invalidate_lent(at, id, own, handles);
+        // Nothing says what a region that a parameter or a capture only names leads to
+        if (loans_[id].type) { return; }
+        end_loans({ending_kind::INVALIDATED, at}, [&](const loan& l) {
+            return l.contents && std::ranges::binary_search(l.reached_by, id);
+        });
     }
 
     // Whether a call whose body can't be read is taken to change all that it could
@@ -4077,6 +4137,8 @@ class borrow_check {
         const auto  closure{own.get_data().as_opt<types::closure_t>()};
         const auto  fn{closure ? a_.comp_.closure_body(own) : stdx::none};
         if (!fn || !fn->env) { return; }
+        // One that is only handed on may not have been asked for yet
+        if (!fn->generator && is_given && !loans.empty()) { a_.comp_.request_body(*fn); }
         const bool settled{!fn->generator && a_.comp_.settle_body(*fn)};
         if (const auto found{settled ? a_.comp_.borrows_of(*fn) : stdx::none}) {
             const body_borrows known{*found};
@@ -4135,7 +4197,7 @@ class borrow_check {
         for (const auto& [slot, part] : known.ended) {
             const auto lent{lent_by(slot)};
             if (part >= lent.size()) { continue; }
-            for (const auto id : lent[part]) { invalidate_lent(at, id); }
+            for (const auto id : lent[part]) { change_lent(at, id, {}, true); }
         }
         for (const auto slot : known.freed) { end_freed(at, {.loans = lent_by(slot)}); }
         for (const auto slot : known.lasting) {
@@ -4143,10 +4205,10 @@ class borrow_check {
                 check_given(memory::STATIC, lent, stdx::none, a_.src_of(at));
             }
         }
-        for (const auto& [from, into] : known.moved) {
+        for (const auto& [from, slot, into] : known.moved) {
             const auto to{lent_by(into)};
-            const auto given{all_of(lent_by(from))};
-            if (!to.empty()) { keep_in(at, to.front(), given); }
+            const auto lent{lent_by(from)};
+            if (!to.empty() && slot < lent.size()) { keep_in(at, to.front(), lent[slot]); }
         }
     }
 

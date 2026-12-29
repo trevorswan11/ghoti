@@ -141,8 +141,15 @@ struct body_borrows {
     std::vector<std::vector<u32>> returned;
     // The captures it writes to, and the region of what each may keep
     std::vector<std::pair<u32, u32>> kept;
-    // Each capture whose borrow it puts into another one
-    std::vector<std::pair<u32, u32>> moved;
+    // Each borrow of a capture, by its slot, that it puts into another capture
+    struct moving {
+        u32 from;
+        u32 slot;
+        u32 into;
+
+        [[nodiscard]] auto operator==(const moving&) const noexcept -> bool = default;
+    };
+    std::vector<moving> moved;
     // The captures whose contents it may move, each with the slot it goes through
     std::vector<std::pair<u32, u32>> ended;
     // Those whose memory it frees, and those that have to be `'static`

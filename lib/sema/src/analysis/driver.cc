@@ -172,6 +172,7 @@ compilation::compilation(sema::context&     ctx,
     unreadable_    = parent.unreadable_;
     probe_made_    = parent.probe_made_;
     probe_reached_ = parent.probe_reached_;
+    drop_instances_ = parent.drop_instances_;
     names_units_   = parent.names_units_;
     names_impls_   = parent.names_impls_;
     ASSERT(parent.frozen_, "an analysis is layered only over a frozen one");

@@ -396,6 +396,62 @@ TEST_CASE("A call whose body can't be read may change whatever its arguments hol
                     "pub const go = fn(w: &W, l: &Ints): i32 { return walk(w, l, 1); };");
 }
 
+TEST_CASE("Dropping a value changes what its drop writes to through what it holds") {
+    const auto             declared{[](std::string_view does) {
+        return fmt::format(
+            "const D = struct<'r> {{ to: &'r mut Ints }}; impl builtin.Drop for D {{ "
+            "pub const drop = fn(&mut self): void {{ {} }}; }} const In = struct<'r> "
+            "{{ n: i32, d: D<'r> }}; const Out = struct<'r> {{ in: In<'r> }};",
+            does);
+    }};
+    const auto             push{declared("self.to.push(1);")};
+    const std::string_view direct{
+        "let mut l: Ints = .new(); let s = l.items; { let d: D = .{ .to = "
+        "&mut l }; _ = &d; } _ = sum(s);"};
+    outlived(direct, push);
+    outlived(
+        "let mut l: Ints = .new(); let s = l.items; { let o: Out = .{ .in = .{ .n = 1, .d = .{ "
+        ".to = &mut l } } }; _ = &o; } _ = sum(s);",
+        push);
+    accepted(direct, declared("_ = self.to.items;"));
+}
+
+TEST_CASE("A closure that is only handed on still changes what it captured") {
+    const std::string declared{
+        "const W = struct<'r> { to: &'r mut Ints }; const add = fn(w: &W): void { w.to.push(1); }; "
+        "const see = fn(w: &W): i32 { return w.to.items[0]; }; const run = fn(todo: impl Fn(): "
+        "void): "
+        "void { todo(); }; "};
+    const auto used{[](std::string_view call) {
+        return fmt::format("let mut l: Ints = .new(); let s = l.items; let w: W = .{{ .to = &mut l "
+                           "}}; {} _ = sum(s);",
+                           call);
+    }};
+    outlived(used("run(fn(): void |&w| { add(&w); });"), declared);
+    outlived(used("run(fn(): void |&w| { run(fn(): void |&w| { add(&w); }); });"), declared);
+    outlived(used("let g = fn(): void |&w| { w.to.push(1); }; run(g);"), declared);
+    accepted(used("run(fn(): void |&w| { _ = see(&w); });"), declared);
+    // Taking a value out of a captured variable is no borrow of the variable
+    accepted("",
+             "const C = struct<'r> { v: builtin.Option([]'r u8), pub const set = fn(&mut self, x: "
+             "[]'r u8): void { let mut given: builtin.Option([]'r u8) = .some(x); let put = fn(): "
+             "void |self, &mut given| { self.v = builtin.mem_replace(&mut given, .none); }; put(); "
+             "}; };");
+}
+
+TEST_CASE("A future changes what it was given once it runs, not when it is made") {
+    const std::string declared{
+        "const W = struct<'r> { to: &'r mut Ints }; const add = async fn(w: &W): void { "
+        "w.to.push(1); }; "};
+    const auto used{[](std::string_view then) {
+        return fmt::format("pub const go = async fn(): i32 {{ let mut l: Ints = .new(); let s = "
+                           "l.items; let w: W = .{{ .to = &mut l }}; let later = add(&w); {} }};",
+                           then);
+    }};
+    accepted("", declared + used("let n = sum(s); later.await; return n;"));
+    outlived("", declared + used("later.await; return sum(s);"));
+}
+
 TEST_CASE("The mark on what holds a borrow promises the change, whatever the body does") {
     const std::string      held{"const W = struct<'r> { to: &'r mut Ints, n: i32 = 0 }; "};
     const std::string_view body{"let mut l: Ints = .new(); let s = l.items; "
