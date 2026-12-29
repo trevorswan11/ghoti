@@ -207,9 +207,9 @@ auto compilation::new_generic_value(generic_fn& g, types::type& signature) -> ty
     const auto& sig{signature.get_data().as<types::function>()};
     const auto  id{local_count_++};
     auto&       value_type{*ctx_.pool[types::key_t{types::type_kind::FUNCTION,
-                                             types::mut::CONSTANT,
-                                             GENERIC_VALUE_MARKER,
-                                             ctx_.declared_types++}]};
+                                                   types::mut::CONSTANT,
+                                                   GENERIC_VALUE_MARKER,
+                                                   ctx_.declared_types++}]};
     value_type.resolve<types::function>(sig.params, sig.return_type, false, false, sig.conv);
     value_type.mark_generic_value();
     if (g.sealed) {
@@ -1339,8 +1339,8 @@ auto callables::as_erased_callable(const operand& op, types::type& target, const
         const auto  why{types::is_same_unqualified(have.return_type, erased->return_type)
                             ? std::string{"its parameters differ"}
                             : fmt::format("it returns '{}', not '{}'",
-                                         ctx.type_display_name(have.return_type),
-                                         ctx.type_display_name(erased->return_type))};
+                                          ctx.type_display_name(have.return_type),
+                                          ctx.type_display_name(erased->return_type))};
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::CLOSURE_SIGNATURE_MISMATCH,

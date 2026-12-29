@@ -191,7 +191,7 @@ auto analyzer::analyze_builtin(inst_id inst) -> result<operand> {
     case builtin_t::TYPE_NAME:             return builtin_type_name(args, src);
     case builtin_t::EMBED:                 return builtin_embed(args, src);
     case builtin_t::DYN_CAST:         return dyn_objects{*this}.builtin_dyn_cast(inst, args, src);
-    case builtin_t::VALUE_TABLE:           return dyn_objects{*this}.builtin_value_table(args, src);
+    case builtin_t::VALUE_TABLE:      return dyn_objects{*this}.builtin_value_table(args, src);
     case builtin_t::TAG_NAME:         return builtin_tag_name(args, src);
     case builtin_t::FIELD:            return builtin_field(args, src);
     case builtin_t::HAS_FIELD:
