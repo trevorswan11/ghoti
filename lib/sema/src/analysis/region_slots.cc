@@ -1157,6 +1157,14 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     }};
     add_scope(*fn.owner, m.regions_declared_by(fn.func));
     add_requirements(*fn.owner, fn.func);
+    if (const auto needs{m.region_requirements_of(fn.func)}) {
+        for (const auto& [subject, outlived] : needs->regions) {
+            const auto longer{number_of(term_of(*fn.owner, subject))};
+            const auto shorter{number_of(term_of(*fn.owner, outlived))};
+            if (longer >= out.regions.size() || shorter >= out.regions.size()) { continue; }
+            out.kept.emplace_back(static_cast<u32>(longer), static_cast<u32>(shorter));
+        }
+    }
     if (self) { add_scope(*self->owner, scope_of(*self)); }
     if (fn.impl) {
         const auto& entry{*fn.impl->entry};
@@ -1529,8 +1537,17 @@ auto analyzer::check_region_arity(inst_id inst, const operand& named) -> result<
     if (!known || !comp_.constants().is_type(*known)) { return {}; }
     const auto& type{comp_.constants().type_at(*known)};
     if (type.is_poison()) { return {}; }
-    const auto n{comp_.nominal_of(type)};
-    const auto declared{n ? comp::region_slots::declared_count(*n) : 0UZ};
+    const auto declared{[&]() -> usize {
+        if (const auto n{comp_.nominal_of(type)}) { return comp::region_slots::declared_count(*n); }
+        // `Task<'ev>(auto)` is no type yet, so its constructor says
+        const auto pattern{type.get_data().as_opt<types::ctor_pattern>()};
+        if (!pattern) { return 0; }
+        const auto& m{*comp_.unit_at(pattern->owner).uir};
+        const auto  value{comp::yielded(m, m.body(m.decl_at(decl_id{pattern->decl}).value_body))};
+        const auto  func{value ? as_inst(*value) : stdx::none};
+        const auto  scope{func ? m.regions_declared_by(*func) : stdx::none};
+        return scope ? m.region_scope_at(*scope).declared.size() : 0;
+    }()};
     if (given == declared) { return {}; }
     const auto name{comp_.ctx().type_display_name(type)};
     return comp_.report(

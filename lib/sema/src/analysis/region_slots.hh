@@ -104,6 +104,8 @@ struct signature_regions {
     std::vector<region_term> regions;
     // For each region, those it is declared to outlive, through others too
     std::vector<std::vector<u32>> outlives;
+    // Each `where 'f: 'ev`, by which what `'f` borrows stays as long as what `'ev` does
+    std::vector<std::pair<u32, u32>> kept;
     // Whether what it gives never overlaps, by `@[disjoint]`
     bool is_disjoint{false};
 

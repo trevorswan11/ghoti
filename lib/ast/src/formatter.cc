@@ -1961,6 +1961,7 @@ auto formatter::visit(node_id, const function_expr& node) -> syntax::doc_id {
             callconv_doc,
             doc_manager_.text(": "),
             return_doc(),
+            where_doc(node.where_clause),
         });
     }
 

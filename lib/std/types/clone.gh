@@ -47,7 +47,7 @@ pub const Clone = interface {
                     if (i < done) std.mem.drop_in_place(&mut @field(into, field.name));
                 }
             }
-            std.mem.forget(move made);
+            std.mem.forget_unchecked(move made);
         }
         if comptime (info == .struct) {
             unroll for (info.struct.fields) |field| {
@@ -160,7 +160,7 @@ pub const clone_item = fn(comptime T: type, item: &T): Result(T, AllocError) {
             let at = @ptrCast(^mut info.array.child, into);
             errdefer {
                 std.mem.drop_items(@sliceFromPtr(at, done));
-                std.mem.forget(move made);
+                std.mem.forget_unchecked(move made);
             }
             for (0..info.array.len) |i| {
                 at[i] = clone_item(info.array.child, &item[i])?;
@@ -172,7 +172,7 @@ pub const clone_item = fn(comptime T: type, item: &T): Result(T, AllocError) {
                 unroll for (info.struct.fields, 0..) |field, i| {
                     if (i < done) std.mem.drop_in_place(&mut @field(into, field.name));
                 }
-                std.mem.forget(move made);
+                std.mem.forget_unchecked(move made);
             }
             unroll for (info.struct.fields) |field| {
                 let slot = ^mut @field(into, field.name);

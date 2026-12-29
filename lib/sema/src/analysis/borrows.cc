@@ -167,6 +167,14 @@ struct lending {
     [[nodiscard]] auto operator==(const lending&) const noexcept -> bool = default;
 };
 
+// The loan that another lasts as long as, and the call that made it
+struct keeping {
+    u32     by;
+    inst_id at;
+
+    [[nodiscard]] auto operator==(const keeping&) const noexcept -> bool = default;
+};
+
 enum class ending_kind : u8 {
     SCOPE,
     MOVED,
@@ -188,6 +196,8 @@ struct path_state {
     ankerl::unordered_dense::map<u32, ending>         ended;
     // The loans that another thread may be using
     ankerl::unordered_dense::map<u32, lending> lent;
+    // The loans a call gave away for as long as another one lasts
+    ankerl::unordered_dense::map<u32, keeping> kept;
 
     [[nodiscard]] auto operator==(const path_state&) const -> bool = default;
 };
@@ -206,6 +216,7 @@ using flow_state = stdx::option<path_state>;
     // What ended on one path has ended
     for (const auto& [id, how] : b->ended) { a->ended.try_emplace(id, how); }
     for (const auto& [id, how] : b->lent) { a->lent.try_emplace(id, how); }
+    for (const auto& [id, how] : b->kept) { a->kept.try_emplace(id, how); }
     return a;
 }
 
@@ -216,6 +227,7 @@ auto settle(flow_state& state, const slot_loans& yielded = {}) -> void {
     for (const auto& [local, slots] : state->held) {
         for (const auto& slot : slots) { add_loans(live, slot); }
     }
+    for (const auto& [id, how] : state->kept) { add_loans(live, {id, how.by}); }
     std::erase_if(state->ended, [&](const auto& entry) {
         return !std::ranges::binary_search(live, entry.first);
     });
@@ -954,6 +966,64 @@ class borrow_check {
         for (u32 id{0}; id < loans_.size(); ++id) {
             if (which(loans_[id])) { state_.ended.try_emplace(id, how); }
         }
+        if (how.why == ending_kind::SCOPE) { return; }
+        for (const auto& [id, keeper] : state_.kept) {
+            if (state_.ended.contains(id) && !state_.ended.contains(keeper.by)) {
+                report_kept(id, keeper);
+            }
+        }
+    }
+
+    // Where in the open bodies `local` is declared, none for one that is a temporary's
+    [[nodiscard]] auto declared_at(inst_id local) const -> stdx::option<std::pair<usize, usize>> {
+        if (params_.contains(local)) { return std::pair{0UZ, 0UZ}; }
+        for (usize depth{open_.size()}; depth > 0; --depth) {
+            const auto& body{open_[depth - 1]};
+            const auto  at{std::ranges::find(body, local)};
+            if (at != body.end()) {
+                return std::pair{depth, static_cast<usize>(at - body.begin())};
+            }
+        }
+        return stdx::none;
+    }
+
+    // Whether what `lent` lends is still there when what `by` lends goes
+    [[nodiscard]] auto lasts_as_long(const loan& lent, const loan& by) const -> bool {
+        if (lent.region) { return !by.region || is_declared(*lent.region, *by.region); }
+        // What isn't this body's own is its maker's to say
+        if (lent.through) { return true; }
+        if (by.region || by.through) { return false; }
+        const auto mine{declared_at(lent.of.root)};
+        const auto theirs{declared_at(by.of.root)};
+        return mine && theirs && *mine < *theirs;
+    }
+
+    auto report_kept(u32 id, const keeping& how) -> void {
+        if (level_ == sema::warning_level::ALLOW || !reported_.insert(id).second) { return; }
+        const auto&                  lent{loans_[id]};
+        const auto&                  by{loans_[how.by]};
+        const auto                   shown{[&](const loan& of) {
+            const auto& places{of.contents && !of.places.empty() ? of.places.front() : of.of};
+            const auto  t{mod_.tag_of(places.root)};
+            return is_local(t) || t == tag::capture ? fmt::format("`{}`", name_at(places.root))
+                                                    : std::string{"a temporary"};
+        }};
+        std::vector<diagnostic_note> notes;
+        notes.emplace_back(a_.comp_.located_note(
+            a_.u_, mod_.src_of(lent.made), fmt::format("{} is borrowed here", shown(lent))));
+        if (const auto gone{state_.ended.find(id)}; gone != state_.ended.end()) {
+            notes.emplace_back(
+                a_.comp_.located_note(a_.u_, mod_.src_of(gone->second.at), "and it ends here"));
+        }
+        a_.comp_.report_warning(
+            a_.u_,
+            mod_.src_of(how.at),
+            lent.region ? sema::error::UNDECLARED_OUTLIVES : sema::error::BORROW_OUTLIVED,
+            fmt::format("This keeps a borrow of {} for as long as {} lasts, and {} may end first",
+                        shown(lent),
+                        by.region ? fmt::format("what {} borrows", shown(by)) : shown(by),
+                        shown(lent)),
+            std::move(notes));
     }
 
     // Ends the locals `body` declares, and what was lent of them
@@ -2032,6 +2102,7 @@ class borrow_check {
         if (fn) { note_given_functions(inst, *fn, *sig, written, skipped); }
         if (known) { keep_in_captures(inst, callee, *sig, *known, args); }
         auto result{passed_through(inst, *sig, args, captured, known, per_call)};
+        keep_longer(inst, *sig, args);
         if (sig->is_disjoint) { split(inst, result); }
         if (fn) { lend_crossing(inst, *fn, *sig, written, args, skipped); }
         if (has_receiver && receiver->second == modifier::VALUE) { take_back(*sig, args.front()); }
@@ -2144,6 +2215,37 @@ class borrow_check {
         // One region may hold what another does too
         std::erase_if(over, [&](auto id) { return std::ranges::binary_search(kept, id); });
         end_lending(over);
+    }
+
+    // What a call keeps for as long as another of its borrows lasts has to last as long
+    auto keep_longer(inst_id at, const comp::signature_regions& sig, gsl::span<const argument> args)
+        -> void {
+        if (sig.kept.empty()) { return; }
+        const auto lent_in{[&](u32 region) {
+            loan_set out;
+            for (usize i{0}; i < args.size(); ++i) {
+                const auto& regions{sig.params[i].regions};
+                const auto  laid{lay_argument(args[i].loans, regions.size())};
+                for (usize s{0}; s < regions.size(); ++s) {
+                    if (regions[s] == region) { add_loans(out, laid[s]); }
+                }
+            }
+            return out;
+        }};
+        for (const auto& [longer, shorter] : sig.kept) {
+            const auto by{lent_in(shorter)};
+            for (const auto id : lent_in(longer)) {
+                for (const auto keeper : by) {
+                    if (id == keeper || loans_[keeper].contents) { continue; }
+                    const keeping how{keeper, at};
+                    if (!lasts_as_long(loans_[id], loans_[keeper])) {
+                        report_kept(id, how);
+                    } else if (!loans_[id].region) {
+                        state_.kept.try_emplace(id, how);
+                    }
+                }
+            }
+        }
     }
 
     auto end_lending(const loan_set& loans) -> void {

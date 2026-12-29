@@ -50,7 +50,7 @@ impl std.Drop for Mapping {
 		<li>A global, a <code>threadlocal</code>, and anything left when the program exits or panics</li>
 		<li>What a raw pointer reaches. Assigning through one doesn't drop the old value either, which is how new memory is filled. <code>{ "std.mem.drop_in_place" }</code> and <code>{ "std.mem.drop_items" }</code> drop what is there</li>
 		<li>The object behind a <code>dyn</code>, whose type isn't known there, so <code>{ "std.mem.drop_in_place" }</code> refuses one. A type that owns a <code>^mut dyn I</code> calls a method of <code>I</code> with a default body, where <code>self</code> is the object's own type</li>
-		<li>A value given to <code>{ "std.mem.forget(move x)" }</code>, which leaks it on purpose</li>
+		<li>A value given to <code>{ "std.mem.forget(move x)" }</code>, which leaks it on purpose. It takes only what borrows nothing that ends, since a task or a thread that borrows is waited for by the release this skips. <code>{ "forget_unchecked" }</code> takes any value, for a container whose memory something else has taken over</li>
 	</ul>
 	<p><code>{ "Allocator.alloc(T, n)" }</code> is refused where <code>T</code> has something to release, since assigning to an item would drop whatever the memory held. <code>{ "alloc_uninit" }</code> gives a pointer to write through.</p>
 	<h2>Values That Must Be Released</h2>

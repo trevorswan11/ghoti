@@ -99,10 +99,10 @@ const bump = fn(): void { HITS += 1; };
 
 [[nodiscard]] auto in_body(std::string_view body) -> std::string {
     return fmt::format("pub const test_body = fn(c: bool): void {{ _ = c; "
-                       "let mut s: Scope = .{{ .at = nullptr }}; "
                        "let mut n = 0i32; let mut m = 0i32; _ = &mut n; _ = &mut m; "
                        "let mut xs: [4]i32 = @splat(0); _ = &mut xs; "
-                       "let mut p: Pair = .{{ .a = 0, .b = 0 }}; _ = &mut p; {} }};",
+                       "let mut p: Pair = .{{ .a = 0, .b = 0 }}; _ = &mut p; "
+                       "let mut s: Scope = .{{ .at = nullptr }}; {} }};",
                        body);
 }
 

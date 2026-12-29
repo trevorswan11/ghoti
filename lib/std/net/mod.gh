@@ -239,7 +239,7 @@ pub const Address = union(enum) {
             @[discardable] pub const close = fn(self): Result(void, Error) {
                 let ev = self.ev;
                 let fd = self.fd;
-                std.mem.forget(move self);
+                std.mem.forget_unchecked(move self);
                 return fd_ops.close(ev, fd);
             };
         };
@@ -294,7 +294,7 @@ pub const Address = union(enum) {
             @[discardable] pub const close = fn(self): Result(void, Error) {
                 let ev = self.ev;
                 let fd = self.fd;
-                std.mem.forget(move self);
+                std.mem.forget_unchecked(move self);
                 return fd_ops.close(ev, fd);
             };
         };
@@ -386,7 +386,7 @@ pub const Address = union(enum) {
             @[discardable] pub const close = fn(self): Result(void, Error) {
                 let ev = self.ev;
                 let fd = self.fd;
-                std.mem.forget(move self);
+                std.mem.forget_unchecked(move self);
                 return fd_ops.close(ev, fd);
             };
         };
@@ -485,7 +485,7 @@ pub const Address = union(enum) {
             /// ignores.
             @[discardable] pub const close = fn(self): Result(void, Error) {
                 let s = self.s;
-                std.mem.forget(move self);
+                std.mem.forget_unchecked(move self);
                 return sys.close_socket(s).map_err(Error.from_os);
             };
         };
@@ -533,7 +533,7 @@ pub const Address = union(enum) {
             /// ignores.
             @[discardable] pub const close = fn(self): Result(void, Error) {
                 let s = self.s;
-                std.mem.forget(move self);
+                std.mem.forget_unchecked(move self);
                 return sys.close_socket(s).map_err(Error.from_os);
             };
         };
@@ -626,7 +626,7 @@ pub const Address = union(enum) {
             /// ignores.
             @[discardable] pub const close = fn(self): Result(void, Error) {
                 let s = self.s;
-                std.mem.forget(move self);
+                std.mem.forget_unchecked(move self);
                 return sys.close_socket(s).map_err(Error.from_os);
             };
         };

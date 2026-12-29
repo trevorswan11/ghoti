@@ -149,7 +149,7 @@ pub const HashMap = fn(
         pub const into_frozen = fn(self): Frozen<'static> {
             let table = self.table.frozen().outliving();
             let seed = self.hash_seed();
-            std.mem.forget(move self);
+            std.mem.forget_unchecked(move self);
             return .{ .table = table, .seed = seed };
         };
 

@@ -2697,3 +2697,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `GeneralPurposeAllocator` is `Sync` when it is `thread_safe`
 - What an `.await` gives borrows only what the `async fn`'s signature says, where it was taken to borrow every argument, and the body of an `async fn` or a `gen fn` is checked against that signature
 - Fixed: `ghoti analyze --test` aborted on a file that only imports `std`, since a generator whose type is named and never called had no body
+- A task may borrow, and its handle carries what it does: `Task<'ev, 'f>(T)`, `Group<'ev, 'f>` and `ThreadedGroup<'ev, 'f>`. What a detached task borrows has to outlive the loop, by `where 'f: 'ev` on `detach`, and warns under `-W regions` where it may not (#1662)
+    - A bound between two regions of a method's own type, as `where 'f: 'ev` is, now also holds for the caller's locals: what `'f` borrows has to be declared before what `'ev` does, and can't be let go of first
+- An interface's method may have a `where` clause that only bounds regions
+- Breaking: `std.mem.forget` takes only a value that borrows what is `'static`, as leaking a task or a thread that borrows would leave it running. `std.mem.forget_unchecked` takes any value

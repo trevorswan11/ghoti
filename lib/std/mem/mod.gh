@@ -822,9 +822,17 @@ test swap {
 
 pub const read = builtin.mem_read;
 
-/// Lets go of a value without dropping it, leaking what it owns. For a value whose memory
-/// something else has already taken over.
-pub const forget = builtin.mem_forget;
+/// Lets go of a value without dropping it, leaking what it owns.
+///
+/// `value` may borrow only what lives as long as the program, since what waits for a thread or a
+/// task that borrows is the release this skips. `forget_unchecked` takes any value.
+pub const forget = fn(value: auto): void where @TypeOf(value): 'static {
+    builtin.mem_forget(move value);
+};
+
+/// As `forget`, for a value that borrows. What it would have released has to be something else's
+/// to release already, as when a container hands its memory on.
+pub const forget_unchecked = builtin.mem_forget;
 
 pub const drop_in_place = builtin.mem_drop_in_place;
 

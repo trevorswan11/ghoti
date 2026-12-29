@@ -54,14 +54,14 @@ pub const cancel_at_each = fn(make: auto): void {
     let mut first = make(&mut whole);
     let polls = drive(&mut first, .none);
     std.async.retire_in_place(&mut first);
-    std.mem.forget(move first);
+    std.mem.forget_unchecked(move first);
     if (whole.entered != whole.left) @panic("a finished run left a cleanup unrun");
     for (0..polls) |at| {
         let mut cleanups: Cleanups = .{};
         let mut future = make(&mut cleanups);
         _ = drive(&mut future, .some(at));
         std.async.retire_in_place(&mut future);
-        std.mem.forget(move future);
+        std.mem.forget_unchecked(move future);
         if (cleanups.entered != cleanups.left) {
             @panic("a cancelled run left a cleanup unrun");
         }
@@ -105,14 +105,14 @@ pub const cancel_stream_at_each = fn(make: impl Fn(cleanups: &mut Cleanups): aut
     let mut first = make(&mut whole);
     let polls = drive_stream(&mut first, .none);
     std.async.retire_in_place(&mut first);
-    std.mem.forget(move first);
+    std.mem.forget_unchecked(move first);
     if (whole.entered != whole.left) @panic("a finished stream left a cleanup unrun");
     for (0..polls) |at| {
         let mut cleanups: Cleanups = .{};
         let mut stream = make(&mut cleanups);
         _ = drive_stream(&mut stream, .some(at));
         std.async.retire_in_place(&mut stream);
-        std.mem.forget(move stream);
+        std.mem.forget_unchecked(move stream);
         if (cleanups.entered != cleanups.left) {
             @panic("a cancelled stream left a cleanup unrun");
         }

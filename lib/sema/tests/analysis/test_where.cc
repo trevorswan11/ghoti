@@ -139,6 +139,10 @@ TEST_CASE("a where clause belongs to a function with a body") {
     helpers::test_parser_fail(
         "const F = fn(x: i32): i32 where (true);",
         syntax::diagnostic{syntax::error::MISPLACED_WHERE, std::pair{0UZ, 26UZ}});
+    // An interface's method may only say what its regions outlive
+    helpers::test_parser_fail(
+        "const I = interface { pub const f = fn(x: auto): i32 where @TypeOf(x): I; };",
+        syntax::diagnostic{syntax::error::MISPLACED_WHERE, std::pair{0UZ, 53UZ}});
 }
 
 TEST_CASE("where is a keyword") {

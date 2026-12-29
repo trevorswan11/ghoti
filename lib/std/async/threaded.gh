@@ -249,10 +249,10 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         };
 
         /// Spawns `future` onto the ready queue and returns a handle to await or cancel it.
-        pub const spawn = fn(&self, future: auto): std.Result(
-            Task(OutputOf(@TypeOf(future))),
+        pub const spawn = fn<'ev, 'f>(&'ev self, future: auto): std.Result(
+            Task<'ev, 'f>(OutputOf(@TypeOf(future))),
             AllocError
-        ) where @TypeOf(future): std.Send, OutputOf(@TypeOf(future)): std.Send {
+        ) where @TypeOf(future): std.Send + 'f, OutputOf(@TypeOf(future)): std.Send {
             const F = @TypeOf(future);
             errdefer std.async.retire(move future);
             let task = self.allocator.create(Box(F))?;
@@ -685,10 +685,10 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         };
 
         /// Spawns `future` onto the worker pool and returns a handle to await or cancel it.
-        pub const spawn = fn(&self, future: auto): std.Result(
-            Task(OutputOf(@TypeOf(future))),
+        pub const spawn = fn<'ev, 'f>(&'ev self, future: auto): std.Result(
+            Task<'ev, 'f>(OutputOf(@TypeOf(future))),
             AllocError
-        ) where @TypeOf(future): std.Send, OutputOf(@TypeOf(future)): std.Send {
+        ) where @TypeOf(future): std.Send + 'f, OutputOf(@TypeOf(future)): std.Send {
             return self.core.spawn(move future);
         };
 
@@ -948,7 +948,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     ///
     /// Pinned in place because tasks hold pointers back to the group (typically paired with
     /// `defer group.cancel().await`).
-    @[pinned, must_release] pub const ThreadedGroup = struct {
+    @[pinned, must_release] pub const ThreadedGroup = struct<'ev, 'f> {
         core: ^Core,
         lock: std.sync.RawMutex,
         /// Intrusive list of unfinished tasks that have been polled at least once.
@@ -961,7 +961,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
 
         /// Spawns `future` into this group.
         pub const spawn = fn(&mut self, future: auto): std.Result(void, AllocError) where
-            @TypeOf(future): std.Send {
+            @TypeOf(future): std.Send + 'f {
             self.lock.lock();
             self.count += 1;
             self.lock.unlock();
@@ -988,12 +988,12 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         };
 
         /// Returns a future waiting for all tasks (including any spawned while waiting).
-        @[releases] pub const wait = fn(&mut self): ThreadedGroupWait {
+        @[releases] pub const wait = fn<'g>(&'g mut self): ThreadedGroupWait<'g, 'ev, 'f> {
             return .{ .group = ^*self, .cancelling = false };
         };
 
         /// Returns a future that cancels all tasks and waits for them to stop.
-        @[releases] pub const cancel = fn(&mut self): ThreadedGroupWait {
+        @[releases] pub const cancel = fn<'g>(&'g mut self): ThreadedGroupWait<'g, 'ev, 'f> {
             return .{ .group = ^*self, .cancelling = true };
         };
 
@@ -1100,8 +1100,8 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     impl(F: type) std.Send for InGroup(F) where F: std.Send {}
 
     /// Future returned by `ThreadedGroup.wait` and `cancel`
-    @[must_release] pub const ThreadedGroupWait = struct {
-        group: ^ThreadedGroup,
+    @[must_release] pub const ThreadedGroupWait = struct<'g, 'ev, 'f> {
+        group: ^ThreadedGroup<'ev, 'f>,
         cancelling: bool,
         /// Whether `cancel_all` has already been called.
         sent: bool = false,

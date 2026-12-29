@@ -1555,11 +1555,16 @@ auto function_expr::parse(ast::parser& parser, bool is_extern)
     if (parser.peek_token_is(syntax::token_type_t::WHERE)) {
         const auto where_token{parser.get_peek_token()};
         where_clause = TRY(parse_where_clause(parser));
-        if (!parser.peek_token_is(syntax::token_type_t::LBRACE) &&
+        // What only bounds regions tells a method's callers what it asks, with no body to check
+        const bool bounds_regions{std::ranges::all_of(where_clause, [](const where_item& item) {
+            return !item.condition && item.interfaces.empty() && !item.regions.empty();
+        })};
+        if (!(signature_defaults && bounds_regions) &&
+            !parser.peek_token_is(syntax::token_type_t::LBRACE) &&
             !parser.peek_token_is(syntax::token_type_t::BW_OR)) {
             return make_syntax_err("A `where` clause belongs to a function with a body; a function "
-                                   "type, an `extern` function or a required interface method has "
-                                   "no instantiation to check",
+                                   "type or an `extern` function has no instantiation to check, "
+                                   "and a required interface method may only bound regions",
                                    syntax::error::MISPLACED_WHERE,
                                    where_token);
         }
@@ -1611,6 +1616,7 @@ auto function_expr::parse(ast::parser& parser, bool is_extern)
         written.return_bound   = std::move(return_bound.interfaces);
         written.return_regions = std::move(return_bound.regions);
         written.region_params  = std::move(region_params);
+        written.where_clause   = std::move(where_clause);
         if (has_defaults) { parser.note_defaulted_function(*signature, fn_start); }
         return signature;
     }
