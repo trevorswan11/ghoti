@@ -1,7 +1,10 @@
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 #include <stdx/types.hh>
 
 #include "helpers/codegen.hh"
@@ -292,6 +295,94 @@ TEST_CASE(
             return @intCast(a + b + c + d + @as(u32, @intCast(calls)) * 10);
         };
     )") == 1 + 2 + 3 + 2 + 30);
+}
+
+TEST_CASE("A call that waits for its type runs where it is written") {
+    constexpr std::string_view counted{R"(
+        let mut calls: u32 = 0;
+        const next = fn(comptime T: type): T { calls += 1; return @intCast(calls); };
+        const tried = fn(comptime T: type): builtin.Result(T, Bad) { calls += 1; return .ok(@intCast(calls)); };
+        const bump = fn(): u32 { calls += 1; return calls; };
+        const pair = fn(a: u32, b: u32): u32 { return a * 10 + b; };
+        const Count = struct { v: u32, pub const make = fn(): Count { calls += 1; return .{ .v = calls }; }; };
+        const counts = fn(a: Count, b: u32): u32 { return a.v * 10 + b; };
+        const Into = fn(comptime T: type): type { return interface { pub const into = fn(self): T; }; };
+        impl Into(u32) for bool { pub const into = fn(self): u32 { calls += 1; return calls; }; }
+        impl Into(u8) for bool { pub const into = fn(self): u8 { return 0; }; }
+    )"};
+    const auto                 with{
+        [&](std::string_view main) { return std::string{counted} + std::string{main}; }};
+    const std::string_view call{GENERATE("pair(next(), bump())",
+                                         "pair(next(u32), bump())",
+                                         "pair(tried()!, bump())",
+                                         "counts(.make(), bump())",
+                                         "pair(true.into(), bump())",
+                                         "pair(next(), calls + 1)")};
+    CAPTURE(call);
+    CHECK(run(with(fmt::format("pub const main = fn(): i32 {{ return @intCast({}); }};", call))) ==
+          12);
+    // In a literal, and with a call after it that leaves out its own
+    CHECK(run(with(R"(
+        const Two = struct { a: u32, b: u32 };
+        pub const main = fn(): i32 {
+            let t: Two = .{ .a = next(), .b = next() };
+            let u: [2]u32 = .{ next(), bump() };
+            return @intCast(t.a * 100 + t.b * 10 + u[0] + u[1] - 5);
+        };
+    )")) == 122);
+}
+
+TEST_CASE("What a call that left arguments out borrows is still dropped once") {
+    CHECK(run(R"(
+        let mut dropped: i32 = 0;
+        const Own = struct { v: i32 };
+        impl builtin.Drop for Own { pub const drop = fn(&mut self): void { dropped += self.v; }; }
+        const own = fn(): Own { return .{ .v = 3 }; };
+        const read = fn(comptime T: type, x: &Own): T { return @intCast(x.v); };
+        pub const main = fn(): i32 {
+            let n: i32 = read(own());
+            let m = read(i32, own());
+            return dropped * 10 + n + m;
+        };
+    )") == 66);
+}
+
+TEST_CASE("What a call releases goes by the parameter it is given for") {
+    constexpr std::string_view tasks{R"(
+        @[must_release] const Task = struct { v: i32, pub const wait = fn(self): void { _ = self; }; };
+        const f = fn(comptime T: type, @[releases] a: &mut Task, b: &mut Task): T {
+            _ = b;
+            a.v = 0;
+            return 1;
+        };
+    )"};
+    CHECK(raises(std::string{tasks} + R"(
+        pub const main = fn(): i32 {
+            let mut a: Task = .{ .v = 1 };
+            let mut b: Task = .{ .v = 1 };
+            let n: i32 = f(&mut a, &mut b);
+            return n;
+        };
+    )",
+                 sema::error::UNRELEASED_VALUE));
+}
+
+TEST_CASE("A result that isn't quite what is wanted is still refused") {
+    CHECK(raises("const two = fn(comptime T: type): [2]T { return @splat(1); };"
+                 "pub const main = fn(): i32 { let a: [3]u8 = two(); return a[0]; };",
+                 sema::error::TYPE_MISMATCH));
+    constexpr std::string_view small{
+        "const fill = fn(comptime N: u8): [N]u8 { return @splat(N); };"};
+    CHECK(run(std::string{small} +
+              "pub const main = fn(): i32 { let a: [255]u8 = fill(); return a[0]; };") == 255);
+    CHECK(raises(std::string{small} +
+                     "pub const main = fn(): i32 { let a: [300]u8 = fill(); return a[0]; };",
+                 sema::error::LITERAL_OUT_OF_RANGE));
+    // A known condition still leaves its other arm alone
+    CHECK(run("const flag = fn(comptime T: type): T { return true; };"
+              "pub const main = fn(): i32 { let n: i32 = if (comptime flag()) 1 else (1 / 0); "
+              "return n; "
+              "};") == 1);
 }
 
 } // namespace ghoti::tests

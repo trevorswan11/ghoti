@@ -392,7 +392,7 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
     if (is_comptime() && comp_.indexes_branches() && (!given || is_unknown(*given))) {
         return index_branches(then_body, else_body);
     }
-    const auto cond{TRY(given)};
+    const auto cond{TRY(as_condition(TRY(given)))};
     if (is_comptime()) {
         const bool taken{TRY(known_bool(cond, cond_src.value_or(src)))};
         note_arm(inst, taken);

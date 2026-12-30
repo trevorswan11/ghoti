@@ -134,7 +134,7 @@ class impls {
                                                bool on_value) -> result<solved_interfaces>;
     // The impls giving `owner` a method `name` whose result `gives` accepts, each with its one open
     // parameter taken from `wanted`, as `let y: u64 = x.into()` picks `Into(u64)`
-    [[nodiscard]] auto impls_by_result(const unit& user,
+    [[nodiscard]] auto impls_by_result(const unit&                                      user,
                                        types::type&                                     owner,
                                        std::string_view                                 name,
                                        types::type&                                     wanted,

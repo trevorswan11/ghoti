@@ -2205,7 +2205,7 @@ auto comp::impls::interfaces_by_arguments(const unit&                           
     return out;
 }
 
-auto comp::impls::impls_by_result(const unit& user,
+auto comp::impls::impls_by_result(const unit&                                      user,
                                   types::type&                                     owner,
                                   std::string_view                                 name,
                                   types::type&                                     wanted,

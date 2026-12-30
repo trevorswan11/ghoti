@@ -151,6 +151,34 @@ class analyzer {
     [[nodiscard]] auto eval_comptime(gsl::span<const inst_id> body) -> result<operand>;
     // `body` analyzed into a function no one emits, so nothing in it runs
     [[nodiscard]] auto analyze_unemitted(gsl::span<const inst_id> body) -> result<flow>;
+    // Whether a value waits for the type it is used as before the call that gives it is made
+    [[nodiscard]] auto waits_to_call(const operand& op) const -> bool {
+        const auto cast{op.as_opt<cast_ref>()};
+        return op.is<implicit_call>() || op.is<implicit_unwrap>() || (cast && cast->waiting);
+    }
+    // Whether `body` runs anything between `body[at]` and what uses its value
+    [[nodiscard]] auto runs_before_use(gsl::span<const inst_id> body, usize at) -> bool;
+    // Leaves a place here for the call `inst` is, so that it runs before what is emitted next
+    auto keep_place(inst_id inst) -> void;
+    // Runs `work`, which makes the call `inst` is, in the place kept for it
+    template <typename Work> [[nodiscard]] auto at_place(inst_id inst, const Work& work) {
+        const auto kept{kept_places_.find(inst)};
+        if (kept == kept_places_.end() || is_comptime() || scratch_ || comp_.speculating()) {
+            return work();
+        }
+        const auto hole{kept->second};
+        kept_places_.erase(kept);
+        const auto outer{builder_.get_segment()};
+        const bool splicing{builder_.is_splicing()};
+        const auto restore{gsl::finally([&] {
+            shift_merge_jump(hole);
+            builder_.set_segment(*outer);
+            builder_.set_splice(splicing);
+        })};
+        builder_.set_segment(*gir_fn_->get_segment(hole));
+        builder_.set_splice(true);
+        return work();
+    }
     // Runs `work` with a function no one emits to build in
     template <typename Work> [[nodiscard]] auto in_scratch(const Work& work) {
         gir::function scratch{
@@ -1860,6 +1888,8 @@ class analyzer {
     gsl::span<const ref> written_args_;
     // Calls waiting for the type that gives the arguments they left out
     std::vector<waiting_call> waiting_calls_;
+    // The empty segment left where each call that waits for its type was written
+    ankerl::unordered_dense::map<inst_id, gir::segment_id> kept_places_;
     // How many leading arguments each such call left out, once it was made
     ankerl::unordered_dense::map<inst_id, usize> left_out_;
     // Binds a generic's runtime parameters to their declared types, without arguments

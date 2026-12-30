@@ -685,6 +685,11 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             (mod().tag_of(inst) == tag::let_value || mod().tag_of(inst) == tag::store)) {
             TRY(drops{*this}.take_apart_known(inst));
         }
+        if (!is_comptime() && gir_fn_ && !terminated() && waits_to_call(*value) &&
+            runs_before_use(body,
+                            static_cast<usize>(std::ranges::find(body, inst) - body.begin()))) {
+            keep_place(inst);
+        }
         if (!temp_scopes_.empty()) {
             const auto at{static_cast<usize>(std::ranges::find(body, inst) - body.begin())};
             value = drops{*this}.keep_unused(body, at, std::move(*value));
@@ -719,6 +724,62 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
     }
 
     return flow{};
+}
+
+auto analyzer::runs_before_use(gsl::span<const inst_id> body, usize at) -> bool {
+    // What only names or lists something neither changes what a call reads nor reads what it
+    // changes
+    const auto quiet{[](tag t) {
+        switch (t) {
+        case tag::int_value:
+        case tag::int_lit:
+        case tag::float_lit:
+        case tag::str:
+        case tag::implicit_access:
+        case tag::int_type:
+        case tag::decl_val:
+        case tag::decl_ref:
+        case tag::import:
+        case tag::capture:
+        case tag::own_type:
+        case tag::builtin_ref:
+        case tag::field_ptr:
+        case tag::ref_of:
+        case tag::address_of:
+        case tag::init_struct:
+        case tag::init_array:
+        case tag::array_lit:
+        case tag::func:
+        case tag::temps:
+        case tag::type_of:         return true;
+        default:                   return false;
+        }
+    }};
+    auto       value{inst_ref(body[at])};
+    for (const auto next : body.subspan(at + 1)) {
+        bool used{false};
+        uir::each_operand(mod(), next, [&](ref r) { used = used || r == value; }, [](auto) {});
+        const auto t{mod().tag_of(next)};
+        if (used && (t == tag::drops || t == tag::drop_temps)) { return false; }
+        // Where the value is only handed on, what it becomes part of is used later
+        if (used && (t == tag::unwrap || drops{*this}.passes_on(next))) {
+            value = inst_ref(next);
+            continue;
+        }
+        if (used) { return false; }
+        if (!quiet(t)) { return true; }
+    }
+    return false;
+}
+
+auto analyzer::keep_place(inst_id inst) -> void {
+    const auto hole{new_segment()};
+    const auto after{new_segment()};
+    emit_goto(hole);
+    switch_to(hole);
+    emit_goto(after);
+    switch_to(after);
+    kept_places_.insert_or_assign(inst, hole);
 }
 
 auto analyzer::tested_call(inst_id inst) -> result<operand> {

@@ -28,11 +28,13 @@
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/big_int.hh"
 #include "types.hh"
 #include "types/aggregates.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
+#include "types/numbers.hh"
 #include "types/type.hh"
 #include "unwrap.hh"
 
@@ -71,6 +73,17 @@ auto left_out::waits(generic_fn&                     g,
     if (first && pool.is_type(*first) && takes_type) { return none; }
     if ((given.empty() || !takes_type) && TRY(fits(given.size()))) { return none; }
     if (!TRY(fits(given.size() + leading))) { return none; }
+
+    // A `T` given for a `&T` is lent, which what drops it asks before the call is made
+    const auto&   m{*g.owner->uir};
+    record_reader rec{m, m.data_of(g.func).pl.extra};
+    const auto    params{params_of(m, rec.body_field())};
+    for (usize i{self}; i < args.size() && i + leading < params.size(); ++i) {
+        if (args[i].written && takes_reference(m, params[i + leading]) &&
+            a_.type_of(args[i].value).get_kind() != types::type_kind::REFERENCE) {
+            a_.note_borrowed_argument(*args[i].written);
+        }
+    }
 
     a_.waiting_calls_.emplace_back(waiting_call{
         .g          = &g,
@@ -161,6 +174,8 @@ auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, 
         result = TRY(unwrap{a_}.unwrap_value(inst, result));
         made   = inst;
     }
+    // What it gives may still not be what is wanted, as a `[2]T` isn't a `[3]u8`
+    result = TRY(a_.coerce_to(result, *target, src, {.what = analyzer::use_site::kind::STORE}));
     // Kept for whoever asks again, unless what made it is undone
     if (!a_.comp_.speculating() && !a_.scratch_) {
         a_.waiting_calls_[*cast.waiting].made.emplace(waiting_call::outcome{
@@ -340,8 +355,15 @@ auto comp::left_out::read(types::type&                     pattern,
             auto& type{*known.value_at(shape.params[i]).type};
             if (types::is_integer(type.get_kind()) &&
                 intern_length(c_.constants(), p, type) == shape.params[i]) {
+                // One past what the parameter takes stays untyped, for its argument to report
+                const auto known_length{h.known()};
+                const bool fits{
+                    !known_length ||
+                    types::comptime_int_fits(big_int{u128{*known_length}}, type, c_.ptr_bits_)};
+                auto& as{fits ? type
+                              : c_.ctx_.get_builtin_resolved_type(types::type_kind::COMPTIME_INT)};
                 return read_value(
-                    shape.params[i], intern_length(c_.constants(), h, type), shape, found, open);
+                    shape.params[i], intern_length(c_.constants(), h, as), shape, found, open);
             }
         }
         return true;

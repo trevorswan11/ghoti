@@ -375,11 +375,14 @@ class hint_writer {
         if (!names) { return; }
         const usize self{receiver && !names->empty() && names->front().name == "self" ? usize{1}
                                                                                       : usize{0}};
+        // A call that lists `self` itself leaves out what comes after it
+        const usize listed{
+            self == 0 && !names->empty() && names->front().name == "self" ? usize{1} : usize{0}};
         const usize skip{std::min(self + left_out, names->size())};
         const usize given{names->size() - skip};
         for (usize i{0}; i < call.arguments.size() && i < given; ++i) {
             if (i < call.pack_expansions.size() && call.pack_expansions[i]) { return; }
-            const auto param{(*names)[i + skip].name};
+            const auto param{(*names)[i < listed ? i : i + skip].name};
             if (param.size() <= 1 || param.starts_with('_') || param == "self") { continue; }
             if (given == 1 && call.arguments.size() == 1 && callee.ends_with(param)) { continue; }
 

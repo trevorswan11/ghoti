@@ -312,4 +312,23 @@ TEST_CASE("signature help counts the arguments a call left out (#1729)") {
     CHECK(active_parameter(help) == "base: u8");
 }
 
+TEST_CASE("signature help places what a method left out after its receiver") {
+    const std::string_view source{
+        "const Pool = struct {\n"
+        "    v: i32,\n"
+        "    pub const take = fn(&self, comptime Item: type, more: i32): Item {\n"
+        "        return @intCast(self.v + more);\n"
+        "    };\n"
+        "    pub const make = fn(comptime R: type, v: i32): R { return .{ .v = v }; };\n"
+        "};\n"
+        "pub const main = fn(): i32 {\n"
+        "    let p: Pool = .make(3);\n"
+        "    let n: i32 = Pool.take(&p, 4);\n"
+        "    return n + p.v;\n"
+        "};\n"};
+    CHECK(active_parameter(help_at(source, {8, 24})) == "v: i32");
+    CHECK(active_parameter(help_at(source, {9, 28})) == "&self");
+    CHECK(active_parameter(help_at(source, {9, 32})) == "more: i32");
+}
+
 } // namespace ghoti::tests

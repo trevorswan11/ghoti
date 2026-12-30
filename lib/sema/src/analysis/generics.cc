@@ -264,16 +264,6 @@ auto written_type(const module_t& m, gsl::span<const inst_id> body) -> stdx::opt
 
 namespace {
 
-// Whether a parameter's type is written as a reference, which borrows a value passed for it
-[[nodiscard]] auto takes_reference(const module_t& m, inst_id param) -> bool {
-    record_reader p{m, m.data_of(param).pl.extra};
-    p.skip_str();
-    const auto type{p.body_field()};
-    if (type.empty() || m.tag_of(type.back()) != tag::yield) { return false; }
-    const auto written{as_inst(m.data_of(type.back()).un.operand)};
-    return written && m.tag_of(*written) == tag::ref_type;
-}
-
 // Whether `at` spells `auto`, behind views or as an argument of a type constructor's call
 [[nodiscard]] auto spells_auto(const module_t& m, ref at) -> bool {
     while (const auto inst{as_inst(at)}) {
@@ -1514,12 +1504,6 @@ auto analyzer::call_generic(generic_fn&                     g,
         p.skip_str().skip_body().skip_body();
         return (p.u32_field() & flags::PARAM_PACK) != 0;
     })};
-    for (const auto place : params_marked(m, g.func, flags::PARAM_RELEASES)) {
-        if (place < args.size() && args[place].written) {
-            note_released_argument(*args[place].written);
-        }
-    }
-
     // A call leaving trailing defaulted arguments off goes to the declaration's wrapper for them
     const bool has_self{std::ranges::any_of(params, [&](inst_id param) {
         record_reader p{m, m.data_of(param).pl.extra};
@@ -1536,6 +1520,11 @@ auto analyzer::call_generic(generic_fn&                     g,
                                                    callee_src,
                                                    env))}) {
         return operand{*waits};
+    }
+    for (const auto place : params_marked(m, g.func, flags::PARAM_RELEASES)) {
+        if (place < args.size() && args[place].written) {
+            note_released_argument(*args[place].written);
+        }
     }
     if (has_pack ? args.size() + 1 < param_count : args.size() < param_count) {
         const auto written{args.size() - (has_self && !args.empty() ? 1 : 0)};
@@ -1989,6 +1978,15 @@ auto generic_source_name(const generic_fn& g) -> std::string {
     const auto name{g.owner->uir->string(g.owner->uir->decl_at(g.decl).name)};
     if (g.scope) { return fmt::format("{}.{}", g.scope->name, name); }
     return std::string{name};
+}
+
+auto takes_reference(const module_t& m, inst_id param) -> bool {
+    record_reader p{m, m.data_of(param).pl.extra};
+    p.skip_str();
+    const auto type{p.body_field()};
+    if (type.empty() || m.tag_of(type.back()) != tag::yield) { return false; }
+    const auto written{as_inst(m.data_of(type.back()).un.operand)};
+    return written && m.tag_of(*written) == tag::ref_type;
 }
 
 auto declared_func(const module_t& m, const decl& d) -> stdx::option<inst_id> {
