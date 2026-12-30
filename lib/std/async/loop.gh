@@ -1645,7 +1645,7 @@ pub const Timeout = fn(comptime S: type, comptime F: type): type {
         /// Set once the deadline expires and the inner future is being cancelled
         expired: bool = false,
 
-        pub const poll = fn(&mut self, cx: &mut Context): Poll(Option(OutputOf(F))) {
+        @[invalidates] pub const poll = fn(&mut self, cx: &mut Context): Poll(Option(OutputOf(F))) {
             if (!self.expired) {
                 match (self.future.poll(cx)) {
                     .ready(|out|) => {
@@ -1661,7 +1661,7 @@ pub const Timeout = fn(comptime S: type, comptime F: type): type {
         };
 
         /// Cancels the timer and inner future; returns `.some(.some(v))` if it finished anyway
-        pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Option(OutputOf(F)))) {
+        @[invalidates] pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Option(OutputOf(F)))) {
             _ = self.timer.poll_cancel(cx);
             return match (self.future.poll_cancel(cx)) {
                 .ready(|out|) => match (move out) {

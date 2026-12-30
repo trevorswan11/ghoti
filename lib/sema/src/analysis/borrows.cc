@@ -203,6 +203,9 @@ struct loan {
     stdx::option<u32> part_of{};
 };
 
+// What each capture of a closure holds, by the capture
+using capture_loans = ankerl::unordered_dense::map<u32, slot_loans>;
+
 // What another thread was given, and where
 struct lending {
     inst_id at;
@@ -316,6 +319,8 @@ struct path_state {
     ankerl::unordered_dense::map<inst_id, slot_loans> held;
     // Where in a local each loan is that isn't just anywhere in it, in order
     ankerl::unordered_dense::map<inst_id, std::vector<placed_loan>> placed;
+    // What this frame held as it was last suspended, whose memory may be gone by then
+    loan_set crossed;
     // The fields refilled since each change, where a parameter's body may have made one
     std::map<change_key, std::vector<refill>>         changed;
     ankerl::unordered_dense::map<u32, ending>         ended;
@@ -431,6 +436,17 @@ auto join_placed(path_state& a, const path_state& b) -> void {
     std::erase_if(a.placed, [](const auto& entry) { return entry.second.empty(); });
 }
 
+// Forgets that what nothing holds any more was held as the frame was suspended
+auto forget_crossed(path_state& state) -> void {
+    std::erase_if(state.crossed, [&](u32 id) {
+        return std::ranges::none_of(state.held, [&](const auto& local) {
+            return std::ranges::any_of(local.second, [&](const loan_set& slot) {
+                return std::ranges::binary_search(slot, id);
+            });
+        });
+    });
+}
+
 // A field is refilled where it was on each path that made the change
 auto join_changed(path_state& a, const path_state& b) -> void {
     for (const auto& [key, theirs] : b.changed) {
@@ -450,6 +466,12 @@ auto join_changed(path_state& a, const path_state& b) -> void {
     });
     add_loans(a->open, b->open);
     add_loans(a->dangling, b->dangling);
+    if (!a->crossed.empty() || !b->crossed.empty()) {
+        forget_crossed(*a);
+        auto theirs{*b};
+        forget_crossed(theirs);
+        add_loans(a->crossed, theirs.crossed);
+    }
     join_placed(*a, *b);
     join_changed(*a, *b);
     for (const auto& [local, slots] : b->held) {
@@ -1818,9 +1840,11 @@ class borrow_check {
     // Made again in a loop's next turn, a loan is a new one, and what still holds it an older one
     auto renew(u32 id) -> void {
         const auto ended{state_.ended.find(id)};
-        if (ended == state_.ended.end()) { return; }
-        const auto how{ended->second};
-        state_.ended.erase(ended);
+        const bool crossed{std::erase(state_.crossed, id) != 0};
+        if (ended == state_.ended.end() && !crossed) { return; }
+        const auto how{ended == state_.ended.end() ? stdx::option<ending>{}
+                                                   : stdx::option<ending>{ended->second}};
+        if (how) { state_.ended.erase(ended); }
         stdx::option<u32> older;
         for (auto& [local, slots] : state_.held) {
             for (auto& slot : slots) {
@@ -1831,7 +1855,8 @@ class borrow_check {
             }
             if (older) { exchange_placed(state_, local, id, *older); }
         }
-        if (older) { state_.ended.insert_or_assign(*older, how); }
+        if (older && how) { state_.ended.insert_or_assign(*older, *how); }
+        if (older && crossed) { add_loans(state_.crossed, {*older}); }
     }
 
     [[nodiscard]] auto older_loan(u32 id) -> u32 {
@@ -2243,7 +2268,7 @@ class borrow_check {
     // Notes that what `root` leads to by the step `by` changed, which was reached at `bases`
     auto note_change(inst_id root, std::string_view by, gsl::span<const place_base> bases) -> void {
         const auto param{params_.find(root)};
-        if (param == params_.end() || !is_behind_slot(by) || a_.fn_->generator) { return; }
+        if (param == params_.end() || !is_behind_slot(by)) { return; }
         const auto index{static_cast<u32>(param->second)};
         auto&      fields{state_.changed[{index, slot_behind(by)}]};
         std::erase_if(fields, [](const refill& one) { return !one.is_borrow; });
@@ -2265,9 +2290,7 @@ class borrow_check {
 
     // Notes that the borrow in the field `p` is gone through, whose memory may be gone by now
     auto note_read(const lent_place& p) -> void {
-        if (!sig_ || a_.fn_->generator || p.bases.empty() || p.bases.front().slots.empty()) {
-            return;
-        }
+        if (!sig_ || p.bases.empty() || p.bases.front().slots.empty()) { return; }
         const auto& base{p.bases.front()};
         const auto  param{lent_by(base)};
         const auto  field{past(base.path, 1)};
@@ -2290,7 +2313,6 @@ class borrow_check {
 
     // Notes, on a way out that `says` this of the result, which fields were refilled by then
     auto note_refills(const verdict& says) -> void {
-        if (a_.fn_->generator) { return; }
         const auto happened{[&](usize how, u32 on) {
             const auto other{on ^ 1U};
             return std::ranges::binary_search(says.rules_out[how], other) ||
@@ -2328,6 +2350,9 @@ class borrow_check {
 
     auto use(inst_id at, const loan_set& loans) -> void {
         for (const auto id : loans) {
+            if (std::ranges::binary_search(state_.crossed, id)) {
+                note_leading({id}, stdx::none, body_borrows::leading::IN_FRAME);
+            }
             const auto ended{state_.ended.find(id)};
             if (ended != state_.ended.end()) {
                 report(id, at, ended->second);
@@ -2676,9 +2701,10 @@ class borrow_check {
             return_loans(inst, returned(inst, d.un.operand));
             check_result(inst, d.un.operand);
             note_returned(inst, d.un.operand);
-            if (sig_ && !a_.fn_->generator) {
-                const auto given{value_for(inst, d.un.operand, *a_.fn_->return_type)};
+            if (const auto gives{sig_ ? given_type() : stdx::none}) {
+                const auto given{value_for(inst, d.un.operand, *gives)};
                 for (u32 s{0}; s < given.size(); ++s) { note_leading(given[s], stdx::none, s); }
+                note_frames(given);
             }
             note_lent();
             return false;
@@ -2734,12 +2760,25 @@ class borrow_check {
         if (t == tag::gen_yield && a_.fn_ && a_.fn_->generator) {
             const auto yielded{*a_.record(inst).ref_field()};
             check_result(inst, yielded);
-            return_loans(inst, value_for(inst, yielded, *a_.fn_->generator->yields));
+            const auto items{value_for(inst, yielded, *a_.fn_->generator->yields)};
+            return_loans(inst, items);
+            for (u32 s{0}; s < items.size(); ++s) { note_leading(items[s], stdx::none, s); }
+            if (sig_) { note_refills({}); }
         }
         // What a cancelled frame runs leaves the function, so nothing after sees it
         const bool leaves{t == tag::await_future || t == tag::gen_start || t == tag::gen_yield};
+        std::vector<slot_loans> gives;
         // A future's body may have done it at any time until now
         if (t == tag::await_future) {
+            outcomes_ = {};
+            const auto frames{frames_in(all_of(given))};
+            run_together(inst, frames, all_of(given));
+            for (const auto which : frames) {
+                gives.emplace_back(led_by(inst, deferred_[which], false));
+                // This is suspended wherever what it waits for is, which holds on to that
+                note_leading(deferred_[which].held, stdx::none, body_borrows::leading::IN_FRAME);
+            }
+            awaited_.insert_or_assign(inst, outcomes_);
             const auto future{*a_.record(inst).ref_field()};
             const auto held{type_of(future)};
             for (const auto id : all_of(given)) {
@@ -2767,6 +2806,7 @@ class borrow_check {
             run_others(inst, stdx::none);
             end_lending(all_of(given));
         }
+        if (leaves) { suspend(); }
         flow_state out{state_};
         // `x?` leaves with a failure, and goes on past `x?` and `x!` with a success
         const auto unwrapped{t == tag::unwrap ? a_.record(inst).ref_field() : stdx::none};
@@ -2800,7 +2840,9 @@ class borrow_check {
         if (t == tag::await_future && type) {
             const auto future{*a_.record(inst).ref_field()};
             if (const auto from{type_of(future)}) {
-                made_.insert_or_assign(inst, output_of(whole.front().loans, *from, *type));
+                auto made{output_of(whole.front().loans, *from, *type)};
+                for (const auto& given_by : gives) { add_given(made, given_by); }
+                made_.insert_or_assign(inst, std::move(made));
                 return true;
             }
         }
@@ -3497,8 +3539,9 @@ class borrow_check {
     // Notes what the failure `given` leads to, which the result holds as one of its parts
     auto note_failure_leads(ref given) -> void {
         const auto failure{type_of(given)};
-        if (!sig_ || !failure || a_.fn_->generator) { return; }
-        const auto& gives{*a_.fn_->return_type};
+        const auto result{sig_ ? given_type() : stdx::none};
+        if (!failure || !result) { return; }
+        const auto& gives{*result};
         const auto  loans{loans_of(given)};
         for (u32 s{0}; s < slot_count(gives); ++s) {
             for (const auto& [part, index] : regions_.parts_holding(gives, s)) {
@@ -3527,9 +3570,10 @@ class borrow_check {
                 return;
             }
             const auto param{params_.find(at.root)};
-            if (param == params_.end() || at.path.empty() || !is_behind_slot(at.path.front())) {
-                return;
-            }
+            if (param == params_.end() || at.path.empty()) { return; }
+            // What an argument itself lends is told by the signature, but for when a frame ran
+            const bool direct{at.path.front() == THROUGH && a_.fn_->generator};
+            if (!direct && !is_behind_slot(at.path.front())) { return; }
             const auto  slot{slot_behind(at.path.front())};
             const auto& slots{sig_->params[param->second].slots};
             // Memory leads back to its allocator, which nothing done to what lies there changes
@@ -4220,6 +4264,20 @@ class borrow_check {
     }
 
     auto call(inst_id inst, bool method) -> void {
+        const auto outer{std::exchange(ran_, {})};
+        make_call(inst, method);
+        const auto ran{std::exchange(ran_, outer)};
+        const auto type{type_of(inst_ref(inst))};
+        // What only passes a frame on gives nothing of it yet
+        if (ran.empty() || (type && holds_frame(*type))) { return; }
+        if (const auto made{made_.find(inst)}; made != made_.end()) {
+            for (const auto which : ran) {
+                add_given(made->second, led_by(inst, deferred_[which], false));
+            }
+        }
+    }
+
+    auto make_call(inst_id inst, bool method) -> void {
         outcomes_ = {};
         auto             rec{a_.record(inst)};
         std::vector<ref> written;
@@ -4321,6 +4379,7 @@ class borrow_check {
                                mod_.tag_of(*as_inst(callee)) == tag::implicit_access};
         if (!fn && !sig && !constructs) { may_change(inst, type_of(callee), args); }
         run_later(inst, args);
+        if (!called || !called->generator) { run_frames(inst, callee, args); }
         if (fn && sig && !packed) { gather_packs(*fn, args); }
         if (sig && called && called.get() != target_of(inst)) {
             add_defaults(*target->second, *sig, args);
@@ -4404,7 +4463,10 @@ class borrow_check {
         if (fn) { note_given_functions(inst, *fn, *sig, written, skipped); }
         if (known) { keep_in_captures(inst, callee, *sig, *known, args); }
         auto result{passed_through(inst, *sig, args, captured, known, per_call)};
-        if (called) { lead_on(inst, *called, args, callee, result); }
+        if (called) {
+            lead_on(inst, *called, args, callee, result);
+            if (called->generator) { defer(inst, *called, *sig, args, callee, result); }
+        }
         keep_longer(inst, *sig, args);
         if (sig->is_disjoint) { split(inst, result); }
         if (called && !a_.comp_.borrows_of(*called) && !called->is_literal && may_lend(*sig)) {
@@ -4513,7 +4575,8 @@ class borrow_check {
                 for (const auto id : laid[s]) {
                     // An allocator says itself whether threads may share it
                     const bool within{loans_[id].contents && !loans_[id].piece};
-                    if (within || loans_[id].origin || std::ranges::binary_search(whole, id)) {
+                    if (within || loans_[id].origin || frames_.contains(id) ||
+                        std::ranges::binary_search(whole, id)) {
                         continue;
                     }
                     const bool writes{may_write(*held) && loans_[id].writable};
@@ -4782,7 +4845,13 @@ class borrow_check {
         case tag::move:
         case tag::deref:
         case tag::ret_value:    return set_verdict(inst, verdict_of(d.un.operand));
-        case tag::await_future: return set_verdict(inst, verdict_of(*a_.record(inst).ref_field()));
+        case tag::await_future: {
+            auto says{verdict_of(*a_.record(inst).ref_field())};
+            if (const auto known{awaited_.find(inst)}; known != awaited_.end()) {
+                add_outcomes(says, known->second);
+            }
+            return set_verdict(inst, says);
+        }
         case tag::bool_not:     return set_verdict(inst, verdict_of(d.un.operand).reversed());
         case tag::ref_of:       {
             // What a `let mut` is borrowed as may be given another value before it is read
@@ -4911,6 +4980,12 @@ class borrow_check {
         return id;
     }
 
+    // One that failed is no success, and the other way around
+    static auto add_outcomes(verdict& says, const std::array<stdx::option<u32>, 2>& known) -> void {
+        if (known[1]) { add_loans(says.rules_out[0], {*known[1]}); }
+        if (known[0]) { add_loans(says.rules_out[1], {*known[0]}); }
+    }
+
     // What the result of the call at `inst` says: of the call, and of what it was `given`
     [[nodiscard]] auto verdict_of_call(inst_id                 inst,
                                        ref                     callee,
@@ -4918,9 +4993,7 @@ class borrow_check {
                                        gsl::span<const ref>    given) -> verdict {
         if (const auto known{written_as(callee)}) { return {.never = {*known, !*known}}; }
         verdict out;
-        // One that failed is no success, and the other way around
-        if (outcomes_[1]) { out.rules_out[0] = {*outcomes_[1]}; }
-        if (outcomes_[0]) { out.rules_out[1] = {*outcomes_[0]}; }
+        add_outcomes(out, outcomes_);
         const auto type{type_of(inst_ref(inst))};
         const bool asks{
             called && type && may_say(*type) && !called->generator &&
@@ -4970,8 +5043,8 @@ class borrow_check {
         }
 
         const bool first{!std::exchange(gave_, true)};
-        if (a_.fn_->generator) { return; }
         note_refills(says);
+        if (a_.fn_->generator) { return; }
         std::vector<body_borrows::telling> told;
         for (u32 i{0}; i < sig_->params.size(); ++i) {
             const auto type{type_of(inst_ref(sig_->params[i].inst))};
@@ -5641,7 +5714,28 @@ class borrow_check {
         }
 
         // Settling another body may move what this one found
-        const body_borrows known{*found};
+        apply_changes(inst, *called, *sig, args, body_borrows{*found}, later);
+    }
+
+    // Ends what the body behind `known` changes or frees by what the arguments hold
+    auto apply_changes(inst_id                        inst,
+                       const instance&                called,
+                       const comp::signature_regions& signature,
+                       std::vector<argument>&         args,
+                       const body_borrows&            known,
+                       bool                           later,
+                       stdx::option<const loan_set&>  frame = stdx::none) -> void {
+        const auto         sig{&signature};
+        const auto         change{[&](u32 id, const loan_set& own) {
+            // What a `dyn` holds includes where its memory came from
+            if (loans_[id].source_only) { return; }
+            if (later) {
+                note_through(id, inst);
+                later_.insert(id);
+            } else {
+                change_lent(inst, id, own);
+            }
+        }};
         const auto fields{later ? std::vector<lent_fields>{} : fields_given(*sig, args, known)};
         const auto changes{state_.changed};
         const auto before{state_.ended};
@@ -5651,11 +5745,11 @@ class borrow_check {
                 lay_argument(args[one.param].loans, sig->params[one.param].regions.size())};
             return one.slot < laid.size() ? laid[one.slot] : loan_set{};
         }};
-        const auto         name{called->source_name.empty() ? called->symbol : called->source_name};
+        const auto         name{called.source_name.empty() ? called.symbol : called.source_name};
         const auto         tell{[&](const body_borrows::held& one, std::string_view does) {
             told_.try_emplace(inst,
-                              a_.comp_.located_note(*called->owner,
-                                                    called->owner->uir->src_of(one.at),
+                              a_.comp_.located_note(*called.owner,
+                                                    called.owner->uir->src_of(one.at),
                                                     fmt::format("`{}` {} it here", name, does)));
         }};
         for (const auto& one : known.changed) {
@@ -5663,6 +5757,7 @@ class borrow_check {
             if (ids.empty()) { continue; }
             tell(one, "changes");
             auto own{all_of(args[one.param].loans)};
+            if (frame) { add_loans(own, *frame); }
             for (const auto& given : fields) {
                 if (given.param == one.param) {
                     std::erase_if(own, [&](u32 id) { return given.holds(id); });
@@ -5675,6 +5770,8 @@ class borrow_check {
         for (const auto& given : fields) {
             settle_fields(inst, given, known, args, changes, before);
         }
+        // What a frame frees is ended as it is waited for
+        if (frame) { return; }
         for (const auto& one : known.released) {
             const auto ids{slot_of(one)};
             if (ids.empty()) { continue; }
@@ -6347,6 +6444,9 @@ class borrow_check {
         const auto args{receiver_at(item, p)};
         auto       given{passed_through(item, *sig, args, {})};
         lead_on(item, *next->second, args, stdx::none, given);
+        for (const auto which : frames_in(all_of(args.front().loans))) {
+            add_given(given, led_by(item, deferred_[which], false));
+        }
         if (sig->is_disjoint) { split(item, given); }
         return given;
     }
@@ -6413,6 +6513,256 @@ class borrow_check {
         return slot.what == comp::region_slot::kind::BORROW && slot.is_mutable;
     }
 
+    // A call that made a frame, whose body runs only once the frame does
+    struct deferred_call {
+        gsl::not_null<instance*>                      fn;
+        gsl::not_null<const comp::signature_regions*> sig;
+        std::vector<argument>                         args;
+        capture_loans                                 captured;
+        inst_id                                       at;
+        // The loan that stands for the frame, which whatever holds the frame holds as well
+        u32 frame{0};
+        // What it may hold on to once it ran
+        loan_set held{};
+    };
+
+    // Puts off what the body of the frame that `result` is does with what it was given
+    auto defer(inst_id                        inst,
+               instance&                      called,
+               const comp::signature_regions& sig,
+               const std::vector<argument>&   args,
+               ref                            callee,
+               slot_loans&                    result) -> void {
+        // With no body to go by, it may hold anything of what it was given from the start
+        if (a_.comp_.in_body_of(called) || !a_.comp_.settle_body(called) ||
+            !a_.comp_.borrows_of(called)) {
+            return;
+        }
+        for (auto& slot : result) {
+            std::erase_if(slot, [&](u32 id) {
+                return loans_[id].contents && !loans_[id].allocated && loans_[id].made == inst;
+            });
+        }
+        if (result.empty()) { return; }
+        const auto known{std::ranges::find(deferred_, inst, &deferred_call::at)};
+        const auto frame{known == deferred_.end() ? static_cast<u32>(loans_.size()) : known->frame};
+        if (known == deferred_.end()) {
+            loans_.emplace_back<loan>({.made        = inst,
+                                       .of          = {.root = inst},
+                                       .through     = true,
+                                       .writable    = false,
+                                       .source_only = true});
+            frames_.insert(frame);
+        }
+        for (auto& slot : result) { add_loans(slot, {frame}); }
+        deferred_call made{.fn       = &called,
+                           .sig      = &sig,
+                           .args     = args,
+                           .captured = called.env ? captured_by(callee) : capture_loans{},
+                           .at       = inst,
+                           .frame    = frame};
+        if (known == deferred_.end()) {
+            deferred_.emplace_back(std::move(made));
+        } else {
+            *known = std::move(made);
+        }
+    }
+
+    [[nodiscard]] auto holds_frame_of(const loan_set& loans, usize which) const -> bool {
+        const auto frame{deferred_[which].frame};
+        return std::ranges::any_of(loans,
+                                   [&](u32 id) { return id == frame || stands_for(id) == frame; });
+    }
+
+    // The deferred calls whose frame a value holding `loans` may hold
+    [[nodiscard]] auto frames_in(const loan_set& loans) const -> std::vector<usize> {
+        std::vector<usize> out;
+        for (usize i{0}; i < deferred_.size(); ++i) {
+            if (holds_frame_of(loans, i)) { out.emplace_back(i); }
+        }
+        return out;
+    }
+
+    // Has the body behind a frame, which something that holds `own` runs at `at`, do what it does
+    auto run_frame(inst_id at, usize which, const loan_set& own) -> void {
+        auto       run{deferred_[which]};
+        const auto found{a_.comp_.borrows_of(*run.fn)};
+        if (!found) { return; }
+        const body_borrows known{*found};
+        for (const auto& arg : run.args) {
+            for (const auto id : all_of(arg.loans)) {
+                if (later_.contains(id)) { invalidate_lent(at, id, own); }
+            }
+        }
+        if (run.args.size() == run.sig->params.size()) {
+            apply_changes(at, *run.fn, *run.sig, run.args, known, false, own);
+        }
+        store_led(at, known.leads, run.args, run.captured);
+    }
+
+    // What a frame gives leads to behind what it was given, or else what it holds once it ran
+    [[nodiscard]] auto led_by(inst_id at, const deferred_call& run, bool in_frame) -> slot_loans {
+        slot_loans out;
+        const auto found{a_.comp_.borrows_of(*run.fn)};
+        if (!found) { return out; }
+        const auto leads{found->leads};
+        for (const auto& one : leads) {
+            if (one.into || (one.slot == body_borrows::leading::IN_FRAME) != in_frame) { continue; }
+            const auto slot{in_frame ? 0U : one.slot};
+            if (slot >= out.size()) { out.resize(slot + 1); }
+            add_loans(out[slot], behind(at, led_from(one, run.args, run.captured), in_frame));
+        }
+        return out;
+    }
+
+    // Adds to `result` what a frame gives, whose slots come last in whatever the two share
+    static auto add_given(slot_loans& result, const slot_loans& given) -> void {
+        for (usize s{0}; s < result.size(); ++s) {
+            if (result.size() == 1 || given.size() > result.size()) {
+                add_loans(result[s], all_of(given));
+            } else if (s < given.size()) {
+                add_loans(result[s], given[s]);
+            }
+        }
+    }
+
+    // Whether a value of `type` may hold a frame that hasn't run yet, or is known as a `dyn` alone
+    [[nodiscard]] auto holds_frame(const types::type& type) -> bool {
+        const auto known{frame_types_.find(&type)};
+        if (known != frame_types_.end()) { return known->second; }
+        bool                                                            found{false};
+        std::vector<gsl::not_null<const types::type*>>                  pending{&type};
+        ankerl::unordered_dense::set<gsl::not_null<const types::type*>> seen;
+        while (!found && !pending.empty()) {
+            const auto at{pending.back()};
+            pending.pop_back();
+            if (!seen.insert(at).second) { continue; }
+            const auto& data{at->get_data()};
+            const auto  fields{[&](const auto& all) {
+                for (const auto field : all) {
+                    if (field) { pending.emplace_back(field.get()); }
+                }
+            }};
+            found = at->get_kind() == types::type_kind::FRAME ||
+                    at->get_kind() == types::type_kind::DYN;
+            if (const auto closure{data.as_opt<types::closure_t>()}) {
+                for (const auto& capture : closure->captures) {
+                    pending.emplace_back(capture.storage_type.get());
+                }
+            }
+            if (const auto to{types::pointee_of(*at)}) { pending.emplace_back(to.raw()); }
+            if (const auto array{data.as_opt<types::array>()}) {
+                pending.emplace_back(&array->underlying);
+            } else if (const auto view{data.as_opt<types::slice>()}) {
+                pending.emplace_back(&view->underlying);
+            } else if (const auto st{data.as_opt<types::struct_t>()}) {
+                fields(st->fields);
+            } else if (const auto un{data.as_opt<types::union_t>()}) {
+                fields(un->fields);
+            }
+        }
+        frame_types_.insert_or_assign(&type, found);
+        return found;
+    }
+
+    // Runs the frames that a call at `inst` is given, which each may hold on to what they reach
+    auto run_frames(inst_id inst, ref callee, std::vector<argument>& args) -> void {
+        if (deferred_.empty()) { return; }
+        loan_set   own;
+        const auto closure{type_of(callee)};
+        if (closure && holds_frame(*closure)) { own = all_of(loans_of(callee)); }
+        for (const auto& arg : args) {
+            if (arg.at && holds_frame(*arg.at->type)) { add_loans(own, all_of(arg.loans)); }
+        }
+        const auto frames{frames_in(own)};
+        run_together(inst, frames, own);
+        for (const auto which : frames) {
+            note_once(ran_, which);
+            const auto& held{deferred_[which].held};
+            for (auto& arg : args) {
+                for (auto& slot : arg.loans) {
+                    if (holds_frame_of(slot, which)) { add_loans(slot, held); }
+                }
+            }
+        }
+    }
+
+    // Runs each of `frames`, which whatever holds `own` may go back and forth between
+    auto run_together(inst_id at, gsl::span<const usize> frames, const loan_set& own) -> void {
+        const bool        alone{frames.size() == 1};
+        const auto        started{[&](usize which) {
+            return std::ranges::any_of(deferred_[which].held,
+                                       [&](u32 id) { return std::ranges::binary_search(own, id); });
+        }};
+        std::vector<bool> ran;
+        for (const auto which : frames) { ran.emplace_back(started(which)); }
+        for (usize turn{0}; turn < (alone ? 1UZ : 2UZ); ++turn) {
+            for (usize i{0}; i < frames.size(); ++i) {
+                auto& run{deferred_[frames[i]]};
+                if (ran[i] && !alone) { use(at, run.held); }
+                auto mine{alone ? own : run.held};
+                add_loans(mine, run.held);
+                for (const auto& arg : run.args) { add_loans(mine, all_of(arg.loans)); }
+                run_frame(at, frames[i], mine);
+                if (!ran[i] || alone) {
+                    run.held = all_of(led_by(run.at, deferred_call{run}, true));
+                    ran[i]   = true;
+                }
+            }
+        }
+        for (const auto which : frames) { hold_in_frame(which); }
+    }
+
+    // Has whatever holds a frame that ran hold what the frame does as well
+    auto hold_in_frame(usize which) -> void {
+        const auto& held{deferred_[which].held};
+        if (held.empty()) { return; }
+        for (auto& [local, slots] : state_.held) {
+            for (u32 s{0}; s < slots.size(); ++s) {
+                if (!holds_frame_of(slots[s], which)) { continue; }
+                for (const auto id : held) { unplace(local, s, id); }
+                add_loans(slots[s], held);
+            }
+        }
+    }
+
+    // Tells that what this holds now is held while others run
+    auto suspend() -> void {
+        for (const auto& [local, slots] : state_.held) {
+            for (const auto id : all_of(slots)) {
+                if (loans_[id].contents) { add_loans(state_.crossed, {id}); }
+            }
+        }
+    }
+
+    // Tells of the frames in what is `given` back, which whoever called this goes on to run
+    auto note_frames(const slot_loans& given) -> void {
+        for (const auto which : frames_in(all_of(given))) {
+            const auto found{a_.comp_.borrows_of(*deferred_[which].fn)};
+            const auto leads{found ? found->leads : std::vector<body_borrows::leading>{}};
+            for (const auto& one : leads) {
+                if (one.into) { continue; }
+                for (const auto id :
+                     led_from(one, deferred_[which].args, deferred_[which].captured)) {
+                    const auto& of{loans_[id].of};
+                    const auto  param{params_.find(of.root)};
+                    if (!loans_[id].region || param == params_.end() || of.path.empty()) {
+                        continue;
+                    }
+                    for (u32 s{0}; s < given.size(); ++s) {
+                        if (!std::ranges::binary_search(given[s], id)) { continue; }
+                        note_once(own_borrows_.leads,
+                                  {.of_capture = false,
+                                   .from       = {static_cast<u32>(param->second),
+                                                  slot_behind(of.path.front())},
+                                   .into       = stdx::none,
+                                   .slot       = s});
+                    }
+                }
+            }
+        }
+    }
+
     // Adds what a call's `result` and arguments lead to behind a borrow, which its body tells
     auto lead_on(inst_id                      at,
                  instance&                    called,
@@ -6433,30 +6783,50 @@ class borrow_check {
 
         // Settling another body may move what this one found
         const auto leads{found->leads};
-        const auto closure{captures ? type_of(*callee) : stdx::none};
-        const auto captured{closure ? captured_slots(*closure, loans_of(*callee))
-                                    : decltype(captured_slots(*closure, slot_loans{})){}};
+        const auto captured{captures ? captured_by(*callee) : capture_loans{}};
         for (const auto& one : leads) {
-            const auto [index, slot]{one.from};
-            loan_set borrows;
-            if (one.of_capture) {
-                const auto held{captured.find(index)};
-                if (held != captured.end() && slot < held->second.size()) {
-                    borrows = held->second[slot];
-                }
-            } else if (index < args.size() && slot < args[index].loans.size()) {
-                borrows = args[index].loans[slot];
+            if (one.into || one.slot >= result.size()) { continue; }
+            add_loans(result[one.slot], behind(at, led_from(one, args, captured)));
+        }
+        store_led(at, leads, args, captured);
+    }
+
+    // The borrows that `one` says something lies behind, of those a call was given
+    [[nodiscard]] auto led_from(const body_borrows::leading& one,
+                                const std::vector<argument>& args,
+                                const capture_loans&         captured) const -> loan_set {
+        const auto [index, slot]{one.from};
+        loan_set borrows;
+        if (one.of_capture) {
+            const auto held{captured.find(index)};
+            if (held != captured.end() && slot < held->second.size()) {
+                borrows = held->second[slot];
             }
-            // What is in a field already isn't what the borrow beside it leads to
-            if (one.into && one.field) {
-                std::erase_if(borrows, [&](u32 id) { return loans_[id].contents; });
-            }
-            const auto inside{behind(at, borrows)};
+        } else if (index < args.size() && slot < args[index].loans.size()) {
+            borrows = args[index].loans[slot];
+        }
+        // What is in a field already isn't what the borrow beside it leads to
+        if (one.into && one.field) {
+            std::erase_if(borrows, [&](u32 id) { return loans_[id].contents; });
+        }
+        return borrows;
+    }
+
+    [[nodiscard]] auto captured_by(ref callee) -> capture_loans {
+        const auto closure{type_of(callee)};
+        return closure ? captured_slots(*closure, loans_of(callee)) : capture_loans{};
+    }
+
+    // Has the arguments hold what a call stored in them
+    auto store_led(inst_id                                at,
+                   gsl::span<const body_borrows::leading> leads,
+                   const std::vector<argument>&           args,
+                   const capture_loans&                   captured) -> void {
+        for (const auto& one : leads) {
+            if (!one.into) { continue; }
+            const auto inside{behind(at, led_from(one, args, captured))};
             if (inside.empty()) { continue; }
-            if (!one.into) {
-                if (one.slot < result.size()) { add_loans(result[one.slot], inside); }
-                continue;
-            }
+            const auto index{one.from.first};
             const auto [keeper, into]{*one.into};
             // With no field to tell it from, what it kept in the same argument was there already
             const bool same{!one.of_capture && keeper == index};
@@ -6477,8 +6847,9 @@ class borrow_check {
     }
 
     // Lends, at `at`, what lies inside what each of `borrows` lends
-    [[nodiscard]] auto behind(inst_id at, const loan_set& borrows) -> loan_set {
-        constexpr u32 BEHIND_PART{1U << 15U};
+    [[nodiscard]] auto behind(inst_id at, const loan_set& borrows, bool in_frame = false)
+        -> loan_set {
+        const u32     BEHIND_PART{(1U << 15U) | (in_frame ? 1U << 14U : 0U)};
         loan_set      out;
         for (const auto id : borrows) {
             const auto lent{loans_[id]};
@@ -6638,6 +7009,13 @@ class borrow_check {
             std::ranges::move(std::move(loans), std::back_inserter(walked_loans));
         }
 
+        // A generator holds what it is suspended with from its first turn on
+        loan_set run_on;
+        for (const auto& walks : resumed) { add_loans(run_on, all_of(walks)); }
+        const auto frames{frames_in(run_on)};
+        run_together(inst, frames, run_on);
+        for (const auto which : frames) { walked_loans.emplace_back(deferred_[which].held); }
+
         // What it walks over again may be with threads that an earlier run gave it to
         for (usize i{0}; i < iterables.size(); ++i) {
             const auto type{type_of(iterables[i])};
@@ -6654,21 +7032,30 @@ class borrow_check {
         captured_from_.emplace_back<capture_source>(
             {.from = {iterables.begin(), iterables.end()}, .iterates = true, .items = items});
         loan_set waited;
+        // Running what it walks on may end what it held, which each turn does anew
+        flow_state begun;
         while (true) {
             const auto lost{lost_verdicts_.size()};
             if (head) { head->waited.clear(); }
-            if (!later_.empty()) {
-                state_ = std::move(*head);
+            begun = head;
+            if (begun && (!later_.empty() || !deferred_.empty())) {
+                state_ = std::move(*begun);
                 // Each turn runs a generator on, and nothing else that it walks
                 for (const auto& walks : resumed) {
                     const auto own{all_of(walks)};
+                    // What it is suspended with is its own as well
+                    auto kept{own};
+                    add_loans(kept, all_of(walked_loans));
                     for (const auto id : own) {
-                        if (later_.contains(id)) { invalidate_lent(inst, id, own); }
+                        if (later_.contains(id)) { invalidate_lent(inst, id, kept); }
                     }
                 }
-                head = std::move(state_);
+                auto own{run_on};
+                add_loans(own, all_of(walked_loans));
+                run_together(inst, frames, own);
+                begun = std::move(state_);
             }
-            auto last{walk(body, head).state};
+            auto last{walk(body, begun).state};
             last = merge(std::move(last), take(repeats_, inst).state);
             // The next turn reads what it walks over again
             if (last) {
@@ -6682,6 +7069,7 @@ class borrow_check {
             if (next == head && lost == lost_verdicts_.size()) { break; }
             head = std::move(next);
         }
+        head = std::move(begun);
         if (head) {
             state_ = std::move(*head);
             end_lending(shared_by(waited, drained));
@@ -7128,6 +7516,14 @@ class borrow_check {
     ankerl::unordered_dense::map<inst_id, usize> params_;
     // Each loan by the instruction that lends, and which of its parts
     ankerl::unordered_dense::map<u64, u32> loan_ids_;
+    // The calls that made a frame, and those of them that ran in the call being checked
+    std::vector<deferred_call> deferred_;
+    std::vector<usize>         ran_;
+    // The loans that each stand for a frame
+    ankerl::unordered_dense::set<u32>                                     frames_;
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, bool> frame_types_;
+    // The outcomes that each `.await` made known
+    ankerl::unordered_dense::map<inst_id, std::array<stdx::option<u32>, 2>> awaited_;
     // What is left in a field where the call that would have refilled it failed
     ankerl::unordered_dense::map<u32, u32> left_;
     ankerl::unordered_dense::set<u32>      left_in_;
