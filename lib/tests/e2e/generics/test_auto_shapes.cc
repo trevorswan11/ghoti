@@ -1,6 +1,7 @@
 #include <string>
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -155,6 +156,30 @@ TEST_CASE("Only what `auto` stands for may differ, and a pattern has no size") {
         pub const main = fn(): i32 { let x: [0]u8 = .{}; return @intCast(f(1i32, x)); };
     )",
                           sema::error::ILLEGAL_AUTO_USAGE));
+}
+
+TEST_CASE("`Box([auto]u8)` takes a box of `u8`s of any length") {
+    CHECK(helpers::compile_and_run(R"(
+        const Box = fn(comptime T: type): type { return struct { v: T }; };
+        const last = fn(b: Box([auto]u8)): i32 { return b.v[b.v.len - 1]; };
+        pub const main = fn(): i32 {
+            let two: Box([2]u8) = .{ .v = .{ 3, 9 } };
+            let three: Box([3]u8) = .{ .v = .{ 1, 2, 4 } };
+            return last(two) * 10 + last(three);
+        };
+    )") == 94);
+}
+
+TEST_CASE("Only a plain `auto` stands for how many there are") {
+    const std::string_view shape{GENERATE("@Vector(Box(auto), auto)", "[Box(auto)]u8")};
+    CAPTURE(shape);
+    CHECK(helpers::raised(
+        fmt::format("const Box = fn(comptime T: type): type {{ return struct {{ v: T }}; }};"
+                    "const f = fn(v: {}): i32 {{ _ = v; return 1; }};"
+                    "pub const main = fn(): i32 {{ let v: @Vector(4, u8) = @splat(1); return "
+                    "f(v); }};",
+                    shape),
+        sema::error::TYPE_USED_AS_VALUE));
 }
 
 } // namespace ghoti::tests

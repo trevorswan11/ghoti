@@ -547,7 +547,8 @@ auto type_checks::array_length(ref len_ref, const source& src) -> result<types::
     const auto len{TRY(known)};
     if (const auto written{a_.comptime_value(len)};
         a_.reads_pattern_ && written && a_.comp_.constants().is_type(*written) &&
-        a_.comp_.constants().type_at(*written).get_kind() == types::type_kind::AUTO) {
+        a_.comp_.constants().type_at(*written).get_kind() == types::type_kind::AUTO &&
+        !a_.comp_.constants().type_at(*written).get_data().is<types::ctor_pattern>()) {
         return types::element_count::any();
     }
     auto&      usize_type{a_.builtin(types::type_kind::USIZE)};
