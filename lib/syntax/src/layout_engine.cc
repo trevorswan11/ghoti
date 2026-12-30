@@ -250,6 +250,13 @@ auto layout_engine::lay_out(layout_state& state,
                 }
 
                 const auto inner{static_cast<u16>(indent_cols + indent_spaces_)};
+                // A chain of calls breaks before each of them where it is, rather than move
+                const auto chain{doc_manager_[a.value].as_opt<docs::chain>()};
+                if (chain && fits_broken(*chain, current_width + 1, inner, stack)) {
+                    space();
+                    stack.emplace_back(chain->broken, indent_cols, layout_mode::FLAT);
+                    return;
+                }
                 if (fits(inner, a.value, stack)) {
                     break_line(inner);
                     stack.emplace_back(a.value, inner, layout_mode::FLAT);
@@ -258,6 +265,16 @@ auto layout_engine::lay_out(layout_state& state,
 
                 space();
                 stack.emplace_back(a.value, indent_cols, mode);
+            },
+            [&](const docs::chain& c) {
+                const auto inner{static_cast<u16>(indent_cols + indent_spaces_)};
+                if (fits(current_width, c.plain, stack)) {
+                    stack.emplace_back(c.plain, indent_cols, layout_mode::FLAT);
+                } else if (fits_broken(c, current_width, inner, stack)) {
+                    stack.emplace_back(c.broken, indent_cols, layout_mode::FLAT);
+                } else {
+                    stack.emplace_back(c.plain, indent_cols, mode);
+                }
             },
             [&](docs::hug h) {
                 // Hugging needs its first line to fit
@@ -294,6 +311,20 @@ auto layout_engine::stays_flat(const layout_state& state, doc_id child, u16 inde
     lay_out(simulated, state.stack.size(), discard, true);
     recording_ = recording;
     return simulated.lines == 0;
+}
+
+auto layout_engine::fits_broken(const docs::chain&              chain,
+                                u32                             current_width,
+                                u16                             inner,
+                                gsl::span<const layout_command> rest) const noexcept -> bool {
+    auto head_left{static_cast<i64>(max_width_) - static_cast<i64>(current_width)};
+    if (!measure(chain.head, head_left)) { return false; }
+    const auto links{gsl::span{chain.links}};
+    return fits(inner, links.back(), rest) &&
+           std::ranges::all_of(links.first(links.size() - 1), [&](doc_id link) {
+               auto left{static_cast<i64>(max_width_) - static_cast<i64>(inner)};
+               return measure(link, left);
+           });
 }
 
 auto layout_engine::fits(u32                             current_width,
@@ -426,7 +457,16 @@ auto layout_engine::measure_line(gsl::span<const layout_command> base,
                     !never_flat(a.value)) {
                     return true;
                 }
+                // One that breaks before its calls ends this line after its head
+                const auto chain{doc_manager_[a.value].as_opt<docs::chain>()};
+                if (rule != line_rule::FLAT && chain && !fits_flat(a.value)) {
+                    return measure(chain->head, width_left);
+                }
                 push(a.value, mode);
+                return stdx::none;
+            },
+            [&](const docs::chain& c) -> stdx::option<bool> {
+                push(c.plain, mode);
                 return stdx::none;
             },
             [&](docs::hug h) -> stdx::option<bool> {
@@ -499,6 +539,7 @@ auto layout_engine::measure_until_break(doc_id      doc,
             if (const auto done{consumed(1)}) { return done; }
             return measure_until_break(a.value, mode, width_left);
         },
+        [&](const docs::chain& c) { return measure_until_break(c.plain, mode, width_left); },
         [&](docs::hug h) -> stdx::option<bool> {
             if (h.head) {
                 if (const auto done{measure_until_break(*h.head, mode, width_left)}) {
@@ -547,6 +588,7 @@ auto layout_engine::measure(doc_id doc, i64& width_left) const noexcept -> bool 
             width_left -= 1;
             return width_left >= 0 && measure(a.value, width_left);
         },
+        [&](const docs::chain& c) { return measure(c.plain, width_left); },
         [&](docs::hug h) {
             return (!h.head || measure(*h.head, width_left)) && measure(h.hugged, width_left);
         });

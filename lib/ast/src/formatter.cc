@@ -273,8 +273,29 @@ auto formatter::consume_remaining_comments() -> syntax::doc_id {
     return doc_manager_.concat(std::move(docs));
 }
 
+auto formatter::first_line(node_id expr) const -> usize {
+    while (ast_.paren_depth_of(expr) == 0) {
+        if (const auto call{ast_.get_as_opt<call_expr>(expr)}; call && !call->modifier) {
+            expr = node_id{call->function};
+        } else if (const auto dot{ast_.get_as_opt<dot_expr>(expr)}) {
+            expr = node_id{dot->object};
+        } else if (const auto index{ast_.get_as_opt<index_expr>(expr)}) {
+            expr = node_id{index->array};
+        } else if (const auto unwrap{ast_.get_as_opt<unwrap_expr>(expr)}) {
+            expr = node_id{unwrap->operand};
+        } else if (const auto await{ast_.get_as_opt<await_expr>(expr)}) {
+            expr = node_id{await->operand};
+        } else if (const auto binary{ast_.get_as_opt<binary_expr>(expr)}) {
+            expr = node_id{binary->lhs};
+        } else {
+            break;
+        }
+    }
+    return ast_.location_of(expr).line;
+}
+
 auto formatter::consume_operator_comment(usize operator_line, node_id rhs) -> syntax::doc_id {
-    if (ast_.location_of(rhs).line <= operator_line) { return doc_manager_.nil(); }
+    if (first_line(rhs) <= operator_line) { return doc_manager_.nil(); }
     return consume_trailing_comment(operator_line);
 }
 
@@ -680,13 +701,14 @@ auto formatter::is_function_or_aggregate_node(node_id id) const -> bool {
 
 auto formatter::alternatives_head(std::vector<syntax::doc_id>  alternatives,
                                   list_break                   force_break,
-                                  stdx::option<syntax::doc_id> guard) -> syntax::doc_id {
+                                  stdx::option<syntax::doc_id> guard,
+                                  std::string_view             arrow) -> syntax::doc_id {
     const auto guard_clause{
         guard ? doc_manager_.concat({doc_manager_.text("if "), *guard, doc_manager_.text(" ")})
               : doc_manager_.nil()};
     if (alternatives.size() == 1) {
         return doc_manager_.concat(
-            {alternatives.front(), doc_manager_.text(" "), guard_clause, doc_manager_.text("=> ")});
+            {alternatives.front(), doc_manager_.text(" "), guard_clause, doc_manager_.text(arrow)});
     }
 
     // `a, b, c => ` when it fits on one line, else one alternative per line and `=>` on its own
@@ -703,7 +725,7 @@ auto formatter::alternatives_head(std::vector<syntax::doc_id>  alternatives,
             false,
             guard ? stdx::option<syntax::written_list>{} : force_break.list),
         guard_clause,
-        doc_manager_.text("=> "),
+        doc_manager_.text(arrow),
     });
 }
 
@@ -1490,6 +1512,21 @@ auto formatter::decl_prefix(const decl_stmt& node) -> syntax::doc_id {
     return doc_manager_.concat(std::move(parts));
 }
 
+auto formatter::is_assignment(node_id stmt) const -> bool {
+    const auto expr{ast_.get_as_opt<expr_stmt>(stmt)};
+    return expr && node_id{expr->expression}.get_kind() == node_kind::ASSIGNMENT_EXPRESSION;
+}
+
+auto formatter::moved_body(stdx::option<node_id> owner, node_id stmt) -> syntax::doc_id {
+    const auto body{tail_clause(owner, stmt)};
+    // An assignment split around its `=` hides where the body starts, so it always moves first
+    if (is_assignment(stmt) && !doc_manager_.contains_hard_break(body)) {
+        return doc_manager_.group(
+            doc_manager_.nest(doc_manager_.concat({doc_manager_.line(), body})));
+    }
+    return doc_manager_.assigned(body);
+}
+
 auto formatter::tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax::doc_id {
     // Expression bodies omit `;` unless needed to delimit trailing tokens (e.g. `...1; and b`)
     if (const auto expr{ast_.get_as_opt<expr_stmt>(stmt)}) {
@@ -1500,7 +1537,7 @@ auto formatter::tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax
               label_body_->get_index() == owner->get_index()))) {
             return format(stmt);
         }
-        return format(expr->expression);
+        return chained(format(expr->expression));
     }
 
     // Jumps keep their own end outside statements (like in types), and match arms skip it
@@ -1509,7 +1546,7 @@ auto formatter::tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax
         return doc_manager_.concat({
             doc_manager_.text("return"),
             ret->expression
-                ? doc_manager_.concat({doc_manager_.text(" "), format(*ret->expression)})
+                ? doc_manager_.concat({doc_manager_.text(" "), chained(format(*ret->expression))})
                 : doc_manager_.nil(),
         });
     }
@@ -1557,7 +1594,7 @@ auto formatter::visit(node_id id, const array_expr& node) -> syntax::doc_id {
     auto items{format_commented_items(
         node.items.size(),
         ast_.end_location_of(id).line,
-        [&](usize i) { return ast_.location_of(node.items[i]).line; },
+        [&](usize i) { return first_line(node_id{node.items[i]}); },
         [&](usize i) { return ast_.end_location_of(node.items[i]).line; },
         [&](usize i) { return format(node.items[i]); })};
     head.emplace_back(commented_delimited(
@@ -1675,12 +1712,17 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
             return end ? ast_.end_location_of(lead_id).line : ast_.location_of(lead_id).line;
         }
         return node.arguments[i - lead].visit(
+            [&](expr_handle h) {
+                return end ? ast_.end_location_of(h).line : first_line(node_id{h});
+            },
             [&](auto h) { return end ? ast_.end_location_of(h).line : ast_.location_of(h).line; });
     }};
     const auto render_arg{[&](usize i) -> syntax::doc_id {
         if (i < lead) { return i == 0 ? format(*node.modifier) : format(node.function); }
         const auto idx{i - lead};
         auto       rendered{node.arguments[idx].visit([&](auto h) { return format(h); })};
+        // A lone argument stays against its parentheses
+        if (node.arguments.size() > 1) { rendered = chained(rendered); }
         // `f(rest...)`: this argument was written with a trailing pack-expansion `...`.
         if (idx < node.pack_expansions.size() && node.pack_expansions[idx]) {
             rendered = doc_manager_.concat({rendered, doc_manager_.text("...")});
@@ -1700,15 +1742,120 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
     const auto last{lead + node.arguments.size() > 1 && !written(node.args_force_break)
                         ? node.arguments.back().as_opt<expr_handle>()
                         : stdx::none};
-    return call_arguments(callee,
-                          std::move(args),
-                          {
-                              .lone_aggregate = lone && ends_with_aggregate(*lone),
-                              .lone_bracket   = lone && opens_bracket(*lone),
-                              .last_aggregate = last && ends_with_aggregate(*last),
-                          },
-                          true,
-                          written(node.args_force_break));
+    const call_hug hug{
+        .lone_aggregate = lone && ends_with_aggregate(*lone),
+        .lone_bracket   = lone && opens_bracket(*lone),
+        .last_aggregate = last && ends_with_aggregate(*last),
+    };
+    const auto breaks{written(node.args_force_break)};
+    auto       chain{chain_of(callee)};
+    const auto member{ast_.get_as_opt<dot_expr>(node_id{node.function})};
+    if (!member || chain.tail == doc_manager_.nil()) {
+        return call_arguments(callee, std::move(args), hug, true, breaks);
+    }
+
+    const auto link{call_arguments(chain.tail, args, hug, true, breaks)};
+    chain.tail = doc_manager_.nil();
+    const bool commented{std::exchange(chain.tail_commented, false)};
+    if (chain.links.empty() && !commented && joins_head(*member)) {
+        chain.head = doc_manager_.concat({chain.head, link});
+    } else {
+        chain.links.emplace_back(link);
+    }
+    return keep_chain(std::move(chain), call_arguments(callee, std::move(args), hug, true, breaks));
+}
+
+auto formatter::chain_of(syntax::doc_id doc) const -> call_chain {
+    const auto found{chains_.find(doc)};
+    if (found != chains_.end()) { return found->second; }
+    return {.head = doc, .links = {}, .tail = doc_manager_.nil()};
+}
+
+auto formatter::keep_chain(call_chain chain, syntax::doc_id plain) -> syntax::doc_id {
+    auto doc{plain};
+    if (chain.commented) {
+        std::vector<syntax::doc_id> under;
+        for (const auto link : chain.links) {
+            under.emplace_back(doc_manager_.hard_line());
+            under.emplace_back(link);
+        }
+        // What isn't called yet goes on the last line, unless a comment ends that
+        if (chain.tail_commented) { under.emplace_back(doc_manager_.hard_line()); }
+        under.emplace_back(chain.tail);
+        doc = doc_manager_.concat(
+            {chain.head, doc_manager_.nest(doc_manager_.concat(std::move(under)))});
+    }
+    chains_.insert_or_assign(doc, std::move(chain));
+    return doc;
+}
+
+auto formatter::with_suffix(syntax::doc_id plain, syntax::doc_id object, syntax::doc_id suffix)
+    -> syntax::doc_id {
+    auto  chain{chain_of(object)};
+    auto& last{chain.tail != doc_manager_.nil() ? chain.tail
+               : chain.links.empty()            ? chain.head
+                                                : chain.links.back()};
+    last = doc_manager_.concat({last, suffix});
+    return keep_chain(std::move(chain), plain);
+}
+
+auto formatter::joins_head(const dot_expr& callee) -> bool {
+    const auto name_of{[&](node_id id) -> std::string_view {
+        if (const auto name{ast_.get_as_opt<identifier_expr>(id)}) { return name->name; }
+        if (const auto dot{ast_.get_as_opt<dot_expr>(id)}) {
+            return ast_.get_as<identifier_expr>(dot->member).name;
+        }
+        return {};
+    }};
+    const auto names_type{[](std::string_view name) {
+        return !name.empty() && name.front() >= 'A' && name.front() <= 'Z' &&
+               std::ranges::any_of(name, [](char c) { return c >= 'a' && c <= 'z'; });
+    }};
+    // `Box(u8).new(a)` and `std.Box(u8)` name a type or make one
+    const node_id object{callee.object};
+    if (names_type(ast_.get_as<identifier_expr>(callee.member).name) ||
+        names_type(name_of(object))) {
+        return true;
+    }
+    if (const auto call{ast_.get_as_opt<call_expr>(object)}) {
+        const node_id made{call->function};
+        return made.get_builtin().has_value() || names_type(name_of(made));
+    }
+
+    // A name no longer than an indent leaves nothing for the calls to line up under
+    if (const auto name{ast_.get_as_opt<identifier_expr>(object)};
+        name && name->name.size() <= indent_spaces_) {
+        return true;
+    }
+
+    // A function of a module, as `std.mem.find` is
+    auto at{object};
+    while (const auto dot{ast_.get_as_opt<dot_expr>(at)}) {
+        const auto name{name_of(at)};
+        if (name.empty() || name.front() < 'a' || name.front() > 'z') { return false; }
+        at = node_id{dot->object};
+    }
+    const auto root{ast_.get_as_opt<identifier_expr>(at)};
+    if (!root) { return false; }
+    if (!imported_) {
+        imported_.emplace();
+        for (const auto id : ast_.nodes_of<import_stmt>()) {
+            if (const auto named{ast_.get_as<import_stmt>(id).get_name(ast_)}) {
+                imported_->insert(named->second);
+            }
+        }
+    }
+    return imported_->contains(root->name);
+}
+
+auto formatter::chained(syntax::doc_id doc) -> syntax::doc_id {
+    const auto found{chains_.find(doc)};
+    if (found == chains_.end() || found->second.commented || found->second.links.size() < 2) {
+        return doc;
+    }
+    auto chain{found->second};
+    chain.links.back() = doc_manager_.concat({chain.links.back(), chain.tail});
+    return doc_manager_.chain(doc, chain.head, std::move(chain.links));
 }
 
 auto formatter::call_arguments(syntax::doc_id  callee,
@@ -2081,9 +2228,11 @@ auto formatter::visit(node_id id, const if_expr& node) -> syntax::doc_id {
                 consume_leading_comments(ast_.location_of(n.consequence).line, false)};
             head.emplace_back(doc_manager_.group(doc_manager_.nest(
                 doc_manager_.concat({doc_manager_.line(), leading, format(n.consequence)}))));
-        } else {
+        } else if (n.alternate || ast_.get_as_opt<block_stmt>(n.consequence)) {
             head.emplace_back(doc_manager_.text(" "));
             head.emplace_back(n.alternate ? format(n.consequence) : tail_clause(id, n.consequence));
+        } else {
+            head.emplace_back(moved_body(id, n.consequence));
         }
         return doc_manager_.concat(std::move(head));
     }};
@@ -2130,6 +2279,9 @@ auto formatter::visit(node_id id, const if_expr& node) -> syntax::doc_id {
             push_arm(doc_manager_.concat({doc_manager_.text("else "), head_clause(*next)}),
                      next->consequence);
             cur = next.get();
+        } else if (is_assignment(alt) && !cur->else_capture) {
+            push_arm(doc_manager_.concat({doc_manager_.text("else"), moved_body(id, alt)}), alt);
+            break;
         } else {
             push_arm(
                 doc_manager_.concat({doc_manager_.text("else "),
@@ -2166,10 +2318,10 @@ auto formatter::visit(node_id id, const if_expr& node) -> syntax::doc_id {
 }
 
 auto formatter::visit(node_id, const index_expr& node) -> syntax::doc_id {
-    return doc_manager_.concat({operand(node_id{node.array}),
-                                doc_manager_.text("["),
-                                format(node.index),
-                                doc_manager_.text("]")});
+    const auto array{operand(node_id{node.array})};
+    const auto index{
+        doc_manager_.concat({doc_manager_.text("["), format(node.index), doc_manager_.text("]")})};
+    return with_suffix(doc_manager_.concat({array, index}), array, index);
 }
 
 auto formatter::visit(node_id, const infinite_loop_expr& node) -> syntax::doc_id {
@@ -2184,7 +2336,7 @@ auto formatter::visit(node_id id, const assignment_expr& node) -> syntax::doc_id
         return doc_manager_.concat({lhs,
                                     doc_manager_.text(" "),
                                     doc_manager_.text(operator_spelling(id.get_token_type())),
-                                    doc_manager_.assigned(format(node.rhs))});
+                                    doc_manager_.assigned(chained(format(node.rhs)))});
     }
     return doc_manager_.group(
         doc_manager_.concat({
@@ -2286,10 +2438,43 @@ auto formatter::member_name(identifier_handle member) -> syntax::doc_id {
 }
 
 auto formatter::visit(node_id id, const dot_expr& node) -> syntax::doc_id {
-    return with_region_args(doc_manager_.concat({member_object(node_id{node.object}),
-                                                 doc_manager_.text("."),
-                                                 member_name(node.member)}),
-                            ast_.region_args_of(id));
+    const node_id object_id{node.object};
+    const auto    object{member_object(object_id)};
+    // A comment between the two ends the object's line, or has lines of its own
+    const auto end_line{ast_.end_location_of(object_id).line};
+    const auto member_line{ast_.location_of(node.member).line};
+    const bool apart{member_line > end_line && ast_.region_args_of(id).empty()};
+    const auto trailing{apart ? consume_trailing_comment(end_line) : doc_manager_.nil()};
+    const auto leading{apart ? consume_leading_comments(member_line, false) : doc_manager_.nil()};
+    const auto member{doc_manager_.concat({doc_manager_.text("."), member_name(node.member)})};
+    const auto plain{doc_manager_.concat({object, member})};
+    if (!ast_.region_args_of(id).empty()) {
+        return with_region_args(plain, ast_.region_args_of(id));
+    }
+
+    auto       chain{chain_of(object)};
+    const bool heads{chain.links.empty() && !chain.tail_commented};
+    if (trailing != doc_manager_.nil() || leading != doc_manager_.nil()) {
+        if (heads) {
+            chain.head = doc_manager_.concat({chain.head, chain.tail});
+        } else if (chain.tail_commented) {
+            chain.links.emplace_back(chain.tail);
+        } else {
+            chain.links.back() = doc_manager_.concat({chain.links.back(), chain.tail});
+        }
+        auto& before{chain.links.empty() ? chain.head : chain.links.back()};
+        before               = doc_manager_.concat({before, trailing});
+        chain.tail           = doc_manager_.concat({leading, member});
+        chain.tail_commented = true;
+        chain.commented      = true;
+    } else if (heads) {
+        // Fields before the first call are part of what it is called on
+        chain.head = doc_manager_.concat({chain.head, chain.tail});
+        chain.tail = member;
+    } else {
+        chain.tail = doc_manager_.concat({chain.tail, member});
+    }
+    return keep_chain(std::move(chain), plain);
 }
 
 auto formatter::visit(node_id id, const range_expr& node) -> syntax::doc_id {
@@ -2314,7 +2499,7 @@ auto formatter::visit(node_id id, const initializer_expr& node) -> syntax::doc_i
         ast_.end_location_of(id).line,
         [&](usize i) {
             return inits[i].member ? ast_.location_of(*inits[i].member).line
-                                   : ast_.location_of(inits[i].value).line;
+                                   : first_line(node_id{inits[i].value});
         },
         [&](usize i) { return ast_.end_location_of(inits[i].value).line; },
         [&](usize i) {
@@ -2375,9 +2560,11 @@ auto formatter::visit(node_id id, const match_expr& node) -> syntax::doc_id {
                     : format(pattern));
         }
         const auto guard{arm.guard ? stdx::option<syntax::doc_id>{format(*arm.guard)} : stdx::none};
-        parts.emplace_back(
-            alternatives_head(std::move(pattern_docs), written(arm.force_break), guard));
-        parts.emplace_back(tail_clause(stdx::none, arm.dispatch));
+        const bool moves{is_assignment(arm.dispatch)};
+        parts.emplace_back(alternatives_head(
+            std::move(pattern_docs), written(arm.force_break), guard, moves ? "=>" : "=> "));
+        parts.emplace_back(moves ? moved_body(stdx::none, arm.dispatch)
+                                 : tail_clause(stdx::none, arm.dispatch));
 
         const auto end_line{ast_.end_location_of(arm.dispatch).line};
         auto       arm_doc{doc_manager_.concat(std::move(parts))};
@@ -2467,12 +2654,15 @@ auto formatter::visit(node_id id, const unary_expr& node) -> syntax::doc_id {
 }
 
 auto formatter::visit(node_id id, const unwrap_expr& node) -> syntax::doc_id {
-    return doc_manager_.concat(
-        {operand(node.operand), doc_manager_.text(operator_spelling(id.get_token_type()))});
+    const auto value{operand(node.operand)};
+    const auto op{doc_manager_.text(operator_spelling(id.get_token_type()))};
+    return with_suffix(doc_manager_.concat({value, op}), value, op);
 }
 
 auto formatter::visit(node_id, const await_expr& node) -> syntax::doc_id {
-    return doc_manager_.concat({operand(node.operand), doc_manager_.text(".await")});
+    const auto value{operand(node.operand)};
+    const auto await{doc_manager_.text(".await")};
+    return with_suffix(doc_manager_.concat({value, await}), value, await);
 }
 
 auto formatter::visit(node_id, const with_expr& node) -> syntax::doc_id {
@@ -2499,7 +2689,7 @@ auto formatter::visit(node_id, const implicit_access_expr& node) -> syntax::doc_
 
 auto formatter::assigned_value(usize operator_line, node_id value) -> syntax::doc_id {
     const auto comment{consume_operator_comment(operator_line, value)};
-    const auto value_doc{format(value)};
+    const auto value_doc{chained(format(value))};
     if (comment != doc_manager_.nil()) {
         return doc_manager_.concat({doc_manager_.text(" ="),
                                     doc_manager_.nest(doc_manager_.concat(
@@ -2793,9 +2983,10 @@ auto formatter::visit(node_id, const break_stmt& node) -> syntax::doc_id {
         node.label ? doc_manager_.concat({doc_manager_.text(" :"), format(*node.label)})
                    : doc_manager_.nil(),
         node.expression
-            ? doc_manager_.concat({doc_manager_.text(" "),
-                                   format_before_semicolon(
-                                       *node.expression, [&] { return format(*node.expression); })})
+            ? doc_manager_.concat(
+                  {doc_manager_.text(" "),
+                   format_before_semicolon(*node.expression,
+                                           [&] { return chained(format(*node.expression)); })})
             : doc_manager_.nil(),
         doc_manager_.text(";"),
     });
@@ -2864,14 +3055,14 @@ auto formatter::visit(node_id, const errdefer_stmt& node) -> syntax::doc_id {
 auto formatter::visit(node_id, const discard_stmt& node) -> syntax::doc_id {
     return doc_manager_.concat(
         {doc_manager_.text("_ = "),
-         format_before_semicolon(node.discarded, [&] { return format(node.discarded); }),
+         format_before_semicolon(node.discarded, [&] { return chained(format(node.discarded)); }),
          doc_manager_.text(";")});
 }
 
 auto formatter::visit(node_id, const expr_stmt& node) -> syntax::doc_id {
-    if (!node.terminated) { return format(node.expression); }
+    if (!node.terminated) { return chained(format(node.expression)); }
     return doc_manager_.concat(
-        {format_before_semicolon(node.expression, [&] { return format(node.expression); }),
+        {format_before_semicolon(node.expression, [&] { return chained(format(node.expression)); }),
          doc_manager_.text(";")});
 }
 
@@ -2900,9 +3091,10 @@ auto formatter::visit(node_id, const return_stmt& node) -> syntax::doc_id {
     return doc_manager_.concat({
         doc_manager_.text("return"),
         node.expression
-            ? doc_manager_.concat({doc_manager_.text(" "),
-                                   format_before_semicolon(
-                                       *node.expression, [&] { return format(*node.expression); })})
+            ? doc_manager_.concat(
+                  {doc_manager_.text(" "),
+                   format_before_semicolon(*node.expression,
+                                           [&] { return chained(format(*node.expression)); })})
             : doc_manager_.nil(),
         doc_manager_.text(";"),
     });
@@ -2911,7 +3103,7 @@ auto formatter::visit(node_id, const return_stmt& node) -> syntax::doc_id {
 auto formatter::visit(node_id, const yield_stmt& node) -> syntax::doc_id {
     return doc_manager_.concat({
         doc_manager_.text("yield "),
-        format_before_semicolon(node.value, [&] { return format(node.value); }),
+        format_before_semicolon(node.value, [&] { return chained(format(node.value)); }),
         doc_manager_.text(";"),
     });
 }

@@ -2758,3 +2758,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - An error in a method of a type made by a type constructor notes the call that led to it, as one in a generic function does
 - Dropping, comparing, hashing, cloning and printing a tagged union looks at its tag rather than its variant's name
 - Fixed: a destructuring that names a field its value doesn't have reported it twice
+- `ghoti fmt` breaks a chain of calls that is too long before each call, as `a.b(x).c(y)`, where every call fits on a line of its own. A comment in a chain stays where it is
+- `ghoti fmt` moves the body of an `if` without braces under it when the two don't fit on one line, and an assignment in a `match` arm likewise, before splitting it

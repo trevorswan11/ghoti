@@ -102,6 +102,14 @@ struct assigned {
     doc_id value;
 };
 
+// `a.b(x).c(y)`, on one line, or with each call on a line of its own when every one fits there
+struct chain {
+    doc_id              plain;
+    doc_id              broken; // `head`, then each of `links` on a new line
+    doc_id              head;
+    std::vector<doc_id> links;
+};
+
 // `f(g(` on one line with `g`'s arguments below, or `f(` with `g(...)` on a new line
 struct hug {
     doc_id hugged;   // Active when the first line fits
@@ -125,6 +133,7 @@ using doc_t = stdx::variant<docs::text,
                             docs::verbatim,
                             docs::fill,
                             docs::assigned,
+                            docs::chain,
                             docs::hug>;
 
 class doc_manager {
@@ -186,6 +195,11 @@ class doc_manager {
                             std::vector<stdx::option<syntax::doc_id>> heads) -> syntax::doc_id;
     // A value placed after an `=`, with the space or line break before it
     [[nodiscard]] auto assigned(syntax::doc_id value) -> syntax::doc_id;
+
+    // `plain`, or `head` with each of `links` on a line under it
+    [[nodiscard]] auto chain(syntax::doc_id              plain,
+                             syntax::doc_id              head,
+                             std::vector<syntax::doc_id> links) -> syntax::doc_id;
 
     // Whether `id` always ends in a hard line break, like a `\` multiline string does
     [[nodiscard]] auto ends_with_hard_line(syntax::doc_id id) const noexcept -> bool;

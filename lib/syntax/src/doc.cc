@@ -65,6 +65,16 @@ auto doc_manager::fill(std::vector<doc_id> parts, std::vector<stdx::option<doc_i
 
 auto doc_manager::assigned(doc_id value) -> doc_id { return add<docs::assigned>(value); }
 
+auto doc_manager::chain(doc_id plain, doc_id head, std::vector<doc_id> links) -> doc_id {
+    std::vector<doc_id> under;
+    for (const auto link : links) {
+        under.emplace_back(hard_line());
+        under.emplace_back(link);
+    }
+    const auto broken{concat({head, nest(concat(std::move(under)))})};
+    return add<docs::chain>(plain, broken, head, std::move(links));
+}
+
 auto doc_manager::verbatim(std::string_view source_lines) -> doc_id {
     return add<docs::verbatim>(source_lines);
 }
@@ -98,6 +108,7 @@ auto doc_manager::ends_with_hard_line(doc_id id) const noexcept -> bool {
         [&](docs::group g) { return ends_with_hard_line(g.child); },
         [&](docs::align a) { return ends_with_hard_line(a.child); },
         [&](docs::assigned a) { return ends_with_hard_line(a.value); },
+        [&](const docs::chain& c) { return ends_with_hard_line(c.plain); },
         [&](docs::hug h) { return ends_with_hard_line(h.hugged); },
         [&](const docs::fill& f) { return ends_with_hard_line(f.parts.back()); },
         [&](docs::hard_line) { return true; },
@@ -153,6 +164,7 @@ auto doc_manager::contains_hard_break(doc_id id, bool nested) const noexcept -> 
                 f.parts, [&](doc_id part) { return contains_hard_break(part, nested); });
         },
         [&](docs::assigned a) { return contains_hard_break(a.value, nested); },
+        [&](const docs::chain& c) { return contains_hard_break(c.plain, nested); },
         [&](docs::hug h) {
             return (h.head && contains_hard_break(*h.head, nested)) ||
                    contains_hard_break(h.hugged, nested);

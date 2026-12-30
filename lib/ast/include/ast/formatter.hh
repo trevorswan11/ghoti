@@ -209,8 +209,8 @@ class formatter {
     // `a, b, c => ` heading a match or `@cfgValue` arm, `force_break` from a trailing comma
     [[nodiscard]] auto alternatives_head(std::vector<syntax::doc_id>  alternatives,
                                          list_break                   force_break,
-                                         stdx::option<syntax::doc_id> guard = stdx::none)
-        -> syntax::doc_id;
+                                         stdx::option<syntax::doc_id> guard = stdx::none,
+                                         std::string_view arrow = "=> ") -> syntax::doc_id;
     // `@cfg (pred) ` before an arm, or ` else ` / ` else @cfg (pred) ` after the first
     [[nodiscard]] auto cfg_arm_head(bool first, const stdx::option<expr_handle>& predicate)
         -> syntax::doc_id;
@@ -229,6 +229,31 @@ class formatter {
     // Keeps `@[...]` beside `head` when both fit on one line, otherwise puts it on its own line
     [[nodiscard]] auto with_attributes(const stdx::option<attribute_list>& attributes,
                                        syntax::doc_id                      head) -> syntax::doc_id;
+    // A run of calls on one value, `a.b(x).c(y)`, taken apart where its lines may break
+    struct call_chain {
+        syntax::doc_id              head;  // What the first of them is called on
+        std::vector<syntax::doc_id> links; // `.b(x)`, with any `?`, `!` or `[i]` after it
+        syntax::doc_id              tail;  // `.c` not called yet, nil for none
+        // Whether a comment stands before `tail`, or before any link, which keeps it on its line
+        bool tail_commented{false};
+        bool commented{false};
+    };
+    // The calls `doc` was built from, `doc` itself being all there is to one that isn't a chain
+    [[nodiscard]] auto chain_of(syntax::doc_id doc) const -> call_chain;
+    // `chain` as one doc, `plain` unless a comment in it has to end a line
+    [[nodiscard]] auto keep_chain(call_chain chain, syntax::doc_id plain) -> syntax::doc_id;
+    // `plain`, which is the chain `object` and then `suffix`
+    [[nodiscard]] auto with_suffix(syntax::doc_id plain,
+                                   syntax::doc_id object,
+                                   syntax::doc_id suffix) -> syntax::doc_id;
+    // Whether `callee`, the first called in a chain, reads as one name with what it is called on
+    [[nodiscard]] auto joins_head(const dot_expr& callee) -> bool;
+    // `doc`, free to break before each of its calls when they are a chain
+    [[nodiscard]] auto chained(syntax::doc_id doc) -> syntax::doc_id;
+    // The body `stmt` of `owner`'s head, which moves to its own line before it splits
+    [[nodiscard]] auto moved_body(stdx::option<node_id> owner, node_id stmt) -> syntax::doc_id;
+    // Whether `stmt` is an assignment that may split between its `=` and its value's end
+    [[nodiscard]] auto is_assignment(node_id stmt) const -> bool;
     // Statement bodies ending `owner` or match arms defer `;` to any enclosing statement
     [[nodiscard]] auto tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax::doc_id;
     // `doc()` formatted for `expr`, which a `;` follows, so a body ending it leaves that `;` out
@@ -329,6 +354,8 @@ class formatter {
     auto consume_dangling_comments(usize brace_line, stdx::opt_size brace_col = stdx::none)
         -> syntax::doc_id;
     auto consume_remaining_comments() -> syntax::doc_id;
+    // The line `expr` begins on, where a call or a field is placed at what follows its object
+    [[nodiscard]] auto first_line(node_id expr) const -> usize;
     // The comment ending `operator_line` when the operand `rhs` starts below it, as in `a + // c`
     auto consume_operator_comment(usize operator_line, node_id rhs) -> syntax::doc_id;
     // What separates an operator from its operand: `line()`, or the operator's comment and a
@@ -415,6 +442,9 @@ class formatter {
     bool label_wrote_comptime_{false};
     // End of the formatted statement's expression when it emits `;` (bodies defer to it)
     stdx::option<source_location> semicolon_after_{};
+    ankerl::unordered_dense::map<syntax::doc_id, call_chain> chains_;
+    // The names imports bind, once a chain has asked
+    stdx::option<ankerl::unordered_dense::set<std::string_view>> imported_;
     // The end of an `if` this formatter is putting parentheses around
     stdx::option<source_location> closed_after_{};
     // Inside an `impl` head, whose types take no parentheses (`impl 0 .X`)
