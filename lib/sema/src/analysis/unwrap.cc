@@ -339,10 +339,17 @@ auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
         made && drops{a_}.makes_own(*made) && TRY(drops{a_}.needed(*shape->output))) {
         TRY(check_taken_whole(operand_type, *shape->output, src));
     }
+    // An error with no values is never found, so nothing has to take it
+    const bool                never{shape->residual->get_kind() == types::type_kind::NORETURN};
     stdx::option<propagation> propagated;
-    if (propagates) {
+    if (propagates && !never) {
         propagated.emplace(TRY(propagation_for(op, *shape, src)));
-        if (TRY(drops{a_}.needed(*shape->residual))) { a_.residuals_taken_.insert(inst); }
+        // Only the prelude's types give an error of their own up, and a test only reports it
+        const auto owner{a_.comp_.nominal_of(operand_type)};
+        if (owner && a_.comp_.is_prelude_source(*owner->owner) && !propagated->test_failure &&
+            TRY(drops{a_}.needed(*shape->residual))) {
+            a_.residuals_taken_.insert(inst);
+        }
     }
     const auto flow{TRY(emit_flow(operand_ref, op, *shape, src))};
 
@@ -385,6 +392,8 @@ auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
         const auto out{a_.analyze_body(failure)};
         a_.propagations_.pop_back();
         DISCARD(TRY(out));
+    } else if (never) {
+        a_.builder_.emit_unreachable();
     } else {
         TRY(a_.emit_panic(shape->residual->get_kind() == types::type_kind::VOID_
                               ? gir::checks::EMPTY_OPTIONAL

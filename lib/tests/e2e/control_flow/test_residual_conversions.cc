@@ -139,6 +139,101 @@ TEST_CASE("`?` leaves an error with something to drop to whoever it is returned 
                           body)) == 5);
 }
 
+TEST_CASE("`?` converts through a `From` written for every enum") {
+    constexpr std::string_view any{R"(
+        const Code = struct { v: i32 };
+        impl(E: type) builtin.From(E) for Code where (@typeInfo(E) == .enum) {
+            pub const from = fn(e: E): Code { return .{ .v = @backingInt(e) }; };
+        }
+        impl builtin.ExitCode for Code { pub const to_exit_code = fn(&self): i32 { return self.v; }; }
+        const Low = enum { a, b };
+        const High = enum { c = 7 };
+        const low = fn(): builtin.Result(i32, Low) { return .err(.b); };
+        const high = fn(): builtin.Result(i32, High) { return .err(.c); };
+        const each = fn(first: bool): builtin.Result(i32, Code) {
+            if (first) { return .ok(low()?); }
+            return .ok(high()?);
+        };
+    )"};
+    CHECK(run(std::string{any} + R"(
+        pub const main = fn(): i32 {
+            return each(true).unwrap_err().v * 10 + each(false).unwrap_err().v;
+        };
+    )") == 17);
+    CHECK(run(std::string{any} +
+              "pub const main = fn(): builtin.Result(i32, Code) { return .ok(high()?); };") == 7);
+    CHECK(helpers::raised(std::string{any} + R"(
+        const number = fn(): builtin.Result(i32, i32) { return .err(3); };
+        const load = fn(): builtin.Result(i32, Code) { return .ok(number()?); };
+        pub const main = fn(): i32 { return load().unwrap_or(0); };
+    )",
+                          sema::error::UNWRAP_RETURN_TYPE_MISMATCH));
+}
+
+TEST_CASE("`?` leaves what a type of its own keeps to be dropped") {
+    CHECK(run(R"(
+        let mut dropped: i32 = 0;
+        const Held = struct { v: i32 };
+        impl builtin.Drop for Held { pub const drop = fn(&mut self): void { dropped += self.v; }; }
+        const Custom = struct { n: i32, held: Held };
+        impl builtin.Unwrappable for Custom {
+            const Output = i32;
+            const Residual = Held;
+            pub const branch = fn(&mut? self): builtin.Flow(&mut? i32, Held) {
+                if (self.n < 0) return .{ .@"break" = .{ .v = 7 } };
+                return .{ .@"continue" = &mut? self.n };
+            };
+        }
+        const make = fn(n: i32): Custom { return .{ .n = n, .held = .{ .v = 5 } }; };
+        const load = fn(n: i32): builtin.Result(i32, Held) { return .ok(make(n)?); };
+        pub const main = fn(): i32 {
+            { let r = load(3); _ = &r; }
+            let kept = dropped;
+            { let r = load(-1); _ = &r; }
+            return kept * 10 + dropped;
+        };
+    )") == 5 * 10 + 5 + 5 + 7);
+}
+
+TEST_CASE("A test that `?` fails still drops the error it found") {
+    CHECK(helpers::compile_and_run_tests(R"(
+        let mut dropped: i32 = 0;
+        const Held = struct { v: i32 };
+        impl builtin.Drop for Held { pub const drop = fn(&mut self): void { dropped += self.v; }; }
+        const fails = fn(): builtin.Result(i32, Held) { return .err(.{ .v = 23 }); };
+        test "drops" { _ = fails()?; }
+        pub const test_runner = fn(_: [][:0]u8, tests: []builtin.Test): i32 {
+            let mut passed: i32 = 0;
+            for (tests) |entry| { if (entry.func()) { passed += 1; } }
+            return dropped + passed;
+        };
+    )") == 23);
+}
+
+TEST_CASE("`?` on a conversion that can't fail gives what it made") {
+    CHECK(run(R"(
+        let mut dropped: i32 = 0;
+        const Held = struct { v: i32 };
+        impl builtin.Drop for Held { pub const drop = fn(&mut self): void { dropped += self.v; }; }
+        const Failed = enum { no };
+        const same = fn(n: u8): builtin.Result(u32, noreturn) { return .ok(u32.try_from(n)? + 1); };
+        const other = fn(n: u8): builtin.Result(u32, Failed) {
+            let held: Held = .{ .v = 1 };
+            let wide = u32.try_from(n)?;
+            _ = &held;
+            return .ok(wide + 1);
+        };
+        const each = fn(comptime T: type, n: u8): builtin.Result(T, Failed) where T: builtin.From(u8) {
+            return .ok(T.try_from(n)?);
+        };
+        const KNOWN = same(4).unwrap();
+        pub const main = fn(): i32 {
+            let sum = same(1).unwrap() + other(2).unwrap_or(0) + each(u32, 3).unwrap_or(0) + KNOWN;
+            return @intCast(i32, sum) * 10 + dropped;
+        };
+    )") == 131);
+}
+
 TEST_CASE("An error with no way to convert names the impl to write") {
     const auto found{helpers::type_check_diags(std::string{ERRORS} + R"(
         const Other = enum { nope };
