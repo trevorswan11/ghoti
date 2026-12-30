@@ -19,6 +19,7 @@
 #include "bounds.hh"
 #include "callables.hh"
 #include "calls.hh"
+#include "drops.hh"
 #include "dyn.hh"
 #include "entry.hh"
 #include "frames.hh"
@@ -278,16 +279,19 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     // `x.name(args)` waiting for its result type calls the impl that type picks
     if (const auto by_result{op.as_opt<implicit_call>()};
         by_result && mod().tag_of(by_result->inst) == tag::field_call) {
-        const auto made{TRY(at_place(
-            by_result->inst, [&] { return call_by_result(by_result->inst, target, src); }))};
+        const auto made{TRY(at_place(by_result->inst, target, [&] {
+            return call_by_result(by_result->inst, target, src);
+        }))};
+        drops{*this}.note_released(by_result->inst);
         return operand{TRY(coerce_to(made, target, src, {.what = use_site::kind::STORE}))};
     }
 
     // `x.name(args)?` calls the impl whose result unwraps to the type
     if (const auto by_payload{op.as_opt<implicit_unwrap>()};
         by_payload && mod().tag_of(by_payload->call) == tag::field_call) {
-        const auto value{TRY(at_place(by_payload->inst, [&] -> result<operand> {
+        const auto value{TRY(at_place(by_payload->inst, target, [&] -> result<operand> {
             const auto made{TRY(call_by_result(by_payload->call, target, src, true))};
+            drops{*this}.note_released(by_payload->call);
             values_.insert_or_assign(by_payload->call, made);
             const auto written{std::exchange(calling_, stdx::none)};
             const auto resume{gsl::finally([&] { calling_ = written; })};
@@ -337,13 +341,13 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
                 return made;
             }
         }
-        const auto result{
-            TRY(at_place(call ? call->inst : unwrapped->inst, [&] -> analysis::result<operand> {
+        const auto result{TRY(
+            at_place(call ? call->inst : unwrapped->inst, target, [&] -> analysis::result<operand> {
                 const auto member{TRY(bounds{*this}.member_of(target, name, name_src))};
                 lsp_index{*this}.note_resolved_member(name_src, member);
                 auto result{TRY(calls{*this}.call_operand(member, args, call_src, name_src))};
-                // The unwrap reads its operand through the call's instruction, which now has a
-                // value
+                drops{*this}.note_released(call_inst);
+                // The unwrap reads its operand through the call's instruction
                 if (unwrapped) {
                     values_.insert_or_assign(unwrapped->call, result);
                     // What it calls to take the result apart isn't what was written

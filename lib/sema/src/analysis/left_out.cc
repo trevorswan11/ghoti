@@ -18,6 +18,7 @@
 #include "bounded_bodies.hh"
 #include "calls.hh"
 #include "decls.hh"
+#include "drops.hh"
 #include "members.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -163,6 +164,7 @@ auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, 
         const auto scope{a_.comptime_scope()};
         return made();
     }())};
+    drops{a_}.note_released(w.inst);
     if (w.receiver_mut) { result = TRY(a_.resolve_poly_result(result, *w.receiver_mut, w.src)); }
 
     // Each `?` reads its operand through the instruction it is of, which now has a value

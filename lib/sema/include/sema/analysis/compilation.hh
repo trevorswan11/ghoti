@@ -733,6 +733,12 @@ class compilation {
         begin_probe();
         return gsl::finally([this] { end_probe(); });
     }
+    // Whether compile time only looks ahead to where a value is used, which looks no further
+    [[nodiscard]] auto looking_ahead() const noexcept -> bool { return looking_ahead_; }
+    [[nodiscard]] auto look_ahead() {
+        looking_ahead_ = true;
+        return gsl::finally([this] { looking_ahead_ = false; });
+    }
     // Analyzes each body the innermost probe reached, and those they reach in turn
     auto analyze_probed_bodies() -> void;
     // Keeps what `alloc` holds for each probe it predates, before a store changes it
@@ -1174,6 +1180,8 @@ class compilation {
     usize                      checked_calls_{0};
     stdx::option<check_site>   check_site_;
     std::vector<stand_in_fact> stand_in_facts_;
+    // Whether an evaluation only looks ahead to where a value is used
+    bool looking_ahead_{false};
     // Every bound the running check added to a stand-in, oldest first
     std::vector<bound_undo> bound_log_;
     // Generics waiting for their bounded-body check, and every one ever queued

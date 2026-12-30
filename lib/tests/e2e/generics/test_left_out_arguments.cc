@@ -385,4 +385,71 @@ TEST_CASE("A result that isn't quite what is wanted is still refused") {
               "};") == 1);
 }
 
+TEST_CASE(
+    "Compile time runs a call that left arguments out where it is written, as run time does") {
+    constexpr std::string_view counts{R"(
+        const C = struct { n: i32 };
+        const next = fn(comptime T: type, c: &mut C): T { c.n = c.n * 10 + 1; return @intCast(c.n); };
+        const tried = fn(comptime T: type, c: &mut C): builtin.Option(T) {
+            c.n = c.n * 10 + 1;
+            return .some(@intCast(c.n));
+        };
+        const bump = fn(c: &mut C): i32 { c.n = c.n * 10 + 2; return c.n; };
+        const pair = fn(a: i32, b: i32): i32 { return a * 1000 + b; };
+        const nest = fn(c: &mut C, depth: i32): i32 {
+            if (depth == 0) return bump(c);
+            return pair(next(c), nest(c, depth - 1)) % 100000;
+        };
+    )"};
+    const std::string_view     body{
+        GENERATE("return pair(next(&mut c), bump(&mut c));",
+                 "return pair(tried(&mut c)!, bump(&mut c));",
+                 "return pair(bump(&mut c), next(&mut c));",
+                 "let a: i32 = next(&mut c) + bump(&mut c); return a;",
+                 "return pair(pair(next(&mut c), bump(&mut c)), c.n);",
+                 "return pair(if (c.n == 0) next(&mut c) else 1, bump(&mut c));",
+                 "return pair(next(&mut c), pair(next(&mut c), bump(&mut c)));",
+                 "return nest(&mut c, 3);")};
+    CAPTURE(body);
+    CHECK(run(std::string{counts} +
+              fmt::format("const go = fn(): i32 {{ let mut c: C = .{{ .n = 0 }}; {} }};"
+                          "const KNOWN = go();"
+                          "pub const main = fn(): i32 {{ return if (go() == KNOWN) 1 else 2; }};",
+                          body)) == 1);
+    CHECK(run(std::string{counts} + R"(
+        const go = fn(): i32 { let mut c: C = .{ .n = 0 }; return pair(next(&mut c), bump(&mut c)); };
+        const KNOWN = go();
+        pub const main = fn(): i32 { return if (KNOWN == 1012) 1 else 2; };
+    )") == 1);
+}
+
+TEST_CASE("What a call releases is known at compile time too, and the rest is named") {
+    const std::string_view call{GENERATE("let n: i32 = f(&mut first, &mut second); return n;",
+                                         "let r: R = .of(&mut first, &mut second); return r.n;")};
+    CAPTURE(call);
+    const auto found{helpers::type_check_diags(fmt::format(R"(
+        @[must_release] const Task = struct {{ v: i32, pub const wait = fn(self): void {{ _ = self; }}; }};
+        const f = fn(comptime T: type, @[releases] a: &mut Task, b: &mut Task): T {{
+            _ = b;
+            a.v = 0;
+            return 1;
+        }};
+        const R = struct {{
+            n: i32,
+            pub const of = fn(@[releases] a: &mut Task, b: &mut Task): R {{ _ = b; a.v = 0; return .{{ .n = 1 }}; }};
+        }};
+        const go = fn(): i32 {{
+            let mut first: Task = .{{ .v = 1 }};
+            let mut second: Task = .{{ .v = 1 }};
+            {}
+        }};
+        const KNOWN = go();
+        pub const main = fn(): i32 {{ return KNOWN; }};
+    )",
+                                                           call))};
+    CHECK(found.has_code(sema::error::UNRELEASED_VALUE));
+    CHECK(found.message_contains("'second' is"));
+    CHECK_FALSE(found.message_contains("'first' is"));
+}
+
 } // namespace ghoti::tests

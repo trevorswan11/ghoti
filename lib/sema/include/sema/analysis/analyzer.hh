@@ -160,8 +160,17 @@ class analyzer {
     [[nodiscard]] auto runs_before_use(gsl::span<const inst_id> body, usize at) -> bool;
     // Leaves a place here for the call `inst` is, so that it runs before what is emitted next
     auto keep_place(inst_id inst) -> void;
-    // Runs `work`, which makes the call `inst` is, in the place kept for it
-    template <typename Work> [[nodiscard]] auto at_place(inst_id inst, const Work& work) {
+    // The type `value`, which `body[at]` gives, is used as, as running `body` on would tell
+    [[nodiscard]] auto type_used_as(gsl::span<const inst_id> body, usize at, const operand& value)
+        -> stdx::option<types::type&>;
+    // Runs `work`, which makes the call `inst` is as a `target`, in the place kept for it
+    template <typename Work>
+    [[nodiscard]] auto at_place(inst_id inst, stdx::option<types::type&> target, const Work& work)
+        -> result<operand> {
+        if (asking_ && asking_->inst == inst && target) {
+            if (!asking_->type) { asking_->type = target; }
+            return stdx::err{stop::POISON};
+        }
         const auto kept{kept_places_.find(inst)};
         if (kept == kept_places_.end() || is_comptime() || scratch_ || comp_.speculating()) {
             return work();
@@ -1888,6 +1897,12 @@ class analyzer {
     gsl::span<const ref> written_args_;
     // Calls waiting for the type that gives the arguments they left out
     std::vector<waiting_call> waiting_calls_;
+    // The call whose use compile time looks ahead for, and the type it is used as
+    struct asked_type {
+        inst_id                    inst;
+        stdx::option<types::type&> type{};
+    };
+    stdx::option<asked_type> asking_;
     // The empty segment left where each call that waits for its type was written
     ankerl::unordered_dense::map<inst_id, gir::segment_id> kept_places_;
     // How many leading arguments each such call left out, once it was made

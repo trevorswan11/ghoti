@@ -151,7 +151,8 @@ auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<types::type&> ta
     -> result<operand> {
     const auto& src{src_of(cast.inst)};
     if (cast.waiting) {
-        return at_place(cast.inst, [&] { return left_out{*this}.call_as(cast, target, src); });
+        return at_place(
+            cast.inst, target, [&] { return left_out{*this}.call_as(cast, target, src); });
     }
     if (mod().tag_of(cast.inst) != tag::builtin) {
         // A shifted untyped value with no type to take is an `i32`

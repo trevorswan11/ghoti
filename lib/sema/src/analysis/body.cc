@@ -690,6 +690,17 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
                             static_cast<usize>(std::ranges::find(body, inst) - body.begin()))) {
             keep_place(inst);
         }
+        // Compile time runs each call as it comes to it, so the type is found ahead of the use
+        if (is_comptime() && !comp_.looking_ahead() && waits_to_call(*value)) {
+            const auto at{static_cast<usize>(std::ranges::find(body, inst) - body.begin())};
+            if (runs_before_use(body, at)) {
+                if (const auto wanted{type_used_as(body, at, *value)}) {
+                    value =
+                        coerce_to(*value, *wanted, src_of(inst), {.what = use_site::kind::STORE});
+                    if (!value) { return stdx::err{value.error()}; }
+                }
+            }
+        }
         if (!temp_scopes_.empty()) {
             const auto at{static_cast<usize>(std::ranges::find(body, inst) - body.begin())};
             value = drops{*this}.keep_unused(body, at, std::move(*value));
@@ -727,8 +738,7 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
 }
 
 auto analyzer::runs_before_use(gsl::span<const inst_id> body, usize at) -> bool {
-    // What only names or lists something neither changes what a call reads nor reads what it
-    // changes
+    // What only names or lists something neither changes nor reads what a call does
     const auto quiet{[](tag t) {
         switch (t) {
         case tag::int_value:
@@ -770,6 +780,56 @@ auto analyzer::runs_before_use(gsl::span<const inst_id> body, usize at) -> bool 
         if (!quiet(t)) { return true; }
     }
     return false;
+}
+
+auto analyzer::type_used_as(gsl::span<const inst_id> body, usize at, const operand& value)
+    -> stdx::option<types::type&> {
+    // An unwrap waits in turn, and has nothing run before it
+    if (at + 1 < body.size() && mod().tag_of(body[at + 1]) == tag::unwrap &&
+        record(body[at + 1]).ref_field() == inst_ref(body[at])) {
+        return stdx::none;
+    }
+    const auto inst{[&] {
+        if (const auto cast{value.as_opt<cast_ref>()}) { return cast->inst; }
+        if (const auto call{value.as_opt<implicit_call>()}) { return call->inst; }
+        return value.as<implicit_unwrap>().inst;
+    }()};
+
+    // What runs up to the use is put back, as it runs again after the call
+    const auto ahead{comp_.look_ahead()};
+    const auto warnings{comp_.warning_count()};
+    const auto before{comp_.speculate()};
+    const auto own{comp_.declaration_scope()};
+    const auto probing{comp_.probe_scope()};
+    auto       checks{comp_.set_aside_checks()};
+    const auto restore{gsl::finally([&,
+                                     values  = values_,
+                                     failed  = failed_,
+                                     jump    = jump_,
+                                     sites   = drop_sites_,
+                                     temps   = temps_,
+                                     scopes  = temp_scopes_,
+                                     moved   = moved_,
+                                     runs    = runs_,
+                                     globals = used_globals_]() mutable {
+        values_       = std::move(values);
+        failed_       = std::move(failed);
+        jump_         = std::move(jump);
+        drop_sites_   = std::move(sites);
+        temps_        = std::move(temps);
+        temp_scopes_  = std::move(scopes);
+        moved_        = std::move(moved);
+        runs_         = std::move(runs);
+        used_globals_ = std::move(globals);
+        asking_.reset();
+        comp_.finish_checks(std::move(checks));
+        comp_.abandon(before);
+        comp_.drop_warnings(warnings);
+    })};
+    values_.insert_or_assign(body[at], value);
+    asking_.emplace(asked_type{.inst = inst});
+    DISCARD(analyze_body(body.subspan(at + 1)));
+    return asking_->type;
 }
 
 auto analyzer::keep_place(inst_id inst) -> void {
