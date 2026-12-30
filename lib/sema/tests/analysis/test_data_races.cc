@@ -121,6 +121,8 @@ TEST_CASE("What a thread may write is lent to it") {
     lent("for (0..2) |_| { _ = s.spawn(fn(): void |&mut n| { n += 1; }); }");
     lent("_ = s.spawn(fn(): void |&mut n| { n += 1; }); m = n;");
     lent("_ = s.spawn(fn(): void |&mut n| { n += 1; }); fill(xs[..]); n = 2;");
+    // A copy out of a reference reads what it refers to
+    lent("let r = &mut n; _ = s.spawn(fn(): void |&mut n| { n += 1; }); let v: i32 = r; _ = v;");
     lent("_ = s.spawn(fn(): void |&n| { _ = n; }); n = 2;");
     lent("let r = &mut n; _ = s.spawn(fn(): void |mut r| { r += 1; }); n = 2;");
     // By a closure that runs here
@@ -130,6 +132,8 @@ TEST_CASE("What a thread may write is lent to it") {
     lent("_ = s.spawn(fn(): void |&mut n| { n += 1; }, 1); n = 2;");
     accepted("_ = s.spawn(fn(): void |&mut n| { n += 1; }); "
              "_ = s.spawn(fn(): void |&mut m| { m += 1; });");
+    accepted("let r = &mut n; let t = s.spawn(fn(): void |&mut n| { n += 1; }); t.join(); "
+             "let v: i32 = r; _ = v;");
     accepted("for (0..2) |_| { _ = s.spawn(fn(): void |&n| { _ = n; }); } m = n;");
 }
 

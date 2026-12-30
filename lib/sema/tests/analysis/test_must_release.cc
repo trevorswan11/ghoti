@@ -492,4 +492,32 @@ TEST_CASE("One let go of in a type made for it is reported where the program cal
     CHECK(through.get_notes()[1].text == "in the instance of 'test.Slot(Task).twice' called here");
 }
 
+TEST_CASE("One let go of by another module's type is reported at the call that gave it") {
+    mod::memory_loader loader;
+    loader.add("slot.gh",
+               "pub const Slot = fn(comptime T: type): type {\n"
+               "    return struct {\n"
+               "        n: i32 = 0,\n"
+               "        pub const put = fn(&mut self, item: T): void { self.n += 1; };\n"
+               "    };\n"
+               "};\n");
+    loader.add(helpers::TEST_FILENAME,
+               fmt::format("import \"slot.gh\" as slot;\n{}pub const run = fn(): void {{\n"
+                           "    let mut s: slot.Slot(Task) = .{{}};\n    s.put(spawn(1));\n}};\n",
+                           PRELUDE));
+    const auto found{
+        helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {.testing = true}, {})};
+    REQUIRE(found.errors.size() == 1);
+    const auto& reported{*found.errors.begin()};
+    CHECK(reported.get_error() == error::UNRELEASED_VALUE);
+    REQUIRE(reported.get_span());
+    CHECK(reported.get_span()->start.line ==
+          static_cast<usize>(std::ranges::count(PRELUDE, '\n')) + 3);
+    REQUIRE(!reported.get_notes().empty());
+    const auto& note{reported.get_notes().front()};
+    CHECK(note.text == "the value is let go of by this");
+    REQUIRE(note.at);
+    CHECK(note.at->span.start.line == 3);
+}
+
 } // namespace ghoti::tests

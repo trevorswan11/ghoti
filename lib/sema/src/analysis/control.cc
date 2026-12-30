@@ -751,6 +751,15 @@ auto analyzer::reads_through(const operand& value, const types::type& target) ->
     return found;
 }
 
+auto analyzer::viewed(const operand& value, const types::type& target) -> const types::type& {
+    const auto& from{type_of(value)};
+    const auto  reached{types::pointee_of(from)};
+    const bool  copies{from.get_kind() == types::type_kind::REFERENCE &&
+                       target.get_kind() != types::type_kind::REFERENCE && reached &&
+                       reached->get_kind() == target.get_kind()};
+    return copies ? *reached : from;
+}
+
 auto analyzer::read_result(inst_id inst) -> result<void> {
     const auto exit{exits_.find(inst)};
     if (exit == exits_.end()) { return {}; }
@@ -763,6 +772,10 @@ auto analyzer::read_result(inst_id inst) -> result<void> {
     const auto& src{src_of(at)};
     const auto  value{TRY(resolve_value(given, src))};
     if (!reads_through(value, *target)) { return {}; }
+    // What a read-only view can't be given as is left for the `ret` to refuse
+    if (target->is_poly() && !is_untyped_literal(value) && !viewed(value, *target).is_poly()) {
+        return {};
+    }
     auto read{TRY(coerce_to(value, *target, src, {.what = use_site::kind::RETURN, .from = given}))};
     if (!is_comptime()) { read = operand{TRY(as_runtime(read, src))}; }
     read_results_.insert_or_assign(at, read);
@@ -863,7 +876,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
         return t.get_kind() == types::type_kind::REFERENCE ||
                t.get_kind() == types::type_kind::POINTER || t.get_kind() == types::type_kind::SLICE;
     }};
-    if (ret.is_poly() && view(ret) && view(type_of(value)) && !type_of(value).is_poly()) {
+    if (ret.is_poly() && view(ret) && view(type_of(value)) && !viewed(value, ret).is_poly()) {
         return comp_.report(u_,
                             src,
                             sema::error::RETURN_TYPE_MISMATCH,

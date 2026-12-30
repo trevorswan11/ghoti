@@ -412,6 +412,28 @@ TEST_CASE("A future drops what it holds, finished, unstarted or awaited") {
                            POLLED),
                217));
 
+    // What a frame gives through a reference is read before it drops, whether it waited or not
+    constexpr std::string_view CELL{R"(
+        const Cell = struct { n: u64, pub const at = fn(&self): &u64 { return &self.n; }; };
+        impl Drop for Cell { pub const drop = fn(&mut self): void { self.n = 9; note(self.n); }; }
+        const first = async fn(): u64 { let c = Cell{ .n = 4 }; return c.at(); };
+        const second = async fn(): u64 {
+            let n = first().await;
+            let c = Cell{ .n = n + 1 };
+            return c.at();
+        };
+    )"};
+    CHECK(logs(fmt::format("{}{}const run = fn(): void {{ let mut f = first(); "
+                           "note(poll(&mut f)); }};",
+                           POLLED,
+                           CELL),
+               94));
+    CHECK(logs(fmt::format("{}{}const run = fn(): void {{ let mut f = second(); "
+                           "note(poll(&mut f)); }};",
+                           POLLED,
+                           CELL),
+               995));
+
     // One of the program's own, awaited where it is made and by name
     constexpr std::string_view READY{R"(const Ready = struct {
         t: Tag,

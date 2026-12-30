@@ -2,6 +2,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <vector>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -110,7 +111,7 @@ TEST_CASE("A destructuring reports a field it can't take once") {
                    "pub const f = fn(): i32 { return a + b + c; };",
                    sema::error::ILLEGAL_MATCH_PATTERN})};
     CAPTURE(source);
-    CHECK(only(helpers::analyze_rejected(source), expected));
+    CHECK(helpers::analyze_rejected(source).codes() == std::vector{expected});
 }
 
 TEST_CASE("An assignment inside a pattern is an error, whatever it is matched against") {

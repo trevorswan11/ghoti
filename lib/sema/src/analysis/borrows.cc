@@ -3405,6 +3405,7 @@ class borrow_check {
         auto p{place_of(r)};
         if (!p) { return stdx::none; }
         deref(*p);
+        touch(at, *p, false);
         return use_place_value(at, *p);
     }
 

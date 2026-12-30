@@ -245,6 +245,21 @@ TEST_CASE("A value returned through a reference is read before anything is dropp
     reads("[]u8", "let g = lend(f); return g.title();");
     reads("[]u8", "let g = lend(f); let t: []'static u8 = g.title(); return t;");
 
+    // A read-only slice doesn't become one to write through on the way out
+    constexpr std::string_view POLY{"pub const run = fn<'a>(x: []'a mut? u8, r: &'a []'a {}u8): "
+                                    "[]'a mut? u8 {{ _ = x; {}return r; }};\n"
+                                    "pub const use = fn(a: []mut u8, b: []{}u8): void {{ "
+                                    "let m = run(a, &b); m[0] = 1; }};\n"};
+    for (const std::string_view held : {"", "let _f = open(1); "}) {
+        const auto found{regions_of(fmt::format(POLY, "", held, ""))};
+        CAPTURE(held);
+        REQUIRE(found.errors.size() == 1);
+        CHECK(found.errors.begin()->get_error() == error::RETURN_TYPE_MISMATCH);
+        accepts(fmt::format("pub const run = fn<'a>(x: &'a []'a mut? u8): []'a mut? u8 {{ {}return "
+                            "x; }};\n",
+                            held));
+    }
+
     // A result that borrows still can't outlive what it borrows
     const auto outlives{[&](std::string_view result, std::string_view body) {
         const auto found{regions_of(

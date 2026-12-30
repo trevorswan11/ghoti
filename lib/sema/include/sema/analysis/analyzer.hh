@@ -1196,6 +1196,9 @@ class analyzer {
     [[nodiscard]] auto read_result(inst_id inst) -> result<void>;
     // What a `ret` of this function gives, none when that isn't known yet
     [[nodiscard]] auto returned_type() const -> stdx::option<types::type&>;
+    // The view that giving `value` as a `target` hands on, which one read through a reference is
+    [[nodiscard]] auto viewed(const operand& value, const types::type& target)
+        -> const types::type&;
     // Whether giving `value` as a `target` reads it through a reference
     [[nodiscard]] auto reads_through(const operand& value, const types::type& target) -> bool;
     // Checks the settled return type against an `impl` return's bounds, once per body
