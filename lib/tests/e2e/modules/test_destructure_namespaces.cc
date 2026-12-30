@@ -129,6 +129,22 @@ TEST_CASE("What follows names taken in a function is dropped and checked as ever
     CHECK(twice(names) == twice(""));
 }
 
+TEST_CASE("A `let` in a function takes values out of a type") {
+    CHECK(run(R"(
+        const L = struct { pub const N = 3; pub const T = u8; };
+        const of = fn(comptime U: type): i32 { let .{ .|N| } = U; return N; };
+        pub const main = fn(): i32 {
+            let .{ .|N| } = L;
+            let mut .{ .N = |m| } = L;
+            m += of(L);
+            return N * 10 + m;
+        };
+    )") == 36);
+    CHECK(errors("const L = struct { pub const T = u8; };"
+                 "pub const main = fn(): i32 { let .{ .|T| } = L; let x: T = 1; return x; };")
+              .front() == sema::error::MUTABLE_TYPE_BINDING);
+}
+
 TEST_CASE("Only what a destructuring names is looked at, as with `m.X`") {
     const std::vector<helpers::mock_file> broken{
         {"bad.gh",

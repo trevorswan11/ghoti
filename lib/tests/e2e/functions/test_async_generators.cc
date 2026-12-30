@@ -515,4 +515,38 @@ TEST_CASE("`for (...) |x| .await` takes no items of an iterator that is indexed 
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("`for (...) |x| .await` copies no move-only item out of what keeps it") {
+    const auto [given, fine]{GENERATE(table<std::string_view, bool>({
+        {"move row", false},
+        {"&row", false},
+        {"&pair", false},
+        {"pair[..]", false},
+        {"move pair", true},
+    }))};
+    CAPTURE(given);
+    const auto source{fmt::format(R"({}
+        let mut dropped: i32 = 0;
+        const Held = struct {{ v: i32 }};
+        impl builtin.Drop for Held {{ pub const drop = fn(&mut self): void {{ dropped += self.v; }}; }}
+        const Row = struct {{ xs: [2]Held }};
+        impl builtin.Indexable for Row {{
+            const Item = Held;
+            pub const view = fn(&mut? self): []mut? Held {{ return self.xs[..]; }};
+        }}
+        const go = async fn(): void {{
+            let row: Row = .{{ .xs = .{{ .{{ .v = 1 }}, .{{ .v = 2 }} }} }};
+            let pair: [2]Held = .{{ .{{ .v = 10 }}, .{{ .v = 20 }} }};
+            for ({}, squares(9)) |x, y| .await {{ _ = x.v + y; }}
+        }};
+        pub const main = fn(): i32 {{ run(go()); return dropped; }};
+    )",
+                                  RUNTIME,
+                                  given)};
+    if (fine) {
+        CHECK(helpers::compile_and_run(source) == 33);
+    } else {
+        CHECK(helpers::raised(source, sema::error::MOVE_ONLY_COPY));
+    }
+}
+
 } // namespace ghoti::tests

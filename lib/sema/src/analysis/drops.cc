@@ -318,7 +318,7 @@ auto drops::drop_local(inst_id inst, ref local) -> result<void> {
 
 auto drops::is_taken_apart(inst_id local) const -> bool {
     return a_.mod().tag_of(local) == tag::let_value &&
-           a_.record(local).str_field().starts_with("__ghoti_destructure");
+           a_.record(local).str_field().starts_with(ast::DESTRUCTURED_PREFIX);
 }
 
 auto drops::step_into(inst_id part) const -> stdx::option<part_step> {

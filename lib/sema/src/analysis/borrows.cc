@@ -2052,6 +2052,10 @@ class borrow_check {
         state_ = std::move(*in);
         open_.emplace_back(body);
         const auto close{gsl::finally([&] { open_.pop_back(); })};
+        for (const auto inst : body) {
+            if (mod_.tag_of(inst) != tag::store) { continue; }
+            if (const auto item{item_stored_to(inst)}) { stored_to_.insert(*item); }
+        }
         for (usize i{0}; i < body.size(); ++i) {
             const auto inst{body[i]};
             const auto t{mod_.tag_of(inst)};
@@ -2131,7 +2135,13 @@ class borrow_check {
         case tag::elem_ptr:
             if (t == tag::field_ptr) { read_length(inst); }
             if (t == tag::elem_ptr) { run_view(inst, *a_.record(inst).ref_field()); }
-            if (const auto p{place_of(inst_ref(inst))}) { use_way(inst, *p); }
+            if (const auto p{place_of(inst_ref(inst))}) {
+                use_way(inst, *p);
+                // What is stored there is worked out next, and may move what it lies in
+                if (stored_to_.contains(inst)) {
+                    state_.held.insert_or_assign(inst, borrowed(inst, *p));
+                }
+            }
             return true;
         case tag::move: {
             auto p{place_of(d.un.operand)};
@@ -2300,6 +2310,14 @@ class borrow_check {
         case tag::for_iter:    return for_loop(inst);
         case tag::match:       return match(inst);
         case tag::discard:     return true;
+        case tag::residual:    {
+            // A test tells of its failure where it is, and gives it to no one
+            const auto type{sig_ ? type_of(inst_ref(inst)) : stdx::none};
+            const auto from{propagating_ ? type_of(*propagating_) : stdx::none};
+            made_.insert_or_assign(
+                inst, type && from ? output_of(propagated_, *from, *type) : slot_loans{});
+            return true;
+        }
         case tag::builtin:
             // What a body gives comes from its frame, not from what it is resumed with
             if (static_cast<syntax::builtin_t>(a_.record(inst).u32_field()) ==
@@ -2378,7 +2396,13 @@ class borrow_check {
             [&](gsl::span<const inst_id> nested) {
                 const auto before{state_};
                 if (unwrapped) { assume(*unwrapped, false); }
-                auto failed{std::move(state_)};
+                const auto outer{std::exchange(propagated_, given)};
+                const auto outer_from{std::exchange(propagating_, unwrapped)};
+                const auto restore{gsl::finally([&] {
+                    propagated_  = outer;
+                    propagating_ = outer_from;
+                })};
+                auto       failed{std::move(state_)};
                 auto ended{walk(nested, std::move(failed)).state};
                 if (!leaves) { out = merge(std::move(out), std::move(ended)); }
                 state_ = before;
@@ -3222,7 +3246,23 @@ class borrow_check {
         }
     }
 
+    // The item of a slice or a list that the store at `at` writes to, or to a part of
+    [[nodiscard]] auto item_stored_to(inst_id at) const -> stdx::option<inst_id> {
+        auto into{as_inst(mod_.data_of(at).bin.lhs)};
+        while (into && mod_.tag_of(*into) == tag::field_ptr) {
+            into = as_inst(*a_.record(*into).ref_field());
+        }
+        return into && mod_.tag_of(*into) == tag::elem_ptr ? into : stdx::none;
+    }
+
     auto store(inst_id at, ref lhs, ref rhs) -> void {
+        if (const auto item{item_stored_to(at)}) {
+            if (const auto held{state_.held.find(*item)}; held != state_.held.end()) {
+                const auto loans{held->second};
+                state_.held.erase(*item);
+                use(at, loans);
+            }
+        }
         auto p{place_of(lhs)};
         if (!p) {
             DISCARD(use_value(at, rhs));
@@ -5798,6 +5838,8 @@ class borrow_check {
             const auto item{p ? element_of(*p) : stdx::none};
             if (item) { touch(inst, *item, type && !type->is_constant()); }
         }
+        // Held by the loop, or paths that meet inside it would forget that it ended on one of them
+        state_.held.insert_or_assign(inst, walked_loans);
         const flow_state in{std::move(state_)};
         flow_state       head{in};
         targets_.emplace_back<jump_target>({inst, open_.size()});
@@ -5835,7 +5877,9 @@ class borrow_check {
         }
         captured_from_.pop_back();
         targets_.pop_back();
-        return arrive(inst, {walk(else_body, head), take(breaks_, inst)});
+        const bool goes_on{arrive(inst, {walk(else_body, head), take(breaks_, inst)})};
+        state_.held.erase(inst);
+        return goes_on;
     }
 
     [[nodiscard]] auto match(inst_id inst) -> bool {
@@ -6276,6 +6320,11 @@ class borrow_check {
     ankerl::unordered_dense::map<u32, u32> behind_parts_;
     // The value returned that is known to be a failure here
     stdx::option<inst_id> failing_;
+    // The value that a `?` found to be a failure, and what it borrows
+    stdx::option<ref> propagating_;
+    slot_loans        propagated_;
+    // The items that a store writes to, which stay borrowed until it does
+    ankerl::unordered_dense::set<inst_id> stored_to_;
     // The local being dropped, whose drop is what uses a borrow then
     stdx::option<inst_id> dropping_;
     // What a `ret` gives that was read before the drops on the way there

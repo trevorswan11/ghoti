@@ -1133,6 +1133,7 @@ auto match::match_subject_of(ref operand_ref, bool comptime_match, const source&
         }
         return a_.at_comptime_boundary(std::move(evaluated), src);
     }())};
+    if (analyzer::waits_for_type(scrutinee)) { return a_.report_waiting(scrutinee, src); }
     // An untyped `.{ ... }` is matched as the tuple or anonymous struct its values make
     if (a_.is_aggregate_literal(scrutinee)) { scrutinee = TRY(a_.concrete(scrutinee, src)); }
     const auto& scrutinee_type{a_.type_of(scrutinee)};

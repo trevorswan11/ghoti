@@ -846,7 +846,7 @@ auto analyzer::index_operand(ref index_ref, const source& src) -> result<gir::va
     const auto  index{TRY(resolve_value(index_ref, src))};
     const auto& type{type_of(index)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
-    if (type.get_kind() == types::type_kind::COMPTIME_INT) {
+    if (type.get_kind() == types::type_kind::COMPTIME_INT || waits_for_type(index)) {
         return as_runtime(
             TRY(coerce_to(
                 index, builtin(types::type_kind::USIZE), src, {.what = use_site::kind::STORE})),

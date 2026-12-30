@@ -2698,6 +2698,8 @@ TEST_CASE("formatter keeps the names an import takes") {
           "import std as .{ .|Option|, .mem = .{ .|Allocator| } };\n");
     CHECK(format_source("@[testing] pub import \"a.gh\" as .{ .one = |uno| };") ==
           "@[testing] pub import \"a.gh\" as .{ .one = |uno| };\n");
+    CHECK(format_source("/// Docs\npub import std as .{.|mem|};") ==
+          "/// Docs\npub import std as .{ .|mem| };\n");
     // A list with a trailing comma stays one name to a line, and a comment stays by its name
     const std::string_view spread{
         "import std as .{\n    .|Option|, // held or not\n    .|mem|,\n};\n"};

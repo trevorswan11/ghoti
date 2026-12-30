@@ -279,4 +279,33 @@ TEST_CASE("An error with no way to convert names the impl to write") {
     CHECK(found.has_code(sema::error::UNWRAP_RETURN_TYPE_MISMATCH));
 }
 
+TEST_CASE("`?` gives back no error that borrows from the function it leaves") {
+    const auto [error, convert]{GENERATE(table<std::string_view, std::string_view>({
+        {"Low", ""},
+        {"High",
+         "impl<'a> builtin.From(Low<'a>) for High<'a> { pub const from = fn(l: Low<'a>): High<'a> "
+         "{ return .{ .s = l.s }; }; }"},
+    }))};
+    CAPTURE(error);
+    const auto program{[&](std::string_view given) {
+        return fmt::format(R"(
+            const Low = struct<'r> {{ s: []'r u8 }};
+            const High = struct<'r> {{ s: []'r u8 }};
+            {}
+            const low = fn<'a>(s: []'a u8): builtin.Result(i32, Low<'a>) {{ return .err(.{{ .s = s }}); }};
+            const go = fn<'b>(x: []'b u8): builtin.Result(i32, {}<'b>) {{
+                let mut own: [2]u8 = .{{ 1, 2 }};
+                own[0] = x[0];
+                return .ok(low({})?);
+            }};
+            pub const main = fn(): i32 {{ return match (go("a")) {{ .ok(|n|) => n, .err(|e|) => e.s[0] }}; }};
+        )",
+                           convert,
+                           error,
+                           given);
+    }};
+    CHECK(helpers::raised(program("own[0..]"), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(program("x")) == 'a');
+}
+
 } // namespace ghoti::tests

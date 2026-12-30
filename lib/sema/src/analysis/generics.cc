@@ -1196,6 +1196,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     // With every parameter bound, what still can't be known is an error of its own
     for (const auto inst : pending) { TRY(sig.prepare(inst)); }
 
+    bound_scope in_signature{.bounds = {}, .outer = sig.bounds_};
     // A `where` clause holds for these arguments, or the call is reported where it's made
     if (const auto wheres{func_where(m, g.func)}; !wheres.empty() && !placeholder_args_) {
         if (const auto failed{TRY(where{sig}.failed_where_item(wheres))}) {
@@ -1226,7 +1227,14 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                 fmt::format("'{}' requires {}", g.name, failed->item),
                                 comp_.located_note(*g.owner, failed->at, std::move(note)));
         }
-        if (!comp_.has_instance(binding.key)) { hold(TRY(where{sig}.held_bounds(wheres))); }
+        // What the return type names by a bounded parameter comes from its bound, as in the body
+        const bool made{comp_.has_instance(binding.key)};
+        if (!made || ret.size() > 1) {
+            auto held{TRY(where{sig}.held_bounds(wheres))};
+            in_signature.bounds = held;
+            if (!made) { hold(std::move(held)); }
+            sig.enter_bounds(in_signature);
+        }
     }
 
     if (written_type(m, ret) == well_known::auto_type) {

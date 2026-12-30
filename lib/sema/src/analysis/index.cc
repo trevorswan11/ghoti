@@ -303,6 +303,13 @@ auto lsp_index::note_member(const source&              src,
         }
         return;
     }
+    const auto written{src.as_opt<ast::node_id>()};
+    if (const auto step{written ? m.ast.get_as_opt<ast::dot_expr>(*written) : stdx::none};
+        step && step->is_destructured) {
+        m.index.add_step(ast::node_id{step->member},
+                         sema::index::symbol_ref{.owner = &owner, .name = name});
+        return;
+    }
     const auto member{named_identifier(m, src, true)};
     if (!member) { return; }
     // A parent's module may hold older text, which the symbol is found in again by its key

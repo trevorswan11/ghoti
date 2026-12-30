@@ -405,7 +405,7 @@ auto analyzer::analyze_probe(inst_id inst) -> result<operand> {
                                   : builtin(types::type_kind::BOOL)};
 
     // A check holds for every type its stand-ins take, and whether code compiles depends on which
-    if (comp_.checking_bounds()) {
+    if (comp_.checking_bounds() && !comp_.in_known_call()) {
         return operand{comp::bounded_bodies{comp_}.unknown_of(answer_type)};
     }
 

@@ -236,6 +236,19 @@ TEST_CASE("a private declaration or field of another file gets the level that re
     CHECK_FALSE(shown.reports("ILLEGAL_PRIVATE_ACCESS"));
 }
 
+TEST_CASE("a private name taken over several lines gets its level where the statement starts") {
+    const program hidden{
+        .main  = "import \"quick_other.gh\" as other;\npub const a = other.L.MAX;\n",
+        .other = "const Held = struct { pub const L = struct { pub const MAX = 1; }; };\n"
+                 "const .{\n    // the one used\n    .|L|,\n} = Held;\n",
+    };
+    REQUIRE(hidden.reports("ILLEGAL_PRIVATE_ACCESS"));
+    const auto fixed{hidden.fixed_by("Make 'L' pub(package)")};
+    CHECK(fixed.other.contains(
+        "\npub(package) const .{\n    // the one used\n    .|L|,\n} = Held;\n"));
+    CHECK_FALSE(fixed.reports("ILLEGAL_PRIVATE_ACCESS"));
+}
+
 TEST_CASE("a comparison a generic's bounds don't allow adds the bound that does") {
     const program bounded{"pub const less = fn(comptime T: type, a: T, b: T): bool where T: "
                           "builtin.PartialEquatable {\n"

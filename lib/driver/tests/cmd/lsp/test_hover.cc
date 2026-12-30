@@ -217,7 +217,7 @@ TEST_CASE("hover shows a tuple by its element types") {
     CHECK(hover_code(source, {3, 13}) == "struct { i32, bool, [2:0]u8 }");
     CHECK(hover_code(source, {4, 8}) == "let p: struct { i32, bool }");
     CHECK(hover_code(source, {4, 19}) == "struct { i32, bool }");
-    CHECK(hover_code(source, {5, 12}) == "q: u32");
+    CHECK(hover_code(source, {5, 12}) == "let q: u32");
     CHECK(hover_code(source, {0, 6}) == "const Pair = struct { i32, bool }");
     CHECK(hover_code(source, {1, 6}) == "const divmod = fn(a: u32, b: u32): struct { u32, u32 }");
     INFO(hover_text(source, {7, 13}));
@@ -783,6 +783,20 @@ TEST_CASE("hover shows an array's unknown length as its parameter, and a compute
         "};\n"};
     CHECK(hover_code(source, {2, 8}) == "let copy: [n]T");
     CHECK(hover_code(source, {4, 8}) == "let last: [_]T");
+}
+
+TEST_CASE("hover on a name a pattern takes out of a type shows what it was declared as") {
+    constexpr std::string_view source{"const L = struct {\n"
+                                      "    /// Adds one\n"
+                                      "    pub const next = fn(n: i32): i32 { return n + 1; };\n"
+                                      "};\n"
+                                      "const .{ .|next| } = L;\n"
+                                      "pub const main = fn(): i32 { return next(1); };\n"};
+    const auto                 shown{hover_text(source, {5, 37})};
+    INFO(shown);
+    CHECK(shown.contains("fn(i32): i32"));
+    CHECK(shown.contains("Adds one"));
+    CHECK_FALSE(shown.contains("__ghoti"));
 }
 
 } // namespace ghoti::tests

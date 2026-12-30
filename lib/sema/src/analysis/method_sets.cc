@@ -477,7 +477,8 @@ auto method_sets::literal_fits(const operand& arg, types::type& target, const so
     TRY(a_.comp_.require_fields(a_.u_, src, target));
     const auto st{target.get_data().as_opt<types::struct_t>()};
     const auto ut{target.get_data().as_opt<types::union_t>()};
-    if (!st && !ut) { return true; }
+    // Anything else has no field to name
+    if (!st && !ut) { return a_.record(init->inst).skip_ref().count() == 0; }
     std::vector<usize>   at;
     std::vector<operand> values;
     auto                 rec{a_.record(init->inst)};

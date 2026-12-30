@@ -258,6 +258,8 @@ auto parser::read_all(AST& ast, ghoti::arena& arena) -> syntax::diagnostics {
             name.emplace(decl->name);
         } else if (const auto import_node{ast.get_as_opt<import_stmt>(node)}) {
             if (import_node->alias && !import_node->taken) { name.emplace(*import_node->alias); }
+            // One that only takes names has none of its own for the doc to be about
+            if (import_node->taken) { claim_docs(leading); }
         }
         if (name) {
             ast.attach_doc({ast.location_of(*name), ast.end_location_of(*name)},
@@ -729,7 +731,7 @@ auto parser::starts_extern_type() const noexcept -> bool {
 }
 
 auto parser::next_hidden_name() -> std::string_view {
-    return ast_->intern(fmt::format("__ghoti_destructure@{}", hidden_name_count_++));
+    return ast_->intern(fmt::format("{}@{}", DESTRUCTURED_PREFIX, hidden_name_count_++));
 }
 
 auto parser::parse_access() -> stdx::result<access_level, syntax::diagnostic> {

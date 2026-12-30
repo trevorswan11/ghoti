@@ -1779,6 +1779,8 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     }
 
     if (const auto index{comptime_value(init)}; index && comp_.constants().is_type(*index)) {
+        // A type a pattern takes apart is bound by no name of the program's
+        if (name.starts_with(ast::DESTRUCTURED_PREFIX)) { return init; }
         return comp_.report(u_,
                             src,
                             sema::error::MUTABLE_TYPE_BINDING,
@@ -2828,6 +2830,7 @@ auto analyzer::declaration_use(const operand& value, bool as_place, const source
 auto analyzer::analyze_discard(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     const auto  value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
+    if (waits_for_type(value)) { return report_waiting(value, src); }
     if (value.is<merge_ref>() || value.is<cast_ref>()) { DISCARD(TRY(concrete(value, src))); }
     TRY(drops{*this}.drop_discarded(inst));
     return void_value();

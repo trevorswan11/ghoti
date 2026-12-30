@@ -653,6 +653,7 @@ auto unwrap::analyze_unwrap_branch(inst_id inst) -> result<operand> {
         if (!known && known.error() == stop::RUNTIME) { return not_known(); }
         return known;
     }())};
+    if (analyzer::waits_for_type(op)) { return a_.report_waiting(op, cond_src.value_or(src)); }
     const auto shape{TRY(capture_shape(op, node.else_capture, "if", cond_src.value_or(src), src))};
     const auto flow{TRY([&] -> result<flow_result> {
         if (!node.comptime_condition) { return emit_flow(cond_ref, op, shape, src); }

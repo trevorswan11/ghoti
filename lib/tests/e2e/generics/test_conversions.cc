@@ -369,4 +369,116 @@ TEST_CASE("An interface that requires `Coerces` holds where the conversion does"
     CHECK_FALSE(helpers::type_check_diags(program("u64")).codes.empty());
 }
 
+TEST_CASE("The conversions every type has may give what borrows from their source") {
+    constexpr std::string_view view{R"(
+        const View = struct<'r> { s: []'r u8 };
+        impl<'a> builtin.From([]'a u8) for View<'a> {
+            pub const from = fn(s: []'a u8): View<'a> { return .{ .s = s }; };
+        }
+    )"};
+    const auto [make, use]{GENERATE(table<std::string_view, std::string_view>({
+        {"let read: []u8 = s; let v: View = read.try_into()!;", "v.s"},
+        {"let read: []u8 = s; let v = View.try_from(read)!;", "v.s"},
+        {"let v = ([]u8).from(s);", "v"},
+        {"let v: []u8 = s.into();", "v"},
+    }))};
+    CAPTURE(make);
+    CHECK(helpers::compile_and_run(fmt::format("{} pub const main = fn(): i32 {{ let mut own: "
+                                               "[3]u8 = .{{ 7, 8, 9 }}; let s: []mut u8 = own[..];"
+                                               "{} return {}[0]; }};",
+                                               view,
+                                               make,
+                                               use)) == 7);
+    // and is held to it
+    CHECK(helpers::raised(
+        fmt::format("{} const go = fn(): u8 {{ let mut kept: []u8 = \"a\";"
+                    "{{ let mut own: [3]u8 = .{{ 7, 8, 9 }}; let s: []mut u8 = own[..];"
+                    "{} kept = {}; }} return kept[0]; }};"
+                    "pub const main = fn(): i32 {{ return go(); }};",
+                    view,
+                    make,
+                    use),
+        sema::error::BORROW_OUTLIVED));
+}
+
+TEST_CASE("A signature names the error of the conversion its bound promises") {
+    CHECK(helpers::compile_and_run(R"(
+        const E = enum { bad };
+        const F = enum { worse };
+        const A = struct { v: i32 };
+        const B = struct { v: i32 };
+        impl builtin.TryFrom(i32) for A {
+            pub const Error = E;
+            pub const try_from = fn(x: i32): builtin.Result(A, E) { return if (x > 0) .ok(.{ .v = x }) else .err(.bad); };
+        }
+        impl builtin.TryFrom(A) for B {
+            pub const Error = F;
+            pub const try_from = fn(x: A): builtin.Result(B, F) { return .ok(.{ .v = x.v }); };
+        }
+        const to = fn(comptime T: type, s: i32): builtin.Result(T, T.Error) where T: builtin.TryFrom(i32) {
+            return T.try_from(s);
+        };
+        const into_b = fn(comptime S: type, s: S): builtin.Result(B, S.Error) where S: builtin.TryInto(B) {
+            return s.try_into();
+        };
+        let mut n: i32 = 7;
+        pub const main = fn(): i32 {
+            let small = to(u8, n)!;
+            let failed: E = match (to(A, 0 - n)) { .ok(|_|) => return 0, .err(|e|) => e };
+            return into_b(A, to(A, n)!)!.v + @intCast(i32, small) + @intFromBool(i32, failed == .bad);
+        };
+    )") == 15);
+}
+
+TEST_CASE("A condition picks the conversion that gives a `bool`") {
+    CHECK(helpers::compile_and_run(R"(
+        const B = struct { v: i32 };
+        impl builtin.From(B) for bool { pub const from = fn(b: B): bool { return b.v > 0; }; }
+        pub const main = fn(): i32 {
+            let yes: B = .{ .v = 1 };
+            let no: B = .{ .v = 0 };
+            let mut r: i32 = 0;
+            if (yes.into()) r += 1;
+            while (no.into()) { r += 10; }
+            if (!no.into()) r += 2;
+            return r;
+        };
+    )") == 3);
+}
+
+TEST_CASE("A literal that names its fields fits no array or vector") {
+    const std::string_view other{GENERATE("[2]i32", "@Vector(2, i32)")};
+    CAPTURE(other);
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const A = struct {{ v: i32 }};
+        const P = struct {{ a: i32, b: i32 }};
+        impl builtin.From(P) for A {{ pub const from = fn(p: P): A {{ return .{{ .v = p.a * 10 + p.b }}; }}; }}
+        impl builtin.From({0}) for A {{ pub const from = fn(p: {0}): A {{ return .{{ .v = p[0] }}; }}; }}
+        pub const main = fn(): i32 {{ return A.from(.{{ .a = 1, .b = 2 }}).v + A.from(.{{ 3, 4 }}).v; }};
+    )",
+                                               other)) == 15);
+}
+
+TEST_CASE("An impl for a type made by asking what compiles leaves the type as it was") {
+    CHECK(helpers::compile_and_run(R"(
+        const I = interface { pub const code = fn(&self): i32; };
+        const sizeless = fn(comptime T: type): bool { return !@compiles({ _ = @sizeOf(T); }); };
+        const Box = fn(comptime T: type): type {
+            if (sizeless(T)) { return struct { p: ^T, extra: i32 }; }
+            return struct { p: ^T };
+        };
+        const W = struct { v: i32 };
+        impl builtin.From(Box(dyn I)) for W {
+            pub const from = fn(b: Box(dyn I)): W { return .{ .v = b.extra }; };
+        }
+        const Low = struct { v: i32 };
+        impl I for Low { pub const code = fn(&self): i32 { return self.v; }; }
+        pub const main = fn(): i32 {
+            let mut l: Low = .{ .v = 4 };
+            let b: Box(dyn I) = .{ .p = ^mut l, .extra = 3 };
+            return b.p.code() + W.from(b).v;
+        };
+    )") == 7);
+}
+
 } // namespace ghoti::tests

@@ -109,6 +109,7 @@ class iteration {
     // A `for` capture's type, a `&v` or `^v` one's checked against the iterable it reaches into
     [[nodiscard]] auto for_capture_type(const source&      src,
                                         usize              at,
+                                        ref                walked,
                                         ast::type_modifier modifier,
                                         types::type&       elem,
                                         bool               is_const,

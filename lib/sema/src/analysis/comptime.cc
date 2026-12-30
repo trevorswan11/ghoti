@@ -80,6 +80,26 @@ auto compilation::holds_memory_from(ip::index value, u32 base) -> bool {
     });
 }
 
+auto compilation::over_unknown(const memo_key& call) -> bool {
+    const auto unknown{[&](ip::index arg) {
+        return known_is<ip::undefined_value>(constants(), arg) ||
+               (constants().is_type(arg) &&
+                comp::bounded_bodies{*this}.stand_in_within(constants().type_at(arg)));
+    }};
+    // A type parameter is bound in the instance, and its argument only holds the place
+    return std::ranges::any_of(
+               call.fn->bindings,
+               [&](const auto& bound) { return bound.value && unknown(*bound.value); }) ||
+           std::ranges::any_of(call.args, [&](ip::index arg) {
+               const auto type{constants().value_at(arg).type};
+               return !(type && type->get_kind() == types::type_kind::TYPE) && unknown(arg);
+           });
+}
+
+auto compilation::in_known_call() -> bool {
+    return !calls_.empty() && !over_unknown(*calls_.back().key);
+}
+
 auto compilation::holds_heap_memory(ip::index value) -> bool {
     return any_memory(constants(), value, [&](const ip::memory_value& memory) {
         const auto alloc{alloc_of(memory)};
@@ -161,8 +181,13 @@ auto compilation::call_comptime(const unit&            caller,
     const bool failed{!value && value.error() == stop::POISON};
     auto       settled{failed ? unknown_result(key.args) : value};
 
+    // What a check couldn't tell of values that it knows is worked out by the next use after it
+    const bool unknown{
+        checking_bounds() && !over_unknown(key) &&
+        (failed || (returned && known_is<ip::undefined_value>(constants(), *returned)))};
     // A call that needed a runtime value or stopped early is retried by its next use
-    if (!impure && !borrows && !holds_heap && (value || value.error() == stop::POISON)) {
+    if (!impure && !borrows && !holds_heap && !unknown &&
+        (value || value.error() == stop::POISON)) {
         memo_.emplace(std::move(key),
                       memo_entry{.value = value ? stdx::option<operand>{*value} : stdx::none,
                                  .differs_at_runtime = differs_at_runtime});

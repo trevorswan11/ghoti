@@ -802,6 +802,9 @@ struct function_header {
 [[nodiscard]] auto parse_function_header(ast::parser& parser)
     -> stdx::result<function_header, syntax::diagnostic>;
 
+// What a pattern takes apart is bound to first, which no source can spell
+inline constexpr std::string_view DESTRUCTURED_PREFIX{"__ghoti_destructure"};
+
 // `__ghoti_f@default1`: the hidden decl calling `fn_name` with the defaults after its first `kept`
 // params
 [[nodiscard]] auto default_wrapper_name(std::string_view fn_name, usize kept) -> std::string;

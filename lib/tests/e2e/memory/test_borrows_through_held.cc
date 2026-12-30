@@ -151,6 +151,12 @@ TEST_CASE("A body that is given the holder ends such a borrow as its caller woul
 }
 
 TEST_CASE("Two borrows under one region are told apart by the fields that hold them") {
+    // One given whole is told apart from what lies behind the other
+    CHECK(helpers::compile_and_run(
+              fmt::format("const Both = struct<'r> {{ a: &'r mut Buf, b: &'r mut X<'r>,"
+                          "pub const of = fn(&self): &'r mut Buf {{ return self.a; }}; }}; {}",
+                          program("let both: Both = .{ .a = &mut other, .b = &mut x };"
+                                  "let held = both.of(); other.grow(); return held.n;"))) == 6);
     CHECK(helpers::compile_and_run(fmt::format(R"(
         const Two = struct<'r> {{ a: &'r mut Buf, b: &'r mut Buf }};
         const go = fn(t: &mut Two): i32 {{
@@ -198,6 +204,48 @@ TEST_CASE("What a holder gives of its own, or of another borrow, outlives a chan
     CAPTURE(type, use);
     const auto whole{program(use)};
     CHECK(helpers::compile_and_run(std::string{type} + whole) == 7);
+}
+
+TEST_CASE("What a loop walks is still ended where only one path in it may move it") {
+    const std::string_view walked{GENERATE("buf.items()", "x.peek()", "buf.items()[..]")};
+    const std::string_view change{GENERATE("if (v == 1) { buf.grow(); }",
+                                           "match (v) { 1 => buf.grow(), _ => {} }",
+                                           "for (0..1) |_| { buf.grow(); }")};
+    CAPTURE(walked, change);
+    CHECK(helpers::raised(program(fmt::format("let mut n: i32 = 0; for ({}) |v| {{ {} n += v; }}"
+                                              "return n;",
+                                              walked,
+                                              change)),
+                          sema::error::BORROW_OUTLIVED));
+    // One it leaves by reads nothing of it again
+    CHECK(helpers::compile_and_run(program(
+              fmt::format("let mut n: i32 = 0; for ({}) |v| {{ n += v; if (v == 1) {{ buf.grow(); "
+                          "break; }} }} buf.grow(); return n;",
+                          walked))) == 1);
+}
+
+TEST_CASE("An item isn't written to once working out its value may have moved it") {
+    const std::string_view to{GENERATE("buf.items()[0]", "list[0]")};
+    const std::string_view value{GENERATE(
+        "= more(&mut buf);", "+= more(&mut buf);", "= if (buf.n == 5) more(&mut buf) else 1;")};
+    CAPTURE(to, value);
+    const auto source{[&](std::string_view how) {
+        return fmt::format(R"(
+            const more = fn(@[invalidates] b: &mut Buf): i32 {{ b.grow(); return 7; }};
+            const same = fn(b: &mut Buf): i32 {{ return b.n; }};
+            const List = struct<'r> {{ b: &'r mut Buf }};
+            impl<'r> builtin.Indexable for List<'r> {{
+                const Item = i32;
+                pub const view = fn(&mut? self): []mut? i32 {{ return self.b.items(); }};
+            }}
+            {})",
+                           program(fmt::format("let mut list: List = .{{ .b = &mut buf }};"
+                                               "_ = &mut list; {} {} return buf.items()[0];",
+                                               to,
+                                               how)));
+    }};
+    CHECK(helpers::raised(source(value), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(source("= same(&mut buf);")) == 5);
 }
 
 } // namespace ghoti::tests

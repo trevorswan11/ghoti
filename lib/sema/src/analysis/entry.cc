@@ -713,6 +713,9 @@ auto entry::analyze_unused(inst_id inst) -> result<operand> {
                                "type or use in a typed context");
     }
 
+    // A call that waits for its type would never be made
+    if (analyzer::waits_for_type(*value)) { return a_.report_waiting(*value, src); }
+
     auto& type{a_.type_of(*value)};
     switch (type.get_kind()) {
     case types::type_kind::VOID_:

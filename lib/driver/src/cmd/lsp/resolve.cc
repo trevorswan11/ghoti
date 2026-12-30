@@ -68,6 +68,17 @@ namespace {
             found      = true;
             break;
         }
+        // A pattern in a function takes its names from an import that is no root
+        if (!found && head.starts_with(ast::DESTRUCTURED_PREFIX)) {
+            for (const auto id : from->ast.nodes_of<ast::import_stmt>()) {
+                const auto& import_node{from->ast.get_as<ast::import_stmt>(id)};
+                const auto  bound{import_node.get_binding(from->ast)};
+                if (!bound || bound->second != head) { continue; }
+                named_module = imported_module(manager, *from, import_node);
+                found        = true;
+                break;
+            }
+        }
         if (!found) { return stdx::none; }
         if (!named_decl) {
             if (!named_module) { return stdx::none; }
@@ -96,6 +107,16 @@ auto is_word_char(char c) -> bool { return std::isalnum(static_cast<u8>(c)) != 0
 auto path_of(const ast::AST& tree, ast::node_id expr)
     -> stdx::option<std::vector<std::string_view>> {
     if (const auto ident{tree.get_as_opt<ast::identifier_expr>(expr)}) {
+        // What a pattern takes apart is what its hidden name was given
+        if (ident->name.starts_with(ast::DESTRUCTURED_PREFIX)) {
+            for (const auto id : tree.nodes_of<ast::decl_stmt>()) {
+                const auto& decl{tree.get_as<ast::decl_stmt>(id)};
+                const auto  name{tree.get_as_opt<ast::identifier_expr>(decl.name)};
+                if (name && name->name == ident->name && decl.value) {
+                    return path_of(tree, ast::node_id{*decl.value});
+                }
+            }
+        }
         return std::vector{ident->name};
     }
     const auto dot{tree.get_as_opt<ast::dot_expr>(expr)};

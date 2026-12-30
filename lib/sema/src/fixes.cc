@@ -269,16 +269,42 @@ auto impl_stub_fix(const mod::module_t& m,
                           .edits = {appended_edit(*into, lines)}};
 }
 
+namespace {
+
+// Where the statement that declares `name` starts, which a pattern may put lines above it
+[[nodiscard]] auto declared_from(const mod::module_t& owner, ast::node_id name) -> source_location {
+    const auto& tree{owner.ast};
+    const auto  at{tree.location_of(name)};
+    const auto  covers{[&](ast::node_id id) {
+        return tree.location_of(id) <= at && at < tree.end_location_of(id);
+    }};
+    for (const auto id : tree.nodes_of<ast::import_stmt>()) {
+        if (tree.get_as<ast::import_stmt>(id).taken && covers(id)) { return tree.location_of(id); }
+    }
+    for (const auto id : tree.nodes_of<ast::decl_stmt>()) {
+        const auto& decl{tree.get_as<ast::decl_stmt>(id)};
+        const auto  hidden{tree.get_as_opt<ast::identifier_expr>(decl.name)};
+        if (hidden && hidden->name.starts_with(ast::DESTRUCTURED_PREFIX) && covers(id)) {
+            return tree.location_of(id);
+        }
+    }
+    return at;
+}
+
+} // namespace
+
 auto public_fix(const mod::module_t& owner,
                 ast::node_id         name,
                 std::string_view     spelled,
                 ast::access_level    level) -> stdx::option<diagnostic_fix> {
     // `pub` leads the line's declaration, which starts at its first word
-    const auto at{owner.ast.location_of(name)};
+    const auto at{declared_from(owner, name)};
     const auto line{owner.source.line_text(at.line)};
     if (!line) { return stdx::none; }
     const auto first{line->find_first_not_of(" \t")};
-    if (first == std::string_view::npos || line->substr(first).starts_with("pub ")) {
+    // An attribute list before it leaves nothing that says where it goes on
+    if (first == std::string_view::npos || line->substr(first).starts_with("pub ") ||
+        line->substr(first).starts_with("@[")) {
         return stdx::none;
     }
     const source_location start{at.line, first};

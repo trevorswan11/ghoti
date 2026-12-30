@@ -452,4 +452,34 @@ TEST_CASE("What a call releases is known at compile time too, and the rest is na
     CHECK_FALSE(found.message_contains("'first' is"));
 }
 
+TEST_CASE("A call that waits for its type is never left out of the program in silence") {
+    const std::string_view use{GENERATE("next();",
+                                        "next()?;",
+                                        "if (calls == 0) next();",
+                                        "defer next();",
+                                        "match (calls) { 0 => next(), _ => {} }",
+                                        "_ = next();",
+                                        "n.into();",
+                                        "_ = n.into();",
+                                        "match (next()) { 1 => {}, _ => {} }",
+                                        "if (next()) |v| { _ = v; }")};
+    CAPTURE(use);
+    CHECK(helpers::raised(fmt::format(R"(
+        let mut calls: i32 = 0;
+        let mut n: i32 = 0;
+        const M = struct {{ v: i32 }};
+        impl builtin.From(i32) for M {{ pub const from = fn(x: i32): M {{ return .{{ .v = x }}; }}; }}
+        const next = fn(comptime T: type): builtin.Result(T, i32) {{ calls += 1; return .err(1); }};
+        const go = fn(): builtin.Result(void, i32) {{ {} return .ok; }};
+        pub const main = fn(): i32 {{ _ = go(); return calls; }};
+    )",
+                                      use),
+                          sema::error::TYPE_MISMATCH));
+    // An index says what it is
+    CHECK(helpers::compile_and_run(
+              "const mk = fn(comptime T: type, a: i32): T { return @intCast(a); };"
+              "pub const main = fn(): i32 { let xs = [_]i32{ 4, 5, 6 }; return xs[mk(2)]; };") ==
+          6);
+}
+
 } // namespace ghoti::tests

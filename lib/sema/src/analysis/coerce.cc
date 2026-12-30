@@ -1525,7 +1525,27 @@ auto analyzer::coerce_known(const operand& op, types::type& target, const source
     return coerce_to(op, target, src, {.what = use_site::kind::STORE});
 }
 
-auto analyzer::as_condition(const operand& op) -> result<operand> {
+auto analyzer::waits_for_type(const operand& op) -> bool {
+    const auto cast{op.as_opt<cast_ref>()};
+    return (cast && cast->waiting) || op.is<implicit_call>() || op.is<implicit_unwrap>();
+}
+
+auto analyzer::report_waiting(const operand& op, const source& src) -> stdx::err<stop> {
+    if (op.is<cast_ref>()) {
+        const auto given{concrete(op, src)};
+        return stdx::err{given ? stop::POISON : given.error()};
+    }
+    return comp_.report(u_,
+                        src,
+                        sema::error::TYPE_MISMATCH,
+                        "Only what a call like this gives picks which impl it calls, and nothing "
+                        "here says what that is; name the type with `@as`");
+}
+
+auto analyzer::as_condition(const operand& op, const source& src) -> result<operand> {
+    if (op.is<implicit_call>() || op.is<implicit_unwrap>()) {
+        return coerce_to(op, builtin(types::type_kind::BOOL), src, {.what = use_site::kind::STORE});
+    }
     const auto cast{op.as_opt<cast_ref>()};
     if (!cast || !cast->waiting) { return op; }
     return cast_target_inferred(*cast, builtin(types::type_kind::BOOL));
