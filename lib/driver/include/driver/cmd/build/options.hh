@@ -69,6 +69,8 @@ struct raw_options {
     std::vector<std::string> enabled_features;
     // `--no-default-features`: whether the features a package turns on by default are left off
     bool no_default_features{false};
+    // Whether the package a single file is in may have its build scripts run for it
+    bool runs_scripts{true};
     // The packages of a package build, which nothing on the command line names
     std::vector<mod::package_scope> packages{};
     // Every feature the package being built declares, which only a package build knows

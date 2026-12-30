@@ -358,11 +358,14 @@ TEST_CASE("A closure that moves a borrow within what it captures is followed") {
         return fmt::format(R"(
             const Pair = struct<'r> {{ a: []'r i32, b: []'r i32,
                 pub const copy = fn(&mut self): void {{ self.b = self.a; }}; }};
+            const Alike = fn(comptime A: type, comptime B: type): type {{ return struct {{ a: A, b: B,
+                pub const copy = fn(&mut self): void {{ self.b = self.a; }}; }}; }};
             pub const main = fn(): i32 {{
                 let xs = [_]i32{{ 1, 7 }}; let mut kept: []i32 = xs[..]; _ = &mut kept;
                 {{
                     let ys = [_]i32{{ 2, 8 }}; let mut t: Pair = .{{ .a = ys[..], .b = xs[..] }};
-                    _ = &mut t; {}
+                    let mut d: Alike([]i32, []i32) = .{{ .a = ys[..], .b = xs[..] }};
+                    _ = &mut t; _ = &mut d; {}
                 }}
                 return kept[0];
             }};

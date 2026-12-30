@@ -256,4 +256,49 @@ TEST_CASE("A slice that only one path takes again is still held on the other") {
         sema::error::BORROW_OUTLIVED));
 }
 
+TEST_CASE("Dropping a future that waits uses what it holds only where its body does") {
+    const auto with{[](std::string_view body) {
+        return fmt::format(
+            R"({}
+            const Nap = struct {{ woke: bool }};
+            impl builtin.Future for Nap {{
+                const Output = void;
+                pub const poll = fn(&mut self, _: &mut builtin.Context): builtin.Poll(void) {{
+                    if (self.woke) return .{{ .ready = {{}} }}; self.woke = true; return .pending; }};
+                pub const poll_cancel = fn(&mut self, _: &mut builtin.Context
+                ): builtin.Poll(builtin.Option(void)) {{ _ = self; return .{{ .ready = .none }}; }};
+            }}
+            const inner = async fn(b: &Buf): i32 {{ {} }};
+            const waits = async fn(b: &Buf): i32 {{ return inner(b).await; }};
+            )",
+            program("let mut f = waits(&b);"
+                    "let mut cx: builtin.Context = .{ .waker = .{ .ctx = @ptrCast(^mut opaque, "
+                    "^mut b), .wake_fn = wake } }; _ = f.poll(&mut cx); b.grow(); return b.n;"),
+            body);
+    }};
+    CHECK(helpers::compile_and_run(with("let s = b.items(); (Nap{ .woke = false }).await;"
+                                        "return s[0];")) == 6);
+    CHECK(helpers::raised(with("let s = b.items(); defer { _ = s[0]; }"
+                               "(Nap{ .woke = false }).await; return s[0];"),
+                          sema::error::BORROW_OUTLIVED));
+}
+
+TEST_CASE("What holds a frame may resume it as it is dropped") {
+    const auto                 with{[](std::string_view body) {
+        return fmt::format(R"({}
+            const Wrap = fn(comptime G: type): type {{ return struct {{ g: G }}; }};
+            impl(G: type) builtin.Drop for Wrap(G) where G: builtin.Iterator {{
+                pub const drop = fn(&mut self): void {{ _ = self.g.next(); }}; }}
+        )",
+                           program(body));
+    }};
+    constexpr std::string_view KEPT{
+        "let mut keeper: Wrap(@TypeOf(walks(&b))) = .{ .g = walks(&b) };"
+        "let n = keeper.g.next()!; "};
+    CHECK(helpers::raised(with(fmt::format("{} b.grow(); return n;", KEPT)),
+                          sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(with(
+              fmt::format("let mut m: i32 = 0; {{ {} m = n; }} b.grow(); return m;", KEPT))) == 1);
+}
+
 } // namespace ghoti::tests

@@ -296,8 +296,11 @@ auto graph::scopes() const -> std::vector<mod::package_scope> {
         for (const auto& file : each.scripted.generated) {
             scope.imports.emplace_back(file.stem().string(), file);
             // One written where no package is belongs with the package it was written for
-            const bool elsewhere{std::ranges::none_of(packages, [&](const node& other) {
-                return path_utils::is_within(file, other.declared.root);
+            std::error_code ec;
+            const auto      real{std::filesystem::weakly_canonical(file, ec)};
+            const bool      elsewhere{std::ranges::none_of(packages, [&](const node& other) {
+                return path_utils::is_within(
+                    real, std::filesystem::weakly_canonical(other.declared.root, ec));
             })};
             if (elsewhere) { scope.folders.emplace_back(file.parent_path()); }
         }

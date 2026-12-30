@@ -85,6 +85,9 @@ class package_cmd final : public command {
     // The artifacts `opts_.what` is done with for `target`, in the manifest's order
     [[nodiscard]] auto chosen(const package::node& built, const target::target_facts& target) const
         -> stdx::result<std::vector<package::artifact>, clap::error>;
+    // Says that `manifest` has no artifact of the name asked for
+    [[nodiscard]] auto no_artifact(const package::manifest& manifest) const
+        -> stdx::err<clap::error>;
     // The command line flags a build of `artifact` under `profile` would be given by hand
     [[nodiscard]] auto flags_for(const package::graph&    packages,
                                  const package::artifact& artifact,

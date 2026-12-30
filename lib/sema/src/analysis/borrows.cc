@@ -1705,6 +1705,12 @@ class borrow_check {
         if (const auto found{state_.held.find(root)}; found != state_.held.end()) {
             return found->second;
         }
+        // A capture is written over what it was captured holding
+        if (mod_.tag_of(root) == tag::capture) {
+            const auto captured{receive_capture(root)};
+            if (!captured) { return stdx::none; }
+            return state_.held.emplace(root, slot_loans{*captured}).first->second;
+        }
         const auto type{mod_.tag_of(root) == tag::param ? type_of(inst_ref(root))
                                                         : stdx::option<const types::type&>{}};
         if (!type) { return stdx::none; }
@@ -3546,9 +3552,12 @@ class borrow_check {
         const auto st{p.type->get_data().as_opt<types::struct_t>()};
         if (!st || drops.contains(p.type.get())) {
             auto loans{loans_at(p)};
+            // The drop of what holds a frame may resume it, where the frame's own only cancels it
             for (const auto which : frames_in(all_of(loans))) {
                 const auto& run{deferred_[which]};
-                if (cancels_with_held(run)) { continue; }
+                const bool  is_frame{run.fn->generator &&
+                                     types::is_same_unqualified(*run.fn->generator->type, *p.type)};
+                if (!is_frame || cancels_with_held(run)) { continue; }
                 for (auto& slot : loans) {
                     std::erase_if(slot, [&](u32 id) {
                         return std::ranges::binary_search(run.held, id) ||
@@ -6316,7 +6325,9 @@ class borrow_check {
                             const auto had{held_in(*target, *other, before[*other])};
                             if (std::ranges::includes(had, moved)) { continue; }
                             add_held(*target, *other, moved);
-                            grew = true;
+                            const auto now{held_by(base.root)};
+                            grew = grew || (now && *other < now->size() &&
+                                            held_in(*target, *other, (*now)[*other]) != had);
                         }
                     }
                 }

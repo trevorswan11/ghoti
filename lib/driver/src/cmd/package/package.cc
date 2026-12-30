@@ -103,12 +103,6 @@ auto package_cmd::chosen(const package::node& built, const target::target_facts&
     }
 
     if (!opts_.artifact.empty()) {
-        if (!manifest.find_artifact(opts_.artifact)) {
-            return refuse(fmt::format("Package '{}' has no artifact named '{}'; it has {}",
-                                      manifest.name,
-                                      opts_.artifact,
-                                      fmt::join(names_of([](const auto&) { return true; }), ", ")));
-        }
         const auto named{manifest.find_artifact(opts_.artifact, target)};
         if (!named) {
             return refuse(fmt::format("'{}' is not built for this target", opts_.artifact));
@@ -207,6 +201,19 @@ auto package_cmd::flags_for(const package::graph&    graph,
     return raw;
 }
 
+auto package_cmd::no_artifact(const package::manifest& manifest) const -> stdx::err<clap::error> {
+    std::vector<std::string_view> names;
+    for (const auto& each : manifest.artifacts) {
+        if (!std::ranges::contains(names, each.name)) { names.emplace_back(each.name); }
+    }
+    return clap::fatal(error_stream_,
+                       fmt::format("Package '{}' has no artifact named '{}'; it has {}",
+                                   manifest.name,
+                                   opts_.artifact,
+                                   fmt::join(names, ", ")),
+                       clap::error::INVALID_MANIFEST);
+}
+
 auto package_cmd::execute() -> stdx::result<void, clap::error> {
     PROFILE_FUNCTION();
     using packages::action;
@@ -232,6 +239,16 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
                                        opts_.profile,
                                        fmt::join(names, ", ")),
                            clap::error::INVALID_MANIFEST);
+    }
+
+    // A script runs only for a request that could be carried out
+    if (!opts_.artifact.empty() && !manifest.find_artifact(opts_.artifact)) {
+        return no_artifact(manifest);
+    }
+    if (!manifest.artifacts.empty()) {
+        auto asked{opts_.shared};
+        asked.input = manifest.artifacts.front().root.string();
+        TRY(packages::check_request(asked, codegen::output_type::EXECUTABLE, error_stream_));
     }
 
     const auto target{target::target_facts::resolve(

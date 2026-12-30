@@ -1,3 +1,4 @@
+#include <filesystem>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -11,6 +12,7 @@
 #include <stdx/types.hh>
 
 #include "codegen/llvm_scope.hh"
+#include "codegen/target.hh"
 #include "driver/clap/parser.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/package.hh"
@@ -307,7 +309,9 @@ TEST_CASE("--c-runtime detect is kept over the one a manifest names") {
         raw.input     = (dir.path / "main.gh").string();
         raw.c_runtime = std::move(given);
         std::ostringstream said;
-        return UNWRAP(cmd::packages::in_package(std::move(raw), said)).c_runtime;
+        return UNWRAP(cmd::packages::in_package(
+                          std::move(raw), codegen::output_type::EXECUTABLE, said))
+            .c_runtime;
     }};
     CHECK(runtime_of("") == "none");
     CHECK(runtime_of("detect") == "detect");
@@ -340,6 +344,99 @@ TEST_CASE("What a package links tells one file whether it has the C library, by 
     CHECK_FALSE(has_libc(".inputs = &.{\"libc.so\"}, .c_runtime = .none", {}));
     CHECK(has_libc(".inputs = &.{\"libc.so\"}, .c_runtime = .none", {"--c-runtime", "detect"}));
     CHECK(has_libc(".c_runtime = .none", {"--c-runtime", "libc"}));
+}
+
+namespace {
+
+// A package whose script leaves a file beside its manifest, so whether it ran can be told
+auto write_scripted(const tempdir& dir) -> void {
+    dir.write(
+        "ghoti.gh",
+        manifest_of("app",
+                    fmt::format("{}\n    .script = .some(.{{ .root = \"build.gh\" }}),", PROGRAM)));
+    dir.write("main.gh", "import tables;\npub const main = fn(): i32 { return tables.answer; };\n");
+    dir.write("plain.gh", "pub const main = fn(): i32 { return 5; };\n");
+    dir.write("build.gh", R"(
+import script;
+
+pub const main = fn(args: [][:0]u8): void {
+    let run = script.Run.from(args);
+    _ = run.write("tables.gh", "pub const answer = 42;\n");
+    script.emit(.{ .generated = &.{"tables.gh"} });
+};
+)");
+}
+[[nodiscard]] auto ran_script(const tempdir& dir) -> bool {
+    return std::filesystem::exists(dir.path / ".ghoti-cache" / "script");
+}
+
+} // namespace
+
+TEST_CASE("Analyzing a file runs no build script unless it is asked to") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"file_analyze_script"};
+    write_scripted(dir);
+
+    const auto needs{ghoti(dir, "analyze", "main.gh")};
+    CHECK(needs.code != 0);
+    CHECK(needs.said.contains("The build script of package 'app' has not run"));
+    CHECK(needs.said.contains("--run-scripts"));
+    CHECK(needs.said.contains("tables"));
+    // One that needs nothing of it is fine, and told all the same
+    const auto plain{ghoti(dir, "analyze", "plain.gh")};
+    CHECK(plain.code == 0);
+    CHECK(plain.said.contains("has not run"));
+    CHECK_FALSE(ran_script(dir));
+
+    const auto asked{ghoti(dir, "analyze", "main.gh", {"--run-scripts"})};
+    INFO(asked.said);
+    CHECK(asked.code == 0);
+    CHECK(ran_script(dir));
+    // What it answered is read from then on, until something it reads changes
+    const auto kept{ghoti(dir, "analyze", "main.gh")};
+    CHECK(kept.code == 0);
+    CHECK_FALSE(kept.said.contains("has not run"));
+    dir.write("build.gh", "import script;\npub const main = fn(_: [][:0]u8): void {};\n");
+    CHECK(ghoti(dir, "analyze", "plain.gh").said.contains("has not run"));
+}
+
+TEST_CASE("No build script runs for a request that is refused for what it asks") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"file_refused_script"};
+    write_scripted(dir);
+
+    const std::string command{GENERATE("run", "test", "build-exe", "analyze")};
+    const auto        flags{GENERATE(as<std::vector<std::string>>{},
+                                     std::vector<std::string>{"--comptime-seed", "nope"},
+                                     std::vector<std::string>{"-M", "fastest"},
+                                     std::vector<std::string>{"-m", "lib"},
+                                     std::vector<std::string>{"-m", "lib,gone.gh"},
+                                     std::vector<std::string>{"--object", "gone.o"},
+                                     std::vector<std::string>{"--debug-info", "--no-debug-info"})};
+    CAPTURE(command, flags);
+    auto given{flags};
+    if (command == "analyze") { given.emplace_back("--run-scripts"); }
+    CHECK(ghoti(dir, command, "main.gh", given).code != 0);
+    CHECK_FALSE(ran_script(dir));
+}
+
+TEST_CASE("Nor does one run for a package build that can't be carried out") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"package_refused_script"};
+    write_scripted(dir);
+    const auto refused{[&](cmd::packages::options opts) {
+        opts.what = cmd::packages::action::BUILD;
+        opts.from = dir.path.string();
+        std::ostringstream said;
+        CHECK_FALSE(cmd::package_cmd{std::move(opts), said}.execute());
+        CHECK_FALSE(ran_script(dir));
+        return said.str();
+    }};
+    CHECK(refused({.artifact = "gone"}).contains("has no artifact named 'gone'; it has app"));
+    CHECK(refused({.profile = "gone"}).contains("no profile named 'gone'"));
+    cmd::packages::options unseeded{};
+    unseeded.shared.comptime_seed = "nope";
+    CHECK(refused(std::move(unseeded)).contains("nope"));
 }
 
 } // namespace ghoti::tests

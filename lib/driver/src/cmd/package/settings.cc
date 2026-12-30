@@ -5,10 +5,12 @@
 #include <iterator>
 #include <ostream>
 #include <ranges>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include <fmt/format.h>
 #include <stdx/option.hh>
@@ -17,6 +19,7 @@
 #include <stdx/utility.hh>
 
 #include "codegen/foreign_input.hh"
+#include "codegen/target.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/package/graph.hh"
@@ -153,7 +156,30 @@ auto add_settings(build::raw_options&                    raw,
     std::ranges::move(c_flags, std::back_inserter(c.flags));
 }
 
-auto in_package(build::raw_options raw, std::ostream& error_stream)
+auto check_request(const build::raw_options& raw,
+                   codegen::output_type      type,
+                   std::ostream&             error_stream) -> stdx::result<void, clap::error> {
+    // What is only worth a warning is said by the build itself
+    std::ostringstream said;
+    if (const auto checked{build::options::process_raw(raw, type, said)}; !checked) {
+        error_stream << said.str();
+        return stdx::err{checked.error()};
+    }
+    std::vector<std::filesystem::path> named;
+    for (const std::string_view module : raw.module_raw_args) {
+        named.emplace_back(module.substr(module.find(',') + 1));
+    }
+    named.insert(named.end(), raw.extra_objects.begin(), raw.extra_objects.end());
+    for (const auto& path : named) {
+        if (path_utils::exists(path)) { continue; }
+        return clap::fatal(error_stream,
+                           fmt::format("'{}' not found", path.string()),
+                           clap::error::FILE_NOT_FOUND);
+    }
+    return {};
+}
+
+auto in_package(build::raw_options raw, codegen::output_type type, std::ostream& error_stream)
     -> stdx::result<build::raw_options, clap::error> {
     PROFILE_FUNCTION();
     const auto source{source_of(raw)};
@@ -166,6 +192,7 @@ auto in_package(build::raw_options raw, std::ostream& error_stream)
     const auto manifest{TRY(package::load(*found, error_stream))};
     if (manifest.build_script && same_file(file, manifest.build_script->root)) { return raw; }
 
+    TRY(check_request(raw, type, error_stream));
     const auto target{target::target_facts::resolve(
         raw.target.empty() ? stdx::none : stdx::option<std::string_view>{raw.target})};
     const auto cache_dir{file_cache::local_dir(
@@ -177,8 +204,15 @@ auto in_package(build::raw_options raw, std::ostream& error_stream)
          .default_features = !raw.no_default_features,
          .target           = target,
          .script_features  = {}},
-        {.triple = raw.target, .profile = "debug", .cache_dir = cache_dir},
+        {.triple = raw.target, .profile = "debug", .cache_dir = cache_dir, .run = raw.runs_scripts},
         error_stream))};
+    for (const auto& each : packages.packages) {
+        if (!each.is_unanswered) { continue; }
+        clap::warning(error_stream,
+                      fmt::format("The build script of package '{}' has not run for this, so what "
+                                  "it generates and turns on is missing; '--run-scripts' runs it",
+                                  each.declared.name));
+    }
 
     // What the file is the root of says how it is linked, else what the package is known by does
     const auto& artifacts{packages.root().declared.artifacts};

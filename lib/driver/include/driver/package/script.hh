@@ -23,7 +23,9 @@ struct script_options {
     std::string profile{"debug"};
     // The cache folder of the project being built, which each script's output is kept under
     std::filesystem::path cache_dir;
-    // Whether a script with no current output is run, or left out as an editor leaves it
+    // Whether a script with no current output is run, or left out as an editor leaves it.
+    //
+    // It runs with all that whoever builds may do, so only a command that builds asks for it
     bool run{true};
 };
 

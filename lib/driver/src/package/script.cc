@@ -343,6 +343,7 @@ auto resolve_with_scripts(const manifest&       root,
                 known = std::prev(answers.end());
             }
             if (known->second) { each.scripted = *known->second; }
+            each.is_unanswered = !known->second;
         }
         if (!again) { return packages; }
     }

@@ -27,6 +27,8 @@ struct node {
     std::vector<std::pair<std::string, usize>> imports{};
     // What its build script answered with, nothing for a package without one
     script_output scripted{};
+    // Whether it has a script that never ran as this build would run it, and wasn't run for it
+    bool is_unanswered{false};
 };
 
 // A feature a package's build script turned on, by the package's manifest
