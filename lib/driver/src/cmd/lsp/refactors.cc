@@ -387,7 +387,10 @@ class refactoring {
             }
             const auto start{home.ast.location_of(ast::node_id{method.name})};
             const auto line{home.source.line_text(start.line).value_or("")};
-            const auto first{std::min(line.find_first_not_of(" \t"), line.size())};
+            // The method starts its line, or follows what is written before it there
+            const auto before{line.substr(0, start.column).find_last_of("{;}")};
+            const auto from{before == std::string_view::npos ? 0 : before + 1};
+            const auto first{std::min(line.find_first_not_of(" \t", from), line.size())};
             lines.emplace_back(fmt::format(
                 "{} {{",
                 home.source_between({start.line, first},

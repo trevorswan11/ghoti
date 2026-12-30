@@ -30,7 +30,7 @@ using sema::warning_level;
     -> helpers::program_diagnostics {
     mod::memory_loader loader;
     loader.add(helpers::TEST_FILENAME, std::string{source});
-    loader.add("lib.gh", "pub const one = 1;");
+    loader.add("lib.gh", "pub const one = 1; pub const @\"a b\" = 2;");
     loader.add("extra.gh", "pub const two = 2;");
     loader.add("std.gh", "pub const three = 3;");
     const std::vector<std::pair<std::string, std::filesystem::path>> libraries{
@@ -287,20 +287,27 @@ TEST_CASE("A library that hides the folder beside a file warns where it is impor
 }
 
 TEST_CASE("A pattern's unused name is dropped from the pattern, not renamed") {
-    const auto [pattern, wanted]{GENERATE(table<std::string_view, std::string_view>({
-        {"import lib; const .{ .|one| } = lib;", ".one = _"},
-        {"import lib; const .{ .one = |uno| } = lib;", "_"},
-        {"import lib as .{ .|one| };", ".one = _"},
-        {"const .{ |first|, |kept| } = .{ 1, 2 }; pub const seen = kept;", "_"},
-        {"pub const f = fn(p: struct { x: i32 }): void { let .{ .x = |gx| } = p; };", "_"},
+    const auto [source, wanted]{GENERATE(table<std::string_view, std::string_view>({
+        {"import lib; const .{ .|one| } = lib;", "import lib; const .{ .one = _ } = lib;"},
+        {"import lib; const .{ .one = |uno| } = lib;", "import lib; const .{ .one = _ } = lib;"},
+        {"import lib as .{ .|one| };", "import lib as .{ .one = _ };"},
+        {"import lib as .{ .|@\"a b\"| };", "import lib as .{ .@\"a b\" = _ };"},
+        {"const .{ |first|, |kept| } = .{ 1, 2 }; pub const seen = kept;",
+         "const .{ _, |kept| } = .{ 1, 2 }; pub const seen = kept;"},
+        {"pub const f = fn(p: struct { x: i32 }): void { let .{ .x = |gx| } = p; };",
+         "pub const f = fn(p: struct { x: i32 }): void { let .{ .x = _ } = p; };"},
     }))};
-    CAPTURE(pattern);
-    const auto found{analyzed(pattern, warning_level::WARN)};
+    CAPTURE(source);
+    const auto found{analyzed(source, warning_level::WARN)};
     helpers::check_errors<sema::diagnostic>(found.errors);
     REQUIRE(found.warnings.size() == 1);
     const auto fixes{found.warnings[0].get_fixes()};
     REQUIRE(fixes.size() == 1);
-    CHECK(fixes.front().edits.front().replacement == wanted);
+    const auto fixed{helpers::edited(source, fixes.front().edits)};
+    CHECK(fixed == wanted);
+    const auto again{analyzed(fixed, warning_level::WARN)};
+    helpers::check_errors<sema::diagnostic>(again.errors);
+    CHECK(again.warnings.empty());
 }
 
 } // namespace ghoti::tests

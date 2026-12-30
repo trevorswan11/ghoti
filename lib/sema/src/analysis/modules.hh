@@ -47,6 +47,8 @@ class modules {
                                        std::string_view           name,
                                        const std::string&         what) const -> out_of_reach;
     [[nodiscard]] auto prelude_module() -> stdx::option<module_ref>;
+    // The module that the captured value `held` stands for, if it stands for one
+    [[nodiscard]] auto captured(ip::index held) const -> stdx::option<module_ref>;
 
   private:
     compilation& c_;

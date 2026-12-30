@@ -107,7 +107,12 @@ TEST_CASE("organize imports sorts each run, libraries first, and drops repeats a
     const analyzed taken{"import \"beta.gh\" as beta;\n"
                          "import \"alpha.gh\" as .{ .|a|, .a = |again| };\n"
                          "pub const total = a + beta.b;\n"};
-    CHECK(applied(taken.source, taken.organize, URI).contains("as .{ .|a|, .a = |again| };"));
+    CHECK(taken.diagnostics.dump().contains("'again' is never used"));
+    REQUIRE_FALSE(taken.organize.is_null());
+    CHECK(applied(taken.source, taken.organize, URI) ==
+          "import \"alpha.gh\" as .{ .|a|, .a = |again| };\n"
+          "import \"beta.gh\" as beta;\n"
+          "pub const total = a + beta.b;\n");
 }
 
 TEST_CASE("fix all applies every preferred fix of a file at once") {

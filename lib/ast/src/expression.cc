@@ -2011,11 +2011,7 @@ auto declare_taken_names(ast::parser&                        parser,
     const auto body{parser.add_stmt<block_stmt>(start, block_stmt::statements_t{}, false)};
     const auto check{
         make_binding_match(parser, *imported, taken, body, stdx::none, stdx::none, true, false)};
-    if (parser.in_function_body()) {
-        parser.queue_synthesized(parser.add_stmt<expr_stmt>(start, check, true));
-    } else {
-        parser.queue_synthesized(parser.add_stmt<discard_stmt>(start, check, gates));
-    }
+    parser.queue_synthesized(parser.add_stmt<discard_stmt>(start, check, gates));
     for (const auto& name : bound_names_of(ast, *taken)) {
         const auto              loc{parser.get_location_of(*name.capture.payload)};
         const auto              written{ast.get_as<identifier_expr>(*name.capture.payload).name};

@@ -28,6 +28,7 @@
 #include "index.hh"
 #include "method_sets.hh"
 #include "module/sema/error.hh"
+#include "modules.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
@@ -157,6 +158,12 @@ auto analyzer::analyze_capture(inst_id inst) -> result<operand> {
     if (index >= captures_.size()) { return comp_.needs_runtime(u_, src_of(inst)); }
 
     if (const auto g{comp_.known_generic(captures_[index])}) { return generic_ref{&*g}; }
+    if (const auto m{comp::modules{comp_}.captured(captures_[index])}) {
+        const auto node{src_of(inst).as_opt<ast::node_id>()};
+        const auto written{node ? u_.source->ast.get_as_opt<ast::identifier_expr>(*node)
+                                : stdx::none};
+        return operand{module_ref{m->target, written ? written->name : m->name}};
+    }
     return operand{captures_[index]};
 }
 

@@ -480,12 +480,9 @@ class member_list {
     return true;
 }
 
-// What the type a declaration's value writes has when named: its variants and all it declares
-[[nodiscard]] auto add_type_members(member_list&          members,
-                                    const relation_index& relations,
-                                    const mod::module_t&  owner,
-                                    const ast::decl_stmt& decl) -> bool {
-    if (!decl.value) { return false; }
+// What the type that `written` declares has when named: its variants and all it declares
+[[nodiscard]] auto
+add_type_members(member_list& members, const mod::module_t& owner, ast::node_id written) -> bool {
     const auto& tree{owner.ast};
     const auto  variant{[&](ast::identifier_handle name) {
         if (const auto ident{tree.get_as_opt<ast::identifier_expr>(name)}) {
@@ -497,13 +494,13 @@ class member_list {
     }};
 
     stdx::option<const ast::member_list&> declared;
-    if (const auto st{tree.get_as_opt<ast::struct_expr>(*decl.value)}) {
+    if (const auto st{tree.get_as_opt<ast::struct_expr>(written)}) {
         declared = st->members;
-    } else if (const auto un{tree.get_as_opt<ast::union_expr>(*decl.value)}) {
+    } else if (const auto un{tree.get_as_opt<ast::union_expr>(written)}) {
         // A union's type names its fields as the variants a value is built from
         for (const auto& field : un->fields) { variant(field.name); }
         declared = un->members;
-    } else if (const auto en{tree.get_as_opt<ast::enum_expr>(*decl.value)}) {
+    } else if (const auto en{tree.get_as_opt<ast::enum_expr>(written)}) {
         for (const auto& enumeration : en->enumerations) { variant(enumeration.name); }
         declared = en->members;
     } else {
@@ -511,8 +508,36 @@ class member_list {
     }
 
     members.add_declared(owner, *declared);
+    return true;
+}
+
+// What the type a declaration's value writes has when named, with what its impls give it
+[[nodiscard]] auto add_type_members(member_list&          members,
+                                    const relation_index& relations,
+                                    const mod::module_t&  owner,
+                                    const ast::decl_stmt& decl) -> bool {
+    if (!decl.value || !add_type_members(members, owner, ast::node_id{*decl.value})) {
+        return false;
+    }
     members.add_impls(relations, {.owner = &owner, .name = ast::node_id{decl.name}});
     return true;
+}
+
+// The declaration whose value is `written`, or the function that makes the type it writes
+[[nodiscard]] auto declaration_around(const mod::module_t& owner, ast::node_id written)
+    -> stdx::option<const ast::decl_stmt&> {
+    const auto&                         tree{owner.ast};
+    const auto                          at{tree.location_of(written)};
+    stdx::option<const ast::decl_stmt&> found;
+    source_location                     found_start;
+    for (const auto id : tree.nodes_of<ast::decl_stmt>()) {
+        const auto start{tree.location_of(id)};
+        if (at < start || tree.end_location_of(id) <= at) { continue; }
+        if (found && start < found_start) { continue; }
+        found.emplace(tree.get_as<ast::decl_stmt>(id));
+        found_start = start;
+    }
+    return found;
 }
 
 } // namespace
@@ -662,12 +687,12 @@ auto field_name_completions(const mod::module_manager& manager,
     const auto  st{type.get_data().as_opt<types::struct_t>()};
     const auto  un{type.get_data().as_opt<types::union_t>()};
     const auto  en{type.get_data().as_opt<types::enum_t>()};
-    const auto  named{type_names.find(type)};
-    if ((!st && !un && !en) || !named) { return nullptr; }
+    const auto  written{st ? st->node : un ? un->node : en ? en->node : stdx::none};
+    if (!written) { return nullptr; }
     const auto& owner{st ? st->enclosing : un ? un->enclosing : en->enclosing};
-    const auto  found{resolve_declaration(manager, owner, {&named.value(), 1})};
-    if (!found || !add_type_members(members, relations, *found->owner, *found->decl)) {
-        return nullptr;
+    if (!add_type_members(members, owner, *written)) { return nullptr; }
+    if (const auto decl{declaration_around(owner, *written)}) {
+        members.add_impls(relations, {.owner = &owner, .name = ast::node_id{decl->name}});
     }
     return members.take();
 }

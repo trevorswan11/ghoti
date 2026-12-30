@@ -184,6 +184,24 @@ TEST_CASE("A position says to use the name") {
     CHECK(found.message_contains("write `.|A|`"));
 }
 
+TEST_CASE("A function or a type in a function may name a module that the function named") {
+    const std::string_view named{GENERATE("const ns = lib;",
+                                          "let ns = lib;",
+                                          "import \"lib.gh\" as ns;",
+                                          "import \"lib.gh\" as ns; const .{ .|inner| } = ns;")};
+    const std::string_view use{
+        GENERATE("const f = fn(): i32 { return ns.twice(ns.SIZE) + ns.inner.DEPTH; }; return f();",
+                 "const g = fn(): i32 { return fn(): i32 { return ns.twice(ns.SIZE); }() + 7; };"
+                 "return g();",
+                 "const S = struct { it: ns.Item, pub const get = fn(&self): i32 { return "
+                 "self.it.v + ns.twice(ns.SIZE); }; };"
+                 "let s = S{ .it = .{ .v = ns.inner.DEPTH } }; return s.get();",
+                 "const add = fn(comptime T: type, x: T): i32 { return x + ns.SIZE + ns.SIZE; };"
+                 "return add(u8, 7);")};
+    CAPTURE(named, use);
+    CHECK(run(fmt::format("pub const main = fn(): i32 {{ {} {} }};", named, use)) == 15);
+}
+
 TEST_CASE("A `match` a program writes still takes no module") {
     CHECK_FALSE(
         errors("pub const main = fn(): i32 { return match (lib) { .{ .|SIZE| } => SIZE }; };")

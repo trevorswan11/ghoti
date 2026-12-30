@@ -127,13 +127,17 @@ TEST_CASE("completion answers each scenario of the plan with what's wanted first
         // A struct pattern's `.|` offers the fields its other entries leave out
         {.typed = "let .{ .y = |yy|, .|x$here| } = p;", .wanted = {"x"}, .unwanted = {"y"}},
         // One of a module or a type offers its names
-        {.typed    = "const .{ .LIMIT = |top|, .|add$here| } = util;",
-         .wanted   = {"add"},
-         .unwanted = {"LIMIT"}},
+        {.typed = "const .{ .LIMIT = |top|, .|add$here| } = util;", .wanted = {"add"}},
+        {.typed    = "const .{ .Point = |P|, .|P$here| } = util;",
+         .wanted   = {},
+         .unwanted = {"Point"}},
+        {.typed    = "const .{ .red = |r|, .|gr$here| } = util.Color;",
+         .wanted   = {"green"},
+         .unwanted = {"grow"}},
         {.typed = "const .{ .Point = .{ .|zero$here| } } = util;", .wanted = {"zero"}},
-        {.typed    = "import std as .{ .Option = |Held|, .|m$here| };",
-         .wanted   = {"mem"},
-         .unwanted = {"Option"}},
+        {.typed    = "import std as .{ .math = |maths|, .|m$here| };",
+         .wanted   = {"mem", "meta"},
+         .unwanted = {"math"}},
         // So does a `with`'s override list
         {.typed    = "let moved = p with .{ .x = 3, .y$here = 4 };",
          .wanted   = {"y"},

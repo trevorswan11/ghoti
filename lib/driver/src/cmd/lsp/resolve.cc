@@ -53,7 +53,7 @@ namespace {
         bool                                found{false};
         for (const auto root : from->ast.get_roots()) {
             if (const auto import_node{from->ast.get_as_opt<ast::import_stmt>(root)}) {
-                const auto named{import_node->get_name(from->ast)};
+                const auto named{import_node->get_binding(from->ast)};
                 if (!named || named->second != head) { continue; }
                 named_module = imported_module(manager, *from, *import_node);
                 found        = true;

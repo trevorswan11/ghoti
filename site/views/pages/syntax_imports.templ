@@ -7,11 +7,11 @@ templ SyntaxImportsPage() {
 			There are two kinds of imports in ghoti
 			<ul>
 				<li>Library imports: These are imports denoted by identifiers and are declared in dedicated 'library' files</li>
-				<li>File imports: These are imports denoted by a string that is a file path, followed by an identifier alias</li>
+				<li>File imports: These are imports denoted by a string that is a file path, followed by a name for the module or by the names to take out of it</li>
 			</ul>
 		</li>
 		<li>The standard file extension for ghoti files is <code>.gh</code></li>
-		<li>Both file and library imports allow an identifier alias using the <code>as</code> keyword, with this being required for user imports</li>
+		<li>Both file and library imports can be given a name with the <code>as</code> keyword, or a pattern of names to take. A file import needs one of the two</li>
 		<li>
 			<code>{ "import std as .{ .|Option|, .mem = .{ .|Allocator| } };" }</code> takes names out of the module in place of naming it, as <a href="/doc/syntax/declarations">destructuring</a> it would
 			<ul>
@@ -36,7 +36,7 @@ templ SyntaxImportsPage() {
 		<code class="language-ghoti">
 			{ `import std; // Library import
 import std as stud; // Library import with alias
-import "node.gh"; // Illegal, file imports always require alias
+import "node.gh"; // Illegal, a file import needs an alias or names to take
 pub import "node.gh" as node; // Public file import with alias` }
 		</code>
 	</pre>
