@@ -39,45 +39,45 @@ test AnyError "? passes errors of different enums up" {
 }
 
 test AnyError "names its variant and enum" {
-    let e: AnyError = IoError.not_found;
+    let e: AnyError = .from(IoError.not_found);
     testing.expect_equal(e.name(), "not_found")?;
     testing.expect_equal(e.type_name(), "IoError")?;
 
-    let s: AnyError = Signed.low;
+    let s: AnyError = .from(Signed.low);
     testing.expect(s.name() == "low" and s.downcast(Signed).unwrap() == .low)?;
 }
 
 test AnyError "downcasts through a merge by variant name" {
-    let leaf: AnyError = ParseError.empty;
+    let leaf: AnyError = .from(ParseError.empty);
     testing.expect_equal(leaf.downcast(ConfigError).unwrap(), ConfigError.empty)?;
 
-    let merged: AnyError = ConfigError.bad_digit;
+    let merged: AnyError = .from(ConfigError.bad_digit);
     testing.expect_equal(merged.downcast(ParseError).unwrap(), .bad_digit)?;
 
-    let missing: AnyError = ConfigError.missing;
+    let missing: AnyError = .from(ConfigError.missing);
     testing.expect(!missing.is(ParseError) and missing.is(ConfigError))?;
 }
 
 test AnyError "equal when of the same enum and value" {
-    let a: AnyError = IoError.denied;
-    let b: AnyError = IoError.denied;
-    let c: AnyError = IoError.not_found;
+    let a: AnyError = .from(IoError.denied);
+    let b: AnyError = .from(IoError.denied);
+    let c: AnyError = .from(IoError.not_found);
     testing.expect(a == b and a != c)?;
 
     // Identical discriminant values in distinct error enums are not equal.
-    let d: AnyError = ParseError.bad_digit;
-    let e: AnyError = Signed.high;
+    let d: AnyError = .from(ParseError.bad_digit);
+    let e: AnyError = .from(Signed.high);
     testing.expect(a != d and d != e)?;
 }
 
 test AnyError "a constant converts at compile time" {
-    const k: AnyError = IoError.denied;
+    const k: AnyError = .from(IoError.denied);
     testing.expect(k.is(IoError) and k.name() == "denied")?;
 }
 
 test AnyError "formats as its enum and variant" {
     let mut buf: [32]u8 = undefined;
-    let e: AnyError = IoError.denied;
+    let e: AnyError = .from(IoError.denied);
     testing.expect_equal(std.fmt.buf_print(buf[..], "{}", e).unwrap(), "IoError.denied")?;
 }
 

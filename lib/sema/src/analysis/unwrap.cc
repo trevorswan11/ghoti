@@ -19,6 +19,7 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "calls.hh"
+#include "conversions.hh"
 #include "drops.hh"
 #include "generators.hh"
 #include "gir/checks.hh"
@@ -117,6 +118,19 @@ auto unwrap::unwrap_shape_of(types::type& operand_type, const source& src)
 auto unwrap::output_of(types::type& type, const source& src) -> result<stdx::option<types::type&>> {
     const auto shape{TRY(unwrap_shape_of(type, src))};
     return shape ? stdx::option<types::type&>{*shape->output} : stdx::none;
+}
+
+auto unwrap::conversion_from(types::type& source_type, const source& src)
+    -> result<gsl::not_null<types::type*>> {
+    const auto made{TRY(a_.comp_.prelude_decl("From", a_.u_, src))};
+    const auto ctor{made.as_opt<generic_ref>()};
+    ASSERT(ctor, "`builtin.From` is a type constructor");
+    const auto scope{a_.comptime_scope()};
+    const auto outer{std::exchange(a_.calling_, stdx::none)};
+    const auto restore{gsl::finally([&] { a_.calling_ = outer; })};
+    const auto iface{TRY(a_.call_generic(
+        *ctor->fn, {call_arg{.value = operand{a_.interned_type(source_type)}}}, src, src))};
+    return a_.denoted_type(iface, src);
 }
 
 auto unwrap::emit_flow(ref                 operand_ref,
@@ -232,37 +246,43 @@ auto unwrap::propagation_for(const operand& op, const unwrap_shape& shape, const
     // An impl without a `From` type is reported by its conformance check
     if (!from) { return stdx::err{stop::POISON}; }
 
-    const auto& residual{*shape.residual};
-    const bool  to_any_error{residual.get_kind() == types::type_kind::ENUM &&
-                             synthesized{a_}.is_any_error(*from)};
-    if (!types::is_same_unqualified(residual, *from) && !types::is_assignable(residual, *from) &&
-        !types::is_implicit_widenable(residual, *from) && !to_any_error) {
+    // What converts with nothing written does so here too, so a `From` runs only where it has to
+    auto&                        residual{*shape.residual};
+    const bool                   becomes{types::is_same_unqualified(residual, *from) ||
+                                         TRY(comp::conversions{a_.comp_}.coerces(residual, *from))};
+    stdx::option<impl_instance&> converts;
+    if (!becomes) {
+        auto& iface{*TRY(conversion_from(residual, src))};
+        converts = TRY(comp::impls{a_.comp_}.impl_for(*from, iface));
+    }
+    if (!becomes && !converts) {
         std::string reason;
         if (const auto why{types::cast_rejection_reason(
                 residual, *from, a_.comp_.ptr_bits(), ctx.user_type_names)}) {
             reason = fmt::format(" ({})", *why);
-        } else if (synthesized{a_}.is_any_error(*from)) {
-            reason = " (only an enum's value converts to 'AnyError')";
         }
 
         return a_.comp_.report(
             a_.u_,
             src,
             sema::error::UNWRAP_RETURN_TYPE_MISMATCH,
-            fmt::format("the '?' operator propagates a '{}' residual ('{}') but '{}' is not "
-                        "rebuildable from '{}'{}; implement '{} for {}' with Residual = '{}'",
+            fmt::format("the '?' operator propagates a '{}' residual ('{}'), which '{}' is not "
+                        "rebuildable from{}; implement `{}({}) for {}`",
                         ctx.type_display_name(operand_type),
                         ctx.type_display_name(residual),
                         ctx.type_display_name(named),
-                        ctx.type_display_name(residual),
                         reason,
-                        sema::builtin_display_name(*a_.u_.source, "Rewrappable"),
-                        ctx.type_display_name(named),
-                        ctx.type_display_name(residual)));
+                        sema::builtin_display_name(*a_.u_.source, "From"),
+                        ctx.type_display_name(residual),
+                        ctx.type_display_name(*from)));
     }
 
-    return propagation{
-        .flow = {}, .shape = shape, .rewrap = *rewrap, .from = &*from, .rewrapped = {}};
+    return propagation{.flow      = {},
+                       .shape     = shape,
+                       .rewrap    = *rewrap,
+                       .from      = from.raw(),
+                       .converts  = converts,
+                       .rewrapped = {}};
 }
 
 auto unwrap::analyze_unwrap(inst_id inst) -> result<operand> {
@@ -320,7 +340,10 @@ auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
         TRY(check_taken_whole(operand_type, *shape->output, src));
     }
     stdx::option<propagation> propagated;
-    if (propagates) { propagated.emplace(TRY(propagation_for(op, *shape, src))); }
+    if (propagates) {
+        propagated.emplace(TRY(propagation_for(op, *shape, src)));
+        if (TRY(drops{a_}.needed(*shape->residual))) { a_.residuals_taken_.insert(inst); }
+    }
     const auto flow{TRY(emit_flow(operand_ref, op, *shape, src))};
 
     // At compile time the `continue` payload is a reference to the result, and `void` has one value
@@ -698,7 +721,9 @@ auto unwrap::analyze_residual(inst_id inst) -> result<operand> {
     }
 
     auto&      from{*p.from};
-    const auto converted{TRY(a_.coerce_to(residual, from, src, {.what = use_site::kind::RETURN}))};
+    const auto given{p.converts ? TRY(call_impl_method(*p.converts, "from", {residual}, src))
+                                : residual};
+    const auto converted{TRY(a_.coerce_to(given, from, src, {.what = use_site::kind::RETURN}))};
 
     // An errdefer reads the residual from its own slot
     operand kept{a_.void_value()};

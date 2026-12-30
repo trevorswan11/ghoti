@@ -2775,3 +2775,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - A converted value may borrow what it was made from, and so may the result of a function bounded by `T: std.From(S)`, with nothing to write
 - An impl may be in the module that declares a type its interface is made from, so `impl std.From(MyError) for std.io.Error` works in yours. An impl for every type still belongs with its interface
 - Breaking: the associated type `Rewrappable.From` is `Residual`, as in `Unwrappable`
+- `?` converts an error through `std.From`: with `impl std.From(IoError) for AppError`, a function returning `Result(T, AppError)` can use `?` on a `Result(T, IoError)`. What converts on its own still does, without calling it. `impl std.From(void) for MyError` makes `?` on an `Option` work in a function returning a `Result`
+- Breaking: an enum no longer becomes an `AnyError` where one is stored or given. Write `.from(e)`, which the error suggests. `?` into an `AnyError` works as before

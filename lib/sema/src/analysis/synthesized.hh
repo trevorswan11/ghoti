@@ -44,10 +44,6 @@ class synthesized {
     // An enum value as the enum merged from it, its tag rewritten where the merge moved it
     [[nodiscard]] auto widen_enum(const operand& op, types::type& target, const source& src)
         -> result<operand>;
-    // Whether `type` is `builtin.AnyError`, which every error enum converts to implicitly
-    [[nodiscard]] auto is_any_error(const types::type& type) -> bool;
-    // An enum value as an `AnyError`, built by `builtin.__ghoti_any_error`
-    [[nodiscard]] auto to_any_error(const operand& op, const source& src) -> result<operand>;
 
   private:
     using use_site = analyzer::use_site;
