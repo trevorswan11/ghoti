@@ -248,4 +248,66 @@ TEST_CASE("An item isn't written to once working out its value may have moved it
     CHECK(helpers::compile_and_run(source("= same(&mut buf);")) == 5);
 }
 
+TEST_CASE("A failure that `?` gives back leads where the body it came from says") {
+    const std::string_view how{
+        GENERATE("return .ok(low(h)? + 1);",
+                 "return match (low(h)) { .ok(|n|) => .ok(n), .err(|e|) => .err(e) };",
+                 "let f = fn(): builtin.Result(i32, &i32) { return .ok(low(h)?); }; return f();")};
+    CAPTURE(how);
+    const auto source{[&](std::string_view change) {
+        return fmt::format(
+            R"(
+            const low = fn(h: &X): builtin.Result(i32, &i32) {{ return .err(&h.owner.items()[0]); }};
+            const high = fn(h: &X): builtin.Result(i32, &i32) {{ {} }};
+            {})",
+            how,
+            program(fmt::format("let kept = match (high(&x)) {{ .ok(|_|) => return 9, "
+                                ".err(|e|) => e }}; {} return *kept;",
+                                change)));
+    }};
+    CHECK(helpers::raised(source("x.grow();"), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(source("other.grow();")) == 1);
+}
+
+TEST_CASE("An `errdefer` may not move what the failure it runs for borrows") {
+    const auto source{[](std::string_view first) {
+        return fmt::format(
+            "const low = fn(h: &X): builtin.Result(i32, &i32) {{ return .err(&h.owner.items()[0]); "
+            "}};"
+            "const high = fn(h: &mut X): builtin.Result(i32, &i32) {{ {} return .ok(low(h)? + 1); "
+            "}};{}",
+            first,
+            program("return match (high(&mut x)) { .ok(|_|) => 9, .err(|e|) => *e };"));
+    }};
+    CHECK(helpers::raised(source("errdefer h.grow();"), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(source("errdefer h.owner.n += 1;")) == 1);
+}
+
+TEST_CASE("An item that holds items of its own is one place, however it is reached") {
+    constexpr std::string_view rows{R"(
+        const Rows = struct { all: [2]Buf };
+        impl builtin.Indexable for Rows {
+            const Item = Buf;
+            pub const view = fn(&mut? self): []mut? Buf { return self.all[..]; };
+        }
+        const more = fn(@[invalidates] b: &mut Buf): i32 { b.grow(); return 4; };
+    )"};
+    const auto [body, wanted]{GENERATE(table<std::string_view, stdx::option<u32>>({
+        {"let kept = &rows[0].items()[0]; _ = more(&mut rows[0]); return *kept;", stdx::none},
+        {"let kept = &rows[0].items()[0]; rows[0].grow(); return *kept;", stdx::none},
+        {"rows[0].items()[0] = more(&mut rows[0]); return 0;", stdx::none},
+        {"let kept = &rows[0].items()[0]; _ = more(&mut rows[1]); return *kept;", 1U},
+        {"let n = more(&mut rows[0]); rows[0].items()[0] = n; return rows[0].items()[0];", 4U},
+    }))};
+    CAPTURE(body);
+    const auto source{
+        std::string{rows} +
+        program(fmt::format("let mut rows: Rows = .{{ .all = .{{ buf, other }} }}; {}", body))};
+    if (wanted) {
+        CHECK(helpers::compile_and_run(source) == *wanted);
+    } else {
+        CHECK(helpers::raised(source, sema::error::BORROW_OUTLIVED));
+    }
+}
+
 } // namespace ghoti::tests

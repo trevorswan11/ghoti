@@ -308,4 +308,19 @@ TEST_CASE("`?` gives back no error that borrows from the function it leaves") {
     CHECK(helpers::compile_and_run(program("x")) == 'a');
 }
 
+TEST_CASE("`?` lets an error leave that copied what it was made from") {
+    CHECK(helpers::compile_and_run(R"(
+        const Low = struct<'r> { s: []'r u8 };
+        const Own = struct<'m> { first: u8, note: []'m u8 };
+        impl<'a, 'b> builtin.From(Low<'a>) for Own<'b> {
+            pub const from = fn(l: Low<'a>): Own<'b> { return .{ .first = l.s[0], .note = "copied" }; };
+        }
+        const low = fn<'a>(s: []'a u8): builtin.Result(i32, Low<'a>) { return .err(.{ .s = s }); };
+        const go = fn(): builtin.Result(i32, Own) { let b = [_]u8{ 7, 2 }; return .ok(low(b[..])?); };
+        pub const main = fn(): i32 {
+            return match (go()) { .ok(|_|) => 0, .err(|e|) => e.first + @intCast(i32, e.note.len) };
+        };
+    )") == 13);
+}
+
 } // namespace ghoti::tests

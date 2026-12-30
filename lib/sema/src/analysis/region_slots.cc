@@ -1491,10 +1491,12 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         }
         out.result.emplace_back(
             result[i].what == term_kind::LOST ? computed(result[i], i)
+            : result[i].what == term_kind::ORIGIN ||
+                    (result[i].what == term_kind::HELD && slot.what == slot_kind::ORIGIN)
+                ? taken_from(i)
             : result[i].what == term_kind::HELD && !taken(result[i]) &&
                     (fn.required || fn.any_self || (has_self && result[i].outer))
                 ? held_by_arguments()
-            : result[i].what == term_kind::ORIGIN ? taken_from(i)
             : result[i].what == term_kind::UNWRITTEN
                 ? slot.what == slot_kind::ERASED ? everything() : borrowed_from(slot.is_mutable)
                 : std::vector{numbering.number(result[i])});
@@ -1535,6 +1537,9 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     // An impl for any `T` makes one from what it is given just as well
     const auto made_by{
         [&](usize i, const types::type& iface, gsl::span<const uir::region_ref> named) {
+            const auto of_memory{[](const region_slot& slot) {
+                return slot.allocates || slot.what == slot_kind::ORIGIN;
+            }};
             for (const auto source : makes_self_from(iface)) {
                 for (const auto& param : out.params) {
                     for (usize p{0}; param.type && p < param.regions.size(); ++p) {
@@ -1548,7 +1553,10 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                                             return out.regions[param.regions[p]].same_region(
                                                 term_of(*fn.owner, of));
                                         })};
-                        if (of_source && said &&
+                        // Memory it was made with came from an allocator, never from what is copied
+                        const bool alike{of_memory(out.result_slots[i]) ==
+                                         of_memory(param.slots[p])};
+                        if (of_source && said && alike &&
                             !std::ranges::contains(out.result[i], param.regions[p])) {
                             out.result[i].emplace_back(param.regions[p]);
                         }

@@ -55,6 +55,14 @@ auto indexables::view_of(ref object, inst_id user, const operand& value, const s
     // What the slice borrows is worked out from the call, which is noted for its user
     const auto outer{std::exchange(a_.calling_, user)};
     const auto restore{gsl::finally([&] { a_.calling_ = outer; })};
+    // A field read through a reference is viewed where it is stored, as writable as that is
+    const auto stored{!loaded && value.is<place>() ? a_.values_.find(*inst) : a_.values_.end()};
+    const auto before{stored != a_.values_.end() ? stdx::option<operand>{stored->second}
+                                                 : stdx::none};
+    if (before) { a_.values_.insert_or_assign(*inst, value); }
+    const auto put_back{gsl::finally([&] {
+        if (before) { a_.values_.insert_or_assign(*inst, *before); }
+    })};
     const auto view{TRY(a_.call_method(*owner, named, "view", {}, {}, src, iface))};
     a_.viewed_.insert_or_assign(user, &a_.type_of(view));
     // It is made here, so the running program keeps it in a slot of its own

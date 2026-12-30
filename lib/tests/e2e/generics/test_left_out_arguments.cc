@@ -462,7 +462,11 @@ TEST_CASE("A call that waits for its type is never left out of the program in si
                                         "n.into();",
                                         "_ = n.into();",
                                         "match (next()) { 1 => {}, _ => {} }",
-                                        "if (next()) |v| { _ = v; }")};
+                                        "if (next()) |v| { _ = v; }",
+                                        "while (next()) |v| { _ = v; }",
+                                        "_ = .{ 1, next() };",
+                                        "_ = .{ .a = .{ n.into() } };",
+                                        "_ = if comptime (1 == 1) n.into() else n.into();")};
     CAPTURE(use);
     CHECK(helpers::raised(fmt::format(R"(
         let mut calls: i32 = 0;

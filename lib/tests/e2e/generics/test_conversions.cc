@@ -481,4 +481,21 @@ TEST_CASE("An impl for a type made by asking what compiles leaves the type as it
     )") == 7);
 }
 
+TEST_CASE("A conversion that copies its source is held to nothing of it") {
+    const std::string_view make{
+        GENERATE("Own.from(s)", "Own.try_from(s)!", "s.into()", "s.try_into()!")};
+    CAPTURE(make);
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const Pool = struct {{ used: usize }};
+        const Alloc = struct<'p> {{ pool: &'p mut Pool }};
+        const Own = struct {{ first: u8, size: usize }};
+        impl<'a> builtin.From([]'a u8) for Own {{
+            pub const from = fn(s: []'a u8): Own {{ return .{{ .first = s[0], .size = s.len }}; }};
+        }}
+        const go = fn(): Own {{ let b = [_]u8{{ 5, 2 }}; let s: []u8 = b[..]; let r: Own = {}; return r; }};
+        pub const main = fn(): i32 {{ let o = go(); return o.first + @intCast(i32, o.size); }};
+    )",
+                                               make)) == 7);
+}
+
 } // namespace ghoti::tests

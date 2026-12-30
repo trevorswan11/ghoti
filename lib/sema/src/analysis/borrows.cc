@@ -67,6 +67,8 @@ using place_path = std::vector<std::string_view>;
 
 constexpr std::string_view THROUGH{"*"};
 constexpr std::string_view ELEMENT{"[]"};
+// The slice that a `view` gives, as a field of what it is a view of
+constexpr std::string_view VIEWED{"view()"};
 
 // An element at an index known at compile time is `[3]`
 [[nodiscard]] auto is_element(std::string_view step) noexcept -> bool {
@@ -716,6 +718,11 @@ class borrow_check {
                 if (owned[i] && !p.owned[i]) { p.owned[i] = owned[i]; }
             }
             lent.slots.resize(count);
+            for (auto& other : same ? loans_[id].places : std::vector<place_base>{}) {
+                if (is_element(step)) { other.path.emplace_back(step); }
+                other.slots.assign(count, stdx::none);
+                p.bases.emplace_back(std::move(other));
+            }
             p.bases.emplace_back(std::move(lent));
         }
         p.via.emplace_back(loans);
@@ -1727,9 +1734,19 @@ class borrow_check {
                                        .through = true,
                                        .type    = *p.type,
                                        .owned   = p.owned,
+                                       .places  = other_names(p),
                                        .part_of = whole});
         }
         return known->second;
+    }
+
+    // The names under which the item at `p` lies in something viewed, beside its first
+    [[nodiscard]] static auto other_names(const lent_place& p) -> std::vector<place_base> {
+        std::vector<place_base> out;
+        for (const auto& base : p.bases | std::views::drop(1)) {
+            if (std::ranges::contains(base.path, VIEWED)) { out.emplace_back(base); }
+        }
+        return out;
     }
 
     // Whether `root` goes away while the function runs, as a local does and a kept temporary
@@ -2304,6 +2321,7 @@ class borrow_check {
         case tag::ret_residual:
             note_verdict(inst, {.never = {false, true}});
             return_loans(inst, loans_of(d.un.operand));
+            note_failure_leads(d.un.operand);
             return false;
         case tag::unreachable: return false;
         case tag::loop:        return loop(inst);
@@ -2311,11 +2329,9 @@ class borrow_check {
         case tag::match:       return match(inst);
         case tag::discard:     return true;
         case tag::residual:    {
-            // A test tells of its failure where it is, and gives it to no one
-            const auto type{sig_ ? type_of(inst_ref(inst)) : stdx::none};
-            const auto from{propagating_ ? type_of(*propagating_) : stdx::none};
-            made_.insert_or_assign(
-                inst, type && from ? output_of(propagated_, *from, *type) : slot_loans{});
+            made_.insert_or_assign(inst, residual_loans(inst));
+            // What an `errdefer` runs before it is given back may end it
+            state_.held.insert_or_assign(inst, made_.at(inst));
             return true;
         }
         case tag::builtin:
@@ -3072,6 +3088,38 @@ class borrow_check {
                                      name),
                 {a_.comp_.located_note(a_.u_, mod_.src_of(loans_[id].made), "It is taken here")});
             return;
+        }
+    }
+
+    // What the failure that a `?` gives back borrows, once turned into the error it gives
+    [[nodiscard]] auto residual_loans(inst_id inst) -> slot_loans {
+        // A test tells of its failure where it is, and gives it to no one
+        const auto type{sig_ ? type_of(inst_ref(inst)) : stdx::none};
+        const auto from{propagating_ ? type_of(*propagating_) : stdx::none};
+        if (!type || !from) { return {}; }
+        const auto converted{a_.converted_by_.find(inst)};
+        if (converted == a_.converted_by_.end()) { return output_of(propagated_, *from, *type); }
+        const auto sig{regions_.known_signature(*converted->second)};
+        if (!sig || sig->params.empty() || !sig->params.front().type) { return {}; }
+        std::vector<argument> args(1);
+        args.front().loans = output_of(propagated_, *from, *sig->params.front().type);
+        auto made{passed_through(inst, *sig, args, {})};
+        lead_on(inst, *converted->second, args, stdx::none, made);
+        return adapt_to(std::move(made), *type);
+    }
+
+    // Notes what the failure `given` leads to, which the result holds as one of its parts
+    auto note_failure_leads(ref given) -> void {
+        const auto failure{type_of(given)};
+        if (!sig_ || !failure || a_.fn_->generator) { return; }
+        const auto& gives{*a_.fn_->return_type};
+        const auto  loans{loans_of(given)};
+        for (u32 s{0}; s < slot_count(gives); ++s) {
+            for (const auto& [part, index] : regions_.parts_holding(gives, s)) {
+                if (index < loans.size() && types::is_same_unqualified(*part, *failure)) {
+                    note_leading(loans[index], stdx::none, s);
+                }
+            }
         }
     }
 
@@ -5577,7 +5625,14 @@ class borrow_check {
                                      : slot_loans(count, all_of(loans_at(*p))));
         std::vector<stdx::option<u32>> slots;
         for (u32 i{0}; i < count; ++i) { slots.emplace_back(i); }
-        return lent_place{.type = &slice, .bases = {{.root = user, .slots = std::move(slots)}}};
+        lent_place view{.type = &slice, .bases = {{.root = user, .slots = std::move(slots)}}};
+        // Its items lie in what is viewed, by whichever view they are reached
+        for (auto& base : p->bases) {
+            base.path.emplace_back(VIEWED);
+            base.slots.assign(count, stdx::none);
+            view.bases.emplace_back(std::move(base));
+        }
+        return view;
     }
 
     // Puts what a pack was given together, as its parameter has all of their slots
@@ -5815,7 +5870,8 @@ class borrow_check {
             items.emplace_back(named ? stdx::option<inst_id>{cursors[taken]} : stdx::none);
             if (named) { taken += 2; }
         }
-        slot_loans walked_loans;
+        slot_loans              walked_loans;
+        std::vector<slot_loans> resumed;
         for (usize i{0}; i < iterables.size(); ++i) {
             auto loans{use_value(inst, iterables[i])};
             // The slice a `view` gave is what each turn reads
@@ -5826,6 +5882,13 @@ class borrow_check {
                     use(inst, loans);
                 }
             }
+            const auto type{type_of(iterables[i])};
+            const auto of{type ? types::pointee_of(*type) : stdx::none};
+            const auto kind{type ? (of ? *of : *type).get_kind() : types::type_kind::VOID_};
+            const bool items_only{kind == types::type_kind::ARRAY ||
+                                  kind == types::type_kind::SLICE ||
+                                  (items[i] && a_.viewed_.contains(*items[i]))};
+            if (!items_only) { resumed.emplace_back(loans); }
             if (walks_all(iterables, i)) { add_loans(drained, all_of(loans)); }
             std::ranges::move(std::move(loans), std::back_inserter(walked_loans));
         }
@@ -5851,8 +5914,12 @@ class borrow_check {
             if (head) { head->waited.clear(); }
             if (!later_.empty()) {
                 state_ = std::move(*head);
-                for (const auto id : all_of(walked_loans)) {
-                    if (later_.contains(id)) { invalidate_lent(inst, id); }
+                // Each turn runs a generator on, and nothing else that it walks
+                for (const auto& walks : resumed) {
+                    const auto own{all_of(walks)};
+                    for (const auto id : own) {
+                        if (later_.contains(id)) { invalidate_lent(inst, id, own); }
+                    }
                 }
                 head = std::move(state_);
             }
