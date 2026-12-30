@@ -542,4 +542,17 @@ TEST_CASE("A constant picks by its type, not by the value it holds") {
     )") == 2);
 }
 
+TEST_CASE("A method picked by a function type may be named through a namespace") {
+    CHECK(run(R"(
+        const units = struct { pub const Length = Meters; };
+        const each = fn(f: fn(v: Feet): Meters, g: fn(v: Inch): Meters): i32 {
+            return f(.{ .v = 2 }).v * 10 + g(.{ .v = 1 }).v;
+        };
+        pub const main = fn(): i32 {
+            const picked: fn(v: Feet): Meters = units.Length.from;
+            return each(units.Length.from, units.Length.from) + picked(.{ .v = 1 }).v;
+        };
+    )") == 68);
+}
+
 } // namespace ghoti::tests

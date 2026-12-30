@@ -2529,7 +2529,7 @@ auto analyzer::analyze_load(inst_id inst) -> result<operand> {
 
     // A field of a compile-time value was already read, and a module's member is itself
     if (comptime_value(target) || target.is<function_ref>() || target.is<generic_ref>() ||
-        target.is<module_ref>()) {
+        target.is<module_ref>() || target.is<method_set>()) {
         return target;
     }
 
