@@ -596,6 +596,15 @@ class definedness {
             // Sema stops at what nothing reaches, such as code after a call that never returns
             if (!evaluated_ && !a_.values_.contains(inst)) { return stdx::none; }
             const auto before{flags_.empty() ? flow_state{} : state};
+            // A receiver that is copied first is read before the arguments give it a value
+            if (const auto calls{a_.receiver_reads_.find(inst)};
+                calls != a_.receiver_reads_.end()) {
+                for (const auto call : calls->second) {
+                    if (!state || !reads_first(call)) { continue; }
+                    state = call_method(call, std::move(*state));
+                }
+                if (!state) { return state; }
+            }
             state =
                 step(inst, std::move(*state), t == tag::load ? use_of(body, i) : load_use::READ);
             note_handed(inst);
@@ -948,7 +957,8 @@ class definedness {
         case tag::closure:    check_kept_captures(inst); return capture(inst, std::move(state));
         case tag::call:       settle_released(inst, state); return state;
         case tag::field_call: {
-            auto called{call_method(inst, std::move(state))};
+            auto called{reads_first(inst) ? flow_state{std::move(state)}
+                                          : call_method(inst, std::move(state))};
             if (called) { settle_released(inst, *called); }
             return called;
         }
@@ -2280,6 +2290,11 @@ class definedness {
             if (binding && writable) { fill(*binding, state); }
         }
         return state;
+    }
+
+    // Whether the receiver of `call` was copied before its arguments ran
+    [[nodiscard]] auto reads_first(inst_id call) const -> bool {
+        return a_.early_receivers_.contains(call) && takes_by_value(call);
     }
 
     [[nodiscard]] auto call_method(inst_id inst, bindings state) -> flow_state {

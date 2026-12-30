@@ -333,7 +333,8 @@ auto analyzer::note_receiver_reads(gsl::span<const inst_id> body) -> void {
         rec.skip_ref().skip_str().skip_u32().skip_ref().skip_refs();
         DISCARD(rec.words_field());
         const auto args{arguments_of(body.first(i), rec.inst_field())};
-        if (may_change(args)) { receiver_reads_.insert_or_assign(args.front(), body[i]); }
+        // A call among the arguments may start where they do
+        if (may_change(args)) { receiver_reads_[args.front()].emplace_back(body[i]); }
     }
 }
 

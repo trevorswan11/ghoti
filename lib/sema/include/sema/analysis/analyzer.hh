@@ -153,7 +153,7 @@ class analyzer {
     // `body` analyzed into a function no one emits, so nothing in it runs
     [[nodiscard]] auto analyze_unemitted(gsl::span<const inst_id> body) -> result<flow>;
     // Whether a value waits for the type it is used as before the call that gives it is made
-    [[nodiscard]] auto waits_to_call(const operand& op) const -> bool {
+    [[nodiscard]] static auto waits_to_call(const operand& op) -> bool {
         const auto cast{op.as_opt<cast_ref>()};
         return op.is<implicit_call>() || op.is<implicit_unwrap>() || (cast && cast->waiting);
     }
@@ -639,6 +639,13 @@ class analyzer {
         stdx::option<gir::value> bytes;
         // The element type, which an untyped `.{...}` source takes
         stdx::option<types::type&> elem{};
+    };
+
+    // Each receiver copied before the arguments of its call ran, and where the first of them is
+    struct early_receiver {
+        operand value;
+        inst_id first;
+        bool    at_comptime;
     };
 
   private:
@@ -1894,17 +1901,11 @@ class analyzer {
     // Declaration uses a module initializer addresses, and whether the address is `mut`
     ankerl::unordered_dense::map<inst_id, bool> addressed_decls_;
     // The `dyn` call whose arguments start at each instruction, and the entries loaded for them
-    ankerl::unordered_dense::map<inst_id, inst_id>   dyn_receivers_;
-    ankerl::unordered_dense::map<inst_id, dyn_entry> dyn_entries_;
-    // Each receiver copied before the arguments of its call ran, and where the first of them is
-    struct early_receiver {
-        operand value;
-        inst_id first;
-        bool    at_comptime;
-    };
+    ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> dyn_receivers_;
+    ankerl::unordered_dense::map<inst_id, dyn_entry>            dyn_entries_;
     ankerl::unordered_dense::map<inst_id, early_receiver> early_receivers_;
     // The calls whose receiver is read before their first argument, by that argument's start
-    ankerl::unordered_dense::map<inst_id, inst_id> receiver_reads_;
+    ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> receiver_reads_;
     ankerl::unordered_dense::set<inst_id>          read_bodies_;
     // The values a compile-time `for` counter takes, and arithmetic of one and an untyped constant
     ankerl::unordered_dense::map<inst_id, value_range> counter_ranges_;

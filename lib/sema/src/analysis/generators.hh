@@ -56,9 +56,9 @@ class generators {
     [[nodiscard]] auto is_stream(types::type& t, const source& src) -> result<bool>;
     // A `for` with `.await`'s iterables: each one it can walk, and a stream among them
     [[nodiscard]] auto analyze_await_iterables(inst_id inst) -> result<operand>;
-    // The fix writing `.await` after a plain `for`'s captures, which a stream needs
     // Reports an item that a loop would copy out of what holds it, which it can't be
     [[nodiscard]] auto refuses_copy(const types::type& item, const source& src) -> bool;
+    // The fix writing `.await` after a plain `for`'s captures, which a stream needs
     [[nodiscard]] auto for_await_fixes(const source& src) -> std::vector<diagnostic_fix>;
     // An `async fn`'s errdefer capture on a failure path: `.some(residual)`
     [[nodiscard]] auto analyze_some_residual(inst_id inst) -> result<operand>;
