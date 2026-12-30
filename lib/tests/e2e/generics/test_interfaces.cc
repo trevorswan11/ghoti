@@ -1353,14 +1353,16 @@ TEST_CASE(
                           sema::error::TYPE_MISMATCH));
     // A shape in a constructor's argument is matched as one written alone is
     CHECK(helpers::compile_and_run(fmt::format(R"({}
-        impl(T: type) I for Pair([]T, i32) {{ pub const f = fn(&self): i32 {{ return self.b; }}; }}
+        impl(T: type) I for Pair([]T, i32) {{
+            pub const f = fn(&self): i32 {{ let first: T = self.a[0]; return self.b + first; }};
+        }}
         const g = fn(s: []u8): i32 {{
             const p: Pair([]u8, i32) = .{{ .a = s, .b = 2 }};
             return p.f();
         }};
-        pub const main = fn(): i32 {{ return g("hi"); }};
+        pub const main = fn(): i32 {{ return g("\x07i"); }};
     )",
-                                               DEFS)) == 2);
+                                               DEFS)) == 9);
 }
 
 TEST_CASE("An impl target binds a parameter nested in a constructor argument at any depth") {

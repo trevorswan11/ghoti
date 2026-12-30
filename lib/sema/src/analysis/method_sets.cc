@@ -36,6 +36,7 @@
 #include "types/conversions.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
+#include "types/vectors.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -228,14 +229,30 @@ auto method_sets::writes_receiver(const method_set& set, const source& src) cons
     });
 }
 
-auto method_sets::takes(const method_set&    set,
-                        types::type&         iface,
-                        gsl::span<const ref> args,
-                        gsl::span<const u32> pack_mask,
-                        bool                 on_value,
-                        const source&        src) const -> result<bool> {
+auto method_sets::taking(const method_set&    set,
+                         gsl::span<const ref> args,
+                         gsl::span<const u32> pack_mask,
+                         bool                 on_value,
+                         const source&        src) const -> result<iface_list> {
     const auto values{TRY(operands_of(args, pack_mask, src))};
-    return TRY(fit_of_method(set, iface, values, on_value, src)) != fit::NONE;
+    return best_of(set, {set.interfaces.begin(), set.interfaces.end()}, values, on_value, src);
+}
+
+auto method_sets::best_of(const method_set&        set,
+                          const iface_list&        interfaces,
+                          gsl::span<const operand> args,
+                          bool                     on_value,
+                          const source&            src) const -> result<iface_list> {
+    iface_list kept;
+    auto       best{fit::NONE};
+    for (const auto iface : interfaces) {
+        const auto level{TRY(fit_of_method(set, *iface, args, on_value, src))};
+        if (level == fit::NONE || level < best) { continue; }
+        if (level > best) { kept.clear(); }
+        best = level;
+        kept.emplace_back(iface);
+    }
+    return kept;
 }
 
 auto method_sets::report_unpicked(const method_set& set, const source& src, bool called) const
@@ -296,16 +313,7 @@ auto method_sets::by_arguments(const method_set&        set,
         }
     }
 
-    // The ones every argument fits best are left
-    picked out;
-    auto   best{fit::NONE};
-    for (const auto iface : interfaces) {
-        const auto level{TRY(fit_of_method(set, *iface, args, on_value, src))};
-        if (level == fit::NONE || level < best) { continue; }
-        if (level > best) { out.interfaces.clear(); }
-        best = level;
-        out.interfaces.emplace_back(iface);
-    }
+    picked out{.interfaces = TRY(best_of(set, interfaces, args, on_value, src))};
 
     // What the arguments don't tell apart, a result may
     const auto results_differ{[&] -> result<bool> {
@@ -457,8 +465,12 @@ auto method_sets::literal_fits(const operand& arg, types::type& target, const so
                    TRY(each_fits(values,
                                  [&](usize i) -> types::type& { return tuple->type_at(i); }));
         }
+        if (const auto vec{types::vector_of(target)}) {
+            return vec->len.known() == stdx::option<usize>{values.size()} &&
+                   TRY(each_fits(values, [&](usize) -> types::type& { return vec->underlying; }));
+        }
         // A type that names its fields takes none by position
-        return kind == types::type_kind::VECTOR;
+        return false;
     }
     if (t != tag::init_struct) { return true; }
 

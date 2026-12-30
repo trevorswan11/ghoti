@@ -63,13 +63,12 @@ class method_sets {
     // Whether any of the methods writes through its receiver
     [[nodiscard]] auto writes_receiver(const method_set& set, const source& src) const
         -> result<bool>;
-    // Whether `iface`'s method takes `args`
-    [[nodiscard]] auto takes(const method_set&    set,
-                             types::type&         iface,
-                             gsl::span<const ref> args,
-                             gsl::span<const u32> pack_mask,
-                             bool                 on_value,
-                             const source&        src) const -> result<bool>;
+    // The ones of the interfaces in `set` whose method takes `args` best
+    [[nodiscard]] auto taking(const method_set&    set,
+                              gsl::span<const ref> args,
+                              gsl::span<const u32> pack_mask,
+                              bool                 on_value,
+                              const source&        src) const -> result<iface_list>;
     // Reports a use that gives nothing to pick by, a call through another name when `called`
     [[nodiscard]] auto report_unpicked(const method_set& set,
                                        const source&     src,
@@ -94,6 +93,12 @@ class method_sets {
                                     gsl::span<const operand> args,
                                     bool                     on_value,
                                     const source&            src) const -> result<picked>;
+    // The ones of `interfaces` whose method every argument fits best
+    [[nodiscard]] auto best_of(const method_set&        set,
+                               const iface_list&        interfaces,
+                               gsl::span<const operand> args,
+                               bool                     on_value,
+                               const source&            src) const -> result<iface_list>;
     [[nodiscard]] auto fit_of(const operand& arg, types::type& param, const source& src) const
         -> result<fit>;
     // How well `iface`'s method takes `args`

@@ -475,4 +475,71 @@ TEST_CASE("A name bound to several impls' method says why its call can't pick on
                  sema::error::AMBIGUOUS_METHOD));
 }
 
+TEST_CASE("Of the impls a result leaves, the one that takes the arguments as they are is picked") {
+    CHECK(run(R"(
+        const Convert = fn(comptime A: type, comptime B: type): type {
+            return interface { pub const conv = fn(a: A): B; };
+        };
+        const Token = struct {};
+        impl(A: type) Convert(A, u32) for Token {
+            pub const conv = fn(a: A): u32 { _ = a; return @sizeOf(A); };
+        }
+        impl Convert(u16, bool) for Token { pub const conv = fn(a: u16): bool { return a > 0; }; }
+        pub const main = fn(): i32 {
+            let x: u16 = 1;
+            let n: u32 = Token.conv(x);
+            let b: bool = Token.conv(x);
+            return @intCast(n * 10 + @intFromBool(b));
+        };
+    )") == 21);
+}
+
+TEST_CASE("A list picks the vector with as many lanes") {
+    constexpr std::string_view takes{R"(
+        const Take = fn(comptime A: type): type { return interface { pub const take = fn(a: A): i32; }; };
+        const Two = struct { v: @Vector(2, i32) };
+        const Four = struct { v: @Vector(4, i32) };
+        const Lanes = struct {};
+        impl Take(Two) for Lanes { pub const take = fn(a: Two): i32 { _ = a; return 2; }; }
+        impl Take(Four) for Lanes { pub const take = fn(a: Four): i32 { _ = a; return 4; }; }
+    )"};
+    CHECK(run(std::string{takes} + R"(
+        pub const main = fn(): i32 {
+            return Lanes.take(.{ .v = .{ 1, 2 } }) * 10 + Lanes.take(.{ .v = .{ 1, 2, 3, 4 } });
+        };
+    )") == 24);
+    CHECK(raises(std::string{takes} +
+                     "pub const main = fn(): i32 { return Lanes.take(.{ .v = .{ 1, 2, 3 } }); };",
+                 sema::error::TYPE_MISMATCH));
+    CHECK(
+        raises(std::string{takes} +
+                   "pub const main = fn(): i32 { return Lanes.take(.{ .v = .{ true, false } }); };",
+               sema::error::TYPE_MISMATCH));
+}
+
+TEST_CASE("A call that can't pick says what there is and how to choose") {
+    const auto unclear{helpers::type_check_diags(
+        "const From = fn(comptime S: type): type { return interface { pub const from = fn(s: S): "
+        "i32; }; };"
+        "const M = struct {};"
+        "impl From(u8) for M { pub const from = fn(s: u8): i32 { return s; }; }"
+        "impl From(u32) for M { pub const from = fn(s: u32): i32 { _ = s; return 0; }; }"
+        "pub const main = fn(): i32 { return M.from(3); };")};
+    REQUIRE(unclear.has_code(sema::error::AMBIGUOUS_METHOD));
+    CHECK(unclear.message_contains("`From(u8)` and `From(u32)`"));
+    CHECK(unclear.message_contains("@as(T, x)"));
+}
+
+TEST_CASE("A constant picks by its type, not by the value it holds") {
+    CHECK(run(R"(
+        const Width = fn(comptime S: type): type { return interface { pub const width = fn(s: S): i32; }; };
+        const M = struct {};
+        impl Width(u8) for M { pub const width = fn(s: u8): i32 { _ = s; return 1; }; }
+        impl Width(u32) for M { pub const width = fn(s: u32): i32 { _ = s; return 2; }; }
+        const n: u16 = 1;
+        const selected = M.width(n);
+        pub const main = fn(): i32 { return selected; };
+    )") == 2);
+}
+
 } // namespace ghoti::tests

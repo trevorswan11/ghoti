@@ -665,16 +665,14 @@ auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& s
         return sets.of(*owner, name, call_src);
     }())};
     if (set) { found = TRY(sets.returning(*set, args, pack_mask, !on_type, wanted, call_src)); }
-    // An impl the result fixes still has to take the arguments
     for (const auto applied :
          TRY(comp::impls{comp_}.impls_by_result(u_, *owner, name, wanted, call_src))) {
         const gsl::not_null iface{applied->interface.raw()};
-        const auto          asked{sets.among(*owner, name, {iface}, false)};
-        if (!std::ranges::contains(found, iface) &&
-            TRY(sets.takes(asked, *iface, args, pack_mask, !on_type, call_src))) {
-            found.emplace_back(iface);
-        }
+        if (!std::ranges::contains(found, iface)) { found.emplace_back(iface); }
     }
+    // An impl the result fixes still has to take the arguments, and as well as any other does
+    found = TRY(
+        sets.taking(sets.among(*owner, name, found, false), args, pack_mask, !on_type, call_src));
 
     const auto& ctx{comp_.ctx()};
     if (found.empty()) {
