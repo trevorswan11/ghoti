@@ -460,8 +460,10 @@ const may_not_fit = fn(comptime S: type, comptime T: type): bool {
     return is_integer(S) and @typeInfo(T) == .int and (is_untyped(S) or !@implements(T, From(S)));
 };
 
+// Whether an `S` is looked up among an enum `T`'s variants, as it is unless `T` says how with a `From`
 const names_variant = fn(comptime S: type, comptime T: type): bool {
-    return @typeInfo(T) == .enum and is_integer(S);
+    return @typeInfo(T) == .enum and is_integer(S) and
+        (is_untyped(S) or !@implements(T, From(S)));
 };
 
 // Every `From` but one of an untyped number, and an integer that becomes an enum. The two share a
