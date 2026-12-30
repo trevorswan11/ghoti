@@ -140,6 +140,10 @@ TEST_CASE("A `let` in a function takes values out of a type") {
             return N * 10 + m;
         };
     )") == 36);
+    // A type written for it is held to, though a type has none that fits
+    CHECK_FALSE(errors("const L = struct { pub const N = 3; };"
+                       "pub const main = fn(): i32 { let .{ .|N| }: i32 = L; return N; };")
+                    .empty());
     CHECK(errors("const L = struct { pub const T = u8; };"
                  "pub const main = fn(): i32 { let .{ .|T| } = L; let x: T = 1; return x; };")
               .front() == sema::error::MUTABLE_TYPE_BINDING);

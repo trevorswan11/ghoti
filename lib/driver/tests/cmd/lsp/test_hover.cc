@@ -5,6 +5,8 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
@@ -786,13 +788,19 @@ TEST_CASE("hover shows an array's unknown length as its parameter, and a compute
 }
 
 TEST_CASE("hover on a name a pattern takes out of a type shows what it was declared as") {
-    constexpr std::string_view source{"const L = struct {\n"
-                                      "    /// Adds one\n"
-                                      "    pub const next = fn(n: i32): i32 { return n + 1; };\n"
-                                      "};\n"
-                                      "const .{ .|next| } = L;\n"
-                                      "pub const main = fn(): i32 { return next(1); };\n"};
-    const auto                 shown{hover_text(source, {5, 37})};
+    const std::string_view main{
+        GENERATE("const .{ .|next| } = L;\npub const main = fn(): i32 { return next(1); };\n",
+                 "pub const main = fn(): i32 { const .{ .|next| } = L;\n                  return "
+                 "next(1); };\n")};
+    const auto source{fmt::format("const L = struct {{\n"
+                                  "    /// Adds one\n"
+                                  "    pub const next = fn(n: i32): i32 {{ return n + 1; }};\n"
+                                  "}};\n{}",
+                                  main)};
+    CAPTURE(source);
+    const auto last{source.rfind("next(")};
+    const auto line{source.rfind('\n', last)};
+    const auto shown{hover_text(source, {5, last - line - 1})};
     INFO(shown);
     CHECK(shown.contains("fn(i32): i32"));
     CHECK(shown.contains("Adds one"));

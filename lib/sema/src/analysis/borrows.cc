@@ -2156,7 +2156,9 @@ class borrow_check {
                 use_way(inst, *p);
                 // What is stored there is worked out next, and may move what it lies in
                 if (stored_to_.contains(inst)) {
-                    state_.held.insert_or_assign(inst, borrowed(inst, *p));
+                    auto way{lend(*p, inst, 0)};
+                    for (const auto& borrow : p->via) { add_loans(way, borrow); }
+                    state_.held.insert_or_assign(inst, slot_loans{std::move(way)});
                 }
             }
             return true;
@@ -3098,14 +3100,33 @@ class borrow_check {
         const auto from{propagating_ ? type_of(*propagating_) : stdx::none};
         if (!type || !from) { return {}; }
         const auto converted{a_.converted_by_.find(inst)};
-        if (converted == a_.converted_by_.end()) { return output_of(propagated_, *from, *type); }
+        if (converted == a_.converted_by_.end()) { return failure_of(propagated_, *from, *type); }
         const auto sig{regions_.known_signature(*converted->second)};
         if (!sig || sig->params.empty() || !sig->params.front().type) { return {}; }
         std::vector<argument> args(1);
-        args.front().loans = output_of(propagated_, *from, *sig->params.front().type);
+        args.front().loans = failure_of(propagated_, *from, *sig->params.front().type);
         auto made{passed_through(inst, *sig, args, {})};
         lead_on(inst, *converted->second, args, stdx::none, made);
         return adapt_to(std::move(made), *type);
+    }
+
+    // What `held`, of type `from`, borrows by its failure alone, which is of type `failure`
+    [[nodiscard]] auto failure_of(const slot_loans&  held,
+                                  const types::type& from,
+                                  const types::type& failure) -> slot_loans {
+        const auto                            n{a_.comp_.nominal_of(from)};
+        stdx::option<std::pair<usize, usize>> at;
+        usize                                 first{n ? regions_.own_count(*n) : 0};
+        for (const auto part :
+             n ? regions_.type_arguments(*n) : std::vector<gsl::not_null<const types::type*>>{}) {
+            const auto count{slot_count(*part)};
+            // The last of them, as a `Result(T, T)` fails with its second
+            if (types::is_same_unqualified(*part, failure)) { at.emplace(first, count); }
+            first += count;
+        }
+        if (!at || at->first + at->second > held.size()) { return output_of(held, from, failure); }
+        const auto begin{held.begin() + static_cast<isize>(at->first)};
+        return {begin, begin + static_cast<isize>(at->second)};
     }
 
     // Notes what the failure `given` leads to, which the result holds as one of its parts

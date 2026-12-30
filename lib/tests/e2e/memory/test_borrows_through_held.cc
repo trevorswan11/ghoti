@@ -296,7 +296,7 @@ TEST_CASE("An item that holds items of its own is one place, however it is reach
         {"let kept = &rows[0].items()[0]; _ = more(&mut rows[0]); return *kept;", stdx::none},
         {"let kept = &rows[0].items()[0]; rows[0].grow(); return *kept;", stdx::none},
         {"rows[0].items()[0] = more(&mut rows[0]); return 0;", stdx::none},
-        {"let kept = &rows[0].items()[0]; _ = more(&mut rows[1]); return *kept;", 1U},
+        {"let kept = rows[0].items()[0]; _ = more(&mut rows[0]); return kept;", 1U},
         {"let n = more(&mut rows[0]); rows[0].items()[0] = n; return rows[0].items()[0];", 4U},
     }))};
     CAPTURE(body);
@@ -308,6 +308,13 @@ TEST_CASE("An item that holds items of its own is one place, however it is reach
     } else {
         CHECK(helpers::raised(source, sema::error::BORROW_OUTLIVED));
     }
+}
+
+TEST_CASE("A store to one field asks nothing of what the others beside it borrow") {
+    CHECK(helpers::compile_and_run(fmt::format(
+              "const Entry = struct<'r> {{ n: i32, s: []'r i32 }}; {}",
+              program("let mut all = [_]Entry{ .{ .n = 0, .s = buf.items() } }; buf.grow();"
+                      "all[0].n = 5; return all[0].n;"))) == 5);
 }
 
 } // namespace ghoti::tests

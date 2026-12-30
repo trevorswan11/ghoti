@@ -278,10 +278,19 @@ namespace {
     const auto  covers{[&](ast::node_id id) {
         return tree.location_of(id) <= at && at < tree.end_location_of(id);
     }};
+    // Only a name that a pattern takes is declared elsewhere, and not one in what it takes apart
+    auto decls{tree.nodes_of<ast::decl_stmt>()};
+    if (std::ranges::none_of(decls, [&](ast::node_id id) {
+            const auto& decl{tree.get_as<ast::decl_stmt>(id)};
+            const auto  step{decl.value ? tree.get_as_opt<ast::dot_expr>(*decl.value) : stdx::none};
+            return step && step->is_destructured && tree.location_of(decl.name) == at;
+        })) {
+        return at;
+    }
     for (const auto id : tree.nodes_of<ast::import_stmt>()) {
         if (tree.get_as<ast::import_stmt>(id).taken && covers(id)) { return tree.location_of(id); }
     }
-    for (const auto id : tree.nodes_of<ast::decl_stmt>()) {
+    for (const auto id : decls) {
         const auto& decl{tree.get_as<ast::decl_stmt>(id)};
         const auto  hidden{tree.get_as_opt<ast::identifier_expr>(decl.name)};
         if (hidden && hidden->name.starts_with(ast::DESTRUCTURED_PREFIX) && covers(id)) {

@@ -523,7 +523,8 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
     if (const auto tuple{tuples{a_}.indexed_tuple(object)}) {
         return tuples{a_}.tuple_slice(*tuple, object_ref, {lo_ref, hi_ref, inclusive}, src);
     }
-    if (const auto at{object.as_opt<place>()}; at && at->packed) {
+    if (const auto at{object.as_opt<place>()};
+        at && at->packed && at->pointee->get_kind() == types::type_kind::ARRAY) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::ILLEGAL_PACKED_FIELD_ADDRESS,

@@ -117,4 +117,11 @@ TEST_CASE("An array in a packed struct is copied out before it is sliced") {
         sema::error::ILLEGAL_PACKED_FIELD_ADDRESS));
 }
 
+TEST_CASE("What a packed struct's pointer leads to is sliced as ever") {
+    CHECK(helpers::type_check_diags("const P = packed struct { p: ^u8, k: u8 };"
+                                    "pub const main = fn(): i32 { let bs = [_]u8{ 4, 5 };"
+                                    "let s: P = .{ .p = ^bs[0], .k = 1 }; return s.p[0..2][1]; };")
+              .codes.empty());
+}
+
 } // namespace ghoti::tests

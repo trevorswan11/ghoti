@@ -21,7 +21,6 @@
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/statement.hh"
-#include "bounds.hh"
 #include "conformance.hh"
 #include "drops.hh"
 #include "entry.hh"
@@ -765,7 +764,8 @@ auto generators::analyze_await_iterables(inst_id inst) -> result<operand> {
         auto&      iterator{*TRY(a_.comp_.prelude_type("Iterator", a_.u_, at))};
         const bool iterates{TRY(comp::conformance{a_.comp_}.implements(walked, iterator))};
         if (const auto owner{iterates ? stdx::none : TRY(indexables{a_}.owner_of(walked, at))}) {
-            const auto item{TRY(bounds{a_}.member_of(*owner, "Item", at))};
+            auto&      iface{*TRY(a_.comp_.prelude_type("Indexable", a_.u_, at))};
+            const auto item{TRY(a_.interface_member_of(*owner, iface, "Item", at))};
             if (refuses_copy(*TRY(a_.denoted_type(item, at)), at)) { failed = true; }
             continue;
         }

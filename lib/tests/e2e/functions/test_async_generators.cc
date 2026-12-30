@@ -536,14 +536,15 @@ TEST_CASE("`for (...) |x| .await` copies no move-only item out of what keeps it"
         const go = async fn(): void {{
             let row: Row = .{{ .xs = .{{ .{{ .v = 1 }}, .{{ .v = 2 }} }} }};
             let pair: [2]Held = .{{ .{{ .v = 10 }}, .{{ .v = 20 }} }};
-            for ({}, squares(9)) |x, y| .await {{ _ = x.v + y; }}
+            for ({}, squares(9)) |x, y| .await {{ walked += x.v; _ = y; }}
         }};
-        pub const main = fn(): i32 {{ run(go()); return dropped; }};
+        let mut walked: i32 = 0;
+        pub const main = fn(): i32 {{ run(go()); return dropped + walked; }};
     )",
                                   RUNTIME,
                                   given)};
     if (fine) {
-        CHECK(helpers::compile_and_run(source) == 33);
+        CHECK(helpers::compile_and_run(source) == 33 + 30);
     } else {
         CHECK(helpers::raised(source, sema::error::MOVE_ONLY_COPY));
     }

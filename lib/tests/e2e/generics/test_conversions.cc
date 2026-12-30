@@ -498,4 +498,15 @@ TEST_CASE("A conversion that copies its source is held to nothing of it") {
                                                make)) == 7);
 }
 
+TEST_CASE("A type written in a signature goes by the bounds of the function it is of") {
+    CHECK(helpers::compile_and_run(R"(
+        const Size = interface { const Unit: type; pub const size = fn(&self): i32; };
+        impl Size for i32 { pub const Unit = u8; pub const size = fn(&self): i32 { return self; }; }
+        impl Size for u8 { pub const Unit = u16; pub const size = fn(&self): i32 { return 2; }; }
+        const held = fn(comptime T: type, x: T): struct { v: T, u: T.Unit, pub const all = fn(&self): i32 {
+            return self.v.size() + self.u; }; } where T: Size { return .{ .v = x, .u = 1 }; };
+        pub const main = fn(): i32 { return held(i32, 4).all() * 10 + held(u8, 9).all(); };
+    )") == 53);
+}
+
 } // namespace ghoti::tests

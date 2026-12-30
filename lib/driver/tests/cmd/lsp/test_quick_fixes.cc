@@ -249,6 +249,19 @@ TEST_CASE("a private name taken over several lines gets its level where the stat
     CHECK_FALSE(fixed.reports("ILLEGAL_PRIVATE_ACCESS"));
 }
 
+TEST_CASE("a private field in what a pattern takes apart gets its level on its own line") {
+    const program hidden{
+        .main  = "import \"quick_other.gh\" as other;\n"
+                 "pub const f = fn(b: other.Box): i32 { return b.w; };\n",
+        .other = "pub const .{ .|Box| } = struct {\n    pub const Box = struct {\n        w: i32,\n"
+                 "    };\n};\n",
+    };
+    REQUIRE(hidden.reports("ILLEGAL_PRIVATE_ACCESS"));
+    const auto fixed{hidden.fixed_by("Make 'w' pub(package)")};
+    CHECK(fixed.other.contains("        pub(package) w: i32,\n"));
+    CHECK_FALSE(fixed.reports("ILLEGAL_PRIVATE_ACCESS"));
+}
+
 TEST_CASE("a comparison a generic's bounds don't allow adds the bound that does") {
     const program bounded{"pub const less = fn(comptime T: type, a: T, b: T): bool where T: "
                           "builtin.PartialEquatable {\n"

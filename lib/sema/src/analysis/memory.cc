@@ -1780,7 +1780,7 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
 
     if (const auto index{comptime_value(init)}; index && comp_.constants().is_type(*index)) {
         // A type a pattern takes apart is bound by no name of the program's
-        if (name.starts_with(ast::DESTRUCTURED_PREFIX)) { return init; }
+        if (!type_ref && name.starts_with(ast::DESTRUCTURED_PREFIX)) { return init; }
         return comp_.report(u_,
                             src,
                             sema::error::MUTABLE_TYPE_BINDING,

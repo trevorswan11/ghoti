@@ -323,4 +323,19 @@ TEST_CASE("`?` lets an error leave that copied what it was made from") {
     )") == 13);
 }
 
+TEST_CASE("`?` keeps what a success borrows apart from what the failure does") {
+    CHECK(helpers::compile_and_run(R"(
+        const pick = fn<'s, 'e>(s: []'s u8, e: []'e u8): builtin.Result([]'s u8, []'e u8) {
+            _ = e;
+            return .ok(s);
+        };
+        const go = fn<'e>(e: []'e u8): builtin.Result(i32, []'e u8) {
+            let own = [_]u8{ 7, 8 };
+            let got = pick(own[..], e)?;
+            return .ok(got[0]);
+        };
+        pub const main = fn(): i32 { return match (go("a")) { .ok(|n|) => n, .err(|_|) => 0 }; };
+    )") == 7);
+}
+
 } // namespace ghoti::tests

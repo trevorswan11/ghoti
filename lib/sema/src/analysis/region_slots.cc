@@ -1491,12 +1491,10 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         }
         out.result.emplace_back(
             result[i].what == term_kind::LOST ? computed(result[i], i)
-            : result[i].what == term_kind::ORIGIN ||
-                    (result[i].what == term_kind::HELD && slot.what == slot_kind::ORIGIN)
-                ? taken_from(i)
             : result[i].what == term_kind::HELD && !taken(result[i]) &&
                     (fn.required || fn.any_self || (has_self && result[i].outer))
-                ? held_by_arguments()
+                ? slot.what == slot_kind::ORIGIN ? taken_from(i) : held_by_arguments()
+            : result[i].what == term_kind::ORIGIN ? taken_from(i)
             : result[i].what == term_kind::UNWRITTEN
                 ? slot.what == slot_kind::ERASED ? everything() : borrowed_from(slot.is_mutable)
                 : std::vector{numbering.number(result[i])});

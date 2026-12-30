@@ -81,10 +81,18 @@ auto compilation::holds_memory_from(ip::index value, u32 base) -> bool {
 }
 
 auto compilation::over_unknown(const memo_key& call) -> bool {
-    const auto unknown{[&](ip::index arg) {
-        return known_is<ip::undefined_value>(constants(), arg) ||
-               (constants().is_type(arg) &&
-                comp::bounded_bodies{*this}.stand_in_within(constants().type_at(arg)));
+    const auto unknown{[&](this const auto& self, ip::index arg) -> bool {
+        if (constants().is_type(arg)) {
+            return comp::bounded_bodies{*this}
+                .stand_in_within(constants().type_at(arg))
+                .has_value();
+        }
+        const auto& data{constants().value_at(arg).data};
+        const auto  parts{data.as_opt<ip::aggregate_value>()};
+        return data.is<ip::undefined_value>() ||
+               (parts && std::ranges::any_of(parts->elements, [&](const auto& part) {
+                    return part && self(*part);
+                }));
     }};
     // A type parameter is bound in the instance, and its argument only holds the place
     return std::ranges::any_of(
