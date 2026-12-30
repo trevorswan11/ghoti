@@ -73,9 +73,14 @@ lsp_session::lsp_session(options opts)
     if (!opts.initialize) { return; }
 
     lsp::json params{{"processId", nullptr}, {"capabilities", std::move(opts.capabilities)}};
-    if (!opts.initialization_options.is_null()) {
-        params.set("initializationOptions", std::move(opts.initialization_options));
+    // A busy machine can take long enough to be stopped, after which no diagnostics would come
+    if (opts.initialization_options.is_null()) {
+        opts.initialization_options = lsp::json::object();
     }
+    if (!opts.initialization_options.contains("analysisTimeoutSeconds")) {
+        opts.initialization_options.set("analysisTimeoutSeconds", 0);
+    }
+    params.set("initializationOptions", std::move(opts.initialization_options));
     if (opts.workspace) {
         params.set("workspaceFolders",
                    lsp::json::array({{{"uri", path_utils::path_to_uri(*opts.workspace)},

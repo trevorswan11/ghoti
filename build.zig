@@ -383,9 +383,11 @@ const TestArtifacts = struct {
 
         const base_env = self.baseEnv(b);
         const test_step = b.step("test", "Run all unit tests");
-        // The compiler and driver suites are minutes of independent tests on one thread each
+        // The compiler and driver suites are minutes of independent tests. A language server in one
+        // of them uses several threads, so fewer run at once than there are cores
         const cores = std.Thread.getCpuCount() catch 2;
         const shards = b.option(u32, "test-shards", "Processes `test` splits the compiler and driver suites across (default: half the cores, at most 8)") orelse @as(u32, @intCast(@max(1, @min(8, cores / 2))));
+        const jobs = b.option(u32, "test-jobs", "Processes of those `test` runs at once (default: a quarter of the cores)") orelse @as(u32, @intCast(@max(1, cores / 4)));
         const shard_seed = b.fmt("{d}", .{b.option(u32, "test-seed", "The order `test` shuffles the sharded suites into (default: 1)") orelse 1});
         const SuiteStep = struct { name: []const u8, desc: []const u8 };
         const suite_steps = [_]SuiteStep{
@@ -405,14 +407,20 @@ const TestArtifacts = struct {
             alone.step.dependOn(b.getInstallStep());
             suite_step.dependOn(&alone.step);
 
-            const count: u32 = if (artifact == self.support_tests) 1 else @max(1, shards);
-            for (0..count) |index| {
+            if (artifact == self.support_tests) {
                 const run = BuildHelper.runArtifactWithEnv(b, artifact, base_env);
-                // Shards only split the suite between them when they shuffle it the same way
-                if (count > 1) run.addArgs(&.{ "--shard-count", b.fmt("{d}", .{count}), "--shard-index", b.fmt("{d}", .{index}), "--rng-seed", shard_seed });
                 run.step.dependOn(b.getInstallStep());
                 test_step.dependOn(&run.step);
             }
+        }
+        if (!install_only) {
+            const run = BuildHelper.runShardsWithEnv(b, &.{ self.compiler_tests, self.driver_tests }, base_env, .{
+                .jobs = jobs,
+                .count = @max(1, shards),
+                .seed = shard_seed,
+            });
+            run.step.dependOn(b.getInstallStep());
+            test_step.dependOn(&run.step);
         }
 
         // The ghoti-side suites, each run through `ghoti test` on its library's root
@@ -639,6 +647,23 @@ pub const BuildHelper = struct {
 
     pub fn runArtifactWithEnv(b: *std.Build, exe: *std.Build.Step.Compile, env: []const Pair) *std.Build.Step.Run {
         return runWithEnv(b, exe.getEmittedBin(), env);
+    }
+
+    const Shards = struct { jobs: u32, count: u32, seed: []const u8 };
+
+    /// Runs each of `exes` split into shards, several at once, with `env` added to their environment
+    pub fn runShardsWithEnv(b: *std.Build, exes: []const *std.Build.Step.Compile, env: []const Pair, shards: Shards) *std.Build.Step.Run {
+        const run = b.addRunArtifact(compile(b));
+        run.addArgs(&.{
+            "shards",
+            b.fmt("--jobs={d}", .{shards.jobs}),
+            b.fmt("--count={d}", .{shards.count}),
+            b.fmt("--seed={s}", .{shards.seed}),
+        });
+        for (env) |pair| addPair(run, pair);
+        run.addArg("--");
+        for (exes) |exe| run.addFileArg2(exe.getEmittedBin(), .{ .make_absolute = true });
+        return run;
     }
 
     /// An include directory holding `include_path` that defines each name as a string literal
