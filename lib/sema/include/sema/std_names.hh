@@ -20,8 +20,6 @@ struct std_name {
 inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"Option", "std.Option"},
     std_name{"Result", "std.Result"},
-    std_name{"ErrorInfo", "std.ErrorInfo"},
-    std_name{"AnyError", "std.AnyError"},
     std_name{"SourceLocation", "std.SourceLocation"},
     std_name{"Drop", "std.Drop"},
     std_name{"NeedsDrop", "std.NeedsDrop"},

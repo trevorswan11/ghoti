@@ -2777,3 +2777,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Breaking: the associated type `Rewrappable.From` is `Residual`, as in `Unwrappable`
 - `?` converts an error through `std.From`: with `impl std.From(IoError) for AppError`, a function returning `Result(T, AppError)` can use `?` on a `Result(T, IoError)`. What converts on its own still does, without calling it. `impl std.From(void) for MyError` makes `?` on an `Option` work in a function returning a `Result`
 - Breaking: an enum no longer becomes an `AnyError` where one is stored or given. Write `.from(e)`, which the error suggests. `?` into an `AnyError` works as before
+- Breaking: `AnyError` and `ErrorInfo` are std's own, so `builtin.AnyError` is gone. Use `std.AnyError`
