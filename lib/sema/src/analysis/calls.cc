@@ -169,7 +169,7 @@ auto calls::call_expanding(const operand&       callee,
 
     if (const auto set{callee.as_opt<method_set>()}) {
         const auto picked{TRY(method_sets{a_}.pick(*set, args, pack_mask, false, src))};
-        if (!picked) { return method_sets{a_}.report_unpicked(*set, callee_src); }
+        if (!picked) { return method_sets{a_}.report_unpicked(*set, callee_src, true); }
         return call_expanding(TRY(method_sets{a_}.method(*set, *picked, callee_src)),
                               args,
                               pack_mask,
@@ -268,7 +268,7 @@ auto calls::call_operand(const operand&       callee,
                          const source&        callee_src) -> result<operand> {
     if (const auto set{callee.as_opt<method_set>()}) {
         const auto picked{TRY(method_sets{a_}.pick(*set, args, {}, false, src))};
-        if (!picked) { return method_sets{a_}.report_unpicked(*set, callee_src); }
+        if (!picked) { return method_sets{a_}.report_unpicked(*set, callee_src, true); }
         return call_operand(
             TRY(method_sets{a_}.method(*set, *picked, callee_src)), args, src, callee_src);
     }
@@ -430,7 +430,7 @@ auto calls::field_call_unmodified(inst_id              inst,
         }
 
         // The arguments pick among several impls' methods, else the type the call must return does
-        if (const auto set{TRY(method_sets{a_}.of(*owner, name))}) {
+        if (const auto set{TRY(method_sets{a_}.of(*owner, name, src))}) {
             const auto picked{TRY(method_sets{a_}.pick(*set, args, pack_mask, true, src))};
             if (!picked) { return implicit_call{inst}; }
             return a_.call_method(*owner, object_ref, name, args, pack_mask, src, *picked);

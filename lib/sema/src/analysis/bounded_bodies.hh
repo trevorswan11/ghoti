@@ -111,6 +111,8 @@ class bounded_bodies {
     auto analyze_scratch(instance& fn) -> void;
     // Runs `check` speculatively, keeping only the uses of stand-ins their bounds don't allow
     auto run_bounded_check(const std::function<void()>& check) -> void;
+    // Runs `work` with stand-ins allowed as a check does, keeping nothing it reports
+    auto with_stand_ins(const std::function<void()>& work) -> void;
     // Runs every queued bounded-body check, once nothing else is being analyzed
     auto check_bounded_generics() -> void;
 

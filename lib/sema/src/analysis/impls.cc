@@ -103,6 +103,9 @@ constexpr std::string_view REFERENCE_TARGET{
     case tag::ptr_type:
     case tag::ptr_type_aligned:
     case tag::ref_type:
+    // Among a constructor's arguments `&T` and `^T` are written as a borrow and an address are
+    case tag::ref_of:
+    case tag::address_of:
     case tag::slice_type:
     case tag::slice_type_aligned:
     case tag::array_type:
@@ -922,6 +925,8 @@ auto comp::impls::unify_impl_shape(const impl_entry&        entry,
     case tag::ptr_type:
     case tag::ptr_type_aligned:
     case tag::ref_type:
+    case tag::ref_of:
+    case tag::address_of:
     case tag::slice_type:
     case tag::slice_type_aligned: {
         const auto elem_ref{*rec.ref_field()};
@@ -929,11 +934,11 @@ auto comp::impls::unify_impl_shape(const impl_entry&        entry,
         const auto t{m.tag_of(shape)};
         if (t == tag::ptr_type_aligned || t == tag::slice_type_aligned) { unified.fixed = true; }
         const auto& data{target.get_data()};
-        if (t == tag::ref_type) {
+        if (t == tag::ref_type || t == tag::ref_of) {
             if (!container(bits, types::type_kind::REFERENCE)) { return false; }
             return element(elem_ref, data.as<types::reference>().underlying);
         }
-        if (t == tag::ptr_type || t == tag::ptr_type_aligned) {
+        if (t == tag::ptr_type || t == tag::ptr_type_aligned || t == tag::address_of) {
             if (!container(bits, types::type_kind::POINTER)) { return false; }
             return element(elem_ref, data.as<types::pointer>().underlying);
         }
@@ -1583,11 +1588,13 @@ auto comp::impls::denial_for(types::type& target, types::type& iface)
 auto comp::impls::interface_bound_impl(types::type& target, types::type& iface)
     -> result<stdx::option<impl_instance&>> {
     std::vector<gsl::not_null<impl_instance*>> found;
-    for (const auto entry : c_.bound_entries_) {
-        if (!c_.interface_bound_.contains(impl_key{.entry = entry, .target = &target})) {
+    // Asking whether one holds may match more of them, so each is reached by its place
+    for (usize i{0}; i < c_.bound_entries_.size(); ++i) {
+        const auto& entry{*c_.bound_entries_[i]};
+        if (!c_.interface_bound_.contains(impl_key{.entry = &entry, .target = &target})) {
             continue;
         }
-        TRY(apply_impl(*entry, target, found, iface));
+        TRY(apply_impl(entry, target, found, iface));
     }
     for (const auto applied : found) {
         const bool beaten{std::ranges::any_of(found, [&](const auto other) {
@@ -2037,47 +2044,113 @@ auto comp::impls::check_impl_coherence() -> void {
     }
 }
 
-auto comp::impls::has_interface_bound_method(types::type&               owner,
-                                             std::string_view           name,
-                                             stdx::option<types::type&> like) -> result<bool> {
-    auto& subject{impl_subject(c_, owner)};
+auto comp::impls::bound_entries(const unit& user, types::type& subject, std::string_view name)
+    -> result<std::vector<gsl::not_null<const impl_entry*>>> {
     DISCARD(TRY(match_impls(subject)));
-    const auto wanted{like.and_then([&](types::type& t) { return c_.nominal_of(t); })};
-    // Naming a constructor may match more impls, so each is reached by its place
-    for (usize i{0}; i < c_.bound_entries_.size(); ++i) {
-        const auto& entry{*c_.bound_entries_[i]};
-        if (entry.negative || !written_in(entry, name) ||
-            !c_.interface_bound_.contains(impl_key{.entry = &entry, .target = &subject})) {
-            continue;
-        }
-        if (!wanted) { return true; }
-        const auto& m{*entry.owner->uir};
-        const auto  pattern{yielded_inst(m, shape_of(m, entry.inst).interface)};
-        const auto  ctor{pattern ? TRY(called_ctor(entry, *pattern)) : stdx::none};
-        if (ctor && wanted->creator && wanted->creator->owner.get() == ctor->owner.get() &&
-            wanted->creator->decl == ctor->decl) {
-            return true;
+    std::vector<gsl::not_null<const impl_entry*>> found;
+    for (const auto entry : c_.bound_entries_) {
+        const bool seen{c_.prog_.roots.size() <= 1 || c_.share_program(user, *entry->owner)};
+        if (seen && !entry->negative && written_in(*entry, name) &&
+            c_.interface_bound_.contains(impl_key{.entry = entry, .target = &subject})) {
+            found.emplace_back(entry);
         }
     }
-    return false;
+    return found;
 }
 
-auto comp::impls::interfaces_by_arguments(types::type&                                owner,
+auto comp::impls::interface_bound_method(const unit&                user,
+                                         types::type&               owner,
+                                         std::string_view           name,
+                                         stdx::option<types::type&> like) -> result<bound_method> {
+    using made_by = std::pair<const unit*, decl_id>;
+    stdx::option<made_by> wanted;
+    if (const auto n{like.and_then([&](types::type& t) { return c_.nominal_of(t); })}) {
+        if (!n->creator) { return bound_method::NONE; }
+        wanted.emplace(n->creator->owner.get(), n->creator->decl);
+    }
+
+    auto found{bound_method::NONE};
+    for (const auto entry : TRY(bound_entries(user, impl_subject(c_, owner), name))) {
+        const auto& m{*entry->owner->uir};
+        const auto  pattern{yielded_inst(m, shape_of(m, entry->inst).interface)};
+        const auto  ctor{pattern ? TRY(called_ctor(*entry, *pattern)) : stdx::none};
+        if (!ctor) { continue; }
+        const made_by from{ctor->owner.get(), ctor->decl};
+        if (!wanted) { wanted.emplace(from); }
+        if (*wanted == from) {
+            found = bound_method::ONE_CONSTRUCTOR;
+        } else if (!like) {
+            return bound_method::UNRELATED;
+        }
+    }
+    return found;
+}
+
+auto comp::impls::interface_bound_functions(const unit&      user,
+                                            types::type&     owner,
+                                            std::string_view name)
+    -> result<std::vector<std::pair<gsl::not_null<const unit*>, inst_id>>> {
+    std::vector<std::pair<gsl::not_null<const unit*>, inst_id>> found;
+    for (const auto entry : TRY(bound_entries(user, impl_subject(c_, owner), name))) {
+        const auto& m{*entry->owner->uir};
+        const auto  func{declared_func(m, m.decl_at(*written_in(*entry, name)))};
+        if (func) { found.emplace_back(entry->owner, *func); }
+    }
+    return found;
+}
+
+auto comp::impls::params_known(const impl_entry&                        entry,
+                               decl_id                                  decl,
+                               gsl::span<const stdx::option<ip::index>> bound,
+                               bool on_value) -> std::vector<stdx::option<types::type&>> {
+    const auto&   m{*entry.owner->uir};
+    const auto    func{*declared_func(m, m.decl_at(decl))};
+    const auto    shape{shape_of(m, entry.inst)};
+    record_reader rec{m, m.data_of(func).pl.extra};
+    auto          params{params_of(m, rec.body_field())};
+    if (on_value && shape_of_signature(m, func).has_self) { params.erase(params.begin()); }
+
+    std::vector<stdx::option<types::type&>> known(params.size());
+    comp::bounded_bodies                    bodies{c_};
+    bodies.with_stand_ins([&] {
+        // An open parameter stands for any type, and what mentions one isn't known
+        std::vector<ip::index> captures;
+        for (const auto inst : method_captures_of(m, m.decl_at(decl))) {
+            const auto at{inst ? std::ranges::find(shape.params, *inst) : shape.params.end()};
+            const auto slot{static_cast<usize>(at - shape.params.begin())};
+            captures.emplace_back(
+                at != shape.params.end() && bound[slot]
+                    ? *bound[slot]
+                    : bodies.make_stand_in(*entry.owner, "_", "impl").get_ip_index());
+        }
+        analyzer sig{c_, *entry.owner};
+        sig.enter(member_context{.captures = std::move(captures)});
+        for (usize i{0}; i < params.size(); ++i) {
+            record_reader p{m, m.data_of(params[i]).pl.extra};
+            p.skip_str();
+            const auto type_body{p.body_field()};
+            if (type_body.empty() || is_auto_pattern(m, type_body)) { continue; }
+            const auto type{sig.signature_type(type_body, m.src_of(params[i]))};
+            if (type && !(*type)->is_poison() && !bodies.stand_in_within(**type)) {
+                known[i].emplace(**type);
+            }
+        }
+    });
+    return known;
+}
+
+auto comp::impls::interfaces_by_arguments(const unit&                                 user,
+                                          types::type&                                owner,
                                           std::string_view                            name,
                                           gsl::span<const stdx::option<types::type&>> given,
                                           bool on_value) -> result<solved_interfaces> {
-    auto& subject{impl_subject(c_, owner)};
-    DISCARD(TRY(match_impls(subject)));
+    auto&             subject{impl_subject(c_, owner)};
     solved_interfaces out;
     const bool        all_typed{
         std::ranges::all_of(given, [](const auto& type) { return type.has_value(); })};
-    for (usize at{0}; at < c_.bound_entries_.size(); ++at) {
-        const auto& entry{*c_.bound_entries_[at]};
-        const auto  decl{written_in(entry, name)};
-        if (entry.negative || !decl ||
-            !c_.interface_bound_.contains(impl_key{.entry = &entry, .target = &subject})) {
-            continue;
-        }
+    for (const auto held : TRY(bound_entries(user, subject, name))) {
+        const auto&      entry{*held};
+        const auto       decl{written_in(entry, name)};
         const auto&      m{*entry.owner->uir};
         const auto       func{declared_func(m, m.decl_at(*decl))};
         const auto       shape{shape_of(m, entry.inst)};
@@ -2095,7 +2168,13 @@ auto comp::impls::interfaces_by_arguments(types::type&                          
             p.skip_str();
             const auto pattern{yielded_inst(m, p.body_field())};
             if (!pattern) { continue; }
-            auto&      type{*c_.ctx_.pool.value_type(*given[i])};
+            // A read-only `&T` borrows the value it is given
+            const bool borrows{
+                m.tag_of(*pattern) == tag::ref_type && !types::pointee_of(*given[i]) &&
+                (record_reader{m, m.data_of(*pattern).pl.extra}.skip_ref().u32_field() &
+                 flags::MUT) == 0};
+            auto&      value{*c_.ctx_.pool.value_type(*given[i])};
+            auto&      type{borrows ? c_.ctx_.get_reference(types::mut::CONSTANT, value) : value};
             const auto param{param_named(m, shape.params, unified.captured, *pattern)};
             if (!param) {
                 fits = !is_impl_shape(m, *pattern) ||
@@ -2108,7 +2187,9 @@ auto comp::impls::interfaces_by_arguments(types::type&                          
         if (!fits) { continue; }
         if (std::ranges::any_of(unified.bound, [](const auto& v) { return !v; })) {
             // A literal with no type yet may be what would have solved it
-            out.needs_result = out.needs_result || all_typed;
+            if (all_typed) {
+                out.waiting.emplace_back(params_known(entry, *decl, unified.bound, on_value));
+            }
             continue;
         }
 
@@ -2124,15 +2205,14 @@ auto comp::impls::interfaces_by_arguments(types::type&                          
     return out;
 }
 
-auto comp::impls::impls_by_result(types::type&     owner,
+auto comp::impls::impls_by_result(const unit&      user,
+                                  types::type&     owner,
                                   std::string_view name,
                                   types::type&     wanted,
                                   const source&    use)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
-    DISCARD(TRY(match_impls(impl_subject(c_, owner))));
     std::vector<gsl::not_null<impl_instance*>> found;
-    for (const auto entry : c_.bound_entries_) {
-        if (!c_.interface_bound_.contains(impl_key{.entry = entry, .target = &owner})) { continue; }
+    for (const auto entry : TRY(bound_entries(user, impl_subject(c_, owner), name))) {
         const auto& m{*entry->owner->uir};
         const auto  shape{shape_of(m, entry->inst)};
 

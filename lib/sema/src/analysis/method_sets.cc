@@ -14,10 +14,13 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "ast/id.hh"
+#include "bounded_bodies.hh"
 #include "calls.hh"
 #include "dyn.hh"
 #include "impls.hh"
 #include "index.hh"
+#include "init.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -28,6 +31,7 @@
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
 #include "support/arena.hh"
+#include "types/aggregates.hh"
 #include "types/callables.hh"
 #include "types/conversions.hh"
 #include "types/kinds.hh"
@@ -35,7 +39,7 @@
 
 namespace ghoti::sema::analysis {
 
-auto method_sets::of(types::type& owner, std::string_view name) const
+auto method_sets::of(types::type& owner, std::string_view name, const source& src) const
     -> result<stdx::option<method_set>> {
     // The type's own comes first, whatever its impls give
     comp::impls impls{a_.comp_};
@@ -46,11 +50,24 @@ auto method_sets::of(types::type& owner, std::string_view name) const
         if (applied->interface) { interfaces.emplace_back(applied->interface.raw()); }
     }
     if (!related(interfaces, name)) { return stdx::option<method_set>{}; }
-    const bool open{TRY(impls.has_interface_bound_method(
+    const auto found{TRY(impls.interface_bound_method(
+        a_.u_,
         owner,
         name,
         interfaces.empty() ? stdx::option<types::type&>{}
                            : stdx::option<types::type&>{*interfaces.front()}))};
+    if (found == comp::impls::bound_method::UNRELATED) {
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::AMBIGUOUS_METHOD,
+            fmt::format(
+                "`{}` gets a member `{}` from impls of interfaces two constructors make, so "
+                "nothing tells which is meant; name the interface",
+                a_.comp_.ctx().type_display_name(owner),
+                name));
+    }
+    const bool open{found == comp::impls::bound_method::ONE_CONSTRUCTOR};
     if (!open && interfaces.size() < 2) { return stdx::option<method_set>{}; }
     return stdx::option<method_set>{among(owner, name, interfaces, open)};
 }
@@ -189,10 +206,53 @@ auto method_sets::method(const method_set& set, types::type& iface, const source
     return member;
 }
 
-auto method_sets::report_unpicked(const method_set& set, const source& src) const
+auto method_sets::writes_receiver(const method_set& set, const source& src) const -> result<bool> {
+    const auto writes{[](stdx::option<ast::type_modifier::modifier> how) {
+        const ast::type_modifier self{how.value_or(ast::type_modifier::modifier::VALUE)};
+        return self.is_mutable_ref() || self.is_mutable_ptr() || self.is_poly();
+    }};
+    for (const auto iface : set.interfaces) {
+        const auto member{TRY(a_.interface_member_of(*set.owner, *iface, set.name, src))};
+        const auto fn{member.as_opt<function_ref>()};
+        const auto g{member.as_opt<generic_ref>()};
+        if ((fn && writes(fn->fn->self_modifier)) ||
+            (g && writes(a_.self_modifier_of(*g->fn->owner, g->fn->func)))) {
+            return true;
+        }
+    }
+    if (!set.open) { return false; }
+    const auto written{
+        TRY(comp::impls{a_.comp_}.interface_bound_functions(a_.u_, *set.owner, set.name))};
+    return std::ranges::any_of(written, [&](const auto& found) {
+        return writes(a_.self_modifier_of(*found.first, found.second));
+    });
+}
+
+auto method_sets::takes(const method_set&    set,
+                        types::type&         iface,
+                        gsl::span<const ref> args,
+                        gsl::span<const u32> pack_mask,
+                        bool                 on_value,
+                        const source&        src) const -> result<bool> {
+    const auto values{TRY(operands_of(args, pack_mask, src))};
+    return TRY(fit_of_method(set, iface, values, on_value, src)) != fit::NONE;
+}
+
+auto method_sets::report_unpicked(const method_set& set, const source& src, bool called) const
     -> stdx::err<stop> {
     const iface_list all(set.interfaces.begin(), set.interfaces.end());
     const auto       shown{a_.comp_.ctx().type_display_name(*set.owner)};
+    if (called) {
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::AMBIGUOUS_METHOD,
+            fmt::format("only the type of its result tells which `{0}` this calls; call "
+                        "`{1}.{0}(...)` where that type is known, or give the name it was called "
+                        "by a function type",
+                        set.name,
+                        shown));
+    }
     return a_.comp_.report(
         a_.u_,
         src,
@@ -221,9 +281,16 @@ auto method_sets::by_arguments(const method_set&        set,
             given.emplace_back(a_.awaits_type(arg) ? stdx::option<types::type&>{}
                                                    : stdx::option<types::type&>{a_.type_of(arg)});
         }
-        const auto solved{TRY(
-            comp::impls{a_.comp_}.interfaces_by_arguments(*set.owner, set.name, given, on_value))};
-        needs_result = solved.needs_result;
+        const auto solved{TRY(comp::impls{a_.comp_}.interfaces_by_arguments(
+            a_.u_, *set.owner, set.name, given, on_value))};
+        // An impl only a result can finish counts where what it takes is known to fit
+        for (const auto& waiting : solved.waiting) {
+            bool fits{true};
+            for (usize i{0}; fits && i < args.size() && i < waiting.size(); ++i) {
+                fits = !waiting[i] || TRY(fit_of(args[i], *waiting[i], src)) != fit::NONE;
+            }
+            needs_result = needs_result || fits;
+        }
         for (const auto iface : solved.interfaces) {
             if (!std::ranges::contains(interfaces, iface)) { interfaces.emplace_back(iface); }
         }
@@ -233,19 +300,7 @@ auto method_sets::by_arguments(const method_set&        set,
     picked out;
     auto   best{fit::NONE};
     for (const auto iface : interfaces) {
-        const auto member{TRY(a_.interface_member_of(*set.owner, *iface, set.name, src))};
-        auto       level{fit::EXACT};
-        if (const auto fn{member.as_opt<function_ref>()}) {
-            const auto& params{fn->fn->params};
-            const usize skipped{on_value && fn->fn->self_modifier ? 1UZ : 0UZ};
-            if (args.size() + skipped > params.size()) { level = fit::NONE; }
-            for (usize i{0}; i < args.size() && level != fit::NONE; ++i) {
-                level = std::min(level, TRY(fit_of(args[i], *params[i + skipped], src)));
-            }
-        } else if (!args.empty()) {
-            // A generic method's parameters are known only once it is called
-            level = fit::CONVERTS;
-        }
+        const auto level{TRY(fit_of_method(set, *iface, args, on_value, src))};
         if (level == fit::NONE || level < best) { continue; }
         if (level > best) { out.interfaces.clear(); }
         best = level;
@@ -269,6 +324,82 @@ auto method_sets::by_arguments(const method_set&        set,
     return out;
 }
 
+auto method_sets::fit_of_method(const method_set&        set,
+                                types::type&             iface,
+                                gsl::span<const operand> args,
+                                bool                     on_value,
+                                const source&            src) const -> result<fit> {
+    const auto member{TRY(a_.interface_member_of(*set.owner, iface, set.name, src))};
+    std::vector<stdx::option<types::type&>> params;
+    bool                                    has_self{false};
+    // What only a call would tell of a generic's parameters doesn't count for or against it
+    bool open_ended{false};
+    if (const auto fn{member.as_opt<function_ref>()}) {
+        has_self = fn->fn->self_modifier.has_value();
+        for (const auto param : fn->fn->params) { params.emplace_back(*param); }
+    } else if (const auto g{member.as_opt<generic_ref>()}) {
+        has_self   = a_.self_modifier_of(*g->fn->owner, g->fn->func).has_value();
+        params     = fixed_params_of(*g->fn);
+        open_ended = true;
+    } else {
+        return args.empty() ? fit::EXACT : fit::NONE;
+    }
+
+    const usize skipped{on_value && has_self ? 1UZ : 0UZ};
+    if (args.size() + skipped > params.size() && !open_ended) { return fit::NONE; }
+    auto level{fit::EXACT};
+    for (usize i{0}; i < args.size() && i + skipped < params.size(); ++i) {
+        const auto& param{params[i + skipped]};
+        if (!param) { continue; }
+        level = std::min(level, TRY(fit_of(args[i], *param, src)));
+        if (level == fit::NONE) { break; }
+    }
+    return level;
+}
+
+auto method_sets::fixed_params_of(const generic_fn& g) const
+    -> std::vector<stdx::option<types::type&>> {
+    const auto&                             m{*g.owner->uir};
+    record_reader                           rec{m, m.data_of(g.func).pl.extra};
+    const auto                              params{params_of(m, rec.body_field())};
+    std::vector<stdx::option<types::type&>> fixed(params.size());
+    comp::bounded_bodies                    bodies{a_.comp_};
+    bodies.with_stand_ins([&] {
+        analyzer sig{a_.comp_, *g.owner};
+        sig.enter(member_context{.captures      = g.captures,
+                                 .pack_captures = g.pack_captures,
+                                 .self_type     = g.self_type,
+                                 .scope         = g.scope,
+                                 .impl          = g.impl,
+                                 .bounds        = g.bounds});
+        for (usize i{0}; i < params.size(); ++i) {
+            record_reader p{m, m.data_of(params[i]).pl.extra};
+            const auto    name{p.str_field()};
+            const auto    type_body{p.body_field()};
+            p.skip_body();
+            const auto bits{p.u32_field()};
+            if ((bits & flags::PARAM_PACK) != 0) { return; }
+            const auto written{written_type(m, type_body)};
+            if (written == well_known::type_type) {
+                const auto& stand_in{bodies.make_stand_in(*g.owner, name, g.name)};
+                sig.bind(params[i], operand{stand_in.get_ip_index()});
+                continue;
+            }
+            if ((bits & flags::PARAM_SELF) != 0 || type_body.empty() ||
+                written == well_known::auto_type || is_auto_pattern(m, type_body)) {
+                continue;
+            }
+            const auto type{sig.signature_type(type_body, m.src_of(params[i]))};
+            if (!type) { continue; }
+            if ((bits & flags::PARAM_COMPTIME) != 0) {
+                sig.bind(params[i], operand{bodies.unknown_value(name, **type)});
+            }
+            if (!bodies.stand_in_within(**type)) { fixed[i].emplace(**type); }
+        }
+    });
+    return fixed;
+}
+
 auto method_sets::fit_of(const operand& arg, types::type& param, const source& src) const
     -> result<fit> {
     auto& given{a_.type_of(arg)};
@@ -289,23 +420,77 @@ auto method_sets::fit_of(const operand& arg, types::type& param, const source& s
 auto method_sets::literal_fits(const operand& arg, types::type& target, const source& src) const
     -> result<bool> {
     if (!a_.untyped_takes(arg, target)) { return false; }
+    // `.name` is a variant or a member, which another enum may not have
+    const auto kind{target.get_kind()};
+    if (const auto literal{arg.as_opt<enum_literal>()};
+        literal && (kind == types::type_kind::ENUM || kind == types::type_kind::STRUCT ||
+                    kind == types::type_kind::UNION)) {
+        TRY(a_.comp_.require_fields(a_.u_, src, target));
+        const auto name{a_.literal_name(*literal)};
+        const auto en{target.get_data().as_opt<types::enum_t>()};
+        const auto un{target.get_data().as_opt<types::union_t>()};
+        return (en && std::ranges::contains(en->variant_names, name)) ||
+               (un && std::ranges::contains(un->field_names, name)) ||
+               TRY(a_.has_direct_member(target, name));
+    }
     const auto init{arg.as_opt<anon_init>()};
-    if (!init || a_.mod().tag_of(init->inst) != tag::init_struct) { return true; }
+    if (!init) { return true; }
+
+    // Each value given has to fit where it goes
+    const auto each_fits{[&](gsl::span<const operand> values, const auto& type_at) -> result<bool> {
+        for (usize i{0}; i < values.size(); ++i) {
+            if (TRY(fit_of(values[i], type_at(i), src)) == fit::NONE) { return false; }
+        }
+        return true;
+    }};
+    const auto t{a_.mod().tag_of(init->inst)};
+    if (t == tag::init_array) {
+        const auto values{TRY(initializers{a_}.positional_operands(init->inst, src))};
+        const auto arr{target.get_data().as_opt<types::array>()};
+        const auto tuple{types::tuple_of(target)};
+        if (arr) {
+            return arr->len.known() == stdx::option<usize>{values.size()} &&
+                   TRY(each_fits(values, [&](usize) -> types::type& { return arr->underlying; }));
+        }
+        if (tuple) {
+            return tuple->fields.size() == values.size() &&
+                   TRY(each_fits(values,
+                                 [&](usize i) -> types::type& { return tuple->type_at(i); }));
+        }
+        // A type that names its fields takes none by position
+        return kind == types::type_kind::VECTOR;
+    }
+    if (t != tag::init_struct) { return true; }
 
     TRY(a_.comp_.require_fields(a_.u_, src, target));
     const auto st{target.get_data().as_opt<types::struct_t>()};
     const auto ut{target.get_data().as_opt<types::union_t>()};
     if (!st && !ut) { return true; }
-    auto rec{a_.record(init->inst)};
+    std::vector<usize>   at;
+    std::vector<operand> values;
+    auto                 rec{a_.record(init->inst)};
     rec.skip_ref();
     for (u32 i{0}, count{rec.count()}; i < count; ++i) {
         const auto name{rec.str_field()};
-        rec.skip_ref();
-        const bool has{st ? std::ranges::contains(st->field_names, name)
-                          : std::ranges::contains(ut->field_names, name)};
-        if (!has) { return false; }
+        values.emplace_back(TRY(a_.resolve(*rec.ref_field(), src)));
+        const auto found{index_of(st ? gsl::span<const std::string_view>{st->field_names}
+                                     : gsl::span<const std::string_view>{ut->field_names},
+                                  name)};
+        if (!found) { return false; }
+        at.emplace_back(*found);
     }
-    return true;
+    // A field it leaves out needs a default
+    if (st) {
+        const auto defaults{TRY(initializers{a_}.field_defaults(target))};
+        for (usize i{0}; i < st->field_names.size(); ++i) {
+            if (!std::ranges::contains(at, i) && (i >= defaults.size() || !defaults[i].present())) {
+                return false;
+            }
+        }
+    }
+    return each_fits(values, [&](usize i) -> types::type& {
+        return st ? st->type_at(at[i]) : ut->type_at(at[i]);
+    });
 }
 
 auto method_sets::operands_of(gsl::span<const ref> args,

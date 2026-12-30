@@ -24,6 +24,7 @@
 #include "gir/const_value.hh"
 #include "gir/instruction.hh"
 #include "gsl/pointers"
+#include "method_sets.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -658,8 +659,12 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
             const auto before{a_.comp_.speculate()};
             const auto member{bounds{a_}.member_of(owner, method, src)};
             a_.comp_.abandon(before);
+            if (!member) { return true; }
             // Which of several impls' methods it calls isn't known yet
-            if (!member || member->is<method_set>()) { return true; }
+            if (const auto set{member->as_opt<method_set>()}) {
+                if (TRY(method_sets{a_}.writes_receiver(*set, src))) { return true; }
+                continue;
+            }
             stdx::option<ast::type_modifier::modifier> how;
             if (const auto fn{member->as_opt<function_ref>()}) {
                 how = fn->fn->self_modifier;

@@ -136,8 +136,10 @@ auto analyzer::untyped_takes(const operand& op, const types::type& target) const
         call && mod().tag_of(call->inst) == tag::field_call) {
         return kind != type_kind::AUTO && kind != type_kind::UNDEFINED;
     }
+    // An impl may give any type a member of that name
     if (op.is<implicit_call>() || op.is<implicit_unwrap>()) {
-        return kind == type_kind::STRUCT || kind == type_kind::UNION || kind == type_kind::ENUM;
+        return kind == type_kind::STRUCT || kind == type_kind::UNION || kind == type_kind::ENUM ||
+               (types::is_value_type(kind) && !types::is_comptime_numeric(kind));
     }
     if (const auto literal{op.as_opt<enum_literal>()}) {
         // A union's field makes a value only when it holds nothing

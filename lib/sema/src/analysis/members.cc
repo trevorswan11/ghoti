@@ -662,13 +662,18 @@ auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& s
         }
         const auto bounded{TRY(bounds{*this}.receiver_of(object, name, call_src))};
         if (bounded && bounded->among) { return bounded->among; }
-        return sets.of(*owner, name);
+        return sets.of(*owner, name, call_src);
     }())};
     if (set) { found = TRY(sets.returning(*set, args, pack_mask, !on_type, wanted, call_src)); }
+    // An impl the result fixes still has to take the arguments
     for (const auto applied :
-         TRY(comp::impls{comp_}.impls_by_result(*owner, name, wanted, call_src))) {
+         TRY(comp::impls{comp_}.impls_by_result(u_, *owner, name, wanted, call_src))) {
         const gsl::not_null iface{applied->interface.raw()};
-        if (!std::ranges::contains(found, iface)) { found.emplace_back(iface); }
+        const auto          asked{sets.among(*owner, name, {iface}, false)};
+        if (!std::ranges::contains(found, iface) &&
+            TRY(sets.takes(asked, *iface, args, pack_mask, !on_type, call_src))) {
+            found.emplace_back(iface);
+        }
     }
 
     const auto& ctx{comp_.ctx()};

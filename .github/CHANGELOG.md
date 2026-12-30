@@ -2764,4 +2764,3 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `Meters.from` as a value is the one an expected function type fits, and impls that differ only in what they return are told apart by the type of the result
     - An impl's parameter may be only in its interface where the target is one type, as in `impl(E: type) From(E) for AnyError`
 - Fixed: `let q: u32 = .from(x);` said "Cannot assign 'undefined'" instead of calling the `from` an impl gives `u32`
-- Fixed: a type's own method with a `comptime` parameter was a `DUPLICATE_MEMBER` beside an impl's method of the same name

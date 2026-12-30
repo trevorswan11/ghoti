@@ -314,6 +314,20 @@ auto comp::bounded_bodies::run_bounded_check(const std::function<void()>& check)
     }
 }
 
+auto comp::bounded_bodies::with_stand_ins(const std::function<void()>& work) -> void {
+    auto        facts{std::exchange(c_.stand_in_facts_, {})};
+    auto        bounds{std::exchange(c_.bound_log_, {})};
+    const usize warnings_before{c_.warnings_.size()};
+    const auto  before{c_.speculate()};
+    ++c_.checking_bounds_;
+    work();
+    --c_.checking_bounds_;
+    c_.abandon(before);
+    DISCARD(c_.warnings_.split_off(warnings_before));
+    c_.stand_in_facts_ = std::move(facts);
+    c_.bound_log_      = std::move(bounds);
+}
+
 auto bounded_bodies::check_bounded_body(generic_fn& g, bool judged) -> result<void> {
     const auto&   m{*g.owner->uir};
     const auto&   at_fn{m.src_of(g.func)};

@@ -26,7 +26,7 @@ class method_sets {
     explicit method_sets(analyzer& a) noexcept : a_{a} {}
 
     // The set `owner.name` is, none when at most one impl gives it or two unrelated ones do
-    [[nodiscard]] auto of(types::type& owner, std::string_view name) const
+    [[nodiscard]] auto of(types::type& owner, std::string_view name, const source& src) const
         -> result<stdx::option<method_set>>;
     // `owner.name` as given by each of `interfaces`, which `related` holds for
     [[nodiscard]] auto
@@ -60,9 +60,20 @@ class method_sets {
     // The method `iface` gives, noted at `src` for an editor
     [[nodiscard]] auto method(const method_set& set, types::type& iface, const source& src) const
         -> result<operand>;
-    // Reports a use that gives nothing to pick by
-    [[nodiscard]] auto report_unpicked(const method_set& set, const source& src) const
-        -> stdx::err<stop>;
+    // Whether any of the methods writes through its receiver
+    [[nodiscard]] auto writes_receiver(const method_set& set, const source& src) const
+        -> result<bool>;
+    // Whether `iface`'s method takes `args`
+    [[nodiscard]] auto takes(const method_set&    set,
+                             types::type&         iface,
+                             gsl::span<const ref> args,
+                             gsl::span<const u32> pack_mask,
+                             bool                 on_value,
+                             const source&        src) const -> result<bool>;
+    // Reports a use that gives nothing to pick by, a call through another name when `called`
+    [[nodiscard]] auto report_unpicked(const method_set& set,
+                                       const source&     src,
+                                       bool              called = false) const -> stdx::err<stop>;
 
   private:
     // How well an argument fits a parameter, from not at all to being of its very type
@@ -85,7 +96,16 @@ class method_sets {
                                     const source&            src) const -> result<picked>;
     [[nodiscard]] auto fit_of(const operand& arg, types::type& param, const source& src) const
         -> result<fit>;
-    // Whether an untyped literal can be a `target`, by the fields it names
+    // How well `iface`'s method takes `args`
+    [[nodiscard]] auto fit_of_method(const method_set&        set,
+                                     types::type&             iface,
+                                     gsl::span<const operand> args,
+                                     bool                     on_value,
+                                     const source&            src) const -> result<fit>;
+    // The type each parameter of a generic has whatever it is called with, none for the rest
+    [[nodiscard]] auto fixed_params_of(const generic_fn& g) const
+        -> std::vector<stdx::option<types::type&>>;
+    // Whether an untyped literal can be a `target`, by the fields and values it gives
     [[nodiscard]] auto
     literal_fits(const operand& arg, types::type& target, const source& src) const -> result<bool>;
     [[nodiscard]] auto operands_of(gsl::span<const ref> args,

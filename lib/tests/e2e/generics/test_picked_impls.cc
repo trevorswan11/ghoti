@@ -330,4 +330,149 @@ TEST_CASE("`.f(v)` finds what impls give a type with no members of its own") {
                  sema::error::TYPE_USED_AS_VALUE));
 }
 
+TEST_CASE("A branch that waits for its type picks in each arm, on a number's type too") {
+    CHECK(run(R"(
+        impl From(Feet) for i32 { pub const from = fn(f: Feet): i32 { return f.v; }; }
+        impl From(Inch) for i32 { pub const from = fn(i: Inch): i32 { return i.v * 2; }; }
+        const of = fn(on: bool): i32 {
+            let n: i32 = if (on) .from(Feet{ .v = 3 }) else .from(Inch{ .v = 5 });
+            return n;
+        };
+        pub const main = fn(): i32 { return of(true) * 10 + of(false); };
+    )") == 40);
+}
+
+TEST_CASE("A closure copies a receiver that every impl's method only reads") {
+    constexpr std::string_view read{R"(
+        const Read = fn(comptime T: type): type { return interface { pub const get = fn(&self, n: T): i32; }; };
+        const C = struct { v: i32 };
+        impl Read(i32) for C { pub const get = fn(&self, n: i32): i32 { return self.v + n; }; }
+        impl Read(bool) for C { pub const get = fn(&self, b: bool): i32 { _ = b; return self.v; }; }
+        pub const main = fn(): i32 {
+            let mut c: C = .{ .v = 1 };
+            let read = fn(): i32 { return c.get(true); };
+            c.v = 2;
+            return read();
+        };
+    )"};
+    CHECK(run(read) == 1);
+}
+
+TEST_CASE("A `comptime impl Fn` parameter keeps the method picked for it") {
+    CHECK(run(R"(
+        const each = fn(comptime f: impl Fn(f: Feet): Meters): i32 { return f(.{ .v = 2 }).v; };
+        pub const main = fn(): i32 { return each(Meters.from); };
+    )") == 6);
+}
+
+TEST_CASE("A method that borrows its argument solves its impl's parameter from a value") {
+    CHECK(run(R"(
+        const Any = struct { v: i32 };
+        impl(T: type) From(&T) for Any {
+            pub const from = fn(x: &T): Any { return .{ .v = @intCast(@sizeOf(@TypeOf(*x))) }; };
+        }
+        pub const main = fn(): i32 {
+            let n: i64 = 3;
+            return Any.from(n).v * 10 + Any.from(&n).v;
+        };
+    )") == 88);
+}
+
+TEST_CASE("Only impls that take the arguments wait for a result") {
+    constexpr std::string_view convert{R"(
+        const Convert = fn(comptime A: type, comptime R: type): type {
+            return interface { pub const conv = fn(a: A): R; };
+        };
+        const Token = struct { v: i32 };
+        impl Convert(bool, u8) for Token { pub const conv = fn(a: bool): u8 { return @intFromBool(a); }; }
+    )"};
+    const auto                 with{
+        [&](std::string_view rest) { return std::string{convert} + std::string{rest}; }};
+    // The open impl takes an `i32`, so the other's is the only one there is
+    CHECK(run(with(R"(
+        impl(R: type) Convert(i32, R) for Token { pub const conv = fn(a: i32): R { return @intCast(a); }; }
+        pub const main = fn(): i32 {
+            let answer = Token.conv(true);
+            let n: i32 = 5;
+            let wide: i64 = Token.conv(n);
+            return answer * 10 + @as(i32, @intCast(wide));
+        };
+    )")) == 15);
+    // One the result fixes has to take the argument as well
+    CHECK(run(with(R"(
+        impl(A: type) Convert(A, i32) for Token { pub const conv = fn(a: A): i32 { _ = a; return 7; }; }
+        impl Convert(Feet, bool) for Token { pub const conv = fn(a: Feet): bool { return a.v > 0; }; }
+        pub const main = fn(): i32 {
+            let n: i32 = Token.conv(Feet{ .v = 1 });
+            let b: bool = Token.conv(Feet{ .v = 1 });
+            return n * 10 + @intFromBool(b);
+        };
+    )")) == 71);
+}
+
+TEST_CASE("Open impls of two constructors with one method name are ambiguous") {
+    CHECK(raises(R"(
+        const I = fn(comptime T: type): type { return interface { pub const f = fn(a: T): i32; }; };
+        const J = fn(comptime T: type): type { return interface { pub const f = fn(a: []T): i32; }; };
+        const X = struct { v: i32 };
+        impl(T: type) I(T) for X { pub const f = fn(a: T): i32 { _ = a; return 1; }; }
+        impl(T: type) J(T) for X { pub const f = fn(a: []T): i32 { _ = a; return 2; }; }
+        pub const main = fn(): i32 { return X.f(true); };
+    )",
+                 sema::error::AMBIGUOUS_METHOD));
+}
+
+TEST_CASE("A generic method is picked by the parameters that have a type of their own") {
+    CHECK(run(R"(
+        const Mode = fn(comptime S: type): type {
+            return interface { pub const f = fn(value: S, comptime mode: bool): i32; };
+        };
+        const X = struct { v: i32 };
+        impl Mode(i32) for X { pub const f = fn(value: i32, comptime mode: bool): i32 { return value + @intFromBool(mode); }; }
+        impl Mode(bool) for X { pub const f = fn(value: bool, comptime mode: bool): i32 { return @intFromBool(value and mode); }; }
+        pub const main = fn(): i32 {
+            let n: i32 = 4;
+            return X.f(n, true) * 10 + X.f(true, true);
+        };
+    )") == 51);
+}
+
+TEST_CASE("A literal fits a source only with every field, value and variant it needs") {
+    CHECK(run(R"(
+        const Red = enum { red };
+        const Blue = enum { blue };
+        const Two = struct { v: i32, w: i32 };
+        const Flag = struct { on: bool };
+        const Count = struct { on: i32 };
+        const Pair = struct { i32, bool };
+        const Triple = struct { i32, bool, i32 };
+        const X = struct { v: i32 };
+        impl From(Red) for X { pub const from = fn(r: Red): X { _ = r; return .{ .v = 1 }; }; }
+        impl From(Blue) for X { pub const from = fn(b: Blue): X { _ = b; return .{ .v = 2 }; }; }
+        impl From(Two) for X { pub const from = fn(t: Two): X { return .{ .v = t.v + t.w }; }; }
+        impl From(Feet) for X { pub const from = fn(f: Feet): X { return .{ .v = f.v }; }; }
+        impl From(Flag) for X { pub const from = fn(f: Flag): X { return .{ .v = @intFromBool(f.on) }; }; }
+        impl From(Count) for X { pub const from = fn(c: Count): X { return .{ .v = c.on }; }; }
+        impl From(Pair) for X { pub const from = fn(p: Pair): X { return .{ .v = p[0] }; }; }
+        impl From(Triple) for X { pub const from = fn(t: Triple): X { return .{ .v = t[2] }; }; }
+        pub const main = fn(): i32 {
+            let named = X.from(.red).v + X.from(.blue).v * 2;
+            let fields = X.from(.{ .v = 3 }).v + X.from(.{ .v = 3, .w = 4 }).v;
+            let values = X.from(.{ .on = true }).v + X.from(.{ .on = 6 }).v;
+            return named + fields + values + X.from(.{ 8, true }).v + X.from(.{ 8, true, 9 }).v;
+        };
+    )") == 5 + 10 + 7 + 17);
+}
+
+TEST_CASE("A name bound to several impls' method says why its call can't pick one") {
+    CHECK(raises(R"(
+        const Zero = fn(comptime T: type): type { return interface { pub const zero = fn(): T; }; };
+        impl Zero(i32) for Feet { pub const zero = fn(): i32 { return 3; }; }
+        impl Zero(bool) for Feet { pub const zero = fn(): bool { return true; }; }
+        const zero = Feet.zero;
+        pub const main = fn(): i32 { let x: i32 = zero(); return x; };
+    )",
+                 sema::error::AMBIGUOUS_METHOD));
+}
+
 } // namespace ghoti::tests

@@ -964,7 +964,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             }
         }
 
-        const call_arg given{.value = arg, .written = args[i].written};
+        // A method picked here isn't what is written, which would name all of them again
+        const bool     picked{!binding.picked.empty() && binding.picked.back().first == i};
+        const call_arg given{.value = arg, .written = picked ? stdx::none : args[i].written};
 
         // An untyped literal like `.empty` takes the instance a `Ctor(auto)` settles on
         const auto pattern{declared ? declared->get_data().as_opt<types::ctor_pattern>()
@@ -989,7 +991,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 .callee    = comp_.lasting_name(generic_source_name(g)),
             };
             const auto index{
-                TRY(comptime_argument(args[i],
+                TRY(comptime_argument(given,
                                       declared,
                                       use,
                                       src,

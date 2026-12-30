@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <gsl/pointers>
@@ -101,25 +102,39 @@ class impls {
     // Compares the impls of each interface once all are registered: one whose pattern another's
     // covers wins for the types it names, and any other overlap is reported where it's written
     auto check_impl_coherence() -> void;
-    // Interfaces solved from a call's arguments, and whether an impl's parameter is in none of them
+    // Interfaces solved from a call's arguments
     struct solved_interfaces {
         std::vector<gsl::not_null<types::type*>> interfaces{};
-        bool                                     needs_result{false};
+        // What each impl a result has yet to finish takes, a type left out where that is open
+        std::vector<std::vector<stdx::option<types::type&>>> waiting{};
+    };
+    // Whether impls only their interface fixes give a type a method, and by one constructor
+    enum class bound_method : u8 {
+        NONE,
+        ONE_CONSTRUCTOR,
+        UNRELATED,
     };
 
-    // Whether an impl its interface fixes gives `owner` a `name`, made by the constructor of `like`
-    [[nodiscard]] auto has_interface_bound_method(types::type&               owner,
-                                                  std::string_view           name,
-                                                  stdx::option<types::type&> like = {})
-        -> result<bool>;
+    // How such impls `user` sees give `owner` a `name`, counting only the constructor of `like`
+    [[nodiscard]] auto interface_bound_method(const unit&                user,
+                                              types::type&               owner,
+                                              std::string_view           name,
+                                              stdx::option<types::type&> like = {})
+        -> result<bound_method>;
+    // The functions such impls write as `name`
+    [[nodiscard]] auto
+    interface_bound_functions(const unit& user, types::type& owner, std::string_view name)
+        -> result<std::vector<std::pair<gsl::not_null<const unit*>, inst_id>>>;
     // The interfaces of such impls whose `name` takes `given`, which solves their open parameters
-    [[nodiscard]] auto interfaces_by_arguments(types::type&                                owner,
+    [[nodiscard]] auto interfaces_by_arguments(const unit&                                 user,
+                                               types::type&                                owner,
                                                std::string_view                            name,
                                                gsl::span<const stdx::option<types::type&>> given,
                                                bool on_value) -> result<solved_interfaces>;
     // The impls giving `owner` a method `name` that returns `wanted`, each with its one open
     // parameter taken from `wanted`, as `let y: u64 = x.into()` picks `Into(u64)`
-    [[nodiscard]] auto impls_by_result(types::type&     owner,
+    [[nodiscard]] auto impls_by_result(const unit&      user,
+                                       types::type&     owner,
                                        std::string_view name,
                                        types::type&     wanted,
                                        const source&    use)
@@ -138,6 +153,16 @@ class impls {
     // The impls that hold among the groups `chosen` picks, in the order they were registered
     [[nodiscard]] auto chosen_impls(types::type& target, const impl_choice& chosen)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
+
+  private:
+    // The impls only their interface fixes that `user` sees write a `name` for `subject`
+    [[nodiscard]] auto bound_entries(const unit& user, types::type& subject, std::string_view name)
+        -> result<std::vector<gsl::not_null<const impl_entry*>>>;
+    // The types a method takes where the parameters `bound` leaves out don't matter
+    [[nodiscard]] auto params_known(const impl_entry&                        entry,
+                                    decl_id                                  decl,
+                                    gsl::span<const stdx::option<ip::index>> bound,
+                                    bool on_value) -> std::vector<stdx::option<types::type&>>;
 
   private:
     using ctor_call                 = compilation::ctor_call;
