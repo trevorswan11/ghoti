@@ -1354,6 +1354,9 @@ const IndexedCursor = fn(comptime C: type): type {
     };
 };
 
+// `first` only points into what `held` owns
+impl(C: type) Send for IndexedCursor(C) where C: Send {}
+
 /// Cursor that yields indices across a bounded or unbounded range in `for (...) |x| .await`.
 const RangeCursor = struct {
     at: usize,

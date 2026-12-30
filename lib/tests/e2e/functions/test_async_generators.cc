@@ -470,6 +470,30 @@ TEST_CASE("`for (...) |x| .await` views what is indexed once, through the interf
                                                given)) == (1 + 8 + 27 + 1) * 2 + 1);
 }
 
+TEST_CASE("A `for (...) |x| .await` over what is indexed is `Send` where that is") {
+    const auto [extra, sends]{
+        GENERATE(table<std::string_view, bool>({{"i32 = 0", true}, {"^i32 = nullptr", false}}))};
+    CAPTURE(extra);
+    CHECK(helpers::compile_and_run(fmt::format(R"({}
+        const Row = struct {{ xs: [2]i32, extra: {} }};
+        impl builtin.Indexable for Row {{
+            const Item = i32;
+            pub const view = fn(&mut? self): []mut? i32 {{ return self.xs[..]; }};
+        }}
+        const go = async fn(): i32 {{
+            let mut acc: i32 = 0;
+            for (Row{{ .xs = .{{ 1, 2 }} }}, squares(2)) |x, y| .await {{ acc += x * y; }}
+            return acc;
+        }};
+        pub const main = fn(): i32 {{
+            const F = @TypeOf(go());
+            return run(go()) + @intFromBool(i32, @implements(F, builtin.Send)) * 10;
+        }};
+    )",
+                                               RUNTIME,
+                                               extra)) == 9 + (sends ? 10 : 0));
+}
+
 TEST_CASE("`for (...) |x| .await` takes no items of an iterator that is indexed too") {
     CHECK(helpers::raised(fmt::format(R"({}
         const Both = struct {{ xs: [2]i32 }};
