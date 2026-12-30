@@ -3,6 +3,7 @@
 //!
 //! Usage:
 //!   build_helper env [KEY=VALUE]... -- <exe> [arg]...
+//!   build_helper shards --jobs=N --count=N --seed=N [KEY=VALUE]... -- <test-exe>...
 //!   build_helper header <out-dir> <include-path> [NAME=VALUE]...
 //!   build_helper builtins <out-dir> <include-path> <table.json>
 //!   build_helper keywords <out-dir> <include-path> <table.json>
@@ -13,6 +14,7 @@ const std = @import("std");
 const Io = std.Io;
 
 const clang_tidy = @import("clang_tidy.zig");
+const shards = @import("shards.zig");
 
 pub fn main(init: std.process.Init) !void {
     const gpa = init.arena.allocator();
@@ -24,6 +26,8 @@ pub fn main(init: std.process.Init) !void {
     const rest = args[2..];
     if (std.mem.eql(u8, command, "env")) {
         try runWithEnv(io, init.environ_map, rest);
+    } else if (std.mem.eql(u8, command, "shards")) {
+        try runShards(gpa, io, init.environ_map, rest);
     } else if (std.mem.eql(u8, command, "header")) {
         if (rest.len < 2) usage();
         try writeHeader(gpa, io, rest[0], rest[1], rest[2..]);
@@ -50,8 +54,8 @@ fn splitPair(arg: []const u8) struct { []const u8, []const u8 } {
     return .{ arg[0..eq], arg[eq + 1 ..] };
 }
 
-/// Runs the program after `--` with each `KEY=VALUE` before it added to its environment
-fn runWithEnv(io: Io, environ_map: *std.process.Environ.Map, args: []const []const u8) !void {
+/// Adds each `KEY=VALUE` before `--` to the environment, giving what comes after it
+fn addEnv(environ_map: *std.process.Environ.Map, args: []const []const u8) ![]const []const u8 {
     const split = for (args, 0..) |arg, i| {
         if (std.mem.eql(u8, arg, "--")) break i;
     } else usage();
@@ -61,8 +65,28 @@ fn runWithEnv(io: Io, environ_map: *std.process.Environ.Map, args: []const []con
         const key, const value = splitPair(arg);
         try environ_map.put(key, value);
     }
+    return args[split + 1 ..];
+}
 
-    const argv = args[split + 1 ..];
+/// Runs each test executable after `--` split into shards, several at once
+fn runShards(gpa: std.mem.Allocator, io: Io, environ_map: *std.process.Environ.Map, args: []const []const u8) !void {
+    if (args.len < 3) usage();
+    const jobs = std.mem.cutPrefix(u8, args[0], "--jobs=") orelse usage();
+    const count = std.mem.cutPrefix(u8, args[1], "--count=") orelse usage();
+    const seed = std.mem.cutPrefix(u8, args[2], "--seed=") orelse usage();
+    const passed = try shards.run(gpa, io, .{
+        .jobs = std.fmt.parseInt(usize, jobs, 10) catch usage(),
+        .count = std.fmt.parseInt(usize, count, 10) catch usage(),
+        .seed = seed,
+        .executables = try addEnv(environ_map, args[3..]),
+        .environ_map = environ_map,
+    });
+    if (!passed) std.process.exit(1);
+}
+
+/// Runs the program after `--` with each `KEY=VALUE` before it added to its environment
+fn runWithEnv(io: Io, environ_map: *std.process.Environ.Map, args: []const []const u8) !void {
+    const argv = try addEnv(environ_map, args);
     var child = try std.process.spawn(io, .{ .argv = argv, .environ_map = environ_map });
     switch (try child.wait(io)) {
         .exited => |code| std.process.exit(code),
@@ -431,6 +455,7 @@ fn usage() noreturn {
     std.process.fatal(
         \\usage:
         \\  build_helper env [KEY=VALUE]... -- <exe> [arg]...
+        \\  build_helper shards --jobs=N --count=N --seed=N [KEY=VALUE]... -- <test-exe>...
         \\  build_helper header <out-dir> <include-path> [NAME=VALUE]...
         \\  build_helper builtins <out-dir> <include-path> <table.json>
         \\  build_helper keywords <out-dir> <include-path> <table.json>
