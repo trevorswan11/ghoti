@@ -305,6 +305,9 @@ class analyzer {
         -> result<gsl::not_null<types::type*>> {
         return option_of(held, src);
     }
+    // Reports a parameter's pattern where a type with a size is asked for
+    [[nodiscard]] auto reject_unsized_pattern(const types::type& type, const source& src)
+        -> result<void>;
     // Whether `type` has a size once it is laid out, with all that it takes to do so resolved
     [[nodiscard]] auto is_measurable(types::type& type, const source& src) -> result<bool>;
     // What the generic function `ctor` of the prelude gives for `of` at compile time

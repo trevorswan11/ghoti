@@ -918,9 +918,12 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                         .arg_index = written_arg(j),
                         .callee    = comp_.lasting_name(generic_source_name(g)),
                     };
-                    const auto index{
-                        TRY(comptime_argument(args[j], declared, use, src, param_name))};
-                    auto& type{declared ? *declared : type_of(operand{index})};
+                    const auto taken{declared && holds_auto(*declared)
+                                         ? stdx::option<types::type&>{*TRY(
+                                               matched_type(*declared, args[j].value, src))}
+                                         : declared};
+                    const auto index{TRY(comptime_argument(args[j], taken, use, src, param_name))};
+                    auto&      type{taken ? *taken : type_of(operand{index})};
                     for (const auto& bound : bounds) {
                         if (bounds_param(bound, i)) {
                             hold(TRY(check_bound(sig, bound, type, g, param, args[j], src)));
@@ -1048,6 +1051,11 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         } else if (pattern && types::only_at_comptime(type_of(arg))) {
             declared.emplace(*TRY(matched_type(*declared, arg, src)));
         }
+        // A value known at compile time is bound as the type its pattern takes from it
+        const bool takes_value{(param_flags & flags::PARAM_COMPTIME) != 0 && declared && !pattern &&
+                               declared->get_kind() != types::type_kind::AUTO &&
+                               holds_auto(*declared)};
+        if (takes_value) { declared.emplace(*TRY(matched_type(*declared, arg, src))); }
         const bool settled_comptime{pattern && types::only_at_comptime(*declared)};
 
         // An untyped argument to `auto`, or a parameter whose type is untyped, binds its value
@@ -2196,11 +2204,14 @@ auto comp::generics::ctor_pattern_mismatch(const types::ctor_pattern& pattern, t
         // untyped, so it's compared by its value
         const bool pattern_arg{c_.constants().is_type(want) && c_.constants().is_type(*have) &&
                                holds_auto(c_.constants().type_at(want))};
-        const bool fits{
+        // Only what `auto` stands for may differ, so what it makes of the argument is the argument
+        const auto made{
             pattern_arg
                 ? match_auto(c_, c_.constants().type_at(want), c_.constants().type_at(*have))
-                      .has_value()
-                : same_argument(want, *have)};
+                : stdx::none};
+        const bool fits{
+            pattern_arg ? made && types::is_same_unqualified(*made, c_.constants().type_at(*have))
+                        : same_argument(want, *have)};
         if (!fits) {
             return fmt::format(
                 "its argument {} is '{}', not '{}'", j + 1, shown(*have), shown(want));

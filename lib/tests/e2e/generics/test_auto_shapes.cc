@@ -126,4 +126,31 @@ TEST_CASE("`[]auto` takes a plain slice, and `[:0]auto` one with a sentinel") {
     CHECK(refuses("[:0]auto", "bools[0..]"));
 }
 
+TEST_CASE("A `comptime` parameter's pattern takes its shape from the value it is given") {
+    CHECK(helpers::compile_and_run(R"(
+        const size = fn(comptime xs: [auto]u8): usize { return xs.len; };
+        const each = fn(comptime xs: [auto]u8...): usize {
+            let mut n: usize = 0;
+            unroll for (xs) |x| { n = n * 10 + x.len; }
+            return n;
+        };
+        pub const main = fn(): i32 {
+            const two: [2]u8 = .{ 1, 2 };
+            const three: [3]u8 = .{ 1, 2, 3 };
+            return @intCast(size(two) * 100 + each(two, three));
+        };
+    )") == 223);
+}
+
+TEST_CASE("Only what `auto` stands for may differ, and a pattern has no size") {
+    CHECK(refuses("Box([auto]u8)", "Box([2]bool){ .v = bools }"));
+    CHECK(refuses("Box(struct { auto, u8 })", "Box(struct { u8, bool }){ .v = .{ n, true } }"));
+    CHECK(refuses("@Vector([]auto, u8)", "@as(@Vector(4, u8), @splat(n))"));
+    CHECK(helpers::raised(R"(
+        const f = fn(dummy: auto, x: [@sizeOf(@Vector(4, auto))]u8): usize { _ = dummy; return x.len; };
+        pub const main = fn(): i32 { let x: [0]u8 = .{}; return @intCast(f(1i32, x)); };
+    )",
+                          sema::error::ILLEGAL_AUTO_USAGE));
+}
+
 } // namespace ghoti::tests
