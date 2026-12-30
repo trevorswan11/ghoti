@@ -386,7 +386,7 @@ const TestArtifacts = struct {
         // The compiler and driver suites are minutes of independent tests. A language server in one
         // of them uses several threads, so fewer run at once than there are cores
         const cores = std.Thread.getCpuCount() catch 2;
-        const shards = b.option(u32, "test-shards", "Processes `test` splits the compiler and driver suites across (default: half the cores, at most 8)") orelse @as(u32, @intCast(@max(1, @min(8, cores / 2))));
+        const shards = b.option(u32, "test-shards", "Processes `test` splits the compiler and driver suites across (default: the cores, at most 16)") orelse @as(u32, @intCast(@max(1, @min(16, cores))));
         const jobs = b.option(u32, "test-jobs", "Processes of those `test` runs at once (default: a quarter of the cores)") orelse @as(u32, @intCast(@max(1, cores / 4)));
         const shard_seed = b.fmt("{d}", .{b.option(u32, "test-seed", "The order `test` shuffles the sharded suites into (default: 1)") orelse 1});
         const SuiteStep = struct { name: []const u8, desc: []const u8 };
@@ -414,7 +414,7 @@ const TestArtifacts = struct {
             }
         }
         if (!install_only) {
-            const run = BuildHelper.runShardsWithEnv(b, &.{ self.compiler_tests, self.driver_tests }, base_env, .{
+            const run = BuildHelper.runShardsWithEnv(b, &.{ self.driver_tests, self.compiler_tests }, base_env, .{
                 .jobs = jobs,
                 .count = @max(1, shards),
                 .seed = shard_seed,

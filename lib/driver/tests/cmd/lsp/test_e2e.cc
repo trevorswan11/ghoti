@@ -44,6 +44,7 @@ TEST_CASE("ghoti lsp answers initialize/didOpen/hover/shutdown over a real child
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -124,7 +125,9 @@ TEST_CASE("ghoti lsp answers malformed messages with JSON-RPC errors and keeps s
                        {{"jsonrpc", "2.0"},
                         {"id", 1},
                         {"method", "initialize"},
-                        {"params", {{"capabilities", lsp::json::object()}}}});
+                        {"params",
+                         {{"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
+                          {"capabilities", lsp::json::object()}}}});
     const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
     CHECK(init_resp["id"] == 1);
 
@@ -160,6 +163,7 @@ TEST_CASE("ghoti lsp hover surfaces a `///` doc comment on an enum variant and i
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -311,6 +315,7 @@ TEST_CASE("ghoti lsp hover surfaces the `builtin` module's doc comments") {
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -390,6 +395,7 @@ TEST_CASE("ghoti lsp shows default parameter values and hides their wrappers") {
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -482,6 +488,7 @@ TEST_CASE("ghoti lsp hover names a callable's parameters") {
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -568,6 +575,7 @@ TEST_CASE("ghoti lsp offers a missing-semicolon quick fix over a real child proc
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -660,6 +668,7 @@ TEST_CASE("ghoti lsp applies an incremental didChange edit and re-analyzes it") 
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -781,6 +790,7 @@ TEST_CASE("ghoti lsp reports both a syntax error and a sema error in the same fi
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -875,6 +885,7 @@ TEST_CASE("ghoti lsp answers workspace/symbol over a real child process") {
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -953,6 +964,7 @@ TEST_CASE("ghoti lsp resolves go-to-definition and references across an import")
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -1168,6 +1180,7 @@ TEST_CASE("ghoti lsp renames a symbol from its upstream importer's usage") {
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -1263,6 +1276,7 @@ TEST_CASE("ghoti lsp throttles rapid didChange notifications but stays content-f
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -1370,6 +1384,7 @@ TEST_CASE("ghoti lsp discovers workspace files and resolves references without o
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                    {
@@ -1442,6 +1457,7 @@ TEST_CASE("ghoti lsp formats an unformatted document over a real child process")
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -1601,6 +1617,7 @@ TEST_CASE("ghoti lsp includes `///` doc comments in hover contents") {
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"rootUri", nullptr},
                                    {
@@ -1679,6 +1696,7 @@ TEST_CASE("ghoti lsp hover shows the peer type of a mixed-type binding") {
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"processId", nullptr},
                                    {"capabilities", lsp::json::object()},
                                },
@@ -1752,12 +1770,14 @@ namespace {
 auto rename_emoji_columns(lsp::json_view client_capabilities) -> std::vector<i64> {
     piped_process proc{lsp_argv("0")};
     REQUIRE(proc.is_running());
-    lsp::write_message(
-        proc.stdin_stream(),
-        {{"jsonrpc", "2.0"},
-         {"id", 1},
-         {"method", "initialize"},
-         {"params", {{"processId", nullptr}, {"capabilities", client_capabilities}}}});
+    lsp::write_message(proc.stdin_stream(),
+                       {{"jsonrpc", "2.0"},
+                        {"id", 1},
+                        {"method", "initialize"},
+                        {"params",
+                         {{"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
+                          {"processId", nullptr},
+                          {"capabilities", client_capabilities}}}});
     const auto init_resp = UNWRAP(lsp::read_message(proc.stdout_stream(), std::cerr));
     const auto encoding{read<std::string>(init_resp["result"]["capabilities"]["positionEncoding"])};
     lsp::write_message(
@@ -1827,6 +1847,7 @@ auto start_server(std::string_view debounce_ms) -> stdx::box<piped_process> {
                            {
                                "params",
                                {
+                                   {"initializationOptions", {{"analysisTimeoutSeconds", 0}}},
                                    {"capabilities", lsp::json::object()},
                                },
                            },

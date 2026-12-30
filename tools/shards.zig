@@ -9,6 +9,7 @@ pub const Options = struct {
     count: usize,
     /// The order the tests are shuffled into, which every shard has to share
     seed: []const u8,
+    /// The slowest first, so that none of its shards is left to run alone at the end
     executables: []const []const u8,
     environ_map: *const std.process.Environ.Map,
 };
@@ -30,9 +31,8 @@ const Runner = struct {
         while (true) {
             const index = self.next.fetchAdd(1, .monotonic);
             if (index >= self.total()) return;
-            // The executables take turns, so the slower one's shards don't all come last
-            const executable = self.options.executables[index % self.options.executables.len];
-            const shard = index / self.options.executables.len;
+            const executable = self.options.executables[index / self.options.count];
+            const shard = index % self.options.count;
             const name = std.fmt.allocPrint(self.gpa, "{s} {d}/{d}", .{
                 std.fs.path.stem(executable),
                 shard + 1,
