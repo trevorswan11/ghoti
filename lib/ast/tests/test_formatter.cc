@@ -1,4 +1,6 @@
 #include <filesystem>
+#include <iterator>
+#include <ranges>
 #include <string>
 #include <string_view>
 
@@ -1844,6 +1846,154 @@ TEST_CASE("formatter assigns an operator chain like a declaration") {
           "t_table[11]))));\n");
 }
 
+TEST_CASE("formatter breaks a chain of calls before each call (#1751)") {
+    CHECK(format_source("import raylib as rl;\nconst config = rl.FLAG_WINDOW_RESIZABLE"
+                        ".combine(rl.FLAG_VSYNC_HINT).combine(rl.FLAG_WINDOW_HIGHDPI);\n",
+                        80) == R"(import raylib as rl;
+const config = rl.FLAG_WINDOW_RESIZABLE
+    .combine(rl.FLAG_VSYNC_HINT)
+    .combine(rl.FLAG_WINDOW_HIGHDPI);
+)");
+    // Wherever one stands by itself, with what follows a call on that call's line
+    CHECK(format_source("const f = fn(): i32 { return values.iter().filter(is_odd)?.map(square)[0]"
+                        ".count; call(values.iter().filter(is_odd).map(square_them), 2); };\n",
+                        50) == R"(const f = fn(): i32 {
+    return values
+        .iter()
+        .filter(is_odd)?
+        .map(square)[0].count;
+    call(
+        values
+            .iter()
+            .filter(is_odd)
+            .map(square_them),
+        2,
+    );
+};
+)");
+    // One that fits stays on its line, as does one with an argument that needs several
+    round_trips("const a = values.iter().filter(is_odd).map(square);\n");
+    round_trips(R"(const a = values.iter().map(fn(x: i32): i32 {
+    return x * 2;
+}).filter(is_odd);
+)");
+}
+
+TEST_CASE("formatter lays a chain out within the width wherever it stands") {
+    // A field stays with the call before it
+    CHECK(format_source("const f = fn(): void { values.iter().field.map(run); };\n", 28) ==
+          R"(const f = fn(): void {
+    values
+        .iter().field
+        .map(run);
+};
+)");
+    // The body of an `if` moves whole before its calls break, which they do there if they have to
+    CHECK(format_source("const f = fn(): void { if (condition) values.iter().for_each(run); };\n",
+                        44) == R"(const f = fn(): void {
+    if (condition)
+        values.iter().for_each(run);
+};
+)");
+    CHECK(format_source("const f = fn(): void { if (condition) values.iter().map(square)"
+                        ".for_each(run); };\n",
+                        40) == R"(const f = fn(): void {
+    if (condition)
+        values
+            .iter()
+            .map(square)
+            .for_each(run);
+};
+)");
+    // What comes before a chain breaks when the chain can't make room for it
+    const auto typed{format_source("let x: GenericType(a, b) = values.iter()"
+                                   ".second(first_long_argument, second_long_argument);\n",
+                                   40)};
+    CAPTURE(typed);
+    for (const auto line : typed | std::views::split('\n')) {
+        CHECK(std::ranges::distance(line) <= 40);
+    }
+    CHECK(format_source(typed, 40) == typed);
+}
+
+TEST_CASE("formatter keeps what names a function or a type together in a chain") {
+    // A module's function, a type's, and what a short name is called on
+    CHECK(format_source("import std;\nconst f = fn(): void { let found = std.mem.find(haystack, "
+                        "needle_that_is_long).unwrap_or(0); };\n",
+                        60) == R"(import std;
+const f = fn(): void {
+    let found = std.mem.find(
+        haystack,
+        needle_that_is_long,
+    ).unwrap_or(0);
+};
+)");
+    CHECK(format_source("import std;\nconst list = std.ArrayList(u8).with_capacity(allocator, 128)"
+                        ".unwrap_or_panic();\n",
+                        70) == R"(import std;
+const list =
+    std.ArrayList(u8).with_capacity(allocator, 128).unwrap_or_panic();
+)");
+}
+
+TEST_CASE("formatter keeps a comment in a chain of calls where it is") {
+    round_trips(R"(const a = some_value
+    .method_one() // why one
+    .method_two(1)
+    // on a line of its own
+    .method_three();
+)");
+    round_trips(R"(const f = fn(): void {
+    x = value // the head
+        .first()
+        .second();
+    call(
+        value.first() // inner
+            .second(),
+        2,
+    );
+    value.field // a field
+        .other.first();
+};
+)");
+}
+
+TEST_CASE("formatter moves an if's body to its own line before splitting it (#1757)") {
+    CHECK(format_source("const f = fn(): void { if (a_condition_that_is_long) target = first + "
+                        "second * third_operand; if (another_condition) return call(first, "
+                        "second, third); };\n",
+                        60) == R"(const f = fn(): void {
+    if (a_condition_that_is_long)
+        target = first + second * third_operand;
+    if (another_condition)
+        return call(first, second, third);
+};
+)");
+    // An assignment moves even where it has to split as well, and in an arm or an `else`
+    CHECK(format_source("const f = fn(): void { if (c) target = first_operand_here + "
+                        "second_operand_here + third_operand; match (x) { .a => target = "
+                        "first_operand + second_operand, _ => {} } };\n",
+                        52) == R"(const f = fn(): void {
+    if (c)
+        target = first_operand_here +
+            second_operand_here + third_operand;
+    match (x) {
+        .a =>
+            target = first_operand + second_operand,
+        _ => {},
+    }
+};
+)");
+    // One that fits stays, and so does a call that breaks inside its parentheses either way
+    round_trips("const f = fn(): void {\n    if (c) x = 1;\n};\n");
+    round_trips(R"(const f = fn(): void {
+    if (c) call(fn(): void {
+        run();
+    });
+};
+)");
+}
+
 TEST_CASE("formatter keeps a comment after an operator in a chain") {
     round_trips("const x = a + // why\n    b + c;\n");
 }
@@ -1999,7 +2149,7 @@ TEST_CASE("An if's statement body keeps its `;` outside a statement (#691)") {
 TEST_CASE("fmt settles a list's added trailing comma in one run (#711)") {
     const auto once{helpers::format_source(
         "fn(): 0() {\n    if (0 or 0 != .unsigned)\n    @compileError(&\"log2_int requires an "
-        "unsigned integer, got \" ++ @typeName(0));\n}\n")};
+        "unsigned integer, and it was given one of type \" ++ @typeName(0));\n}\n")};
     CHECK(once.contains("    if (0 or 0 != .unsigned) @compileError(\n"));
     CHECK(helpers::format_source(once) == once);
 }

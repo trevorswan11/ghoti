@@ -70,6 +70,11 @@ class layout_engine {
     // Whether a flat group's own groups all stay flat as well, so it's printed on one line
     auto stays_flat(const layout_state& state, doc_id child, u16 indent_cols) const -> bool;
 
+    // Whether `chain` with each call on a line of its own has no line too long
+    auto fits_broken(const docs::chain&              chain,
+                     u32                             current_width,
+                     u16                             inner,
+                     gsl::span<const layout_command> rest) const noexcept -> bool;
     // True if `doc` and trailing same-line commands in `rest` (innermost last) fit flat
     auto fits(u32 current_width, doc_id doc, gsl::span<const layout_command> rest) const noexcept
         -> bool;
