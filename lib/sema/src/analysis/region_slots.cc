@@ -531,22 +531,6 @@ auto region_slots::own_terms(const nominal& n) -> std::vector<region_term> {
 
 auto region_slots::refers_to(const types::type& t, usize index, const types::type& reached)
     -> bool {
-    return std::ranges::any_of(ends_of(t, index), [&](const types::type* end) {
-        const auto borrow{end->get_data().as_opt<types::reference>()};
-        return borrow && types::is_same_unqualified(borrow->underlying, reached);
-    });
-}
-
-auto region_slots::leads_inside(const types::type& t, usize index) -> bool {
-    return std::ranges::any_of(ends_of(t, index), [](const types::type* end) {
-        return end->get_kind() == types::type_kind::REFERENCE ||
-               end->get_kind() == types::type_kind::SLICE;
-    });
-}
-
-auto region_slots::ends_of(const types::type& t, usize index)
-    -> std::vector<gsl::not_null<const types::type*>> {
-    std::vector<gsl::not_null<const types::type*>>                     out;
     std::vector<std::pair<gsl::not_null<const types::type*>, usize>>   pending{{&t, index}};
     ankerl::unordered_dense::set<std::pair<const types::type*, usize>> seen;
     while (!pending.empty()) {
@@ -554,12 +538,14 @@ auto region_slots::ends_of(const types::type& t, usize index)
         pending.pop_back();
         if (!seen.emplace(at.get(), slot).second) { continue; }
         const auto [part, own]{parts_holding(*at, slot).back()};
-        // A field may be all that says what a type borrows by one of its regions
-        const auto n{c_.nominal_of(*part)};
-        if (!n || own >= declared_count(*n)) {
-            if (own == 0) { out.emplace_back(part); }
+        const auto borrow{part->get_data().as_opt<types::reference>()};
+        if (borrow && own == 0) {
+            if (types::is_same_unqualified(borrow->underlying, reached)) { return true; }
             continue;
         }
+        // A field may be all that says what a type borrows by one of its regions
+        const auto n{c_.nominal_of(*part)};
+        if (!n || own >= declared_count(*n)) { continue; }
         const auto  mine{own_terms(*n)};
         const auto& data{part->get_data()};
         const auto  st{data.as_opt<types::struct_t>()};
@@ -574,7 +560,7 @@ auto region_slots::ends_of(const types::type& t, usize index)
             }
         }
     }
-    return out;
+    return false;
 }
 
 auto region_slots::field_body(const nominal& n, usize field)

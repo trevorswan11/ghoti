@@ -176,8 +176,6 @@ class region_slots {
     // Whether what slot `index` of `t` borrows is a whole `reached`, as its fields say
     [[nodiscard]] auto refers_to(const types::type& t, usize index, const types::type& reached)
         -> bool;
-    // Whether slot `index` is of a reference or slice, where a handle only keeps a borrow
-    [[nodiscard]] auto leads_inside(const types::type& t, usize index) -> bool;
     // Where the type of `n`'s field `field` is written, empty for one that is computed
     [[nodiscard]] static auto field_body(const nominal& n, usize field)
         -> stdx::option<gsl::span<const inst_id>>;
@@ -232,10 +230,6 @@ class region_slots {
     [[nodiscard]] auto describe_borrows(const instance& fn) -> stdx::option<std::string>;
 
   private:
-    // The borrows that slot `index` of `t` is of, looked for in the fields that share its region
-    [[nodiscard]] auto ends_of(const types::type& t, usize index)
-        -> std::vector<gsl::not_null<const types::type*>>;
-
     // Where a type is written, which says what the names in it stand for
     struct reading {
         gsl::not_null<const unit*>   u;

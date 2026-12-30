@@ -123,4 +123,81 @@ TEST_CASE("A held borrow says nothing of what it doesn't lead to") {
     CHECK(helpers::compile_and_run(program(body)) == wanted);
 }
 
+TEST_CASE("A body that is given the holder ends such a borrow as its caller would") {
+    const auto [given, call]{GENERATE(table<std::string_view, std::string_view>({
+        {"const go = fn(x: &mut X): i32 {{ {} }};", "go(&mut x)"},
+        {"const go = fn(g: X): i32 {{ let x = &g; {} }};", "go(x)"},
+        {"const go = fn(x: &mut auto): i32 {{ {} }};", "go(&mut x)"},
+        {"const Hub = struct<'h, 'r> {{ of: &'h mut X<'r>, pub const go = fn(&self): i32 "
+         "{{ let x = self.of; {} }}; }};",
+         "Hub{ .of = &mut x }.go()"},
+    }))};
+    const auto [body, sound]{GENERATE(table<std::string_view, bool>({
+        {"let kept = &x.peek()[0]; x.owner.grow(); return *kept;", false},
+        {"let kept = &x.peek()[0]; x.buf().grow(); return *kept;", false},
+        {"let kept = first(x); eat(.{ .owner = x.owner }); return *kept;", false},
+        {"let kept = &x.owner.items()[0]; x.buf().grow(); return *kept;", false},
+        {"let kept = x.peek()[0]; x.owner.grow(); return kept + x.peek()[0] - 1;", true},
+        {"let kept = x.buf(); x.owner.grow(); return kept.n - 4;", true},
+    }))};
+    CAPTURE(given, body);
+    const auto source{fmt::format(
+        "{} {}", fmt::format(fmt::runtime(given), body), program(fmt::format("return {};", call)))};
+    if (sound) {
+        CHECK(helpers::compile_and_run(source) == 1);
+    } else {
+        CHECK(helpers::raised(source, sema::error::BORROW_OUTLIVED));
+    }
+}
+
+TEST_CASE("Two borrows under one region are told apart by the fields that hold them") {
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const Two = struct<'r> {{ a: &'r mut Buf, b: &'r mut Buf }};
+        const go = fn(t: &mut Two): i32 {{
+            let kept = &t.a.items()[0];
+            t.b.grow();
+            return *kept;
+        }};
+        {}
+    )",
+                                               program("let mut t: Two = .{ .a = &mut buf, .b = "
+                                                       "&mut other }; return go(&mut t);"))) == 1);
+}
+
+TEST_CASE("What a holder gives of its own, or of another borrow, outlives a change to the first") {
+    const auto [type, use]{GENERATE(table<std::string_view, std::string_view>({
+        // Its own field
+        {"const Own = struct { n: i32 }; const H = struct<'r> { b: &'r mut Buf, own: Own,"
+         "pub const at = fn(&self): &Own { return &self.own; };"
+         "pub const put = fn(&mut self): void { self.b.grow(); self.own.n += 1; }; };",
+         "let mut h: H = .{ .b = &mut buf, .own = .{ .n = 6 } }; let kept = h.at(); h.put();"
+         "return kept.n;"},
+        // Itself, as a builder does
+        {"const H = struct<'r> { b: &'r mut Buf, own: i32,"
+         "@[discardable] pub const add = fn(&mut self): &mut H<'r> { self.b.grow(); self.own += 1; "
+         "return self; }; };",
+         "let mut h: H = .{ .b = &mut buf, .own = 4 }; let kept = h.add(); h.add(); kept.add();"
+         "return h.own;"},
+        // Something behind a second borrow, under two regions and under one
+        {"const H = struct<'s, 'r> { src: []'s i32, b: &'r mut Buf,"
+         "pub const next = fn(&mut self): []i32 { self.b.grow(); return self.src[0..1]; }; };",
+         "let seven = [_]i32{ 7 }; let mut h: H = .{ .src = seven[..], .b = &mut buf };"
+         "let kept = h.next(); _ = h.next(); return kept[0];"},
+        {"const H = struct<'r> { src: []'r i32, b: &'r mut Buf,"
+         "pub const next = fn(&mut self): []'r i32 { self.b.grow(); return self.src[0..1]; }; };",
+         "let seven = [_]i32{ 7 }; let mut h: H = .{ .src = seven[..], .b = &mut buf };"
+         "let kept = h.next(); _ = h.next(); return kept[0];"},
+        // One capture of a closure's, where it changes another
+        {"",
+         "let n: i32 = 7; let get = fn(): &i32 |&n, &mut buf| { buf.grow(); return &n; };"
+         "let kept = get(); _ = get(); return *kept;"},
+        {"",
+         "let get = fn(): &i32 |&x, &mut other| { other.grow(); return first(&x); };"
+         "let kept = get(); other.grow(); return *kept + 6;"},
+    }))};
+    CAPTURE(type, use);
+    const auto whole{program(use)};
+    CHECK(helpers::compile_and_run(std::string{type} + whole) == 7);
+}
+
 } // namespace ghoti::tests
