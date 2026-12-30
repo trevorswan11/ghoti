@@ -5,7 +5,10 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "helpers/analysis.hh"
 #include "helpers/common.hh"
@@ -281,6 +284,22 @@ TEST_CASE("A library that hides the folder beside a file warns where it is impor
     REQUIRE(found.warnings.size() == 1);
     CHECK(found.warnings[0].get_error() == sema::error::HIDDEN_MODULE);
     CHECK(UNWRAP(found.warnings[0].get_span()).start == source_location{0, 0});
+}
+
+TEST_CASE("A pattern's unused name is dropped from the pattern, not renamed") {
+    const auto [pattern, wanted]{GENERATE(table<std::string_view, std::string_view>({
+        {"import lib; const .{ .|one| } = lib;", ".one = _"},
+        {"import lib; const .{ .one = |uno| } = lib;", "_"},
+        {"const .{ |first|, |kept| } = .{ 1, 2 }; pub const seen = kept;", "_"},
+        {"pub const f = fn(p: struct { x: i32 }): void { let .{ .x = |gx| } = p; };", "_"},
+    }))};
+    CAPTURE(pattern);
+    const auto found{analyzed(pattern, warning_level::WARN)};
+    helpers::check_errors<sema::diagnostic>(found.errors);
+    REQUIRE(found.warnings.size() == 1);
+    const auto fixes{found.warnings[0].get_fixes()};
+    REQUIRE(fixes.size() == 1);
+    CHECK(fixes.front().edits.front().replacement == wanted);
 }
 
 } // namespace ghoti::tests

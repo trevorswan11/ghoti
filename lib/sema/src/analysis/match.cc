@@ -23,10 +23,12 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "bounds.hh"
 #include "drops.hh"
 #include "gir/instruction.hh"
 #include "index.hh"
 #include "module/sema/error.hh"
+#include "modules.hh"
 #include "packed.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
@@ -1275,6 +1277,118 @@ auto match::check_decision_tree(const pattern::decision_tree&          tree,
     return {};
 }
 
+auto match::namespace_at(ref r, bool comptime_match, const source& src)
+    -> result<stdx::option<operand>> {
+    const auto held{[&] -> result<operand> {
+        if (!comptime_match || a_.is_comptime()) { return a_.resolve(r, src); }
+        const auto scope{a_.comptime_scope()};
+        return a_.reevaluate(r, src);
+    }()};
+    // Whatever is wrong with the value is reported as it is matched
+    if (!held) {
+        return held.error() == stop::RUNTIME ? result<stdx::option<operand>>{stdx::none}
+                                             : stdx::err{held.error()};
+    }
+    if (held->is<module_ref>()) { return stdx::option<operand>{*held}; }
+    const auto known{a_.comptime_value(*held)};
+    return known && a_.comp_.constants().is_type(*known) ? stdx::option<operand>{operand{*known}}
+                                                         : stdx::option<operand>{};
+}
+
+auto match::check_names(inst_id pat, const operand& space) -> result<void> {
+    const auto& src{a_.src_of(pat)};
+    const auto  t{a_.mod().tag_of(pat)};
+    const auto  refuse{[&](const source& at, std::string message) {
+        return a_.comp_.report(a_.u_, at, sema::error::ILLEGAL_MATCH_PATTERN, std::move(message));
+    }};
+    if (t == tag::pat_wildcard) { return {}; }
+    if (t == tag::pat_capture) {
+        auto rec{a_.record(pat)};
+        rec.skip_str().skip_u32().skip_u32();
+        const auto inner{rec.ref_field()};
+        return inner ? check_names(*as_inst(*inner), space) : result<void>{};
+    }
+    if (t == tag::pat_bound) { return check_names(*as_inst(a_.mod().data_of(pat).bin.lhs), space); }
+    if (t != tag::pat_init) {
+        return refuse(src,
+                      "A module's or a type's names are bound by a pattern like `.{ .|X| }`, "
+                      "which has no value to test");
+    }
+
+    auto rec{a_.record(pat)};
+    if (!rec.body_field().empty()) {
+        return refuse(src, "Names are taken out of a module or a type with a plain `.{ ... }`");
+    }
+    const auto written{src.as_opt<ast::node_id>().and_then(
+        [&](ast::node_id id) { return a_.u_.source->ast.get_as_opt<ast::initializer_expr>(id); })};
+    lsp_index{a_}.note_space(src, space);
+    std::vector<std::string_view> seen;
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+        const auto  name{rec.str_field()};
+        const auto  sub{*as_inst(*rec.ref_field())};
+        const auto& at{a_.src_of(sub)};
+        const bool  captures{a_.mod().tag_of(sub) == tag::pat_capture};
+        if (name.empty()) {
+            const auto bound{captures ? a_.record(sub).str_field() : std::string_view{"X"}};
+            return refuse(
+                at,
+                fmt::format("A module or a type has names, not positions; write `.|{}|`", bound));
+        }
+        if (std::ranges::contains(seen, name)) {
+            return a_.comp_.report(a_.u_,
+                                   at,
+                                   sema::error::DUPLICATE_FIELD,
+                                   fmt::format("'{}' is already taken by this pattern", name));
+        }
+        seen.emplace_back(name);
+        if (written && i < written->initializers.size()) {
+            lsp_index{a_}.note_taken_name(written->initializers[i], name, space);
+        }
+
+        // A capture reads the name itself, which reports one that isn't there
+        const bool plain{captures && [&] {
+            auto capture{a_.record(sub)};
+            capture.skip_str().skip_u32().skip_u32();
+            return !capture.ref_field();
+        }()};
+        if (plain) { continue; }
+        const source named{written && i < written->initializers.size() &&
+                                   written->initializers[i].member
+                               ? source{ast::node_id{*written->initializers[i].member}}
+                               : at};
+        const auto   module{space.as_opt<module_ref>()};
+        const auto   member{
+            TRY(module ? modules{a_}.module_member(*module, name, named)
+                       : bounds{a_}.member_of(
+                             a_.comp_.constants().type_at(space.as<ip::index>()), name, named))};
+        if (a_.mod().tag_of(sub) == tag::pat_wildcard) { continue; }
+        const auto known{a_.comptime_value(member)};
+        if (member.is<module_ref>() || (known && a_.comp_.constants().is_type(*known))) {
+            TRY(check_names(sub, member));
+            continue;
+        }
+        TRY(check_irrefutable(sub, member));
+    }
+    return {};
+}
+
+auto match::check_irrefutable(inst_id pat, const operand& held) -> result<void> {
+    auto& type{a_.type_of(held)};
+    if (type.is_poison()) { return stdx::err{stop::POISON}; }
+    const auto& src{a_.src_of(pat)};
+    TRY(check_match_subject(type, src));
+    TRY(a_.comp_.require_fields(a_.u_, src, type));
+    std::vector<std::vector<pattern::node_ptr>> patterns(1);
+    patterns.front().emplace_back(TRY(pattern_node(pat, type)));
+    const auto                   itself{inst_ref(pat)};
+    const std::vector<match_arm> arms{
+        {.patterns = {&itself, 1}, .pattern_body = {}, .guard = {}, .body = {}}};
+    const auto [rows, row_patterns]{rows_in_order(arms, patterns, stdx::none)};
+    const auto tree{pattern::compile(rows, type, a_.comp_.ptr_bits())};
+    return check_decision_tree(
+        tree, rows, row_patterns, arms, stdx::none, flags::MATCH_BINDING, src);
+}
+
 auto match::analyze_match(inst_id inst) -> result<operand> {
     auto                                          rec{a_.record(inst)};
     const auto&                                   src{a_.src_of(inst)};
@@ -1313,6 +1427,16 @@ auto match::analyze_match(inst_id inst) -> result<operand> {
             subjects.emplace_back(std::move(subject));
         }
         return analyze_subjects_match(inst, std::move(subjects), arms, match_flags, catch_all);
+    }
+
+    // A module or a type is taken apart by name, and each capture reads its own
+    if (destructures(match_flags)) {
+        if (const auto space{TRY(namespace_at(*operand_ref, comptime_match, src))}) {
+            TRY(check_names(*as_inst(arms.front().patterns.front()), *space));
+            // The flow after a match goes on from the arms that were analyzed
+            TRY(a_.analyze_body(arms.front().body));
+            return a_.void_value();
+        }
     }
 
     const auto  subject{TRY(match_subject_of(*operand_ref, comptime_match, src))};

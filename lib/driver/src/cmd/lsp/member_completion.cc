@@ -35,6 +35,7 @@
 #include "sema/declaration.hh"
 #include "support/diagnostic.hh"
 #include "types/aggregates.hh"
+#include "types/kinds.hh"
 #include "types/names.hh"
 #include "types/type.hh"
 
@@ -225,6 +226,11 @@ class member_list {
     [[nodiscard]] auto take() -> json { return std::move(out_); }
     [[nodiscard]] auto has(std::string_view name) const -> bool {
         return std::ranges::contains(seen_, name);
+    }
+
+    // Offers none of `names`, which are written already
+    auto leave_out(gsl::span<const std::string_view> names) -> void {
+        seen_.insert(seen_.end(), names.begin(), names.end());
     }
 
     auto add(std::string_view                      name,
@@ -639,9 +645,38 @@ auto field_name_completions(const mod::module_manager& manager,
     return out;
 }
 
-auto struct_field_completions(const mod::module_manager& manager,
-                              const mod::module_t&       module,
-                              const completion_context&  context) -> json {
+// What a destructuring of `space`, a module or a type, can take by name
+[[nodiscard]] static auto names_in(const mod::module_manager&        manager,
+                                   const relation_index&             relations,
+                                   const types::type_name_map&       type_names,
+                                   const mod::module_t&              from,
+                                   const types::type&                space,
+                                   gsl::span<const std::string_view> taken) -> json {
+    member_list members{manager, type_names, from, member_reach::TYPE};
+    members.leave_out(taken);
+    if (const auto imported{space.get_data().as_opt<types::module_t>()}) {
+        members.add_module(imported->imported);
+        return members.take();
+    }
+    const auto& type{types::denoted_type(space)};
+    const auto  st{type.get_data().as_opt<types::struct_t>()};
+    const auto  un{type.get_data().as_opt<types::union_t>()};
+    const auto  en{type.get_data().as_opt<types::enum_t>()};
+    const auto  named{type_names.find(type)};
+    if ((!st && !un && !en) || !named) { return nullptr; }
+    const auto& owner{st ? st->enclosing : un ? un->enclosing : en->enclosing};
+    const auto  found{resolve_declaration(manager, owner, {&named.value(), 1})};
+    if (!found || !add_type_members(members, relations, *found->owner, *found->decl)) {
+        return nullptr;
+    }
+    return members.take();
+}
+
+auto struct_field_completions(const mod::module_manager&  manager,
+                              const relation_index&       relations,
+                              const types::type_name_map& type_names,
+                              const mod::module_t&        module,
+                              const completion_context&   context) -> json {
     PROFILE_FUNCTION();
     if (!context.dot) { return nullptr; }
     const auto& tree{module.ast};
@@ -651,6 +686,7 @@ auto struct_field_completions(const mod::module_manager& manager,
         return a.line < b.line || (a.line == b.line && a.column <= b.column);
     }};
     stdx::option<const types::struct_t&> found;
+    stdx::option<const types::type&>     space;
     stdx::option<source_location>        found_start;
     for (const auto id : tree.nodes_of<ast::initializer_expr>()) {
         const auto start{tree.location_of(id)};
@@ -660,10 +696,20 @@ auto struct_field_completions(const mod::module_manager& manager,
         if (found_start && before(start, *found_start)) { continue; }
         const auto type{module.get_sema_type_opt(id)};
         const auto st{type ? type->get_data().as_opt<types::struct_t>() : stdx::none};
-        if (!st) { continue; }
-        found.emplace(*st);
+        // A destructuring of a module or a type takes any name it has
+        const bool taken{type && (type->get_kind() == types::type_kind::MODULE ||
+                                  type->get_kind() == types::type_kind::TYPE)};
+        if (!st && !taken) { continue; }
+        found.reset();
+        space.reset();
+        if (st) {
+            found.emplace(*st);
+        } else {
+            space.emplace(*type);
+        }
         found_start = start;
     }
+    if (space) { return names_in(manager, relations, type_names, module, *space, context.written); }
     if (!found) { return nullptr; }
 
     auto out = json::array();

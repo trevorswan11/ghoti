@@ -336,6 +336,13 @@ const p: ^i32 = P;                  // Illegal: 'P' is a type, not a '^i32' valu
 		</li>
 		<li><code>for</code>, <code>if</code>, and <code>while</code> captures take a pattern too, which must not be able to fail</li>
 		<li>At module level, <code>const</code> and <code>let mut</code> destructure a compile-time value, and <code>pub</code> applies to every name</li>
+		<li>
+			A module or a type is taken apart by the names it has: <code>{ "const .{ .|Option|, .mem = .{ .|Allocator| } } = std;" }</code>
+			<ul>
+				<li>Each name is as <code>const Option = std.Option;</code> would be, so only what is named is looked at, and a private name or one that isn't there gives the same error</li>
+				<li>Names are always written, as <code>.|Option|</code> or <code>.Option = |Opt|</code>. A bare <code>|Option|</code> is a position, which a module has none of</li>
+			</ul>
+		</li>
 		<li>Struct members and function parameters can't destructure</li>
 	</ul>
 	<pre>

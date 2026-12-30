@@ -1030,10 +1030,10 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
     case tag::with_init:   return initializers{*this}.analyze_with_init(inst);
     case tag::init_array:  return initializers{*this}.analyze_init_array(inst);
     case tag::array_lit:   return initializers{*this}.analyze_array_lit(inst);
-    case tag::field_val:   return analyze_field_val(inst);
-    case tag::field_ptr:   return analyze_field_ptr(inst);
-    case tag::elem_val:    return analyze_elem_val(inst);
-    case tag::elem_ptr:    return analyze_elem_ptr(inst);
+    case tag::field_val:   return analyze_step(inst, [&] { return analyze_field_val(inst); });
+    case tag::field_ptr:   return analyze_step(inst, [&] { return analyze_field_ptr(inst); });
+    case tag::elem_val:    return analyze_step(inst, [&] { return analyze_elem_val(inst); });
+    case tag::elem_ptr:    return analyze_step(inst, [&] { return analyze_elem_ptr(inst); });
     case tag::asm_expr:    return inline_asm{*this}.analyze_asm(inst);
     case tag::ref_of:      return noting_written_ref(analyze_ref_of(inst, false));
     case tag::address_of:  return analyze_ref_of(inst, true);

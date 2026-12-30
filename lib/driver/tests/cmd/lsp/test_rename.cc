@@ -302,6 +302,43 @@ TEST_CASE("rename splits a `.|name|` field once the field and the binding part w
     CHECK(field.text.contains("    return size + p.other;\n"));
 }
 
+TEST_CASE("rename takes a name a module-level pattern binds, from its uses") {
+    constexpr std::string_view source{"const P = struct { size: i32 };\n"
+                                      "const .{ .|size| } = P{ .size = 1 };\n"
+                                      "pub const main = fn(): i32 { return size; };\n"};
+    const auto                 renamed{rename_in(source, "size", "sz", 3)};
+    INFO(renamed.refusal);
+    INFO(renamed.text);
+    CHECK(renamed.diagnostics == 0);
+    CHECK(renamed.text.contains("const .{ .size = |sz| } = P{ .size = 1 };\n"));
+    CHECK(renamed.text.contains("return sz;"));
+}
+
+TEST_CASE("rename splits a `.|name|` taken out of a type as it does a field's (#1734)") {
+    constexpr std::string_view source{"const L = struct { pub const Item = u8; };\n"
+                                      "const .{ .|Item| } = L;\n"
+                                      "pub const main = fn(): i32 {\n"
+                                      "    let x: Item = 1;\n"
+                                      "    let y: L.Item = 2;\n"
+                                      "    return x + y;\n"
+                                      "};\n"};
+    const auto                 binding{rename_in(source, "Item", "Kept", 2)};
+    INFO(binding.refusal);
+    INFO(binding.text);
+    CHECK(binding.diagnostics == 0);
+    CHECK(binding.text.contains("const .{ .Item = |Kept| } = L;\n"));
+    CHECK(binding.text.contains("let x: Kept = 1;"));
+    CHECK(binding.text.contains("let y: L.Item = 2;"));
+
+    const auto member{rename_in(source, "Item", "Cell", 0)};
+    INFO(member.refusal);
+    INFO(member.text);
+    CHECK(member.diagnostics == 0);
+    CHECK(member.text.contains("struct { pub const Cell = u8; }"));
+    CHECK(member.text.contains("const .{ .Cell = |Item| } = L;\n"));
+    CHECK(member.text.contains("let y: L.Cell = 2;"));
+}
+
 TEST_CASE("rename takes a field into the overrides of a `with`") {
     constexpr std::string_view source{"const P = struct { x: i32, y: i32 };\n"
                                       "pub const main = fn(): i32 {\n"

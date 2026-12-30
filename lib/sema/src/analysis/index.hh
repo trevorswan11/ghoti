@@ -38,6 +38,12 @@ class lsp_index {
     auto note_expected_arguments(gsl::span<const gsl::not_null<types::type*>> params,
                                  gsl::span<const ref>                         args) -> void;
     auto note_field(const source& src, types::type& type, usize index) -> void;
+    // Types a destructuring's `pattern` as the module or the type whose names it takes
+    auto note_space(const source& pattern, const operand& space) -> void;
+    // Marks where a destructuring's `entry` names a member of `space`, a module or a type
+    auto note_taken_name(const ast::initializer_expr::initializer& entry,
+                         std::string_view                          name,
+                         const operand&                            space) -> void;
     // The `.name` the initializer `init` gives the field `index` of `type` with
     auto note_init_field(inst_id init, std::string_view name, types::type& type, usize index)
         -> void;

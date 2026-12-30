@@ -120,6 +120,13 @@ class match {
     [[nodiscard]] auto opaque_test(const gir::value& subject, inst_id pat) -> result<gir::value>;
     // The `|x|` a `pat_capture` was written as
     [[nodiscard]] auto pattern_capture(inst_id pat) const -> const ast::capture_t&;
+    // The module or type `r` is, whose names a destructuring takes, none for any other value
+    [[nodiscard]] auto namespace_at(ref r, bool comptime_match, const source& src)
+        -> result<stdx::option<operand>>;
+    // Checks a destructuring's `pat` of the module or type `space`, whose names its captures read
+    [[nodiscard]] auto check_names(inst_id pat, const operand& space) -> result<void>;
+    // Checks one that takes the value `held` apart, which has to match whatever that holds
+    [[nodiscard]] auto check_irrefutable(inst_id pat, const operand& held) -> result<void>;
     // `.{ ... }` against an array, a struct or a slice
     [[nodiscard]] auto aggregate_pattern(inst_id pat, types::type& type, bool place_is_const)
         -> result<sema::pattern::node_ptr>;

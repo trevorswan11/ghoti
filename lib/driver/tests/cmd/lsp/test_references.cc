@@ -244,6 +244,38 @@ pub const g = fn(p: P): i32 {
     CHECK(lsp::find_references(session->get_manager(), definition).size() == 2);
 }
 
+TEST_CASE("A name taken out of a module leads to its declaration (#1734)") {
+    mod::overlay_loader         loader;
+    const std::filesystem::path path{"test_module_destructure.gh"};
+    CHECK(loader.add("taken_lib.gh", "pub const LIMIT = 4;\npub const Kind = enum { on };\n"));
+    CHECK(loader.add(path, R"(import "taken_lib.gh" as lib;
+const .{ .|LIMIT|, .Kind = |K| } = lib;
+const Local = struct { pub const Item = u8; };
+const .{ .|Item| } = Local;
+pub const f = fn(k: K): i32 {
+    _ = k;
+    let n: Item = LIMIT;
+    return n + lib.LIMIT;
+};
+)"));
+
+    auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
+    const auto module{UNWRAP(session->analyze(path))};
+    const auto leads{[&](source_location from, std::string_view file, usize line, usize column) {
+        INFO(from.line << ":" << from.column);
+        const auto def{UNWRAP(lsp::definition_location_at(*module, from))};
+        CHECK(def.path.filename() == file);
+        CHECK(def.span.start.line == line);
+        CHECK(def.span.start.column == column);
+    }};
+    // The entry's `.` or name is the module's declaration, and the binding is its own
+    leads({1, 9}, "taken_lib.gh", 0, 10);
+    leads({1, 21}, "taken_lib.gh", 1, 10);
+    leads({3, 9}, "test_module_destructure.gh", 2, 33);
+    leads({6, 18}, "test_module_destructure.gh", 1, 11);
+    leads({4, 20}, "test_module_destructure.gh", 1, 28);
+}
+
 TEST_CASE("definition_location_at returns none off any identifier") {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_references_none.gh"};
