@@ -51,6 +51,15 @@ enum class hidden_borrow : u8 {
     ANY,
 };
 
+// The type parameter that something was given for, and the constructor, function or impl it is of
+struct type_origin {
+    u32     unit;
+    inst_id maker;
+    inst_id param;
+
+    [[nodiscard]] auto operator==(const type_origin&) const noexcept -> bool = default;
+};
+
 // What a written type says about one of its slots
 struct region_term {
     enum class kind : u8 {
@@ -83,6 +92,8 @@ struct region_term {
     // The parameter whose slot it is, where its own type says no more than that
     stdx::option<inst_id> param{};
     u32                   param_slot{0};
+    // Which type parameter a HELD one is of, as two may be bound to one type
+    stdx::option<type_origin> origin{};
 
     // Whether both stand for one region, which two unwritten ones never do
     [[nodiscard]] auto same_region(const region_term& other) const noexcept -> bool;
@@ -111,6 +122,8 @@ struct signature_regions {
 
     // By UIR parameter, `self` first
     std::vector<parameter>   params;
+    // Whether it gives regions of their own to type parameters that are bound to one type
+    bool                     is_apart{false};
     std::vector<region_slot> result_slots;
     // The type of its result, or of the frame it makes
     stdx::option<const types::type&> result_type{};
@@ -151,10 +164,14 @@ struct written_signature {
     stdx::option<const bound_scope&> bounds{};
     // The values the names it takes from around it stand for
     gsl::span<const ip::index> captures{};
+    // Its declaration, whose names those of a type or an impl around it are
+    stdx::option<decl_id> decl{};
     // Whether it is an interface's, whose associated types stand for ones that aren't known
     bool required{false};
     // Whether what it gives as `@This()` may borrow what it was given, as an impl's type decides
     bool any_self{false};
+    // Whether type parameters bound to one type have regions of their own
+    bool apart{false};
 };
 
 // A parameter an impl's method borrows from for longer than the interface's says
@@ -204,7 +221,7 @@ class region_slots {
     [[nodiscard]] static auto declared_count(const nominal& n) -> usize;
     // The list declaring them, which a type constructor may hold for the struct it returns
     [[nodiscard]] static auto scope_of(const nominal& n) -> stdx::option<uir::region_scope_id>;
-    [[nodiscard]] auto        signature_of(const instance& fn) -> signature_regions;
+    [[nodiscard]] auto signature_of(const instance& fn, bool apart = false) -> signature_regions;
     [[nodiscard]] auto        signature_of(const written_signature& fn) -> signature_regions;
     // Which arguments of `fn`'s `param`, an `impl Fn<'s>(x: &'s T)`, are lent for each call alone
     // where `takes` are the parameters of the function that it was given
@@ -220,6 +237,10 @@ class region_slots {
     // Warns of each function that lets what an argument of one call borrows leave it
     auto check_given_functions() -> void;
     // The same, worked out once for each function, none for one only declared
+    // The signature of `fn` that tells apart several type parameters bound to one type, if it has
+    // any
+    [[nodiscard]] auto apart_signature(const instance& fn)
+        -> stdx::option<const signature_regions&>;
     [[nodiscard]] auto known_signature(const instance& fn)
         -> stdx::option<const signature_regions&>;
     // How an impl's method promises less, or asks more, than the `required` one
@@ -233,6 +254,13 @@ class region_slots {
 
   private:
     // Where a type is written, which says what the names in it stand for
+    // What declares the type parameters that are in scope around a type
+    struct type_maker {
+        gsl::not_null<const unit*> u;
+        inst_id                    inst;
+        std::vector<inst_id>       params;
+    };
+
     struct reading {
         gsl::not_null<const unit*>   u;
         stdx::option<const nominal&> self{};
@@ -245,6 +273,8 @@ class region_slots {
         gsl::span<const std::vector<region_term>> param_terms{};
         // Their types, none for a pack or one known at compile time
         gsl::span<const stdx::option<const types::type&>> param_types{};
+        // What a type parameter that isn't one of `params` is of
+        stdx::option<type_maker> maker{};
     };
 
     // A part of a parameter, by its type and what each slot of that is
@@ -288,6 +318,16 @@ class region_slots {
                                     gsl::span<const ref>      args,
                                     std::vector<region_term>& out) -> void;
     auto fill(region_term::kind what, const types::type& t, std::vector<region_term>& out) -> void;
+    // The same for each type that the constructor of `n` was given
+    auto               hold_arguments(const nominal& n, std::vector<region_term>& out) -> void;
+    [[nodiscard]] auto maker_of(const nominal& n) const -> stdx::option<type_maker>;
+    [[nodiscard]] auto maker_of(const impl_instance& impl) const -> type_maker;
+    // Which type parameter `inst`, read as `in` says, is or captures
+    [[nodiscard]] auto origin_of(const reading& in, inst_id inst) const
+        -> stdx::option<type_origin>;
+    // Whether every field of `n` says which argument it holds, where two of them are one type
+    [[nodiscard]] auto tells_apart(const nominal& n) -> bool;
+    [[nodiscard]] auto written_terms(const nominal& n, usize field) -> std::vector<region_term>;
     // What a type parameter's value holds, slot by slot
     auto                      hold(const types::type& t, std::vector<region_term>& out) -> void;
     [[nodiscard]] static auto term_of(const unit& u, const uir::region_ref& region) -> region_term;

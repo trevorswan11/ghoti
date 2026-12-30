@@ -48,7 +48,9 @@ constexpr std::string_view WRAPPERS{R"(
             return self.b.next(); };
     }
     const Out = fn(comptime T: type): type { return struct { two: T,
-        pub const copy = fn(&mut self): void { self.two.copy(); }; }; };
+        pub const copy = fn(&mut self): void { self.two.copy(); };
+        pub const swap = fn(&mut self): void { builtin.mem_swap(&mut self.two.a, &mut self.two.b); };
+        pub const apart = fn(&mut self): void { self.two.a = self.two.b; }; }; };
     const items = fn(xs: &[2]i32): Items(&i32) { return .{ .rest = xs[..] }; };
     const wrap = fn(i: auto): Wrap(@TypeOf(i)) { return .{ .inner = i }; };
     const count = fn(i: auto): Count(@TypeOf(i)) { return .{ .inner = i, .at = 0 }; };
@@ -131,6 +133,8 @@ TEST_CASE("A method that moves a borrow from one field to another is followed") 
     CHECK(helpers::raised(with("two.a = two.b;"), sema::error::BORROW_OUTLIVED));
     // Nor is it lost in a struct that holds that one
     CHECK(helpers::raised(with("out.copy(); two.a = out.two.a;"), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::raised(with("out.swap(); two.a = out.two.a;"), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::raised(with("out.apart(); two.a = out.two.a;"), sema::error::BORROW_OUTLIVED));
     // One that moves nothing leaves each where it was
     CHECK(helpers::compile_and_run(with("_ = two.next();")) == 2);
 }
@@ -197,6 +201,7 @@ TEST_CASE("A region is only of the argument and the type that it is written for"
                            call);
     }};
     const auto [call, wanted]{GENERATE(table<std::string_view, u32>({
+        {"own_of(.{ .own = &x, .a = &x, .b = &y })", 1},
         {"second(.{ .{ .own = &y, .item = &y }, .{ .own = &x, .item = &x } })", 1},
         {"lasting(&y)", 7},
         {"named(&y, &x)", 1},
@@ -211,6 +216,74 @@ TEST_CASE("A region is only of the argument and the type that it is written for"
                  "named(&x, &y)")};
     CAPTURE(bad);
     CHECK(helpers::raised(with(bad), sema::error::BORROW_OUTLIVED));
+}
+
+TEST_CASE("Two arguments of one type are told apart by what they were given for") {
+    const auto                 with{[](std::string_view made, std::string_view kept) {
+        return fmt::format(R"(
+            const Get = interface {{ pub const get = fn(&self): &i32; }};
+            const Two = fn(comptime A: type, comptime B: type): type {{
+                return struct {{ a: A, b: B,
+                    pub const first = fn(&self): A {{ return self.a; }};
+                    pub const second = fn(&self): B {{ return self.b; }};
+                    pub const cross = fn(&self, f: fn(p: A): B): B {{ return f(self.a); }};
+                    pub const flip = fn(self): Two(B, A) {{ return .{{ .a = self.b, .b = self.a }}; }};
+                    pub const Half = struct {{ x: B, pub const get = fn(&self): B {{ return self.x; }}; }};
+                    pub const half = fn(&self): Half {{ return .{{ .x = self.b }}; }};
+                }};
+            }};
+            const Deep = fn(comptime A: type, comptime B: type): type {{
+                return struct {{ in: Two(B, A), pub const b = fn(&self): B {{ return self.in.a; }}; }};
+            }};
+            // What says less of a field than the others takes both together
+            const Odd = fn(comptime A: type, comptime B: type): type {{
+                const C = if (@sizeOf(A) > 0) B else A;
+                return struct {{ a: A, c: C, pub const get = fn(&self): C {{ return self.c; }}; }};
+            }};
+            const pick = fn(comptime T: type, comptime U: type, x: T, y: U): U {{ _ = x; return y; }};
+            const make = fn(comptime A: type, comptime B: type, a: A, b: B): Two(A, B) {{
+                return .{{ .a = a, .b = b }};
+            }};
+            const same = fn(p: &i32): &i32 {{ return p; }};
+            const one = fn(t: &Two(&i32, &i32)): &i32 {{ return t.a; }};
+            pub const main = fn(): i32 {{
+                let x: i32 = 1; let mut kept: builtin.Option(&i32) = .none;
+                {{
+                    let y: i32 = 2;
+                    let t: {};
+                    kept = .some({});
+                }}
+                return *kept!;
+            }};
+        )",
+                           made,
+                           kept);
+    }};
+    constexpr std::string_view TWO{"Two(&i32, &i32) = .{ .a = &y, .b = &x }"};
+    constexpr std::string_view DEEP{"Deep(&i32, &i32) = .{ .in = .{ .a = &x, .b = &y } }"};
+    const auto [made, good, bad]{
+        GENERATE_COPY(table<std::string_view, std::string_view, std::string_view>({
+            {TWO, "t.b", "t.a"},
+            {TWO, "t.second()", "t.first()"},
+            {TWO, "t.flip().a", "t.flip().b"},
+            {TWO, "t.flip().first()", "t.flip().second()"},
+            {TWO, "t.half().get()", "t.a"},
+            {TWO, "pick(&i32, &i32, &y, &x)", "pick(&i32, &i32, &x, &y)"},
+            {TWO, "make(&i32, &i32, &y, &x).b", "make(&i32, &i32, &x, &y).b"},
+            {DEEP, "t.b()", "t.in.b"},
+            // One known only by its type may be of either
+            {TWO, "t.b", "one(&t)"},
+        }))};
+    CAPTURE(made, good, bad);
+    CHECK(helpers::compile_and_run(with(made, good)) == 1);
+    CHECK(helpers::raised(with(made, bad), sema::error::BORROW_OUTLIVED));
+
+    // One given for the other by what the types happen to be is in both
+    CHECK(helpers::compile_and_run(
+              with("Two(&i32, &i32) = .{ .a = &x, .b = &x }", "t.cross(same)")) == 1);
+    CHECK(helpers::raised(with(TWO, "t.cross(same)"), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::raised(with("Odd(&i32, &i32) = .{ .a = &x, .c = &y }", "t.get()"),
+                          sema::error::BORROW_OUTLIVED));
 }
 
 } // namespace ghoti::tests

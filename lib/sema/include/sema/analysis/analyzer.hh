@@ -741,6 +741,8 @@ class analyzer {
     auto check_definedness(gsl::span<const inst_id> body, bool evaluated = false) -> void;
     // Warns where a borrow is used after what it borrows has ended
     auto check_borrows(gsl::span<const inst_id> body, bool is_probe = false) -> void;
+    // Lets callers tell apart what alike type arguments borrow, where `body` does as well
+    auto split_regions(gsl::span<const inst_id> body) -> void;
     // Whether a test of `tested` leaves it where it is, so capturing a part by value copies that
     [[nodiscard]] auto stays_where_it_is(ref tested) const -> bool;
     // The type of the value an instruction made, or of what a binding holds

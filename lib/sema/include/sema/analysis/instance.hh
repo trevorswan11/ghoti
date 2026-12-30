@@ -140,6 +140,9 @@ struct required_call {
 
 // What a function written in a body gives back, or keeps, of what its parameters borrow
 struct body_borrows {
+    // Whether the regions here are those of the signature that tells alike type arguments apart
+    bool apart{false};
+
     // Each borrow of a capture, by its slot, that it puts into another capture
     struct moving {
         u32 from;
@@ -388,6 +391,27 @@ struct instance {
         if (made_at) { return *made_at; }
         return called_at ? stdx::option<const instance_use&>{*called_at} : stdx::none;
     }
+};
+
+// A call of a body that wasn't known in full yet, kept to go by what that is found to do
+struct crossing_call {
+    // Where a borrow that the call was given leads, by the parameter and the slot it is given for
+    struct place {
+        u32                           param;
+        u32                           slot;
+        inst_id                       root;
+        std::vector<std::string_view> path;
+        std::string                   name;
+        // The part of what the caller was lent that it is in, and whether it is all of that
+        stdx::option<body_borrows::lent_part> part{};
+        bool                                  whole{false};
+    };
+
+    stdx::option<instance&>        caller; // none for a `test`
+    gsl::not_null<const instance*> called;
+    gsl::not_null<const unit*>     u;
+    source                         src;
+    std::vector<place>             given;
 };
 
 // One `@[...]` entry with the operands of its arguments

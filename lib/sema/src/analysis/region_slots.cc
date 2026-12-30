@@ -188,7 +188,13 @@ auto region_term::same_region(const region_term& other) const noexcept -> bool {
     case kind::DECLARED:
         return owner && other.owner && owner->index == other.owner->index && scope == other.scope &&
                index == other.index;
-    case kind::HELD:   return index == other.index && same_type();
+    case kind::HELD: {
+        // Told apart only by one that both know, as what says less may be of either
+        const bool apart{origin && other.origin && origin->unit == other.origin->unit &&
+                         origin->maker == other.origin->maker &&
+                         origin->param != other.origin->param};
+        return index == other.index && same_type() && !apart;
+    }
     case kind::HIDDEN: return same_type();
     default:           return false;
     }
@@ -525,8 +531,111 @@ auto region_slots::own_terms(const nominal& n) -> std::vector<region_term> {
     if (owns_memory(n)) {
         out.emplace_back<region_term>({.what = term_kind::ORIGIN, .type = *n.type});
     }
-    for (const auto arg : type_arguments(n)) { hold(*arg, out); }
+    hold_arguments(n, out);
     return out;
+}
+
+auto region_slots::maker_of(const nominal& n) const -> stdx::option<type_maker> {
+    stdx::option<const nominal&> made{n};
+    while (made && !made->creator) {
+        made = made->enclosing ? stdx::option<const nominal&>{*made->enclosing} : stdx::none;
+    }
+    if (!made) { return stdx::none; }
+    const auto& fn{*made->creator};
+    return type_maker{fn.owner, fn.func, func_of(*fn.owner->uir, fn.func).params};
+}
+
+auto region_slots::maker_of(const impl_instance& impl) const -> type_maker {
+    const auto&          u{*impl.entry->owner};
+    record_reader        rec{*u.uir, u.uir->data_of(impl.entry->inst).pl.extra};
+    std::vector<inst_id> params;
+    for (const auto param : params_of(*u.uir, rec.body_field())) { params.emplace_back(param); }
+    return {&u, impl.entry->inst, std::move(params)};
+}
+
+auto region_slots::origin_of(const reading& in, inst_id inst) const -> stdx::option<type_origin> {
+    const auto& m{*in.u->uir};
+    const auto  unit{in.u->index};
+    if (!in.params.empty() && std::ranges::contains(in.params, inst)) {
+        return type_origin{unit, in.params.front(), inst};
+    }
+    if (!in.maker || in.maker->u.get() != in.u.get()) { return stdx::none; }
+    if (std::ranges::contains(in.maker->params, inst)) {
+        return type_origin{unit, in.maker->inst, inst};
+    }
+    // A capture is of what has its name around it, which nothing between may take
+    const auto& ast{in.u->source->ast};
+    const auto& src{m.src_of(inst)};
+    const auto  node{src.as_opt<ast::node_id>()};
+    const auto  type{src.as_opt<ast::explicit_type_id>()};
+    const auto  name{node   ? ast.get_as_opt<ast::identifier_expr>(*node)
+                     : type ? ast.get_as_opt<ast::identifier_expr>(*type)
+                            : stdx::none};
+    if (!name || m.tag_of(inst) != tag::capture) { return stdx::none; }
+    for (const auto param : in.maker->params) {
+        if (record_reader{m, m.data_of(param).pl.extra}.str_field() == name->name) {
+            return type_origin{unit, in.maker->inst, param};
+        }
+    }
+    return stdx::none;
+}
+
+auto region_slots::hold_arguments(const nominal& n, std::vector<region_term>& out) -> void {
+    stdx::option<const nominal&> made{n};
+    while (made && !made->creator) {
+        made = made->enclosing ? stdx::option<const nominal&>{*made->enclosing} : stdx::none;
+    }
+    if (!made) { return; }
+    const auto& fn{*made->creator};
+    const auto  params{func_of(*fn.owner->uir, fn.func).params};
+    const auto& pool{c_.constants()};
+    const bool  apart{tells_apart(n)};
+    const auto  add{[&](ip::index value, stdx::option<usize> of) {
+        if (!pool.is_type(value)) { return; }
+        const auto start{out.size()};
+        hold(pool.type_at(value), out);
+        if (!apart || !of || *of >= params.size()) { return; }
+        for (auto& term : gsl::span{out}.subspan(start)) {
+            term.origin.emplace(type_origin{fn.owner->index, fn.func, params[*of]});
+        }
+    }};
+    for (usize i{0}; i < fn.bindings.size(); ++i) {
+        if (fn.bindings[i].value) { add(*fn.bindings[i].value, i); }
+        for (const auto value : fn.bindings[i].pack_values) { add(value, stdx::none); }
+    }
+}
+
+auto region_slots::tells_apart(const nominal& n) -> bool {
+    auto& known{c_.told_apart_};
+    if (const auto found{known.find(n.type)}; found != known.end()) { return found->second; }
+    std::vector<gsl::not_null<const types::type*>> twice;
+    const auto                                     given{type_arguments(n)};
+    for (usize i{0}; i < given.size(); ++i) {
+        const bool again{std::ranges::contains(gsl::span{given}.first(i), given[i])};
+        if (again && !slots_of(*given[i]).empty()) { twice.emplace_back(given[i]); }
+    }
+    if (twice.empty()) { return true; }
+
+    // A field of its own type says no more than the others do
+    known.insert_or_assign(n.type, true);
+    const auto& data{n.type->get_data()};
+    const auto  st{data.as_opt<types::struct_t>()};
+    const auto  un{data.as_opt<types::union_t>()};
+    const auto  count{st ? st->fields.size() : un ? un->fields.size() : 0UZ};
+    bool        apart{true};
+    for (usize i{0}; apart && i < count; ++i) {
+        apart = std::ranges::none_of(written_terms(n, i), [&](const region_term& term) {
+            return term.what == term_kind::HELD && term.type && !term.origin &&
+                   std::ranges::any_of(twice,
+                                       [&](const auto& type) { return *type == *term.type; });
+        });
+    }
+    if (n.state == nominal_state::RESOLVED) {
+        known.insert_or_assign(n.type, apart);
+    } else {
+        known.erase(n.type);
+    }
+    return apart;
 }
 
 auto region_slots::refers_to(const types::type& t, usize index, const types::type& reached)
@@ -586,6 +695,14 @@ auto region_slots::field_body(const nominal& n, usize field)
 }
 
 auto region_slots::field_terms(const nominal& n, usize field) -> std::vector<region_term> {
+    auto out{written_terms(n, field)};
+    if (!tells_apart(n)) {
+        for (auto& term : out) { term.origin.reset(); }
+    }
+    return out;
+}
+
+auto region_slots::written_terms(const nominal& n, usize field) -> std::vector<region_term> {
     std::vector<region_term> out;
     const auto&              data{n.type->get_data()};
     const auto               st{data.as_opt<types::struct_t>()};
@@ -599,7 +716,7 @@ auto region_slots::field_terms(const nominal& n, usize field) -> std::vector<reg
         fill(term_kind::LOST, type, out);
         return out;
     }
-    read_body({.u = n.owner, .self = n}, *body, type, out);
+    read_body({.u = n.owner, .self = n, .maker = maker_of(n)}, *body, type, out);
 
     // A computed field type may still be made of what the type's own arguments hold
     const auto given{type_arguments(n)};
@@ -649,7 +766,10 @@ auto region_slots::self_terms(const reading& in, const types::type& self)
         record_reader rec{m, m.data_of(in.impl->entry->inst).pl.extra};
         if (m.tag_of(in.impl->entry->inst) == tag::impl_decl) {
             rec.skip_body().skip_body();
-            read_body({.u = in.impl->entry->owner}, rec.body_field(), self, out);
+            read_body({.u = in.impl->entry->owner, .maker = maker_of(*in.impl)},
+                      rec.body_field(),
+                      self,
+                      out);
         }
     }
     auto own{n ? own_terms(*n) : std::vector<region_term>{}};
@@ -674,7 +794,15 @@ auto region_slots::read_nominal(const reading&            in,
     const auto regions{in.u->uir->regions_named_by(named)};
     // Inside a type, its own name with no regions given is that very type
     if (regions.empty() && in.self && in.self->type == n.type) {
-        const auto own{self_terms(in, *n.type)};
+        auto own{self_terms(in, *n.type)};
+        // Its arguments may be given in another order all the same
+        const auto given{argument_types(n)};
+        if (!args.empty() && given.size() == args.size() && own.size() >= own_count(n)) {
+            own.resize(own_count(n));
+            for (usize i{0}; i < given.size(); ++i) {
+                if (given[i]) { read(in, args[i], *given[i], own); }
+            }
+        }
         out.insert(out.end(), own.begin(), own.end());
         return;
     }
@@ -709,7 +837,7 @@ auto region_slots::read_nominal(const reading&            in,
     if (!n.creator && n.enclosing && in.self &&
         (in.self->type == n.enclosing->type ||
          (in.self->enclosing && in.self->enclosing->type == n.enclosing->type))) {
-        for (const auto arg : type_arguments(n)) { hold(*arg, out); }
+        hold_arguments(n, out);
         return;
     }
     out.resize(start + slots_of(*n.type).size());
@@ -1024,8 +1152,10 @@ auto region_slots::read(const reading&            in,
         {
             const auto start{out.size()};
             hold(t, out);
+            const auto origin{origin_of(in, *inst)};
             for (auto& term : gsl::span{out}.subspan(start)) {
-                term.outer = m.tag_of(*inst) == tag::capture;
+                term.outer  = m.tag_of(*inst) == tag::capture;
+                term.origin = origin;
             }
         }
         return;
@@ -1103,7 +1233,7 @@ auto mark_generic_self(signature_regions& out) -> void {
 // Numbers the regions of one signature as it meets them
 class region_numbering {
   public:
-    explicit region_numbering(signature_regions& out) noexcept : out_{out} {}
+    region_numbering(signature_regions& out, bool apart) noexcept : out_{out}, apart_{apart} {}
 
     // The number of each of `terms`, the slots of one type
     [[nodiscard]] auto number(gsl::span<const region_term> terms) -> std::vector<u32> {
@@ -1114,7 +1244,32 @@ class region_numbering {
         return out;
     }
 
+    // Whether some type parameters bound to one type were told apart, and nothing says less of them
+    [[nodiscard]] auto is_apart() const -> bool {
+        bool several{false};
+        for (const auto& a : held_) {
+            for (const auto& b : held_) {
+                auto either{b};
+                either.origin.reset();
+                if (!a.same_region(either) || a.origin == b.origin) { continue; }
+                // One without a word on it may be of any of them, as may another maker's
+                if (!a.origin || !b.origin || a.same_region(b)) { return false; }
+                several = true;
+            }
+        }
+        return several;
+    }
+    auto note(const region_term& term) -> void {
+        if (apart_ && term.what == term_kind::HELD) { held_.emplace_back(term); }
+    }
+
     [[nodiscard]] auto number(const region_term& term) -> u32 {
+        note(term);
+        if (term.origin && !apart_) {
+            auto either{term};
+            either.origin.reset();
+            return number(either);
+        }
         const auto found{std::ranges::find_if(
             out_.regions, [&](const region_term& known) { return known.same_region(term); })};
         if (found != out_.regions.end()) { return static_cast<u32>(found - out_.regions.begin()); }
@@ -1123,12 +1278,14 @@ class region_numbering {
     }
 
   private:
-    signature_regions& out_;
+    signature_regions&       out_;
+    bool                     apart_;
+    std::vector<region_term> held_;
 };
 
 } // namespace
 
-auto region_slots::signature_of(const instance& fn) -> signature_regions {
+auto region_slots::signature_of(const instance& fn, bool apart) -> signature_regions {
     const auto self{fn.self_type ? c_.nominal_of(*fn.self_type) : fn.scope};
     auto       out{signature_of(written_signature{
         .owner     = fn.owner,
@@ -1145,6 +1302,8 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
         .bindings  = fn.bindings,
         .bounds    = fn.bounds,
         .captures  = fn.captures,
+        .decl      = fn.is_literal ? stdx::none : stdx::option<decl_id>{fn.decl},
+        .apart     = apart,
     })};
 
     const auto& decl{fn.owner->uir->decl_at(fn.decl)};
@@ -1184,7 +1343,7 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
 
 auto region_slots::signature_of(const written_signature& fn) -> signature_regions {
     signature_regions out;
-    region_numbering  numbering{out};
+    region_numbering  numbering{out, fn.apart};
     const auto&       m{*fn.owner->uir};
     const auto        written{func_of(m, fn.func)};
     const auto&       ret{*fn.result};
@@ -1200,6 +1359,12 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                                                      .param_terms = param_terms,
                                                      .param_types = param_types};
     if (self) { in.self = *self; }
+    const auto within{fn.decl ? m.decl_at(*fn.decl).owner : stdx::none};
+    if (within && fn.impl && *within == fn.impl->entry->inst) {
+        in.maker = maker_of(*fn.impl);
+    } else if (within && self && *within == self->inst && self->owner == fn.owner) {
+        in.maker = maker_of(*self);
+    }
 
     const auto identify{[&](usize param) {
         auto& terms{param_terms[param]};
@@ -1272,6 +1437,8 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         read_body(in, written.ret, ret, result);
     }
     result.resize(out.result_slots.size(), region_term{.what = term_kind::LOST});
+    for (const auto& term : result) { numbering.note(term); }
+    out.is_apart = numbering.is_apart();
     const auto taken{[&](const region_term& term) {
         return std::ranges::any_of(
             out.regions, [&](const region_term& known) { return known.same_region(term); });
@@ -1662,11 +1829,11 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         std::vector<region_term> terms;
         hold(gives, terms);
         for (usize s{0}; s < slots.size(); ++s) {
-            const auto known{std::ranges::find_if(
-                out.regions, [&](const region_term& term) { return term.same_region(terms[s]); })};
-            if (known == out.regions.end()) { continue; }
-            for (const auto region : given.regions) {
-                out.outlives[region].emplace_back(static_cast<u32>(known - out.regions.begin()));
+            for (usize known{0}; known < out.regions.size(); ++known) {
+                if (!out.regions[known].same_region(terms[s])) { continue; }
+                for (const auto region : given.regions) {
+                    out.outlives[region].emplace_back(static_cast<u32>(known));
+                }
             }
         }
     }
@@ -1755,9 +1922,11 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         if (!c_.constants().is_type(type)) { return held; }
         std::vector<region_term> terms;
         hold(c_.constants().type_at(type), terms);
+        // It may be each of several parameters bound to that type
         for (const auto& term : terms) {
-            const auto at{number_of(term)};
-            if (at < out.regions.size()) { held.emplace_back(static_cast<u32>(at)); }
+            for (usize at{0}; at < out.regions.size(); ++at) {
+                if (out.regions[at].same_region(term)) { held.emplace_back(static_cast<u32>(at)); }
+            }
         }
         return held;
     }};
@@ -2368,9 +2537,25 @@ auto region_slots::check_fields(const nominal& n) -> void {
     }
 }
 
+auto region_slots::apart_signature(const instance& fn) -> stdx::option<const signature_regions&> {
+    // A `test`'s body has no signature
+    const bool written{fn.linkage != gir::linkage::EXTERN && !fn.infers_return &&
+                       fn.owner->uir->tag_of(fn.func) == tag::func};
+    if (!written) { return stdx::none; }
+    auto& all{c_.apart_signatures_};
+    if (const auto found{all.find(&fn)}; found != all.end()) {
+        return found->second ? stdx::option<const signature_regions&>{*found->second} : stdx::none;
+    }
+    auto       read{signature_of(fn, true)};
+    const auto kept{read.is_apart ? c_.arena().make<signature_regions>(std::move(read)) : nullptr};
+    all.insert_or_assign(&fn, kept);
+    return kept ? stdx::option<const signature_regions&>{*kept} : stdx::none;
+}
+
 auto region_slots::known_signature(const instance& fn) -> stdx::option<const signature_regions&> {
     // One the linker provides was never written out as a function
     if (fn.linkage == gir::linkage::EXTERN) { return stdx::none; }
+    if (const auto body{c_.borrows_of(fn)}; body && body->apart) { return apart_signature(fn); }
     if (const auto known{c_.signatures_.find(&fn)}; known != c_.signatures_.end()) {
         return *known->second;
     }

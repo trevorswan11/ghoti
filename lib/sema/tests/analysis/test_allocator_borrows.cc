@@ -291,4 +291,34 @@ TEST_CASE("What was read from a field ends with the memory it frees") {
     CHECK(with("let s = self.items; let n = s[0]; HEAP.free(self.items); return n;").empty());
 }
 
+TEST_CASE("What was read from a field ends with the memory it owns (#1816)") {
+    const auto with{[](std::string_view body) {
+        return raised(fmt::format(
+            "const Held = struct {{ items: []'self mut u8, more: []'self mut u8, a: Alloc<'self>, "
+            "@[invalidates] pub const f = fn(&mut self): u8 {{ {} }}; }};"
+            "impl builtin.Drop for Held {{ pub const drop = fn(&mut self): void {{ "
+            "self.a.free(self.items); self.a.free(self.more); }}; }}",
+            body));
+    }};
+    const auto ended{std::vector{error::BORROW_OUTLIVED}};
+    CHECK(with("let s = self.items; self.a.free(self.items); self.items = &.{}; return s[0];") ==
+          ended);
+    CHECK(with("let s = self.items; self.a.free(s); self.items = &.{}; return s[0];") == ended);
+    CHECK(
+        with("let t = self.items[1..]; self.a.free(self.items); self.items = &.{}; return t[0];") ==
+        ended);
+    CHECK(with("let a = self.a; a.free(self.items); let n = self.items[0]; self.items = &.{}; "
+               "return n;") == ended);
+    CHECK(with("let s = self.items; if (s.len == 0) { self.a.free(s); self.items = &.{}; } return "
+               "s[0];") == ended);
+    // Another field is another allocation, and so is what is stored in its place
+    CHECK(with("let s = self.more; self.a.free(self.items); self.items = &.{}; return s[0];")
+              .empty());
+    CHECK(with("let n = self.items[0]; self.a.free(self.items); self.items = &.{}; return n;")
+              .empty());
+    CHECK(with("let s = self.items; self.items = self.more; self.more = &.{}; self.a.free(s); "
+               "return self.items[0];")
+              .empty());
+}
+
 } // namespace ghoti::tests

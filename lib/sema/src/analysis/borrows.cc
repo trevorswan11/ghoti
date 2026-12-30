@@ -355,6 +355,8 @@ struct path_state {
     ankerl::unordered_dense::map<inst_id, verdict> verdicts;
     // The borrows a parameter holds whose memory was freed and nothing stored in its place since
     loan_set dangling;
+    // The fields of what a parameter lends that no longer hold what they did, on any path
+    std::vector<std::pair<u32, place_path>> rewritten;
 
     [[nodiscard]] auto operator==(const path_state&) const -> bool = default;
 };
@@ -501,6 +503,8 @@ auto join_changed(path_state& a, const path_state& b) -> void {
     }
     for (const auto& [id, how] : b->lent) { a->lent.try_emplace(id, how); }
     std::erase_if(a->waited, [&](u32 id) { return !std::ranges::binary_search(b->waited, id); });
+    std::erase_if(a->rewritten,
+                  [&](const auto& one) { return !std::ranges::contains(b->rewritten, one); });
     for (const auto& [id, with] : b->running) {
         auto& mine{a->running[id]};
         for (const auto root : with.with) {
@@ -604,10 +608,86 @@ auto settle(flow_state& state, const slot_loans& yielded = {}) -> void {
 
 } // namespace
 
+namespace {
+
+auto report_crossing(compilation&     c,
+                     const unit&      u,
+                     const source&    src,
+                     const instance&  called,
+                     std::string_view shown) -> void {
+    c.report_borrow(
+        u,
+        src,
+        sema::error::BORROW_OUTLIVED,
+        fmt::format("`{}` is given {} twice, and by one it reads what the other let it change in "
+                    "the meantime; pass a clone for one of them",
+                    called.source_name.empty() ? called.symbol : called.source_name,
+                    shown),
+        {},
+        {});
+}
+
+// Goes on from what each body in a cycle was found to read past a change to those that call it
+auto settle_crossings(compilation& c) -> void {
+    auto& calls{c.crossing_calls()};
+    if (calls.empty()) { return; }
+    using lent_part = body_borrows::lent_part;
+    const auto places{[](const crossing_call& call, const lent_part& by) {
+        std::vector<gsl::not_null<const crossing_call::place*>> out;
+        for (const auto& one : call.given) {
+            if (one.param == by.param && one.slot == by.slot) { out.emplace_back(&one); }
+        }
+        return out;
+    }};
+    const auto inside{[](const crossing_call::place& at, const lent_part& by) {
+        auto part{*at.part};
+        if (at.whole) { part.field.insert(part.field.end(), by.field.begin(), by.field.end()); }
+        return part;
+    }};
+    for (bool grew{true}; grew;) {
+        grew = false;
+        for (const auto& call : calls) {
+            const auto found{c.borrows_of(*call.called)};
+            if (!found) { continue; }
+            const auto crossings{found->crossings};
+            for (const auto& [read, changed] : crossings) {
+                const auto theirs{places(call, changed)};
+                for (const auto& x : places(call, read)) {
+                    for (const auto& y : theirs) {
+                        if (x->root == y->root &&
+                            overlaps(joined(x->path, read.field), joined(y->path, changed.field))) {
+                            report_crossing(c, *call.u, call.src, *call.called, x->name);
+                            continue;
+                        }
+                        const auto known{call.caller ? c.borrows_of(*call.caller) : stdx::none};
+                        if (!known || !x->part || !y->part ||
+                            (x->part->param == y->part->param && x->part->slot == y->part->slot)) {
+                            continue;
+                        }
+                        const body_borrows::crossing one{.read    = inside(*x, read),
+                                                         .changed = inside(*y, changed)};
+                        if (std::ranges::contains(known->crossings, one)) { continue; }
+                        auto more{*known};
+                        more.crossings.emplace_back(one);
+                        c.set_borrows(*call.caller, std::move(more));
+                        grew = true;
+                    }
+                }
+            }
+        }
+    }
+    // With no other body being read, each is known in full
+    if (c.open_body_count() <= 1) { calls.clear(); }
+}
+
+} // namespace
+
 // Walks a function's analyzed body in order, tracking which borrows each local may carry
 class borrow_check {
   public:
-    explicit borrow_check(analyzer& a) noexcept : a_{a}, mod_{a.mod()}, regions_{a.comp_} {}
+    explicit borrow_check(analyzer&                                    a,
+                          stdx::option<const comp::signature_regions&> apart = stdx::none) noexcept
+        : a_{a}, mod_{a.mod()}, regions_{a.comp_}, apart_{apart} {}
 
     auto run(gsl::span<const inst_id> body) -> void {
         path_state in;
@@ -622,8 +702,9 @@ class borrow_check {
             if (!body.empty()) { note_verdict(body.back(), {}); }
             note_lent();
         }
-        settle_own_calls();
+        own_borrows_.apart = apart_.has_value();
         if (a_.fn_) { a_.comp_.set_borrows(*a_.fn_, std::move(own_borrows_)); }
+        if (!apart_) { settle_crossings(a_.comp_); }
     }
 
   private:
@@ -666,7 +747,7 @@ class borrow_check {
     auto receive(path_state& in) -> void {
         // A `test`'s body has no signature
         if (!a_.fn_ || mod_.tag_of(a_.fn_->func) != tag::func) { return; }
-        sig_ = regions_.known_signature(*a_.fn_);
+        sig_ = apart_ ? apart_ : regions_.known_signature(*a_.fn_);
         if (!sig_) { return; }
         for (usize i{0}; i < sig_->params.size(); ++i) {
             const auto& param{sig_->params[i]};
@@ -1914,15 +1995,36 @@ class borrow_check {
                 add_loans(out, {id});
                 continue;
             }
-            const auto [known, fresh]{twins.try_emplace(id, static_cast<u32>(loans_.size()))};
-            if (fresh) {
+            const auto next{static_cast<u32>(loans_.size())};
+            u32        twin{next};
+            if (loans_[id].origin) {
+                // Memory that the value owns is one thing per field, which are freed one by one
+                const auto field{past(base.path, 1)};
+                if (std::ranges::any_of(state_.rewritten, [&](const auto& one) {
+                        return one.first == *param && covers(one.second, field);
+                    })) {
+                    add_loans(out, {id});
+                    continue;
+                }
+                const auto known{std::ranges::find_if(owned_twins_, [&](const owned_twin& one) {
+                    return one.of == id && one.stale == stale && one.field == field;
+                })};
+                if (known != owned_twins_.end()) {
+                    twin = known->twin;
+                } else {
+                    owned_twins_.emplace_back<owned_twin>({id, stale, field, twin});
+                }
+            } else {
+                twin = twins.try_emplace(id, next).first->second;
+            }
+            if (twin == next) {
                 auto copy{loans_[id]};
                 loans_.emplace_back(std::move(copy));
-                twin_of_.try_emplace(known->second, stands_for(id));
-                (stale ? old_ : first_).insert(known->second);
+                twin_of_.try_emplace(twin, stands_for(id));
+                (stale ? old_ : first_).insert(twin);
             }
-            if (!stale && !is_held(known->second)) { std::erase(state_.aged, known->second); }
-            add_loans(out, {known->second});
+            if (!stale && !is_held(twin)) { std::erase(state_.aged, twin); }
+            add_loans(out, {twin});
         }
         return out;
     }
@@ -2528,6 +2630,11 @@ class borrow_check {
             const auto param{lent_by(base)};
             if (!param) { continue; }
             const auto field{past(base.path, 1)};
+            const std::pair written{*param, field};
+            const auto      place{std::ranges::lower_bound(state_.rewritten, written)};
+            if (place == state_.rewritten.end() || *place != written) {
+                state_.rewritten.insert(place, written);
+            }
             // What was there before the memory changed is no newer for being stored again
             std::vector<std::string_view> old;
             bool                          anywhere{false};
@@ -3952,7 +4059,7 @@ class borrow_check {
         if (!type || !from) { return {}; }
         const auto converted{a_.converted_by_.find(inst)};
         if (converted == a_.converted_by_.end()) { return failure_of(propagated_, *from, *type); }
-        const auto sig{regions_.known_signature(*converted->second)};
+        const auto sig{signature_for(*converted->second)};
         if (!sig || sig->params.empty() || !sig->params.front().type) { return {}; }
         std::vector<argument> args(1);
         args.front().loans = failure_of(propagated_, *from, *sig->params.front().type);
@@ -4808,7 +4915,7 @@ class borrow_check {
                 .required  = true,
             }));
         }
-        const auto sig{fn         ? regions_.known_signature(*fn)
+        const auto sig{called     ? signature_for(*called)
                        : required ? stdx::option<const comp::signature_regions&>{*required}
                                   : stdx::none};
 
@@ -5999,11 +6106,51 @@ class borrow_check {
         }
     };
 
+    // Has each field of `at` that a call gave what another held hold it too, in the field's slots
+    auto move_between_slots(const lent_fields&  given,
+                            const lent_place&   at,
+                            const place_path&   field,
+                            const body_borrows& known) -> void {
+        for (bool grew{true}; grew;) {
+            grew = false;
+            for (const auto& [param, from, to] : known.shuffled) {
+                if (param != given.param || !covers(field, to)) { continue; }
+                const auto into{place_at(at, past(to, field.size()))};
+                const auto source{covers(field, from) ? place_at(at, past(from, field.size()))
+                                                      : stdx::option<lent_place>{at}};
+                if (!into || !source) { continue; }
+                for (const auto& base : source->bases) {
+                    const auto held{held_by(base.root)};
+                    const auto target{std::ranges::find(into->bases, base.root, &place_base::root)};
+                    if (!held || target == into->bases.end()) { continue; }
+                    const slot_loans before{*held};
+                    const bool       paired{base.slots.size() == target->slots.size()};
+                    for (usize i{0}; i < base.slots.size(); ++i) {
+                        const auto slot{base.slots[i]};
+                        if (!slot || *slot >= before.size()) { continue; }
+                        const auto moved{held_in(base, *slot, before[*slot])};
+                        for (usize k{0}; k < target->slots.size(); ++k) {
+                            const auto other{target->slots[k]};
+                            if (!other || (paired && k != i) || *other >= before.size()) {
+                                continue;
+                            }
+                            const auto had{held_in(*target, *other, before[*other])};
+                            if (std::ranges::includes(had, moved)) { continue; }
+                            add_held(*target, *other, moved);
+                            grew = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Adds what is known to be in fields of the value at `at`, which is `field` of what is lent
     auto gather_held(lent_fields&        given,
                      const lent_place&   at,
                      const place_path&   field,
                      const body_borrows& known) -> void {
+        move_between_slots(given, at, field, known);
         for (const auto& base : at.bases) {
             const auto all{state_.placed.find(base.root)};
             const bool again{!field.empty() &&
@@ -6012,7 +6159,7 @@ class borrow_check {
                 continue;
             }
             std::vector<placed_loan> here;
-            for (const auto& one : all->second) {
+            for (const auto& one : state_.placed[base.root]) {
                 if (covers(base.path, one.field)) { here.emplace_back(one); }
             }
             // One moved into a field may be moved on from there
@@ -6263,40 +6410,46 @@ class borrow_check {
             }
         }
     }
-    // Notes which of this body's own borrows a call of itself is given for each of them
-    auto note_own_call(const std::vector<argument>& args) -> void {
-        std::vector<std::pair<change_key, change_key>> given;
+    // What a call of `fn` goes by, which its body may say more of
+    [[nodiscard]] auto signature_for(instance& fn) -> stdx::option<const comp::signature_regions&> {
+        const bool open{!a_.comp_.borrows_of(fn) && !a_.comp_.in_body_of(fn)};
+        if (open && regions_.apart_signature(fn)) { DISCARD(a_.comp_.settle_body(fn)); }
+        return regions_.known_signature(fn);
+    }
+
+    // Keeps what a call is given for once the body of `called` is known
+    auto defer_crossings(inst_id inst, const instance& called, const std::vector<argument>& args)
+        -> void {
+        // What is only asked about calls nothing
+        if (a_.comp_.probing() || apart_) { return; }
+        crossing_call one{.caller = a_.fn_,
+                          .called = &called,
+                          .u      = &a_.u_,
+                          .src    = mod_.src_of(inst),
+                          .given  = {}};
         for (u32 i{0}; i < args.size(); ++i) {
             for (u32 s{0}; s < args[i].loans.size(); ++s) {
                 for (const auto id : args[i].loans[s]) {
-                    if (const auto from{first_from(id)}) {
-                        given.emplace_back(change_key{i, s}, *from);
+                    const auto& lent{loans_[id]};
+                    if (lent.type && !may_own(*lent.type)) { continue; }
+                    for (const auto& at : lent.contents ? lent.places : std::vector{lent.of}) {
+                        if (at.within) { continue; }
+                        auto       part{part_of_lent(at)};
+                        const bool whole{part && part->field.size() + 1 == at.path.size()};
+                        one.given.emplace_back<crossing_call::place>(
+                            {.param = i,
+                             .slot  = s,
+                             .root  = at.root,
+                             .path  = {at.path.begin(), at.path.end()},
+                             .name  = is_named(at.root) ? fmt::format("`{}`", name_at(at.root))
+                                                        : std::string{"one value"},
+                             .part  = std::move(part),
+                             .whole = whole});
                     }
                 }
             }
         }
-        note_once(own_calls_, given);
-    }
-    // Adds what calls of itself make of what the body reads by one borrow after another changed it
-    auto settle_own_calls() -> void {
-        auto& all{own_borrows_.crossings};
-        for (usize i{0}; i < all.size(); ++i) {
-            for (const auto& call : own_calls_) {
-                const auto one{all[i]};
-                for (const auto& [as, from] : call) {
-                    for (const auto& [other, by] : call) {
-                        if (as != change_key{one.read.param, one.read.slot} || from == by ||
-                            other != change_key{one.changed.param, one.changed.slot}) {
-                            continue;
-                        }
-                        note_once(all,
-                                  body_borrows::crossing{
-                                      .read    = {from.first, from.second, one.read.field},
-                                      .changed = {by.first, by.second, one.changed.field}});
-                    }
-                }
-            }
-        }
+        a_.comp_.crossing_calls().emplace_back(std::move(one));
     }
     // The parameter's borrow that `id` is
     [[nodiscard]] auto first_from(u32 id) const -> stdx::option<change_key> {
@@ -6308,16 +6461,7 @@ class borrow_check {
     auto report_crossing(inst_id at, const instance& called, inst_id root) -> void {
         const auto shown{is_named(root) ? fmt::format("`{}`", name_at(root))
                                         : std::string{"one value"}};
-        a_.comp_.report_borrow(
-            a_.u_,
-            mod_.src_of(at),
-            sema::error::BORROW_OUTLIVED,
-            fmt::format("`{}` is given {} twice, and by one it reads what the other let it change "
-                        "in the meantime; pass a clone for one of them",
-                        called.source_name.empty() ? called.symbol : called.source_name,
-                        shown),
-            {},
-            {});
+        analysis::report_crossing(a_.comp_, a_.u_, mod_.src_of(at), called, shown);
     }
 
     // Ends what a call changes through borrows that its arguments only hold, which its body tells
@@ -6363,7 +6507,7 @@ class borrow_check {
         const bool settled{called && a_.comp_.settle_body(*called)};
         const auto found{settled ? a_.comp_.borrows_of(*called) : stdx::none};
         if (!found || !aligned) {
-            if (called && a_.fn_ && called.raw() == a_.fn_.raw()) { note_own_call(args); }
+            if (called && a_.comp_.in_body_of(*called)) { defer_crossings(inst, *called, args); }
             const bool spread{found && !found->changed.empty()};
             if (called && !spread && !is_assumed(*called)) { return; }
             for (usize i{0}; i < args.size(); ++i) {
@@ -6376,6 +6520,12 @@ class borrow_check {
         // Settling another body may move what this one found
         const body_borrows known{*found};
         check_crossings(inst, *called, args, known);
+        // One that calls a body still being read may yet turn out to do more
+        const bool unsettled{
+            std::ranges::contains(a_.comp_.crossing_calls(), called.raw(), [](const auto& one) {
+                return one.caller.raw();
+            })};
+        if (unsettled) { defer_crossings(inst, *called, args); }
         apply_changes(inst, *called, *sig, args, known, later);
     }
 
@@ -6590,12 +6740,32 @@ class borrow_check {
         }
     }
 
+    // Ends what was read of each field that `freed` may be from, which is one allocation each
+    auto end_owned(inst_id at, const loan_set& freed, stdx::option<u32> unless) -> void {
+        loan_set gone;
+        for (const auto& one : owned_twins_) {
+            if (!std::ranges::binary_search(freed, one.twin)) { continue; }
+            for (const auto& other : owned_twins_) {
+                const bool same{stands_for(other.twin) == stands_for(one.twin) &&
+                                overlaps(other.field, one.field)};
+                if (same) { add_loans(gone, {other.twin}); }
+            }
+        }
+        if (gone.empty()) { return; }
+        end_loans({ending_kind::FREED, at, unless}, [&](const loan& l) {
+            const auto own{static_cast<u32>(&l - loans_.data())};
+            return std::ranges::binary_search(gone, own) ||
+                   (l.part_of && std::ranges::binary_search(gone, *l.part_of));
+        });
+    }
+
     // Ends the memory a call was given to free, under each name it has
     auto end_freed(inst_id           at,
                    const argument&   memory,
                    bool              is_known = false,
                    stdx::option<u32> unless   = stdx::none) -> void {
         if (memory.loans.empty()) { return; }
+        end_owned(at, memory.loans.front(), unless);
         // However old it was as it was read, it is the same memory
         loan_set freed;
         for (const auto id : memory.loans.front()) {
@@ -7150,7 +7320,7 @@ class borrow_check {
         const auto view{a_.callees_.find(user)};
         if (view == a_.callees_.end() || !a_.viewed_.contains(user)) { return; }
         const auto p{place_of(object)};
-        const auto sig{regions_.known_signature(*view->second)};
+        const auto sig{signature_for(*view->second)};
         if (!p || !sig || sig->params.size() != 1) { return; }
         auto args{receiver_at(user, *p)};
         change_held(now_, object, *view->second, sig, args, {}, 1);
@@ -7159,8 +7329,7 @@ class borrow_check {
     // What the iterator at `p` gives through `next`, whose `Option` has the item's own slots
     [[nodiscard]] auto item_from(inst_id item, const lent_place& p) -> stdx::option<slot_loans> {
         const auto next{a_.callees_.find(item)};
-        const auto sig{next == a_.callees_.end() ? stdx::none
-                                                 : regions_.known_signature(*next->second)};
+        const auto sig{next == a_.callees_.end() ? stdx::none : signature_for(*next->second)};
         if (!sig || sig->params.size() != 1) { return stdx::none; }
         const auto args{receiver_at(item, p)};
         auto       given{passed_through(item, *sig, args, {})};
@@ -8287,6 +8456,8 @@ class borrow_check {
     comp::region_slots regions_;
     path_state         state_;
     std::vector<loan>  loans_;
+    // The signature it is checked against once more, to see that it keeps its type arguments apart
+    stdx::option<const comp::signature_regions&> apart_;
     // The function's own signature, and which of its parameters each `param` is
     stdx::option<const comp::signature_regions&> sig_;
     ankerl::unordered_dense::map<inst_id, usize> params_;
@@ -8295,7 +8466,6 @@ class borrow_check {
     // The captures that each loan was stored in
     ankerl::unordered_dense::map<u32, std::vector<u32>> stored_into_;
     // What each call of this body by itself gives its parameters, of what they are themselves
-    std::vector<std::vector<std::pair<change_key, change_key>>> own_calls_;
     // The calls that made a frame, and those of them that ran in the call being checked
     std::vector<deferred_call> deferred_;
     std::vector<usize>         ran_;
@@ -8311,6 +8481,14 @@ class borrow_check {
     ankerl::unordered_dense::map<u32, u32> old_twins_;
     ankerl::unordered_dense::set<u32>      old_;
     ankerl::unordered_dense::map<u32, u32> first_twins_;
+    // The same for memory that a parameter's value owns, by the field it was read from
+    struct owned_twin {
+        u32        of;
+        bool       stale;
+        place_path field;
+        u32        twin;
+    };
+    std::vector<owned_twin>                owned_twins_;
     ankerl::unordered_dense::set<u32>      first_;
     // Tells apart what lies behind each borrow that one call leads on to
     ankerl::unordered_dense::map<u32, u32> behind_parts_;
@@ -8402,11 +8580,32 @@ class borrow_check {
     bool gave_{false};
 };
 
+auto analyzer::split_regions(gsl::span<const inst_id> body) -> void {
+    const auto apart{comp::region_slots{comp_}.apart_signature(*fn_)};
+    const auto known{comp_.borrows_of(*fn_)};
+    if (!apart || !known) { return; }
+    auto       merged{*known};
+    const auto warnings{comp_.warning_count()};
+    const auto before{comp_.speculate()};
+    const auto reported{comp_.report_count()};
+    borrow_check{*this, apart}.run(body);
+    if (comp_.report_count() == reported) {
+        auto told{*comp_.borrows_of(*fn_)};
+        told.crossings = std::move(merged.crossings);
+        merged         = std::move(told);
+    }
+    comp_.set_borrows(*fn_, std::move(merged));
+    comp_.abandon(before);
+    comp_.drop_warnings(warnings);
+}
+
 auto analyzer::check_borrows(gsl::span<const inst_id> body, bool is_probe) -> void {
     PROFILE_FUNCTION();
     // A call that leaves defaults off is checked against the function itself
     if (fn_ && is_default_wrapper(*fn_)) { return; }
+    const auto reported{comp_.report_count()};
     borrow_check{*this}.run(body);
+    if (fn_ && !is_probe && comp_.report_count() == reported) { split_regions(body); }
     if (!is_probe) { comp::races::note_body(*this); }
 }
 

@@ -16,7 +16,7 @@ namespace ghoti::tests {
 namespace {
 
 // Functions given a buffer to read and one to change, which may be the same
-[[nodiscard]] auto program(std::string_view body) -> std::string {
+[[nodiscard]] auto program(std::string_view body, std::string_view between = "0") -> std::string {
     return fmt::format(R"(
         const Buf = struct {{
             p: ^mut i32,
@@ -48,6 +48,21 @@ namespace {
         const get = fn(p: &Pair): &Buf {{ return &p.a; }};
         const picked = fn(a: &Pair, @[invalidates] b: &mut Pair): i32 {{
             let s = get(a).items(); b.a.grow(); return s[0]; }};
+        const ping = fn(a: &Buf, @[invalidates] b: &mut Buf, @[invalidates] c: &mut Buf, n: i32): i32 {{
+            if (n > 0) {{ return pong(a, c, b, n - 1); }}
+            return 0;
+        }};
+        const pong = fn(a: &Buf, @[invalidates] b: &mut Buf, @[invalidates] c: &mut Buf, n: i32): i32 {{
+            if (n > 0) {{ return ping(a, c, b, n - 1); }}
+            let s = a.items(); b.grow(); return s[0];
+        }};
+        const even = fn(@[invalidates] b: &mut Buf, n: i32): i32 {{
+            if (n > 0) {{ return odd(b, b, n - 1); }}
+            return 1;
+        }};
+        const odd = fn(a: &Buf, @[invalidates] b: &mut Buf, n: i32): i32 {{
+            let s = a.items(); let m = {}; return m + s[0];
+        }};
         const late = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{ let s = a.items(); b.grow(); return s[0]; }};
         const some = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{
             let s = a.items(); if (b.n == 0) {{ b.grow(); }} return s[0]; }};
@@ -65,6 +80,7 @@ namespace {
             {}
         }};
     )",
+                       between,
                        body);
 }
 
@@ -86,6 +102,9 @@ TEST_CASE(
         "return looped(&b, &mut b);",
         // By way of a call of itself that gives them in another order
         "return recur(&b, &mut c, &mut b, 1);",
+        // Or of another that calls it back, whichever is read first
+        "return ping(&b, &mut c, &mut b, 2);",
+        "return pong(&b, &mut b, &mut c, 2);",
         // Nor what a closure stores of one capture in another
         "let mut s: []i32 = c.items(); let f = fn(): void |&mut s, &mut b| { s = b.items(); "
         "b.grow(); };"
@@ -100,11 +119,25 @@ TEST_CASE(
     CHECK(helpers::raised(program(body), sema::error::BORROW_OUTLIVED));
 }
 
+TEST_CASE("A call in a cycle is refused by what the others in it turn out to do") {
+    const std::string_view run{"return even(&mut b, 1);"};
+    // The change is in `even`, by way of its call back, and the read is in `odd`
+    CHECK(helpers::raised(program(run, "(if (n > 0) even(b, n) else 0); b.grow()"),
+                          sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(program(run)) == 1);
+}
+
 TEST_CASE("One thing is given twice to what reads it before the change, or anew") {
     const auto [body, wanted]{GENERATE(table<std::string_view, u32>({
         {"return early(&b, &mut b);", 1},
         {"return again(&b, &mut b);", 6},
         {"return late(&b, &mut c);", 1},
+        {"return ping(&b, &mut b, &mut c, 1);", 1},
+        {"return pong(&b, &mut c, &mut b, 1);", 0},
+        {"let mut d: Buf = .{ .p = c.p, .n = 0 }; _ = &mut d; return ping(&b, &mut c, &mut d, 2);",
+         0},
+        {"let mut d: Buf = .{ .p = c.p, .n = 0 }; _ = &mut d; return pong(&b, &mut c, &mut d, 2);",
+         1},
         {"return c.add(&b);", 1},
         {"let mut f: Far = .{ .b = &mut c }; return far(&b, &mut f);", 1},
         {"let mut p: Pair = .{ .a = b, .b = c }; return late(&p.a, &mut p.b);", 1},
