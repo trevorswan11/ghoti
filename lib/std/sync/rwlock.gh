@@ -72,8 +72,8 @@ pub const RawRwLockOver = fn(comptime B: type): type where B: Backend {
 
         /// Blocks until the lock is free, then acquires exclusive write access.
         pub const lock = fn(&self): void {
-            if (self.state.compare_exchange_weak(0, WRITE_LOCKED, .acquire, .relaxed) ==
-                .ok) return;
+            if (self.state.compare_exchange_weak(0, WRITE_LOCKED, .acquire, .relaxed) == .ok)
+                return;
             self.lock_contended();
         };
 

@@ -1224,8 +1224,9 @@ const RawTableInner = struct {
         if (self.is_bucket_full(index)) {
             @branchHint(.cold);
             @assert(self.bucket_mask < Group.WIDTH);
-            index =
-                Group.load_aligned(self.ctrl_group(0)).match_empty_or_deleted().lowest_set_bit()!;
+            index = Group.load_aligned(self.ctrl_group(0))
+                .match_empty_or_deleted()
+                .lowest_set_bit()!;
         }
         return index;
     };

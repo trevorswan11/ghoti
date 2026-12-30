@@ -950,8 +950,8 @@ pub const completion_port = fn(): R(Handle) {
 
 /// Associates `h` with `port` and skips signalling the handle event on completion
 pub const associate = fn(port: Handle, h: Handle): R(void) {
-    if (CreateIoCompletionPort(h, port, 0, 0) ==
-        nullptr) return .err(@fromBackingInt(GetLastError()));
+    if (CreateIoCompletionPort(h, port, 0, 0) == nullptr)
+        return .err(@fromBackingInt(GetLastError()));
     _ = SetFileCompletionNotificationModes(h, FILE_SKIP_SET_EVENT_ON_HANDLE);
     return .ok;
 };
@@ -1126,8 +1126,8 @@ pub const start_recv_from = fn(
 ): R(void) {
     let mut one: WsaBuf = .{ .len = @intCast(u32, @min(buf.len, 0xffffffff)), .buf = buf.ptr };
     let mut flags: u32 = 0;
-    if (WSARecvFrom(s, ^mut one, 1, nullptr, ^mut flags, from, from_len, overlapped, nullptr) ==
-        0) return .ok;
+    if (WSARecvFrom(s, ^mut one, 1, nullptr, ^mut flags, from, from_len, overlapped, nullptr) == 0)
+        return .ok;
     return pending_or(wsa_errno());
 };
 
@@ -1141,8 +1141,8 @@ pub const start_send_to = fn(
 ): R(void) {
     let mut one: WsaBuf =
         .{ .len = @intCast(u32, @min(buf.len, 0xffffffff)), .buf = @constCast(buf.ptr) };
-    if (WSASendTo(s, ^mut one, 1, nullptr, 0, to, @intCast(i32, to_len), overlapped, nullptr) ==
-        0) return .ok;
+    if (WSASendTo(s, ^mut one, 1, nullptr, 0, to, @intCast(i32, to_len), overlapped, nullptr) == 0)
+        return .ok;
     return pending_or(wsa_errno());
 };
 
