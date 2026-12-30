@@ -245,11 +245,10 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
     if (!opts_.artifact.empty() && !manifest.find_artifact(opts_.artifact)) {
         return no_artifact(manifest);
     }
-    if (!manifest.artifacts.empty()) {
-        auto asked{opts_.shared};
-        asked.input = manifest.artifacts.front().root.string();
-        TRY(packages::check_request(asked, codegen::output_type::EXECUTABLE, error_stream_));
-    }
+    // Which artifact it is for isn't known yet, and the manifest is ghoti source as any root is
+    auto asked{opts_.shared};
+    asked.input = manifest.path.string();
+    TRY(packages::check_request(asked, codegen::output_type::EXECUTABLE, error_stream_));
 
     const auto target{target::target_facts::resolve(
         opts_.shared.target.empty() ? stdx::none

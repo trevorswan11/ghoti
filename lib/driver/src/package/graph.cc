@@ -302,7 +302,7 @@ auto graph::scopes() const -> std::vector<mod::package_scope> {
                 return path_utils::is_within(
                     real, std::filesystem::weakly_canonical(other.declared.root, ec));
             })};
-            if (elsewhere) { scope.folders.emplace_back(file.parent_path()); }
+            if (elsewhere) { scope.folders.emplace_back(real.parent_path()); }
         }
         out.emplace_back(std::move(scope));
     }

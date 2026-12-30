@@ -121,6 +121,16 @@ TEST_CASE("Dropping a frame uses what it holds only where its body does") {
     const std::string_view loud{GENERATE("defers", "drops", "nests")};
     CAPTURE(loud);
     CHECK(helpers::raised(after(loud), sema::error::BORROW_OUTLIVED));
+    // Nor in what only holds it and drops it
+    CHECK(helpers::compile_and_run(program("let mut gs = [_]@TypeOf(walks(&b)){ walks(&b) };"
+                                           "let n = gs[0].next()!; b.grow(); return n;")) == 1);
+    CHECK(helpers::raised(program("let mut gs = [_]@TypeOf(defers(&b)){ defers(&b) };"
+                                  "let n = gs[0].next()!; b.grow(); return n;"),
+                          sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(
+              program("let mut o: builtin.Option(@TypeOf(walks(&b))) = .some(walks(&b));"
+                      "let n = match (&mut o) { .some(|&mut g|) => g.next()!, .none => 0 };"
+                      "b.grow(); return n;")) == 1);
     // Nor once it has run to its end
     CHECK(helpers::compile_and_run(
               program("let mut n: i32 = 0; let mut g = walks(&b);"

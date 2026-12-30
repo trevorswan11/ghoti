@@ -3550,7 +3550,20 @@ class borrow_check {
         const auto& drops{a_.comp_.ctx().drop_types};
         if (!types::needs_drop(drops, *p.type) || std::ranges::contains(gone, path)) { return; }
         const auto st{p.type->get_data().as_opt<types::struct_t>()};
-        if (!st || drops.contains(p.type.get())) {
+        // An array or a union only drops what is in it
+        const auto un{p.type->get_data().as_opt<types::union_t>()};
+        const bool own{drops.contains(p.type.get())};
+        if (!own && gone.empty() && p.type->get_kind() == types::type_kind::ARRAY) {
+            if (const auto item{element_of(p)}) { read_dropped(at, *item, gone, path); }
+            return;
+        }
+        if (!own && gone.empty() && un && !un->is_untagged) {
+            for (const auto name : un->field_names) {
+                if (const auto held{field_of(p, name)}) { read_dropped(at, *held, gone, path); }
+            }
+            return;
+        }
+        if (!st || own) {
             auto loans{loans_at(p)};
             // The drop of what holds a frame may resume it, where the frame's own only cancels it
             for (const auto which : frames_in(all_of(loans))) {

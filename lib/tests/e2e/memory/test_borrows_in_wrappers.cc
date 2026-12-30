@@ -376,6 +376,11 @@ TEST_CASE("A closure that moves a borrow within what it captures is followed") {
         "let f = fn(): void |&mut t| { t.b = t.a; }; f(); kept = t.b;",
         "let f = fn(): void |&mut t| { t.copy(); }; f(); kept = t.b;",
         "let f = fn(): void |&mut t| { builtin.mem_swap(&mut t.a, &mut t.b); }; f(); kept = t.b;",
+        // Where each field has a region of its own as well, in a copy that the closure keeps
+        "let f = fn(): []i32 |mut d| { let was = d.b; d.copy(); return was; }; _ = f(); kept = "
+        "f();",
+        "let f = fn(): []i32 |mut d| { d.copy(); return d.b; }; kept = f();",
+        "let f = fn(): void |&mut d| { d.copy(); }; f(); kept = d.b;",
         "let f = fn(): []i32 |mut t| { let was = t.b; t.b = t.a; return was; };"
         "_ = f(); kept = f();")};
     CAPTURE(bad);

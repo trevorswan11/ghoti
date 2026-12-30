@@ -169,7 +169,10 @@ auto check_request(const build::raw_options& raw,
     for (const std::string_view module : raw.module_raw_args) {
         named.emplace_back(module.substr(module.find(',') + 1));
     }
-    named.insert(named.end(), raw.extra_objects.begin(), raw.extra_objects.end());
+    for (const auto* inputs :
+         {&raw.inputs, &raw.extra_objects, &raw.assembly_inputs, &raw.ir_inputs}) {
+        named.insert(named.end(), inputs->begin(), inputs->end());
+    }
     for (const auto& path : named) {
         if (path_utils::exists(path)) { continue; }
         return clap::fatal(error_stream,

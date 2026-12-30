@@ -412,12 +412,45 @@ TEST_CASE("No build script runs for a request that is refused for what it asks")
                                      std::vector<std::string>{"-m", "lib"},
                                      std::vector<std::string>{"-m", "lib,gone.gh"},
                                      std::vector<std::string>{"--object", "gone.o"},
+                                     std::vector<std::string>{"--assembly", "gone.s"},
+                                     std::vector<std::string>{"--llvm-ir", "gone.ll"},
                                      std::vector<std::string>{"--debug-info", "--no-debug-info"})};
     CAPTURE(command, flags);
     auto given{flags};
     if (command == "analyze") { given.emplace_back("--run-scripts"); }
     CHECK(ghoti(dir, command, "main.gh", given).code != 0);
     CHECK_FALSE(ran_script(dir));
+}
+
+TEST_CASE("An object that isn't there is found missing before a build script runs") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"file_missing_input"};
+    write_scripted(dir);
+    const auto built{ghoti(dir, "build-exe", "main.gh", {(dir.path / "gone.o").string()})};
+    CHECK(built.code != 0);
+    CHECK(built.said.contains("gone.o"));
+    CHECK_FALSE(ran_script(dir));
+}
+
+TEST_CASE("A package's request is checked with no artifact it isn't for") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"package_checked_request"};
+    dir.write(
+        "ghoti.gh",
+        manifest_of("app",
+                    "    .artifacts = &.{\n"
+                    "        .{ .name = \"native\", .kind = .object, .root = \"native.c\" },\n"
+                    "        .{ .name = \"checks\", .kind = .tests, .root = \"checks.gh\" },"
+                    "\n    },"));
+    dir.write("native.c", "int native(void) { return 1; }\n");
+    dir.write("checks.gh", "test \"one\" { @assert(1 + 1 == 2); }\n");
+    cmd::packages::options opts{.what = cmd::packages::action::TEST, .from = dir.path.string()};
+    opts.shared.emit_uir_path.emplace((dir.path / "checks.uir").string());
+    std::ostringstream said;
+    const auto         tested{cmd::package_cmd{std::move(opts), said}.execute()};
+    INFO(said.str());
+    CHECK(tested);
+    CHECK(path_utils::is_file(dir.path / "checks.uir"));
 }
 
 TEST_CASE("Nor does one run for a package build that can't be carried out") {
