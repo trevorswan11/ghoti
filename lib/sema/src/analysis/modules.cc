@@ -30,7 +30,10 @@ auto comp::modules::import_target(const unit& u, import_id import, std::string_v
     // An import that didn't load was reported by the loader
     if (!info.path) { return stdx::err{stop::POISON}; }
     for (const auto& target : c_.units()) {
-        if (target.source->path == *info.path) { return module_ref{&target, name}; }
+        if (target.source->path != *info.path) { continue; }
+        // A module only taken apart was given no name, so it goes by what it was imported as
+        const bool unnamed{u.source->ast.get_as<ast::import_stmt>(info.node).taken.has_value()};
+        return module_ref{&target, unnamed ? std::string_view{info.spec} : name};
     }
 
     // The program lowers every module its imports load

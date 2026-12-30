@@ -692,9 +692,17 @@ auto import_stmt::parse(ast::parser&                  parser,
     auto       imported_core{TRY(parse_import_payload(parser))};
 
     stdx::option<discardable_ident_handle> imported_alias;
+    stdx::option<match_pattern_handle>     taken;
     if (parser.peek_token_is(syntax::token_type_t::AS)) {
         parser.advance();
-        if (parser.peek_token_is(syntax::token_type_t::UNDERSCORE)) {
+        if (starts_destructure_pattern(parser)) {
+            taken = TRY(parse_taken_names(parser));
+            // Only what reads the source sees that the module was given no name
+            if (parser.synthesizes_default_wrappers()) {
+                imported_alias.emplace(discardable_ident_handle{*parser.add_written_identifier(
+                    parser.get_location_of(**taken), parser.next_hidden_name())});
+            }
+        } else if (parser.peek_token_is(syntax::token_type_t::UNDERSCORE)) {
             parser.advance();
             imported_alias.emplace(parser.add_node<discardable_ident_handle, ast::discarded>(
                 parser.get_current_token()));
@@ -734,13 +742,27 @@ auto import_stmt::parse(ast::parser&                  parser,
 
     TRY(parser.expect_semicolon());
     // An attributed import starts at its `@[`, so a list on a line of its own stays with it
-    return parser.add_node<stmt_handle, import_stmt>(
+    const auto import{parser.add_node<stmt_handle, import_stmt>(
         span_start.value_or(source_info<syntax::token_t>::get(start_token)),
         start_token,
         imported_core,
         imported_alias,
         is_c_header,
-        std::move(attributes));
+        attributes,
+        taken)};
+    if (taken && imported_alias) {
+        const auto access{import_stmt::access(ast::node_id{import})};
+        declare_taken_names(parser,
+                            start_token,
+                            *taken,
+                            identifier_handle{**imported_alias},
+                            access == access_level::EVERYWHERE ? decl_modifiers::PUBLIC
+                            : access == access_level::PACKAGE  ? decl_modifiers::PUBLIC_PACKAGE
+                            : access == access_level::MODULE   ? decl_modifiers::PUBLIC_MODULE
+                                                               : decl_modifiers{},
+                            attributes);
+    }
+    return import;
 }
 
 auto import_stmt::library(const AST& tree) const noexcept -> std::string_view {
@@ -750,6 +772,12 @@ auto import_stmt::library(const AST& tree) const noexcept -> std::string_view {
 }
 
 auto import_stmt::get_name(const AST& tree) const noexcept
+    -> stdx::option<std::pair<ast::identifier_handle, std::string_view>> {
+    if (taken) { return stdx::none; }
+    return get_binding(tree);
+}
+
+auto import_stmt::get_binding(const AST& tree) const noexcept
     -> stdx::option<std::pair<ast::identifier_handle, std::string_view>> {
     if (alias) {
         return tree.get_as_opt<ast::identifier_expr>(*alias).transform(
@@ -990,6 +1018,7 @@ auto gating_attributes(const AST& ast, node_id id) noexcept -> const stdx::optio
     if (const auto decl{ast.get_as_opt<decl_stmt>(id)}) { return decl->attributes; }
     if (const auto import{ast.get_as_opt<import_stmt>(id)}) { return import->attributes; }
     if (const auto impl{ast.get_as_opt<impl_stmt>(id)}) { return impl->attributes; }
+    if (const auto check{ast.get_as_opt<discard_stmt>(id)}) { return check->attributes; }
     return NONE;
 }
 

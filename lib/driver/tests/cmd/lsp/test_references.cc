@@ -257,6 +257,8 @@ pub const f = fn(k: K): i32 {
     let n: Item = LIMIT;
     return n + lib.LIMIT;
 };
+import "taken_lib.gh" as .{ .LIMIT = |MOST| };
+const most = MOST;
 )"));
 
     auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
@@ -274,6 +276,9 @@ pub const f = fn(k: K): i32 {
     leads({3, 9}, "test_module_destructure.gh", 2, 33);
     leads({6, 18}, "test_module_destructure.gh", 1, 11);
     leads({4, 20}, "test_module_destructure.gh", 1, 28);
+    // An import's names lead the same way
+    leads({9, 29}, "taken_lib.gh", 0, 10);
+    leads({10, 13}, "test_module_destructure.gh", 9, 38);
 }
 
 TEST_CASE("definition_location_at returns none off any identifier") {

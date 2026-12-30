@@ -85,7 +85,7 @@ auto generator::stmt_inner(ast::stmt_handle h) -> bool {
         const auto& import{ast_.get_as<ast::import_stmt>(id)};
         const auto  index{add_import(id, import)};
         const auto  value{add_un(tag::import, stdx::none, std::to_underlying(index), id)};
-        if (const auto named{import.get_name(ast_)}) {
+        if (const auto named{import.get_binding(ast_)}) {
             note_declared(ast::node_id{named->first});
             DISCARD(declare(named->second,
                             import_location(id, import),

@@ -165,7 +165,9 @@ TEST_CASE("workspace symbols include members with the declaration holding them")
 TEST_CASE("document_symbols lists what a destructuring binds, not its hidden value") {
     mod::overlay_loader         loader;
     const std::filesystem::path path{"test_document_symbols_destructure.gh"};
+    CHECK(loader.add("taken.gh", "pub const c = 1;\n"));
     CHECK(loader.add(path,
+                     "import \"taken.gh\" as .{ .c = |C| };\n"
                      "const P = struct { pub x: i32, pub y: i32 };\n"
                      "pub const .{ .x = |A|, .y = |B| } = P{ .x = 1, .y = 2 };\n"));
 
@@ -180,6 +182,7 @@ TEST_CASE("document_symbols lists what a destructuring binds, not its hidden val
     }()};
     CHECK(std::ranges::contains(names, "A"));
     CHECK(std::ranges::contains(names, "B"));
+    CHECK(std::ranges::contains(names, "C"));
     CHECK_FALSE(std::ranges::any_of(
         names, [](const std::string& name) { return name.starts_with("__ghoti"); }));
 }

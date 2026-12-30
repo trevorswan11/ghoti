@@ -339,6 +339,19 @@ TEST_CASE("rename splits a `.|name|` taken out of a type as it does a field's (#
     CHECK(member.text.contains("let y: L.Cell = 2;"));
 }
 
+TEST_CASE("rename splits a `.|name|` an import takes (#1749)") {
+    const auto renamed{rename_in("import std as .{ .|Option| };\n"
+                                 "pub const held: Option(i32) = .some(1);\n",
+                                 "Option",
+                                 "Maybe",
+                                 1)};
+    INFO(renamed.refusal);
+    INFO(renamed.text);
+    CHECK(renamed.diagnostics == 0);
+    CHECK(renamed.text == "import std as .{ .Option = |Maybe| };\n"
+                          "pub const held: Maybe(i32) = .some(1);\n");
+}
+
 TEST_CASE("rename takes a field into the overrides of a `with`") {
     constexpr std::string_view source{"const P = struct { x: i32, y: i32 };\n"
                                       "pub const main = fn(): i32 {\n"

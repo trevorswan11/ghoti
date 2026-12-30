@@ -617,7 +617,7 @@ auto generator::namespace_members(inst_id                           inst,
         const auto& import{ast_.get_as<ast::import_stmt>(id)};
         const auto  index{add_import_decl(id, import, inst)};
         decls.emplace_back(index);
-        if (const auto named{import.get_name(ast_)}) {
+        if (const auto named{import.get_binding(ast_)}) {
             note_declared(ast::node_id{named->first});
             DISCARD(declare_member(named->second,
                                    import_location(id, import),

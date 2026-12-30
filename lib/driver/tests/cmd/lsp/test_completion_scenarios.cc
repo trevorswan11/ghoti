@@ -131,6 +131,9 @@ TEST_CASE("completion answers each scenario of the plan with what's wanted first
          .wanted   = {"add"},
          .unwanted = {"LIMIT"}},
         {.typed = "const .{ .Point = .{ .|zero$here| } } = util;", .wanted = {"zero"}},
+        {.typed    = "import std as .{ .Option = |Held|, .|m$here| };",
+         .wanted   = {"mem"},
+         .unwanted = {"Option"}},
         // So does a `with`'s override list
         {.typed    = "let moved = p with .{ .x = 3, .y$here = 4 };",
          .wanted   = {"y"},

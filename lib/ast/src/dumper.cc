@@ -1326,7 +1326,7 @@ auto dumper::visit(node_id id, const import_stmt& import_stmt) -> void {
         }
     }
 
-    const auto has_alias{import_stmt.alias.has_value()};
+    const auto has_alias{import_stmt.alias.has_value() || import_stmt.taken.has_value()};
     {
         const indent::guard g{indent_, !has_alias};
         if (import_stmt.payload.is<identifier_expr>()) {
@@ -1339,8 +1339,12 @@ auto dumper::visit(node_id id, const import_stmt& import_stmt) -> void {
 
     if (has_alias) {
         const indent::guard g{indent_, true};
-        fmt::print(out_, "{}Alias: ", indent_.current_branch());
-        dump(*import_stmt.alias);
+        fmt::print(out_, "{}{}: ", indent_.current_branch(), import_stmt.taken ? "Names" : "Alias");
+        if (import_stmt.taken) {
+            dump(**import_stmt.taken);
+        } else {
+            dump(*import_stmt.alias);
+        }
     }
 }
 

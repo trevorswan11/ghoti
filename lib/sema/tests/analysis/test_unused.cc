@@ -290,6 +290,7 @@ TEST_CASE("A pattern's unused name is dropped from the pattern, not renamed") {
     const auto [pattern, wanted]{GENERATE(table<std::string_view, std::string_view>({
         {"import lib; const .{ .|one| } = lib;", ".one = _"},
         {"import lib; const .{ .one = |uno| } = lib;", "_"},
+        {"import lib as .{ .|one| };", ".one = _"},
         {"const .{ |first|, |kept| } = .{ 1, 2 }; pub const seen = kept;", "_"},
         {"pub const f = fn(p: struct { x: i32 }): void { let .{ .x = |gx| } = p; };", "_"},
     }))};
