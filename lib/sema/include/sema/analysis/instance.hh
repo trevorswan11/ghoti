@@ -33,6 +33,8 @@ struct impl_instance;
 struct held_bound {
     gsl::not_null<types::type*> subject;
     gsl::not_null<types::type*> iface;
+    // The interface as a `where` clause wrote it, empty where no clause did
+    gsl::span<const inst_id> written{};
 };
 
 // The bounds one declaration's body may count on, and those of what encloses it

@@ -1062,8 +1062,9 @@ class compilation {
     // The impls among them, in the order they were met
     std::vector<gsl::not_null<const impl_entry*>> bound_entries_;
     // Whether each type asked about becomes each other
-    ankerl::unordered_dense::map<std::pair<const types::type*, const types::type*>, bool>
-        coercions_;
+    ankerl::unordered_dense::
+        map<std::pair<gsl::not_null<const types::type*>, gsl::not_null<const types::type*>>, bool>
+            coercions_;
     // What each generic called with leading arguments left out returns
     ankerl::unordered_dense::map<gsl::not_null<const generic_fn*>, gsl::not_null<result_shape*>>
         result_shapes_;

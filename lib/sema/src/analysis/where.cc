@@ -97,7 +97,8 @@ auto where::held_bounds(gsl::span<const where_check> items) -> result<std::vecto
         const auto& at{a_.mod().src_of(item.bound.back())};
         auto&       iface{*TRY(a_.eval_type(item.bound, at))};
         for (const auto each : TRY(where_subjects(item.subject, at))) {
-            held.emplace_back<held_bound>({.subject = each, .iface = &iface});
+            held.emplace_back<held_bound>(
+                {.subject = each, .iface = &iface, .written = item.bound});
         }
     }
     return held;

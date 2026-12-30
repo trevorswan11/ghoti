@@ -511,7 +511,7 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
 
     // In a body checked against its bounds, one may say that this converts
     if (comp_.checking_bounds() && !types::is_same_unqualified(from, target) &&
-        comp::conversions{comp_}.promised(from, target)) {
+        TRY(comp::conversions{comp_}.promised(from, target))) {
         return bounded_bodies{*this}.opaque_value(target);
     }
 

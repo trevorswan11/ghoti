@@ -1515,11 +1515,11 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     }
 
     // With `T: From(S)` a `T` may borrow what an `S` does, as only the caller knows whether it will
-    std::vector<uir::region_ref> of_bounds;
-    for (const auto& item : func_where(m, fn.func)) {
-        const auto bound{yielded(m, item.bound)};
-        const auto call{bound ? as_inst(*bound) : stdx::none};
-        if (!call) { continue; }
+    const auto named_by{[&](const held_bound& held) {
+        std::vector<uir::region_ref> named;
+        const auto                   bound{yielded(m, held.written)};
+        const auto                   call{bound ? as_inst(*bound) : stdx::none};
+        if (!call) { return named; }
         uir::each_operand(
             m,
             *call,
@@ -1527,15 +1527,17 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                 const auto inst{as_inst(arg)};
                 if (!inst) { return; }
                 const auto regions{m.regions_named_by(*inst)};
-                of_bounds.insert(of_bounds.end(), regions.begin(), regions.end());
+                named.insert(named.end(), regions.begin(), regions.end());
             },
             [](auto) {});
-    }
+        return named;
+    }};
     for (usize i{0}; i < result.size(); ++i) {
         if (result[i].what != term_kind::HELD || !result[i].type) { continue; }
         for (auto scope{fn.bounds}; scope; scope = scope->outer) {
             for (const auto& held : scope->bounds) {
                 if (!types::is_same_unqualified(*held.subject, *result[i].type)) { continue; }
+                const auto named{named_by(held)};
                 for (const auto source : makes_self_from(types::bound_interface(*held.iface))) {
                     for (const auto& param : out.params) {
                         for (usize p{0}; param.type && p < param.regions.size(); ++p) {
@@ -1544,8 +1546,8 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                                 return types::is_same_unqualified(*part.first, *source);
                             })};
                             // A region the bound names picks the arguments that name it
-                            const bool said{of_bounds.empty() ||
-                                            std::ranges::any_of(of_bounds, [&](const auto& of) {
+                            const bool said{named.empty() ||
+                                            std::ranges::any_of(named, [&](const auto& of) {
                                                 return out.regions[param.regions[p]].same_region(
                                                     term_of(*fn.owner, of));
                                             })};

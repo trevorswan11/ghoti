@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -162,13 +163,20 @@ class impls {
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
 
   private:
+    // An impl of a conversion a program writes, and what it is for
+    struct conversion_impl {
+        gsl::not_null<const impl_entry*> entry;
+        conversions::made                as;
+        gsl::not_null<types::type*>      target;
+        // Whether a parameterized one is for what converts without it
+        bool already;
+    };
+
     // Reports a conversion no program may write: `Into`, or one that needs no impl
-    auto check_conversion_impl(const impl_entry&        entry,
-                               const conversions::made& as,
-                               types::type&             target) -> void;
-    // The impls only their interface fixes that `user` sees write a `name` for `subject`
+    auto check_conversion_impl(const conversion_impl& written) -> void;
+    // The impls only their interface fixes that write a `name`: a program's, then the prelude's
     [[nodiscard]] auto bound_entries(const unit& user, types::type& subject, std::string_view name)
-        -> result<std::vector<gsl::not_null<const impl_entry*>>>;
+        -> result<std::array<std::vector<gsl::not_null<const impl_entry*>>, 2>>;
     // The types a method takes where the parameters `bound` leaves out don't matter
     [[nodiscard]] auto params_known(const impl_entry&                        entry,
                                     decl_id                                  decl,

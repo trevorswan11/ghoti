@@ -38,6 +38,7 @@ namespace {
     case type_kind::ENUM_LITERAL:
     case type_kind::AUTO:
     case type_kind::TYPE:         return false;
+    case type_kind::VOID_:        return true;
     default:                      return types::is_value_type(t.get_kind());
     }
 }
@@ -71,9 +72,8 @@ auto conversions::made_as(const types::type& iface) -> stdx::option<made> {
 auto conversions::coerces(types::type& from, types::type& to) -> result<bool> {
     if (from.is_poison() || to.is_poison()) { return stdx::err{stop::POISON}; }
     if (!has_values(from) || !has_values(to)) { return false; }
-    // A view that may write isn't one that only reads, though they are otherwise the same
-    const bool is_view{types::pointee_of(from) || from.get_kind() == types::type_kind::SLICE};
-    if (is_view ? &from == &to : types::is_same_unqualified(from, to)) { return true; }
+    // Types that differ only in what may be written, here or within, are stored to be told apart
+    if (&from == &to) { return true; }
     if (c_.checking_bounds()) {
         comp::bounded_bodies bodies{c_};
         // What a stand-in converts to is its bounds' to say
@@ -81,7 +81,7 @@ auto conversions::coerces(types::type& from, types::type& to) -> result<bool> {
             return promised(from, to);
         }
     }
-    const std::pair key{&std::as_const(from), &std::as_const(to)};
+    const std::pair key{gsl::not_null{&std::as_const(from)}, gsl::not_null{&std::as_const(to)}};
     if (const auto known{c_.coercions_.find(key)}; known != c_.coercions_.end()) {
         return known->second;
     }
@@ -96,12 +96,18 @@ auto conversions::coerces(types::type& from, types::type& to) -> result<bool> {
     return holds;
 }
 
-auto conversions::promised(const types::type& from, const types::type& to) -> bool {
+auto conversions::promised(const types::type& from, types::type& to) -> result<bool> {
     const auto info{comp::bounded_bodies{c_}.stand_in_of(from)};
-    return info && std::ranges::any_of(info->bounds, [&](const auto bound) {
-               const auto as{made_as(*bound)};
-               return as && as->what == kind::COERCES && types::is_same_unqualified(*as->other, to);
-           });
+    if (!info) { return false; }
+    for (const auto bound : info->bounds) {
+        const auto as{made_as(*bound)};
+        if (!as || as->what != kind::COERCES || !types::is_same_unqualified(*as->other, to)) {
+            continue;
+        }
+        // A promised view that only reads isn't one that may write
+        if (TRY(coerces(*as->other, to))) { return true; }
+    }
+    return false;
 }
 
 auto conversions::names_type_of(const types::type& iface, const unit& u) -> bool {

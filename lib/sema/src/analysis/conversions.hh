@@ -34,7 +34,7 @@ class conversions {
     // Whether a `from` becomes a `to` where one is wanted, by the rules every store follows
     [[nodiscard]] auto coerces(types::type& from, types::type& to) -> result<bool>;
     // Whether the bounds of a body being checked say that `from` becomes a `to`
-    [[nodiscard]] auto promised(const types::type& from, const types::type& to) -> bool;
+    [[nodiscard]] auto promised(const types::type& from, types::type& to) -> result<bool>;
     // Whether some type an interface was made from, however deep, is declared in `u`
     [[nodiscard]] auto names_type_of(const types::type& iface, const unit& u) -> bool;
 

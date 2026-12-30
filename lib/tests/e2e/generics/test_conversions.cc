@@ -124,6 +124,9 @@ TEST_CASE("What converts with nothing written is a `From`") {
         {"builtin.Result(u8, Odd)", "u8", true},
         {"builtin.Result(u8, Odd)", "Odd", false},
         {"u8", "builtin.Option(u8)", false},
+        {"void", "void", true},
+        {"[1][]mut u8", "[1][]u8", false},
+        {"[1][]u8", "[1][]mut u8", true},
     }))};
     CAPTURE(type, from);
     CHECK(implements(type, fmt::format("From({})", from)) == holds);
@@ -234,14 +237,14 @@ TEST_CASE("A converted value may borrow what it was made from, with nothing said
 }
 
 TEST_CASE("What owns what it was made from borrows nothing") {
-    CHECK_FALSE(helpers::raised(std::string{VIEWS} + R"(
+    CHECK(helpers::type_check_diags(std::string{VIEWS} + R"(
         pub const main = fn(): i32 {
             let mut out: Own = .{ .n = 0 };
             { let mut b: [2]u8 = .{ 1, 2 }; b[0] = 3; let s: []u8 = b[0..]; out = s.into(); }
             return @intCast(out.n);
         };
-    )",
-                                sema::error::BORROW_OUTLIVED));
+    )")
+              .codes.empty());
 }
 
 TEST_CASE("A bound that names a region says which argument is borrowed") {
@@ -264,7 +267,92 @@ TEST_CASE("A bound that names a region says which argument is borrowed") {
                            args);
     }};
     CHECK(helpers::raised(kept("s, long"), sema::error::BORROW_OUTLIVED));
-    CHECK_FALSE(helpers::raised(kept("long, s"), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::type_check_diags(kept("long, s")).codes.empty());
+}
+
+TEST_CASE("A bound that names a region says nothing of what another bound borrows") {
+    CHECK(helpers::compile_and_run(std::string{VIEWS} + R"(
+        const Tag = fn(comptime S: type): type {
+            return interface { pub const tag = fn(s: S): i32; };
+        };
+        impl<'a> Tag([]'a u8) for View { pub const tag = fn(s: []'a u8): i32 { return @intCast(s.len); }; }
+        const make = fn<'a>(comptime T: type, v: []u8, w: []'a u8): T
+            where T: builtin.From([]u8) + Tag([]'a u8)
+        { _ = T.tag(w); return T.from(v); };
+        pub const main = fn(): i32 { return make(View, "abc", "d").s[0]; };
+    )") == 'a');
+}
+
+TEST_CASE("Only what is written stays apart from what already converts") {
+    constexpr std::string_view box{
+        "const Box = fn(comptime T: type): type { return struct { v: T }; };"};
+    CHECK(helpers::raised(std::string{box} + R"(
+        impl(T: type) builtin.From(Box(T)) for Box(T) {
+            pub const from = fn(b: Box(T)): Box(T) { return b; };
+        }
+        pub const main = fn(): i32 { return 0; };
+    )",
+                          sema::error::ILLEGAL_CONVERSION_IMPL));
+
+    // One for every type isn't for the type itself, which needs none
+    CHECK(helpers::compile_and_run(R"(
+        const Size = struct { n: usize };
+        impl(T: type) builtin.From(T) for Size {
+            pub const from = fn(v: T): Size { _ = v; return .{ .n = @sizeOf(T) }; };
+        }
+        pub const main = fn(): i32 {
+            let four = Size.from(@as(u32, 9));
+            let same = Size.from(four);
+            return @intCast(four.n * 10 + same.n);
+        };
+    )") == 44);
+}
+
+TEST_CASE("An interface of a program's own hides `into` only for the types it is for") {
+    CHECK(helpers::compile_and_run(R"(
+        const Feet = struct { v: u32 };
+        const UserInto = fn(comptime T: type): type { return interface { pub const into = fn(self): T; }; };
+        impl(S: type, T: type) UserInto(T) for S where (S == Feet) {
+            pub const into = fn(self): T { return @intCast(self.v * 2); };
+        }
+        pub const main = fn(): i32 {
+            let n: u8 = 1;
+            let wide: u32 = n.into();
+            let feet: Feet = .{ .v = 4 };
+            let own: i32 = feet.into();
+            return @intCast(i32, wide) * 10 + own;
+        };
+    )") == 18);
+}
+
+TEST_CASE("An interface of a program's own is asked before `Into` where both give the type") {
+    CHECK(helpers::compile_and_run(R"(
+        const UserInto = fn(comptime T: type): type { return interface { pub const into = fn(self): T; }; };
+        impl UserInto(u32) for u8 { pub const into = fn(self): u32 { return self * 10; }; }
+        impl UserInto(bool) for u8 { pub const into = fn(self): bool { return self != 0; }; }
+        pub const main = fn(): i32 {
+            let n: u8 = 4;
+            let own: u32 = n.into();
+            let some: bool = n.into();
+            let std_gives: u64 = n.into();
+            return @intCast(own + std_gives + @intFromBool(some));
+        };
+    )") == 45);
+}
+
+TEST_CASE("A bound that promises a view to read doesn't promise one to write") {
+    const auto given{[](std::string_view wanted) {
+        return fmt::format(R"(
+            const f = fn(comptime S: type, s: S): usize where S: builtin.Coerces([]u8) {{
+                let view: {} = move s;
+                return view.len;
+            }};
+            pub const main = fn(): i32 {{ let s: []u8 = "ab"; return @intCast(f([]u8, s)); }};
+        )",
+                           wanted);
+    }};
+    CHECK(helpers::compile_and_run(given("[]u8")) == 2);
+    CHECK(helpers::raised(given("[]mut u8"), sema::error::TYPE_MISMATCH));
 }
 
 } // namespace ghoti::tests

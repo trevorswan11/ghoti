@@ -168,7 +168,7 @@ TEST_CASE("An impl's parameters may come from the interface it implements") {
     )",
                           sema::error::TYPE_MISMATCH));
     CHECK(helpers::raised(std::string{conversions} + R"(
-        pub const main = fn(): i32 { let x: u8 = 5; let d: u16 = x.into(); return d; };
+        pub const main = fn(): i32 { let x: u8 = 5; let d: bool = x.into(); _ = d; return 0; };
     )",
                           sema::error::NON_CALLABLE_EXPRESSION));
     // A parameter neither the target nor the interface names is still an error
