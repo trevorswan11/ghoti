@@ -54,19 +54,54 @@ TEST_CASE("`?` converts an error with the `From` of the error it returns (#1709)
         pub const main = fn(): i32 { return code(0) + code(1) + code(3); };
     )") == 30 + 40 + 6);
 
-    SECTION("in a closure, an `async fn` and a method") {
+    SECTION("in a closure and a method") {
         CHECK(run(R"(
             const S = struct {
                 n: i32,
                 pub const load = fn(&self): builtin.Result(i32, AppError) { return .ok(read(self.n)?); };
             };
-            const later = async fn(n: i32): builtin.Result(i32, AppError) { return .ok(read(n)?); };
             pub const main = fn(): i32 {
                 let inner = fn(n: i32): builtin.Result(i32, AppError) { return .ok(find(n)?); };
                 let s: S = .{ .n = 0 };
                 return shown(inner(1).unwrap_err()) + shown(s.load().unwrap_err());
             };
         )") == 70);
+    }
+
+    SECTION("in an `async fn`, once what it waits for is ready") {
+        CHECK(run(R"(
+            const nothing = fn(_: ^mut opaque, _: usize): void {};
+            const Once = struct {
+                asked: bool = false,
+                pub const poll = fn(&mut self, _: &mut builtin.Context): builtin.Poll(i32) {
+                    if (self.asked) return .{ .ready = 0 };
+                    self.asked = true;
+                    return .pending;
+                };
+                pub const poll_cancel = fn(&mut self, _: &mut builtin.Context): builtin.Poll(builtin.Option(i32)) {
+                    self.asked = true;
+                    return .{ .ready = .none };
+                };
+            };
+            impl builtin.Future for Once { const Output = i32; }
+            const once = fn(): Once { return .{}; };
+            const later = async fn(): builtin.Result(i32, AppError) { return .ok(read(once().await)?); };
+            pub const main = fn(): i32 {
+                let mut unused = false;
+                let mut cx: builtin.Context = .{
+                    .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut unused), .wake_fn = nothing },
+                };
+                let mut running = later();
+                let mut polls: i32 = 0;
+                loop {
+                    polls += 1;
+                    match (running.poll(&mut cx)) {
+                        .ready(|out|) => return shown(out.unwrap_err()) + polls * 100 + calls * 5,
+                        .pending => {},
+                    }
+                }
+            };
+        )") == 30 + 2 * 100 + 5);
     }
 
     SECTION("at compile time") {
