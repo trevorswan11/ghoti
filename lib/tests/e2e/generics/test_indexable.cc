@@ -217,11 +217,16 @@ TEST_CASE("An item that is move-only stays in what holds it") {
             {
                 let p = pair();
                 for (p) |&x| { n += x.v; }
+                let mut q = pair();
+                q[0].v = 1;
+                let r = &mut q;
+                for (q) |&mut x| { x.v += 1; }
+                for (r) |&mut x| { x.v -= 1; }
                 n = n * 10 + p[1].v;
             }
             return n * 2 + dropped;
         };
-    )") == (32 * 2) + 3);
+    )") == (32 * 2) + 6);
     const std::string_view taken{GENERATE("for (p) |x| { _ = x.v; }", "let x = p[0]; _ = &x;")};
     CAPTURE(taken);
     CHECK_FALSE(
@@ -231,6 +236,36 @@ TEST_CASE("An item that is move-only stays in what holds it") {
                         held,
                         taken))
             .codes.empty());
+}
+
+TEST_CASE("A move-only container is walked where it is, by value of its items or not") {
+    CHECK(run(R"(
+        @[move_only] const Own = struct { l: List };
+        impl builtin.Indexable for Own {
+            const Item = i32;
+            pub const view = fn(&mut? self): []mut? i32 { return self.l.xs[..]; };
+        }
+        const own = fn(): Own { return .{ .l = list() }; };
+        const Holds = struct { o: Own };
+        pub const main = fn(): i32 {
+            let mut n: i32 = 0;
+            let mut a = own();
+            a[0] = 2;
+            for (a, a, 0..) |x, y, _| { n += x * y; }
+            let b = own();
+            for (b) |x| { n += x; }
+            for (own()) |x| { n += x; }
+            let mut h: Holds = .{ .o = own() };
+            h.o[1] = 4;
+            for (h.o) |x| { n += x; }
+            let p = ^mut a;
+            for (*p) |x| { n += x; }
+            return n;
+        };
+    )") == 17 + 6 + 6 + 8 + 7);
+    CHECK(raises("pub const main = fn(): i32 { let mut l: List = undefined; for (l) |&mut x| { x = "
+                 "1; } return l[0]; };",
+                 sema::error::READ_OF_UNDEFINED));
 }
 
 TEST_CASE("What an index gives borrows the value it is of") {

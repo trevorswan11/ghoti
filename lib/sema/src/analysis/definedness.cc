@@ -688,6 +688,8 @@ class definedness {
         const auto iterables{rec.refs_field()};
         const auto slot{std::ranges::find(iterables, iterated)};
         if (slot == iterables.end()) { return stdx::none; }
+        // Its `view` reads the whole of it, however the items are taken
+        if (views(*loop, iterated)) { return load_use::READ; }
 
         using enum ast::type_modifier::modifier;
         for (const auto inst : rec.body_field()) {
@@ -704,6 +706,21 @@ class definedness {
             }
         }
         return load_use::READ;
+    }
+
+    // Whether `loop` walks `iterated` through a `view`, which only borrows it
+    [[nodiscard]] auto views(inst_id loop, ref iterated) const -> bool {
+        auto rec{a_.record(loop)};
+        rec.skip_str().skip_u32();
+        const auto iterables{rec.refs_field()};
+        const auto over{as_inst(iterated)};
+        if (!over || mod_.tag_of(*over) == tag::range) { return false; }
+        for (usize i{0}; i < iterables.size(); ++i) {
+            if (iterables[i] == iterated && a_.viewed_.contains(iteration{a_}.item_at(loop, i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // A builtin that ends the path it is on, which an evaluated body leaves no other trace of
@@ -724,6 +741,7 @@ class definedness {
             // A call runs the closure it calls where it is
             if (t == tag::call && *a_.record(next).ref_field() == made) { return true; }
             if (t == tag::builtin && reads_tag_only(next, made)) { return true; }
+            if (t == tag::for_iter && views(next, made)) { return true; }
             // A test takes only what its captures do, which is judged there
             if ((t == tag::match || t == tag::unwrap_branch) &&
                 *a_.record(next).ref_field() == made) {
@@ -1272,9 +1290,7 @@ class definedness {
             if (borrows || slot >= iterables.size()) { continue; }
             const auto walked{iterables[slot]};
             // One walked through its `view` keeps its items, each of which is copied out of it
-            const auto over{as_inst(walked)};
-            const bool counts{over && mod_.tag_of(*over) == tag::range};
-            if (!counts && a_.viewed_.contains(iteration{a_}.item_at(inst, slot))) {
+            if (views(inst, walked)) {
                 const auto item{a_.type_held(inst_ref(bound))};
                 if (item && move_only_type(*item)) {
                     copy_of(bound, ref{}, *item, capture_by_reference(bound));
