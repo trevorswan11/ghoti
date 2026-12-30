@@ -91,6 +91,13 @@ pub const AllocatorVTable = interface {
 /// made with, as an `Allocator<'self>` does.
 @[allocator] pub const Origin = struct<'r> {};
 
+// Whether a `T` is a slice that memory was allocated as. What frees one takes its whole type, since a
+// sentinel is one more item to free.
+const is_allocation = fn(comptime T: type): bool {
+    const info = @typeInfo(T);
+    return info == .slice and info.slice.is_mut;
+};
+
 /// The standard memory allocation interface.
 ///
 /// Resizing or remapping to length 0 frees the allocation instead of passing
@@ -295,7 +302,7 @@ pub const AllocatorVTable = interface {
     /// Free an array allocated with `alloc`.
     /// If memory has length 0, free is a no-op.
     /// To free a single item, see `destroy`.
-    pub const free = fn(self, @[releases] mem: []mut auto): void {
+    pub const free = fn(self, @[releases] mem: auto): void where (is_allocation(@TypeOf(mem))) {
         return self.free_with_ret_addr(mem, @returnAddress());
     };
 
@@ -303,7 +310,8 @@ pub const AllocatorVTable = interface {
     ///
     /// For sentinel-terminated slices (such as from `dupeZ`), the terminator is
     /// included in the freed size so the vtable sees the originally allocated length.
-    pub const free_with_ret_addr = fn(self, @[releases] mem: []mut auto, ret_addr: usize): void {
+    pub const free_with_ret_addr = fn(self, @[releases] mem: auto, ret_addr: usize): void where
+        (is_allocation(@TypeOf(mem))) {
         const info = @typeInfo(@TypeOf(mem));
         const T = info.slice.child;
         const sentinel_len: usize = if comptime (info.slice.sentinel) 1uz else 0uz;
@@ -332,9 +340,9 @@ pub const AllocatorVTable = interface {
     /// items would drop what the memory held before.
     pub const resize = fn(
         self,
-        @[releases(.on_success)] mem: []mut auto,
+        @[releases(.on_success)] mem: auto,
         new_len: usize,
-    ): std.Option([]mut std.meta.Elem(@TypeOf(mem))) {
+    ): std.Option([]mut std.meta.Elem(@TypeOf(mem))) where (is_allocation(@TypeOf(mem))) {
         const T = std.meta.Elem(@TypeOf(mem));
         comptime require_plain(T);
         let ret_addr = @returnAddress();
@@ -376,9 +384,9 @@ pub const AllocatorVTable = interface {
     /// items would drop what the memory held before.
     pub const remap = fn(
         self,
-        @[releases(.on_success)] mem: []mut auto,
+        @[releases(.on_success)] mem: auto,
         new_len: usize,
-    ): std.Option([]mut std.meta.Elem(@TypeOf(mem))) {
+    ): std.Option([]mut std.meta.Elem(@TypeOf(mem))) where (is_allocation(@TypeOf(mem))) {
         comptime require_plain(std.meta.Elem(@TypeOf(mem)));
         return self.remap_with_ret_addr(mem, new_len, @returnAddress());
     };
@@ -388,10 +396,10 @@ pub const AllocatorVTable = interface {
     /// It takes any item, for a container that writes the new ones through a raw pointer.
     pub const remap_with_ret_addr = fn(
         self,
-        @[releases(.on_success)] mem: []mut auto,
+        @[releases(.on_success)] mem: auto,
         new_len: usize,
         ret_addr: usize,
-    ): std.Option([]mut std.meta.Elem(@TypeOf(mem))) {
+    ): std.Option([]mut std.meta.Elem(@TypeOf(mem))) where (is_allocation(@TypeOf(mem))) {
         const T = std.meta.Elem(@TypeOf(mem));
         if (new_len == 0uz) {
             let empty = @sliceFromPtr(mem.ptr, 0uz);
@@ -425,9 +433,10 @@ pub const AllocatorVTable = interface {
     /// This function only fails on out-of-memory conditions.
     pub const realloc = fn(
         self,
-        @[releases(.on_success)] mem: []mut auto,
+        @[releases(.on_success)] mem: auto,
         new_len: usize,
-    ): std.Result([]mut std.meta.Elem(@TypeOf(mem)), AllocError) {
+    ): std.Result([]mut std.meta.Elem(@TypeOf(mem)), AllocError) where
+        (is_allocation(@TypeOf(mem))) {
         return self.realloc_with_ret_addr(mem, new_len, @returnAddress());
     };
 
@@ -435,10 +444,11 @@ pub const AllocatorVTable = interface {
     /// every underlying `remap`, `alloc`, and `free`.
     pub const realloc_with_ret_addr = fn(
         self,
-        @[releases(.on_success)] mem: []mut auto,
+        @[releases(.on_success)] mem: auto,
         new_len: usize,
         ret_addr: usize,
-    ): std.Result([]mut std.meta.Elem(@TypeOf(mem)), AllocError) {
+    ): std.Result([]mut std.meta.Elem(@TypeOf(mem)), AllocError) where
+        (is_allocation(@TypeOf(mem))) {
         const T = std.meta.Elem(@TypeOf(mem));
         comptime require_plain(T);
         if (mem.len == 0uz) {

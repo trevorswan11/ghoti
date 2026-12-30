@@ -425,7 +425,7 @@ auto bounded_bodies::check_bounded_body(generic_fn& g, bool judged) -> result<vo
 
         // `&auto` takes a reference to a stand-in, which its bounds are about
         if (is_auto_pattern(m, type_body)) {
-            auto&      pattern{*TRY(sig.signature_type(type_body, m.src_of(param)))};
+            auto&      pattern{*TRY(sig.pattern_type(type_body, m.src_of(param)))};
             auto&      stand_in{comp::bounded_bodies{a_.comp_}.make_stand_in(
                 *g.owner, fmt::format("Child(@TypeOf({}))", name), generic)};
             const auto type{comp::generics{a_.comp_}.pattern_over(pattern, stand_in)};

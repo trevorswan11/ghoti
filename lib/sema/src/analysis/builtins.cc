@@ -26,6 +26,7 @@
 #include "dyn.hh"
 #include "entry.hh"
 #include "generators.hh"
+#include "generics.hh"
 #include "gir/checks.hh"
 #include "gir/entry.hh"
 #include "gir/function.hh"
@@ -2186,6 +2187,24 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
                             sema::error::COMPTIME_EVALUATION_FAILED,
                             fmt::format("'@Vector' needs a compile-time-known {}", what));
     }};
+
+    // `@Vector(auto, auto)` takes the lanes of what it is given
+    if (reads_pattern_ && args.size() == 2) {
+        const auto lanes{TRY(resolve(args[0], src))};
+        const auto of{TRY(resolve(args[1], src))};
+        const auto is_auto{[&](const operand& op) {
+            const auto known{comptime_value(op)};
+            return known && pool.is_type(*known) &&
+                   comp::generics::holds_auto(pool.type_at(*known));
+        }};
+        if (is_auto(lanes) || is_auto(of)) {
+            const auto count{is_auto(lanes)
+                                 ? types::element_count::any()
+                                 : TRY(type_checks{*this}.array_length(args[0], arg_src(0)))};
+            return interned_type(
+                ctx.get_vector(types::mut::CONSTANT, count, *TRY(denoted_type(of, arg_src(1)))));
+        }
+    }
 
     stdx::option<big_int>      len;
     stdx::option<types::type&> lane;

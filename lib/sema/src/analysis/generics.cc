@@ -62,6 +62,7 @@
 #include "types/names.hh"
 #include "types/numbers.hh"
 #include "types/type.hh"
+#include "types/vectors.hh"
 #include "where.hh"
 
 namespace ghoti::sema::analysis {
@@ -127,13 +128,9 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
     return (rec.u32_field() & flags::IMPL_FN) != 0;
 }
 
-// Whether a type spells `auto` behind pointers, references, slices or arrays
+// Whether a type spells `auto` in any part of it
 [[nodiscard]] auto holds_auto(const types::type& t) -> bool {
-    if (t.get_kind() == types::type_kind::AUTO) { return true; }
-    if (const auto arr{t.get_data().as_opt<types::array>()}) { return holds_auto(arr->underlying); }
-
-    const auto leaf{element_of(t)};
-    return leaf && holds_auto(*leaf);
+    return comp::generics::holds_auto(t);
 }
 
 // The type an `auto` pattern takes from an argument's type, none when they don't fit
@@ -150,12 +147,59 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
 
     // `[n]auto` takes the argument's element type, its length still checked by the coercion
     const auto given_array{given.get_data().as_opt<types::array>()};
+    const auto count{[](const types::element_count& want, const types::element_count& have) {
+        return want.is_any() ? have : want;
+    }};
     if (const auto arr{declared.get_data().as_opt<types::array>()}) {
-        if (!given_array) { return declared; }
+        if (!given_array) { return stdx::none; }
         const auto elem{match_auto(comp, arr->underlying, given_array->underlying)};
         if (!elem) { return stdx::none; }
-        return ctx.get_array(
-            declared.get_key().get_mut(), given_array->null_terminated, arr->len, *elem);
+        return ctx.get_array(declared.get_key().get_mut(),
+                             arr->null_terminated,
+                             count(arr->len, given_array->len),
+                             *elem);
+    }
+    if (const auto vec{declared.get_data().as_opt<types::vector>()}) {
+        const auto given_vec{types::vector_of(given)};
+        if (!given_vec) { return stdx::none; }
+        const auto lane{match_auto(comp, vec->underlying, given_vec->underlying)};
+        if (!lane) { return stdx::none; }
+        return ctx.get_vector(
+            declared.get_key().get_mut(), count(vec->len, given_vec->len), ctx.as_lane(*lane));
+    }
+
+    // A tuple and a function match part by part
+    if (const auto tuple{types::tuple_of(declared)}) {
+        const auto given_tuple{types::tuple_of(given)};
+        if (!given_tuple || given_tuple->fields.size() != tuple->fields.size() ||
+            given_tuple->is_c_abi != tuple->is_c_abi) {
+            return stdx::none;
+        }
+        std::vector<gsl::not_null<types::type*>> parts;
+        for (usize i{0}; i < tuple->fields.size(); ++i) {
+            const auto part{match_auto(comp, tuple->type_at(i), given_tuple->type_at(i))};
+            if (!part) { return stdx::none; }
+            parts.emplace_back(part.raw());
+        }
+        return ctx.get_tuple(parts, tuple->is_c_abi);
+    }
+    if (const auto fn{declared.get_data().as_opt<types::function>()}) {
+        const auto closure{given.get_data().as_opt<types::closure_t>()};
+        const auto given_fn{
+            (closure ? closure->signature : given).get_data().as_opt<types::function>()};
+        if (!given_fn || given_fn->params.size() != fn->params.size() ||
+            given_fn->is_variadic != fn->is_variadic) {
+            return stdx::none;
+        }
+        const auto params{ctx.pool.get_many_unsafe(fn->params.size())};
+        for (usize i{0}; i < fn->params.size(); ++i) {
+            const auto param{match_auto(comp, *fn->params[i], *given_fn->params[i])};
+            if (!param) { return stdx::none; }
+            params[i] = param.raw();
+        }
+        const auto returned{match_auto(comp, fn->return_type, given_fn->return_type)};
+        if (!returned) { return stdx::none; }
+        return ctx.get_function(params, *returned, fn->is_variadic, fn->conv, fn->erased);
     }
 
     // `mut?` takes the argument's own mutability, any other modifier keeps the declared one
@@ -178,14 +222,14 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
         const auto elem{match_auto(comp, leaf, *held)};
         if (!elem) { return stdx::none; }
 
-        // The pattern takes the argument's sentinel too
+        // Only `[:0]auto` asks for a sentinel, which a plain slice doesn't have
         const bool given_sentinel{given_slice ? given_slice->null_terminated
                                               : array->null_terminated};
+        if (slice->null_terminated && !given_sentinel) { return stdx::none; }
         // `mut?` takes the slice's own mutability, not the reference's
         const auto slice_mut{reads_through && declared.is_poly() ? through->get_key().get_mut()
                                                                  : mut};
-        return ctx.get_slice(
-            slice_mut, slice->null_terminated || given_sentinel, *elem, slice->alignment);
+        return ctx.get_slice(slice_mut, slice->null_terminated, *elem, slice->alignment);
     }
 
     const auto given_leaf{element_of(given)};
@@ -213,6 +257,7 @@ constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` patte
     // A body written for `mut?` holds for either, so the check takes the one allowing more
     const auto mut{pattern.is_poly() ? types::mut::MUTABLE : pattern.get_key().get_mut()};
     if (const auto arr{data.as_opt<types::array>()}) {
+        if (arr->len.is_any()) { return stdx::none; }
         return ctx.get_array(mut, arr->null_terminated, arr->len, *inner);
     }
     if (const auto slice{data.as_opt<types::slice>()}) {
@@ -279,12 +324,33 @@ namespace {
             const auto args{rec.refs_field()};
             return std::ranges::any_of(args, [&](ref arg) { return spells_auto(m, arg); });
         }
-        if (t != tag::ptr_type && t != tag::ref_type && t != tag::slice_type &&
-            t != tag::array_type && t != tag::ptr_type_aligned && t != tag::slice_type_aligned) {
+        const auto any_spells{[&](gsl::span<const ref> parts) {
+            return std::ranges::any_of(parts, [&](ref part) { return spells_auto(m, part); });
+        }};
+        if (t == tag::tuple_type) { return any_spells(rec.refs_field()); }
+        if (t == tag::builtin) {
+            const auto which{static_cast<syntax::builtin_t>(rec.u32_field())};
+            return which == syntax::builtin_t::VECTOR && any_spells(rec.refs_field());
+        }
+        if (t == tag::fn_type) {
+            const auto params{rec.refs_field()};
+            for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_str(); }
+            const auto ret{*rec.ref_field()};
+            rec.skip_u32();
+            // An `impl Fn(...)` has its own way to take what it is given
+            return (rec.u32_field() & flags::IMPL_FN) == 0 &&
+                   (any_spells(params) || spells_auto(m, ret));
+        }
+        // `^auto` among a constructor's arguments is written as an address is
+        if (t != tag::ptr_type && t != tag::ref_type && t != tag::ref_of && t != tag::address_of &&
+            t != tag::slice_type && t != tag::array_type && t != tag::ptr_type_aligned &&
+            t != tag::slice_type_aligned) {
             return false;
         }
 
-        if (t == tag::array_type) { rec.skip_ref(); }
+        if (t == tag::array_type) {
+            if (const auto len{rec.ref_field()}; len && spells_auto(m, *len)) { return true; }
+        }
         at = *rec.ref_field();
     }
 
@@ -302,6 +368,27 @@ auto instance_key_hash::operator()(const instance_key& key) const noexcept -> u6
     stdx::hasher h{static_cast<u64>(std::bit_cast<uptr>(key.fn.get()))};
     for (const auto arg : key.args) { h.combine(std::to_underlying(arg)); }
     return h.finalize();
+}
+
+auto comp::generics::holds_auto(const types::type& t) -> bool {
+    if (t.get_kind() == types::type_kind::AUTO) { return true; }
+    const auto& data{t.get_data()};
+    if (const auto arr{data.as_opt<types::array>()}) {
+        return arr->len.is_any() || holds_auto(arr->underlying);
+    }
+    if (const auto vec{data.as_opt<types::vector>()}) {
+        return vec->len.is_any() || holds_auto(vec->underlying);
+    }
+    if (const auto tuple{types::tuple_of(t)}) {
+        return std::ranges::any_of(tuple->fields,
+                                   [](const auto& f) { return f && holds_auto(*f); });
+    }
+    if (const auto fn{data.as_opt<types::function>()}) {
+        return holds_auto(fn->return_type) ||
+               std::ranges::any_of(fn->params, [](const auto& p) { return holds_auto(*p); });
+    }
+    const auto leaf{element_of(t)};
+    return leaf && holds_auto(*leaf);
 }
 
 auto comp::generics::is_generic(const unit& u, inst_id func) -> bool {
@@ -820,7 +907,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             const bool                 untyped{type_body.empty() ||
                                                written_type(m, type_body) == well_known::auto_type};
             stdx::option<types::type&> declared;
-            if (!untyped) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
+            if (!untyped) { declared.emplace(*TRY(sig.pattern_type(type_body, param_src))); }
 
             // A `comptime` pack binds each argument's value, like a run of `comptime x: auto`
             if ((param_flags & flags::PARAM_COMPTIME) != 0) {
@@ -860,7 +947,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             std::vector<gsl::not_null<types::type*>> element_types;
             for (usize j{i}; j < args.size(); ++j) {
                 // A `void` value is passed like any other
-                auto& type{declared ? *declared
+                auto& type{declared && holds_auto(*declared)
+                               ? *TRY(matched_type(*declared, args[j].value, src))
+                           : declared ? *declared
                            : is_aggregate_literal(args[j].value)
                                ? *TRY(initializers{*this}.literal_type(
                                      args[j].value.as<anon_init>().inst, src))
@@ -907,7 +996,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         const bool                 is_auto{written_type(m, type_body) == well_known::auto_type ||
                                            is_impl_fn(m, type_body)};
         stdx::option<types::type&> declared;
-        if (!is_auto) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
+        if (!is_auto) { declared.emplace(*TRY(sig.pattern_type(type_body, param_src))); }
 
         // Several impls' methods are the one with the signature the parameter asks for
         const auto pick_for{[&](const types::type& pattern) -> result<void> {
@@ -1827,7 +1916,7 @@ auto analyzer::check_bound(analyzer&         sig,
             const bool untyped{type_body.empty() ||
                                written_type(m, type_body) == well_known::auto_type};
             exact = untyped ? type
-                            : auto_part(*TRY(sig.signature_type(type_body, m.src_of(param))), type);
+                            : auto_part(*TRY(sig.pattern_type(type_body, m.src_of(param))), type);
         }
         auto& leaf{exact ? *exact : pointee};
         if (TRY(comp::conformance{comp_}.implements(leaf, iface))) {

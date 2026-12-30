@@ -2768,3 +2768,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - The type comes from a binding, an argument, a return, a field, a branch, arithmetic or a condition, as it does for `@intCast(x)`, and through `?` and `!`
     - A first argument that is a type means they were written, so existing calls keep their meaning
     - `x.try_into()?` picks the impl whose result unwraps to the type it is used as
+- `auto` may stand for any part of a parameter's type: `[][]auto`, `[2][2]auto`, `[auto]u8` for any length, `@Vector(4, auto)`, `@Vector(auto, u8)`, `struct { auto, u8 }`, `fn(x: auto): bool`, `fn(x: u8): auto` and `Box(^auto)` were errors, as was every call of a function with a `xs: []auto...`
+- Breaking: `[]auto` takes a `[]T` whatever it is given, and `[3]auto` a `[3]T`. They took the argument's sentinel, so `"hi"` made `@TypeOf(xs)` a `[:0]u8`. `[:0]auto` still asks for one, and refuses a slice without it. A function that frees what it's given takes `auto`, as `Allocator.free` does now, since a sentinel is one more item to free

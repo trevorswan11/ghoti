@@ -127,12 +127,12 @@ TEST_CASE("a slice `auto` pattern reads through a reference to a slice, as a `[]
     )") == 9 + 2 + 3);
 }
 
-TEST_CASE("a slice `auto` pattern keeps the argument's sentinel") {
+TEST_CASE("a slice `auto` pattern drops the argument's sentinel unless it asks for one (#1729)") {
     const auto outcome{helpers::check_source(R"(
-        const kept = fn(xs: []mut auto): void {
+        const kept = fn(xs: [:0]mut auto): void {
             if comptime (!@typeInfo(@TypeOf(xs)).slice.sentinel) { @compileError("lost"); }
         };
-        const kept_const = fn(xs: []auto): void {
+        const kept_const = fn(xs: [:0]auto): void {
             if comptime (!@typeInfo(@TypeOf(xs)).slice.sentinel) { @compileError("lost"); }
         };
         const none = fn(xs: []mut auto): void {
@@ -142,6 +142,7 @@ TEST_CASE("a slice `auto` pattern keeps the argument's sentinel") {
             kept(z);
             kept_const(z);
             none(plain);
+            none(z);
         };
     )")};
     CHECK(outcome.built);

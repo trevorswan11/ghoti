@@ -320,9 +320,25 @@ TEST_CASE("The mark goes on a method, or on what is still the caller's") {
                  "const f = fn(@[invalidates] xs: auto...): void { _ = xs; }; pub const g = fn(): "
                  "void { f(1, 2); };",
                  "const f = fn(@[releases] xs: auto...): void { _ = xs; }; pub const g = fn(x: "
-                 "&i32): void { f(x); };")};
+                 "&i32): void { f(x); };",
+                 // What an `auto` is shows at the call
+                 "const f = fn(@[releases] x: auto): void { _ = x; }; pub const g = fn(): void { "
+                 "f(1i32); };")};
     CAPTURE(source);
     CHECK(helpers::raised(source, error::ILLEGAL_ATTRIBUTE));
+}
+
+TEST_CASE("An `auto` parameter may be marked, for what it is given (#1729)") {
+    const std::string_view source{R"(
+        const f = fn(@[releases] xs: auto): void { _ = xs.len; };
+        pub const g = fn(xs: []mut u8): u8 { let s = xs[0..1]; f(xs); return s[0]; };
+    )"};
+    CHECK(helpers::raised(source, error::BORROW_OUTLIVED));
+    CHECK_FALSE(helpers::raised(R"(
+        const f = fn(@[releases] xs: auto): void { _ = xs.len; };
+        pub const g = fn(xs: []mut u8): void { f(xs); };
+    )",
+                                error::ILLEGAL_ATTRIBUTE));
 }
 
 TEST_CASE("A marked pack ends borrows of what it can change, beside what it can't") {

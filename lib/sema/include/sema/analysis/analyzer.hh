@@ -225,6 +225,9 @@ class analyzer {
     [[nodiscard]] auto eval_call(gsl::span<const ip::index> args) -> result<operand>;
     [[nodiscard]] auto eval_type(gsl::span<const inst_id> body, const source& src)
         -> result<gsl::not_null<types::type*>>;
+    // A parameter's type, where `auto` may stand for any part of what it is given
+    [[nodiscard]] auto pattern_type(gsl::span<const inst_id> body, const source& src)
+        -> result<gsl::not_null<types::type*>>;
     // A parameter or return type, which may ask a runtime parameter's type but not its value
     [[nodiscard]] auto signature_type(gsl::span<const inst_id> body, const source& src)
         -> result<gsl::not_null<types::type*>>;
@@ -1895,6 +1898,8 @@ class analyzer {
     bool receiver_first_{false};
     // The next call's arguments as written, which a mismatch's fix edits
     gsl::span<const ref> written_args_;
+    // Whether the type being read is a parameter's, which may hold `auto`
+    bool reads_pattern_{false};
     // Calls waiting for the type that gives the arguments they left out
     std::vector<waiting_call> waiting_calls_;
     // The call whose use compile time looks ahead for, and the type it is used as

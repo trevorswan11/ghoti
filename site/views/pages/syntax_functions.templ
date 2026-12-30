@@ -270,6 +270,8 @@ let state = new(); // new writes state directly` }
 				<li><code>{ "x: &auto" }</code> takes a <code>{ "&T" }</code> (or a <code>{ "&mut T" }</code>, viewed as constant) and binds <code>T</code>; a plain <code>T</code> value is an error, like it is for a <code>{ "&T" }</code> parameter</li>
 				<li><code>{ "&mut auto" }</code> and <code>{ "^mut auto" }</code> need a mutable argument, <code>{ "[]mut auto" }</code> mutable elements, and <code>{ "[3]auto" }</code> an array of exactly that length</li>
 				<li>Like a <code>{ "[]T" }</code> parameter, <code>{ "[]auto" }</code> also takes an array or a reference to one (<code>{ "sum(arr)" }</code>, <code>{ "sum(&arr)" }</code>), viewing the original elements</li>
+				<li><code>{ "[]auto" }</code> gives a plain <code>{ "[]T" }</code> even for <code>{ "\"hi\"" }</code>, so <code>{ "fn(a: []auto, b: @TypeOf(a))" }</code> takes a literal on either side. <code>{ "[:0]auto" }</code> takes only what has a sentinel, and keeps it</li>
+				<li>Any other part of a type may be <code>auto</code> too: a length in <code>{ "[auto]u8" }</code>, lanes in <code>{ "@Vector(auto, f32)" }</code>, a tuple's element in <code>{ "struct { auto, u8 }" }</code>, and a parameter or result in <code>{ "fn(x: auto): bool" }</code></li>
 				<li><code>{ "mut?" }</code> takes the argument's own mutability, and levels nest (<code>{ "&[]auto" }</code>, <code>{ "^^auto" }</code>)</li>
 				<li><code>impl I</code> works in the same positions, checking <code>I</code> against what <code>auto</code> bound to (<code>{ "xs: []impl Area" }</code>)</li>
 			</ul>
