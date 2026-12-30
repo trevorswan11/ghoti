@@ -3,6 +3,7 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_message.hpp>
@@ -14,6 +15,7 @@
 #include "codegen/llvm_scope.hh"
 #include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/completion_context.hh"
+#include "driver/cmd/lsp/hover.hh"
 #include "driver/cmd/lsp/import_completion.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/navigation.hh"
@@ -221,6 +223,77 @@ TEST_CASE("A name a dependency declares is offered through the dependency's name
     const auto answer = UNWRAP(labeled(offered, "answer"));
     CHECK(answer.value("insertText", "") == "common.answer");
     CHECK(answer.member("additionalTextEdits")[0].value("newText", "") == "import common;\n");
+}
+
+TEST_CASE("The editor follows, offers and writes `import package;`") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"lsp_import_package"};
+    dir.write("app/ghoti.gh", manifest_of("app", LIBRARY));
+    dir.write("app/lib.gh", "pub(package) import util;\npub const depth = 3;\n");
+    dir.write("app/util/mod.gh", "pub const clamped = fn(x: i32): i32 { return x; };\n");
+    dir.write("app/geo/deep/near.gh", "pub const nearby = 1;\n");
+    constexpr std::string_view source{
+        "import package;\npub const two = package.util.clamped(package.depth);\n"};
+    dir.write("app/geo/deep/one.gh", source);
+    dir.write("app/geo/deep/two.gh", "");
+
+    const auto          loaded{lsp::with_packages({}, dir.path / "app", {}, true)};
+    mod::overlay_loader loader;
+    // Neither is saved: a name the root gains, and a file that has yet to import it
+    const auto                 two{dir.path / "app/geo/deep/two.gh"};
+    constexpr std::string_view typed{"pub const a = clam;\npub const b = near;\n"};
+    REQUIRE(loader.add(two, std::string{typed}));
+    REQUIRE(loader.add(dir.path / "app/lib.gh",
+                       "pub(package) import util;\npub const added = 1;\npub const depth = 3;\n"));
+
+    lsp::analysis_session session{loader, std::cerr, stdx::none, loaded.config};
+    const auto            one{dir.path / "app/geo/deep/one.gh"};
+    const std::array      roots{one, two, dir.path / "app/geo/deep/near.gh"};
+    CHECK(session.analyze_all(roots).empty());
+    const auto& manager{session.get_manager()};
+    const auto  module{UNWRAP(session.analyze(one))};
+    CHECK(module->is_ok());
+
+    const auto from_import{UNWRAP(lsp::definition_target_at(manager, *module, {0, 9}))};
+    CHECK(from_import.name.path.filename() == "lib.gh");
+    const auto from_use{UNWRAP(lsp::definition_target_at(manager, *module, {1, 32}))};
+    CHECK(from_use.name.path.parent_path().filename() == "util");
+    // Where the unsaved text has it
+    const auto depth{UNWRAP(lsp::definition_target_at(manager, *module, {1, 47}))};
+    CHECK(depth.name.span.start.line == 2);
+    CHECK(lsp::hover_at({.manager = &manager, .ctx = &session.get_ctx()}, *module, {0, 9}));
+
+    CHECK(labeled(lsp::import_name_completions(manager, *module), "package"));
+
+    const auto writing{UNWRAP(session.analyze(two))};
+    const auto offered =
+        lsp::importable_completions(manager, *writing, lsp::completion_context_at(typed, {0, 18}));
+    INFO(offered.dump());
+    const auto clamped = UNWRAP(labeled(offered, "clamped"));
+    CHECK(clamped.value("insertText", "") == "package.util.clamped");
+    CHECK(clamped.member("additionalTextEdits")[0].value("newText", "") == "import package;\n");
+    // A file beside this one is still imported from there
+    const auto beside =
+        lsp::importable_completions(manager, *writing, lsp::completion_context_at(typed, {1, 18}));
+    const auto nearby = UNWRAP(labeled(beside, "nearby"));
+    CHECK(nearby.value("insertText", "") == "near.nearby");
+}
+
+TEST_CASE("The editor offers no `import package;` where there is none to import") {
+    const tempdir dir{"lsp_no_package"};
+    dir.write("ghoti.gh", manifest_of("app", LIBRARY));
+    dir.write("lib.gh", "pub const a = 1;\n");
+    dir.write("loose/ghoti.gh", manifest_of("tests", ""));
+    dir.write("loose/one.gh", "pub const a = 1;\n");
+    for (const auto& [folder, file] : {std::pair{".", "ghoti.gh"}, std::pair{"loose", "one.gh"}}) {
+        const auto            loaded{lsp::with_packages({}, dir.path / folder, {}, true)};
+        mod::overlay_loader   loader;
+        lsp::analysis_session session{loader, std::cerr, stdx::none, loaded.config};
+        const auto            module{UNWRAP(session.analyze(dir.path / folder / file))};
+        CAPTURE(file);
+        CHECK_FALSE(
+            labeled(lsp::import_name_completions(session.get_manager(), *module), "package"));
+    }
 }
 
 TEST_CASE("ghoti lsp reads the workspace's manifest, and again when it changes on disk") {

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <condition_variable>
 #include <filesystem>
+#include <iterator>
 #include <mutex>
 #include <ostream>
 #include <stop_token>
@@ -187,8 +188,18 @@ auto module_manager::set_packages(std::vector<package_scope> packages) -> void {
         for (auto& [name, path] : each.imports) {
             if (auto normalized{loader_.normalize(path)}) { path = std::move(*normalized); }
         }
-        for (auto& path : each.root_files) {
-            if (auto normalized{loader_.normalize(path)}) { path = std::move(*normalized); }
+        for (auto* paths : {&each.root_files, &each.read_before}) {
+            for (auto& path : *paths) {
+                if (auto normalized{loader_.normalize(path)}) { path = std::move(*normalized); }
+            }
+        }
+        if (each.root_file) {
+            if (auto normalized{loader_.normalize(*each.root_file)}) {
+                each.root_file = std::move(*normalized);
+            }
+        }
+        for (auto& folder : each.folders) {
+            folder = std::filesystem::weakly_canonical(folder, ec);
         }
     }
 }
@@ -206,10 +217,16 @@ auto module_manager::package_of(const std::filesystem::path& path) const
     }};
 
     stdx::option<const package_scope&> innermost;
+    usize                              depth{0};
+    const auto consider{[&](const package_scope& scope, const std::filesystem::path& folder) {
+        const auto length{folder.native().size()};
+        if ((innermost && length <= depth) || !holds(folder)) { return; }
+        innermost.emplace(scope);
+        depth = length;
+    }};
     for (const auto& each : packages_) {
-        const bool deeper{!innermost ||
-                          each.root.native().size() > innermost->root.native().size()};
-        if (deeper && holds(each.root)) { innermost.emplace(each); }
+        consider(each, each.root);
+        for (const auto& folder : each.folders) { consider(each, folder); }
     }
     if (!innermost && parent_) { return std::as_const(*parent_).package_of(path); }
     return innermost;
@@ -250,6 +267,49 @@ auto module_manager::library_folder(const std::filesystem::path& path) const
         folder = std::move(above);
     }
     return folder;
+}
+
+auto module_manager::library_root(const std::filesystem::path& folder) const
+    -> stdx::option<std::filesystem::path> {
+    stdx::option<std::filesystem::path> root;
+    for (stdx::option<const module_manager&> layer{*this}; layer; layer = layer->parent_) {
+        for (const auto& [name, path] : layer->module_lut_) {
+            if (path.parent_path() != folder || (root && *root == path)) { continue; }
+            if (path.filename() == path_utils::DIRECTORY_MODULE) { return path; }
+            // Two libraries side by side are each a root of the folder, so neither is
+            if (root) { return stdx::none; }
+            root.emplace(path);
+        }
+    }
+    return root;
+}
+
+auto module_manager::package_root(const std::filesystem::path& importer_dir) const
+    -> stdx::result<std::filesystem::path, diagnostic> {
+    const auto refuse{[&](std::string message) {
+        if (directory_module(PACKAGE_IMPORT, importer_dir)) {
+            fmt::format_to(std::back_inserter(message),
+                           "; the folder beside this file is imported as \"{0}/{1}\"",
+                           PACKAGE_IMPORT,
+                           path_utils::DIRECTORY_MODULE);
+        }
+        return make_mod_err(std::move(message), error::NO_PACKAGE_ROOT);
+    }};
+    if (const auto scope{package_of(importer_dir)}) {
+        if (scope->root_file) { return *scope->root_file; }
+        return refuse(scope->no_root_file);
+    }
+    const auto folder{library_folder(importer_dir / path_utils::DIRECTORY_MODULE)};
+    if (!folder) {
+        return refuse(fmt::format("'import {};' gives the root of the package a file is in, and "
+                                  "this file is in none: there is no 'ghoti.gh' at or above it",
+                                  PACKAGE_IMPORT));
+    }
+    if (auto root{library_root(*folder)}) { return std::move(*root); }
+    return refuse(fmt::format("Several libraries have their root in '{}', so there is no one "
+                              "file for 'import {};' to give",
+                              folder->generic_string(),
+                              PACKAGE_IMPORT));
 }
 
 auto module_manager::module_folder(const std::filesystem::path& path) const
@@ -296,7 +356,12 @@ auto module_manager::looks_beside_first(std::string_view             name,
 auto module_manager::hidden_module(std::string_view             name,
                                    const std::filesystem::path& importer_dir) const
     -> stdx::option<std::filesystem::path> {
-    const auto library{named_library(name, importer_dir)};
+    stdx::option<std::filesystem::path> library;
+    if (name == PACKAGE_IMPORT) {
+        if (auto root{package_root(importer_dir)}) { library.emplace(std::move(*root)); }
+    } else if (const auto named{named_library(name, importer_dir)}) {
+        library.emplace(*named);
+    }
     if (!library || looks_beside_first(name, importer_dir)) { return stdx::none; }
     auto beside{directory_module(name, importer_dir)};
     if (beside && *beside == *library) { return stdx::none; }
@@ -307,6 +372,7 @@ auto module_manager::try_get_library_module(std::string_view             name,
                                             const std::filesystem::path& importer_dir)
     -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
     PROFILE_FUNCTION();
+    if (name == PACKAGE_IMPORT) { return try_get(TRY(package_root(importer_dir))); }
     const bool beside_first{looks_beside_first(name, importer_dir)};
     if (beside_first) {
         if (const auto beside{directory_module(name, importer_dir)}) { return try_get(*beside); }
@@ -359,18 +425,27 @@ auto module_manager::find_loaded_c_header(const std::filesystem::path& header,
     return stdx::none;
 }
 
-auto module_manager::try_get_import(const ast::AST&              ast,
-                                    const ast::import_stmt&      import,
-                                    const std::filesystem::path& parent_path)
+auto module_manager::try_get_import(const module_t& from, const ast::import_stmt& import)
     -> stdx::result<gsl::not_null<module_t*>, diagnostic> {
+    const auto& ast{from.ast};
+    const auto& parent_path{from.parent_path};
     if (const auto file{ast.get_as_opt<ast::string_expr>(import.payload)}) {
         if (import.is_c_header) {
             return try_get_c_header_module(file->value, parent_path, import.library(ast));
         }
         return try_get_file_module(file->value, parent_path);
     }
-    return try_get_library_module(ast.get_as<ast::identifier_expr>(import.payload).name,
-                                  parent_path);
+    const auto name{ast.get_as<ast::identifier_expr>(import.payload).name};
+    if (name == PACKAGE_IMPORT) {
+        const auto scope{package_of(from.path)};
+        if (scope && std::ranges::contains(scope->read_before, from.path)) {
+            return make_mod_err(
+                fmt::format("'{}' is read before its package is built, so it can't import it",
+                            from.path.filename().string()),
+                error::NO_PACKAGE_ROOT);
+        }
+    }
+    return try_get_library_module(name, parent_path);
 }
 
 auto module_manager::library_path(std::string_view name) const
@@ -428,6 +503,10 @@ auto module_manager::find_loaded_library_module(std::string_view name) const
 auto module_manager::find_loaded_library_module(std::string_view             name,
                                                 const std::filesystem::path& importer_dir) const
     -> stdx::option<const module_t&> {
+    if (name == PACKAGE_IMPORT) {
+        const auto root{package_root(importer_dir)};
+        return root ? find_loaded(*root) : stdx::none;
+    }
     const bool beside_first{looks_beside_first(name, importer_dir)};
     if (const auto library{beside_first ? stdx::none : named_library(name, importer_dir)}) {
         return find_loaded(*library);
@@ -447,6 +526,12 @@ auto module_manager::in_library(std::string_view name, const std::filesystem::pa
 auto module_manager::add_library_module(std::string_view name, const std::filesystem::path& path)
     -> stdx::result<void, diagnostic> {
     PROFILE_FUNCTION();
+    if (name == PACKAGE_IMPORT) {
+        return make_mod_err(fmt::format("'import {0};' always gives a file its own package, so no "
+                                        "library can be named '{0}'",
+                                        PACKAGE_IMPORT),
+                            error::RESERVED_MODULE_NAME);
+    }
     const auto normalized{loader_.normalize(path)};
     if (!normalized) { return make_mod_err(normalized.error()); }
 
@@ -652,9 +737,15 @@ auto module_manager::parse_ahead(gsl::span<const std::filesystem::path> roots) -
                         if (named) { queue.add(*named); }
                     } else {
                         const auto name{parsed->ast.get_as<ast::identifier_expr>(payload).name};
+                        if (name == PACKAGE_IMPORT) {
+                            if (auto root{package_root(parsed->parent_path)}) {
+                                queue.add(std::move(*root));
+                            }
+                            continue;
+                        }
                         const auto library{looks_beside_first(name, parsed->parent_path)
                                                ? stdx::none
-                                               : library_path(name)};
+                                               : named_library(name, parsed->parent_path)};
                         if (library) {
                             queue.add(*library);
                         } else if (const auto beside{directory_module(name, parsed->parent_path)}) {

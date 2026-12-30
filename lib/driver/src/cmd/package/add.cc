@@ -13,6 +13,7 @@
 #include "driver/cmd/package.hh"
 #include "driver/package/edit.hh"
 #include "driver/package/manifest.hh"
+#include "module/module.hh"
 #include "support/file_cache.hh"
 #include "support/path_utils.hh"
 
@@ -50,6 +51,11 @@ auto add_cmd::execute() -> stdx::result<void, clap::error> {
         return refuse(fmt::format("'{}' can't name a dependency: a name is letters, digits, '_' "
                                   "and '-'",
                                   name));
+    }
+    if (name == mod::PACKAGE_IMPORT) {
+        return refuse(
+            fmt::format("'import {0};' is the package itself, so a dependency can't be named '{0}'",
+                        mod::PACKAGE_IMPORT));
     }
     if (manifest.find_dependency(name)) {
         return refuse(

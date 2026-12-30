@@ -244,6 +244,9 @@ struct module_t {
     stdx::box<lexed> lexed_{stdx::make_box<lexed>()};
 };
 
+// What a file imports the root of its own package as, which nothing else can be named
+constexpr std::string_view PACKAGE_IMPORT{"package"};
+
 // One package of a build: the folder its modules are in and what is its alone
 struct package_scope {
     std::string           name;
@@ -255,6 +258,13 @@ struct package_scope {
     std::vector<std::string> declared_features{};
     // The root file of everything it builds, whose folder is a module without a `mod.gh`
     std::vector<std::filesystem::path> root_files{};
+    // The file `import package;` gives, or why there is no one file for it to give
+    stdx::option<std::filesystem::path> root_file{};
+    std::string                         no_root_file{};
+    // Folders outside of `root` with files of its own, as what its script generates may be in
+    std::vector<std::filesystem::path> folders{};
+    // Its manifest and build script, which are read before any of it is built
+    std::vector<std::filesystem::path> read_before{};
 
     [[nodiscard]] auto operator==(const package_scope&) const -> bool = default;
 };
@@ -311,6 +321,10 @@ class module_manager {
                                      const std::filesystem::path& importer_dir) const
         -> stdx::option<std::filesystem::path>;
 
+    // The file `import package;` gives in `importer_dir`: its package's root, else its library's
+    [[nodiscard]] auto package_root(const std::filesystem::path& importer_dir) const
+        -> stdx::result<std::filesystem::path, diagnostic>;
+
     // The nearest folder at or above `path` with a `mod.gh`, or a library's or package's root file
     [[nodiscard]] auto module_folder(const std::filesystem::path& path) const
         -> stdx::option<std::filesystem::path>;
@@ -341,10 +355,8 @@ class module_manager {
                                             const std::filesystem::path& parent_path) const
         -> stdx::option<const module_t&>;
 
-    // The module `import` names from a file of `ast` in `parent_path`, whichever kind it is
-    [[nodiscard]] auto try_get_import(const ast::AST&              ast,
-                                      const ast::import_stmt&      import,
-                                      const std::filesystem::path& parent_path)
+    // The module `import` names from the file `from`, whichever kind it is
+    [[nodiscard]] auto try_get_import(const module_t& from, const ast::import_stmt& import)
         -> stdx::result<gsl::not_null<module_t*>, diagnostic>;
 
     // The module already loaded for `path`, `builtin` and the start module included
@@ -497,6 +509,9 @@ class module_manager {
     [[nodiscard]] auto holds_library(const std::filesystem::path& folder) const -> bool;
     // The innermost folder with a library's root file that `path` is under
     [[nodiscard]] auto library_folder(const std::filesystem::path& path) const
+        -> stdx::option<std::filesystem::path>;
+    // The root of the only library in `folder`, or of the one its `mod.gh` is the root of
+    [[nodiscard]] auto library_root(const std::filesystem::path& folder) const
         -> stdx::option<std::filesystem::path>;
     // Whether std's own folders are looked in first, which a program's library can't replace
     [[nodiscard]] auto looks_beside_first(std::string_view             name,

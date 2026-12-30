@@ -243,6 +243,31 @@ class resolver {
 
 } // namespace
 
+namespace {
+
+// Why no artifact of `package` is the one `import package;` means for `target`
+[[nodiscard]] auto no_root_of(const manifest& package, const target::target_facts& target)
+    -> std::string {
+    std::vector<std::string_view> programs;
+    for (const auto& each : package.artifacts) {
+        if (each.kind == artifact_kind::EXE && each.when.holds(target)) {
+            programs.emplace_back(each.name);
+        }
+    }
+    if (programs.empty()) {
+        return fmt::format("Package '{}' builds no library and no executable for this target, so "
+                           "it has no root to import",
+                           package.name);
+    }
+    return fmt::format("Package '{}' builds {} executables and no library, so it has no single "
+                       "root to import: {}. Give it a library to share code through",
+                       package.name,
+                       programs.size(),
+                       fmt::join(programs, ", "));
+}
+
+} // namespace
+
 auto graph::scopes() const -> std::vector<mod::package_scope> {
     std::vector<mod::package_scope> out;
     for (const auto& each : packages) {
@@ -253,12 +278,24 @@ auto graph::scopes() const -> std::vector<mod::package_scope> {
         for (const auto& built : each.declared.artifacts) {
             scope.root_files.emplace_back(built.root);
         }
+        if (const auto main{each.declared.main_artifact(target)}) {
+            scope.root_file.emplace(main->root);
+        } else {
+            scope.no_root_file = no_root_of(each.declared, target);
+        }
+        scope.read_before.emplace_back(each.declared.path);
+        if (each.declared.build_script) {
+            scope.read_before.emplace_back(each.declared.build_script->root);
+        }
         for (const auto& [name, at] : each.imports) {
             scope.imports.emplace_back(name, packages[at].declared.library(target)->root);
         }
         // What its script generated is imported like a dependency, by the file's name
         for (const auto& file : each.scripted.generated) {
             scope.imports.emplace_back(file.stem().string(), file);
+            if (!std::ranges::contains(scope.folders, file.parent_path())) {
+                scope.folders.emplace_back(file.parent_path());
+            }
         }
         out.emplace_back(std::move(scope));
     }

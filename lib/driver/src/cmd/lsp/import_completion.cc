@@ -136,7 +136,8 @@ auto import_path_completions(const mod::module_t& module, const completion_conte
     return out;
 }
 
-auto import_name_completions(const mod::module_t& module) -> json {
+auto import_name_completions(const mod::module_manager& manager, const mod::module_t& module)
+    -> json {
     PROFILE_FUNCTION();
     auto       out = json::array();
     const auto add{[&](std::string name) {
@@ -144,11 +145,22 @@ auto import_name_completions(const mod::module_t& module) -> json {
     }};
     // `std` is the one library every build has
     add("std");
+    const auto package{manager.package_of(module.path)};
+    if (package) {
+        for (const auto& [name, root] : package->imports) { add(name); }
+    }
+    const bool too_early{package && std::ranges::contains(package->read_before, module.path)};
+    if (!too_early && manager.package_root(module.parent_path)) {
+        add(std::string{mod::PACKAGE_IMPORT});
+    }
 
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator{module.parent_path, ec}) {
-        if (path_utils::is_file(entry.path() / path_utils::DIRECTORY_MODULE)) {
-            add(entry.path().filename().string());
+        const auto name{entry.path().filename().string()};
+        // A folder that a library or the package hides isn't what its name imports
+        if (name != mod::PACKAGE_IMPORT && !manager.hidden_module(name, module.parent_path) &&
+            path_utils::is_file(entry.path() / path_utils::DIRECTORY_MODULE)) {
+            add(name);
         }
     }
     return out;
@@ -196,6 +208,17 @@ auto importable_completions(const mod::module_manager& manager,
         }
     }
 
+    // A file above this one or beside its folder is named through the package's root, if it can be
+    module_paths in_package;
+    if (package && !std::ranges::contains(package->read_before, module.path) &&
+        !taken.contains(mod::PACKAGE_IMPORT)) {
+        const auto root{
+            manager.find_loaded_library_module(mod::PACKAGE_IMPORT, module.parent_path)};
+        if (root && root.get() != &module) {
+            add_reachable(manager, module, *root, std::string{mod::PACKAGE_IMPORT}, in_package);
+        }
+    }
+
     const std::string_view source{module.source};
     const source_location  top{import_line(module), 0};
     const auto             importing{[&](std::string statement) {
@@ -229,19 +252,27 @@ auto importable_completions(const mod::module_manager& manager,
             const auto owner{manager.package_of(path)};
             if (owner && (!package || owner.get() != package.get())) { return; }
             const auto relative{path.lexically_relative(module.parent_path)};
+            const auto climbs{relative.native().starts_with(std::filesystem::path{".."}.native())};
+            const auto through{climbs ? in_package.find(&other) : in_package.end()};
             const auto inside_std{!std_folder.empty() &&
                                   !path.lexically_relative(std_folder)
                                        .native()
                                        .starts_with(std::filesystem::path{".."}.native())};
             prefix = path_utils::module_name(path);
-            if (relative.empty() || inside_std || taken.contains(prefix)) { return; }
+            if (through != in_package.end()) {
+                prefix = through->second;
+            } else if (relative.empty() || inside_std || taken.contains(prefix)) {
+                return;
+            }
             // The folder `prefix` beside this file is imported by its name, unless a library has it
             const bool by_name{relative ==
                                    std::filesystem::path{prefix} / path_utils::DIRECTORY_MODULE &&
+                               prefix != mod::PACKAGE_IMPORT &&
                                !manager.hidden_module(prefix, module.parent_path)};
             edits = importing(
-                by_name ? fmt::format("import {};", prefix)
-                        : fmt::format("import \"{}\" as {};", relative.generic_string(), prefix));
+                through != in_package.end() ? fmt::format("import {};", mod::PACKAGE_IMPORT)
+                : by_name ? fmt::format("import {};", prefix)
+                          : fmt::format("import \"{}\" as {};", relative.generic_string(), prefix));
         }
 
         for (const auto id : other.ast.get_roots()) {

@@ -269,8 +269,7 @@ auto cfg_evaluator::find_import_in(const std::vector<ast::stmt_handle>& items,
             return stdx::none;
         }
 
-        const auto loaded{
-            cx_.modules.try_get_import(module_.ast, *import_node, module_.parent_path)};
+        const auto loaded{cx_.modules.try_get_import(module_, *import_node)};
         if (!loaded || (*loaded)->is_errored()) { return stdx::none; }
         return **loaded;
     }

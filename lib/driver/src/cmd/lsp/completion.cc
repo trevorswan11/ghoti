@@ -23,7 +23,6 @@
 #include "ast/id.hh"
 #include "ast/statement.hh"
 #include "driver/cmd/lsp/completion_context.hh"
-#include "driver/cmd/lsp/import_completion.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/regions.hh"
 #include "driver/cmd/lsp/resolve.hh"
@@ -541,7 +540,6 @@ auto completion_items(const mod::module_t&             module,
         context.place == completion_place::IMPORT_PATH) {
         return json::array();
     }
-    if (context.import_name) { return import_name_completions(module); }
     if (const auto attribute{attribute_context_at(std::string_view{module.source}, target)}) {
         return attribute_completions(*attribute);
     }

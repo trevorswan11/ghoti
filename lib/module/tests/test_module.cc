@@ -119,6 +119,64 @@ TEST_CASE("`import name;` finds a library, then the folder beside the importing 
     CHECK(UNWRAP(manager.hidden_module("geo", FAKE_ROOT)) == folder->path);
 }
 
+TEST_CASE("`import package;` finds the root of the package or library a file is in") {
+    mod::memory_loader  loader;
+    mod::module_manager manager{loader};
+    const auto at{[](std::string_view path) { return (FAKE_ROOT / path).lexically_normal(); }};
+    for (const auto* path : {"app/lib.gh",
+                             "app/geo/deep/one.gh",
+                             "app/vendor/tide/root.gh",
+                             "app/vendor/tide/in/one.gh",
+                             "cache/out/made.gh",
+                             "tools/a.gh",
+                             "tools/in/one.gh",
+                             "pair/a.gh",
+                             "pair/b.gh",
+                             "loose/one.gh",
+                             "loose/package/mod.gh"}) {
+        loader.add(at(path), "");
+    }
+    manager.set_packages({{.name      = "app",
+                           .root      = at("app"),
+                           .imports   = {},
+                           .features  = {},
+                           .root_file = at("app/lib.gh"),
+                           .folders   = {at("cache/out")}},
+                          {.name      = "tide",
+                           .root      = at("app/vendor/tide"),
+                           .imports   = {},
+                           .features  = {},
+                           .root_file = at("app/vendor/tide/root.gh")}});
+    REQUIRE(manager.add_library_module("tools", at("tools/a.gh")));
+    REQUIRE(manager.add_library_module("a", at("pair/a.gh")));
+    REQUIRE(manager.add_library_module("b", at("pair/b.gh")));
+
+    const auto root_from{[&](std::string_view folder) {
+        return UNWRAP(manager.try_get_library_module("package", at(folder)))->path;
+    }};
+    CHECK(root_from("app") == at("app/lib.gh"));
+    CHECK(root_from("app/geo/deep") == at("app/lib.gh"));
+    CHECK(root_from("app/vendor/tide/in") == at("app/vendor/tide/root.gh"));
+    CHECK(root_from("cache/out") == at("app/lib.gh"));
+    CHECK(root_from("tools/in") == at("tools/a.gh"));
+    CHECK(UNWRAP(manager.find_loaded_library_module("package", at("app/geo"))).path ==
+          at("app/lib.gh"));
+
+    const auto refused{[&](std::string_view folder) {
+        const auto err{UNWRAP_ERR(manager.try_get_library_module("package", at(folder)))};
+        CHECK(err.get_error() == mod::error::NO_PACKAGE_ROOT);
+        return std::string{UNWRAP(err.get_message())};
+    }};
+    CHECK(refused("pair").contains("Several libraries"));
+    const auto loose{refused("loose")};
+    CHECK(loose.contains("ghoti.gh"));
+    CHECK(loose.contains("\"package/mod.gh\""));
+    CHECK_FALSE(manager.hidden_module("package", at("loose")));
+
+    CHECK(UNWRAP_ERR(manager.add_library_module("package", at("tools/a.gh"))).get_error() ==
+          mod::error::RESERVED_MODULE_NAME);
+}
+
 TEST_CASE("std's own folders are found before a program's library of the same name") {
     mod::memory_loader  loader;
     mod::module_manager manager{loader};

@@ -143,7 +143,7 @@ TEST_CASE("a folder with a `mod.gh` is imported by its name") {
     auto                session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
     const auto          module{UNWRAP(session->analyze(path))};
 
-    const auto names = lsp::import_name_completions(*module);
+    const auto names = lsp::import_name_completions(session->get_manager(), *module);
     CHECK(labeled(names, "std"));
     CHECK(labeled(names, "geo"));
     CHECK_FALSE(labeled(names, "notes"));
