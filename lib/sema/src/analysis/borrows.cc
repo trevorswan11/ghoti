@@ -2101,6 +2101,17 @@ class borrow_check {
         }
         if (older && how) { state_.ended.insert_or_assign(*older, *how); }
         if (older && crossed) { add_loans(state_.crossed, {*older}); }
+        // What a capture was given in that turn is the older one too
+        if (std::ranges::binary_search(state_.stored, id)) {
+            if (!older) {
+                older = older_loan(id);
+                if (how) { state_.ended.insert_or_assign(*older, *how); }
+            }
+            std::erase(state_.stored, id);
+            add_loans(state_.stored, {*older});
+            const auto into{stored_into_[id]};
+            for (const auto slot : into) { note_once(stored_into_[*older], slot); }
+        }
         for (const auto& by : outpaced) {
             if (older) { note_outpaced(*older, by); }
         }
@@ -2466,10 +2477,47 @@ class borrow_check {
         }
     }
 
+    // Notes that `to` of what `param` lends was given `value`, from the fields that is read from
+    auto note_shuffled(u32 param, ref value, const place_path& to) -> void {
+        std::vector<place_path> from;
+        const auto              at{read_from(value)};
+        for (const auto& base : at ? at->bases : std::vector<place_base>{}) {
+            const auto of{at->raw || is_renamed(*at, base) ? stdx::none : lent_by(base)};
+            if (!of || *of != param) {
+                from.clear();
+                break;
+            }
+            from.emplace_back(past(base.path, 1));
+        }
+        if (from.empty()) { from.emplace_back(); }
+        for (auto& field : from) {
+            if (field == to) { continue; }
+            note_once(own_borrows_.shuffled,
+                      body_borrows::shuffling{.param = param, .from = std::move(field), .to = to});
+        }
+    }
+    // The place that `value` is all or some of what lies in, if it is read from one alone
+    [[nodiscard]] auto read_from(ref value) -> stdx::option<lent_place> {
+        const auto inst{as_inst(value)};
+        if (!inst) { return stdx::none; }
+        switch (mod_.tag_of(*inst)) {
+        case tag::load:
+        case tag::move:  return place_of(mod_.data_of(*inst).un.operand);
+        case tag::slice: {
+            // One of an array borrows it instead
+            auto p{place_of(*a_.record(*inst).ref_field())};
+            if (!p || p->type->get_kind() != types::type_kind::SLICE) { return stdx::none; }
+            return p;
+        }
+        default: return place_of(value);
+        }
+    }
+
     // Has `loans`, in the fields that `parts` tells, be all that is at `p` from here on
-    auto
-    replace_at(const lent_place& p, const slot_loans& loans, const located& parts, bool is_literal)
+    auto replace_at(const lent_place& p, const slot_loans& loans, const located& parts, ref value)
         -> void {
+        const auto made{as_inst(value)};
+        const bool is_literal{made && mod_.tag_of(*made) == tag::init_struct};
         for (const auto& base : p.bases) {
             if (!is_exact(p, base) || is_renamed(p, base)) { continue; }
             if (base.path.empty()) {
@@ -2507,8 +2555,7 @@ class borrow_check {
                     std::erase_if(state_.changed[{*param, ENTRY}], [&](const refill& one) {
                         return covers(one.field, field) || covers(field, one.field);
                     });
-                    note_once(own_borrows_.shuffled,
-                              body_borrows::shuffling{.param = *param, .from = {}, .to = field});
+                    note_shuffled(*param, value, field);
                 }
                 continue;
             }
@@ -2520,8 +2567,7 @@ class borrow_check {
             }
             const auto st{p.type->get_data().as_opt<types::struct_t>()};
             if (anywhere || !st) {
-                note_once(own_borrows_.shuffled,
-                          body_borrows::shuffling{.param = *param, .from = {}, .to = field});
+                note_shuffled(*param, value, field);
                 continue;
             }
             for (const auto name : st->field_names) {
@@ -2731,7 +2777,9 @@ class borrow_check {
         return body_borrows::lent_part{
             .param = static_cast<u32>(param->second),
             .slot  = slot,
-            .field = {rest.begin(), std::ranges::find_if_not(rest, is_field)}};
+            .field = {rest.begin(), std::ranges::find_if_not(rest, [](std::string_view step) {
+                          return is_field(step) && !is_picked(step);
+                      })}};
     }
     // Notes that what the borrow `by` of a parameter leads to changed, for all still borrowed
     auto outpace(const body_borrows::lent_part& by) -> void {
@@ -4202,8 +4250,7 @@ class borrow_check {
         check_kept(at, *p, loans);
         check_captured(at, *p, loans);
         const auto parts{parts_in(rhs)};
-        const auto given{as_inst(rhs)};
-        replace_at(*p, loans, parts, given && mod_.tag_of(*given) == tag::init_struct);
+        replace_at(*p, loans, parts, rhs);
         write(*p, loans);
         place_parts(*p, parts);
         note_stored(*p, loans);
@@ -5968,13 +6015,13 @@ class borrow_check {
             for (const auto& one : all->second) {
                 if (covers(base.path, one.field)) { here.emplace_back(one); }
             }
-            const auto before{here.size()};
-            for (const auto& [param, from, to] : known.shuffled) {
-                if (param != given.param || !covers(field, to)) { continue; }
-                const auto within{joined(base.path, past(from, field.size()))};
-                for (usize k{0}; k < before; ++k) {
-                    auto one{here[k]};
-                    if (covers(field, from) && !covers(within, one.field)) { continue; }
+            // One moved into a field may be moved on from there
+            for (usize k{0}; k < here.size(); ++k) {
+                for (const auto& [param, from, to] : known.shuffled) {
+                    if (param != given.param || !covers(field, to)) { continue; }
+                    const auto within{joined(base.path, past(from, field.size()))};
+                    auto       one{here[k]};
+                    if (covers(field, from) && !overlaps(within, one.field)) { continue; }
                     one.field = joined(base.path, past(to, field.size()));
                     place_loan(state_, base.root, one);
                     note_once(here, one);

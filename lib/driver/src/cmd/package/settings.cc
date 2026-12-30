@@ -10,11 +10,13 @@
 #include <system_error>
 #include <utility>
 
+#include <fmt/format.h>
 #include <stdx/option.hh>
 #include <stdx/profiler.hh>
 #include <stdx/result.hh>
 #include <stdx/utility.hh>
 
+#include "codegen/foreign_input.hh"
 #include "driver/clap/error.hh"
 #include "driver/cmd/build/options.hh"
 #include "driver/package/graph.hh"
@@ -28,12 +30,13 @@ namespace ghoti::cmd::packages {
 
 namespace {
 
-constexpr std::string_view SOURCE_EXTENSION{".gh"};
+// What a manifest or a script that names no C runtime reads as
+constexpr std::string_view UNSAID_RUNTIME{"detect"};
 
 // The one ghoti file that `raw` starts from, none for a build of other files alone
 [[nodiscard]] auto source_of(const build::raw_options& raw) -> stdx::option<std::filesystem::path> {
     const auto is_source{[](const std::string& input) {
-        return std::filesystem::path{input}.extension() == SOURCE_EXTENSION &&
+        return codegen::input_kind_of(input) == codegen::input_kind::GHOTI &&
                path_utils::is_file(input);
     }};
     if (!raw.input.empty()) {
@@ -55,7 +58,8 @@ constexpr std::string_view SOURCE_EXTENSION{".gh"};
 
 auto add_settings(build::raw_options&                    raw,
                   const package::graph&                  packages,
-                  stdx::option<const package::artifact&> artifact) -> void {
+                  stdx::option<const package::artifact&> artifact,
+                  bool                                   is_built) -> void {
     raw.packages         = packages.scopes();
     raw.enabled_features = packages.root().features;
     raw.declared_features.emplace();
@@ -76,7 +80,9 @@ auto add_settings(build::raw_options&                    raw,
         c.flags.insert(c.flags.end(), from.c_flags.begin(), from.c_flags.end());
         raw.libraries.insert(raw.libraries.end(), from.libraries.begin(), from.libraries.end());
         for (const auto& dir : from.search_dirs) { raw.library_paths.emplace_back(dir.string()); }
-        for (const auto& input : from.inputs) { raw.extra_objects.emplace_back(input.string()); }
+        const bool own{is_built && &from == artifact.get()};
+        auto&      inputs{own ? raw.extra_objects : raw.package_inputs};
+        for (const auto& input : from.inputs) { inputs.emplace_back(input.string()); }
         for (const auto& source : from.c_sources) {
             raw.extra_objects.emplace_back(source.string());
         }
@@ -86,14 +92,17 @@ auto add_settings(build::raw_options&                    raw,
         take(*each.declared.library(packages.target));
     }
     // The flags win, then the artifact's settings, then the first a script or library gives
-    if (raw.c_runtime == "detect") {
-        if (artifact) { raw.c_runtime = artifact->c_runtime; }
+    if (raw.c_runtime.empty()) {
+        // One that leaves it out says `detect`, which is up to the next then
+        const auto settle{[&](const std::string& said) {
+            const bool unsettled{raw.c_runtime.empty() || raw.c_runtime == UNSAID_RUNTIME};
+            if (unsettled) { raw.c_runtime = said; }
+        }};
+        if (artifact) { settle(artifact->c_runtime); }
         for (const auto& each : packages.packages) {
-            if (raw.c_runtime != "detect") { break; }
-            raw.c_runtime = each.scripted.c_runtime;
-            if (raw.c_runtime == "detect" && &each != &packages.packages.front()) {
-                raw.c_runtime = each.declared.library(packages.target)->c_runtime;
-            }
+            settle(each.scripted.c_runtime);
+            if (&each == &packages.packages.front()) { continue; }
+            settle(each.declared.library(packages.target)->c_runtime);
         }
     }
     if (raw.stack_size == 0 && artifact && artifact->stack_size) {
@@ -129,12 +138,17 @@ auto add_settings(build::raw_options&                    raw,
         c.flags.insert(c.flags.end(), found.c_flags.begin(), found.c_flags.end());
         raw.libraries.insert(raw.libraries.end(), found.libraries.begin(), found.libraries.end());
         for (const auto& dir : found.search_dirs) { raw.library_paths.emplace_back(dir.string()); }
-        for (const auto& input : found.inputs) { raw.extra_objects.emplace_back(input.string()); }
+        for (const auto& input : found.inputs) { raw.package_inputs.emplace_back(input.string()); }
         for (const auto& source : found.c_sources) {
             raw.extra_objects.emplace_back(source.string());
         }
     }
     auto& c{raw.c_headers};
+    // Clang's own flags go after every define, so one of a manifest's would win over `-D`
+    if (!c.flags.empty()) {
+        for (const auto& name : defines) { c.flags.emplace_back(fmt::format("-D{}", name)); }
+        for (const auto& name : c.undefines) { c.flags.emplace_back(fmt::format("-U{}", name)); }
+    }
     std::ranges::move(defines, std::back_inserter(c.defines));
     std::ranges::move(c_flags, std::back_inserter(c.flags));
 }
@@ -174,7 +188,8 @@ auto in_package(build::raw_options raw, std::ostream& error_stream)
     add_settings(raw,
                  packages,
                  own != artifacts.end() ? stdx::option<const package::artifact&>{*own}
-                                        : packages.root().declared.main_artifact(target));
+                                        : packages.root().declared.main_artifact(target),
+                 false);
     // A module the command line names is that one, whatever the package means by the name
     std::erase_if(raw.packages.front().imports, [&](const auto& import) {
         return std::ranges::any_of(raw.module_raw_args, [&](std::string_view module) {

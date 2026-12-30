@@ -6,11 +6,15 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
 #include "codegen/llvm_scope.hh"
 #include "driver/clap/parser.hh"
+#include "driver/cmd/build/options.hh"
+#include "driver/cmd/package.hh"
+#include "driver/cmd/package_settings.hh"
 #include "support/path_utils.hh"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
@@ -228,6 +232,86 @@ TEST_CASE("A broken manifest fails a command on a file under it, and no other") 
     const auto missing{ghoti(dir, "run", "app/gone.gh")};
     CHECK(missing.code != 0);
     CHECK_FALSE(missing.said.contains("nothing"));
+}
+
+TEST_CASE("What the command line says of C wins over a manifest, for one file and a package") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"file_c_flags"};
+    dir.write(
+        "ghoti.gh",
+        manifest_of("app",
+                    "    .artifacts = &.{ .{ .name = \"app\", .kind = .exe, .root = \"main\", "
+                    ".c = .{ .include_dirs = &.{\".\"}, .sources = &.{\"level.c\"}, .flags = "
+                    "&.{\"-DLEVEL=3\"} }, .link = .{ .c_runtime = .none } } },"));
+    dir.write("level.h", "int level(void);\n");
+    dir.write("level.c", "int level(void) { return LEVEL; }\n");
+    // A root needs no extension to be the package's
+    dir.write("main",
+              "import c \"level.h\" as h;\n"
+              "pub const main = fn(): i32 { return @intCast(h.level()); };\n");
+
+    const auto [flag, wanted]{GENERATE(table<std::string, u64>({
+        {"", 3},
+        {"-DLEVEL=5", 5},
+        {"--c-flag=-DLEVEL=6", 6},
+    }))};
+    CAPTURE(flag);
+    std::vector<std::string> flags{"--no-system-includes"};
+    if (!flag.empty()) { flags.emplace_back(flag); }
+    const auto ran{ghoti(dir, "run", "main", flags)};
+    INFO(ran.said);
+    CHECK(ran.code == wanted);
+
+    cmd::packages::options opts{.what = cmd::packages::action::RUN, .from = dir.path.string()};
+    opts.shared.c_headers.no_system_includes = true;
+    if (flag.starts_with("-D")) { opts.shared.c_headers.defines = {"LEVEL=5"}; }
+    if (flag.starts_with("--")) { opts.shared.c_headers.flags = {"-DLEVEL=6"}; }
+    std::ostringstream said;
+    const auto         built{cmd::package_cmd{std::move(opts), said}.execute()};
+    INFO(said.str());
+    REQUIRE_FALSE(built);
+    CHECK(static_cast<u64>(built.error()) == wanted);
+}
+
+TEST_CASE("One file is analyzed and built to an object past the libraries its package links") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"file_libraries"};
+    dir.write("ghoti.gh",
+              manifest_of("app",
+                          "    .artifacts = &.{ .{ .name = \"app\", .kind = .exe, .root = "
+                          "\"main.gh\", .link = .{ .inputs = &.{\"libfoo.a\"} } } },"));
+    dir.write("libfoo.a", "!<arch>\n");
+    dir.write("main.gh", "pub const main = fn(): i32 { return 0; };\n");
+    const auto analyzed{ghoti(dir, "analyze", "main.gh")};
+    INFO(analyzed.said);
+    CHECK(analyzed.code == 0);
+    const auto output{(dir.path / "out" / "main.o").string()};
+    const auto built{ghoti(dir, "build-obj", "main.gh", {"-o", output})};
+    INFO(built.said);
+    CHECK(built.code == 0);
+    // One the command line gives is still refused
+    const auto given{ghoti(
+        dir, "build-obj", "main.gh", {"-o", output, "--object", (dir.path / "libfoo.a").string()})};
+    CHECK(given.said.contains("an object file can't hold the library"));
+}
+
+TEST_CASE("--c-runtime detect is kept over the one a manifest names") {
+    const tempdir dir{"file_c_runtime"};
+    dir.write("ghoti.gh",
+              manifest_of("app",
+                          "    .artifacts = &.{ .{ .name = \"app\", .kind = .exe, .root = "
+                          "\"main.gh\", .link = .{ .c_runtime = .none } } },"));
+    dir.write("main.gh", "pub const main = fn(): i32 { return 0; };\n");
+    const auto runtime_of{[&](std::string given) {
+        cmd::build::raw_options raw{};
+        raw.input     = (dir.path / "main.gh").string();
+        raw.c_runtime = std::move(given);
+        std::ostringstream said;
+        return UNWRAP(cmd::packages::in_package(std::move(raw), said)).c_runtime;
+    }};
+    CHECK(runtime_of("") == "none");
+    CHECK(runtime_of("detect") == "detect");
+    CHECK(runtime_of("libc") == "libc");
 }
 
 } // namespace ghoti::tests

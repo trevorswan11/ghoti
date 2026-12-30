@@ -57,6 +57,8 @@ struct raw_options {
     std::string              mode{"debug"};
     std::vector<std::string> module_raw_args;
     std::vector<std::string> extra_objects;
+    // What a package's manifests link, which an artifact that can't hold a library leaves out
+    std::vector<std::string> package_inputs;
     std::vector<std::string> assembly_inputs;
     std::vector<std::string> ir_inputs;
     std::vector<std::string> library_paths;
@@ -81,8 +83,8 @@ struct raw_options {
     // `--debug-info` and `--no-debug-info`, which otherwise follow the mode
     bool debug_info{false};
     bool no_debug_info{false};
-    // `--c-runtime`: which C runtime the link brings, when not what its inputs call for
-    std::string c_runtime{"detect"};
+    // `--c-runtime`: which C runtime the link brings, empty when not given
+    std::string c_runtime{};
     // `--mingw-dir`: the MinGW lib directory that runtime comes from, empty for the shipped one
     std::string mingw_dir;
     // `--libc-dir`: the folder a Linux link takes its C library from, empty for the machine's own
@@ -126,6 +128,8 @@ struct options {
     std::vector<module_binding> modules{};
     // Objects and archives to link, and assembly and LLVM IR files compiled to objects first
     std::vector<std::filesystem::path> extra_objects{};
+    // Libraries the program is linked with later, which only say whether it uses the C library
+    std::vector<std::filesystem::path> later_libraries{};
     // Files `--assembly` and `--llvm-ir` name, compiled as that whatever their extension
     std::vector<std::filesystem::path> assembly_inputs{};
     std::vector<std::filesystem::path> ir_inputs{};

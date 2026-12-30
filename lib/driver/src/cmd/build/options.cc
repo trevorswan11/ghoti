@@ -186,7 +186,7 @@ auto add_c_runtime_options(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -
             "Which C runtime the link brings: detect (the target's own when an input needs "
             "it), none, libc (the target's own regardless) or mingw (on windows-gnu)")
         ->check(CLI::IsMember({"detect", "none", "libc", "mingw"}))
-        ->default_val(opts.c_runtime);
+        ->default_str("detect");
     subcmd
         ->add_option("--mingw-dir",
                      opts.mingw_dir,
@@ -318,6 +318,14 @@ auto add_error_limit_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) 
 namespace {
 
 using codegen::input_kind;
+
+// Whether an artifact of `type` can have an input of `kind` in it
+[[nodiscard]] auto holds_input(codegen::output_type type, input_kind kind) -> bool {
+    if (kind == input_kind::SHARED_LIBRARY) {
+        return type != codegen::output_type::OBJECT && type != codegen::output_type::STATIC_LIBRARY;
+    }
+    return kind != input_kind::ARCHIVE || type != codegen::output_type::OBJECT;
+}
 
 // What a build's inputs can't be together, for the artifact it makes
 [[nodiscard]] auto check_inputs(const std::filesystem::path& source,
@@ -490,6 +498,13 @@ auto options::process_raw(const raw_options&   raw,
         extra_objects.emplace_back(written);
     }
 
+    std::vector<std::filesystem::path> later_libraries;
+    for (const auto& written : raw.package_inputs) {
+        const auto kind{codegen::input_kind_of(written)};
+        if (const auto refused{codegen::refused_input(written, kind)}) { return refuse(*refused); }
+        (holds_input(type, kind) ? extra_objects : later_libraries).emplace_back(written);
+    }
+
     options inputs_only{.extra_objects = extra_objects};
     for (const auto& written : raw.assembly_inputs) {
         inputs_only.assembly_inputs.emplace_back(written);
@@ -570,6 +585,7 @@ auto options::process_raw(const raw_options&   raw,
         .opt_opts          = std::move(opt_opts),
         .modules           = std::move(modules),
         .extra_objects     = std::move(extra_objects),
+        .later_libraries   = std::move(later_libraries),
         .assembly_inputs   = std::move(inputs_only.assembly_inputs),
         .ir_inputs         = std::move(inputs_only.ir_inputs),
         .library_paths     = std::move(library_paths),
@@ -837,7 +853,11 @@ auto compilation::prepare_link_inputs() -> stdx::result<void, clap::error> {
 }
 
 auto compilation::settle_c_library() -> stdx::result<void, clap::error> {
-    const auto chosen{codegen::choose_c_library(opts_.target_opts, linker_options())};
+    auto linker_opts{linker_options()};
+    auto objects{opts_.extra_objects};
+    std::ranges::copy(opts_.later_libraries, std::back_inserter(objects));
+    if (!link_inputs_) { linker_opts.objects = objects; }
+    const auto chosen{codegen::choose_c_library(opts_.target_opts, linker_opts)};
     if (!chosen) { return report_codegen_error(error_stream_, chosen.error()); }
     if (!chosen->linked && chosen->reason) {
         clap::warning(

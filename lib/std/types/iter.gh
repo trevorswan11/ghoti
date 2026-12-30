@@ -448,6 +448,12 @@ test Adapters "work at compile time" {
     return sum;
 };
 
+// The same by the iterator's own name
+@[testing] const counted = fn(comptime C: type, c: &C): usize where C: Iterable {
+    let it: C.Iter(&C.Element) = c.iter();
+    return it.count();
+};
+
 test Iterable "is what a generic asks for to walk anything" {
     let xs = [_]u32{ 1, 2, 3 };
     let list = xs.iter().copied().collect(testing.allocator)?;
@@ -459,6 +465,7 @@ test Iterable "is what a generic asks for to walk anything" {
     testing.expect_equal(total([]u32, &xs[..]), 6)?;
     testing.expect_equal(total(std.ArrayList(u32), &list), 6)?;
     testing.expect_equal(total(std.HashSet(u32), &set), 6)?;
+    testing.expect_equal(counted(std.HashSet(u32), &set), 3)?;
     comptime testing.expect(@implements(std.HashMap(u8, u8), Iterable))?;
 }
 
@@ -476,6 +483,7 @@ test Iterable "gives references as writable as what it is called on" {
     let mut map: std.HashMap(u8, i32) = .new(testing.allocator);
     let key: u8 = 'a';
     _ = map.insert(key, 1)?;
+    testing.expect_equal(counted(std.HashMap(u8, i32), &map), 1)?;
     let mut pairs = map.iter().map(fn(kv: struct { &u8, &mut i32 }): i32 {
         kv.1 += 1;
         return *kv.1;

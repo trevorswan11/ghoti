@@ -176,7 +176,7 @@ auto package_cmd::flags_for(const package::graph&    graph,
         raw.no_debug_info = !*profile.debug_info;
     }
     raw.dynamic = artifact.kind == artifact_kind::DYNAMIC_LIB;
-    packages::add_settings(raw, graph, artifact);
+    packages::add_settings(raw, graph, artifact, true);
 
     // A run or a test leaves nothing behind, so only a build has somewhere to write
     if (opts_.what != packages::action::BUILD) { return raw; }

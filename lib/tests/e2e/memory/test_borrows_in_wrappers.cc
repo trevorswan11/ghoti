@@ -135,4 +135,82 @@ TEST_CASE("A method that moves a borrow from one field to another is followed") 
     CHECK(helpers::compile_and_run(with("_ = two.next();")) == 2);
 }
 
+TEST_CASE("A field a method gives its own value, or one twice removed, borrows what it was given") {
+    const auto with{[](std::string_view moves, std::string_view kept) {
+        return fmt::format(R"(
+            const Two = struct<'r> {{ a: []'r mut i32, b: []'r mut i32,
+                pub const advance = fn(&mut self): void {{ self.a = self.a[1..]; }};
+                pub const twice = fn(&mut self): void {{ self.advance(); self.a = self.a; }};
+                pub const shift = fn(&mut self): void {{ self.b = self.a; }};
+                pub const swap = fn(&mut self): void {{ builtin.mem_swap(&mut self.a, &mut self.b); }};
+            }};
+            const Outer = struct<'r> {{ q: Two<'r>, z: []'r mut i32,
+                pub const shift = fn(&mut self): void {{ self.q.a = self.z; self.q.shift(); }};
+            }};
+            pub const main = fn(): i32 {{
+                let mut xs = [_]i32{{ 1, 2, 3 }}; let mut kept: []i32 = xs[..];
+                {{
+                    let mut zs = [_]i32{{ 4, 5, 6 }};
+                    let mut two: Two = .{{ .a = xs[..], .b = zs[..] }};
+                    let mut out: Outer = .{{ .q = .{{ .a = xs[..], .b = xs[..] }}, .z = zs[..] }};
+                    _ = &mut two; _ = &mut out;
+                    {} kept = {};
+                }}
+                return kept[0];
+            }};
+        )",
+                           moves,
+                           kept);
+    }};
+    CHECK(helpers::compile_and_run(with("two.advance();", "two.a")) == 2);
+    CHECK(helpers::compile_and_run(with("two.twice();", "two.a")) == 2);
+    CHECK(helpers::raised(with("two.advance();", "two.b"), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::raised(with("out.shift();", "out.q.b"), sema::error::BORROW_OUTLIVED));
+    // Either way around, where `swap` is what moves them
+    CHECK(helpers::raised(with("two.swap();", "two.a"), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::raised(with("two.a = zs[..]; two.b = xs[..]; two.swap();", "two.b"),
+                          sema::error::BORROW_OUTLIVED));
+}
+
+TEST_CASE("A region is only of the argument and the type that it is written for") {
+    const auto with{[](std::string_view call) {
+        return fmt::format(R"(
+            const Two = fn<'r>(comptime A: type, comptime B: type): type where A: 'r {{
+                return struct {{ own: &'r i32, a: A, b: B }};
+            }};
+            const One = fn<'r>(comptime T: type): type where T: 'r {{
+                return struct {{ own: &'r i32, item: T }};
+            }};
+            const own_of = fn<'r>(p: Two<'r>(&i32, &i32)): &'r i32 {{ return p.own; }};
+            const second = fn<'a, 'b>(p: struct {{ One<'a>(&i32), One<'b>(&i32) }}): &'b i32 {{
+                return p.1.own;
+            }};
+            const lasting = fn(x: &i32): &'static @TypeOf(*x) {{ _ = x; return &7; }};
+            const named = fn<'a>(x: &i32, y: &'a i32): &'a @TypeOf(*x) {{ _ = x; return y; }};
+            const alike = fn(x: &i32, y: &i32): @TypeOf(x) {{ _ = y; return x; }};
+            pub const main = fn(): i32 {{
+                let x: i32 = 1; let mut kept: builtin.Option(&i32) = .none;
+                {{ let y: i32 = 2; kept = .some({}); }}
+                return *kept!;
+            }};
+        )",
+                           call);
+    }};
+    const auto [call, wanted]{GENERATE(table<std::string_view, u32>({
+        {"second(.{ .{ .own = &y, .item = &y }, .{ .own = &x, .item = &x } })", 1},
+        {"lasting(&y)", 7},
+        {"named(&y, &x)", 1},
+    }))};
+    CAPTURE(call);
+    CHECK(helpers::compile_and_run(with(call)) == wanted);
+
+    const std::string_view bad{
+        GENERATE("own_of(.{ .own = &x, .a = &y, .b = &x })",
+                 "second(.{ .{ .own = &x, .item = &x }, .{ .own = &x, .item = &y } })",
+                 "alike(&y, &x)",
+                 "named(&x, &y)")};
+    CAPTURE(bad);
+    CHECK(helpers::raised(with(bad), sema::error::BORROW_OUTLIVED));
+}
+
 } // namespace ghoti::tests

@@ -12,10 +12,11 @@
 
 namespace ghoti::cmd::packages {
 
-// Gives `raw` what the packages need to be read and linked, by what `artifact` of the first says
+// Gives `raw` what the packages need to be read and linked, `artifact` first where it `is_built`
 auto add_settings(build::raw_options&                    raw,
                   const package::graph&                  packages,
-                  stdx::option<const package::artifact&> artifact) -> void;
+                  stdx::option<const package::artifact&> artifact,
+                  bool                                   is_built) -> void;
 
 // `raw` with all that the package its one source file is in gives it, unchanged outside of any
 [[nodiscard]] auto in_package(build::raw_options raw, std::ostream& error_stream)
