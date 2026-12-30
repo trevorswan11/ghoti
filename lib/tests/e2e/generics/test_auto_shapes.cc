@@ -145,7 +145,11 @@ TEST_CASE("A `comptime` parameter's pattern takes its shape from the value it is
 TEST_CASE("Only what `auto` stands for may differ, and a pattern has no size") {
     CHECK(refuses("Box([auto]u8)", "Box([2]bool){ .v = bools }"));
     CHECK(refuses("Box(struct { auto, u8 })", "Box(struct { u8, bool }){ .v = .{ n, true } }"));
-    CHECK(refuses("@Vector([]auto, u8)", "@as(@Vector(4, u8), @splat(n))"));
+    CHECK(helpers::raised(R"(
+        const f = fn(v: @Vector([]auto, u8)): usize { return @sizeOf(@TypeOf(v)); };
+        pub const main = fn(): i32 { let v: @Vector(4, u8) = @splat(1); return @intCast(f(v)); };
+    )",
+                          sema::error::TYPE_USED_AS_VALUE));
     CHECK(helpers::raised(R"(
         const f = fn(dummy: auto, x: [@sizeOf(@Vector(4, auto))]u8): usize { _ = dummy; return x.len; };
         pub const main = fn(): i32 { let x: [0]u8 = .{}; return @intCast(f(1i32, x)); };
