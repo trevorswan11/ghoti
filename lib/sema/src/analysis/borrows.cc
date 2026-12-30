@@ -2786,8 +2786,6 @@ class borrow_check {
         return arrived;
     }
 
-    // The function's locals end as it returns, so nothing it gives may borrow from them
-    // What `given` lends, and what turning it into the result's type does
     // Reads what a `ret` gives through a reference, ahead of what `inst` ends on the way there
     auto read_result(inst_id inst) -> void {
         const auto exit{a_.exits_.find(inst)};
@@ -2796,6 +2794,8 @@ class borrow_check {
         read_result_ = value_for(
             inst, mod_.data_of(exit->second).un.operand, gen ? *gen->yields : *a_.fn_->return_type);
     }
+
+    // What `given` lends, and what turning it into the result's type does
     [[nodiscard]] auto returned(inst_id at, ref given) -> slot_loans {
         if (a_.read_results_.contains(at)) { return read_result_; }
         auto out{loans_of(given)};
@@ -2807,6 +2807,7 @@ class borrow_check {
         return out;
     }
 
+    // The function's locals end as it returns, so nothing it gives may borrow from them
     auto return_loans(inst_id at, const slot_loans& given) -> void {
         use(at, given);
         for (const auto id : all_of(given)) {
