@@ -730,6 +730,9 @@ class analyzer {
     [[nodiscard]] auto check_region_arity(inst_id inst, const operand& named) -> result<void>;
     // Why an evaluation of `body` that needed runtime failed: a read of a local holding no value
     [[nodiscard]] auto explain_failed_eval(gsl::span<const inst_id> body, stop why) -> stop;
+    // Whether `method` is the `view` of a `[]T`, which only reads whatever holds the slice
+    [[nodiscard]] auto views_read_only(const instance& method, const types::type& receiver) const
+        -> bool;
     // A `mut?` call's result, its `mut?` views resolved to `mut`'s
     [[nodiscard]] auto resolve_poly_result(const operand&                   called,
                                            types::mut::mutability_modifiers mut,

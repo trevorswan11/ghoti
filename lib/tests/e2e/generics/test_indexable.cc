@@ -95,12 +95,18 @@ TEST_CASE(
             return one * 100 + two * 10 + views;
         };
     )") == 124);
+    // An index that changes the container is done before the container is viewed
     CHECK(run(R"(
         let mut order: i32 = 0;
-        const from = fn(l: &List): &List { order = order * 10 + 1; return l; };
-        const at = fn(): usize { order = order * 10 + 2; return 1; };
-        pub const main = fn(): i32 { let l = list(); return order + from(&l)[at()] * 0 + order; };
-    )") == 12);
+        const from = fn(l: &List): &List { order = order * 10 + 1 + views; return l; };
+        const at = fn(): usize { order = order * 10 + 2 + views; return 1; };
+        pub const main = fn(): i32 {
+            let l = list();
+            _ = from(&l)[at()];
+            _ = &from(&l)[0..at()];
+            return order - 1200 + views * 100;
+        };
+    )") == 23 + 200);
 }
 
 TEST_CASE("Writing through an index needs a value that may be written") {
@@ -263,8 +269,12 @@ TEST_CASE("A move-only container is walked where it is, by value of its items or
             return n;
         };
     )") == 17 + 6 + 6 + 8 + 7);
-    CHECK(raises("pub const main = fn(): i32 { let mut l: List = undefined; for (l) |&mut x| { x = "
-                 "1; } return l[0]; };",
+    const std::string_view unset{
+        GENERATE("let mut l: List = undefined; for (l) |&mut x| { x = 1; }",
+                 "let l: List = undefined; for (l) |x| { _ = x; }",
+                 "let l: List = undefined; for (l) |&x| { _ = x; }")};
+    CAPTURE(unset);
+    CHECK(raises(fmt::format("pub const main = fn(): i32 {{ {} return 0; }};", unset),
                  sema::error::READ_OF_UNDEFINED));
 }
 
@@ -305,6 +315,68 @@ TEST_CASE("A type with no `view` says how to index it") {
                     use))};
     CHECK(found.has_code(sema::error::TYPE_MISMATCH));
     CHECK(found.message_contains("builtin.Indexable"));
+}
+
+TEST_CASE("An index ends what its `view` may move, as calling the `view` does") {
+    const auto [use, ends]{GENERATE(table<std::string_view, bool>({
+        {"_ = x.view();", true},
+        {"_ = x[0];", true},
+        {"x[0] = 1;", true},
+        {"_ = x[0..1];", true},
+        {"for (x) |_| {}", true},
+        {"_ = x.peek();", false},
+    }))};
+    CAPTURE(use);
+    const auto program{fmt::format(R"(
+        const Buf = struct {{
+            p: ^mut i32,
+            @[invalidates] pub const grow = fn(&mut self): void {{ _ = self; }};
+            pub const items = fn(&mut? self): []mut? i32 {{ return @sliceFromPtr(self.p, 2); }};
+        }};
+        const X = struct<'r> {{
+            owner: &'r mut Buf,
+            pub const peek = fn(&self): []i32 {{ return self.owner.items(); }};
+        }};
+        impl<'r> builtin.Indexable for X<'r> {{
+            const Item = i32;
+            pub const view = fn(&mut? self): []mut? i32 {{
+                self.owner.grow();
+                return self.owner.items();
+            }};
+        }}
+        pub const main = fn(): i32 {{
+            let mut xs = [_]i32{{ 1, 2 }};
+            let mut buf: Buf = .{{ .p = ^mut xs[0] }};
+            let mut x: X = .{{ .owner = &mut buf }};
+            let kept = &buf.items()[0];
+            {}
+            return kept;
+        }};
+    )",
+                                   use)};
+    CHECK(helpers::raised(program, sema::error::BORROW_OUTLIVED) == ends);
+}
+
+TEST_CASE("The `view` of a slice that only reads does too, however it is called") {
+    const std::string_view call{GENERATE("read.view()", "Read.view(&mut read)", "read[..]")};
+    CAPTURE(call);
+    const auto program{[&](std::string_view type) {
+        return fmt::format(R"(
+            pub const main = fn(): i32 {{
+                const Read = {};
+                let mut array = [_]i32{{ 1, 2 }};
+                let mut read: Read = array[..];
+                _ = &mut read;
+                let write = {};
+                write[0] = 5;
+                return array[0];
+            }};
+        )",
+                           type,
+                           call);
+    }};
+    CHECK(helpers::raised(program("[]i32"), sema::error::ASSIGNMENT_TO_CONST));
+    CHECK(helpers::compile_and_run(program("[]mut i32")) == 5);
 }
 
 } // namespace ghoti::tests

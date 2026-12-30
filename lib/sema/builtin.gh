@@ -1324,15 +1324,24 @@ const ArrayCursor = fn(comptime T: type, comptime n: usize): type {
 const IndexedCursor = fn(comptime C: type): type {
     return struct {
         held: C,
+        // The items as the one `view` gave them, once `held` is where it stays
+        first: ^C.Item = undefined,
+        len: usize = 0,
+        viewed: bool = false,
         at: usize = 0,
 
         const Item = C.Item;
 
         const poll_item = fn(&mut self, cx: &mut Context): Poll(Option(C.Item)) {
             _ = cx;
-            let items = (&self.held).view();
-            if (self.at == items.len) return .ready(.none);
-            let item = items[self.at];
+            if (!self.viewed) {
+                let items = Indexable.view(&self.held);
+                self.first = items.ptr;
+                self.len = items.len;
+                self.viewed = true;
+            }
+            if (self.at == self.len) return .ready(.none);
+            let item = self.first[self.at];
             self.at += 1;
             return .ready(.some(item));
         };
@@ -1413,7 +1422,7 @@ const for_cursor = fn(given: auto): ForCursor(@TypeOf(given)) {
         } else if comptime (@typeInfo(@typeInfo(Given).reference.child) == .slice) {
             return .{ .items = *given };
         } else {
-            return .{ .items = given.view() };
+            return .{ .items = Indexable.view(given) };
         }
     } else if comptime (@implements(Given, Stream)) {
         return .{ .stream = given };

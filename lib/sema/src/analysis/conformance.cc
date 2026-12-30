@@ -725,7 +725,9 @@ auto comp::conformance::implements(types::type& target, types::type& iface) -> r
 
         // A required interface the compiler answers can hold with no impl, as `Send` does
         if (!direct) {
-            const bool answered{comparison_of(wanted) || comp::markers{c_}.marker_of(wanted)};
+            const auto as{comp::conversions{c_}.made_as(wanted)};
+            const bool answered{comparison_of(wanted) || comp::markers{c_}.marker_of(wanted) ||
+                                (as && as->what == comp::conversions::kind::COERCES)};
             const bool computed{&wanted != &iface && answered && TRY(implements(target, wanted))};
             if (!computed) { return false; }
             continue;

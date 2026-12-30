@@ -141,4 +141,45 @@ TEST_CASE("A `mut?` method can't hand on a view that only reads") {
                           sema::error::RETURN_TYPE_MISMATCH));
 }
 
+TEST_CASE("A loop at compile time reads the reference that a `let mut` holds") {
+    const std::string_view when{GENERATE("run", "comptime run")};
+    CAPTURE(when);
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const run = fn(): i32 {{
+            let mut xs = [_]i32{{ 1, 2, 3 }};
+            let mut none = [_]i32{{9}};
+            let mut whole: []mut i32 = xs[..];
+            let mut other: []mut i32 = none[..];
+            let mut r = &mut other;
+            r = &mut whole;
+            let mut total: i32 = 0;
+            for (r) |&x| {{ total += x; }}
+            for (r) |&mut x| {{ x += 1; }}
+            for (r) |x| {{ total += x; }}
+            return total;
+        }};
+        pub const main = fn(): i32 {{ return {}(); }};
+    )",
+                                               when)) == 6 + 9);
+}
+
+TEST_CASE("A `mut?` method hands on a pointer it holds") {
+    constexpr std::string_view held{R"(
+        const Cell = struct {
+            p: ^mut i32,
+            pub const at = fn(&mut? self): ^mut? i32 { return self.p; };
+        };
+    )"};
+    CHECK(helpers::compile_and_run(fmt::format("{} pub const main = fn(): i32 {{ let mut v: i32 = "
+                                               "1; let mut c = Cell{{ .p = ^mut v }};"
+                                               "*c.at() = 5; let r = &c; return *r.at() + v; }};",
+                                               held)) == 10);
+    CHECK(helpers::raised(
+        fmt::format(
+            "{} pub const main = fn(): i32 {{ let mut v: i32 = 1; let c = Cell{{ .p = ^mut v }};"
+            "let r = &c; *r.at() = 5; return v; }};",
+            held),
+        sema::error::ASSIGNMENT_TO_CONST));
+}
+
 } // namespace ghoti::tests
