@@ -18,6 +18,7 @@
 #include "ast/id.hh"
 #include "attributes.hh"
 #include "bounded_bodies.hh"
+#include "conversions.hh"
 #include "decls.hh"
 #include "dyn.hh"
 #include "generics.hh"
@@ -235,14 +236,18 @@ auto comp::conformance::check_impls(types::type&                                
         }
         // Every module shares a tuple's type, so only its interface's module may implement it
         const bool tuple{types::is_tuple(*impl->target)};
-        if (impl->interface && !target_here && home(*impl->interface) != &u) {
+        // An impl for one type may also be where a type its interface is made from is
+        const bool made_here{impl->interface && !comp::impls{c_}.is_blanket(*impl->entry) &&
+                             comp::conversions{c_}.names_type_of(*impl->interface, u)};
+        if (impl->interface && !target_here && !made_here && home(*impl->interface) != &u) {
             DISCARD(c_.report(
                 u,
                 at,
                 sema::error::ORPHAN_IMPL,
                 tuple ? "An impl for a tuple is only allowed in the module that declares its "
                         "interface; wrap the tuple in a named struct to implement it here"
-                      : "`impl I for T` is only allowed in the module that declares `I` or `T`"));
+                      : "`impl I for T` is only allowed in the module that declares `I`, `T` or a "
+                        "type `I` is made from"));
         } else if (!impl->interface && !target_here) {
             DISCARD(c_.report(
                 u,
@@ -659,6 +664,12 @@ auto comp::conformance::implements(types::type& target, types::type& iface) -> r
         return !TRY(unmet_binding(target, iface));
     }
 
+    // Whether one type becomes another with nothing written is what storing it says
+    if (const auto as{comp::conversions{c_}.made_as(iface)};
+        as && as->what == comp::conversions::kind::COERCES) {
+        return comp::conversions{c_}.coerces(target, *as->other);
+    }
+
     // What may cross threads or outlive its maker is read off the type, borrows included
     if (comp::markers{c_}.marker_of(iface)) { return comp::markers{c_}.holds(target, iface); }
 
@@ -901,6 +912,7 @@ auto comp::conformance::check_regions(impl_instance&          applied,
                          ? stdx::option<const types::type&>{*fn.generator->yields}
                          : stdx::none,
         .self_type = *applied.target,
+        .any_self  = true,
     })};
     const auto& m{*u.uir};
     const auto  name{[&](usize param) {

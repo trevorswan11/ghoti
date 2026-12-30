@@ -365,7 +365,7 @@ impl builtin.Unwrappable for Checked {{
     }};
 }}
 impl builtin.Rewrappable for Checked {{
-    const From = E;
+    const Residual = E;
     pub const from_residual = fn(e: E): Checked {{ return .{{ .poor = e }}; }};
 }}
 pub const f = fn(c: bool, x: i32): {0} {{

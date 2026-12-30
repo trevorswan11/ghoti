@@ -43,7 +43,7 @@ constexpr std::string_view TYPES{R"(
     }
 
     impl builtin.Rewrappable for Opt {
-        const From = void;
+        const Residual = void;
         pub const from_residual = fn(_: void): @This() {
             return .{ .none = {} };
         };
@@ -66,7 +66,7 @@ constexpr std::string_view TYPES{R"(
     }
 
     impl builtin.Rewrappable for Res {
-        const From = u8;
+        const Residual = u8;
         pub const from_residual = fn(e: u8): @This() {
             return .{ .err = e };
         };
@@ -90,7 +90,7 @@ impl(T: type, E: type) builtin.Unwrappable for Result(T, E) {
     };
 }
 impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {
-    const From = E;
+    const Residual = E;
     pub const from_residual = fn(r: E): @This() { return .{ .err = r }; };
 }
 const Option = fn(comptime T: type): type { return union(enum) { some: T, none: void }; };
@@ -105,7 +105,7 @@ impl(T: type) builtin.Unwrappable for Option(T) {
     };
 }
 impl(T: type) builtin.Rewrappable for Option(T) {
-    const From = void;
+    const Residual = void;
     pub const from_residual = fn(_: void): @This() { return .{ .none = {} }; };
 }
 )";
@@ -496,7 +496,7 @@ TEST_CASE("Nominal Unwrappable and Rewrappable resolution") {
             };
         }
         impl builtin.Rewrappable for MyRes {
-            const From = u8;
+            const Residual = u8;
             pub const from_residual = fn(r: u8): @This() { return MyRes{ .fail = r }; };
         }
         const f = fn(m: MyRes): MyRes {
@@ -524,7 +524,7 @@ TEST_CASE("Nominal Unwrappable and Rewrappable resolution") {
         }
         const BigRes = union(enum) { val: i32, fail: u32 };
         impl builtin.Rewrappable for BigRes {
-            const From = u32;
+            const Residual = u32;
             pub const from_residual = fn(r: u32): @This() { return BigRes{ .fail = r }; };
         }
         const f = fn(m: MyRes): BigRes {
@@ -550,7 +550,7 @@ impl builtin.Unwrappable for BigRes {
 }
 const SmallRes = union(enum) { val: i32, fail: u8 };
 impl builtin.Rewrappable for SmallRes {
-    const From = u8;
+    const Residual = u8;
     pub const from_residual = fn(r: u8): @This() { return SmallRes{ .fail = r }; };
 }
 const g = fn(m: BigRes): SmallRes {

@@ -68,7 +68,7 @@ impl builtin.Unwrappable for R {
     };
 }
 impl builtin.Rewrappable for R {
-    const From = i32;
+    const Residual = i32;
     pub const from_residual = fn(r: i32): @This() { return .{ .err = r }; };
 }
 const f = fn(): R {

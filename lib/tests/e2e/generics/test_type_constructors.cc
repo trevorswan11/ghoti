@@ -749,7 +749,7 @@ TEST_CASE("A generic union's own inline method still works after an explicit qua
             };
         }
         impl(T: type) builtin.Rewrappable for Option(T) {
-            const From = void;
+            const Residual = void;
             pub const from_residual = fn(_: void): @This() { return .{ .none = {} }; };
         }
 

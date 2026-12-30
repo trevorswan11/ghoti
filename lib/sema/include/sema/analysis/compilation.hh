@@ -64,6 +64,7 @@ class entry;
 class frames;
 class generators;
 class generics;
+class conversions;
 class impls;
 class left_out;
 class members;
@@ -1060,6 +1061,9 @@ class compilation {
     ankerl::unordered_dense::set<impl_key, impl_key_hash> interface_bound_;
     // The impls among them, in the order they were met
     std::vector<gsl::not_null<const impl_entry*>> bound_entries_;
+    // Whether each type asked about becomes each other
+    ankerl::unordered_dense::map<std::pair<const types::type*, const types::type*>, bool>
+        coercions_;
     // What each generic called with leading arguments left out returns
     ankerl::unordered_dense::map<gsl::not_null<const generic_fn*>, gsl::not_null<result_shape*>>
         result_shapes_;
@@ -1266,6 +1270,7 @@ class compilation {
     friend class comp::frames;
     friend class comp::generators;
     friend class comp::generics;
+    friend class comp::conversions;
     friend class comp::impls;
     friend class comp::left_out;
     friend class comp::members;

@@ -191,6 +191,27 @@ impl(T: type) Size for []T where T: Size {           // []u8, []mut u16, [:0]u8,
 }` }
 		</code>
 	</pre>
+	<h2>Conversions</h2>
+	<p><code>std.From</code> and <code>std.TryFrom</code> say how one type is made from another, and <code>std.Into</code> and <code>std.TryInto</code> come with them:</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `impl std.From(Feet) for Meters {
+    pub const from = fn(f: Feet): Meters { ... };
+}
+
+let a = Meters.from(feet);           // picks by what it is given
+let b: Meters = feet.into();         // picks by what is wanted
+let c = Meters.try_from(feet);       // every From is a TryFrom that can't fail
+const area = fn(side: impl std.Into(Meters)): f32 { ... };` }
+		</code>
+	</pre>
+	<ul>
+		<li>Only <code>From</code> and <code>TryFrom</code> are written. <code>{ "TryFrom(S)" }</code> has an <code>Error</code> type, and <code>try_from</code> returns a <code>{ "Result(T, Error)" }</code></li>
+		<li>Whatever converts with nothing written is a <code>From</code> as well: <code>u32</code> from <code>u8</code>, <code>{ "[]u8" }</code> from <code>{ "[]mut u8" }</code>, <code>{ "Option(T)" }</code> from <code>T</code>, and a type from itself. <code>{ "std.Coerces(T)" }</code> is only that, answered by the compiler</li>
+		<li>The impl may be in the module of either type, so one for a type of yours and one of std's belongs to you</li>
+		<li>A value made from a borrow borrows the same thing: a <code>View</code> from <code>s.into()</code> can't outlive what <code>s</code> does. Neither the impl nor a function with <code>{ "where T: std.From([]u8)" }</code> says so anywhere. A bound that names a region, <code>{ "std.From([]'a u8)" }</code>, picks the arguments that count</li>
+		<li>A conversion that needs an allocator, or a unit, keeps a name of its own</li>
+	</ul>
 	<h2>where clauses</h2>
 	<ul>
 		<li>
@@ -268,7 +289,7 @@ impl(T: type) std.cmp.PartialEquatable for Box(T) where T: std.cmp.PartialEquata
 	<h2>Coherence</h2>
 	<ul>
 		<li>
-			<strong>Orphan rule</strong>: <code>{ "impl I for T" }</code> is accepted only while compiling the module that declares <code>I</code> or the module that declares the base type constructor of <code>T</code>
+			<strong>Orphan rule</strong>: <code>{ "impl I for T" }</code> is accepted only in the module that declares <code>I</code>, the base type constructor of <code>T</code>, or a type <code>I</code> is made from, as <code>Mine</code> is in <code>{ "impl From(Mine) for Theirs" }</code>. An impl for every type, <code>{ "impl(T: type) I for T" }</code>, belongs with its interface
 		</li>
 		<li>
 			<strong>Overlap</strong>: every impl of one interface is compared with the others where it's written, before anything uses them. Two overlap when some type and interface instance fit both, the <code>where</code> clauses aside

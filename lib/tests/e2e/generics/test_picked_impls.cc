@@ -327,6 +327,8 @@ TEST_CASE("`.f(v)` finds what impls give a type with no members of its own") {
         };
     )") == 25);
     CHECK(raises("pub const main = fn(): i32 { let a: i32 = .from(Feet{ .v = 2 }); return a; };",
+                 sema::error::TYPE_MISMATCH));
+    CHECK(raises("pub const main = fn(): i32 { let a: i32 = .make(Feet{ .v = 2 }); return a; };",
                  sema::error::TYPE_USED_AS_VALUE));
 }
 

@@ -36,6 +36,11 @@ pub const NeedsDrop = builtin.NeedsDrop;
 pub const MustRelease = builtin.MustRelease;
 pub const drop = builtin.drop;
 pub const ErasedFrom = builtin.ErasedFrom;
+pub const Coerces = builtin.Coerces;
+pub const From = builtin.From;
+pub const Into = builtin.Into;
+pub const TryFrom = builtin.TryFrom;
+pub const TryInto = builtin.TryInto;
 
 test {
     import "types/result.gh";

@@ -228,7 +228,7 @@ auto unwrap::propagation_for(const operand& op, const unwrap_shape& shape, const
         }
     }
 
-    if (!from) { from = TRY(associated_type(*rewrap, "From", src)); }
+    if (!from) { from = TRY(associated_type(*rewrap, "Residual", src)); }
     // An impl without a `From` type is reported by its conformance check
     if (!from) { return stdx::err{stop::POISON}; }
 
@@ -250,7 +250,7 @@ auto unwrap::propagation_for(const operand& op, const unwrap_shape& shape, const
             src,
             sema::error::UNWRAP_RETURN_TYPE_MISMATCH,
             fmt::format("the '?' operator propagates a '{}' residual ('{}') but '{}' is not "
-                        "rebuildable from '{}'{}; implement '{} for {}' with From = '{}'",
+                        "rebuildable from '{}'{}; implement '{} for {}' with Residual = '{}'",
                         ctx.type_display_name(operand_type),
                         ctx.type_display_name(residual),
                         ctx.type_display_name(named),

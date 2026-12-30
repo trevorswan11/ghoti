@@ -514,7 +514,10 @@ auto analyzer::receiver_type(const operand& object) -> stdx::option<types::type&
     for (auto deeper{types::pointee_of(type)}; deeper; deeper = types::pointee_of(*deeper)) {
         if (comp_.nominal_of(*deeper) || has_impls(*deeper)) { return *deeper; }
     }
-    return stdx::none;
+    // Any other value still has what impls for every type give it, as `into` is
+    if (!types::is_value_type(type.get_kind()) || is_untyped_literal(object)) { return stdx::none; }
+    const auto open{comp::impls{comp_}.has_open_impls(u_, type)};
+    return open && *open ? stdx::option<types::type&>{type} : stdx::none;
 }
 
 auto analyzer::interface_wrapper(types::type&               owner,
