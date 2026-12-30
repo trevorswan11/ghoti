@@ -543,6 +543,19 @@ auto manifest::library(const target::target_facts& target) const -> stdx::option
     return *found;
 }
 
+auto manifest::main_artifact(const target::target_facts& target) const
+    -> stdx::option<const artifact&> {
+    if (const auto lib{library(target)}) { return lib; }
+    stdx::option<const artifact&> only;
+    for (const auto& each : artifacts) {
+        if (each.kind != artifact_kind::EXE || !each.when.holds(target)) { continue; }
+        // Two that share a root are one program built two ways
+        if (only && only->root != each.root) { return stdx::none; }
+        if (!only) { only.emplace(each); }
+    }
+    return only;
+}
+
 auto condition::holds(const target::target_facts& target) const -> bool {
     const auto part_holds{[&](const condition& part) { return part.holds(target); }};
     switch (what) {

@@ -172,6 +172,9 @@ struct manifest {
     // Its first library built for `target`
     [[nodiscard]] auto library(const target::target_facts& target) const
         -> stdx::option<const artifact&>;
+    // What the package is known by for `target`: its library, else the only program it builds
+    [[nodiscard]] auto main_artifact(const target::target_facts& target) const
+        -> stdx::option<const artifact&>;
 };
 
 // Whether `name` can name a package, artifact, feature or profile: letters, digits, `_`, `-`

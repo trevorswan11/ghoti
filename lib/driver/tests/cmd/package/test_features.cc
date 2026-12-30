@@ -62,11 +62,10 @@ pub const package: build.Package = .{
 // The exit status of the package's `tide` with `features` asked for on the command line
 [[nodiscard]] auto
 ran(const tempdir& dir, std::vector<std::string> features, bool no_defaults = false) -> u64 {
-    cmd::packages::options opts{.what                = cmd::packages::action::RUN,
-                                .artifact            = "tide",
-                                .from                = dir.path.string(),
-                                .no_default_features = no_defaults};
-    opts.shared.enabled_features = std::move(features);
+    cmd::packages::options opts{
+        .what = cmd::packages::action::RUN, .artifact = "tide", .from = dir.path.string()};
+    opts.shared.enabled_features    = std::move(features);
+    opts.shared.no_default_features = no_defaults;
     std::ostringstream said;
     const auto         result{cmd::package_cmd{std::move(opts), said}.execute()};
     INFO(said.str());
@@ -179,7 +178,7 @@ TEST_CASE("--feature and --no-default-features parse on the commands that analyz
         {"ghoti", "build", "--feature", "simd", "--feature", "wide", "--no-default-features"})};
     const auto& package{UNWRAP(built->as_opt<cmd::package_cmd>()).get_opts()};
     CHECK(package.shared.enabled_features == std::vector<std::string>{"simd", "wide"});
-    CHECK(package.no_default_features);
+    CHECK(package.shared.no_default_features);
 
     auto        analyzed{parsed({"ghoti", "analyze", "--feature", "simd", "main.gh"})};
     const auto& analyze{UNWRAP(analyzed->as_opt<cmd::analyze_cmd>()).get_opts()};

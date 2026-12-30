@@ -153,6 +153,9 @@ auto add_feature_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> v
                      "Turn on a feature, which '@cfg(feature.<name>)' then reports; repeatable")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    subcmd->add_flag("--no-default-features",
+                     opts.no_default_features,
+                     "Leave the package's default features off");
 }
 
 auto add_strip_option(gsl::not_null<CLI::App*> subcmd, raw_options& opts) -> void {

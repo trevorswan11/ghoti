@@ -26,6 +26,7 @@
 #include "driver/cmd/build/options.hh"
 #include "driver/cmd/build/run.hh"
 #include "driver/cmd/build/test.hh"
+#include "driver/cmd/package_settings.hh"
 #include "driver/package/graph.hh"
 #include "driver/package/manifest.hh"
 #include "driver/package/script.hh"
@@ -161,15 +162,11 @@ auto package_cmd::chosen(const package::node& built, const target::target_facts&
     return picked;
 }
 
-auto package_cmd::flags_for(const package::graph&    packages,
+auto package_cmd::flags_for(const package::graph&    graph,
                             const package::artifact& artifact,
                             const package::profile&  profile) const -> build::raw_options {
-    const auto& manifest{packages.root().declared};
+    const auto& manifest{graph.root().declared};
     auto        raw{opts_.shared};
-    raw.packages         = packages.scopes();
-    raw.enabled_features = packages.root().features;
-    raw.declared_features.emplace();
-    for (const auto& each : manifest.features) { raw.declared_features->emplace_back(each.name); }
     raw.input = artifact.root.string();
     raw.mode  = mode_name(profile.mode);
     raw.strip = profile.strip;
@@ -179,71 +176,7 @@ auto package_cmd::flags_for(const package::graph&    packages,
         raw.no_debug_info = !*profile.debug_info;
     }
     raw.dynamic = artifact.kind == artifact_kind::DYNAMIC_LIB;
-    // What a library a package imports needs to be read and linked, the artifact needs too
-    const auto take{[&](const package::artifact& from) {
-        auto& c{raw.c_headers};
-        c.include_dirs.insert(
-            c.include_dirs.end(), from.include_dirs.begin(), from.include_dirs.end());
-        c.defines.insert(c.defines.end(), from.defines.begin(), from.defines.end());
-        c.flags.insert(c.flags.end(), from.c_flags.begin(), from.c_flags.end());
-        raw.libraries.insert(raw.libraries.end(), from.libraries.begin(), from.libraries.end());
-        for (const auto& dir : from.search_dirs) { raw.library_paths.emplace_back(dir.string()); }
-        for (const auto& input : from.inputs) { raw.extra_objects.emplace_back(input.string()); }
-        for (const auto& source : from.c_sources) {
-            raw.extra_objects.emplace_back(source.string());
-        }
-    }};
-    take(artifact);
-    for (const auto& each : packages.packages | std::views::drop(1)) {
-        take(*each.declared.library(packages.target));
-    }
-    // The flags win, then the artifact's settings, then the first a script or library gives
-    if (raw.c_runtime == "detect") {
-        raw.c_runtime = artifact.c_runtime;
-        for (const auto& each : packages.packages) {
-            if (raw.c_runtime != "detect") { break; }
-            raw.c_runtime = each.scripted.c_runtime;
-            if (raw.c_runtime == "detect" && &each != &packages.packages.front()) {
-                raw.c_runtime = each.declared.library(packages.target)->c_runtime;
-            }
-        }
-    }
-    if (raw.stack_size == 0 && artifact.stack_size) { raw.stack_size = *artifact.stack_size; }
-    if (raw.mingw_dir.empty()) {
-        raw.mingw_dir = artifact.mingw_dir.string();
-        for (const auto& each : packages.packages) {
-            if (!raw.mingw_dir.empty()) { break; }
-            raw.mingw_dir = each.scripted.mingw_dir.string();
-            if (raw.mingw_dir.empty() && &each != &packages.packages.front()) {
-                raw.mingw_dir = each.declared.library(packages.target)->mingw_dir.string();
-            }
-        }
-    }
-    if (raw.libc_dir.empty()) {
-        raw.libc_dir = artifact.libc_dir.string();
-        for (const auto& each : packages.packages) {
-            if (!raw.libc_dir.empty()) { break; }
-            raw.libc_dir = each.scripted.libc_dir.string();
-            if (raw.libc_dir.empty() && &each != &packages.packages.front()) {
-                raw.libc_dir = each.declared.library(packages.target)->libc_dir.string();
-            }
-        }
-    }
-    // What a package's script found is needed wherever the package's code ends up
-    for (const auto& each : packages.packages) {
-        const auto& found{each.scripted};
-        auto&       c{raw.c_headers};
-        c.include_dirs.insert(
-            c.include_dirs.end(), found.include_dirs.begin(), found.include_dirs.end());
-        c.defines.insert(c.defines.end(), found.defines.begin(), found.defines.end());
-        c.flags.insert(c.flags.end(), found.c_flags.begin(), found.c_flags.end());
-        raw.libraries.insert(raw.libraries.end(), found.libraries.begin(), found.libraries.end());
-        for (const auto& dir : found.search_dirs) { raw.library_paths.emplace_back(dir.string()); }
-        for (const auto& input : found.inputs) { raw.extra_objects.emplace_back(input.string()); }
-        for (const auto& source : found.c_sources) {
-            raw.extra_objects.emplace_back(source.string());
-        }
-    }
+    packages::add_settings(raw, graph, artifact);
 
     // A run or a test leaves nothing behind, so only a build has somewhere to write
     if (opts_.what != packages::action::BUILD) { return raw; }
@@ -312,7 +245,7 @@ auto package_cmd::execute() -> stdx::result<void, clap::error> {
     const auto packages{TRY(package::resolve_with_scripts(
         manifest,
         {.features         = opts_.shared.enabled_features,
-         .default_features = !opts_.no_default_features,
+         .default_features = !opts_.shared.no_default_features,
          .target           = target,
          .script_features  = {}},
         {.triple = opts_.shared.target, .profile = profile->name, .cache_dir = cache_dir},
