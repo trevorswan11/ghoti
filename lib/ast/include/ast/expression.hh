@@ -371,6 +371,7 @@ struct if_expr {
 struct index_expr {
     expr_handle array;
     expr_handle index;
+    bool is_destructured{false}; // a destructuring's step, whose match reports a bad index itself
 
     [[nodiscard]] static auto parse(ast::parser& parser, expr_handle array)
         -> stdx::result<expr_handle, syntax::diagnostic>;
@@ -423,6 +424,7 @@ struct dot_expr {
     expr_handle       object;
     identifier_handle member;
     bool              is_proven{false}; // a destructuring's step into the variant its match proved
+    bool is_destructured{false}; // a destructuring's step, whose match reports a bad name itself
 
     [[nodiscard]] static auto parse(ast::parser& parser, expr_handle outer)
         -> stdx::result<expr_handle, syntax::diagnostic>;

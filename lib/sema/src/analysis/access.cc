@@ -356,10 +356,14 @@ auto analyzer::field_index(types::type& type, std::string_view name, const sourc
         if (const auto ut{type.get_data().as_opt<types::union_t>()}) { return ut->field_names; }
         return {};
     }()};
+    const auto node{src.as_opt<ast::node_id>()};
+    const auto step{node ? u_.source->ast.get_as_opt<ast::dot_expr>(*node) : stdx::none};
+    const bool reported{step && step->is_destructured};
     if (const auto found{index_of(names, name)}) {
         // A field without `pub` is only reached from the module that declares its type
         const auto st{type.get_data().as_opt<types::struct_t>()};
         if (st && !may_use_field(*st, *found)) {
+            if (reported) { return stdx::err{stop::POISON}; }
             auto hidden{private_field_error(type, *st, *found)};
             return comp_.report(u_,
                                 src,
@@ -374,7 +378,7 @@ auto analyzer::field_index(types::type& type, std::string_view name, const sourc
         return *found;
     }
 
-    const auto node{src.as_opt<ast::node_id>()};
+    if (reported) { return stdx::err{stop::POISON}; }
     auto help{node ? sema::spelling_help_for(name, sema::name_span_of(u_.source->ast, *node), names)
                    : sema::spelling_help{}};
     return comp_.report(

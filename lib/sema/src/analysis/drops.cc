@@ -156,6 +156,7 @@ auto drops::analyze_drops(inst_id inst) -> result<operand> {
     const auto carried{rec.ref_field()};
     const auto locals{rec.refs_field()};
     if (a_.comp_.checking_bounds() || a_.typing_) { return a_.void_value(); }
+    TRY(a_.read_result(inst));
 
     std::vector<ref> dropped;
     for (const auto local : locals) {
@@ -917,6 +918,7 @@ auto drops::analyze_drop_temps(inst_id inst) -> result<operand> {
     const auto marker{*as_inst(*rec.ref_field())};
     const auto carried{rec.refs_field()};
     const auto bits{rec.u32_field()};
+    TRY(a_.read_result(inst));
     const auto scope{std::ranges::find(a_.temp_scopes_, marker, &analyzer::temp_scope::marker)};
     if (scope == a_.temp_scopes_.end() || scope->known != a_.is_comptime()) {
         return a_.void_value();
@@ -1359,14 +1361,14 @@ auto drops::release_fixes(const let_go& how, gsl::span<const release_method> met
 }
 
 auto drops::first_use() const -> stdx::option<const instance_use&> {
-    if (!a_.fn_ || !a_.fn_->made_at) { return stdx::none; }
-    gsl::not_null<const instance_use*>          use{&a_.fn_->made_at.value()};
+    if (!a_.fn_ || !a_.fn_->asked_by()) { return stdx::none; }
+    gsl::not_null<const instance_use*>          use{a_.fn_->asked_by().raw()};
     std::vector<gsl::not_null<const instance*>> seen;
-    while (use->by && use->by->made_at) {
+    while (use->by && use->by->asked_by()) {
         const gsl::not_null<const instance*> maker{use->by.raw()};
         if (std::ranges::contains(seen, maker)) { break; }
         seen.emplace_back(maker);
-        use = &maker->made_at.value();
+        use = maker->asked_by().raw();
     }
     return *use;
 }

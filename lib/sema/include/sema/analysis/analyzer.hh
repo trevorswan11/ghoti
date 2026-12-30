@@ -1190,6 +1190,14 @@ class analyzer {
     // Reports a `return` reached with no function to return from
     [[nodiscard]] auto return_outside_function(const source& src) -> result<operand>;
     [[nodiscard]] auto analyze_ret(inst_id inst) -> result<operand>;
+    // Remembers the drops that come before a `ret` in `body`, which take what it returns along
+    auto note_exit(gsl::span<const inst_id> body) -> void;
+    // Takes the value a `ret` gives as the return type, if it is read through what `inst` may drop
+    [[nodiscard]] auto read_result(inst_id inst) -> result<void>;
+    // What a `ret` of this function gives, none when that isn't known yet
+    [[nodiscard]] auto returned_type() const -> stdx::option<types::type&>;
+    // Whether giving `value` as a `target` reads it through a reference
+    [[nodiscard]] auto reads_through(const operand& value, const types::type& target) -> bool;
     // Checks the settled return type against an `impl` return's bounds, once per body
     [[nodiscard]] auto check_return_bound(types::type& ret, const source& src) -> result<void>;
     [[nodiscard]] auto analyze_ret_value(inst_id inst) -> result<operand>;
@@ -1842,6 +1850,10 @@ class analyzer {
     // Every temporary kept where a drop can find it, and which of them each `drop_temps` drops
     ankerl::unordered_dense::set<inst_id>                       temps_;
     ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> dropped_temps_;
+    // By the first drops on the way to a `ret`, that `ret`
+    ankerl::unordered_dense::map<inst_id, inst_id> exits_;
+    // What each `ret` gives that was read through a reference, as the type it returns
+    ankerl::unordered_dense::map<inst_id, operand> read_results_;
     // The drops no path reaches with a value, by the exit and the local
     ankerl::unordered_dense::map<u64, std::vector<part_path>> undropped_;
     // The packs whose values something took at compile time

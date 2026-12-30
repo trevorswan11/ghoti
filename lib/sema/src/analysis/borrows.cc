@@ -1971,6 +1971,20 @@ class borrow_check {
     auto use_way(inst_id at, const lent_place& p) -> void {
         for (const auto& borrow : p.via) { use(at, borrow); }
     }
+    // A slice's length lies beside its pointer, so one behind a borrow is read through it
+    auto read_length(inst_id inst) -> void {
+        auto       rec{a_.record(inst)};
+        const auto object{*rec.ref_field()};
+        const auto type{type_of(object)};
+        if (rec.str_field() != "len" || !type || type->get_kind() != types::type_kind::REFERENCE) {
+            return;
+        }
+        auto p{place_of(object)};
+        while (p && p->type->get_kind() == types::type_kind::REFERENCE) { deref(*p); }
+        if (!p || p->type->get_kind() != types::type_kind::SLICE) { return; }
+        use_way(inst, *p);
+        touch(inst, *p, false);
+    }
     // Whether what is lent by `lent` may be reached at one of `bases`
     [[nodiscard]] auto meets(const loan& lent, gsl::span<const place_base> bases) -> bool {
         return std::ranges::any_of(bases, [&](const place_base& base) {
@@ -2075,6 +2089,7 @@ class borrow_check {
         case tag::deref:
         case tag::field_val:
         case tag::elem_val:  {
+            if (t == tag::field_val) { read_length(inst); }
             const auto p{place_of(inst_ref(inst))};
             if (!p) { return true; }
             const auto loans{loans_at(*p)};
@@ -2087,6 +2102,7 @@ class borrow_check {
         }
         case tag::field_ptr:
         case tag::elem_ptr:
+            if (t == tag::field_ptr) { read_length(inst); }
             if (const auto p{place_of(inst_ref(inst))}) { use_way(inst, *p); }
             return true;
         case tag::move: {
@@ -2204,8 +2220,14 @@ class borrow_check {
             targets_.pop_back();
             return arrive(inst, {std::move(out), take(breaks_, inst)});
         }
-        case tag::drops:        drop(inst); return true;
-        case tag::drop_temps:   drop_temps(inst); return true;
+        case tag::drops:
+            read_result(inst);
+            drop(inst);
+            return true;
+        case tag::drop_temps:
+            read_result(inst);
+            drop_temps(inst);
+            return true;
         case tag::temps:
         case tag::drop_subject: return true;
         case tag::release:      {
@@ -2427,6 +2449,8 @@ class borrow_check {
         if (std::ranges::any_of(parts, [](const auto& path) { return path.empty(); })) { return; }
         analyzer::part_path path;
         if (const auto p{place_of(inst_ref(root))}) {
+            const auto outer{std::exchange(dropping_, root)};
+            const auto restore{gsl::finally([&] { dropping_ = outer; })};
             read_dropped(at, *p, parts, path);
             if (parts.empty()) { change_dropped(at, *p); }
         }
@@ -2764,7 +2788,16 @@ class borrow_check {
 
     // The function's locals end as it returns, so nothing it gives may borrow from them
     // What `given` lends, and what turning it into the result's type does
+    // Reads what a `ret` gives through a reference, ahead of what `inst` ends on the way there
+    auto read_result(inst_id inst) -> void {
+        const auto exit{a_.exits_.find(inst)};
+        if (exit == a_.exits_.end() || !a_.read_results_.contains(exit->second)) { return; }
+        const auto& gen{a_.fn_->generator};
+        read_result_ = value_for(
+            inst, mod_.data_of(exit->second).un.operand, gen ? *gen->yields : *a_.fn_->return_type);
+    }
     [[nodiscard]] auto returned(inst_id at, ref given) -> slot_loans {
+        if (a_.read_results_.contains(at)) { return read_result_; }
         auto out{loans_of(given)};
         if (!a_.fn_->infers_return && !a_.fn_->generator) {
             if (auto erased{all_of(value_for(at, given, *a_.fn_->return_type))}; !erased.empty()) {
@@ -3354,8 +3387,25 @@ class borrow_check {
 
     // What `r` carries once it is a `type`, which a `.{ ... }` with no type of its own becomes
     [[nodiscard]] auto value_for(inst_id at, ref r, const types::type& type) -> slot_loans {
+        // One read before the drops on the way to a `ret` isn't read again there
+        if (mod_.tag_of(at) == tag::ret && a_.read_results_.contains(at)) { return read_result_; }
         DISCARD(use_value(at, r));
+        if (auto read{read_through(at, r, type)}) { return std::move(*read); }
         return laid_out(shape_of(r), type);
+    }
+    // What `r` refers to carries, where giving it as a `type` copies that out of the reference
+    [[nodiscard]] auto read_through(inst_id at, ref r, const types::type& type)
+        -> stdx::option<slot_loans> {
+        const auto from{type_of(r)};
+        const auto reached{from ? from->get_data().as_opt<types::reference>() : stdx::none};
+        if (!reached || reached->underlying.get_kind() != type.get_kind() ||
+            slot_count(reached->underlying) != slot_count(type)) {
+            return stdx::none;
+        }
+        auto p{place_of(r)};
+        if (!p) { return stdx::none; }
+        deref(*p);
+        return use_place_value(at, *p);
     }
 
     auto init_struct(inst_id inst, tag t) -> void {
@@ -5865,7 +5915,7 @@ class borrow_check {
         a_.comp_.report_borrow(a_.u_,
                                mod_.src_of(at),
                                sema::error::BORROW_OUTLIVED,
-                               std::move(message),
+                               by_drop(std::move(message)),
                                std::move(notes),
                                temporary && how && how->why == ending_kind::DROPPED
                                    ? let_fixes(lent.of.root, how->at)
@@ -5895,6 +5945,15 @@ class borrow_check {
              a_.comp_.located_note(a_.u_, mod_.src_of(how.at), "and lent to the thread here")});
     }
 
+    // `message` about a use, which is the drop of a local while one is being dropped
+    [[nodiscard]] auto by_drop(std::string message) const -> std::string {
+        constexpr std::string_view USES{"This uses"};
+        if (!dropping_ || !is_named(*dropping_) || !message.starts_with(USES)) { return message; }
+        return fmt::format("Dropping `{}` uses{}",
+                           name_at(*dropping_),
+                           std::string_view{message}.substr(USES.size()));
+    }
+
     auto report_contents(const loan& lent, inst_id at, const ending& how) -> void {
         const auto noted{[&](std::vector<diagnostic_note> notes) {
             const auto told{told_.find(how.at)};
@@ -5906,7 +5965,7 @@ class borrow_check {
                 a_.u_,
                 mod_.src_of(at),
                 sema::error::BORROW_OUTLIVED,
-                "This uses memory after it was freed",
+                by_drop("This uses memory after it was freed"),
                 noted({a_.comp_.located_note(a_.u_, mod_.src_of(lent.made), "It is allocated here"),
                        a_.comp_.located_note(a_.u_, mod_.src_of(how.at), "and freed here")}));
         }
@@ -5919,7 +5978,8 @@ class borrow_check {
             const auto steps{
                 gsl::span{named->path}.first(named->path.size() - (lent.exact ? 1 : 0))};
             for (const auto step : steps) {
-                if (step != THROUGH && !is_element(step) && !is_part(step)) {
+                if (step != THROUGH && !is_element(step) && !is_part(step) &&
+                    !is_behind_slot(step)) {
                     name += fmt::format(".{}", step);
                 }
             }
@@ -5930,13 +5990,13 @@ class borrow_check {
             a_.u_,
             mod_.src_of(at),
             sema::error::BORROW_OUTLIVED,
-            replaced
-                ? fmt::format("This uses a borrow of what {} held, after it was given another "
-                              "value, which dropped that",
-                              shown)
-                : fmt::format("This uses a borrow of what {} holds, after a call that may have "
-                              "moved or released it; borrow it again after the call",
-                              shown),
+            by_drop(replaced
+                        ? fmt::format("This uses a borrow of what {} held, after it was given "
+                                      "another value, which dropped that",
+                                      shown)
+                        : fmt::format("This uses a borrow of what {} holds, after a call that may "
+                                      "have moved or released it; borrow it again after the call",
+                                      shown)),
             noted({a_.comp_.located_note(a_.u_, mod_.src_of(lent.made), "It is borrowed here"),
                    a_.comp_.located_note(
                        a_.u_,
@@ -5994,6 +6054,10 @@ class borrow_check {
     ankerl::unordered_dense::map<u64, u32> loan_ids_;
     // The value returned that is known to be a failure here
     stdx::option<inst_id> failing_;
+    // The local being dropped, whose drop is what uses a borrow then
+    stdx::option<inst_id> dropping_;
+    // What a `ret` gives that was read before the drops on the way there
+    slot_loans read_result_;
     // The memory each call took from each allocator it was given
     ankerl::unordered_dense::map<u64, u32> allocations_;
     // What each instruction's own value carries, on the path being walked

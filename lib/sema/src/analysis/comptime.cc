@@ -482,8 +482,8 @@ auto compilation::add_call_notes(sema::diagnostic& d) const -> void {
     }
 
     auto body{bodies_.empty() ? stdx::option<const instance&>{} : *bodies_.back()};
-    for (usize hops{0}; body && body->made_at && hops <= MAX_CALL_NOTES; ++hops) {
-        const auto& use{*body->made_at};
+    for (usize hops{0}; body && body->asked_by() && hops <= MAX_CALL_NOTES; ++hops) {
+        const auto& use{*body->asked_by()};
         // A default wrapper is no function anyone wrote, and its caller is the next one out
         if (is_default_wrapper(*body)) {
             body = use.by;

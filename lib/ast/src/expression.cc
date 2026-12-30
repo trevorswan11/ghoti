@@ -1859,10 +1859,10 @@ auto collect_bound_names(const AST&                      ast,
                                                       .base      = syntax::numeric_base::DECIMAL,
                                                       .spelling  = digits,
                                                   })};
-            access = parser.add_expr<index_expr>(loc, tag, access, index);
+            access = parser.add_expr<index_expr>(loc, tag, access, index, true);
         } else {
             const identifier_handle member{parser.add_written_identifier(loc, step.member)};
-            access = parser.add_expr<dot_expr>(loc, tag, access, member, step.variant);
+            access = parser.add_expr<dot_expr>(loc, tag, access, member, step.variant, true);
         }
     }
     return access;

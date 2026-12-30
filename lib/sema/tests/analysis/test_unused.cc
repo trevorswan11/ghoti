@@ -122,6 +122,36 @@ pub const run = fn(p: Point): i32 {
               .empty());
 }
 
+TEST_CASE("A local kept for what its drop does is not unused") {
+    CHECK(unused_of(R"(
+const Guard = struct { n: i32 };
+impl builtin.Drop for Guard { pub const drop = fn(&mut self): void { self.n = 0; }; }
+const Holder = struct { g: Guard, n: i32 };
+const Plain = struct { n: i32 };
+const lock = fn(): Guard { return .{ .n = 1 }; };
+const made = fn(comptime T: type, value: T): void {
+    let held = move value;
+};
+
+pub const run = fn(on: bool): void {
+    let guard = lock();
+    let mut typed: Guard = .{ .n = 2 };
+    let holder: Holder = .{ .g = lock(), .n = 1 };
+    let maybe: builtin.Option(Guard) = .some(lock());
+    let plain: Plain = .{ .n = 1 };
+    let none: builtin.Option(Plain) = .none;
+    if (on) {
+        let inner = lock();
+        return;
+    }
+    made(Guard, lock());
+};
+)") == std::vector<std::string>{
+           "none",
+           "plain",
+       });
+}
+
 TEST_CASE("A use spelled as a raw name counts for the name it spells") {
     CHECK(unused_of(R"(
 const plain = fn(): i32 { return 1; };

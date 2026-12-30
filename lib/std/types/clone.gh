@@ -58,9 +58,9 @@ pub const Clone = interface {
             }
         } else if comptime (info == .union) {
             std.meta.require_tagged(T, "clone");
-            let tag = @tagName(*self);
-            unroll for (info.union.fields) |field| {
-                if (tag == field.name) {
+            let active = @backingInt(*self);
+            unroll for (info.union.fields, 0..) |field, i| {
+                if (active == @intCast(i)) {
                     if comptime (field.type == void) {
                         @field(into, field.name) = {};
                     } else {

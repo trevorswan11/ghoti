@@ -737,7 +737,7 @@ class definedness {
     [[nodiscard]] auto reads_tag_only(inst_id call, ref value) const -> bool {
         auto       rec{a_.record(call)};
         const auto which{static_cast<syntax::builtin_t>(rec.u32_field())};
-        return which == syntax::builtin_t::TAG_NAME &&
+        return (which == syntax::builtin_t::TAG_NAME || which == syntax::builtin_t::BACKING_INT) &&
                std::ranges::contains(rec.refs_field(), value);
     }
 
@@ -2894,18 +2894,16 @@ class definedness {
                      .slot    = make_flag(!a_.temps_.contains(order_[*binding]))});
             }
         }
-        if (a_.comp_.indexing(a_.u_)) {
-            for (const auto& [local, end] : ends) {
-                const auto t{mod_.tag_of(local)};
-                const auto node{a_.src_of(local).as_opt<ast::node_id>()};
-                const bool declared{t == tag::let_value || t == tag::alloc_mut || t == tag::param ||
-                                    t == tag::bind};
-                if (!node || !declared || is_hidden(a_.record(local).str_field()) ||
-                    end.second == verdict::NEVER) {
-                    continue;
-                }
-                a_.u_.source->index.note_dropped(node->get_index(), end.second == verdict::FLAG);
+        for (const auto& [local, end] : ends) {
+            const auto t{mod_.tag_of(local)};
+            const auto node{a_.src_of(local).as_opt<ast::node_id>()};
+            const bool declared{t == tag::let_value || t == tag::alloc_mut || t == tag::param ||
+                                t == tag::bind};
+            if (!node || !declared || is_hidden(a_.record(local).str_field()) ||
+                end.second == verdict::NEVER) {
+                continue;
             }
+            a_.u_.source->index.note_dropped(node->get_index(), end.second == verdict::FLAG);
         }
         if (flags_.empty()) { return; }
 

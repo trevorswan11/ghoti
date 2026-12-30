@@ -158,6 +158,7 @@ auto comp::revisions::analyze_revision(const revision& rev) -> void {
             fn.analyzed = false;
             fn.sealed   = false;
             fn.made_at.reset();
+            fn.called_at.reset();
             DISCARD(c_.analyze_body(fn));
         }
         if (c_.cancelled()) { return; }

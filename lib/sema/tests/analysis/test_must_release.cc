@@ -461,4 +461,35 @@ TEST_CASE("The items of an array are released one by one") {
                                          decls));
 }
 
+TEST_CASE("One let go of in a type made for it is reported where the program calls it") {
+    constexpr std::string_view SLOT{R"(const Slot = fn(comptime T: type): type {
+    return struct {
+        n: i32 = 0,
+        pub const put = fn(&mut self, item: T): void { self.n += 1; };
+        pub const twice = fn(&mut self, item: T): void { self.put(move item); };
+    };
+};
+)"};
+    const auto                 direct{
+        error_of(fmt::format("{}pub const run = fn(): void {{\n    let mut s: Slot(Task) = .{{}};\n"
+                             "    s.put(spawn(1));\n}};\n",
+                             SLOT))};
+    CHECK(direct.get_error() == error::UNRELEASED_VALUE);
+    REQUIRE(direct.get_span());
+    const auto made{
+        static_cast<usize>(std::ranges::count(PRELUDE, '\n') + std::ranges::count(SLOT, '\n'))};
+    // In one file the error stays at the value, and a note leads to the call
+    REQUIRE(direct.get_notes().size() == 1);
+    CHECK(direct.get_notes()[0].text == "in the instance of 'test.Slot(Task).put' called here");
+    REQUIRE(direct.get_notes()[0].at);
+    CHECK(direct.get_notes()[0].at->span.start.line == made + 2);
+
+    const auto through{
+        error_of(fmt::format("{}pub const run = fn(): void {{\n    let mut s: Slot(Task) = .{{}};\n"
+                             "    s.twice(spawn(1));\n}};\n",
+                             SLOT))};
+    REQUIRE(through.get_notes().size() == 2);
+    CHECK(through.get_notes()[1].text == "in the instance of 'test.Slot(Task).twice' called here");
+}
+
 } // namespace ghoti::tests

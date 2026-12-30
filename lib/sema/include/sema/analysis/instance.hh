@@ -282,6 +282,8 @@ struct instance {
     bool is_test{false};
     // Where a generic's instance was first called, which its errors point back to
     stdx::option<instance_use> made_at{};
+    // The same for a method of an instance type, which comes with the type
+    stdx::option<instance_use> called_at{};
     // How many instances made one another on the way to this one
     usize made_depth{0};
     // Whether going past the recursion limit to make this instance was reported
@@ -298,6 +300,12 @@ struct instance {
     stdx::option<body_reach> reach{};
     // What the body of such a one was found to do with what its parameters borrow
     stdx::option<body_borrows> borrows{};
+
+    // The first call that led to it, which what is wrong with this instance alone points back to
+    [[nodiscard]] auto asked_by() const noexcept -> stdx::option<const instance_use&> {
+        if (made_at) { return *made_at; }
+        return called_at ? stdx::option<const instance_use&>{*called_at} : stdx::none;
+    }
 };
 
 // One `@[...]` entry with the operands of its arguments
