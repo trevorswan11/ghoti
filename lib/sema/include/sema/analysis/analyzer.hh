@@ -683,6 +683,18 @@ class analyzer {
                                 types::type&                 self_type,
                                 ref                          object_ref,
                                 const source&                src) -> result<receiver_arg>;
+    // What a method taking `self` by value gets of its object
+    [[nodiscard]] auto receiver_value(types::type& self_type, ref object_ref, const source& src)
+        -> result<operand>;
+    // Copies the receiver of `call` if its method takes it by value, before its arguments run
+    auto read_receiver_first(inst_id call, inst_id first) -> void;
+    // Notes the calls in `body` whose receiver may need to be copied first
+    auto note_receiver_reads(gsl::span<const inst_id> body) -> void;
+    // What works out the arguments of a call that comes after `before`, `first` made first
+    [[nodiscard]] static auto arguments_of(gsl::span<const inst_id> before,
+                                           stdx::option<inst_id> first) -> gsl::span<const inst_id>;
+    // Whether an argument of a call, which `args` work out, may change anything
+    [[nodiscard]] auto may_change(gsl::span<const inst_id> args) const -> bool;
     // The pointer to `receiver` a pointer to a pointer reads down to, none for any other object
     [[nodiscard]] auto inner_pointer(ref object_ref, types::type& receiver, const source& src)
         -> result<stdx::option<operand>>;
@@ -1884,6 +1896,16 @@ class analyzer {
     // The `dyn` call whose arguments start at each instruction, and the entries loaded for them
     ankerl::unordered_dense::map<inst_id, inst_id>   dyn_receivers_;
     ankerl::unordered_dense::map<inst_id, dyn_entry> dyn_entries_;
+    // Each receiver copied before the arguments of its call ran, and where the first of them is
+    struct early_receiver {
+        operand value;
+        inst_id first;
+        bool    at_comptime;
+    };
+    ankerl::unordered_dense::map<inst_id, early_receiver> early_receivers_;
+    // The calls whose receiver is read before their first argument, by that argument's start
+    ankerl::unordered_dense::map<inst_id, inst_id> receiver_reads_;
+    ankerl::unordered_dense::set<inst_id>          read_bodies_;
     // The values a compile-time `for` counter takes, and arithmetic of one and an untyped constant
     ankerl::unordered_dense::map<inst_id, value_range> counter_ranges_;
     // The reference each binary operator read its left side through

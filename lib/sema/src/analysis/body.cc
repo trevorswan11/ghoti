@@ -588,12 +588,13 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             auto rec{record(inst)};
             rec.skip_ref().skip_str().skip_u32().skip_ref().skip_refs();
             DISCARD(rec.words_field());
-            if (const auto first{rec.inst_field()}; first && std::ranges::contains(body, *first)) {
-                dyn_receivers_.insert_or_assign(*first, inst);
-            }
+            const auto at{static_cast<usize>(std::ranges::find(body, inst) - body.begin())};
+            const auto args{arguments_of(body.first(at), rec.inst_field())};
+            if (!args.empty()) { dyn_receivers_.insert_or_assign(args.front(), inst); }
         }
     }
 
+    note_receiver_reads(body);
     note_exit(body);
     for (const auto inst : body) {
         // A cancelled evaluation unwinds as a failure, which its analysis never reports
@@ -624,6 +625,9 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         if (!is_comptime()) { arith{*this}.start_bool_ops(inst); }
         if (const auto call{dyn_receivers_.find(inst)}; call != dyn_receivers_.end()) {
             dyn_objects{*this}.prepare_dyn_call(call->second);
+        }
+        if (const auto call{receiver_reads_.find(inst)}; call != receiver_reads_.end()) {
+            read_receiver_first(call->second, inst);
         }
 
         // A block statement among others is a scope of its own, which no hint may lead
