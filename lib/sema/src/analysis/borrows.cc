@@ -2863,6 +2863,7 @@ class borrow_check {
         for (const auto id : loans) {
             if (std::ranges::binary_search(state_.crossed, id)) {
                 note_leading({id}, stdx::none, body_borrows::leading::IN_FRAME);
+                own_borrows_.cancels_with_held = own_borrows_.cancels_with_held || cancelling_;
             }
             note_crossings(id);
             const auto ended{state_.ended.find(id)};
@@ -3371,6 +3372,8 @@ class borrow_check {
                 gives.emplace_back(led_by(inst, deferred_[which], false));
                 // This is suspended wherever what it waits for is, which holds on to that
                 note_leading(deferred_[which].held, stdx::none, body_borrows::leading::IN_FRAME);
+                own_borrows_.cancels_with_held =
+                    own_borrows_.cancels_with_held || cancels_with_held(deferred_[which]);
             }
             awaited_.insert_or_assign(inst, outcomes_);
             const auto future{*a_.record(inst).ref_field()};
@@ -3412,9 +3415,11 @@ class borrow_check {
                 if (unwrapped) { assume(*unwrapped, false); }
                 const auto outer{std::exchange(propagated_, given)};
                 const auto outer_from{std::exchange(propagating_, unwrapped)};
+                const auto outer_cancel{std::exchange(cancelling_, cancelling_ || leaves)};
                 const auto restore{gsl::finally([&] {
                     propagated_  = outer;
                     propagating_ = outer_from;
+                    cancelling_  = outer_cancel;
                 })};
                 auto       failed{std::move(state_)};
                 auto ended{walk(nested, std::move(failed)).state};
@@ -3540,7 +3545,18 @@ class borrow_check {
         if (!types::needs_drop(drops, *p.type) || std::ranges::contains(gone, path)) { return; }
         const auto st{p.type->get_data().as_opt<types::struct_t>()};
         if (!st || drops.contains(p.type.get())) {
-            use(at, loans_at(p));
+            auto loans{loans_at(p)};
+            for (const auto which : frames_in(all_of(loans))) {
+                const auto& run{deferred_[which]};
+                if (cancels_with_held(run)) { continue; }
+                for (auto& slot : loans) {
+                    std::erase_if(slot, [&](u32 id) {
+                        return std::ranges::binary_search(run.held, id) ||
+                               std::ranges::binary_search(run.held, stands_for(id));
+                    });
+                }
+            }
+            use(at, loans);
             // With parts gone, each that is left is dropped by itself
             if (!gone.empty()) { change_dropped(at, p); }
             return;
@@ -7659,6 +7675,12 @@ class borrow_check {
         }
     }
 
+    // Whether dropping the frame of `run` uses what it holds, by a `defer` or a drop of its own
+    [[nodiscard]] auto cancels_with_held(const deferred_call& run) const -> bool {
+        const auto found{a_.comp_.borrows_of(*run.fn)};
+        return !found || found->cancels_with_held;
+    }
+
     [[nodiscard]] auto holds_frame_of(const loan_set& loans, usize which) const -> bool {
         const auto frame{deferred_[which].frame};
         return std::ranges::any_of(loans,
@@ -8773,6 +8795,8 @@ class borrow_check {
     ankerl::unordered_dense::map<inst_id, u32> released_;
     // What stands for the memory where the loan is of its allocator too
     ankerl::unordered_dense::map<u32, u32> release_marks_;
+    // Whether what is walked runs where the frame is dropped instead of resumed
+    bool cancelling_{false};
     // Whether a `return` was walked
     bool gave_{false};
 };

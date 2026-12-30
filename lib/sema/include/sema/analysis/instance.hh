@@ -142,6 +142,8 @@ struct required_call {
 struct body_borrows {
     // Whether the regions here are those of the signature that tells alike type arguments apart
     bool apart{false};
+    // Whether a frame of it that is dropped uses what it held as it was last suspended
+    bool cancels_with_held{false};
 
     // Each borrow of a capture, by its slot, that it puts into another capture
     struct moving {
