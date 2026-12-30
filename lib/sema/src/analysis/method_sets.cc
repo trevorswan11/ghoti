@@ -1,6 +1,7 @@
 #include "method_sets.hh"
 
 #include <algorithm>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -149,20 +150,19 @@ auto method_sets::pick(const method_set&    set,
     return pick(set, gsl::span<const operand>{values}, on_value, src);
 }
 
-auto method_sets::returning(const method_set&    set,
-                            gsl::span<const ref> args,
-                            gsl::span<const u32> pack_mask,
-                            bool                 on_value,
-                            const types::type&   wanted,
-                            const source&        src) const -> result<iface_list> {
+auto method_sets::returning(const method_set&                                set,
+                            gsl::span<const ref>                             args,
+                            gsl::span<const u32>                             pack_mask,
+                            bool                                             on_value,
+                            const std::function<result<bool>(types::type&)>& gives,
+                            const source& src) const -> result<iface_list> {
     const auto values{TRY(operands_of(args, pack_mask, src))};
     auto       found{TRY(by_arguments(set, values, on_value, src)).interfaces};
     iface_list kept;
     for (const auto iface : found) {
         const auto member{TRY(a_.interface_member_of(*set.owner, *iface, set.name, src))};
         const auto fn{member.as_opt<function_ref>()};
-        if (fn && types::is_same_unqualified(
-                      fn->fn->type->get_data().as<types::function>().return_type, wanted)) {
+        if (fn && TRY(gives(fn->fn->type->get_data().as<types::function>().return_type))) {
             kept.emplace_back(iface);
         }
     }

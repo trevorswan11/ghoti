@@ -518,6 +518,10 @@ auto module_index::adopt_values(const module_index&                             
         const auto moved{now_at.find(node)};
         if (moved != now_at.end()) { keep_fuller(borrows_[moved->second], shown); }
     }
+    for (const auto& [node, count] : older.left_out_) {
+        const auto moved{now_at.find(node)};
+        if (moved != now_at.end()) { left_out_.try_emplace(moved->second, count); }
+    }
     for (const auto& [node, sometimes] : older.dropped_) {
         const auto moved{now_at.find(node)};
         if (moved != now_at.end()) { dropped_.try_emplace(moved->second, sometimes); }

@@ -1705,10 +1705,14 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     }
 
     // A method its result type picks has nothing to pick it with in an untyped binding
-    if (const auto call{init.as_opt<implicit_call>()};
-        call && !type_ref && mod().tag_of(call->inst) == tag::field_call) {
+    const auto by_payload{init.as_opt<implicit_unwrap>()};
+    const auto by_result{init.as_opt<implicit_call>()};
+    if (const auto call{by_result    ? stdx::option<inst_id>{by_result->inst}
+                        : by_payload ? stdx::option<inst_id>{by_payload->call}
+                                     : stdx::none};
+        call && !type_ref && mod().tag_of(*call) == tag::field_call) {
         return comp_.report(u_,
-                            src_of(call->inst),
+                            src_of(*call),
                             sema::error::TYPE_MISMATCH,
                             "This method comes from an impl its result type picks, so the "
                             "binding needs a type");

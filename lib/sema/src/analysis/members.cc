@@ -43,6 +43,7 @@
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
+#include "unwrap.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -633,7 +634,7 @@ auto analyzer::has_direct_member(types::type& owner, std::string_view name) -> r
     return false;
 }
 
-auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& src)
+auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& src, bool unwrapped)
     -> result<operand> {
     auto       rec{record(inst)};
     const auto object_ref{*rec.ref_field()};
@@ -653,6 +654,13 @@ auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& s
     const auto outer{std::exchange(calling_, inst)};
     const auto restore{gsl::finally([&] { calling_ = outer; })};
 
+    // Whether what a method returns is what the call has to give
+    const std::function<result<bool>(types::type&)> gives{
+        [&](types::type& returned) -> result<bool> {
+            if (!unwrapped) { return types::is_same_unqualified(returned, wanted); }
+            const auto output{TRY(unwrap{*this}.output_of(returned, call_src))};
+            return output && types::is_same_unqualified(*output, wanted);
+        }};
     const method_sets       sets{*this};
     method_sets::iface_list found;
     const auto              set{TRY([&] -> analysis::result<stdx::option<method_set>> {
@@ -664,9 +672,9 @@ auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& s
         if (bounded && bounded->among) { return bounded->among; }
         return sets.of(*owner, name, call_src);
     }())};
-    if (set) { found = TRY(sets.returning(*set, args, pack_mask, !on_type, wanted, call_src)); }
+    if (set) { found = TRY(sets.returning(*set, args, pack_mask, !on_type, gives, call_src)); }
     for (const auto applied :
-         TRY(comp::impls{comp_}.impls_by_result(u_, *owner, name, wanted, call_src))) {
+         TRY(comp::impls{comp_}.impls_by_result(u_, *owner, name, wanted, gives, call_src))) {
         const gsl::not_null iface{applied->interface.raw()};
         if (!std::ranges::contains(found, iface)) { found.emplace_back(iface); }
     }
@@ -679,9 +687,10 @@ auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& s
         return comp_.report(u_,
                             call_src,
                             sema::error::NON_CALLABLE_EXPRESSION,
-                            fmt::format("No impl gives '{}' a `{}` that returns '{}'",
+                            fmt::format("No impl gives '{}' a `{}` that returns {}'{}'",
                                         ctx.type_display_name(*owner),
                                         name,
+                                        unwrapped ? "what unwraps to " : "",
                                         ctx.type_display_name(wanted)));
     }
     if (found.size() > 1) {
@@ -827,6 +836,10 @@ auto analyzer::call_found_method(types::type&               owner,
 
         // A `mut?` method's result takes the mutability of the object it was called on
         if (*how != modifier::POLY_REF && *how != modifier::POLY_PTR) { return result; }
+        if (const auto cast{result.as_opt<cast_ref>()}; cast && cast->waiting) {
+            waiting_calls_[*cast->waiting].receiver_mut = self_arg.mut;
+            return result;
+        }
         return resolve_poly_result(result, self_arg.mut, src);
     }
 

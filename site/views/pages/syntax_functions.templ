@@ -310,6 +310,26 @@ const ok_count = fn(rs: []std.Result(auto, Error)): usize { ... };   // Results 
 	<ul>
 		<li>A <code>where</code> clause after the return type bounds a generic function's types, checked at each call before the body: <code>{ "fn(comptime T: type, a: T, b: T): T where T: std.cmp.Comparable" }</code>. The body itself may only use what the bounds promise, checked where it's declared. See <a href="/doc/syntax/interfaces">Interfaces</a></li>
 	</ul>
+	<h3>Leaving Out What The Result Gives</h3>
+	<p>A call may leave out the leading <code>comptime</code> arguments its result type gives, as <code>{ "@intCast(x)" }</code> leaves out its target:</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `const zeros = fn(comptime T: type, comptime N: usize): [N]T { ... };
+const parse = fn(comptime T: type, s: []u8, base: u8 = 10): std.Result(T, Error) { ... };
+
+let a: [3]u32 = zeros();     // zeros(u32, 3)
+let b: u16 = parse(s)?;      // parse(u16, s)?
+let c: u16 = parse(s, 16)?;` }
+		</code>
+	</pre>
+	<ul>
+		<li>The return type is read as a pattern: <code>T</code>, <code>[]T</code>, <code>[N]T</code>, <code>^T</code>, <code>{ "Result(T, E)" }</code> and any other type constructor. One that names no such parameter, as <code>usize</code>, gives nothing, so nothing can be left out</li>
+		<li>The type comes from where the call is used: a binding, an argument, a return, a field, a branch, arithmetic or a condition. <code>?</code> and <code>!</code> give the type they unwrap to</li>
+		<li>Leave out all of them or none, after <code>self</code> in a method: <code>{ "let p: ^mut Node = alloc.create()?;" }</code></li>
+		<li><code>T</code> is exactly the type the call is used as, with no widening. Types never come from the other arguments, which <code>auto</code> is for</li>
+		<li>A first argument that is a type means they were written. A parameter with a default still uses it</li>
+		<li><code>{ "let a = zeros();" }</code> is an error that shows the call to write</li>
+	</ul>
 	<h2>Generic Closures</h2>
 	<ul>
 		<li>

@@ -113,6 +113,9 @@ class bounded_bodies {
     auto run_bounded_check(const std::function<void()>& check) -> void;
     // Runs `work` with stand-ins allowed as a check does, keeping nothing it reports
     auto with_stand_ins(const std::function<void()>& work) -> void;
+    // Bounds each stand-in by what a `where` clause says of it, false when that can't be read
+    auto bound_by_clause(analyzer& sig, const module_t& m, gsl::span<const where_check> clause)
+        -> bool;
     // Runs every queued bounded-body check, once nothing else is being analyzed
     auto check_bounded_generics() -> void;
 

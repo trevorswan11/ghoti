@@ -992,8 +992,9 @@ auto drops::passes_on(inst_id inst) const -> bool {
         const auto callee{as_inst(*a_.record(inst).ref_field())};
         return callee && a_.mod().tag_of(*callee) == tag::implicit_access;
     }
+    const auto cast{held->second.as_opt<cast_ref>()};
     return held->second.is<anon_init>() || held->second.is<implicit_call>() ||
-           held->second.is<implicit_unwrap>();
+           held->second.is<implicit_unwrap>() || (cast && cast->waiting);
 }
 
 auto drops::makes_own(inst_id inst) const -> bool {

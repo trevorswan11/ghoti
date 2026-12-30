@@ -136,6 +136,10 @@ auto analyzer::untyped_takes(const operand& op, const types::type& target) const
         call && mod().tag_of(call->inst) == tag::field_call) {
         return kind != type_kind::AUTO && kind != type_kind::UNDEFINED;
     }
+    if (const auto unwrapped{op.as_opt<implicit_unwrap>()};
+        unwrapped && mod().tag_of(unwrapped->call) == tag::field_call) {
+        return kind != type_kind::AUTO && kind != type_kind::UNDEFINED;
+    }
     // An impl may give any type a member of that name
     if (op.is<implicit_call>() || op.is<implicit_unwrap>()) {
         return kind == type_kind::STRUCT || kind == type_kind::UNION || kind == type_kind::ENUM ||
@@ -276,6 +280,17 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
         by_result && mod().tag_of(by_result->inst) == tag::field_call) {
         const auto made{TRY(call_by_result(by_result->inst, target, src))};
         return operand{TRY(coerce_to(made, target, src, {.what = use_site::kind::STORE}))};
+    }
+
+    // `x.name(args)?` calls the impl whose result unwraps to the type
+    if (const auto by_payload{op.as_opt<implicit_unwrap>()};
+        by_payload && mod().tag_of(by_payload->call) == tag::field_call) {
+        const auto made{TRY(call_by_result(by_payload->call, target, src, true))};
+        values_.insert_or_assign(by_payload->call, made);
+        const auto written{std::exchange(calling_, stdx::none)};
+        const auto resume{gsl::finally([&] { calling_ = written; })};
+        const auto value{TRY(unwrap{*this}.unwrap_value(by_payload->inst, made))};
+        return operand{TRY(coerce_to(value, target, src, {.what = use_site::kind::STORE}))};
     }
 
     // `.name(args)` calls `target`'s member, and `.name(args)?` unwraps what that call returns
@@ -1444,6 +1459,22 @@ auto analyzer::literal_value(const enum_literal& literal) -> ip::index {
     if (literal.named) { return *literal.named; }
     return comp_.constants().intern(ip::enum_value{.name = literal_name(literal), .value = {}},
                                     builtin(types::type_kind::ENUM_LITERAL));
+}
+
+auto analyzer::coerce_known(const operand& op, types::type& target, const source& src)
+    -> result<operand> {
+    const auto cast{op.as_opt<cast_ref>()};
+    if (!cast || !cast->waiting) {
+        return coerce_to(op, target, src, {.what = use_site::kind::STORE});
+    }
+    const auto scope{comptime_scope()};
+    return coerce_to(op, target, src, {.what = use_site::kind::STORE});
+}
+
+auto analyzer::as_condition(const operand& op) -> result<operand> {
+    const auto cast{op.as_opt<cast_ref>()};
+    if (!cast || !cast->waiting) { return op; }
+    return cast_target_inferred(*cast, builtin(types::type_kind::BOOL));
 }
 
 auto analyzer::concrete(const operand& op, const source& src) -> result<operand> {

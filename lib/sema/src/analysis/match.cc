@@ -221,7 +221,7 @@ auto match::pattern_value(gsl::span<const inst_id> body, types::type& type, cons
                         a_.comp_.ctx().type_display_name(type)));
     }
 
-    const auto typed{TRY(a_.coerce_to(known, type, src, {.what = use_site::kind::STORE}))};
+    const auto typed{TRY(a_.coerce_known(known, type, src))};
     if (const auto literal{typed.as_opt<enum_literal>()}) { return a_.literal_value(*literal); }
     return a_.require_comptime(typed, src);
 }

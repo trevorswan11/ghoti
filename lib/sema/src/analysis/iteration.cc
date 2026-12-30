@@ -97,6 +97,8 @@ auto iteration::check_range_bounds(const range_operands& r, const source& src) -
                                    sema::error::TYPE_USED_AS_VALUE,
                                    "A range bound must be a value, not a type");
         }
+        // A bound waiting for its type says what it needs one for
+        if (bound->is<cast_ref>()) { DISCARD(TRY(a_.concrete(*bound, src))); }
         const auto& type{a_.type_of(*bound)};
         if (type.is_poison()) { return stdx::err{stop::POISON}; }
         if (!is_int_like(type)) {

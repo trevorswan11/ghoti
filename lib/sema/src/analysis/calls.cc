@@ -132,8 +132,19 @@ auto calls::with_modifier(stdx::option<ref>                       modifier,
                                "'@call' modifier must be known at compile time");
     }
 
-    if (*how == ast::call_modifier::AUTO) { return call(); }
-    if (*how == ast::call_modifier::COMPILE_TIME) {
+    const auto made{TRY(called_as(*how, src, call))};
+    // One waiting for its type is made that way once it has it
+    if (const auto cast{made.as_opt<cast_ref>()}; cast && cast->waiting) {
+        a_.waiting_calls_[*cast->waiting].how.emplace(*how);
+    }
+    return made;
+}
+
+auto calls::called_as(ast::call_modifier                      how,
+                      const source&                           src,
+                      const std::function<result<operand>()>& call) -> result<operand> {
+    if (how == ast::call_modifier::AUTO) { return call(); }
+    if (how == ast::call_modifier::COMPILE_TIME) {
         auto folded{[&] {
             const auto scope{a_.comptime_scope()};
             return call();
@@ -150,8 +161,9 @@ auto calls::with_modifier(stdx::option<ref>                       modifier,
     }
 
     auto result{TRY(call())};
+    if (result.is<cast_ref>()) { return result; }
     if (a_.is_comptime()) { return result; }
-    if (const auto marked{a_.builder_.mark_last_call(*how)}) {
+    if (const auto marked{a_.builder_.mark_last_call(how)}) {
         a_.comp_.note_modified_call(modified_call{
             .owner = &a_.u_, .at = src, .caller = a_.gir_fn_.get(), .call = &*marked});
     }

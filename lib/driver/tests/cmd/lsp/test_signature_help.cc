@@ -297,4 +297,19 @@ TEST_CASE("signature help shows a typed pack and keeps it active for every argum
     CHECK(active_parameter(help) == "r: i64...");
 }
 
+TEST_CASE("signature help counts the arguments a call left out (#1729)") {
+    const auto help =
+        help_at("const E = enum { bad };\n"
+                "const parse = fn(comptime T: type, s: []u8, base: u8): builtin.Result(T, E) {\n"
+                "    return .ok(@intCast(s.len * base));\n"
+                "};\n"
+                "pub const main = fn(): i32 {\n"
+                "    let n: u8 = parse(\"a\", 16)!;\n"
+                "    return n;\n"
+                "};\n",
+                {5, 27});
+    REQUIRE_FALSE(help.is_null());
+    CHECK(active_parameter(help) == "base: u8");
+}
+
 } // namespace ghoti::tests

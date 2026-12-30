@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -131,13 +132,14 @@ class impls {
                                                std::string_view                            name,
                                                gsl::span<const stdx::option<types::type&>> given,
                                                bool on_value) -> result<solved_interfaces>;
-    // The impls giving `owner` a method `name` that returns `wanted`, each with its one open
+    // The impls giving `owner` a method `name` whose result `gives` accepts, each with its one open
     // parameter taken from `wanted`, as `let y: u64 = x.into()` picks `Into(u64)`
-    [[nodiscard]] auto impls_by_result(const unit&      user,
-                                       types::type&     owner,
-                                       std::string_view name,
-                                       types::type&     wanted,
-                                       const source&    use)
+    [[nodiscard]] auto impls_by_result(const unit& user,
+                                       types::type&                                     owner,
+                                       std::string_view                                 name,
+                                       types::type&                                     wanted,
+                                       const std::function<result<bool>(types::type&)>& gives,
+                                       const source&                                    use)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
     // The fix deriving `iface` for `target`, when every member of `iface` has a default
     [[nodiscard]] auto derive_fix_for(types::type& target, types::type& iface)

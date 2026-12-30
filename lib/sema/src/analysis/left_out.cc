@@ -1,0 +1,431 @@
+#include "left_out.hh"
+
+#include <algorithm>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <fmt/format.h>
+#include <fmt/ranges.h>
+#include <gsl/pointers>
+#include <gsl/span>
+#include <gsl/util>
+#include <stdx/option.hh>
+#include <stdx/result.hh>
+#include <stdx/types.hh>
+
+#include "ast/id.hh"
+#include "bounded_bodies.hh"
+#include "calls.hh"
+#include "decls.hh"
+#include "members.hh"
+#include "module/sema/error.hh"
+#include "sema/analysis/analyzer.hh"
+#include "sema/analysis/compilation.hh"
+#include "sema/analysis/helpers.hh"
+#include "sema/analysis/instance.hh"
+#include "sema/analysis/nominal.hh"
+#include "sema/analysis/operand.hh"
+#include "sema/analysis/result.hh"
+#include "sema/uir/uir.hh"
+#include "types.hh"
+#include "types/aggregates.hh"
+#include "types/ip/index.hh"
+#include "types/ip/pool.hh"
+#include "types/kinds.hh"
+#include "types/type.hh"
+#include "unwrap.hh"
+
+namespace ghoti::sema::analysis {
+
+auto left_out::waits(generic_fn&                     g,
+                     gsl::span<const call_arg>       args,
+                     const call_shape&               shape,
+                     const source&                   src,
+                     const source&                   callee_src,
+                     const stdx::option<gir::value>& env) -> result<stdx::option<cast_ref>> {
+    const auto  none{stdx::option<cast_ref>{}};
+    const usize self{shape.has_self ? 1UZ : 0UZ};
+    if (!a_.calling_ || args.size() < self) { return none; }
+    const auto t{a_.mod().tag_of(*a_.calling_)};
+    if (t != tag::call && t != tag::field_call) { return none; }
+
+    // One that writes every parameter leaves nothing out
+    const auto given{args.subspan(self)};
+    const auto total{shape.params - self};
+    if (!shape.has_pack && given.size() >= total) { return none; }
+    const auto& returned{comp::left_out{a_.comp_}.shape_of(g)};
+    if (returned.params.empty()) { return none; }
+    const auto leading{returned.params.size()};
+
+    const auto fits{[&](usize count) -> result<bool> {
+        if (shape.has_pack ? count + 1 >= total : count == total) { return true; }
+        if (count >= total) { return false; }
+        return TRY(decls{a_}.default_wrapper(*g.owner, g.decl, count, g.scope, src)).has_value();
+    }};
+
+    // A first argument that is a type was written for the first parameter, when that takes one
+    const auto& pool{a_.comp_.constants()};
+    const auto  first{given.empty() ? stdx::none : a_.comptime_value(given.front().value)};
+    const bool  takes_type{pool.is_type(returned.params.front())};
+    if (first && pool.is_type(*first) && takes_type) { return none; }
+    if ((given.empty() || !takes_type) && TRY(fits(given.size()))) { return none; }
+    if (!TRY(fits(given.size() + leading))) { return none; }
+
+    a_.waiting_calls_.emplace_back(waiting_call{
+        .g          = &g,
+        .inst       = *a_.calling_,
+        .args       = {args.begin(), args.end()},
+        .leading    = leading,
+        .self       = self,
+        .src        = src,
+        .callee_src = callee_src,
+        .env        = env,
+        .receiver   = shape.receiver,
+        .comptime   = a_.is_comptime(),
+    });
+    return stdx::option<cast_ref>{
+        cast_ref{.inst = *a_.calling_, .waiting = static_cast<u32>(a_.waiting_calls_.size() - 1)}};
+}
+
+auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, const source& src)
+    -> result<operand> {
+    auto w{a_.waiting_calls_[*cast.waiting]};
+    if (w.made && target && w.made->type == target.raw() && w.made->comptime == a_.is_comptime()) {
+        return w.made->value;
+    }
+    const auto& ctx{a_.comp_.ctx()};
+    const auto  unwraps{unwraps_between(cast.inst, w.inst)};
+    if (!target || target->get_kind() == types::type_kind::AUTO ||
+        target->get_kind() == types::type_kind::UNDEFINED) {
+        return a_.comp_.report(
+            a_.u_,
+            w.src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("cannot infer {} of `{}` here; write `{}`, or give what takes it a type",
+                        names_left_out(w),
+                        generic_source_name(*w.g),
+                        written_out(w)));
+    }
+    if (target->is_poison()) { return stdx::err{stop::POISON}; }
+
+    comp::left_out solver{a_.comp_};
+    const auto&    shape{solver.shape_of(*w.g)};
+    const auto     values{solver.solve(a_.u_, shape, unwraps.size(), *target, src)};
+    if (!values) {
+        return a_.comp_.report(
+            a_.u_,
+            w.src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("`{}` returns '{}'{}, which gives no {} where a '{}' is used; write `{}`",
+                        generic_source_name(*w.g),
+                        ctx.type_display_name(*shape.type),
+                        unwraps.empty() ? "" : " before it is unwrapped",
+                        names_left_out(w),
+                        ctx.type_display_name(*target),
+                        written_out(w)));
+    }
+
+    std::vector<call_arg> leading;
+    for (const auto value : *values) { leading.emplace_back(call_arg{.value = operand{value}}); }
+    w.args.insert(w.args.begin() + static_cast<isize>(w.self), leading.begin(), leading.end());
+    a_.left_out_.insert_or_assign(w.inst, leading.size());
+    if (const auto node{a_.src_of(w.inst).as_opt<ast::node_id>()};
+        node && a_.comp_.indexing(a_.u_)) {
+        a_.u_.source->index.note_left_out(node->get_index(), leading.size());
+    }
+
+    auto result{TRY([&] -> analysis::result<operand> {
+        const auto outer{std::exchange(a_.calling_, w.inst)};
+        const auto restore{gsl::finally([&] { a_.calling_ = outer; })};
+        const auto call{[&] {
+            a_.receiver_first_ = w.receiver;
+            return a_.call_generic(*w.g, w.args, w.src, w.callee_src, w.env);
+        }};
+        const auto made{[&] {
+            if (w.how) { return calls{a_}.called_as(*w.how, w.src, call); }
+            return call();
+        }};
+        if (!w.comptime || a_.is_comptime()) { return made(); }
+        const auto scope{a_.comptime_scope()};
+        return made();
+    }())};
+    if (w.receiver_mut) { result = TRY(a_.resolve_poly_result(result, *w.receiver_mut, w.src)); }
+
+    // Each `?` reads its operand through the instruction it is of, which now has a value
+    auto made{w.inst};
+    for (const auto inst : unwraps) {
+        a_.values_.insert_or_assign(made, result);
+        const auto outer{std::exchange(a_.calling_, stdx::none)};
+        const auto restore{gsl::finally([&] { a_.calling_ = outer; })};
+        result = TRY(unwrap{a_}.unwrap_value(inst, result));
+        made   = inst;
+    }
+    // Kept for whoever asks again, unless what made it is undone
+    if (!a_.comp_.speculating() && !a_.scratch_) {
+        a_.waiting_calls_[*cast.waiting].made.emplace(waiting_call::outcome{
+            .type = target.raw(), .comptime = a_.is_comptime(), .value = result});
+    }
+    return result;
+}
+
+auto left_out::unwraps_between(inst_id outer, inst_id call) const -> std::vector<inst_id> {
+    std::vector<inst_id> between;
+    for (auto at{outer}; at != call;) {
+        ASSERT(a_.mod().tag_of(at) == tag::unwrap, "only an unwrap hands on a call that waits");
+        between.emplace_back(at);
+        at = *as_inst(*a_.record(at).ref_field());
+    }
+    std::ranges::reverse(between);
+    return between;
+}
+
+auto left_out::written_out(const waiting_call& w) const -> std::string {
+    const auto&              m{*w.g->owner->uir};
+    std::vector<std::string> listed;
+    record_reader            rec{m, m.data_of(w.g->func).pl.extra};
+    const auto               params{params_of(m, rec.body_field())};
+    for (usize i{0}; i < w.leading; ++i) {
+        record_reader p{m, m.data_of(params[i + w.self]).pl.extra};
+        listed.emplace_back(p.str_field());
+    }
+    if (w.args.size() > w.self) { listed.emplace_back("..."); }
+    return fmt::format("{}({})", generic_source_name(*w.g), fmt::join(listed, ", "));
+}
+
+auto left_out::names_left_out(const waiting_call& w) const -> std::string {
+    const auto&              m{*w.g->owner->uir};
+    std::vector<std::string> names;
+    record_reader            rec{m, m.data_of(w.g->func).pl.extra};
+    const auto               params{params_of(m, rec.body_field())};
+    for (usize i{0}; i < w.leading; ++i) {
+        record_reader p{m, m.data_of(params[i + w.self]).pl.extra};
+        names.emplace_back(fmt::format("`{}`", p.str_field()));
+    }
+    return fmt::format("{}", fmt::join(names, " and "));
+}
+
+auto comp::left_out::shape_of(generic_fn& g) -> const result_shape& {
+    if (const auto known{c_.result_shapes_.find(&g)}; known != c_.result_shapes_.end()) {
+        return *known->second;
+    }
+    // Asked again while it is worked out, it gives nothing to leave out
+    auto& shape{*c_.arena_.make<result_shape>()};
+    c_.result_shapes_.emplace(&g, &shape);
+
+    const auto&   m{*g.owner->uir};
+    record_reader rec{m, m.data_of(g.func).pl.extra};
+    const auto    params{params_of(m, rec.body_field())};
+    const auto    ret{rec.body_field()};
+    const auto    written{written_type(m, ret)};
+    // A frame isn't what its function writes it returns, and an inferred result says nothing
+    if (g.dispatch || ret.empty() || frame_kind_of(m, g.func) || written == well_known::auto_type ||
+        written == well_known::type_type) {
+        return shape;
+    }
+
+    bounded_bodies{c_}.with_stand_ins([&] {
+        analyzer sig{c_, *g.owner};
+        sig.enter(member_context{.captures      = g.captures,
+                                 .pack_captures = g.pack_captures,
+                                 .self_type     = g.self_type,
+                                 .scope         = g.scope,
+                                 .impl          = g.impl,
+                                 .bounds        = g.bounds});
+        std::vector<ip::index> leading;
+        for (const auto param : params) {
+            record_reader p{m, m.data_of(param).pl.extra};
+            const auto    name{p.str_field()};
+            const auto    type_body{p.body_field()};
+            p.skip_body();
+            const auto bits{p.u32_field()};
+            if ((bits & flags::PARAM_SELF) != 0) {
+                const auto how{static_cast<ast::type_modifier::modifier>(p.u32_field())};
+                const auto self{members{c_}.self_param_type({.self_type = g.self_type}, how)};
+                if (!self) { return; }
+                sig.bind(param, operand{gir::value{gir::local_id{}, *self}});
+                continue;
+            }
+            if ((bits & flags::PARAM_COMPTIME) == 0 || (bits & flags::PARAM_PACK) != 0) { break; }
+            const auto takes{written_type(m, type_body)};
+            if (takes == well_known::type_type) {
+                leading.emplace_back(
+                    bounded_bodies{c_}.make_stand_in(*g.owner, name, g.name).get_ip_index());
+            } else {
+                if (type_body.empty() || takes == well_known::auto_type) { break; }
+                const auto declared{sig.signature_type(type_body, m.src_of(param))};
+                if (!declared) { break; }
+                leading.emplace_back(bounded_bodies{c_}.unknown_value(name, **declared));
+            }
+            sig.bind(param, operand{leading.back()});
+        }
+        if (leading.empty()) { return; }
+        bounded_bodies{c_}.bound_by_clause(sig, m, func_where(m, g.func));
+
+        const auto returned{sig.signature_type(ret, m.src_of(g.func))};
+        if (!returned || (*returned)->is_poison()) { return; }
+        const auto lost{std::ranges::find_if_not(
+            leading, [&](ip::index param) { return mentions(**returned, param); })};
+        leading.erase(lost, leading.end());
+        shape.type.emplace(**returned);
+        shape.params = std::move(leading);
+    });
+    return shape;
+}
+
+auto comp::left_out::mentions(types::type& type, ip::index param) -> bool {
+    // Read off itself, a type gives each parameter it has a place for
+    result_shape                    alone{.type = {}, .params = {param}};
+    found_t                         found(1);
+    std::vector<const types::type*> open;
+    DISCARD(read(type, type, alone, found, open));
+    return found.front().has_value();
+}
+
+auto comp::left_out::solve(const unit&         user,
+                           const result_shape& shape,
+                           usize               unwraps,
+                           types::type&        wanted,
+                           const source&       src) -> stdx::option<std::vector<ip::index>> {
+    found_t found(shape.params.size());
+    bool    fits{true};
+    bounded_bodies{c_}.with_stand_ins([&] {
+        // What is unwrapped is wanted for its `Output`
+        stdx::option<types::type&> pattern{*shape.type};
+        analyzer                   at{c_, user};
+        for (usize i{0}; i < unwraps && pattern; ++i) {
+            const auto taken{analysis::unwrap{at}.output_of(*pattern, src)};
+            pattern = taken ? *taken : stdx::none;
+        }
+        std::vector<const types::type*> open;
+        fits = pattern && read(*pattern, wanted, shape, found, open);
+    });
+    if (!fits) { return stdx::none; }
+
+    std::vector<ip::index> values;
+    for (usize i{0}; i < found.size(); ++i) {
+        if (!found[i]) { return stdx::none; }
+        values.emplace_back(*found[i]);
+    }
+    return values;
+}
+
+auto comp::left_out::read(types::type&                     pattern,
+                          types::type&                     have,
+                          const result_shape&              shape,
+                          found_t&                         found,
+                          std::vector<const types::type*>& open) -> bool {
+    // A parameter written alone is the type there, whatever its place says of writing to it
+    auto& value{*c_.ctx_.pool.value_type(pattern)};
+    if (const auto at{std::ranges::find(shape.params, value.get_ip_index())};
+        at != shape.params.end()) {
+        const auto given{c_.ctx_.pool.value_type(have)->get_ip_index()};
+        auto&      slot{found[static_cast<usize>(at - shape.params.begin())]};
+        if (slot && *slot != given) { return false; }
+        slot.emplace(given);
+        return true;
+    }
+    if (pattern.get_kind() != have.get_kind()) {
+        return !bounded_bodies{c_}.stand_in_within(pattern);
+    }
+    if (std::ranges::contains(open, &pattern)) { return true; }
+    open.emplace_back(&pattern);
+    const auto done{gsl::finally([&] { open.pop_back(); })};
+    const auto inner{
+        [&](types::type& p, types::type& h) { return read(p, h, shape, found, open); }};
+    const auto length{[&](const types::element_count& p, const types::element_count& h) {
+        for (usize i{0}; i < shape.params.size(); ++i) {
+            const auto& known{c_.constants()};
+            if (known.is_type(shape.params[i])) { continue; }
+            auto& type{*known.value_at(shape.params[i]).type};
+            if (types::is_integer(type.get_kind()) &&
+                intern_length(c_.constants(), p, type) == shape.params[i]) {
+                return read_value(
+                    shape.params[i], intern_length(c_.constants(), h, type), shape, found, open);
+            }
+        }
+        return true;
+    }};
+
+    // Two instances of one constructor meet argument by argument
+    const auto np{c_.nominal_of(pattern)};
+    const auto nh{c_.nominal_of(have)};
+    if (np && nh && np->creator && nh->creator) {
+        const auto& cp{*np->creator};
+        const auto& ch{*nh->creator};
+        if (cp.owner != ch.owner || cp.decl != ch.decl ||
+            cp.bindings.size() != ch.bindings.size()) {
+            return false;
+        }
+        for (usize i{0}; i < cp.bindings.size(); ++i) {
+            const auto& p{cp.bindings[i]};
+            const auto& h{ch.bindings[i]};
+            if (p.value && h.value) {
+                if (!read_value(*p.value, *h.value, shape, found, open)) { return false; }
+                continue;
+            }
+            if (p.pack_values.size() != h.pack_values.size()) { return false; }
+            for (usize j{0}; j < p.pack_values.size(); ++j) {
+                if (!read_value(p.pack_values[j], h.pack_values[j], shape, found, open)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    const auto& p{pattern.get_data()};
+    const auto& h{have.get_data()};
+    if (const auto arr{p.as_opt<types::array>()}) {
+        const auto& to{h.as<types::array>()};
+        return length(arr->len, to.len) && inner(arr->underlying, to.underlying);
+    }
+    if (const auto vec{p.as_opt<types::vector>()}) {
+        const auto& to{h.as<types::vector>()};
+        return length(vec->len, to.len) && inner(vec->underlying, to.underlying);
+    }
+    if (const auto slice{p.as_opt<types::slice>()}) {
+        return inner(slice->underlying, h.as<types::slice>().underlying);
+    }
+    if (const auto ptr{p.as_opt<types::pointer>()}) {
+        return inner(ptr->underlying, h.as<types::pointer>().underlying);
+    }
+    if (const auto ref{p.as_opt<types::reference>()}) {
+        return inner(ref->underlying, h.as<types::reference>().underlying);
+    }
+    if (const auto fn{p.as_opt<types::function>()}) {
+        const auto& to{h.as<types::function>()};
+        if (fn->params.size() != to.params.size()) { return false; }
+        for (usize i{0}; i < fn->params.size(); ++i) {
+            if (!inner(*fn->params[i], *to.params[i])) { return false; }
+        }
+        return inner(fn->return_type, to.return_type);
+    }
+    if (const auto from{types::tuple_of(pattern)}, to{types::tuple_of(have)}; from && to) {
+        if (from->fields.size() != to->fields.size()) { return false; }
+        for (usize i{0}; i < from->fields.size(); ++i) {
+            if (!inner(from->type_at(i), to->type_at(i))) { return false; }
+        }
+    }
+    return true;
+}
+
+auto comp::left_out::read_value(ip::index                        pattern,
+                                ip::index                        have,
+                                const result_shape&              shape,
+                                found_t&                         found,
+                                std::vector<const types::type*>& open) -> bool {
+    auto& pool{c_.constants()};
+    if (pool.is_type(pattern) != pool.is_type(have)) { return false; }
+    if (pool.is_type(pattern)) {
+        return read(pool.type_at(pattern), pool.type_at(have), shape, found, open);
+    }
+    const auto at{std::ranges::find(shape.params, pattern)};
+    if (at == shape.params.end()) { return true; }
+    auto& slot{found[static_cast<usize>(at - shape.params.begin())]};
+    if (slot && *slot != have) { return false; }
+    slot.emplace(have);
+    return true;
+}
+
+} // namespace ghoti::sema::analysis

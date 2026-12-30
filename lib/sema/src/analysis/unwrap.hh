@@ -29,6 +29,9 @@ class unwrap {
     [[nodiscard]] auto is_rewrappable(types::type& type, const source& src) -> result<bool>;
     // Whether a type implements `builtin.Unwrappable`, so a value of it can be tested for a failure
     [[nodiscard]] auto is_unwrappable(types::type& type, const source& src) -> result<bool>;
+    // What unwrapping a `type` gives, none for one that can't be
+    [[nodiscard]] auto output_of(types::type& type, const source& src)
+        -> result<stdx::option<types::type&>>;
     [[nodiscard]] auto analyze_unwrap(inst_id inst) -> result<operand>;
     // Unwraps `op`, the value of `inst`'s operand
     [[nodiscard]] auto unwrap_value(inst_id inst, const operand& op) -> result<operand>;

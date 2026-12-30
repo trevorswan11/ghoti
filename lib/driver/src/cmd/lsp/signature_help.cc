@@ -516,6 +516,19 @@ auto to_json(const signature& sig, signature_format format) -> json {
     return std::min(argument, sig.parameters.size() - 1);
 }
 
+// How many leading arguments the call of what is named at `callee` left out
+[[nodiscard]] auto left_out_at(const mod::module_t& module, source_location callee) -> usize {
+    for (const auto id : module.ast.nodes_of<ast::call_expr>()) {
+        const auto count{module.index.left_out(id.get_index())};
+        if (count == 0) { continue; }
+        const auto&        call{module.ast.get_as<ast::call_expr>(id)};
+        const auto         dot{module.ast.get_as_opt<ast::dot_expr>(call.function)};
+        const ast::node_id name{dot ? ast::node_id{dot->member} : ast::node_id{call.function}};
+        if (module.ast.location_of(name) == callee) { return count; }
+    }
+    return 0;
+}
+
 } // namespace
 
 auto call_context_at(std::string_view source, source_location target)
@@ -622,7 +635,10 @@ auto signature_help(const mod::module_manager&  manager,
     usize                  active{0};
     if (const auto call{call_context_at(source, target)}) {
         signatures = call_signatures(manager, type_names, module, *call);
-        if (!signatures.empty()) { active = active_in(signatures.front(), call->active_parameter); }
+        if (!signatures.empty()) {
+            active = active_in(signatures.front(),
+                               call->active_parameter + left_out_at(module, call->callee_at));
+        }
     } else if (const auto init{initializer_context_at(source, target)}) {
         if (auto fields{initializer_signature(manager, type_names, module, *init)}) {
             active = fields->second;

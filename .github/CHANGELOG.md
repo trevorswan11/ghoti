@@ -2764,3 +2764,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `Meters.from` as a value is the one an expected function type fits, and impls that differ only in what they return are told apart by the type of the result
     - An impl's parameter may be only in its interface where the target is one type, as in `impl(E: type) From(E) for AnyError`
 - Fixed: `let q: u32 = .from(x);` said "Cannot assign 'undefined'" instead of calling the `from` an impl gives `u32`
+- A call may leave out the leading `comptime` arguments its result type gives: `let n: u32 = parse(s);` calls a `fn(comptime T: type, s: []u8): T` as `parse(u32, s)`, and `let b: [3]u8 = zeros();` gives both a type and a length
+    - The type comes from a binding, an argument, a return, a field, a branch, arithmetic or a condition, as it does for `@intCast(x)`, and through `?` and `!`
+    - A first argument that is a type means they were written, so existing calls keep their meaning
+    - `x.try_into()?` picks the impl whose result unwraps to the type it is used as

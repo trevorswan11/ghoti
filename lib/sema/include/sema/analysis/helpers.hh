@@ -102,6 +102,9 @@ struct range_bounds {
 // Whether a type body spells `auto` behind pointers, references, slices or an array
 [[nodiscard]] auto is_auto_pattern(const module_t& m, gsl::span<const inst_id> body) -> bool;
 
+// The name a generic's instances are written with, `Type.name` for a member of a type
+[[nodiscard]] auto generic_source_name(const generic_fn& g) -> std::string;
+
 // The function a member's value is, through the closure over associated items it may be
 [[nodiscard]] auto declared_func(const module_t& m, const decl& d) -> stdx::option<inst_id>;
 

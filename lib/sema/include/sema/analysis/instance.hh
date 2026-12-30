@@ -446,6 +446,41 @@ struct call_arg {
     stdx::option<ref> written{};
 };
 
+// A call of a generic that left out the leading arguments its result type gives
+struct waiting_call {
+    gsl::not_null<generic_fn*> g;
+    inst_id                    inst;
+    std::vector<call_arg>      args;
+    // How many it left out, and how many of `args` come before them
+    usize                    leading;
+    usize                    self{0};
+    source                   src;
+    source                   callee_src;
+    stdx::option<gir::value> env{};
+    // Whether the first argument is the receiver, which the call didn't list
+    bool receiver{false};
+    // Whether it was reached at compile time, where it is then made too
+    bool comptime{false};
+    // How a `@call` asked for it to be made
+    stdx::option<ast::call_modifier> how{};
+    // The mutability of the object a `mut?` method was called on, which its result takes
+    stdx::option<types::mut::mutability_modifiers> receiver_mut{};
+    // What it gave once it was made, for one type and at compile time or not
+    struct outcome {
+        gsl::not_null<const types::type*> type;
+        bool                              comptime;
+        operand                           value;
+    };
+    stdx::option<outcome> made{};
+};
+
+// What a generic returns for parameters that stand for any type or value
+struct result_shape {
+    stdx::option<types::type&> type{};
+    // The stand-in or unknown value of each leading `comptime` parameter that `type` gives
+    std::vector<ip::index> params{};
+};
+
 // An `impl` bound on one of a function's parameters
 struct impl_bound {
     u32              param;

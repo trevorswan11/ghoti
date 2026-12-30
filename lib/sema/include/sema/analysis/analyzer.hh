@@ -111,6 +111,7 @@ class impls;
 class initializers;
 class inline_asm;
 class iteration;
+class left_out;
 class lsp_index;
 class match;
 class math;
@@ -725,7 +726,9 @@ class analyzer {
                                     const source&        call_src,
                                     const source&        name_src) -> result<stdx::option<operand>>;
     // The field call `inst` through the impl whose interface its expected type `wanted` fixes
-    [[nodiscard]] auto call_by_result(inst_id inst, types::type& wanted, const source& src)
+    // `unwrapped` has `wanted` be what `?` or `!` takes out of the result
+    [[nodiscard]] auto
+    call_by_result(inst_id inst, types::type& wanted, const source& src, bool unwrapped = false)
         -> result<operand>;
     // The `name` member of `owner`'s impl of `iface`
     [[nodiscard]] auto interface_member_of(types::type&     owner,
@@ -1043,6 +1046,11 @@ class analyzer {
     [[nodiscard]] auto slice_literal_as(slice_literal lit, types::type& target, const source& src)
         -> result<operand>;
     [[nodiscard]] auto concrete(const operand& op, const source& src) -> result<operand>;
+    // `op` as a `target` whose value has to be known, so a call waiting for its type runs now
+    [[nodiscard]] auto coerce_known(const operand& op, types::type& target, const source& src)
+        -> result<operand>;
+    // `op` where a `bool` belongs, which a call that left its type out then gives
+    [[nodiscard]] auto as_condition(const operand& op) -> result<operand>;
 
     [[nodiscard]] auto analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result<operand>;
     // Leaves a `let mut` its failed first store never typed holding no value, as a failed one does
@@ -1850,6 +1858,10 @@ class analyzer {
     bool receiver_first_{false};
     // The next call's arguments as written, which a mismatch's fix edits
     gsl::span<const ref> written_args_;
+    // Calls waiting for the type that gives the arguments they left out
+    std::vector<waiting_call> waiting_calls_;
+    // How many leading arguments each such call left out, once it was made
+    ankerl::unordered_dense::map<inst_id, usize> left_out_;
     // Binds a generic's runtime parameters to their declared types, without arguments
     bool placeholder_args_{false};
     // Whether the generic call binding its arguments has a receiver first
@@ -1960,6 +1972,7 @@ class analyzer {
     friend class initializers;
     friend class inline_asm;
     friend class iteration;
+    friend class left_out;
     friend class lsp_index;
     friend class match;
     friend class math;

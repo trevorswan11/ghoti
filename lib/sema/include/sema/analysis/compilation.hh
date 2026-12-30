@@ -65,6 +65,7 @@ class frames;
 class generators;
 class generics;
 class impls;
+class left_out;
 class members;
 class races;
 class modules;
@@ -1053,6 +1054,9 @@ class compilation {
     ankerl::unordered_dense::set<impl_key, impl_key_hash> interface_bound_;
     // The impls among them, in the order they were met
     std::vector<gsl::not_null<const impl_entry*>> bound_entries_;
+    // What each generic called with leading arguments left out returns
+    ankerl::unordered_dense::map<gsl::not_null<const generic_fn*>, gsl::not_null<result_shape*>>
+        result_shapes_;
     // Pairs of impls of one interface where the first covers a subset of the second's types
     ankerl::unordered_dense::set<std::pair<const impl_entry*, const impl_entry*>> specific_over_;
     // Pairs of impls already reported as overlapping, which a use doesn't report again
@@ -1255,6 +1259,7 @@ class compilation {
     friend class comp::generators;
     friend class comp::generics;
     friend class comp::impls;
+    friend class comp::left_out;
     friend class comp::members;
     friend class comp::races;
     friend class comp::region_slots;

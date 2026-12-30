@@ -1732,6 +1732,7 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
 }
 
 auto analyzer::pointer_place(const operand& ptr, const source& src) -> result<place> {
+    if (ptr.is<cast_ref>()) { DISCARD(TRY(concrete(ptr, src))); }
     auto& type{type_of(ptr)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
     const auto referent{types::pointee_of(type)};

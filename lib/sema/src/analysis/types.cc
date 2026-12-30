@@ -540,7 +540,7 @@ auto type_checks::array_length(ref len_ref, const source& src) -> result<types::
 
     const auto len{TRY(known)};
     auto&      usize_type{a_.builtin(types::type_kind::USIZE)};
-    const auto coerced{TRY(a_.coerce_to(len, usize_type, src, {.what = use_site::kind::STORE}))};
+    const auto coerced{TRY(a_.coerce_known(len, usize_type, src))};
     const auto length{length_of(TRY(a_.require_comptime(coerced, src)))};
     // A length an earlier error left without a value has none to give
     if (!length) {

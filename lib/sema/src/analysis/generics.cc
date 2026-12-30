@@ -35,6 +35,7 @@
 #include "gir/instruction.hh"
 #include "impls.hh"
 #include "init.hh"
+#include "left_out.hh"
 #include "markers.hh"
 #include "members.hh"
 #include "method_sets.hh"
@@ -70,14 +71,6 @@ namespace {
 // How many instances of itself a generic may make for each level of the recursion limit
 constexpr usize SELF_MADE_PER_DEPTH{16};
 constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` pattern's key
-
-// The name a generic's instances are written with, `Type.name` for a member of a type
-[[nodiscard]] auto generic_source_name(const generic_fn& g) -> std::string {
-    if (!g.local_name.empty()) { return std::string{g.local_name}; }
-    const auto name{g.owner->uir->string(g.owner->uir->decl_at(g.decl).name)};
-    if (g.scope) { return fmt::format("{}.{}", g.scope->name, name); }
-    return std::string{name};
-}
 
 // Whether a type written this way makes every call bind the parameter anew
 [[nodiscard]] auto is_generic_type(stdx::option<well_known> w) noexcept -> bool {
@@ -1533,6 +1526,17 @@ auto analyzer::call_generic(generic_fn&                     g,
         p.skip_str().skip_body().skip_body();
         return (p.u32_field() & flags::PARAM_SELF) != 0;
     })};
+    if (const auto waits{TRY(left_out{*this}.waits(g,
+                                                   args,
+                                                   {.params   = param_count,
+                                                    .has_self = has_self,
+                                                    .has_pack = has_pack,
+                                                    .receiver = receiver},
+                                                   src,
+                                                   callee_src,
+                                                   env))}) {
+        return operand{*waits};
+    }
     if (has_pack ? args.size() + 1 < param_count : args.size() < param_count) {
         const auto written{args.size() - (has_self && !args.empty() ? 1 : 0)};
         if (const auto wrapper{
@@ -1978,6 +1982,13 @@ auto analyzer::bind_comptime_param(inst_id param, ip::index value) -> result<voi
     const auto  slot{spill(built, type, true)};
     bind(param, slot_value{.address = slot.address, .type = &type, .known = value});
     return {};
+}
+
+auto generic_source_name(const generic_fn& g) -> std::string {
+    if (!g.local_name.empty()) { return std::string{g.local_name}; }
+    const auto name{g.owner->uir->string(g.owner->uir->decl_at(g.decl).name)};
+    if (g.scope) { return fmt::format("{}.{}", g.scope->name, name); }
+    return std::string{name};
 }
 
 auto declared_func(const module_t& m, const decl& d) -> stdx::option<inst_id> {

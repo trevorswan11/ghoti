@@ -259,7 +259,11 @@ class hint_writer {
 
             if (receiver && kinds_.self_reference) { self_reference(*dot, *declaration); }
             if (kinds_.parameter_names) {
-                parameter_names(call, callee_name->name, *declaration, receiver);
+                parameter_names(call,
+                                callee_name->name,
+                                *declaration,
+                                receiver,
+                                module_.index.left_out(id.get_index()));
             }
         }
     }
@@ -365,11 +369,13 @@ class hint_writer {
     auto parameter_names(const ast::call_expr&        call,
                          std::string_view             callee,
                          const sema::declaration_ref& declaration,
-                         bool                         receiver) -> void {
+                         bool                         receiver,
+                         usize                        left_out) -> void {
         const auto names{sema::callable_params(declaration)};
         if (!names) { return; }
-        const usize skip{receiver && !names->empty() && names->front().name == "self" ? usize{1}
+        const usize self{receiver && !names->empty() && names->front().name == "self" ? usize{1}
                                                                                       : usize{0}};
+        const usize skip{std::min(self + left_out, names->size())};
         const usize given{names->size() - skip};
         for (usize i{0}; i < call.arguments.size() && i < given; ++i) {
             if (i < call.pack_expansions.size() && call.pack_expansions[i]) { return; }

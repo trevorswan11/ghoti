@@ -29,6 +29,8 @@ namespace ghoti::sema::analysis {
 auto tuples::resolve_object(ref object_ref, const source& src) -> result<operand> {
     auto       object{TRY(a_.resolve(object_ref, src))};
     const auto inst{as_inst(object_ref)};
+    // A call that left its type out has no member to look in
+    if (object.is<cast_ref>()) { return a_.concrete(object, src); }
     if (!inst || !a_.is_aggregate_literal(object)) { return object; }
 
     // The literal has its type from here on, whoever reads it next
