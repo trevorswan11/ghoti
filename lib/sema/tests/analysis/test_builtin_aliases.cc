@@ -66,6 +66,11 @@ constexpr std::array PROBES{
     probe{"mem_drop_in_place", "", "@TypeOf({})"},
     probe{"value_table", "", "@TypeOf({})"},
     probe{"ErasedFrom", "(i32)"},
+    probe{"Coerces", "(i32)"},
+    probe{"From", "(i32)"},
+    probe{"Into", "(i32)"},
+    probe{"TryFrom", "(i32)"},
+    probe{"TryInto", "(i32)"},
     probe{"drop", "", "@TypeOf({})"},
 };
 
