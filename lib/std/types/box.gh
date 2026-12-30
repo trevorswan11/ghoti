@@ -117,6 +117,15 @@ impl(T: type) std.Drop for ValueBox(T) {
 
 impl(T: type) std.Clone for ValueBox(T) where T: std.Clone, (clone_.is_item(T)) {}
 
+// A boxed array is indexed and walked as the array is.
+impl(T: type) std.ops.Indexable for ValueBox(T) where (@typeInfo(T) == .array) {
+    const Item = @typeInfo(T).array.child;
+
+    pub const view = fn(&mut? self): []mut? Item {
+        return self.get()[..];
+    };
+}
+
 // A box is the only way to its value, so it goes wherever the value may.
 impl(T: type) std.Send for ValueBox(T) where T: std.Send {}
 
@@ -252,6 +261,15 @@ impl(T: type, Z: bool) std.Drop for SliceBox(T, Z) {
     };
 }
 
+// `items[i]` may be written through a `let`, where the box itself is only as writable as it is.
+impl(T: type, Z: bool) std.ops.Indexable for SliceBox(T, Z) {
+    const Item = T;
+
+    pub const view = fn(&mut? self): []mut? T {
+        return self.items;
+    };
+}
+
 impl(T: type, Z: bool) std.Clone for SliceBox(T, Z) where T: std.Clone, (clone_.is_item(T)) {}
 
 impl(T: type, Z: bool) std.Owned for SliceBox(T, Z) where T: std.Owned {}
@@ -324,6 +342,32 @@ test Box "gives what it holds through `get`, whatever that is" {
     let text: Box([:0]u8) = alloc.dupeZ(u8, "hi")?;
     testing.expect(@TypeOf(text.get()) == [:0]u8)?;
     testing.expect_equal(text.get(), "hi")?;
+}
+
+test Box "of a slice or an array is indexed and walked as what it holds" {
+    let alloc = testing.allocator;
+    let mut text: Box([:0]u8) = alloc.dupeZ(u8, "abc")?;
+    text[0] = 'z';
+    testing.expect_equal(text[..], "zbc")?;
+    testing.expect(@TypeOf(text[..]) == []mut u8)?;
+
+    let mut grid: Box([2][2]u8) = .new(alloc, .{ .{ 1, 2 }, .{ 3, 4 } })?;
+    grid[1][0] = 9;
+    let mut total: u32 = 0;
+    for (grid) |row| {
+        for (row) |x| {
+            total += x;
+        }
+    }
+    testing.expect_equal(total, 16)?;
+    let fixed: Box([]u8) = alloc.dupe(u8, "hi")?;
+    testing.expect_equal(
+        @compileErrors({
+            fixed[0] = 1;
+        }),
+        &.{ .assignment_to_const },
+    )?;
+    comptime testing.expect(!@implements(Box(u32), std.ops.Indexable))?;
 }
 
 test Box "takes a value built where it is, and gives it back" {

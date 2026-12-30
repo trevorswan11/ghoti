@@ -148,6 +148,27 @@ pub const Indexable = interface {
     pub const view = fn(&mut? self): []mut? Item;
 };
 
+impl(T: type, n: usize) Indexable for [n]T {
+    const Item = T;
+
+    pub const view = fn(&mut? self): []mut? T {
+        return self[..];
+    };
+}
+
+impl(T: type) Indexable for []T {
+    const Item = T;
+
+    pub const view = fn(&mut? self): []mut? T {
+        if comptime (@typeInfo(@This()).slice.is_mut) {
+            return *self;
+        } else {
+            // Whoever called this gets it as read-only as the slice is
+            return @sliceFromPtr(@constCast(self.ptr), self.len);
+        }
+    };
+}
+
 /// Interface for types that can safely be transferred to another thread.
 ///
 /// Automatically derived from a type's structure:

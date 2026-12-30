@@ -4,3 +4,42 @@ pub const Unwrappable = builtin.Unwrappable;
 pub const Rewrappable = builtin.Rewrappable;
 pub const Wrappable = builtin.Wrappable;
 pub const Indexable = builtin.Indexable;
+
+@[testing] import std;
+@[testing] const testing = std.testing;
+
+@[testing] const total = fn(comptime T: type, items: &T): u32 where T: Indexable(Item = u32) {
+    let mut sum = items[0] * 100;
+    for (items) |x| {
+        sum += x;
+    }
+    return sum + @intCast(u32, items[1..].len);
+};
+
+test Indexable "bounds whatever holds a run of items" {
+    let mut array = [_]u32{ 1, 2, 3 };
+    let read: []u32 = array[..];
+    let write: []mut u32 = array[..];
+    let mut list: std.ArrayList(u32) = .new(testing.allocator);
+    list.extend_from_slice(read)?;
+    let boxed: std.Box([]u32) = testing.allocator.dupe(u32, read)?;
+    let fixed: std.Box([3]u32) = .new(testing.allocator, array)?;
+    testing.expect_equal(total([3]u32, &array), 108)?;
+    testing.expect_equal(total([]u32, &read), 108)?;
+    testing.expect_equal(total([]mut u32, &write), 108)?;
+    testing.expect_equal(total(std.ArrayList(u32), &list), 108)?;
+    testing.expect_equal(total(std.Box([]u32), &boxed), 108)?;
+    testing.expect_equal(total(std.Box([3]u32), &fixed), 108)?;
+}
+
+test Indexable "gives a view no more writable than what it is of" {
+    let mut array = [_]u32{ 1, 2 };
+    let mut read: []u32 = array[..];
+    _ = &mut read;
+    testing.expect(@TypeOf(read.view()) == []u32)?;
+    testing.expect(@TypeOf(array.view()) == []mut u32)?;
+    let fixed = array;
+    testing.expect(@TypeOf(fixed.view()) == []u32)?;
+    array.view()[0] = 5;
+    testing.expect_equal(read[0], 5)?;
+}
