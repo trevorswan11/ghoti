@@ -1429,6 +1429,14 @@ impl(K: type, V: type, R: type) std.Iterator for Iter(K, V, R) {
     const Item = struct { &K, ValueRef(R, V) };
 }
 
+impl(K: type, V: type, H: type) std.Iterable for HashMap(K, V, H) where K: Hashable, H: Hasher {
+    const Element = KeyValue(K, V);
+
+    pub const Iter = fn(comptime R: type): type {
+        return Iter(K, V, R);
+    };
+}
+
 /// Iterator over every key of a `HashMap`, from `HashMap.keys`.
 pub const Keys = fn<'m>(comptime K: type, comptime V: type): type {
     return struct {

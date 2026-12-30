@@ -2790,3 +2790,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A module can be bound to a local `const`
 - A method taking `self` by value copies its receiver before the arguments run, as any other argument is, so `s.by(s.set(5))` gets what `s` was. It read `s` after them (#1805)
 - A move-only value is no longer copied out of a reference given where the value is wanted, as in `let x: List = r;`, which dropped it twice. It is `MOVE_ONLY_COPY`, as `*r` is (#1809)
+- Every `std.Iterator` has `map`, `filter`, `take`, `skip`, `enumerate`, `zip`, `chain`, `copied`, `fold`, `count`, `any`, `all`, `find` and `collect`, a `gen fn`'s and a program's own included. Nothing runs until it is asked for, and only `collect` allocates (#1249)
+- `xs.iter()` works on arrays, slices, `ArrayList` and boxes of either, and gives references as writable as `xs`. `std.Iterable` is what generic code asks for, which maps and sets implement too (#1249)

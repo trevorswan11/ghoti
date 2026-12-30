@@ -1,3 +1,493 @@
-//! Shared iteration protocol for generators and other step-by-step sequences.
+//! Iterators, what every one of them can do, and what gives one.
+//!
+//! An adapter such as `map` takes nothing from the iterator under it until it is asked for a value
+//! itself, and allocates nothing.
+import std;
+@[testing] const testing = std.testing;
+
 pub const Iterator = builtin.Iterator;
 pub const Generator = builtin.Generator;
+
+const Allocator = std.mem.Allocator;
+const AllocError = std.mem.AllocError;
+const Option = std.Option;
+
+/// What every `Iterator` has besides `next`, whoever wrote it. Each takes the iterator it is called
+/// on, so what is left of one can be gone on with only through what these give.
+///
+/// ```ghoti
+/// let odd = xs.iter().copied().filter(is_odd).map(square).collect(allocator)?;
+/// ```
+pub const Adapters = interface : Iterator {
+    /// Gives `f(x)` for each value `x`.
+    pub const map = fn(self, f: auto): Map(@This(), @TypeOf(f)) {
+        return .{ .inner = move self, .f = move f };
+    };
+
+    /// Gives only the values that `keep(&x)` is `true` for.
+    pub const filter = fn(self, keep: auto): Filter(@This(), @TypeOf(keep)) {
+        return .{ .inner = move self, .keep = move keep };
+    };
+
+    /// Gives the first `n` values, and asks for none after them.
+    pub const take = fn(self, n: usize): Take(@This()) {
+        return .{ .inner = move self, .left = n };
+    };
+
+    /// Gives all but the first `n` values, which are dropped once the first is asked for.
+    pub const skip = fn(self, n: usize): Skip(@This()) {
+        return .{ .inner = move self, .left = n };
+    };
+
+    /// Gives each value with how many came before it, as `.{ i, x }`.
+    pub const enumerate = fn(self): Enumerate(@This()) {
+        return .{ .inner = move self, .at = 0 };
+    };
+
+    /// Gives a value of each at a time, as `.{ x, y }`, until either has no more. The one that this
+    /// is called on is asked first, so it may lose a value that the other had none for.
+    pub const zip = fn(self, other: auto): Zip(@This(), @TypeOf(other)) {
+        return .{ .first = move self, .second = move other };
+    };
+
+    /// Gives every value of this, then every one of `next`.
+    pub const chain = fn(self, next: auto): Chain(@This(), @TypeOf(next)) {
+        return .{ .first = move self, .second = move next, .is_past = false };
+    };
+
+    /// Gives a copy of what each value refers to.
+    pub const copied = fn(self): Copied(@This()) {
+        return .{ .inner = move self };
+    };
+
+    /// Works out one value from all of them: `f(f(f(from, x), y), z)`.
+    pub const fold = fn(self, from: auto, f: auto): @TypeOf(from) {
+        let mut it = move self;
+        let mut all = move from;
+        while (it.next()) |x| {
+            all = f(move all, move x);
+        }
+        return move all;
+    };
+
+    /// Returns how many values there are.
+    pub const count = fn(self): usize {
+        let mut it = move self;
+        let mut n: usize = 0;
+        while (it.next()) |_| {
+            n += 1;
+        }
+        return n;
+    };
+
+    /// Returns whether `f(x)` is `true` for any value, and asks for none past the first.
+    pub const any = fn(self, f: auto): bool {
+        let mut it = move self;
+        while (it.next()) |x| {
+            if (f(move x)) return true;
+        }
+        return false;
+    };
+
+    /// Returns whether `f(x)` is `true` for every value, and asks for none past the first that it
+    /// isn't for.
+    pub const all = fn(self, f: auto): bool {
+        let mut it = move self;
+        while (it.next()) |x| {
+            if (!f(move x)) return false;
+        }
+        return true;
+    };
+
+    /// Returns the first value that `f(&x)` is `true` for, and asks for none past it.
+    pub const find = fn(self, f: auto): Option(@This().Item) {
+        let mut it = move self;
+        while (it.next()) |x| {
+            if (f(&x)) return .some(move x);
+        }
+        return .none;
+    };
+
+    /// Puts every value in a list. On failure, those it took are released.
+    pub const collect = fn(
+        self,
+        allocator: Allocator,
+    ): std.Result(std.ArrayList(@This().Item), AllocError) {
+        let mut it = move self;
+        let mut list: std.ArrayList(@This().Item) = .new(allocator);
+        while (it.next()) |x| {
+            list.push(move x)?;
+        }
+        return .ok(move list);
+    };
+};
+
+impl(I: type) Adapters for I where I: Iterator {}
+
+const Map = fn(comptime I: type, comptime F: type): type {
+    return struct { inner: I, f: F };
+};
+
+impl(I: type, F: type) Iterator for Map(I, F) where I: Iterator {
+    const Item = std.meta.return_type(F);
+
+    pub const next = fn(&mut self): Option(Item) {
+        let x = self.inner.next()?;
+        return .some((self.f)(move x));
+    };
+}
+
+const Filter = fn(comptime I: type, comptime F: type): type {
+    return struct { inner: I, keep: F };
+};
+
+impl(I: type, F: type) Iterator for Filter(I, F) where I: Iterator {
+    const Item = I.Item;
+
+    pub const next = fn(&mut self): Option(Item) {
+        while (self.inner.next()) |x| {
+            if ((self.keep)(&x)) return .some(move x);
+        }
+        return .none;
+    };
+}
+
+const Take = fn(comptime I: type): type {
+    return struct { inner: I, left: usize };
+};
+
+impl(I: type) Iterator for Take(I) where I: Iterator {
+    const Item = I.Item;
+
+    pub const next = fn(&mut self): Option(Item) {
+        if (self.left == 0) return .none;
+        self.left -= 1;
+        return self.inner.next();
+    };
+}
+
+const Skip = fn(comptime I: type): type {
+    return struct { inner: I, left: usize };
+};
+
+impl(I: type) Iterator for Skip(I) where I: Iterator {
+    const Item = I.Item;
+
+    pub const next = fn(&mut self): Option(Item) {
+        while (self.left > 0) {
+            self.left -= 1;
+            _ = self.inner.next()?;
+        }
+        return self.inner.next();
+    };
+}
+
+const Enumerate = fn(comptime I: type): type {
+    return struct { inner: I, at: usize };
+};
+
+impl(I: type) Iterator for Enumerate(I) where I: Iterator {
+    const Item = struct { usize, I.Item };
+
+    pub const next = fn(&mut self): Option(Item) {
+        let x = self.inner.next()?;
+        let at = self.at;
+        self.at += 1;
+        return .some(.{ at, move x });
+    };
+}
+
+const Zip = fn(comptime A: type, comptime B: type): type {
+    return struct { first: A, second: B };
+};
+
+impl(A: type, B: type) Iterator for Zip(A, B) where A: Iterator, B: Iterator {
+    const Item = struct { A.Item, B.Item };
+
+    pub const next = fn(&mut self): Option(Item) {
+        let x = self.first.next()?;
+        let y = self.second.next()?;
+        return .some(.{ move x, move y });
+    };
+}
+
+const Chain = fn(comptime A: type, comptime B: type): type {
+    return struct { first: A, second: B, is_past: bool };
+};
+
+impl(A: type, B: type) Iterator for Chain(A, B) where A: Iterator, B: Iterator(Item = A.Item) {
+    const Item = A.Item;
+
+    pub const next = fn(&mut self): Option(Item) {
+        if (!self.is_past) {
+            if (self.first.next()) |x| return .some(move x);
+            self.is_past = true;
+        }
+        return self.second.next();
+    };
+}
+
+const Copied = fn(comptime I: type): type {
+    return struct { inner: I };
+};
+
+impl(I: type) Iterator for Copied(I) where I: Iterator, std.meta.Child(I.Item): std.Copy {
+    const Item = std.meta.Child(I.Item);
+
+    pub const next = fn(&mut self): Option(Item) {
+        return .some(*self.inner.next()?);
+    };
+}
+
+/// What values can be walked one after another, as a list's, a map's or a set's can.
+///
+/// `iter` gives references that are as writable as what it is called on. What it borrows must not
+/// change while the iterator is in use, except through what it gives.
+pub const Iterable = interface {
+    /// What is held, which `iter` gives references to.
+    Element: type;
+
+    /// The iterator that gives each as an `R`, which is `&Element` or `&mut Element`.
+    pub const Iter = fn(comptime R: type): type;
+
+    pub const iter = fn(&mut? self): @This().Iter(&mut? Element);
+};
+
+/// Iterator over the items of whatever holds them side by side, from `Iterable.iter`.
+pub const Items = fn<'r>(comptime R: type): type where R: 'r {
+    const T = std.meta.Child(R);
+    const IS_MUT = @typeInfo(R).reference.is_mut;
+    return struct {
+        rest: if (IS_MUT) []'r mut T else []'r T,
+
+        /// Returns a reference to the next item.
+        pub const next = fn(&mut self): Option(if (IS_MUT) &'r mut T else &'r T) {
+            let rest = self.rest;
+            if (rest.len == 0) return .none;
+            self.rest = rest[1..];
+            return .some(&mut? rest[0]);
+        };
+
+        /// Returns the number of items left.
+        pub const len = fn(&self): usize {
+            return self.rest.len;
+        };
+    };
+};
+
+impl(R: type) Iterator for Items(R) {
+    const Item = R;
+}
+
+impl(C: type) Iterable for C where C: std.ops.Indexable {
+    const Element = C.Item;
+
+    pub const Iter = fn(comptime R: type): type {
+        return Items(R);
+    };
+
+    pub const iter = fn(&mut? self): Items(&mut? C.Item) {
+        return .{ .rest = self.view() };
+    };
+}
+
+@[testing] const upto = gen fn(n: i32): i32 {
+    for (0..n) |i| {
+        yield i;
+    }
+};
+
+@[testing] const is_odd = fn(x: i32): bool {
+    return x % 2 == 1;
+};
+
+@[testing] const square = fn(x: i32): i32 {
+    return x * x;
+};
+
+@[testing] const add = fn(a: i32, b: i32): i32 {
+    return a + b;
+};
+
+test Adapters "take nothing before it is asked for, nor past where they stop" {
+    let mut asked: i32 = 0;
+    let note = fn(x: i32): i32 |&mut asked| {
+        asked += 1;
+        return x;
+    };
+
+    let mut it = upto(100).map(note).filter(is_odd).take(2);
+    testing.expect_equal(asked, 0)?;
+    testing.expect_equal(it.next(), .some(1))?;
+    testing.expect_equal(asked, 2)?;
+    testing.expect_equal(it.next(), .some(3))?;
+    testing.expect_equal(it.next(), .none)?;
+    testing.expect_equal(it.next(), .none)?;
+    testing.expect_equal(asked, 4)?;
+}
+
+test Adapters "give what the loop they stand for would" {
+    let xs = [_]i32{ 1, 2, 3, 4, 5 };
+    let odd = xs.iter().copied().filter(is_odd).map(square).collect(testing.allocator)?;
+    testing.expect_equal(odd.items, &.{ 1, 9, 25 })?;
+    let names = [_][]u8{ "a", "bcd", "ef" };
+    let longest = names.iter().map(fn(n: &[]u8): usize {
+        return n.len;
+    }).fold(0uz, std.math.max);
+    testing.expect_equal(longest, 3)?;
+}
+
+test Adapters "of an empty, a shorter and a longer sequence" {
+    for ([_]i32{ 0, 1, 2, 3, 4 }) |n| {
+        let len = @intCast(usize, n);
+        testing.expect_equal(upto(n).map(square).count(), len)?;
+        testing.expect_equal(upto(n).filter(is_odd).count(), len / 2)?;
+        testing.expect_equal(upto(n).take(2).count(), @min(len, 2uz))?;
+        testing.expect_equal(upto(n).skip(2).count(), len -| 2uz)?;
+        testing.expect_equal(upto(n).enumerate().count(), len)?;
+        testing.expect_equal(upto(n).zip(upto(2)).count(), @min(len, 2uz))?;
+        testing.expect_equal(upto(2).zip(upto(n)).count(), @min(len, 2uz))?;
+        testing.expect_equal(upto(n).chain(upto(2)).count(), len + 2)?;
+        testing.expect_equal(upto(2).chain(upto(n)).fold(0i32, add), 1 + n * (n - 1) / 2)?;
+        testing.expect_equal(upto(n).any(is_odd), n > 1)?;
+        testing.expect_equal(upto(n).all(is_odd), n == 0)?;
+        testing.expect_equal(
+            upto(n).find(fn(x: &i32): bool {
+                return *x == 2;
+            }).is_some(),
+            n > 2,
+        )?;
+        let all = upto(n).collect(testing.allocator)?;
+        testing.expect_equal(all.items.len, len)?;
+    }
+}
+
+test Adapters "pair values up" {
+    let xs = [_]u8{ 'a', 'b' };
+    let mut seen: usize = 0;
+    for (xs.iter().enumerate()) |at| {
+        testing.expect_equal(at.0, seen)?;
+        testing.expect_equal(*at.1, xs[seen])?;
+        seen += 1;
+    }
+    let mut pairs = upto(9).zip(xs.iter());
+    let first = pairs.next().unwrap();
+    testing.expect_equal(first.0, 0)?;
+    testing.expect_equal(*first.1, 'a')?;
+}
+
+@[testing] const lists = gen fn(a: Allocator): std.ArrayList(u8) {
+    for (1..5u8) |i| {
+        let mut one: std.ArrayList(u8) = .new(a);
+        one.push(i).unwrap();
+        yield move one;
+    }
+};
+
+test Adapters "hand on values that own memory" {
+    let a = testing.allocator;
+    let big = fn(l: &std.ArrayList(u8)): bool {
+        return l.items[0] > 1;
+    };
+
+    let some = lists(a).filter(big).take(2).collect(a)?;
+    testing.expect_equal(some.items.len, 2)?;
+    testing.expect_equal(some.items[1].items[0], 3)?;
+    let found = lists(a).find(big).unwrap();
+    testing.expect_equal(found.items[0], 2)?;
+    // One let go of half way releases what it holds
+    let mut it = lists(a).chain(lists(a)).enumerate();
+    _ = it.next();
+    testing.expect_equal(lists(a).skip(1).count(), 3)?;
+}
+
+@[testing] const Down = struct {
+    n: u32,
+
+    pub const next = fn(&mut self): Option(u32) {
+        if (self.n == 0) return .none;
+        self.n -= 1;
+        return .some(self.n);
+    };
+
+    pub const count = fn(self): usize {
+        return self.n + 100;
+    };
+};
+
+@[testing] impl Iterator for Down {
+    const Item = u32;
+}
+
+test Adapters "work on a type of one's own, and leave its own methods be" {
+    let down: Down = .{ .n = 3 };
+    testing.expect_equal(down.count(), 103)?;
+    testing.expect_equal(down.take(2).count(), 2)?;
+    testing.expect_equal(
+        down.find(fn(x: &u32): bool {
+            return *x == 0;
+        }),
+        .some(0),
+    )?;
+}
+
+test Adapters "work at compile time" {
+    const sum = comptime blk: {
+        const xs = [_]i32{ 1, 2, 3, 4 };
+        break :blk xs.iter().copied().filter(is_odd).map(square).fold(0i32, add);
+    };
+    testing.expect_equal(sum, 10)?;
+}
+
+@[testing] const total = fn(comptime C: type, c: &C): u32 where C: Iterable(Element = u32) {
+    let mut sum: u32 = 0;
+    let mut it = c.iter();
+    while (it.next()) |x| {
+        sum += *x;
+    }
+    return sum;
+};
+
+test Iterable "is what a generic asks for to walk anything" {
+    let xs = [_]u32{ 1, 2, 3 };
+    let list = xs.iter().copied().collect(testing.allocator)?;
+    let mut set: std.HashSet(u32) = .new(testing.allocator);
+    for (xs) |x| {
+        _ = set.insert(x)?;
+    }
+    testing.expect_equal(total([3]u32, &xs), 6)?;
+    testing.expect_equal(total([]u32, &xs[..]), 6)?;
+    testing.expect_equal(total(std.ArrayList(u32), &list), 6)?;
+    testing.expect_equal(total(std.HashSet(u32), &set), 6)?;
+    comptime testing.expect(@implements(std.HashMap(u8, u8), Iterable))?;
+}
+
+test Iterable "gives references as writable as what it is called on" {
+    let mut xs = [_]i32{ 1, 2, 3 };
+    let mut it = xs.iter();
+    while (it.next()) |x| {
+        x += 1;
+    }
+    testing.expect_equal(xs[..], &.{ 2, 3, 4 })?;
+    let read: []i32 = xs[..];
+    comptime testing.expect(@TypeOf(read.iter()) == Items(&i32))?;
+    comptime testing.expect(@TypeOf(xs.iter()) == Items(&mut i32))?;
+
+    let mut map: std.HashMap(u8, i32) = .new(testing.allocator);
+    let key: u8 = 'a';
+    _ = map.insert(key, 1)?;
+    let mut pairs = map.iter().map(fn(kv: struct { &u8, &mut i32 }): i32 {
+        kv.1 += 1;
+        return *kv.1;
+    });
+    testing.expect_equal(pairs.next(), .some(2))?;
+    testing.expect_equal(*map.get(&key).unwrap(), 2)?;
+}
+
+test Items "counts down as it is walked" {
+    let xs = [_]u8{ 1, 2 };
+    let mut it = xs.iter();
+    testing.expect_equal(it.len(), 2)?;
+    _ = it.next();
+    testing.expect_equal(it.len(), 1)?;
+}
