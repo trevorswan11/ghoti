@@ -39,14 +39,12 @@ pub(mod) const Poller = struct {
     pub waiting: usize = 0,
 
     pub const init = fn(allocator: Allocator): std.Result(Poller, Error) {
-        let epoll = linux.epoll_create().map_err(Error.from_os)?;
+        let epoll = linux.epoll_create()?;
         errdefer _ = linux.close(epoll);
-        let wakeup = linux.eventfd().map_err(Error.from_os)?;
+        let wakeup = linux.eventfd()?;
         errdefer _ = linux.close(wakeup);
         // Level-triggered so `wait` keeps reporting until the counter is drained.
-        linux.epoll_ctl(epoll, linux.EPOLL_CTL_ADD, wakeup, linux.EPOLLIN, NUDGE).map_err(
-            Error.from_os,
-        )?;
+        linux.epoll_ctl(epoll, linux.EPOLL_CTL_ADD, wakeup, linux.EPOLLIN, NUDGE)?;
         return .ok(.{ .epoll = .some(epoll), .wakeup = .some(wakeup), .table = .new(allocator) });
     };
 
@@ -124,9 +122,7 @@ pub(mod) const Poller = struct {
     /// Waits up to `timeout_ms` (or indefinitely if `.none`) and wakes ready descriptor waiters
     pub const wait = fn(&mut self, timeout_ms: Option(u32)): std.Result(void, Error) {
         let mut events: [64]linux.EpollEvent = undefined;
-        let count = linux.epoll_wait(self.instance(), events[..], timeout_ms).map_err(
-            std.io.Error.from_os,
-        )?;
+        let count = linux.epoll_wait(self.instance(), events[..], timeout_ms)?;
         for (events[..count]) |event| {
             if (event.data() == NUDGE) {
                 // Drain the counter to zero so the level-triggered eventfd stops firing.
@@ -173,17 +169,13 @@ pub(mod) const Poller = struct {
                 .ok => return .ok,
                 // The descriptor was closed and its number reused; re-add it below
                 .err(|e|) => {
-                    if (e != .ENOENT) return .err(.from_os(e));
+                    if (e != .ENOENT) return .err(.from(e));
                 },
             }
         }
-        return match (linux.epoll_ctl(self.instance(), linux.EPOLL_CTL_ADD, fd, events, data)) {
-            .ok => {
-                slot.registered = true;
-                return .ok;
-            },
-            .err(|e|) => .err(.from_os(e)),
-        };
+        linux.epoll_ctl(self.instance(), linux.EPOLL_CTL_ADD, fd, events, data)?;
+        slot.registered = true;
+        return .ok;
     };
 };
 

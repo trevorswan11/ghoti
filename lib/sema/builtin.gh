@@ -438,16 +438,115 @@ impl(S: type, T: type) Into(T) for S where T: From(S) {
     };
 }
 
-// A number known only at compile time may not fit, so it isn't one that can't fail.
+/// The error of an integer that isn't in the range of the type it was to become.
+pub const OutOfRange = enum { out_of_range };
+
+/// The error of an integer that no variant of the enum it was to become has.
+pub const NoSuchVariant = enum { no_such_variant };
+
+/// The error of a slice that isn't as long as the array it was to become.
+pub const WrongLength = enum { wrong_length };
+
 const is_untyped = fn(comptime T: type): bool {
     return T == comptime_int or T == comptime_float;
 };
 
-impl(S: type, T: type) TryFrom(S) for T where T: From(S), (!is_untyped(S)) {
-    const Error = noreturn;
+const is_integer = fn(comptime T: type): bool {
+    return @typeInfo(T) == .int or T == comptime_int;
+};
 
-    pub const try_from = fn(value: S): Result(T, noreturn) {
-        return .ok(T.from(value));
+// Whether an `S` may fail to be a `T`, both integers. A number known only at compile time may.
+const may_not_fit = fn(comptime S: type, comptime T: type): bool {
+    return is_integer(S) and @typeInfo(T) == .int and (is_untyped(S) or !@implements(T, From(S)));
+};
+
+const names_variant = fn(comptime S: type, comptime T: type): bool {
+    return @typeInfo(T) == .enum and is_integer(S);
+};
+
+// Every `From` but one of an untyped number, and an integer that becomes an enum. The two share a
+// block since neither is written for fewer types than the other.
+impl(S: type, T: type) TryFrom(S) for T where (
+    names_variant(S, T) or (!is_untyped(S) and @implements(T, From(S)))
+) {
+    const Error = if (names_variant(S, T)) NoSuchVariant else noreturn;
+
+    pub const try_from = fn(value: S): Result(T, if (names_variant(S, T)) NoSuchVariant else noreturn) {
+        if comptime (!names_variant(S, T)) {
+            return .ok(T.from(value));
+        } else {
+            const info = @typeInfo(T).enum;
+            if comptime (!info.exhaustive) {
+                return match (info.tag_type.try_from(value)) {
+                    .ok(|tag|) => .ok(@fromBackingInt(T, tag)),
+                    .err(|_|) => .err(.no_such_variant),
+                };
+            }
+            unroll for (info.fields) |field| {
+                if (value == field.value) return .ok(@fromBackingInt(T, field.value));
+            }
+            return .err(.no_such_variant);
+        }
+    };
+}
+
+const fit = fn(comptime T: type, value: auto): Result(T, OutOfRange) {
+    const S = @TypeOf(value);
+    const range = @typeInfo(T).int;
+    const least = if (range.signedness == .signed) -(1 << (@bitSizeOf(T) - 1)) else 0;
+    const most = if (range.signedness == .signed) (1 << (@bitSizeOf(T) - 1)) - 1 else (1 << @bitSizeOf(T)) - 1;
+    if comptime (S == comptime_int) {
+        if (value < least or value > most) return .err(.out_of_range);
+        return .ok(@intCast(T, value));
+    } else {
+        // Only a bound that an `S` can be past is one it is compared with
+        const from = @typeInfo(S).int;
+        const lowest = if (from.signedness == .signed) -(1 << (@bitSizeOf(S) - 1)) else 0;
+        const highest = if (from.signedness == .signed) (1 << (@bitSizeOf(S) - 1)) - 1 else (1 << @bitSizeOf(S)) - 1;
+        if comptime (lowest < least) {
+            if (value < least) return .err(.out_of_range);
+        }
+        if comptime (highest > most) {
+            if (value > most) return .err(.out_of_range);
+        }
+        return .ok(@intCast(T, value));
+    }
+};
+
+impl(s: Signedness, n: u16, S: type) TryFrom(S) for @Int(s, n) where (may_not_fit(S, @Int(s, n))) {
+    const Error = OutOfRange;
+
+    pub const try_from = fn(value: S): Result(@This(), OutOfRange) {
+        return fit(@This(), value);
+    };
+}
+
+impl(S: type) TryFrom(S) for usize where (may_not_fit(S, usize)) {
+    const Error = OutOfRange;
+
+    pub const try_from = fn(value: S): Result(usize, OutOfRange) {
+        return fit(usize, value);
+    };
+}
+
+impl(S: type) TryFrom(S) for isize where (may_not_fit(S, isize)) {
+    const Error = OutOfRange;
+
+    pub const try_from = fn(value: S): Result(isize, OutOfRange) {
+        return fit(isize, value);
+    };
+}
+
+impl(E: type, n: usize) TryFrom([]E) for [n]E where E: Copy {
+    const Error = WrongLength;
+
+    pub const try_from = fn(value: []E): Result([n]E, WrongLength) {
+        if (value.len != n) return .err(.wrong_length);
+        let mut out: [n]E = undefined;
+        for (value, 0..) |item, i| {
+            out[i] = item;
+        }
+        return .ok(out);
     };
 }
 

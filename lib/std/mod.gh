@@ -41,6 +41,9 @@ pub const From = builtin.From;
 pub const Into = builtin.Into;
 pub const TryFrom = builtin.TryFrom;
 pub const TryInto = builtin.TryInto;
+pub const OutOfRange = builtin.OutOfRange;
+pub const NoSuchVariant = builtin.NoSuchVariant;
+pub const WrongLength = builtin.WrongLength;
 
 test {
     import "types/result.gh";
@@ -52,6 +55,7 @@ test {
     import "types/non_zero.gh";
     import "types/iter.gh";
     import "types/clone.gh";
+    import "types/conversions.gh";
     import "types/tracked.gh";
 }
 

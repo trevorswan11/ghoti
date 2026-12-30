@@ -336,8 +336,8 @@ const accumulate = fn(
         acc = if (negative) acc * radix - digit else acc * radix + digit;
     }
 
-    return match (std.math.int_cast(T, acc)) {
-        .some(|v|) => .ok(v),
-        .none => .err(overflow),
+    return match (T.try_from(acc)) {
+        .ok(|v|) => .ok(v),
+        .err(|_|) => .err(overflow),
     };
 };

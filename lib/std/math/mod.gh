@@ -150,45 +150,6 @@ test is_power_of_two {
     testing.expect(is_power_of_two(256u128))?;
 }
 
-/// Casts `x` to integer type `T`, returning `.none` if it does not fit.
-pub const int_cast = fn(comptime T: type, x: auto): std.Option(T) {
-    comptime {
-        @assert(@typeInfo(T) == .int);
-        @assert(is_integer(@TypeOf(x)));
-    }
-
-    if comptime (@TypeOf(x) == comptime_int) {
-        if (x > max_int(T)) {
-            return .none;
-        } else if (x < min_int(T)) {
-            return .none;
-        }
-    } else {
-        if (max_int(@TypeOf(x)) > max_int(T) and x > max_int(T)) {
-            return .none;
-        } else if (min_int(@TypeOf(x)) < min_int(T) and x < min_int(T)) {
-            return .none;
-        }
-    }
-    return .some(@intCast(T, x));
-};
-
-test int_cast {
-    testing.expect_equal(int_cast(u8, 300), .none)?;
-    testing.expect_equal(int_cast(u8, 300u32), .none)?;
-    testing.expect_equal(int_cast(i8, -200), .none)?;
-    testing.expect_equal(int_cast(i8, -200i32), .none)?;
-    testing.expect_equal(int_cast(u8, -1), .none)?;
-    testing.expect_equal(int_cast(u8, -1i8), .none)?;
-    testing.expect_equal(int_cast(u64, -1), .none)?;
-    testing.expect_equal(int_cast(u64, -1i8), .none)?;
-
-    testing.expect_equal(int_cast(u8, 255)?, 255u8)?;
-    testing.expect_equal(int_cast(u8, 255u32)?, 255u8)?;
-    testing.expect(@TypeOf(int_cast(u8, 255)?) == u8)?;
-    testing.expect(@TypeOf(int_cast(u8, 255u32)?) == u8)?;
-}
-
 /// `a + b`, or `none` on overflow for a fixed-size integer.
 pub const checked_add = fn(
     a: auto,
@@ -452,9 +413,9 @@ pub const numeric_eq = fn(payload: auto, val: auto): bool {
         if comptime (is_float(@TypeOf(val))) return payload == @floatCast(P, val);
         return payload == @floatFromInt(P, val);
     }
-    return match (int_cast(P, val)) {
-        .some(|v|) => payload == v,
-        .none => false,
+    return match (P.try_from(val)) {
+        .ok(|v|) => payload == v,
+        .err(|_|) => false,
     };
 };
 
