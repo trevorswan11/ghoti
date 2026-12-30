@@ -464,6 +464,8 @@ struct generic_binding {
     std::vector<held_bound>                    bounds{};
     bool                                       infers_return{false};
     stdx::option<ast::type_modifier::modifier> self_modifier{};
+    // Arguments an `impl Fn` parameter picked a method for, by position
+    std::vector<std::pair<usize, operand>> picked{};
 };
 
 // How many compile-time frames one analysis may make by default

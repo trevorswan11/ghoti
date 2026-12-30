@@ -20,6 +20,7 @@
 #include "bounded_bodies.hh"
 #include "decls.hh"
 #include "dyn.hh"
+#include "generics.hh"
 #include "impls.hh"
 #include "markers.hh"
 #include "members.hh"
@@ -195,19 +196,6 @@ namespace {
     case modifier::MUT_REF: return provided == modifier::MUT_REF || provided == modifier::REF;
     default:                return provided == modifier::VALUE;
     }
-}
-
-// The function a member's value is, through the closure over associated items it may be
-[[nodiscard]] auto declared_func(const module_t& m, const decl& d) -> stdx::option<inst_id> {
-    const auto body{m.body(d.value_body)};
-    if (body.empty() || m.tag_of(body.back()) != tag::yield) { return stdx::none; }
-    auto yielded{as_inst(m.data_of(body.back()).un.operand)};
-    if (yielded && m.tag_of(*yielded) == tag::closure) {
-        record_reader closure{m, m.data_of(*yielded).pl.extra};
-        yielded = as_inst(*closure.ref_field());
-    }
-    if (!yielded || m.tag_of(*yielded) != tag::func) { return stdx::none; }
-    return yielded;
 }
 
 } // namespace
@@ -1029,6 +1017,8 @@ auto comp::conformance::check_written_twice(impl_instance& applied, const body_m
     if (!member) { return; }
     const auto fn{member->as_opt<function_ref>()};
     if (fn && type_misfit(applied, *iface, *method, *fn->fn)) { return; }
+    // A `comptime` parameter makes it another function than one the interface asks for without
+    if (!fn && !comp::generics::is_generic(*iface->owner, method->func)) { return; }
     report_written_twice(applied, *written, *own.owner->owner, own.decl);
 }
 

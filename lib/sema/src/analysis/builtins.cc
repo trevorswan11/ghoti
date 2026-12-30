@@ -490,26 +490,7 @@ auto analyzer::unevaluated(gsl::span<const inst_id> body) -> result<operand> {
 }
 
 auto analyzer::analyze_unemitted(gsl::span<const inst_id> body) -> result<flow> {
-    gir::function scratch{
-        comp_.ctx().arena, comp_.constants(), std::string{}, builtin(types::type_kind::VOID_)};
-    const auto outer_fn{gir_fn_};
-    const auto outer_segment{builder_.get_segment()};
-    const auto restore{gsl::finally([&] {
-        gir_fn_ = outer_fn;
-        // With no function to go back to, nothing may be read off the one that is gone
-        if (outer_fn && outer_segment) {
-            builder_.set_insert_point(*outer_fn, *outer_segment);
-        } else {
-            builder_.clear_insert_point();
-        }
-    })};
-    const auto depth{std::exchange(comptime_depth_, 0)};
-    const auto restore_depth{gsl::finally([&] { comptime_depth_ = depth; })};
-    const auto outer_scratch{std::exchange(scratch_, true)};
-    const auto restore_scratch{gsl::finally([&] { scratch_ = outer_scratch; })};
-    gir_fn_.emplace(scratch);
-    builder_.set_insert_point(scratch, scratch.add_segment());
-    return analyze_body(body);
+    return in_scratch([&] { return analyze_body(body); });
 }
 
 namespace {

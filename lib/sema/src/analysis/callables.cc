@@ -658,7 +658,8 @@ auto callables::closure_value(inst_id inst) -> result<operand> {
             const auto before{a_.comp_.speculate()};
             const auto member{bounds{a_}.member_of(owner, method, src)};
             a_.comp_.abandon(before);
-            if (!member) { return true; }
+            // Which of several impls' methods it calls isn't known yet
+            if (!member || member->is<method_set>()) { return true; }
             stdx::option<ast::type_modifier::modifier> how;
             if (const auto fn{member->as_opt<function_ref>()}) {
                 how = fn->fn->self_modifier;

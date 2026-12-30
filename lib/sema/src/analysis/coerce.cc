@@ -29,6 +29,7 @@
 #include "index.hh"
 #include "init.hh"
 #include "iteration.hh"
+#include "method_sets.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
@@ -162,6 +163,33 @@ auto analyzer::untyped_takes(const operand& op, const types::type& target) const
     return types::is_numeric(kind);
 }
 
+auto analyzer::converts(const operand& op, types::type& target, const source& src) -> bool {
+    // A read-only `&T` parameter borrows the `T` it is given
+    auto&      given{type_of(op)};
+    const auto pointee{types::pointee_of(target)};
+    if (pointee && target.get_kind() == types::type_kind::REFERENCE && target.is_constant() &&
+        !types::pointee_of(given) && types::is_same_unqualified(*pointee, given)) {
+        return true;
+    }
+
+    const auto before{comp_.speculate()};
+    const auto undone{gsl::finally([&] { comp_.abandon(before); })};
+    const auto tried{
+        [&] { return coerce_to(op, target, src, {.what = use_site::kind::STORE}).has_value(); }};
+    // Which conversions a number has is its type's to say, even where its value is known
+    const bool number{types::is_numeric(given.get_kind()) &&
+                      !types::is_comptime_numeric(given.get_kind())};
+    if (!number && (!gir_fn_ || is_comptime())) { return tried(); }
+
+    // At runtime only the type matters, so a value of it is converted in a function no one emits
+    const operand held{(comptime_value(op) && !number) || op.is<function_ref>() ||
+                               op.is<generic_ref>() || op.is<method_set>()
+                           ? op
+                           : operand{gir::value{gir::local_id{}, given}}};
+    return in_scratch(
+        [&] { return coerce_to(held, target, src, {.what = use_site::kind::STORE}).has_value(); });
+}
+
 auto analyzer::variant_call(types::type&         target,
                             std::string_view     name,
                             gsl::span<const ref> args,
@@ -231,6 +259,16 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
         return operand{TRY(materialize_merge(*m, target, src))};
     }
 
+    // A method several impls give is the one with the function type it is used as
+    if (const auto set{op.as_opt<method_set>()}) {
+        const auto pointee{types::pointee_of(target)};
+        const auto signature{(pointee ? *pointee : target).get_data().as_opt<types::function>()};
+        const method_sets sets{*this};
+        if (!signature) { return sets.report_unpicked(*set, src); }
+        const auto member{TRY(sets.pick_as(*set, *signature, src))};
+        return operand{TRY(coerce_to(member, target, src, {.what = use_site::kind::STORE}))};
+    }
+
     // `x.name(args)` waiting for its result type calls the impl that type picks
     if (const auto by_result{op.as_opt<implicit_call>()};
         by_result && mod().tag_of(by_result->inst) == tag::field_call) {
@@ -243,10 +281,12 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     const auto unwrapped{op.as_opt<implicit_unwrap>()};
     if (call || unwrapped) {
         const auto kind{target.get_kind()};
-        if (kind != types::type_kind::STRUCT && kind != types::type_kind::UNION &&
-            kind != types::type_kind::ENUM) {
-            return stdx::none;
-        }
+        const bool declares_members{kind == types::type_kind::STRUCT ||
+                                    kind == types::type_kind::UNION ||
+                                    kind == types::type_kind::ENUM};
+        // Any other type has only the members its impls give it
+        const bool is_value{types::is_value_type(kind) && !types::is_comptime_numeric(kind)};
+        if (!declares_members && !is_value) { return stdx::none; }
 
         // The call is reported where it's written, not at the store that typed it
         const auto call_inst{call ? call->inst : unwrapped->call};
@@ -1405,6 +1445,9 @@ auto analyzer::literal_value(const enum_literal& literal) -> ip::index {
 }
 
 auto analyzer::concrete(const operand& op, const source& src) -> result<operand> {
+    if (const auto set{op.as_opt<method_set>()}) {
+        return method_sets{*this}.report_unpicked(*set, src);
+    }
     if (const auto cast{op.as_opt<cast_ref>()}) { return cast_target_inferred(*cast, stdx::none); }
     if (op.is<slice_literal>()) {
         return comp_.report(
@@ -1612,6 +1655,9 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
         return constant(*index, type_of(typed));
     }
 
+    if (const auto set{typed.as_opt<method_set>()}) {
+        return method_sets{*this}.report_unpicked(*set, src);
+    }
     if (const auto call{typed.as_opt<implicit_call>()};
         call && mod().tag_of(call->inst) == tag::field_call) {
         return comp_.report(u_,

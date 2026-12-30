@@ -1,6 +1,7 @@
 #include "bounds.hh"
 
 #include <algorithm>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -15,9 +16,11 @@
 #include "dyn.hh"
 #include "impls.hh"
 #include "index.hh"
+#include "method_sets.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
+#include "sema/analysis/helpers.hh"
 #include "sema/analysis/instance.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
@@ -36,6 +39,20 @@ namespace {
     const auto n{comp.nominal_of(iface)};
     return n && std::ranges::contains(
                     comp::dyn{comp}.interface_methods(*n), name, &interface_method::name);
+}
+
+// What a call through `iface` is written as, which only a method with a `self` can be
+[[nodiscard]] auto naming_hint(compilation& comp, const types::type& iface, std::string_view name)
+    -> std::string {
+    const auto n{comp.nominal_of(iface)};
+    if (!n) { return {}; }
+    const auto methods{comp::dyn::interface_methods(*n)};
+    const auto method{std::ranges::find(methods, name, &interface_method::name)};
+    if (method == methods.end() || !shape_of_signature(*n->owner->uir, method->func).has_self) {
+        return {};
+    }
+    return fmt::format(
+        "; name the one meant, as `{}.{}(...)` does", comp.ctx().type_display_name(iface), name);
 }
 
 // Whether two members are one function, as an own method meeting two interfaces is
@@ -57,25 +74,31 @@ auto bounds::receiver_of(const operand& object, std::string_view name, const sou
 
     // The outermost bounded type wins, since a `T` may itself be a pointer
     for (stdx::option<types::type&> at{a_.type_of(object)}; at; at = types::pointee_of(*at)) {
-        if (const auto iface{TRY(interface_naming(*at, name, src))}) {
-            if (!has_method(a_.comp_, *iface, name)) { break; }
-            return stdx::option<bounded_receiver>{bounded_receiver{
-                .owner = &comp::impls{a_.comp_}.subject_of(*at), .iface = iface.get()}};
-        }
+        const auto found{TRY(interfaces_naming(*at, name, src))};
+        if (found.empty()) { continue; }
+        if (!has_method(a_.comp_, *found.front(), name)) { break; }
+        auto& owner{comp::impls{a_.comp_}.subject_of(*at)};
+        return stdx::option<bounded_receiver>{bounded_receiver{
+            .owner = &owner,
+            .iface = found.front(),
+            .among = found.size() == 1 ? stdx::option<method_set>{}
+                                       : stdx::option<method_set>{
+                                             method_sets{a_}.among(owner, name, found, false)}}};
     }
     return stdx::option<bounded_receiver>{};
 }
 
 auto bounds::member_of(types::type& owner, std::string_view name, const source& src) const
     -> result<operand> {
-    const auto iface{TRY(interface_naming(owner, name, src))};
+    const auto found{TRY(interfaces_naming(owner, name, src))};
     // A type's own constant stays ahead of the item an interface gives by default
-    if (!iface ||
-        (!has_method(a_.comp_, *iface, name) && comp::impls{a_.comp_}.declares(owner, name))) {
+    if (found.empty() || (!has_method(a_.comp_, *found.front(), name) &&
+                          comp::impls{a_.comp_}.declares(owner, name))) {
         return a_.member_of(owner, name, src);
     }
+    if (found.size() > 1) { return operand{method_sets{a_}.among(owner, name, found, false)}; }
 
-    auto member{TRY(a_.interface_member_of(owner, *iface, name, src))};
+    auto member{TRY(a_.interface_member_of(owner, *found.front(), name, src))};
     if (const auto method{member.as_opt<function_ref>()}) {
         lsp_index{a_}.note_method(src, *method->fn);
         lsp_index{a_}.note_resolved_member(src, member);
@@ -121,7 +144,10 @@ auto bounds::other_method(types::type&               owner,
     auto&       comp{a_.comp_};
     const auto& ctx{comp.ctx()};
     comp::impls impls{comp};
-    if (!through) { through = TRY(interface_naming(owner, name, src)); }
+    if (!through) {
+        const auto bounding{TRY(interfaces_naming(owner, name, src))};
+        if (bounding.size() == 1) { through = *bounding.front(); }
+    }
 
     // The type's own, from its body or an inherent impl
     const auto applied{TRY(impls.impls_seen_from(a_.u_, owner, name))};
@@ -173,8 +199,8 @@ auto bounds::other_method(types::type&               owner,
     return note{};
 }
 
-auto bounds::interface_naming(types::type& owner, std::string_view name, const source& src) const
-    -> result<stdx::option<types::type&>> {
+auto bounds::interfaces_naming(types::type& owner, std::string_view name, const source& src) const
+    -> result<std::vector<gsl::not_null<types::type*>>> {
     auto&                                    comp{a_.comp_};
     auto&                                    subject{comp::impls{comp}.subject_of(owner)};
     std::vector<gsl::not_null<types::type*>> pending;
@@ -204,33 +230,32 @@ auto bounds::interface_naming(types::type& owner, std::string_view name, const s
         }
     }
 
-    stdx::option<types::type&> found;
-    stdx::option<operand>      member;
+    std::vector<gsl::not_null<types::type*>> found;
+    std::vector<operand>                     members;
     for (const auto iface : naming) {
         // A `dyn` or a type built from a stand-in meets its bound with no impl of its own
         const auto applied{TRY(comp::impls{comp}.impl_for(subject, *iface))};
         if (!applied) { continue; }
-        if (naming.size() == 1) { return stdx::option<types::type&>{*iface}; }
+        if (naming.size() == 1) { return naming; }
 
         const auto given{TRY(comp::impls{comp}.impl_member(*applied, name, src))};
-        if (!given) { continue; }
-        if (!found) {
-            found.emplace(*iface);
-            member.emplace(*given);
+        if (!given || std::ranges::any_of(members, [&](const operand& member) {
+                return same_function(member, *given);
+            })) {
             continue;
         }
-        if (same_function(*member, *given)) { continue; }
+        found.emplace_back(iface);
+        members.emplace_back(*given);
+        if (method_sets{a_}.related(found, name) || found.size() == 1) { continue; }
         return comp.report(a_.u_,
                            src,
                            sema::error::AMBIGUOUS_METHOD,
-                           fmt::format("`{}` gets a member `{}` from both `{}` and `{}`; name the "
-                                       "one meant, as `{}.{}(...)` does",
+                           fmt::format("`{}` gets a member `{}` from both `{}` and `{}`{}",
                                        comp.ctx().type_display_name(owner),
                                        name,
-                                       comp.ctx().type_display_name(*found),
+                                       comp.ctx().type_display_name(*found.front()),
                                        comp.ctx().type_display_name(*iface),
-                                       comp.ctx().type_display_name(*found),
-                                       name));
+                                       naming_hint(comp, *found.front(), name)));
     }
     return found;
 }

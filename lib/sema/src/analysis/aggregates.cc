@@ -29,6 +29,7 @@
 #include "gir/layout.hh"
 #include "impls.hh"
 #include "index.hh"
+#include "method_sets.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
 #include "module/sema/side_tables.hh"
@@ -1237,6 +1238,9 @@ auto analyzer::member_of(types::type& owner, std::string_view name, const source
             }
         }
     }
+
+    // Impls of one interface constructor give a method each, which its use picks from
+    if (auto set{TRY(method_sets{*this}.of(owner, name))}) { return operand{std::move(*set)}; }
 
     // A member an impl adds to the type, which two interfaces' impls make ambiguous
     stdx::option<operand>              found;

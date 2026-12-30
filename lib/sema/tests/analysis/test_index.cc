@@ -449,4 +449,27 @@ TEST_CASE("The LSP index leaves a blanket impl's methods until something calls t
     CHECK(run->out->succeeded());
 }
 
+TEST_CASE("The LSP index sends a method several impls give to the one a call picks (#1707)") {
+    mod::memory_loader loader;
+    loader.add("main.gh", R"(
+        const From = fn(comptime S: type): type {
+            return interface { pub const make = fn(value: S): @This(); };
+        };
+        const A = struct { v: i32 };
+        const B = struct { v: i32 };
+        const T = struct { v: i32 };
+        impl From(A) for T { pub const make = fn(a: A): T { return .{ .v = a.v }; }; }
+        impl From(B) for T { pub const make = fn(b: B): T { return .{ .v = b.v }; }; }
+        pub const main = fn(): i32 {
+            let t: T = .make(A{ .v = 1 });
+            return T.make(B{ .v = 1 }).v + t.v;
+        };
+    )");
+    const auto  run{indexed(loader)};
+    const auto& m{*run->modules->find_file_module("main.gh")};
+    // The interface's own comes first, then the two impls', then the calls
+    CHECK(declared_at(m, "make", 3).second == m.ast.location_of(identifier(m, "make", 1)));
+    CHECK(declared_at(m, "make", 4).second == m.ast.location_of(identifier(m, "make", 2)));
+}
+
 } // namespace ghoti::tests

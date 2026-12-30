@@ -101,9 +101,22 @@ class impls {
     // Compares the impls of each interface once all are registered: one whose pattern another's
     // covers wins for the types it names, and any other overlap is reported where it's written
     auto check_impl_coherence() -> void;
-    // Whether an impl the interface fixes, as `Into(U)`, declares `name` for `owner`
-    [[nodiscard]] auto has_interface_bound_method(types::type& owner, std::string_view name)
+    // Interfaces solved from a call's arguments, and whether an impl's parameter is in none of them
+    struct solved_interfaces {
+        std::vector<gsl::not_null<types::type*>> interfaces{};
+        bool                                     needs_result{false};
+    };
+
+    // Whether an impl its interface fixes gives `owner` a `name`, made by the constructor of `like`
+    [[nodiscard]] auto has_interface_bound_method(types::type&               owner,
+                                                  std::string_view           name,
+                                                  stdx::option<types::type&> like = {})
         -> result<bool>;
+    // The interfaces of such impls whose `name` takes `given`, which solves their open parameters
+    [[nodiscard]] auto interfaces_by_arguments(types::type&                                owner,
+                                               std::string_view                            name,
+                                               gsl::span<const stdx::option<types::type&>> given,
+                                               bool on_value) -> result<solved_interfaces>;
     // The impls giving `owner` a method `name` that returns `wanted`, each with its one open
     // parameter taken from `wanted`, as `let y: u64 = x.into()` picks `Into(u64)`
     [[nodiscard]] auto impls_by_result(types::type&     owner,

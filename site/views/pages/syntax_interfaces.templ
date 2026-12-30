@@ -145,7 +145,18 @@ impl Greeter for Dog {}` }
 				<li>A parameter the target leaves open is taken from the interface asked for, so the impl is a family with one member per <code>Into(U)</code></li>
 				<li>It's found wherever the interface is known: a <code>where</code> bound, <code>{ "@implements" }</code>, <code>{ "Into(u64).into(x)" }</code>, or a <code>&amp;dyn Into(u64)</code></li>
 				<li>A bare <code>x.into()</code> takes the interface from the result type its context expects, as in <code>{ "let y: u64 = x.into();" }</code>; with none it asks for one</li>
+				<li>The target may name none of the parameters: <code>{ "impl(E: type) From(E) for AnyError where (@typeInfo(E) == .enum)" }</code> gives one type the <code>From</code> of every enum, and <code>{ "AnyError.from(e)" }</code> takes <code>E</code> from <code>e</code></li>
 				<li>A parameter neither the target nor the interface names is rejected</li>
+			</ul>
+		</li>
+		<li>
+			<strong>Several impls of one constructor</strong>: <code>{ "impl From(Feet) for Meters" }</code> beside <code>{ "impl From(Inch) for Meters" }</code>
+			<ul>
+				<li>A call picks one by its arguments: <code>Meters.from(feet)</code>, <code>{ "let m: Meters = .from(feet);" }</code>, and <code>x.f(v)</code>, when the method has a receiver</li>
+				<li>An argument that is exactly what one of them takes picks that one, else exactly one has to take it. <code>Meters.from(3)</code> with a <code>From(u8)</code> and a <code>From(u32)</code> is an <code>AMBIGUOUS_METHOD</code>, which <code>{ "@as(u8, 3)" }</code> settles</li>
+				<li>Where the arguments don't tell them apart, the type of the result does, as for <code>x.into()</code></li>
+				<li><code>Meters.from</code> without a call goes where a function type says which one it is: <code>{ "let f: fn(i: Inch): Meters = Meters.from;" }</code></li>
+				<li>The type's own <code>from</code> comes before all of them</li>
 			</ul>
 		</li>
 	</ul>
@@ -214,7 +225,7 @@ impl(T: type) Size for []T where T: Size {           // []u8, []mut u16, [:0]u8,
 		<li>What the check can't know isn't judged: an unbounded type beside a bounded one, a compile-time value parameter, and code inside a <code>comptime</code> branch that reflects on the bounded type, as <code>{ "if comptime (@typeInfo(T) == .int)" }</code></li>
 		<li>A call that leaves default arguments off checks their bounds too: <code>{ "std.sort.pdq(T, items)" }</code> needs <code>T: PartialComparable</code> through its default <code>asc(T)</code></li>
 		<li>The methods of a parameterized impl and of the type a bounded type constructor makes are checked the same way</li>
-		<li>A call on a bounded value reaches the bound's method: under <code>T: I</code>, both <code>x.f()</code> and <code>T.f(&amp;x)</code> are the <code>f</code> of <code>I</code>, even when the caller's type gets another <code>f</code> elsewhere. Two bounds giving different ones make the call an <code>AMBIGUOUS_METHOD</code>, and <code>{ "I.f(x)" }</code> names the one meant</li>
+		<li>A call on a bounded value reaches the bound's method: under <code>T: I</code>, both <code>x.f()</code> and <code>T.f(&amp;x)</code> are the <code>f</code> of <code>I</code>, even when the caller's type gets another <code>f</code> elsewhere. Two bounds giving different ones make the call an <code>AMBIGUOUS_METHOD</code>, unless one constructor made both interfaces and the arguments pick, and <code>{ "I.f(x)" }</code> names the one meant</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">
@@ -269,7 +280,7 @@ impl(T: type) std.cmp.PartialEquatable for Box(T) where T: std.cmp.PartialEquata
 			</ul>
 		</li>
 		<li>
-			<strong>Method-name clash</strong>: when a type ends up with two same-named methods from two impls, a bare <code>x.f()</code> is an <code>AMBIGUOUS_METHOD</code>. <code>{ "I.f(x, args...)" }</code> names the interface and calls its <code>f</code>, through a bound, a <code>dyn</code>, or the type's impl, with that interface's default arguments. Inside an interface's default methods, <code>self.f()</code> is always the interface's <code>f</code>
+			<strong>Method-name clash</strong>: when a type ends up with two same-named methods from impls of two unrelated interfaces, a bare <code>x.f()</code> is an <code>AMBIGUOUS_METHOD</code>. <code>{ "I.f(x, args...)" }</code> names the interface and calls its <code>f</code>, through a bound, a <code>dyn</code>, or the type's impl, with that interface's default arguments. Inside an interface's default methods, <code>self.f()</code> is always the interface's <code>f</code>
 		</li>
 		<li>
 			<code>I.f</code> without a call is a generic function whose first parameter is the receiver, so it passes where a function is taken: <code>{ "apply(I.f, &x)" }</code>
@@ -289,7 +300,7 @@ impl(T: type) std.cmp.PartialEquatable for Box(T) where T: std.cmp.PartialEquata
 		<li>
 			<strong>Intersection bounds</strong>: <code>fn f(x: &amp;mut impl (Reader + Writer))</code> requires the synthetic parameter to satisfy every listed interface; the callable method set is their union
 			<ul>
-				<li>A same-named method contributed by two interfaces in the set makes a bare <code>x.method()</code> ambiguous and must be qualified</li>
+				<li>A same-named method contributed by two unrelated interfaces in the set makes a bare <code>x.method()</code> ambiguous and must be qualified</li>
 				<li>A shared associated-item name across the set is rejected</li>
 			</ul>
 		</li>

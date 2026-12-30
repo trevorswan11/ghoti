@@ -819,6 +819,8 @@ class compilation {
     struct impl_unification {
         std::vector<stdx::option<ip::index>> bound;
         bool                                 fixed{false};
+        // What a method's closure captures, by which its signature names the impl's parameters
+        std::vector<stdx::option<inst_id>> captured{};
     };
 
     struct runtime_site {
@@ -1049,6 +1051,8 @@ class compilation {
     usize unresolved_impls_{0};
     // Impls whose parameters a target leaves to the interface asked for, by target
     ankerl::unordered_dense::set<impl_key, impl_key_hash> interface_bound_;
+    // The impls among them, in the order they were met
+    std::vector<gsl::not_null<const impl_entry*>> bound_entries_;
     // Pairs of impls of one interface where the first covers a subset of the second's types
     ankerl::unordered_dense::set<std::pair<const impl_entry*, const impl_entry*>> specific_over_;
     // Pairs of impls already reported as overlapping, which a use doesn't report again

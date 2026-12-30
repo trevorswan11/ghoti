@@ -59,6 +59,12 @@ class calls {
                                     gsl::span<const ref> args,
                                     const source&        src,
                                     const source&        callee_src) -> result<operand>;
+    // A call whose arguments may expand packs, `f(rest...)`
+    [[nodiscard]] auto call_expanding(const operand&       callee,
+                                      gsl::span<const ref> args,
+                                      gsl::span<const u32> pack_mask,
+                                      const source&        src,
+                                      const source&        callee_src) -> result<operand>;
     // A call of `target` on arguments that match its GIR parameters
     [[nodiscard]] auto
     call_with(instance& target, std::vector<operand> args, const source& src, bool through_member)
@@ -75,14 +81,9 @@ class calls {
                                      std::vector<call_arg> values,
                                      const source&         src,
                                      const source&         callee_src) -> result<operand>;
-    // A call whose arguments may expand packs, `f(rest...)`
-    [[nodiscard]] auto call_expanding(const operand&       callee,
-                                      gsl::span<const ref> args,
-                                      gsl::span<const u32> pack_mask,
-                                      const source&        src,
-                                      const source&        callee_src) -> result<operand>;
     // `T.name(args)`, the function `T` or a bound on it gives
-    [[nodiscard]] auto call_type_member(types::type&         owner,
+    [[nodiscard]] auto call_type_member(inst_id              inst,
+                                        types::type&         owner,
                                         std::string_view     name,
                                         gsl::span<const ref> args,
                                         const source&        src) -> result<operand>;

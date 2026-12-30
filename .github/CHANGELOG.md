@@ -2760,3 +2760,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a destructuring that names a field its value doesn't have reported it twice
 - `ghoti fmt` breaks a chain of calls that is too long before each call, as `a.b(x).c(y)`, where every call fits on a line of its own. A comment in a chain stays where it is
 - `ghoti fmt` moves the body of an `if` without braces under it when the two don't fit on one line, and an assignment in a `match` arm likewise, before splitting it
+- A call picks among several impls of one interface constructor by its arguments: with `From(Feet)` and `From(Inch)` for `Meters`, `Meters.from(feet)`, `.from(feet)` and `x.f(v)` call the one that takes the argument. They were an `AMBIGUOUS_METHOD`
+    - `Meters.from` as a value is the one an expected function type fits, and impls that differ only in what they return are told apart by the type of the result
+    - An impl's parameter may be only in its interface where the target is one type, as in `impl(E: type) From(E) for AnyError`
+- Fixed: `let q: u32 = .from(x);` said "Cannot assign 'undefined'" instead of calling the `from` an impl gives `u32`
+- Fixed: a type's own method with a `comptime` parameter was a `DUPLICATE_MEMBER` beside an impl's method of the same name

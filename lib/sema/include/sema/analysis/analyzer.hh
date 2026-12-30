@@ -114,6 +114,7 @@ class iteration;
 class lsp_index;
 class match;
 class math;
+class method_sets;
 class modules;
 class packed;
 class reflection;
@@ -149,6 +150,29 @@ class analyzer {
     [[nodiscard]] auto eval_comptime(gsl::span<const inst_id> body) -> result<operand>;
     // `body` analyzed into a function no one emits, so nothing in it runs
     [[nodiscard]] auto analyze_unemitted(gsl::span<const inst_id> body) -> result<flow>;
+    // Runs `work` with a function no one emits to build in
+    template <typename Work> [[nodiscard]] auto in_scratch(const Work& work) {
+        gir::function scratch{
+            comp_.ctx().arena, comp_.constants(), std::string{}, builtin(types::type_kind::VOID_)};
+        const auto outer_fn{gir_fn_};
+        const auto outer_segment{builder_.get_segment()};
+        const auto restore{gsl::finally([&] {
+            gir_fn_ = outer_fn;
+            // With no function to go back to, nothing may be read off the one that is gone
+            if (outer_fn && outer_segment) {
+                builder_.set_insert_point(*outer_fn, *outer_segment);
+            } else {
+                builder_.clear_insert_point();
+            }
+        })};
+        const auto depth{std::exchange(comptime_depth_, 0)};
+        const auto restore_depth{gsl::finally([&] { comptime_depth_ = depth; })};
+        const auto outer_scratch{std::exchange(scratch_, true)};
+        const auto restore_scratch{gsl::finally([&] { scratch_ = outer_scratch; })};
+        gir_fn_.emplace(scratch);
+        builder_.set_insert_point(scratch, scratch.add_segment());
+        return work();
+    }
     // Indexes a `body` a check can't tell is reached, dropping its errors and giving what it yields
     auto index_unjudged(gsl::span<const inst_id> body) -> stdx::option<types::type&>;
     // What a branch whose arms are only indexed gives, from the types each arm's value has
@@ -1012,6 +1036,8 @@ class analyzer {
         if (const auto m{op.as_opt<merge_ref>()}) { return merge_holds_literals(*m); }
         return is_untyped_literal(op);
     }
+    // Whether `op` given for a `target` converts to it, or is borrowed for it, emitting nothing
+    [[nodiscard]] auto converts(const operand& op, types::type& target, const source& src) -> bool;
     // Whether an untyped value, or every arm of a merge of them, can take the type of `target`
     [[nodiscard]] auto untyped_takes(const operand& op, const types::type& target) const -> bool;
     [[nodiscard]] auto slice_literal_as(slice_literal lit, types::type& target, const source& src)
@@ -1937,6 +1963,7 @@ class analyzer {
     friend class lsp_index;
     friend class match;
     friend class math;
+    friend class method_sets;
     friend class modules;
     friend class packed;
     friend class reflection;
