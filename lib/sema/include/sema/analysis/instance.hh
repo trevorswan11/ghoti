@@ -208,6 +208,15 @@ struct body_borrows {
     // A field of what a parameter lends, by the parameter
     using lent_field = std::pair<u32, std::vector<std::string_view>>;
 
+    // That what is somewhere in one field of a parameter may be in another from then on
+    struct shuffling {
+        u32                           param;
+        std::vector<std::string_view> from;
+        std::vector<std::string_view> to;
+
+        [[nodiscard]] auto operator==(const shuffling&) const noexcept -> bool = default;
+    };
+
     // What is read by one borrow after a change by another, each a parameter and its slot
     struct crossing {
         std::pair<u32, u32> read;
@@ -248,8 +257,10 @@ struct body_borrows {
     std::vector<reading> reads;
     // Those left holding what the body then changed, and those given what another field held
     std::vector<lent_field> stale;
-    std::vector<lent_field> shuffled;
+    std::vector<shuffling>  shuffled;
     std::vector<crossing>   crossings;
+    // The parameters that lend one of their borrows to where another of them was
+    std::vector<u32>        mixed;
     std::vector<telling>    told;
 };
 

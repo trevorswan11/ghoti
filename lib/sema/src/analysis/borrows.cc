@@ -2498,7 +2498,8 @@ class borrow_check {
                     std::erase_if(state_.changed[{*param, ENTRY}], [&](const refill& one) {
                         return covers(one.field, field) || covers(field, one.field);
                     });
-                    note_once(own_borrows_.shuffled, body_borrows::lent_field{*param, field});
+                    note_once(own_borrows_.shuffled,
+                              body_borrows::shuffling{.param = *param, .from = {}, .to = field});
                 }
                 continue;
             }
@@ -2510,13 +2511,15 @@ class borrow_check {
             }
             const auto st{p.type->get_data().as_opt<types::struct_t>()};
             if (anywhere || !st) {
-                note_once(own_borrows_.shuffled, body_borrows::lent_field{*param, field});
+                note_once(own_borrows_.shuffled,
+                          body_borrows::shuffling{.param = *param, .from = {}, .to = field});
                 continue;
             }
             for (const auto name : st->field_names) {
                 if (std::ranges::contains(old, name)) {
                     note_once(own_borrows_.shuffled,
-                              body_borrows::lent_field{*param, joined(field, {name})});
+                              body_borrows::shuffling{
+                                  .param = *param, .from = {}, .to = joined(field, {name})});
                 } else {
                     note_refilled(base, {.field = {name}});
                 }
@@ -3981,6 +3984,10 @@ class borrow_check {
                 if (!base.slots[i]) { continue; }
                 const std::pair into{static_cast<u32>(param->second), *base.slots[i]};
                 for (const auto id : loans[i]) {
+                    const auto from{first_from(id)};
+                    if (from && from->first == into.first && from->second != into.second) {
+                        note_once(own_borrows_.mixed, into.first);
+                    }
                     bool placed{false};
                     for (const auto& field : fields_of(base, *base.slots[i], id)) {
                         note_leading({id}, into, 0, past(field, 1));
@@ -5919,20 +5926,22 @@ class borrow_check {
             }
             std::vector<placed_loan> here;
             for (const auto& one : all->second) {
-                if (loans_[one.id].contents && covers(base.path, one.field)) {
-                    here.emplace_back(one);
-                }
+                if (covers(base.path, one.field)) { here.emplace_back(one); }
             }
             const auto before{here.size()};
-            for (const auto& [param, to] : known.shuffled) {
+            for (const auto& [param, from, to] : known.shuffled) {
                 if (param != given.param || !covers(field, to)) { continue; }
+                const auto within{joined(base.path, past(from, field.size()))};
                 for (usize k{0}; k < before; ++k) {
                     auto one{here[k]};
+                    if (covers(field, from) && !covers(within, one.field)) { continue; }
                     one.field = joined(base.path, past(to, field.size()));
                     place_loan(state_, base.root, one);
                     note_once(here, one);
                 }
             }
+            // Any other borrow leads out of the struct, and isn't ended by what the call changes
+            std::erase_if(here, [&](const placed_loan& one) { return !loans_[one.id].contents; });
             for (auto& one : here) {
                 auto of{joined(field, past(one.field, base.path.size()))};
                 given.held.emplace_back<lent_fields::held_loan>({.root  = base.root,
@@ -6060,6 +6069,13 @@ class borrow_check {
             const auto param{lent_by(base)};
             if (!param) { continue; }
             const auto prefix{past(base.path, 1)};
+            for (const auto& [of, from, to] : known.shuffled) {
+                if (of != given.param) { continue; }
+                note_once(own_borrows_.shuffled,
+                          body_borrows::shuffling{.param = *param,
+                                                  .from  = joined(prefix, from),
+                                                  .to    = joined(prefix, to)});
+            }
             for (const auto& read : known.reads) {
                 if (read.param != given.param || read.slot) { continue; }
                 auto field{prefix};
@@ -6855,9 +6871,13 @@ class borrow_check {
             // What only this argument brings is there already, whichever of several values it is
             auto       brought{kept};
             const auto own{lay_argument(args[i].loans, param.regions.size())};
+            const bool apart{keeps_apart(inst, i)};
             for (usize s{0}; s < brought.size(); ++s) {
                 std::erase_if(brought[s], [&](u32 id) {
-                    if (!std::ranges::binary_search(own[s + 1], id)) { return false; }
+                    // The signature may say that one of its own could go where another is
+                    const bool there{apart ? holds({own.begin() + 1, own.end()}, id)
+                                           : std::ranges::binary_search(own[s + 1], id)};
+                    if (!there) { return false; }
                     for (usize k{0}; k < args.size(); ++k) {
                         const bool also{std::ranges::any_of(args[k].loans, [&](const auto& slot) {
                             return std::ranges::binary_search(slot, id);
@@ -7067,6 +7087,14 @@ class borrow_check {
             return adapt_to(loans, type);
         }
         return lay_argument(loans, slot_count(type));
+    }
+
+    // Whether the body that a call at `inst` runs leaves each borrow of argument `i` where it is
+    [[nodiscard]] auto keeps_apart(inst_id inst, usize i) const -> bool {
+        const auto called{a_.callees_.find(inst)};
+        const auto found{called == a_.callees_.end() ? stdx::none
+                                                     : a_.comp_.borrows_of(*called->second)};
+        return found && !std::ranges::contains(found->mixed, static_cast<u32>(i));
     }
 
     // An argument's loans for a parameter of `count` slots, those it has no slot for on the last
@@ -7476,7 +7504,18 @@ class borrow_check {
         note_stored(p, loans);
         for (const auto& base : p.bases) {
             if (is_renamed(p, base)) { continue; }
+            const auto param{lent_by(base)};
             for (usize i{0}; i < loans.size() && i < base.slots.size(); ++i) {
+                // What another field of it was given holding is in this one from now on as well
+                const bool moved{param && std::ranges::any_of(loans[i], [&](u32 id) {
+                                     const auto from{first_from(id)};
+                                     return from && from->first == *param;
+                                 })};
+                if (moved) {
+                    note_once(own_borrows_.shuffled,
+                              body_borrows::shuffling{
+                                  .param = *param, .from = {}, .to = past(base.path, 1)});
+                }
                 if (base.slots[i]) { add_held(base, *base.slots[i], loans[i]); }
             }
         }
