@@ -215,6 +215,64 @@ TEST_CASE("What is lent of a value ends as the value is dropped") {
                  "    builtin.drop(move a);\n    return b.fd;\n};\n") == 1);
 }
 
+TEST_CASE("A value returned through a reference is read before anything is dropped") {
+    constexpr std::string_view LENT{
+        "const Guard = struct<'r> { f: &'r File, n: u8, name: []'static u8,\n"
+        "    pub const get = fn(&self): &u8 { return &self.n; };\n"
+        "    pub const title = fn(&self): &[]'static u8 { return &self.name; }; };\n"
+        "impl Drop for Guard { pub const drop = fn(&mut self): void { self.n = 0; }; }\n"
+        "const Plain = struct { n: u8, pub const get = fn(&self): &u8 { return &self.n; }; };\n"
+        "const Pair = struct { a: u8, b: u8 };\n"
+        "const lend = fn(f: &File): Guard { return .{ .f = f, .n = 4, .name = \"g\" }; };\n"};
+    const auto reads{[&](std::string_view result, std::string_view body) {
+        accepts(fmt::format("{}pub const run = fn(f: &File, on: bool): {} {{ _ = on; {} }};\n",
+                            LENT,
+                            result,
+                            body));
+    }};
+    reads("u8", "let g = lend(f); return g.get();");
+    reads("u8", "return lend(f).get();");
+    reads("u8", "let g = lend(f); if (on) return g.get(); return 1;");
+    reads("u8", "let g = lend(f); let r = g.get(); if (on) return r; return r + 1;");
+    reads("u8", "let g = lend(f); defer _ = g.n; return g.get();");
+    reads("u8", "let p: Plain = .{ .n = 1 }; return p.get();");
+    reads("builtin.Option(u8)", "let g = lend(f); return .some(g.get());");
+    reads("builtin.Option(u8)", "let g = lend(f); return g.get();");
+    reads("builtin.Result(u8, u8)",
+          "let g = lend(f); if (on) return .err(g.get()); "
+          "return .ok(g.get());");
+    reads("Pair", "let g = lend(f); return .{ .a = g.get(), .b = 1 };");
+    reads("[]u8", "let g = lend(f); return g.title();");
+    reads("[]u8", "let g = lend(f); let t: []'static u8 = g.title(); return t;");
+
+    // A read-only slice doesn't become one to write through on the way out
+    constexpr std::string_view POLY{"pub const run = fn<'a>(x: []'a mut? u8, r: &'a []'a {}u8): "
+                                    "[]'a mut? u8 {{ _ = x; {}return r; }};\n"
+                                    "pub const use = fn(a: []mut u8, b: []{}u8): void {{ "
+                                    "let m = run(a, &b); m[0] = 1; }};\n"};
+    for (const std::string_view held : {"", "let _f = open(1); "}) {
+        const auto found{regions_of(fmt::format(POLY, "", held, ""))};
+        CAPTURE(held);
+        REQUIRE(found.errors.size() == 1);
+        CHECK(found.errors.begin()->get_error() == error::RETURN_TYPE_MISMATCH);
+        accepts(fmt::format("pub const run = fn<'a>(x: &'a []'a mut? u8): []'a mut? u8 {{ {}return "
+                            "x; }};\n",
+                            held));
+    }
+
+    // A result that borrows still can't outlive what it borrows
+    const auto outlives{[&](std::string_view result, std::string_view body) {
+        const auto found{regions_of(
+            fmt::format("{}pub const run = fn(f: &File): {} {{ {} }};\n", LENT, result, body))};
+        CAPTURE(result, body);
+        REQUIRE(found.errors.size() == 1);
+        CHECK(found.errors.begin()->get_error() == error::BORROW_OUTLIVED);
+    }};
+    outlives("&u8", "let g = lend(f); return g.get();");
+    outlives("&u8", "let p: Plain = .{ .n = 1 }; return p.get();");
+    outlives("builtin.Option(&u8)", "let g = lend(f); return .some(g.get());");
+}
+
 TEST_CASE("One variant's payload isn't written over another's that has something to drop") {
     constexpr std::string_view EITHER{"const Either = union(enum) { file: File, n: u8 };\n"};
     rejects(fmt::format("{}pub const run = fn(e: &mut Either): void {{ e.n = 1; }};\n", EITHER),

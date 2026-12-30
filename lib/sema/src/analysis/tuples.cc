@@ -68,6 +68,9 @@ auto tuples::tuple_index(const types::struct_t& tuple, ref at_ref, const source&
 
     const auto count{tuple.fields.size()};
     if (*small < 0 || *small >= static_cast<i128>(count)) {
+        const auto node{src.as_opt<ast::node_id>()};
+        const auto step{node ? a_.u_.source->ast.get_as_opt<ast::index_expr>(*node) : stdx::none};
+        if (step && step->is_destructured) { return stdx::err{stop::POISON}; }
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::TUPLE_INDEX_OUT_OF_RANGE,

@@ -92,6 +92,82 @@ TEST_CASE("What a value holds isn't borrowed past a call that may move it") {
     outlived("let mut l: Ints = .new(); let s = l.items; l = .new(); _ = sum(s);");
 }
 
+TEST_CASE("A call that takes its type from where it goes is checked as the one it resolves to") {
+    constexpr std::string_view PLAIN{R"(
+const Plain = struct {
+    x: u8,
+    pub const new = fn(l: &mut Ints): builtin.Result(Plain, u8) { _ = l; return .ok(.{ .x = 0 }); };
+    pub const grown = fn(@[invalidates] l: &mut Ints): builtin.Result(Plain, u8) {
+        l.push(1);
+        return .ok(.{ .x = 0 });
+    };
+};
+)"};
+    const auto                 using_it{[&](std::string_view made) {
+        return raised(fmt::format("{}pub const g = fn(@[invalidates] l: &mut Ints): "
+                                  "builtin.Result(i32, u8) {{ "
+                                  "let s = l.items; let p: Plain = {}; _ = p; return .ok(sum(s)); "
+                                  "}};\n",
+                                  PLAIN,
+                                  made),
+                      "");
+    }};
+    CHECK(using_it("Plain.new(l)?").empty());
+    CHECK(using_it(".new(l)?").empty());
+    CHECK(using_it(".new(l)!").empty());
+    CHECK(using_it("Plain.grown(l)?") == std::vector{error::BORROW_OUTLIVED});
+    CHECK(using_it(".grown(l)?") == std::vector{error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("A drop that uses what ended says so, and names only what was written") {
+    const auto found{analyzed(fmt::format("{}{}",
+                                          PRELUDE,
+                                          "const Held = struct<'h> { rest: []'h mut i32 };\n"
+                                          "impl builtin.Drop for Held { pub const drop = fn(&mut "
+                                          "self): void { self.rest[0] = 1; }; }\n"
+                                          "pub const f = fn(@[invalidates] l: &mut Ints): void {\n"
+                                          "    let held: Held = .{ .rest = l.items };\n"
+                                          "    l.push(1);\n"
+                                          "};\n"))};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(found.errors.begin()
+              ->get_message()
+              .value_or(std::string{})
+              .starts_with("Dropping `held` uses a borrow of what `l` holds, after a call"));
+}
+
+TEST_CASE("The length of a slice behind a borrow is read through it") {
+    constexpr std::string_view NAMES{
+        "const Names = List([]u8);\n"
+        "const Slot = union(enum) { text: []'static u8, num: usize };\n"
+        "const Holder = struct<'h> { s: &'h []'h u8 };\n"};
+    constexpr std::string_view FIRST{"let mut l: Names = .new(); let r = &l.items[0]; "};
+    outlived(fmt::format("{}l.push(\"b\"[..]); _ = r.len;", FIRST), NAMES);
+    outlived(fmt::format("{}l.push(\"b\"[..]); _ = r.len + 1;", FIRST), NAMES);
+    outlived(fmt::format("{}if (on) l.push(\"b\"[..]); _ = r.len;", FIRST), NAMES);
+    outlived(fmt::format("{}let n = r; l.push(\"b\"[..]); _ = n.len;", FIRST), NAMES);
+    outlived(fmt::format("{}let h: Holder = .{{ .s = r }}; l.push(\"b\"[..]); _ = h.s.len;", FIRST),
+             NAMES);
+    outlived(fmt::format("{}let mut n = r; l.push(\"b\"[..]); _ = n.len;", FIRST), NAMES);
+    outlived("let mut l: Names = .new(); let r = &mut l.items[0]; l.push(\"b\"[..]); _ = r.len;",
+             NAMES);
+    outlived("let mut u: Slot = .{ .text = \"a\" }; match (u) { .text(|&mut t|) => { "
+             "u = .{ .num = 7 }; _ = t.len; }, .num => {} }",
+             NAMES);
+    outlived(
+        "let mut k: builtin.Option(&[]u8) = .none; { let s: []u8 = \"b\"[..]; k = .some(&s); } "
+        "if (k) |p| { _ = p.len; }",
+        NAMES);
+
+    // Before it ends, and one that is in the slice itself, which goes on being there
+    accepted(fmt::format("{}_ = r.len; l.push(\"b\"[..]);", FIRST), NAMES);
+    accepted("let mut l: Names = .new(); let s = l.items; l.push(\"b\"[..]); _ = s.len;", NAMES);
+    // An array's is known from its type
+    accepted("let mut l: List([3]u8) = .new(); let r = &l.items[0]; l.push(.{ 1, 2, 3 }); "
+             "_ = r.len;",
+             NAMES);
+}
+
 TEST_CASE("What is borrowed again, or from elsewhere, is still good after the call") {
     accepted("let mut l: Ints = .new(); let p = &l; l.push(1); _ = sum(p.items);");
     accepted("let mut l: Ints = .new(); let mut s = l.items; l.push(1); s = l.items; _ = sum(s);");

@@ -242,7 +242,7 @@ class writes {
 class finder {
   public:
     explicit finder(const mod::module_t& m)
-        : tree_{m.ast}, spelled_{m.tokens()}, written_{m.tokens()} {
+        : tree_{m.ast}, index_{m.index}, spelled_{m.tokens()}, written_{m.tokens()} {
         collect_members();
     }
 
@@ -406,6 +406,8 @@ class finder {
             if (!name || exempt(name->name)) { continue; }
             const auto at{span_of(ast::node_id{decl.name})};
             if (!spelled_.used(name->name, at.start, at.start, around->end)) {
+                // One with something to drop is kept for what that does, as a lock's guard is
+                if (index_.dropped(id.get_index())) { continue; }
                 report(name->name, unused_kind::LOCAL, at, statement);
                 continue;
             }
@@ -515,9 +517,10 @@ class finder {
     }
 
   private:
-    const ast::AST& tree_;
-    spellings       spelled_;
-    writes          written_;
+    const ast::AST&                  tree_;
+    const sema::index::module_index& index_;
+    spellings                        spelled_;
+    writes                           written_;
     // The `mut` names looked at, as a destructuring's capture is also the declaration it makes
     ankerl::unordered_dense::set<u64> checked_;
     // Past every position in the file

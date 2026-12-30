@@ -43,6 +43,7 @@
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
+#include "types/kinds.hh"
 #include "types/type.hh"
 #include "unwrap.hh"
 
@@ -687,14 +688,113 @@ auto analyzer::check_return_bound(types::type& ret, const source& src) -> result
     return {};
 }
 
+auto analyzer::note_exit(gsl::span<const inst_id> body) -> void {
+    // What nothing reaches may still come after it
+    const auto exit{
+        std::ranges::find(body, tag::ret, [&](inst_id inst) { return mod().tag_of(inst); })};
+    if (exit == body.end()) { return; }
+    const auto given{mod().data_of(*exit).un.operand};
+    for (const auto inst : std::ranges::subrange{body.begin(), exit}) {
+        const auto t{mod().tag_of(inst)};
+        if (t != tag::drops && t != tag::drop_temps) { continue; }
+        auto rec{record(inst)};
+        if (t == tag::drop_temps) { rec.skip_ref(); }
+        const bool carries{t == tag::drops ? rec.ref_field() == given
+                                           : std::ranges::contains(rec.refs_field(), given)};
+        if (carries) {
+            exits_.insert_or_assign(inst, *exit);
+            return;
+        }
+    }
+}
+
+auto analyzer::returned_type() const -> stdx::option<types::type&> {
+    if (!fn_) { return stdx::none; }
+    if (generating_) {
+        if (generating_->kind != frame_kind::ASYNC) { return stdx::none; }
+        return *generating_->yields;
+    }
+    auto& ret{*fn_->return_type};
+    return ret.get_kind() == types::type_kind::AUTO ? stdx::none : stdx::option<types::type&>{ret};
+}
+
+auto analyzer::reads_through(const operand& value, const types::type& target) -> bool {
+    if (!is_untyped_literal(value)) {
+        const auto& from{type_of(value)};
+        if (from.get_kind() != types::type_kind::REFERENCE) { return false; }
+        const auto kind{target.get_kind()};
+        const bool is_view{kind == types::type_kind::REFERENCE ||
+                           kind == types::type_kind::POINTER || kind == types::type_kind::SLICE};
+        // Another view of what it refers to reads nothing, unless that is a view to be copied
+        return !is_view || types::pointee_of(from)->get_kind() == kind;
+    }
+
+    // Each part of a literal takes its type from the literal's, which is only known now
+    const auto literal{value.is<anon_init>() ? stdx::option<inst_id>{value.as<anon_init>().inst}
+                       : value.is<implicit_call>()
+                           ? stdx::option<inst_id>{value.as<implicit_call>().inst}
+                           : stdx::none};
+    if (!literal) { return false; }
+    bool found{false};
+    uir::each_operand(
+        mod(),
+        *literal,
+        [&](ref part) {
+            const auto inst{as_inst(part)};
+            const auto held{inst ? values_.find(*inst) : values_.end()};
+            if (found || held == values_.end()) { return; }
+            found = is_untyped_literal(held->second)
+                        ? reads_through(held->second, target)
+                        : type_of(held->second).get_kind() == types::type_kind::REFERENCE;
+        },
+        [](auto) {});
+    return found;
+}
+
+auto analyzer::viewed(const operand& value, const types::type& target) -> const types::type& {
+    const auto& from{type_of(value)};
+    const auto  reached{types::pointee_of(from)};
+    const bool  copies{from.get_kind() == types::type_kind::REFERENCE &&
+                       target.get_kind() != types::type_kind::REFERENCE && reached &&
+                       reached->get_kind() == target.get_kind()};
+    return copies ? *reached : from;
+}
+
+auto analyzer::read_result(inst_id inst) -> result<void> {
+    const auto exit{exits_.find(inst)};
+    if (exit == exits_.end()) { return {}; }
+    const auto at{exit->second};
+    const auto target{returned_type()};
+    const auto given{mod().data_of(at).un.operand};
+    read_results_.erase(at);
+    if (!target || target->get_kind() == types::type_kind::VOID_) { return {}; }
+
+    const auto& src{src_of(at)};
+    const auto  value{TRY(resolve_value(given, src))};
+    if (!reads_through(value, *target)) { return {}; }
+    // What a read-only view can't be given as is left for the `ret` to refuse
+    if (target->is_poly() && !is_untyped_literal(value) && !viewed(value, *target).is_poly()) {
+        return {};
+    }
+    auto read{TRY(coerce_to(value, *target, src, {.what = use_site::kind::RETURN, .from = given}))};
+    if (!is_comptime()) { read = operand{TRY(as_runtime(read, src))}; }
+    read_results_.insert_or_assign(at, read);
+    return {};
+}
+
 auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
+    const auto  taken{[&](const source& at) -> result<operand> {
+        const auto read{read_results_.find(inst)};
+        if (read != read_results_.end()) { return read->second; }
+        return resolve_value(mod().data_of(inst).un.operand, at);
+    }};
     const auto& src{src_of(inst)};
     if (!fn_) { return return_outside_function(src); }
     // A compile-time frame's body ends, and its frame hands back what it returned
     if (generating_ && frame_body_) {
         auto output{void_value()};
         if (generating_->kind == frame_kind::ASYNC) {
-            const auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
+            const auto value{TRY(taken(src))};
             output = TRY(coerce_to(value,
                                    *generating_->yields,
                                    src,
@@ -712,7 +812,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     TRY(reject_unlabeled_loop(mod().data_of(inst).un.operand, src));
     // An `async fn` returns its output ready, as what its body hands back
     if (generating_) {
-        const auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
+        const auto value{TRY(taken(src))};
         const auto output{TRY(coerce_to(value,
                                         *generating_->yields,
                                         src,
@@ -722,7 +822,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
         TRY(generators{*this}.finish_async(output, src));
         return void_value();
     }
-    auto value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
+    auto value{TRY(taken(src))};
 
     // An untyped `.{ ... }` returned with no type to take has the type its values make, as a pack
     // does. A `Ctor(auto)` return type settles the literal on an instance of its own
@@ -776,7 +876,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
         return t.get_kind() == types::type_kind::REFERENCE ||
                t.get_kind() == types::type_kind::POINTER || t.get_kind() == types::type_kind::SLICE;
     }};
-    if (ret.is_poly() && view(ret) && view(type_of(value)) && !type_of(value).is_poly()) {
+    if (ret.is_poly() && view(ret) && view(type_of(value)) && !viewed(value, ret).is_poly()) {
         return comp_.report(u_,
                             src,
                             sema::error::RETURN_TYPE_MISMATCH,

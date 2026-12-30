@@ -2,6 +2,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <vector>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -82,6 +83,35 @@ TEST_CASE("A destructuring checks its pattern and binds its names") {
         )")};
         CHECK(only(run, sema::error::ILLEGAL_MATCH_PATTERN));
     }
+}
+
+TEST_CASE("A destructuring reports a field it can't take once") {
+    const auto [source, expected]{GENERATE(
+        std::tuple{"const .{ .x = |a|, .nope = |b| } = .{ .x = 1, .y = 2 };\n"
+                   "pub const f = fn(): i32 { return a + b; };",
+                   sema::error::UNKNOWN_FIELD},
+        std::tuple{"const .{ .x = |a|, .|nope| } = .{ .x = 1, .y = 2 };\n"
+                   "pub const f = fn(): i32 { return a + nope; };",
+                   sema::error::UNKNOWN_FIELD},
+        std::tuple{"const .{ .nope = |b| } = .{ .x = 1 };", sema::error::UNKNOWN_FIELD},
+        std::tuple{"const P = struct { x: i32 };\n"
+                   "pub const f = fn(p: P): i32 { let .{ .|x|, .|nope| } = p; return x + nope; };",
+                   sema::error::UNKNOWN_FIELD},
+        std::tuple{
+            "const P = struct { x: i32 };\n"
+            "pub const f = fn(p: P): i32 { let mut .{ .nope = |b| } = p; b += 1; return b; };",
+            sema::error::UNKNOWN_FIELD},
+        std::tuple{"const P = struct { x: i32 };\n"
+                   "pub const f = fn(p: P): i32 { let .{ .nope = |&b| } = p; return b; };",
+                   sema::error::UNKNOWN_FIELD},
+        std::tuple{"const P = struct { x: i32 };\nconst Q = struct { p: P };\n"
+                   "pub const f = fn(q: Q): i32 { let .{ .p = .{ .nope = |b| } } = q; return b; };",
+                   sema::error::UNKNOWN_FIELD},
+        std::tuple{"const .{ |a|, |b|, |c| } = .{ 1, 2 };\n"
+                   "pub const f = fn(): i32 { return a + b + c; };",
+                   sema::error::ILLEGAL_MATCH_PATTERN})};
+    CAPTURE(source);
+    CHECK(helpers::analyze_rejected(source).codes() == std::vector{expected});
 }
 
 TEST_CASE("An assignment inside a pattern is an error, whatever it is matched against") {

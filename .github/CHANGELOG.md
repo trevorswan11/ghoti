@@ -2753,3 +2753,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.mem.drop_in_place` takes a `&mut dyn I`, and `std.mem.size_of_val` and `std.mem.align_of_val` give the size and the alignment of the object behind a `&dyn I`. Every vtable starts with them now, which the new `@valueTable` reads
 - Fixed: `comptime f();` reported an unused result though `f` is `@[discardable]`
 - An owning type of your own converts to one of a `dyn` by implementing `std.ErasedFrom(From)`
+- A value returned through a reference is read before the function's locals are dropped, so `return guard.get();` works where the result is a plain value
+- A local with something to drop is never reported as unused, since it is kept for what its drop does
+- An error in a method of a type made by a type constructor notes the call that led to it, as one in a generic function does
+- Dropping, comparing, hashing, cloning and printing a tagged union looks at its tag rather than its variant's name
+- Fixed: a destructuring that names a field its value doesn't have reported it twice

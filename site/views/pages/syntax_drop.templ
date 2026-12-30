@@ -44,6 +44,8 @@ impl std.Drop for Mapping {
 		<li>A closure drops what it took by <code>move</code>. A generator or a future let go of early runs its pending <code>defer</code>s and drops its locals. A future that would have to wait to stop panics, so await it or cancel it first</li>
 		<li>A generator or a future that has started must not move, since its body may point into it. Let go of one early with <code>{ "_ = x" }</code>, which drops it where it is</li>
 		<li>Compile time drops values in the same places</li>
+		<li>A result is read before anything is dropped, so <code>{ "return guard.get();" }</code> gives the value where the function returns one. Where it returns a reference, that is an error if it leads into a local, as what the guard itself holds does</li>
+		<li>A local with something to drop is never reported as unused, since it is kept for what its drop does</li>
 	</ul>
 	<h2>What Is Never Dropped</h2>
 	<ul>

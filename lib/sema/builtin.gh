@@ -226,10 +226,10 @@ const __ghoti_drop = fn(@[invalidates] place: &mut auto): void {
             }
         }
     } else if comptime (info == .union and info.union.tagged) {
-        let tag = @tagName(*place);
-        unroll for (info.union.fields) |field| {
+        let active = @backingInt(*place);
+        unroll for (info.union.fields, 0..) |field, i| {
             if comptime (field.type != void and @implements(field.type, NeedsDrop)) {
-                if (tag == field.name) {
+                if (active == @intCast(i)) {
                     __ghoti_drop(&mut @field(place, field.name));
                     return;
                 }
@@ -1627,10 +1627,10 @@ pub const PartialEquatable = interface {
             return true;
         } else if comptime (info == .union) {
             require_tagged(T, "eq");
-            let tag = @tagName(*self);
-            if (tag != @tagName(*other)) return false;
-            unroll for (info.union.fields) |field| {
-                if (tag == field.name) {
+            let active = @backingInt(*self);
+            if (active != @backingInt(*other)) return false;
+            unroll for (info.union.fields, 0..) |field, i| {
+                if (active == @intCast(i)) {
                     if comptime (has_marker(field, Skip)) return true;
                     require_field(T, field.name, field.type, PartialEquatable, "eq");
                     return @field(self, field.name) == @field(other, field.name);
@@ -1674,11 +1674,11 @@ pub const PartialComparable = interface : PartialEquatable {
             return .some(.eq);
         } else if comptime (info == .union) {
             require_tagged(T, "partial_cmp");
-            let by_tag = field_order(tag_index(T, @tagName(*self)), tag_index(T, @tagName(*other)));
+            let active = @backingInt(*self);
+            let by_tag = field_order(active, @backingInt(*other));
             if (by_tag != .eq) return .some(by_tag);
-            let tag = @tagName(*self);
-            unroll for (info.union.fields) |field| {
-                if (tag == field.name) {
+            unroll for (info.union.fields, 0..) |field, i| {
+                if (active == @intCast(i)) {
                     if comptime (has_marker(field, Skip)) return .some(.eq);
                     require_field(T, field.name, field.type, PartialComparable, "partial_cmp");
                     return field_partial_order(@field(self, field.name), @field(other, field.name));
@@ -1711,11 +1711,11 @@ pub const Comparable = interface : PartialComparable + Equatable {
             return .eq;
         } else if comptime (info == .union) {
             require_tagged(T, "cmp");
-            let by_tag = field_order(tag_index(T, @tagName(*self)), tag_index(T, @tagName(*other)));
+            let active = @backingInt(*self);
+            let by_tag = field_order(active, @backingInt(*other));
             if (by_tag != .eq) return by_tag;
-            let tag = @tagName(*self);
-            unroll for (info.union.fields) |field| {
-                if (tag == field.name) {
+            unroll for (info.union.fields, 0..) |field, i| {
+                if (active == @intCast(i)) {
                     if comptime (has_marker(field, Skip)) return .eq;
                     require_field(T, field.name, field.type, Comparable, "cmp");
                     return field_order(@field(self, field.name), @field(other, field.name));

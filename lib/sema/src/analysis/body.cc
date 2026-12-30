@@ -587,6 +587,7 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         }
     }
 
+    note_exit(body);
     for (const auto inst : body) {
         // A cancelled evaluation unwinds as a failure, which its analysis never reports
         if (is_comptime() && comp_.evaluation_cancelled()) { return stdx::err{stop::POISON}; }

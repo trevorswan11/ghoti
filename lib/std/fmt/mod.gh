@@ -238,9 +238,9 @@ pub const Debug = interface {
         } else if comptime (info == .union) {
             if comptime (!info.union.tagged) return f.write_all(".{ ... }");
 
-            let tag = @tagName(*self);
-            unroll for (info.union.fields) |field| {
-                if (tag == field.name) {
+            let active = @backingInt(*self);
+            unroll for (info.union.fields, 0..) |field, i| {
+                if (active == @intCast(i)) {
                     if comptime (std.meta.has_marker(field, Skip)) {
                         f.write_all(".{ .")?;
                         f.write_all(field.name)?;

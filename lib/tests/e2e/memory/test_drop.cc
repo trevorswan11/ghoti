@@ -68,6 +68,35 @@ TEST_CASE("A scope drops its locals last declared first, on every way out") {
                21));
 }
 
+TEST_CASE("What is returned through a reference is what it held before the drops") {
+    constexpr std::string_view CELL{R"(
+        const Cell = struct { n: u64, pub const at = fn(&self): &u64 { return &self.n; }; };
+        impl Drop for Cell { pub const drop = fn(&mut self): void { self.n = 9; note(self.n); }; }
+        const Two = struct { a: u64, b: u64 };
+        const cell = fn(n: u64): Cell { return .{ .n = n }; };
+    )"};
+    const auto                 gives{
+        [&](std::string_view fns) { return logs(fmt::format("{}{}", CELL, fns), 94); }};
+    CHECK(gives("const f = fn(): u64 { let c = cell(4); return c.at(); };\n"
+                "const run = fn(): void { let n = f(); note(n); };"));
+    CHECK(gives("const f = fn(): u64 { return cell(4).at(); };\n"
+                "const run = fn(): void { let n = f(); note(n); };"));
+    CHECK(gives("const f = fn(): builtin.Option(u64) { let c = cell(4); return .some(c.at()); };\n"
+                "const run = fn(): void { let n = f().unwrap(); note(n); };"));
+    CHECK(gives("const f = fn(): Two { let c = cell(4); return .{ .a = c.at(), .b = 1 }; };\n"
+                "const run = fn(): void { let n = f().a; note(n); };"));
+    CHECK(gives("const f = fn(yes: bool): builtin.Result(u64, u64) { let c = cell(4); "
+                "errdefer note(0); if (yes) return c.at(); return .err(1); };\n"
+                "const run = fn(): void { let n = f(true).unwrap(); note(n); };"));
+    // At compile time too, where a drop can't log
+    CHECK(logs(
+        "const Quiet = struct { n: u64, pub const at = fn(&self): &u64 { return &self.n; }; };\n"
+        "impl Drop for Quiet { pub const drop = fn(&mut self): void { self.n = 9; }; }\n"
+        "const f = fn(comptime n: u64): u64 { let c = Quiet{ .n = n }; return c.at(); };\n"
+        "const N = f(4);\nconst run = fn(): void { note(N); };",
+        4));
+}
+
 TEST_CASE("Drops and defers run in one order") {
     CHECK(logs("const run = fn(): void { let a = tag(1); defer note(5); let b = tag(2); };", 251));
     CHECK(logs(R"(const run = fn(): void {
@@ -382,6 +411,28 @@ TEST_CASE("A future drops what it holds, finished, unstarted or awaited") {
                            "let mut t = w.take(); note(poll(&mut t)); }};",
                            POLLED),
                217));
+
+    // What a frame gives through a reference is read before it drops, whether it waited or not
+    constexpr std::string_view CELL{R"(
+        const Cell = struct { n: u64, pub const at = fn(&self): &u64 { return &self.n; }; };
+        impl Drop for Cell { pub const drop = fn(&mut self): void { self.n = 9; note(self.n); }; }
+        const first = async fn(): u64 { let c = Cell{ .n = 4 }; return c.at(); };
+        const second = async fn(): u64 {
+            let n = first().await;
+            let c = Cell{ .n = n + 1 };
+            return c.at();
+        };
+    )"};
+    CHECK(logs(fmt::format("{}{}const run = fn(): void {{ let mut f = first(); "
+                           "note(poll(&mut f)); }};",
+                           POLLED,
+                           CELL),
+               94));
+    CHECK(logs(fmt::format("{}{}const run = fn(): void {{ let mut f = second(); "
+                           "note(poll(&mut f)); }};",
+                           POLLED,
+                           CELL),
+               995));
 
     // One of the program's own, awaited where it is made and by name
     constexpr std::string_view READY{R"(const Ready = struct {

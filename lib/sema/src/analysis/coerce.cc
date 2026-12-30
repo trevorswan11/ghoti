@@ -283,6 +283,9 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
         // The unwrap reads its operand through the call's instruction, which now has a value
         if (unwrapped) {
             values_.insert_or_assign(unwrapped->call, result);
+            // What it calls to take the result apart isn't what was written
+            const auto written{std::exchange(calling_, stdx::none)};
+            const auto resume{gsl::finally([&] { calling_ = written; })};
             result = TRY(unwrap{*this}.unwrap_value(unwrapped->inst, result));
         }
         return operand{TRY(coerce_to(result, target, src, {.what = use_site::kind::STORE}))};

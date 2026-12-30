@@ -824,6 +824,10 @@ auto calls::call_with(instance&            target,
         target.scope && target.scope->in_call) {
         target.made_at.emplace(instance_use{.u = &a_.u_, .src = src, .by = a_.fn_, .within = {}});
     }
+    if (!target.made_at && !target.called_at && !target.sealed && target.scope &&
+        target.scope->creator && target.scope->creator->made_at) {
+        target.called_at.emplace(instance_use{.u = &a_.u_, .src = src, .by = a_.fn_, .within = {}});
+    }
     const auto written{std::exchange(a_.written_args_, {})};
     const auto as_written{
         [&](usize i) { return i < written.size() ? stdx::option<ref>{written[i]} : stdx::none; }};

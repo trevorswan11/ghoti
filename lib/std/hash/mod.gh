@@ -116,9 +116,9 @@ pub const Hashable = interface : std.cmp.Equatable {
         } else if comptime (info == .union) {
             std.meta.require_tagged(T, "hash");
 
-            let tag = @tagName(*self);
+            let active = @backingInt(*self);
             unroll for (info.union.fields, 0..) |field, i| {
-                if (tag == field.name) {
+                if (active == @intCast(i)) {
                     hasher.write_usize(i);
                     if comptime (!std.meta.has_marker(field, std.cmp.Skip)) {
                         require_field(T, field.name, field.type);
