@@ -25,6 +25,7 @@
 #include "gir/layout.hh"
 #include "heap_bytes.hh"
 #include "index.hh"
+#include "indexables.hh"
 #include "iteration.hh"
 #include "module/sema/error.hh"
 #include "modules.hh"
@@ -1002,8 +1003,9 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
     return comp_.report(u_,
                         src,
                         sema::error::TYPE_MISMATCH,
-                        fmt::format("Can only index slices, arrays, and pointers; found '{}'",
-                                    ctx.type_display_name(type)));
+                        fmt::format("Can only index slices, arrays, and pointers; found '{}'{}",
+                                    ctx.type_display_name(type),
+                                    indexables{*this}.hint_for(type)));
 }
 
 auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
@@ -1015,6 +1017,9 @@ auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
     if (const auto tuple{tuples{*this}.indexed_tuple(object)}) {
         const auto at{TRY(tuples{*this}.tuple_index(*tuple, d.bin.rhs, src))};
         return field_value(d.bin.lhs, tuple->field_names[at], src);
+    }
+    if (const auto view{TRY(indexables{*this}.view_of(d.bin.lhs, inst, object, src))}) {
+        return indexables{*this}.as_view(d.bin.lhs, *view, [&] { return analyze_elem_val(inst); });
     }
     if (const auto element{TRY(memory_element(object, d.bin.rhs, src))}) {
         return load_comptime(*element);
@@ -1098,6 +1103,9 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
     if (const auto tuple{tuples{*this}.indexed_tuple(object)}) {
         const auto at{TRY(tuples{*this}.tuple_index(*tuple, index_ref, src))};
         return field_ptr(inst, object_ref, tuple->field_names[at], false, src);
+    }
+    if (const auto view{TRY(indexables{*this}.view_of(object_ref, inst, object, src))}) {
+        return indexables{*this}.as_view(object_ref, *view, [&] { return analyze_elem_ptr(inst); });
     }
 
     // An element through a compile-time slice or address is an element of the memory it names
@@ -2340,8 +2348,9 @@ auto analyzer::comptime_elem(ip::index object, ip::index at, const source& src) 
                 u_,
                 src,
                 sema::error::TYPE_MISMATCH,
-                fmt::format("Can only index slices, arrays, and pointers; found '{}'",
-                            comp_.ctx().type_display_name(*value.type)));
+                fmt::format("Can only index slices, arrays, and pointers; found '{}'{}",
+                            comp_.ctx().type_display_name(*value.type),
+                            indexables{*this}.hint_for(*value.type)));
         }
         if (!index) {
             return comp_.report(

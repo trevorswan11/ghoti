@@ -25,6 +25,7 @@
 #include "gir/instruction.hh"
 #include "gir/segment.hh"
 #include "init.hh"
+#include "iteration.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -1270,6 +1271,16 @@ class definedness {
             const bool borrows{by == REF || by == MUT_REF || by == PTR || by == MUT_PTR};
             if (borrows || slot >= iterables.size()) { continue; }
             const auto walked{iterables[slot]};
+            // One walked through its `view` keeps its items, each of which is copied out of it
+            const auto over{as_inst(walked)};
+            const bool counts{over && mod_.tag_of(*over) == tag::range};
+            if (!counts && a_.viewed_.contains(iteration{a_}.item_at(inst, slot))) {
+                const auto item{a_.type_held(inst_ref(bound))};
+                if (item && move_only_type(*item)) {
+                    copy_of(bound, ref{}, *item, capture_by_reference(bound));
+                }
+                continue;
+            }
             if ((names_value(walked) || names_capture(walked)) && move_only(walked)) {
                 copy(bound, walked, walked, capture_by_reference(bound));
                 continue;

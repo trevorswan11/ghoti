@@ -138,6 +138,16 @@ pub const Unwrappable = interface {
     pub const branch = fn(&mut? self): Flow(&mut? Output, Residual);
 };
 
+/// Interface for types that hold a run of items in contiguous memory, such as a list.
+///
+/// `x[i]`, `x[a..b]` and `for (x)` work on the slice `view` gives, which borrows `x` and is as
+/// writable as it. `view` runs once for each index, each slice and each whole loop.
+pub const Indexable = interface {
+    Item: type;
+
+    pub const view = fn(&mut? self): []mut? Item;
+};
+
 /// Interface for types that can safely be transferred to another thread.
 ///
 /// Automatically derived from a type's structure:
@@ -1288,6 +1298,32 @@ const ArrayCursor = fn(comptime T: type, comptime n: usize): type {
     };
 };
 
+/// Cursor that owns a value indexed through `Indexable` and yields its items in
+/// `for (...) |x| .await`.
+const IndexedCursor = fn(comptime C: type): type {
+    return struct {
+        held: C,
+        at: usize = 0,
+
+        const Item = C.Item;
+
+        const poll_item = fn(&mut self, cx: &mut Context): Poll(Option(C.Item)) {
+            _ = cx;
+            let items = (&self.held).view();
+            if (self.at == items.len) return .ready(.none);
+            let item = items[self.at];
+            self.at += 1;
+            return .ready(.some(item));
+        };
+
+        const poll_end = fn(&mut self, cx: &mut Context): Poll(void) {
+            _ = self;
+            _ = cx;
+            return .ready;
+        };
+    };
+};
+
 /// Cursor that yields indices across a bounded or unbounded range in `for (...) |x| .await`.
 const RangeCursor = struct {
     at: usize,
@@ -1326,6 +1362,7 @@ const ForCursor = fn(comptime Given: type): type {
         }
         if (@typeInfo(T) == .array) return ElementCursor(@typeInfo(T).array.child);
         if (@typeInfo(T) == .slice) return ElementCursor(@typeInfo(T).slice.child);
+        if (@implements(T, Indexable)) return ElementCursor(T.Item);
         @compileError(
             "a `for` with `.await` walks streams, arrays, slices and ranges, not a '" ++
                 @typeName(T) ++ "'",
@@ -1336,6 +1373,7 @@ const ForCursor = fn(comptime Given: type): type {
         return ArrayCursor(@typeInfo(Given).array.child, @typeInfo(Given).array.len);
     }
     if (@typeInfo(Given) == .slice) return ElementCursor(@typeInfo(Given).slice.child);
+    if (@implements(Given, Indexable)) return IndexedCursor(Given);
     @compileError(
         "a `for` with `.await` walks streams, arrays, slices and ranges, not a '" ++
             @typeName(Given) ++ "'",
@@ -1351,15 +1389,19 @@ const for_cursor = fn(given: auto): ForCursor(@TypeOf(given)) {
             return .{ .stream = given };
         } else if comptime (@typeInfo(@typeInfo(Given).reference.child) == .array) {
             return .{ .items = given[..] };
-        } else {
+        } else if comptime (@typeInfo(@typeInfo(Given).reference.child) == .slice) {
             return .{ .items = *given };
+        } else {
+            return .{ .items = given.view() };
         }
     } else if comptime (@implements(Given, Stream)) {
         return .{ .stream = given };
     } else if comptime (@typeInfo(Given) == .array) {
         return .of(given);
-    } else {
+    } else if comptime (@typeInfo(Given) == .slice) {
         return .{ .items = given };
+    } else {
+        return .{ .held = move given };
     }
 };
 

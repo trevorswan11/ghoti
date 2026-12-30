@@ -1339,13 +1339,15 @@ class borrow_check {
             auto       rec{a_.record(*inst)};
             const auto indexed{*rec.ref_field()};
             const auto index{rec.ref_field()};
-            if (auto base{place_of(indexed)}) {
+            if (auto base{viewed_place(*inst, place_of(indexed))}) {
                 if (auto element{element_of(std::move(*base), index)}) { return element; }
             }
             break;
         }
         case tag::elem_val:
-            if (auto base{place_of(mod_.data_of(*inst).bin.lhs)}) {
+            // Once read through a `view`, an item is a value like any other
+            if (a_.viewed_.contains(*inst) && made_.contains(*inst)) { break; }
+            if (auto base{viewed_place(*inst, place_of(mod_.data_of(*inst).bin.lhs))}) {
                 if (auto element{element_of(std::move(*base), mod_.data_of(*inst).bin.rhs)}) {
                     return element;
                 }
@@ -2090,6 +2092,7 @@ class borrow_check {
         case tag::field_val:
         case tag::elem_val:  {
             if (t == tag::field_val) { read_length(inst); }
+            if (a_.viewed_.contains(inst)) { made_.erase(inst); }
             const auto p{place_of(inst_ref(inst))};
             if (!p) { return true; }
             const auto loans{loans_at(*p)};
@@ -2142,7 +2145,7 @@ class borrow_check {
             }
             return true;
         case tag::slice: {
-            auto p{place_of(*a_.record(inst).ref_field())};
+            auto p{viewed_place(inst, place_of(*a_.record(inst).ref_field()))};
             if (!p) { return true; }
             if (p->type->get_kind() == types::type_kind::REFERENCE) { deref(*p); }
             use_way(inst, *p);
@@ -3270,6 +3273,9 @@ class borrow_check {
         if (!p || !type) { return hold(inst, {}); }
 
         if (source.iterates) {
+            if (slot < source.items.size() && source.items[slot]) {
+                p = viewed_place(*source.items[slot], std::move(p));
+            }
             // An item an iterator gives may borrow whatever the iterator does
             if (auto element{element_of(*p)}) {
                 p = std::move(element);
@@ -5419,6 +5425,22 @@ class borrow_check {
         return given;
     }
 
+    // The slice that the `view` of what is at `p` gave `user`, as a temporary, else `p` itself
+    [[nodiscard]] auto viewed_place(inst_id user, stdx::option<lent_place> p)
+        -> stdx::option<lent_place> {
+        const auto seen{a_.viewed_.find(user)};
+        if (!p || seen == a_.viewed_.end()) { return p; }
+        const auto& slice{*seen->second};
+        auto        given{item_from(user, *p)};
+        const auto  count{slot_count(slice)};
+        made_.insert_or_assign(user,
+                               given ? adapt(std::move(*given), count)
+                                     : slot_loans(count, all_of(loans_at(*p))));
+        std::vector<stdx::option<u32>> slots;
+        for (u32 i{0}; i < count; ++i) { slots.emplace_back(i); }
+        return lent_place{.type = &slice, .bases = {{.root = user, .slots = std::move(slots)}}};
+    }
+
     // Puts what a pack was given together, as its parameter has all of their slots
     static auto gather_packs(const instance& fn, std::vector<argument>& args) -> void {
         for (usize i{0}; i < fn.bindings.size(); ++i) {
@@ -5580,6 +5602,13 @@ class borrow_check {
         slot_loans walked_loans;
         for (usize i{0}; i < iterables.size(); ++i) {
             auto loans{use_value(inst, iterables[i])};
+            // The slice a `view` gave is what each turn reads
+            if (items[i] && a_.viewed_.contains(*items[i])) {
+                if (const auto view{viewed_place(*items[i], place_of(iterables[i]))}) {
+                    loans = loans_at(*view);
+                    use(inst, loans);
+                }
+            }
             if (walks_all(iterables, i)) { add_loans(drained, all_of(loans)); }
             std::ranges::move(std::move(loans), std::back_inserter(walked_loans));
         }

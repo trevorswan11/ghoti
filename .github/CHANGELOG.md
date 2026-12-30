@@ -2783,3 +2783,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A `for` walks an array or a slice behind a reference, so `for (r) |x|` works for a `&[4]u8` or a `&mut []u8`, and `|&mut x|` writes through a `&mut` (#1746)
 - A `mut?` result takes any view that may write, such as a `[]mut T` or `^mut T` field, and `self.items[..]` of an array field gives one. A view that only reads is still refused
 - `std.Box([]T)` has a `get()`, as every other box does. Its items are as writable as the box
+- A type that implements `std.ops.Indexable` is indexed, sliced and walked as an array is: `row[0] += 1`, `row[1..]`, `for (row) |&mut x|`. Its `view` gives the slice they work on, and `where T: std.ops.Indexable(Item = u32)` takes any such type (#1747)
