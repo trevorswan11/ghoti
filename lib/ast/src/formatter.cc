@@ -1524,7 +1524,7 @@ auto formatter::moved_body(stdx::option<node_id> owner, node_id stmt) -> syntax:
         return doc_manager_.group(
             doc_manager_.nest(doc_manager_.concat({doc_manager_.line(), body})));
     }
-    return doc_manager_.assigned(body);
+    return doc_manager_.assigned(body, true);
 }
 
 auto formatter::tail_clause(stdx::option<node_id> owner, node_id stmt) -> syntax::doc_id {
@@ -2471,8 +2471,12 @@ auto formatter::visit(node_id id, const dot_expr& node) -> syntax::doc_id {
         // Fields before the first call are part of what it is called on
         chain.head = doc_manager_.concat({chain.head, chain.tail});
         chain.tail = member;
-    } else {
+    } else if (chain.tail_commented) {
         chain.tail = doc_manager_.concat({chain.tail, member});
+    } else {
+        // A field after a call belongs to that call
+        chain.links.back() = doc_manager_.concat({chain.links.back(), chain.tail});
+        chain.tail         = member;
     }
     return keep_chain(std::move(chain), plain);
 }

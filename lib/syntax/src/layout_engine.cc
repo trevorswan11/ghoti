@@ -252,7 +252,8 @@ auto layout_engine::lay_out(layout_state& state,
                 const auto inner{static_cast<u16>(indent_cols + indent_spaces_)};
                 // A chain of calls breaks before each of them where it is, rather than move
                 const auto chain{doc_manager_[a.value].as_opt<docs::chain>()};
-                if (chain && fits_broken(*chain, current_width + 1, inner, stack)) {
+                if (chain && !a.moves_first &&
+                    fits_broken(*chain, current_width + 1, inner, stack)) {
                     space();
                     stack.emplace_back(chain->broken, indent_cols, layout_mode::FLAT);
                     return;
@@ -260,6 +261,12 @@ auto layout_engine::lay_out(layout_state& state,
                 if (fits(inner, a.value, stack)) {
                     break_line(inner);
                     stack.emplace_back(a.value, inner, layout_mode::FLAT);
+                    return;
+                }
+                if (chain && a.moves_first &&
+                    fits_broken(*chain, inner, static_cast<u16>(inner + indent_spaces_), stack)) {
+                    break_line(inner);
+                    stack.emplace_back(chain->broken, inner, layout_mode::FLAT);
                     return;
                 }
 
@@ -358,7 +365,8 @@ auto layout_engine::measure_line(gsl::span<const layout_command> base,
                                  i64                             width_left,
                                  line_rule                       rule,
                                  i64                             shift) const -> bool {
-    const auto push{[&](doc_id doc, layout_mode mode) { pending.emplace_back(doc, 0, mode); }};
+    u16        indent{0}; // of the command being measured
+    const auto push{[&](doc_id doc, layout_mode mode) { pending.emplace_back(doc, indent, mode); }};
     // What a doc leaves pending is measured before the commands under it
     const auto next{[&] {
         if (!pending.empty()) {
@@ -390,6 +398,7 @@ auto layout_engine::measure_line(gsl::span<const layout_command> base,
     while (!pending.empty() || !base.empty()) {
         const auto command{next()};
         const auto [doc, mode]{std::pair{command.doc, command.mode}};
+        indent = command.indent_cols;
         if (const auto start{resumed_part(command)}) {
             const auto& parts{doc_manager_[doc].as_opt<docs::fill>()->parts};
             for (usize i{parts.size()}; i > *start; --i) { push(parts[i - 1], mode); }
@@ -405,6 +414,7 @@ auto layout_engine::measure_line(gsl::span<const layout_command> base,
                 return stdx::none;
             },
             [&](docs::indent i) -> stdx::option<bool> {
+                indent = static_cast<u16>(indent + indent_spaces_);
                 push(i.child, mode);
                 return stdx::none;
             },
@@ -460,7 +470,18 @@ auto layout_engine::measure_line(gsl::span<const layout_command> base,
                 // One that breaks before its calls ends this line after its head
                 const auto chain{doc_manager_[a.value].as_opt<docs::chain>()};
                 if (rule != line_rule::FLAT && chain && !fits_flat(a.value)) {
-                    return measure(chain->head, width_left);
+                    const auto                  inner{static_cast<u16>(indent + indent_spaces_)};
+                    std::vector<layout_command> rest{base.begin(), base.end()};
+                    rest.insert(rest.end(), pending.begin(), pending.end());
+                    if (a.moves_first) {
+                        const auto under{static_cast<u16>(inner + indent_spaces_)};
+                        if (fits_broken(*chain, inner, under, rest)) { return true; }
+                    } else if (fits_broken(*chain,
+                                           static_cast<u32>(max_width_ - width_left),
+                                           inner,
+                                           rest)) {
+                        return true;
+                    }
                 }
                 push(a.value, mode);
                 return stdx::none;

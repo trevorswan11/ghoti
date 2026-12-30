@@ -63,7 +63,9 @@ auto doc_manager::fill(std::vector<doc_id> parts, std::vector<stdx::option<doc_i
     return add<docs::fill>(std::move(parts), std::move(heads));
 }
 
-auto doc_manager::assigned(doc_id value) -> doc_id { return add<docs::assigned>(value); }
+auto doc_manager::assigned(doc_id value, bool moves_first) -> doc_id {
+    return add<docs::assigned>(value, moves_first);
+}
 
 auto doc_manager::chain(doc_id plain, doc_id head, std::vector<doc_id> links) -> doc_id {
     std::vector<doc_id> under;

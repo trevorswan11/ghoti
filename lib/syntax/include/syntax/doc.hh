@@ -100,6 +100,8 @@ struct fill {
 // The value after an `=`
 struct assigned {
     doc_id value;
+    // Whether it goes to the next line before a chain in it breaks, as the body of an `if` does
+    bool moves_first{false};
 };
 
 // `a.b(x).c(y)`, on one line, or with each call on a line of its own when every one fits there
@@ -194,7 +196,7 @@ class doc_manager {
     [[nodiscard]] auto fill(std::vector<syntax::doc_id>               parts,
                             std::vector<stdx::option<syntax::doc_id>> heads) -> syntax::doc_id;
     // A value placed after an `=`, with the space or line break before it
-    [[nodiscard]] auto assigned(syntax::doc_id value) -> syntax::doc_id;
+    [[nodiscard]] auto assigned(syntax::doc_id value, bool moves_first = false) -> syntax::doc_id;
 
     // `plain`, or `head` with each of `links` on a line under it
     [[nodiscard]] auto chain(syntax::doc_id              plain,

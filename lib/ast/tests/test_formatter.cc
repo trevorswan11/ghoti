@@ -1,4 +1,6 @@
 #include <filesystem>
+#include <iterator>
+#include <ranges>
 #include <string>
 #include <string_view>
 
@@ -1875,6 +1877,43 @@ const config = rl.FLAG_WINDOW_RESIZABLE
     return x * 2;
 }).filter(is_odd);
 )");
+}
+
+TEST_CASE("formatter lays a chain out within the width wherever it stands") {
+    // A field stays with the call before it
+    CHECK(format_source("const f = fn(): void { values.iter().field.map(run); };\n", 28) ==
+          R"(const f = fn(): void {
+    values
+        .iter().field
+        .map(run);
+};
+)");
+    // The body of an `if` moves whole before its calls break, which they do there if they have to
+    CHECK(format_source("const f = fn(): void { if (condition) values.iter().for_each(run); };\n",
+                        44) == R"(const f = fn(): void {
+    if (condition)
+        values.iter().for_each(run);
+};
+)");
+    CHECK(format_source("const f = fn(): void { if (condition) values.iter().map(square)"
+                        ".for_each(run); };\n",
+                        40) == R"(const f = fn(): void {
+    if (condition)
+        values
+            .iter()
+            .map(square)
+            .for_each(run);
+};
+)");
+    // What comes before a chain breaks when the chain can't make room for it
+    const auto typed{format_source("let x: GenericType(a, b) = values.iter()"
+                                   ".second(first_long_argument, second_long_argument);\n",
+                                   40)};
+    CAPTURE(typed);
+    for (const auto line : typed | std::views::split('\n')) {
+        CHECK(std::ranges::distance(line) <= 40);
+    }
+    CHECK(format_source(typed, 40) == typed);
 }
 
 TEST_CASE("formatter keeps what names a function or a type together in a chain") {
