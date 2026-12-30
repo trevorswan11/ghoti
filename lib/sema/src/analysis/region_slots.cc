@@ -2082,15 +2082,20 @@ auto region_slots::outlived_in(const nominal& n, usize slot) -> std::vector<usiz
     // Which parameter of the constructor was given the type `slot` is of, past its own regions
     auto                first{own_count(n)};
     stdx::option<usize> held;
-    const auto          look_in{[&](usize param, ip::index value) {
+    stdx::option<usize> element; // of a pack
+    const auto          look_in{[&](usize param, ip::index value, stdx::option<usize> of) {
         if (!c_.constants().is_type(value)) { return; }
         const auto count{slots_of(c_.constants().type_at(value)).size()};
-        if (slot >= first && slot < first + count) { held = param; }
+        if (slot >= first && slot < first + count) {
+            held    = param;
+            element = of;
+        }
         first += count;
     }};
     for (usize i{0}; i < made.bindings.size(); ++i) {
-        if (made.bindings[i].value) { look_in(i, *made.bindings[i].value); }
-        for (const auto value : made.bindings[i].pack_values) { look_in(i, value); }
+        if (made.bindings[i].value) { look_in(i, *made.bindings[i].value, stdx::none); }
+        usize at{0};
+        for (const auto value : made.bindings[i].pack_values) { look_in(i, value, at++); }
     }
     if (!held) { return out; }
 
@@ -2103,6 +2108,14 @@ auto region_slots::outlived_in(const nominal& n, usize slot) -> std::vector<usiz
         const bool said{std::ranges::any_of(m.body(type.subject), [&](inst_id inst) {
             return std::ranges::contains(params_read(m, inst, params), *held);
         })};
+        // `where Ts[0]: 'r` is of that element alone
+        const auto subject{yielded(m, m.body(type.subject))};
+        const auto picked{subject ? as_inst(*subject) : stdx::none};
+        const auto index{picked && m.tag_of(*picked) == tag::elem_val
+                             ? as_inst(m.data_of(*picked).bin.rhs)
+                             : stdx::none};
+        const bool literal{index && m.tag_of(*index) == tag::int_value};
+        if (element && literal && m.data_of(*index).int_value != *element) { continue; }
         const auto term{term_of(*made.owner, type.outlives)};
         for (usize i{0}; said && i < own.size(); ++i) {
             if (own[i].same_region(term)) { out.emplace_back(i); }

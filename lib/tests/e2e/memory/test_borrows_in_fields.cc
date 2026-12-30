@@ -242,4 +242,54 @@ TEST_CASE("A method that reads through two borrows what it changed is refused it
                           sema::error::BORROW_OUTLIVED));
 }
 
+TEST_CASE("A slice kept in an element or a payload of the struct ends with what it lies in") {
+    const auto                 with{[](std::string_view body, std::string_view after) {
+        return fmt::format(R"(
+            const Buf = struct {{ p: ^mut i32, n: i32,
+                @[invalidates] pub const grow = fn(&mut self): void {{
+                    self.n += 1; self.items()[0] = self.n; }};
+                pub const items = fn(&mut? self): []mut? i32 {{ return @sliceFromPtr(self.p, 2); }};
+            }};
+            const Kind = union<'r>(enum) {{ some: []'r i32, none: void }};
+            const Keep = struct<'r> {{ b: &'r mut Buf, all: [2][]'r i32, kind: Kind<'r>,
+                @[invalidates] pub const run = fn(&mut self, i: usize): i32 {{ _ = i; {} }};
+            }};
+            pub const main = fn(): i32 {{
+                let mut xs = [_]i32{{ 1, 2 }}; let ys = [_]i32{{ 7 }};
+                let mut b: Buf = .{{ .p = ^mut xs[0], .n = 5 }};
+                let mut k: Keep = .{{ .b = &mut b, .all = .{{ ys[..], ys[..] }}, .kind = .none }};
+                let n = k.run(1); return {};
+            }};
+        )",
+                           body,
+                           after);
+    }};
+    constexpr std::string_view STORE{"self.all[0] = self.b.items(); self.b.grow(); "};
+    constexpr std::string_view ANY{"self.all[i] = self.b.items(); self.b.grow(); "};
+    constexpr std::string_view KIND{"self.kind = .{ .some = self.b.items() }; self.b.grow(); "};
+    const auto bad{[&](std::string_view first, std::string_view body, std::string_view after) {
+        CAPTURE(first, body, after);
+        CHECK(helpers::raised(with(fmt::format("{}{}", first, body), after),
+                              sema::error::BORROW_OUTLIVED));
+    }};
+    bad(STORE, "return self.all[0][0];", "n");
+    bad(STORE, "return self.all[i][0];", "n");
+    bad(ANY, "return self.all[i][0];", "n");
+    bad(ANY, "return self.all[0][0];", "n");
+    bad(KIND, "return match (self.kind) { .some(|s|) => s[0], .none => 0 };", "n");
+    bad(STORE, "return 0;", "n + k.all[0][0]");
+    bad(ANY, "return 0;", "n + k.all[1][0]");
+    bad(KIND, "return 0;", "match (k.kind) { .some(|s|) => s[0], .none => n }");
+
+    const auto good{
+        [&](std::string_view first, std::string_view body, std::string_view after, u32 is) {
+            CAPTURE(first, body, after);
+            CHECK(helpers::compile_and_run(with(fmt::format("{}{}", first, body), after)) == is);
+        }};
+    good(STORE, "return self.all[1][0];", "n", 7);
+    good(STORE, "self.all[0] = self.b.items(); return self.all[0][0];", "n", 6);
+    good(STORE, "self.all[0] = self.b.items(); return 0;", "k.all[0][0] + n", 6);
+    good(KIND, "self.kind = .none; return 3;", "n", 3);
+}
+
 } // namespace ghoti::tests

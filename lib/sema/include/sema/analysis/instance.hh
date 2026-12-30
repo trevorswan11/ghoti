@@ -214,6 +214,9 @@ struct body_borrows {
 
     // That what is somewhere in one field of a parameter may be in another from then on
     struct shuffling {
+        // Marks a capture instead, by its slot
+        static constexpr u32 CAPTURED{1U << 31U};
+
         u32                           param;
         std::vector<std::string_view> from;
         std::vector<std::string_view> to;

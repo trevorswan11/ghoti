@@ -187,6 +187,7 @@ auto importable_completions(const mod::module_manager& manager,
         if (const auto import_node{module.ast.get_as_opt<ast::import_stmt>(id)}) {
             if (const auto imported{imported_by(manager, module, *import_node)}) {
                 taken.insert(imported->first);
+                if (ctx && is_left_out(module, id, *ctx)) { continue; }
                 add_reachable(
                     manager, module, *imported->second, std::string{imported->first}, reached, ctx);
             }

@@ -274,11 +274,19 @@ struct verdict {
            !is_part(step) && !is_behind_slot(step);
 }
 
-// Whether `path` names one place in a local, by its fields and the borrows in them
+// How many steps of `path` name one place, by fields, borrows and known elements of an array
+[[nodiscard]] auto named_steps(const place_path& path) -> usize {
+    for (usize i{0}; i < path.size(); ++i) {
+        // What a borrow leads to may start further in, so its elements have no fixed numbers
+        const bool numbered{is_element(path[i]) && path[i] != ELEMENT && i > 0 &&
+                            path[i - 1] != THROUGH};
+        if (path[i] != THROUGH && !is_field(path[i]) && !numbered) { return i; }
+    }
+    return path.size();
+}
+// Whether `path` names one place in a local
 [[nodiscard]] auto is_named_path(const place_path& path) -> bool {
-    return !path.empty() && std::ranges::all_of(path, [](std::string_view step) {
-        return step == THROUGH || is_field(step);
-    });
+    return !path.empty() && named_steps(path) == path.size();
 }
 
 [[nodiscard]] auto joined(const place_path& path, const place_path& more) -> place_path {
@@ -329,8 +337,8 @@ struct path_state {
     loan_set crossed;
     // What was read from a parameter before the memory it leads to changed
     loan_set aged;
-    // What was stored in a capture, which holds it after the closure returns
-    loan_set stored;
+    // What was stored in each capture, which holds it after the closure returns, in order
+    std::vector<std::pair<u32, u32>> stored;
     // The changes by each parameter's borrow since something inside another was borrowed, in order
     std::vector<std::pair<u32, body_borrows::lent_part>> outpaced;
     // The fields refilled since each change, where a parameter's body may have made one
@@ -470,6 +478,11 @@ auto join_changed(path_state& a, const path_state& b) -> void {
     }
 }
 
+template <typename T> auto insert_sorted(std::vector<T>& all, const T& one) -> void {
+    const auto at{std::ranges::lower_bound(all, one)};
+    if (at == all.end() || *at != one) { all.insert(at, one); }
+}
+
 [[nodiscard]] auto join(flow_state a, const flow_state& b) -> flow_state {
     if (!a) { return b; }
     if (!b) { return a; }
@@ -482,7 +495,7 @@ auto join_changed(path_state& a, const path_state& b) -> void {
     add_loans(a->open, b->open);
     add_loans(a->dangling, b->dangling);
     add_loans(a->aged, b->aged);
-    add_loans(a->stored, b->stored);
+    for (const auto& one : b->stored) { insert_sorted(a->stored, one); }
     for (const auto& one : b->outpaced) {
         const auto at{std::ranges::lower_bound(a->outpaced, one)};
         if (at == a->outpaced.end() || *at != one) { a->outpaced.insert(at, one); }
@@ -534,7 +547,7 @@ auto settle(flow_state& state, const slot_loans& yielded = {}) -> void {
             if (one.by) { add_loans(live, {*one.by}); }
         }
     }
-    add_loans(live, state->stored);
+    for (const auto& [slot, id] : state->stored) { add_loans(live, {id}); }
     std::erase_if(state->ended, [&](const auto& entry) {
         return !entry.second.told && !std::ranges::binary_search(live, entry.first);
     });
@@ -734,6 +747,9 @@ class borrow_check {
         bool             iterates{false};
         // What names the value each iterator's `next` gave
         std::vector<stdx::option<inst_id>> items{};
+        // The patterns of the arm a `match` took, and what they call each of several values
+        gsl::span<const ref>          patterns{};
+        std::vector<std::string_view> names{};
     };
 
     // A block or loop a `break` or `continue` may leave for, and how many bodies were open there
@@ -1767,13 +1783,17 @@ class borrow_check {
     auto add_held(const place_base& base, u32 slot, const loan_set& loans) -> void {
         const auto held{held_mut(base.root)};
         if (!held || slot >= held->size()) { return; }
-        const bool known{!base.within && is_named_path(base.path)};
+        // One at an index that isn't known is somewhere in the array
+        const auto       named{named_steps(base.path)};
+        const bool       known{!base.within && named > 0 &&
+                               (named == base.path.size() || base.path[named] == ELEMENT)};
+        const place_path at{base.path.begin(), base.path.begin() + static_cast<isize>(named)};
         for (const auto id : loans) {
             const bool there{std::ranges::binary_search((*held)[slot], id)};
             if (!known) {
                 unplace(base.root, slot, id);
             } else if (!there || is_placed(state_, base.root, slot, id)) {
-                place_loan(state_, base.root, {.slot = slot, .id = id, .field = base.path});
+                place_loan(state_, base.root, {.slot = slot, .id = id, .field = at});
             }
         }
         add_loans((*held)[slot], loans);
@@ -2204,15 +2224,17 @@ class borrow_check {
         if (older && how) { state_.ended.insert_or_assign(*older, *how); }
         if (older && crossed) { add_loans(state_.crossed, {*older}); }
         // What a capture was given in that turn is the older one too
-        if (std::ranges::binary_search(state_.stored, id)) {
+        const auto keeps{[&](const auto& one) { return one.second == id; }};
+        if (std::ranges::any_of(state_.stored, keeps)) {
             if (!older) {
                 older = older_loan(id);
                 if (how) { state_.ended.insert_or_assign(*older, *how); }
             }
-            std::erase(state_.stored, id);
-            add_loans(state_.stored, {*older});
-            const auto into{stored_into_[id]};
-            for (const auto slot : into) { note_once(stored_into_[*older], slot); }
+            const auto before{state_.stored};
+            std::erase_if(state_.stored, keeps);
+            for (const auto& [slot, of] : before) {
+                if (of == id) { insert_sorted(state_.stored, std::pair{slot, *older}); }
+            }
         }
         for (const auto& by : outpaced) {
             if (older) { note_outpaced(*older, by); }
@@ -2580,23 +2602,41 @@ class borrow_check {
     }
 
     // Notes that `to` of what `param` lends was given `value`, from the fields that is read from
-    auto note_shuffled(u32 param, ref value, const place_path& to) -> void {
+    auto note_shuffled(u32 owner, ref value, const place_path& to) -> void {
         std::vector<place_path> from;
         const auto              at{read_from(value)};
         for (const auto& base : at ? at->bases : std::vector<place_base>{}) {
-            const auto of{at->raw || is_renamed(*at, base) ? stdx::none : lent_by(base)};
-            if (!of || *of != param) {
+            auto of{at->raw || is_renamed(*at, base) ? stdx::none : owner_of(base)};
+            if (!of || of->first != owner) {
                 from.clear();
                 break;
             }
-            from.emplace_back(past(base.path, 1));
+            from.emplace_back(std::move(of->second));
         }
         if (from.empty()) { from.emplace_back(); }
         for (auto& field : from) {
             if (field == to) { continue; }
             note_once(own_borrows_.shuffled,
-                      body_borrows::shuffling{.param = param, .from = std::move(field), .to = to});
+                      body_borrows::shuffling{.param = owner, .from = std::move(field), .to = to});
         }
+    }
+    // The parameter or the capture that `base` is a field of, and which one
+    [[nodiscard]] auto owner_of(const place_base& base) const
+        -> stdx::option<std::pair<u32, place_path>> {
+        if (const auto param{lent_by(base)}) { return std::pair{*param, past(base.path, 1)}; }
+        if (mod_.tag_of(base.root) != tag::capture || base.within || !is_named_path(base.path)) {
+            return stdx::none;
+        }
+        const auto slot{mod_.data_of(base.root).un.aux};
+        return std::pair{body_borrows::shuffling::CAPTURED | slot,
+                         past(base.path, base.path.front() == THROUGH ? 1 : 0)};
+    }
+    // Whether any of `loans` is of what the capture that `base` is in holds
+    [[nodiscard]] auto from_same_capture(const place_base& base, const loan_set& loans) const
+        -> bool {
+        return mod_.tag_of(base.root) == tag::capture && std::ranges::any_of(loans, [&](u32 id) {
+                   return capture_of(loans_[id]) == mod_.data_of(base.root).un.aux;
+               });
     }
     // The place that `value` is all or some of what lies in, if it is read from one alone
     [[nodiscard]] auto read_from(ref value) -> stdx::option<lent_place> {
@@ -2627,6 +2667,10 @@ class borrow_check {
                 continue;
             }
             empty_field(base.root, base.path);
+            if (from_same_capture(base, all_of(loans))) {
+                const auto own{owner_of(base)};
+                if (own) { note_shuffled(own->first, value, own->second); }
+            }
             const auto param{lent_by(base)};
             if (!param) { continue; }
             const auto field{past(base.path, 1)};
@@ -2769,11 +2813,10 @@ class borrow_check {
             return std::ranges::binary_search(says.rules_out[how], other) ||
                    !std::ranges::binary_search(state_.open, other);
         }};
-        for (const auto id : state_.stored) {
+        for (const auto& [into, id] : state_.stored) {
             if (!state_.ended.contains(id)) { continue; }
             for (auto& one : own_borrows_.moved) {
-                const bool here{std::ranges::contains(stored_into_[id], one.into)};
-                one.stale = one.stale || (one.behind && here);
+                one.stale = one.stale || (one.behind && one.into == into);
             }
         }
         for (const auto& [root, all] : state_.placed) {
@@ -4165,9 +4208,14 @@ class borrow_check {
 
     // The same for what is stored at `p`, where that is something a parameter holds
     auto note_stored(const lent_place& p, const slot_loans& loans) -> void {
-        for (const auto& base : p.bases) {
+        for (auto base : p.bases) {
             const auto param{params_.find(base.root)};
             if (param == params_.end() || is_renamed(p, base)) { continue; }
+            // An item at an index that isn't known may be any of the array's
+            const auto named{named_steps(base.path)};
+            if (named < base.path.size() && base.path[named] == ELEMENT) {
+                base.path.resize(named);
+            }
             const bool known{bool{lent_by(base)}};
             for (usize i{0}; i < loans.size() && i < base.slots.size(); ++i) {
                 if (!base.slots[i]) { continue; }
@@ -4216,6 +4264,11 @@ class borrow_check {
         for (const auto& base : p.bases) {
             if (mod_.tag_of(base.root) != tag::capture) { continue; }
             const auto slot{mod_.data_of(base.root).un.aux};
+            // Nothing is left of what was there before all of it is stored to
+            const bool all{base.path.empty() || base.path == place_path{THROUGH}};
+            if (p.bases.size() == 1 && is_exact(p, base) && all) {
+                std::erase_if(state_.stored, [&](const auto& one) { return one.first == slot; });
+            }
             for (const auto id : all_of(loans)) {
                 const auto& lent{loans_[id]};
                 if (lent.region) {
@@ -4228,10 +4281,7 @@ class borrow_check {
                     report_undeclared(id, at, base.root, {});
                 } else if (const auto from{capture_of(lent)}; from && *from != slot) {
                     if (const auto by{captured_slot(lent.of)}) {
-                        if (lent.contents) {
-                            add_loans(state_.stored, {id});
-                            note_once(stored_into_[id], slot);
-                        }
+                        if (lent.contents) { insert_sorted(state_.stored, std::pair{slot, id}); }
                         note_once(
                             own_borrows_.moved,
                             body_borrows::moving{
@@ -4452,7 +4502,12 @@ class borrow_check {
         const auto& source{captured_from_.back()};
         const auto  from{slot < source.from.size() ? source.from[slot] : source.from.front()};
         const auto  type{type_of(inst_ref(inst))};
-        auto        p{place_of(from)};
+        if (type && !source.patterns.empty()) {
+            if (auto held{matched(inst, source, slot, how, *type)}) {
+                return hold(inst, std::move(*held));
+            }
+        }
+        auto p{place_of(from)};
         if (!p || !type) { return hold(inst, {}); }
 
         if (source.iterates) {
@@ -4480,16 +4535,30 @@ class borrow_check {
                                                   : stdx::option<const types::type&>{*type})}) {
                     p = std::move(variant);
                 } else {
+                    // Which variant it is isn't known, so it may hold what any of them does
+                    if (!borrows(how)) {
+                        return hold(inst, slot_loans(slot_count(*type), all_of(loans_at(*p))));
+                    }
                     p->payload = p->bases.front().path.size();
-                    for (auto& base : p->bases) { base.path.emplace_back(ELEMENT); }
+                    for (auto& base : p->bases) {
+                        base.path.emplace_back(ELEMENT);
+                        base.within = true;
+                    }
                 }
             }
         }
         if (!borrows(how)) { return hold(inst, loans_at(*p)); }
-        const auto reached{types::pointee_of(*type)};
-        auto       held{borrowed(inst, *p)};
+        hold(inst, bound_borrow(inst, *p, *type, source.iterates));
+    }
+
+    // What binding a borrow of `p` as a `type` holds, one of its own in each turn that `iterates`
+    [[nodiscard]] auto
+    bound_borrow(inst_id inst, const lent_place& p, const types::type& type, bool iterates)
+        -> slot_loans {
+        const auto reached{types::pointee_of(type)};
+        auto       held{borrowed(inst, p)};
         // Each turn's item is another one
-        if (source.iterates && !held.front().empty()) {
+        if (iterates && !held.front().empty()) {
             slot_loans item{std::move(held.front())};
             split(inst, item);
             held.front() = std::move(item.front());
@@ -4497,7 +4566,90 @@ class borrow_check {
         // The payload's own slots come after the borrow of it
         auto inner{adapt({held.begin() + 1, held.end()}, reached ? slot_count(*reached) : 0)};
         inner.insert(inner.begin(), std::move(held.front()));
-        hold(inst, std::move(inner));
+        return inner;
+    }
+
+    // What an entry written as `name` stands for, or the one at `index` of a tuple without one
+    [[nodiscard]] auto entry_name(std::string_view name, u32 index) -> std::string_view {
+        return name.empty() ? a_.comp_.lasting_name(fmt::format("{}", index)) : name;
+    }
+
+    // Adds where in what is matched each pattern under `at` binds the capture `slot`
+    auto add_paths(ref at, u32 slot, const place_path& path, std::vector<place_path>& out) -> void {
+        const auto inst{as_inst(at)};
+        if (!inst) { return; }
+        const auto with{[&](std::string_view name) {
+            auto inner{path};
+            inner.emplace_back(name);
+            return inner;
+        }};
+        switch (mod_.tag_of(*inst)) {
+        case tag::pat_capture: {
+            auto rec{a_.record(*inst)};
+            rec.skip_str();
+            if (rec.u32_field() == slot) { out.emplace_back(path); }
+            rec.skip_u32();
+            if (const auto inner{rec.ref_field()}) { add_paths(*inner, slot, path, out); }
+            return;
+        }
+        case tag::pat_bound:
+            add_paths(mod_.data_of(*inst).bin.lhs, slot, path, out);
+            return add_paths(mod_.data_of(*inst).bin.rhs, slot, path, out);
+        case tag::pat_deref: return add_paths(mod_.data_of(*inst).un.operand, slot, path, out);
+        case tag::pat_call:  {
+            auto       rec{a_.record(*inst)};
+            const auto callee{rec.body_field()};
+            const auto named{callee.empty() ? stdx::none
+                                            : as_inst(mod_.data_of(callee.back()).un.operand)};
+            const bool known{named && mod_.tag_of(*named) == tag::implicit_access};
+            const auto name{known ? mod_.string(mod_.data_of(*named).str) : ELEMENT};
+            for (const auto arg : rec.refs_field()) { add_paths(arg, slot, with(name), out); }
+            return;
+        }
+        case tag::pat_init: {
+            auto rec{a_.record(*inst)};
+            rec.skip_body();
+            for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+                const auto name{entry_name(rec.str_field(), i)};
+                if (const auto inner{rec.ref_field()}) { add_paths(*inner, slot, with(name), out); }
+            }
+            return;
+        }
+        default: return;
+        }
+    }
+
+    // What the capture `slot` of a `match` arm holds, by where its patterns say it is
+    [[nodiscard]] auto matched(inst_id               inst,
+                               const capture_source& source,
+                               u32                   slot,
+                               modifier              how,
+                               const types::type&    type) -> stdx::option<slot_loans> {
+        std::vector<place_path> paths;
+        for (const auto pattern : source.patterns) { add_paths(pattern, slot, {}, paths); }
+        const auto  pointee{borrows(how) ? types::pointee_of(type) : stdx::none};
+        const auto& wanted{pointee ? *pointee : type};
+        slot_loans  out(slot_count(type));
+        for (const auto& path : paths) {
+            // Of several values, the pattern's first step is which one
+            const auto which{std::ranges::find(source.names, path.empty() ? "" : path.front())};
+            const bool several{!source.names.empty()};
+            if (several && which == source.names.end()) { return stdx::none; }
+            const auto index{several ? static_cast<usize>(which - source.names.begin()) : 0UZ};
+            auto       p{place_of(source.from[index])};
+            for (const auto step : path | std::views::drop(several ? 1 : 0)) {
+                if (p && p->type->get_kind() == types::type_kind::REFERENCE) { deref(*p); }
+                if (p) { p = field_of(std::move(*p), step); }
+            }
+            if (p && p->type->get_kind() == types::type_kind::REFERENCE &&
+                wanted.get_kind() != types::type_kind::REFERENCE) {
+                deref(*p);
+            }
+            if (!p || !types::is_same_unqualified(*p->type, wanted)) { return stdx::none; }
+            const auto held{borrows(how) ? bound_borrow(inst, *p, type, false) : loans_at(*p)};
+            for (usize s{0}; s < out.size() && s < held.size(); ++s) { add_loans(out[s], held[s]); }
+        }
+        return paths.empty() ? stdx::none : stdx::option<slot_loans>{std::move(out)};
     }
 
     // What the values of the pack at `p` hold that a loop may bind as a `type`, slot by slot
@@ -5989,15 +6141,26 @@ class borrow_check {
         const auto                                    closure{closure_in(own)};
         const auto fn{closure ? a_.comp_.closure_body(own) : stdx::none};
         if (!fn || !fn->env) { return out; }
-        usize first{reached ? 1UZ : 0UZ};
+        const auto known{a_.comp_.borrows_of(*fn)};
+        usize      first{reached ? 1UZ : 0UZ};
         for (u32 i{0}; i < closure->captures.size(); ++i) {
             const auto& capture{closure->captures[i]};
             const auto  slot{std::ranges::find(fn->env->fields, stdx::option<u32>{i})};
             const auto  count{slot_count(*capture.storage_type)};
             if (!writable || capture.mode == types::capture_mode::MUT_REF) {
-                auto& held{out[static_cast<u32>(slot - fn->env->fields.begin())]};
+                const auto place{static_cast<u32>(slot - fn->env->fields.begin())};
+                auto&      held{out[place]};
                 for (usize s{first}; s < std::min(first + count, loans.size()); ++s) {
                     held.emplace_back(loans[s]);
+                }
+                // One of its own keeps what an earlier call moved from field to field
+                const bool own_copy{capture.mode == types::capture_mode::VALUE ||
+                                    capture.mode == types::capture_mode::OWNED};
+                if (own_copy && known &&
+                    std::ranges::contains(known->shuffled,
+                                          body_borrows::shuffling::CAPTURED | place,
+                                          &body_borrows::shuffling::param)) {
+                    held.assign(held.size(), all_of(held));
                 }
             }
             first += count;
@@ -6194,6 +6357,12 @@ class borrow_check {
                 deref(p);
                 continue;
             }
+            if (const auto array{p.type->get_data().as_opt<types::array>()};
+                array && is_element(step)) {
+                for (auto& base : p.bases) { base.path.emplace_back(step); }
+                p.type = &array->underlying;
+                continue;
+            }
             auto next{field_of(std::move(p), step)};
             if (!next) { return stdx::none; }
             p = std::move(*next);
@@ -6300,16 +6469,20 @@ class borrow_check {
         }
 
         for (const auto& base : given.at.bases) {
+            // A capture that is a borrow is one from its own name on
+            auto named{base};
+            if (named.path.empty()) { named.path.emplace_back(THROUGH); }
+            const auto own_field{owner_of(named)};
+            for (const auto& [of, from, to] : known.shuffled) {
+                if (of != given.param || !own_field) { continue; }
+                note_once(own_borrows_.shuffled,
+                          body_borrows::shuffling{.param = own_field->first,
+                                                  .from  = joined(own_field->second, from),
+                                                  .to    = joined(own_field->second, to)});
+            }
             const auto param{lent_by(base)};
             if (!param) { continue; }
             const auto prefix{past(base.path, 1)};
-            for (const auto& [of, from, to] : known.shuffled) {
-                if (of != given.param) { continue; }
-                note_once(own_borrows_.shuffled,
-                          body_borrows::shuffling{.param = *param,
-                                                  .from  = joined(prefix, from),
-                                                  .to    = joined(prefix, to)});
-            }
             for (const auto& read : known.reads) {
                 if (read.param != given.param || read.slot) { continue; }
                 auto field{prefix};
@@ -6412,6 +6585,8 @@ class borrow_check {
     }
     // What a call of `fn` goes by, which its body may say more of
     [[nodiscard]] auto signature_for(instance& fn) -> stdx::option<const comp::signature_regions&> {
+        // Where nothing else crosses them, a call of itself doesn't either
+        if (apart_ && a_.fn_ && &fn == a_.fn_.raw()) { return apart_; }
         const bool open{!a_.comp_.borrows_of(fn) && !a_.comp_.in_body_of(fn)};
         if (open && regions_.apart_signature(fn)) { DISCARD(a_.comp_.settle_body(fn)); }
         return regions_.known_signature(fn);
@@ -7003,6 +7178,24 @@ class borrow_check {
                 for (const auto id : stale ? given : loan_set{}) {
                     state_.ended.insert_or_assign(id, ending{ending_kind::INVALIDATED, at});
                 }
+            }
+        }
+        move_in_captures(captured, known);
+    }
+
+    // Has what each capture lends hold what the body moved between its fields
+    auto move_in_captures(const capture_loans& captured, const body_borrows& known) -> void {
+        for (const auto& [slot, lent] : captured) {
+            const auto owner{body_borrows::shuffling::CAPTURED | slot};
+            if (lent.empty() ||
+                !std::ranges::contains(known.shuffled, owner, &body_borrows::shuffling::param)) {
+                continue;
+            }
+            for (const auto id : lent.front()) {
+                const auto of{loans_[id]};
+                if (of.contents || !of.type) { continue; }
+                const lent_place at{.type = of.type.get(), .bases = {of.of}, .through = of.through};
+                move_between_slots({.param = owner, .at = at}, at, {}, known);
             }
         }
     }
@@ -7811,10 +8004,13 @@ class borrow_check {
                                      const auto from{first_from(id)};
                                      return from && from->first == *param;
                                  })};
-                if (moved) {
-                    note_once(own_borrows_.shuffled,
-                              body_borrows::shuffling{
-                                  .param = *param, .from = {}, .to = past(base.path, 1)});
+                if (moved || from_same_capture(base, loans[i])) {
+                    if (auto own{owner_of(base)}) {
+                        note_once(own_borrows_.shuffled,
+                                  body_borrows::shuffling{.param = own->first,
+                                                          .from  = {},
+                                                          .to    = std::move(own->second)});
+                    }
                 }
                 if (base.slots[i]) { add_held(base, *base.slots[i], loans[i]); }
             }
@@ -8029,10 +8225,11 @@ class borrow_check {
         std::vector<ref> subjects;
         if (const auto only{rec.ref_field()}) { subjects.emplace_back(*only); }
         rec.skip_u32();
-        const auto listed{rec.count()};
+        const auto                    listed{rec.count()};
+        std::vector<std::string_view> names;
         for (u32 i{0}; i < listed; ++i) {
             subjects.emplace_back(*rec.ref_field());
-            rec.skip_str();
+            names.emplace_back(entry_name(rec.str_field(), i));
         }
         rec.skip_index();
         for (const auto subject : subjects) {
@@ -8043,7 +8240,8 @@ class borrow_check {
         }
 
         const auto before{state_};
-        captured_from_.emplace_back<capture_source>({.from = std::move(subjects)});
+        captured_from_.emplace_back<capture_source>(
+            {.from = std::move(subjects), .names = std::move(names)});
         std::vector<walked> arms;
         const auto          count{rec.count()};
         std::array<bool, 2> covered{};
@@ -8052,7 +8250,8 @@ class borrow_check {
             const auto pattern{rec.body_field()};
             const auto guard{rec.body_field()};
             const auto body{rec.body_field()};
-            state_ = before;
+            state_                         = before;
+            captured_from_.back().patterns = patterns;
             const auto says{captured_from_.back().from.size() == 1
                                 ? said_by_arm(patterns, !guard.empty(), covered)
                                 : stdx::none};
@@ -8463,8 +8662,6 @@ class borrow_check {
     ankerl::unordered_dense::map<inst_id, usize> params_;
     // Each loan by the instruction that lends, and which of its parts
     ankerl::unordered_dense::map<u64, u32> loan_ids_;
-    // The captures that each loan was stored in
-    ankerl::unordered_dense::map<u32, std::vector<u32>> stored_into_;
     // What each call of this body by itself gives its parameters, of what they are themselves
     // The calls that made a frame, and those of them that ran in the call being checked
     std::vector<deferred_call> deferred_;

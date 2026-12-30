@@ -218,6 +218,26 @@ TEST_CASE("A region is only of the argument and the type that it is written for"
     CHECK(helpers::raised(with(bad), sema::error::BORROW_OUTLIVED));
 }
 
+TEST_CASE("A bound on one type of a pack is of that one alone") {
+    const auto with{[](std::string_view items) {
+        return fmt::format(R"(
+            const Many = fn<'r>(comptime Ts: type...): type where Ts[0]: 'r {{
+                return struct {{ own: &'r i32, a: Ts[0], b: Ts[1] }};
+            }};
+            const own_of = fn<'r>(m: Many<'r>(&i32, &u32)): &'r i32 {{ return m.own; }};
+            pub const main = fn(): i32 {{
+                let x: i32 = 1; let u: u32 = 1; let mut kept: builtin.Option(&i32) = .none;
+                {{ let y: i32 = 2; let v: u32 = 2; _ = &y; _ = &v;
+                   kept = .some(own_of(.{{ .own = &x, {} }})); }}
+                return *kept!;
+            }};
+        )",
+                           items);
+    }};
+    CHECK(helpers::compile_and_run(with(".a = &x, .b = &v")) == 1);
+    CHECK(helpers::raised(with(".a = &y, .b = &u"), sema::error::BORROW_OUTLIVED));
+}
+
 TEST_CASE("Two arguments of one type are told apart by what they were given for") {
     const auto                 with{[](std::string_view made, std::string_view kept) {
         return fmt::format(R"(
@@ -226,6 +246,8 @@ TEST_CASE("Two arguments of one type are told apart by what they were given for"
                 return struct {{ a: A, b: B,
                     pub const first = fn(&self): A {{ return self.a; }};
                     pub const second = fn(&self): B {{ return self.b; }};
+                    pub const down = fn(&self, n: i32): B {{
+                        if (n == 0) {{ return self.b; }} return self.down(n - 1); }};
                     pub const cross = fn(&self, f: fn(p: A): B): B {{ return f(self.a); }};
                     pub const flip = fn(self): Two(B, A) {{ return .{{ .a = self.b, .b = self.a }}; }};
                     pub const Half = struct {{ x: B, pub const get = fn(&self): B {{ return self.x; }}; }};
@@ -265,6 +287,7 @@ TEST_CASE("Two arguments of one type are told apart by what they were given for"
         GENERATE_COPY(table<std::string_view, std::string_view, std::string_view>({
             {TWO, "t.b", "t.a"},
             {TWO, "t.second()", "t.first()"},
+            {TWO, "t.down(2)", "t.first()"},
             {TWO, "t.flip().a", "t.flip().b"},
             {TWO, "t.flip().first()", "t.flip().second()"},
             {TWO, "t.half().get()", "t.a"},
@@ -284,6 +307,78 @@ TEST_CASE("Two arguments of one type are told apart by what they were given for"
     CHECK(helpers::raised(with(TWO, "t.cross(same)"), sema::error::BORROW_OUTLIVED));
     CHECK(helpers::raised(with("Odd(&i32, &i32) = .{ .a = &x, .c = &y }", "t.get()"),
                           sema::error::BORROW_OUTLIVED));
+}
+
+TEST_CASE("What a pattern binds is what the variants and fields that it names hold") {
+    const auto             with{[](std::string_view body) {
+        return fmt::format(R"(
+            const Pair = struct<'r> {{ a: []'r i32, b: []'r i32 }};
+            const E = union<'r>(enum) {{ l: []'r i32, r: []'r i32, p: Pair<'r>, none: void }};
+            const Two = fn(comptime A: type, comptime B: type): type {{
+                return union(enum) {{ l: A, r: B, pub const right = fn(self, other: B): B {{
+                    return match (self) {{ .r(|x|) => x, .l => other }}; }}; }}; }};
+            pub const main = fn(): i32 {{
+                let xs = [_]i32{{ 1, 7 }}; let x: []i32 = xs[..];
+                let mut kept: []i32 = x; _ = &mut kept;
+                {{ let ys = [_]i32{{ 2, 8 }}; let y: []i32 = ys[..]; {} }}
+                return kept[0];
+            }};
+        )",
+                           body);
+    }};
+    const std::string_view bad{
+        GENERATE("let e: E = .{ .r = y }; kept = match (e) { .l(|v|) => v, .r(|v|) => v, _ => x };",
+                 "let e: E = .{ .r = y }; kept = match (e) { .l(|v|), .r(|v|) => v, _ => x };",
+                 "let e: E = .{ .r = y }; kept = match (e) { .r(|&v|) => *v, _ => x };",
+                 "let e: E = .{ .p = .{ .a = x, .b = y } };"
+                 "kept = match (e) { .p(.{ .b = |v| }) => v, _ => x };",
+                 "let e: E = .{ .r = y }; let f: E = .{ .l = x };"
+                 "kept = match (.{ f, e }) { .{ _, .r(|v|) } => v, _ => x };",
+                 "let r: builtin.Result([]i32, []i32) = .err(y);"
+                 "kept = match (r) { .ok(|v|) => v, .err(|v|) => v };",
+                 "let r: builtin.Result([]i32, []i32) = .ok(y); if (r) |v| { kept = v; }",
+                 "let r: builtin.Result([]i32, []i32) = .ok(y); kept = r!;",
+                 "let t: Two([]i32, []i32) = .{ .r = y }; kept = t.right(x);",
+                 "let t: Two([]i32, []i32) = .{ .l = x }; kept = t.right(y);")};
+    CAPTURE(bad);
+    CHECK(helpers::raised(with(bad), sema::error::BORROW_OUTLIVED));
+
+    const std::string_view good{
+        GENERATE("let e: E = .{ .p = .{ .a = x, .b = y } };"
+                 "kept = match (e) { .p(.{ .a = |v| }) => v, _ => x };",
+                 "let e: E = .{ .r = y }; let f: E = .{ .l = x };"
+                 "kept = match (.{ f, e }) { .{ .l(|v|), _ } => v, _ => x };",
+                 "let t: Two([]i32, []i32) = .{ .l = y }; kept = t.right(x);")};
+    CAPTURE(good);
+    CHECK(helpers::compile_and_run(with(good)) == 1);
+}
+
+TEST_CASE("A closure that moves a borrow within what it captures is followed") {
+    const auto             with{[](std::string_view body) {
+        return fmt::format(R"(
+            const Pair = struct<'r> {{ a: []'r i32, b: []'r i32,
+                pub const copy = fn(&mut self): void {{ self.b = self.a; }}; }};
+            pub const main = fn(): i32 {{
+                let xs = [_]i32{{ 1, 7 }}; let mut kept: []i32 = xs[..]; _ = &mut kept;
+                {{
+                    let ys = [_]i32{{ 2, 8 }}; let mut t: Pair = .{{ .a = ys[..], .b = xs[..] }};
+                    _ = &mut t; {}
+                }}
+                return kept[0];
+            }};
+        )",
+                           body);
+    }};
+    const std::string_view bad{GENERATE(
+        "let f = fn(): void |&mut t| { t.b = t.a; }; f(); kept = t.b;",
+        "let f = fn(): void |&mut t| { t.copy(); }; f(); kept = t.b;",
+        "let f = fn(): void |&mut t| { builtin.mem_swap(&mut t.a, &mut t.b); }; f(); kept = t.b;",
+        "let f = fn(): []i32 |mut t| { let was = t.b; t.b = t.a; return was; };"
+        "_ = f(); kept = f();")};
+    CAPTURE(bad);
+    CHECK(helpers::raised(with(bad), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(
+              with("let f = fn(): void |&mut t| { t.a = t.a[1..]; }; f(); kept = t.b;")) == 1);
 }
 
 } // namespace ghoti::tests

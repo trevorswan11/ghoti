@@ -148,6 +148,10 @@ TEST_CASE("One thing is given twice to what reads it before the change, or anew"
          "b.items(); };"
          "f(); return s[0];",
          6},
+        {"let mut s: []i32 = c.items(); let f = fn(n: i32): void |&mut s, &mut b| { let mut i: i32 "
+         "= 0; loop { let x = b.items(); s = x; if (i == n) { return; } b.grow(); i += 1; } }; "
+         "f(1); return s[0];",
+         6},
         {"let mut s: []i32 = c.items(); let f = fn(): void |&mut s, &b| { s = b.items(); }; "
          "b.grow(); f();"
          "return s[0];",
