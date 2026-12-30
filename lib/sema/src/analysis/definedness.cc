@@ -2546,10 +2546,13 @@ class definedness {
         const auto arr{a_.type_owned(array)};
         const auto shape{arr ? elements_of(*arr) : stdx::none};
         const bool inclusive{(bounds.u32_field() & flags::INCLUSIVE) != 0};
-        const bool from_zero{!lo || constant_index(*lo) == usize{0}};
-        if (inclusive || !from_zero || !shape || !shape->len ||
-            (hi && constant_index(*hi) != shape->len) ||
-            !takes_turns(iterables, *shape->len, *shape->type)) {
+        // Compile time knows no types or values on a path it didn't take, so none there falls short
+        const bool unseen{evaluated_ && !arr};
+        const auto first{lo ? constant_index(*lo) : usize{0}};
+        const bool from_zero{first ? *first == 0 : unseen};
+        if (inclusive || !from_zero ||
+            (!unseen && (!shape || !shape->len || (hi && constant_index(*hi) != shape->len) ||
+                         !takes_turns(iterables, *shape->len, *shape->type)))) {
             return stdx::none;
         }
 
