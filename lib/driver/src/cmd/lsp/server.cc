@@ -1514,7 +1514,8 @@ auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapsho
                      (context.place == lsp::completion_place::NAME && !context.import_name &&
                       !(context.top_level && context.statement_start))};
     if (named) {
-        for (const auto item : lsp::importable_completions(snap.manager(), *at->module, context)) {
+        for (const auto item :
+             lsp::importable_completions(snap.manager(), *at->module, context, snap.ctx())) {
             items.push_back(lsp::json{item});
         }
     }
@@ -1595,7 +1596,8 @@ auto lsp_server::code_actions_for(lsp::json_view message, lsp::analysis_snapshot
     const auto module{path ? snap.module_of(*path) : stdx::none};
     if (!module) { return actions; }
     if (wants("quickfix")) {
-        for (const auto action : lsp::import_actions(snap.manager(), *module, uri, diagnostics)) {
+        for (const auto action :
+             lsp::import_actions(snap.manager(), *module, uri, diagnostics, snap.ctx())) {
             actions.push_back(lsp::json{action});
         }
     }

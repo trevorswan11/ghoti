@@ -287,15 +287,13 @@ auto graph::scopes() const -> std::vector<mod::package_scope> {
         if (each.declared.build_script) {
             scope.read_before.emplace_back(each.declared.build_script->root);
         }
+        if (!each.scripted.generated.empty()) { scope.folders.emplace_back(each.scripted.out_dir); }
         for (const auto& [name, at] : each.imports) {
             scope.imports.emplace_back(name, packages[at].declared.library(target)->root);
         }
         // What its script generated is imported like a dependency, by the file's name
         for (const auto& file : each.scripted.generated) {
             scope.imports.emplace_back(file.stem().string(), file);
-            if (!std::ranges::contains(scope.folders, file.parent_path())) {
-                scope.folders.emplace_back(file.parent_path());
-            }
         }
         out.emplace_back(std::move(scope));
     }

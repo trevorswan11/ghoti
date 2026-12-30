@@ -556,7 +556,11 @@ auto manifest::main_artifact(const target::target_facts& target) const
     for (const auto& each : artifacts) {
         if (each.kind != artifact_kind::EXE || !each.when.holds(target)) { continue; }
         // Two that share a root are one program built two ways
-        if (only && only->root != each.root) { return stdx::none; }
+        std::error_code ec;
+        if (only && only->root != each.root &&
+            !std::filesystem::equivalent(only->root, each.root, ec)) {
+            return stdx::none;
+        }
         if (!only) { only.emplace(each); }
     }
     return only;

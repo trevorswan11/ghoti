@@ -17,6 +17,7 @@
 #include "driver/cmd/lsp/rpc.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "module/module.hh"
+#include "sema/context.hh"
 #include "support/diagnostic.hh"
 
 namespace ghoti::lsp {
@@ -61,10 +62,11 @@ auto code_actions(const std::string& uri, json_view diagnostics) -> request_resu
     return out;
 }
 
-auto import_actions(const mod::module_manager& manager,
-                    const mod::module_t&       module,
-                    const std::string&         uri,
-                    json_view                  diagnostics) -> json {
+auto import_actions(const mod::module_manager&         manager,
+                    const mod::module_t&               module,
+                    const std::string&                 uri,
+                    json_view                          diagnostics,
+                    stdx::option<const sema::context&> ctx) -> json {
     PROFILE_FUNCTION();
     auto out = json::array();
     for (const auto diagnostic : diagnostics) {
@@ -85,7 +87,7 @@ auto import_actions(const mod::module_manager& manager,
 
         // The search is completion's, held to the names that are exactly the one written
         const completion_context context{.place = completion_place::NAME, .word = name};
-        for (const auto item : importable_completions(manager, module, context)) {
+        for (const auto item : importable_completions(manager, module, context, ctx)) {
             if (item.value("label", "") != name) { continue; }
             const auto path{item.value("insertText", "")};
             auto       edits = json::array();

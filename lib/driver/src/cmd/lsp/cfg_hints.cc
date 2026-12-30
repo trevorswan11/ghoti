@@ -54,15 +54,16 @@ class hint_writer {
 
     // Hints the statement `id` when its `@[testing]` or `@[cfg(...)]` leaves it out
     auto add_gated(ast::node_id id) -> void {
-        const auto& tree{module_.ast};
-        const bool  dropped_by_testing{!cx_.testing && ast::is_test_only(tree, id)};
-        if (!dropped_by_testing) {
-            const auto predicate{
-                ast::attribute_arg(ast::gating_attributes(tree, id), ast::attribute_kind::CFG)};
-            const auto kept{predicate ? evaluator_.eval_predicate(*predicate) : stdx::none};
-            if (!kept || *kept) { return; }
-        }
+        if (!leaves_out(id)) { return; }
         add(source_span{module_.ast.location_of(id), module_.ast.end_location_of(id)});
+    }
+    [[nodiscard]] auto leaves_out(ast::node_id id) -> bool {
+        const auto& tree{module_.ast};
+        if (!cx_.testing && ast::is_test_only(tree, id)) { return true; }
+        const auto predicate{
+            ast::attribute_arg(ast::gating_attributes(tree, id), ast::attribute_kind::CFG)};
+        const auto kept{predicate ? evaluator_.eval_predicate(*predicate) : stdx::none};
+        return kept && !*kept;
     }
 
   private:
@@ -86,6 +87,12 @@ class hint_writer {
 };
 
 } // namespace
+
+auto is_left_out(const mod::module_t& module, ast::node_id id, const sema::context& ctx) -> bool {
+    // Most are not gated at all, which takes no evaluator to tell
+    if (!ast::gating_attributes(module.ast, id)) { return false; }
+    return hint_writer{module, ctx}.leaves_out(id);
+}
 
 auto inactive_cfg_hints(const mod::module_t& module, const sema::context& ctx) -> json {
     PROFILE_FUNCTION();

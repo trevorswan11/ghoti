@@ -105,6 +105,8 @@ struct script {
 
 // What a package's script answered with, its paths already made absolute
 struct script_output {
+    // The folder it was given to write into, which all in it is the package's
+    std::filesystem::path out_dir{};
     // Ghoti files it wrote, each imported by the package under its file's name
     std::vector<std::filesystem::path> generated{};
     std::vector<std::string>           features{};
