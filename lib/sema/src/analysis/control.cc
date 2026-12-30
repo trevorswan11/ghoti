@@ -761,6 +761,13 @@ auto analyzer::viewed(const operand& value, const types::type& target) -> const 
     return copies ? *reached : from;
 }
 
+auto analyzer::fits_poly(const operand& value, const types::type& target) -> bool {
+    const auto& view{viewed(value, target)};
+    // A slice or a pointer that writes was given by whoever may write, where a `&mut` may be local
+    return view.is_poly() ||
+           (!view.is_constant() && view.get_kind() != types::type_kind::REFERENCE);
+}
+
 auto analyzer::read_result(inst_id inst) -> result<void> {
     const auto exit{exits_.find(inst)};
     if (exit == exits_.end()) { return {}; }
@@ -774,7 +781,7 @@ auto analyzer::read_result(inst_id inst) -> result<void> {
     const auto  value{TRY(resolve_value(given, src))};
     if (!reads_through(value, *target)) { return {}; }
     // What a read-only view can't be given as is left for the `ret` to refuse
-    if (target->is_poly() && !is_untyped_literal(value) && !viewed(value, *target).is_poly()) {
+    if (target->is_poly() && !is_untyped_literal(value) && !fits_poly(value, *target)) {
         return {};
     }
     auto read{TRY(coerce_to(value, *target, src, {.what = use_site::kind::RETURN, .from = given}))};
@@ -872,12 +879,12 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     auto& ret{*fn_->return_type};
     TRY(check_return_bound(ret, src));
 
-    // A `mut?` result takes its mutability from a `mut?` parameter, never a view of its own
+    // A `mut?` result is as writable as a `mut?` parameter, so no read-only view of its own fits
     const auto view{[](const types::type& t) {
         return t.get_kind() == types::type_kind::REFERENCE ||
                t.get_kind() == types::type_kind::POINTER || t.get_kind() == types::type_kind::SLICE;
     }};
-    if (ret.is_poly() && view(ret) && view(type_of(value)) && !viewed(value, ret).is_poly()) {
+    if (ret.is_poly() && view(ret) && view(type_of(value)) && !fits_poly(value, ret)) {
         return comp_.report(u_,
                             src,
                             sema::error::RETURN_TYPE_MISMATCH,

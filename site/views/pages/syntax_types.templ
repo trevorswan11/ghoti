@@ -163,6 +163,7 @@ a.b;   // Syntactic sugar
 			Inside the function a <code>mut?</code> view can be read, narrowed (<code>&amp;mut? self.items[i]</code>), or passed on to another <code>mut?</code> function, but never written through
 			<ul>
 				<li><code>&amp;mut? x</code> needs a place reached through a <code>mut?</code> parameter, so a result can't point at the function's own locals</li>
+				<li>A view the function already may write through, such as a <code>[]mut T</code> field, can be returned as a <code>[]mut? T</code>. One that only reads can't</li>
 			</ul>
 		</li>
 		<li>

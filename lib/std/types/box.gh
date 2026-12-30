@@ -197,6 +197,12 @@ const SliceBox = fn(comptime T: type, comptime Terminated: bool): type {
             return .{ .items = items, .allocator = allocator };
         };
 
+        /// Returns the slice, whose items are as writable as the box, as `get` is on any box.
+        /// `items` allows writing them through a `let` as well.
+        pub const get = fn(&mut? self): if (Terminated) [:0]mut? T else ([]mut? T) {
+            return self.items;
+        };
+
         /// Gives up ownership of the slice, which the caller must free with the box's allocator.
         pub const into_owned_slice = fn(self): Items {
             let items = self.items;
@@ -297,6 +303,27 @@ test Box "owns one value, and gives it back" {
     testing.expect_equal(number.into_inner(), 5)?;
     testing.expect_equal(*copy.get(), 5)?;
     std.drop(move copy);
+}
+
+test Box "gives what it holds through `get`, whatever that is" {
+    const total = fn(boxed: auto): u32 {
+        let mut sum: u32 = 0;
+        for (boxed.get()) |x| {
+            sum += x;
+        }
+        return sum;
+    };
+
+    let alloc = testing.allocator;
+    let mut items: Box([]u8) = alloc.dupe(u8, "abc")?;
+    items.get()[0] = 1;
+    let fixed: Box([2]u32) = .new(alloc, .{ 4, 5 })?;
+    testing.expect_equal(total(&items), 1 + 'b' + 'c')?;
+    testing.expect_equal(total(&fixed), 9)?;
+
+    let text: Box([:0]u8) = alloc.dupeZ(u8, "hi")?;
+    testing.expect(@TypeOf(text.get()) == [:0]u8)?;
+    testing.expect_equal(text.get(), "hi")?;
 }
 
 test Box "takes a value built where it is, and gives it back" {

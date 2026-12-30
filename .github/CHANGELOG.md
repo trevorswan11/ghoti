@@ -2780,3 +2780,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Breaking: `AnyError` and `ErrorInfo` are std's own, so `builtin.AnyError` is gone. Use `std.AnyError`
 - Checked conversions through `std.TryFrom`: an integer to one that may not hold it (`u8.try_from(300)` is a `std.OutOfRange`), an integer to an enum (`Color.try_from(3)`, a `std.NoSuchVariant` where no variant has the value), and a slice to an array (`([4]u8).try_from(bytes)`, a `std.WrongLength`)
 - Breaking: `std.math.int_cast` is gone, for `T.try_from(x)`, and `std.io.Error.from_os(e)` is `std.io.Error.from(e)`. `?` turns a `std.os.Errno` into a `std.io.Error` on its own
+- A `for` walks an array or a slice behind a reference, so `for (r) |x|` works for a `&[4]u8` or a `&mut []u8`, and `|&mut x|` writes through a `&mut` (#1746)
+- A `mut?` result takes any view that may write, such as a `[]mut T` or `^mut T` field, and `self.items[..]` of an array field gives one. A view that only reads is still refused
+- `std.Box([]T)` has a `get()`, as every other box does. Its items are as writable as the box

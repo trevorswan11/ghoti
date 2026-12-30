@@ -1283,6 +1283,8 @@ class analyzer {
     [[nodiscard]] auto read_result(inst_id inst) -> result<void>;
     // What a `ret` of this function gives, none when that isn't known yet
     [[nodiscard]] auto returned_type() const -> stdx::option<types::type&>;
+    // Whether `value` can be given as a `mut?` `target`, as a slice or a pointer that writes can
+    [[nodiscard]] auto fits_poly(const operand& value, const types::type& target) -> bool;
     // The view that giving `value` as a `target` hands on, which one read through a reference is
     [[nodiscard]] auto viewed(const operand& value, const types::type& target)
         -> const types::type&;
