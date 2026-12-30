@@ -279,4 +279,16 @@ TEST_CASE("Memory is followed through closures, accessors and the value that hol
                  "see(m.items); };") == std::vector{error::BORROW_OUTLIVED});
 }
 
+TEST_CASE("What was read from a field ends with the memory it frees") {
+    const auto with{[](std::string_view body) {
+        return raised(fmt::format("const Held = struct<'r> {{ items: []'r mut u8, @[invalidates] "
+                                  "pub const f = fn(&mut self): u8 {{ {} }}; }};",
+                                  body));
+    }};
+    const auto ended{std::vector{error::BORROW_OUTLIVED}};
+    CHECK(with("let s = self.items; HEAP.free(self.items); return s[0];") == ended);
+    CHECK(with("let s = self.items; HEAP.free(s); return self.items[0];") == ended);
+    CHECK(with("let s = self.items; let n = s[0]; HEAP.free(self.items); return n;").empty());
+}
+
 } // namespace ghoti::tests

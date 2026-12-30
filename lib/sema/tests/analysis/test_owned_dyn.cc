@@ -147,6 +147,17 @@ TEST_CASE("An erased owner made of a value borrows what the value does (#1810)")
     CHECK(with("let mut s: KeptDyn(dyn Shape) = undefined; { let n: u32 = 3;"
                "s = .new(A, Square{ .side = n }); } return s.get().area();")
               .empty());
+
+    // Nor does it keep what a list held before it grew
+    constexpr std::string_view LIST{
+        "const List = struct { p: ^mut u32, pub const at = fn(&self): &u32 { return "
+        "@refFromPtr(self.p); };"
+        " @[invalidates] pub const push = fn(&mut self): void { _ = self; }; };"
+        "let mut x: u32 = 1; let mut l: List = .{ .p = ^mut x };"
+        "let s: KeptDyn(dyn Shape) = .new(A, View{ .side = l.at() });"};
+    CHECK(with(fmt::format("{} l.push(); return s.get().area();", LIST)) ==
+          std::vector{error::BORROW_OUTLIVED});
+    CHECK(with(fmt::format("{} let n = s.get().area(); l.push(); return n;", LIST)).empty());
 }
 
 } // namespace ghoti::tests

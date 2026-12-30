@@ -145,8 +145,9 @@ struct body_borrows {
         u32 from;
         u32 slot;
         u32 into;
-        // Whether it is of something inside what that borrow lends
+        // Whether it is of something inside what that borrow lends, and that was changed since
         bool behind{false};
+        bool stale{false};
 
         [[nodiscard]] auto operator==(const moving&) const noexcept -> bool = default;
     };
@@ -217,10 +218,19 @@ struct body_borrows {
         [[nodiscard]] auto operator==(const shuffling&) const noexcept -> bool = default;
     };
 
-    // What is read by one borrow after a change by another, each a parameter and its slot
+    // A field of what a parameter's borrow leads to, by the parameter and the slot of the borrow
+    struct lent_part {
+        u32                           param;
+        u32                           slot;
+        std::vector<std::string_view> field{};
+
+        [[nodiscard]] auto operator<=>(const lent_part&) const = default;
+    };
+
+    // What is read by one borrow after a change by another
     struct crossing {
-        std::pair<u32, u32> read;
-        std::pair<u32, u32> changed;
+        lent_part read;
+        lent_part changed;
 
         [[nodiscard]] auto operator==(const crossing&) const noexcept -> bool = default;
     };

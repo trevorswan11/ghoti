@@ -1404,9 +1404,10 @@ class definedness {
     auto check_implicit_reads() -> void {
         for (usize i{0}; i < a_.implicit_reads_.size(); ++i) {
             const auto [at, type]{a_.implicit_reads_[i]};
-            const bool again{
-                std::ranges::any_of(gsl::span{a_.implicit_reads_}.first(i),
-                                    [&](const auto& before) { return same_node(before.at, at); })};
+            const bool again{std::ranges::any_of(
+                gsl::span{a_.implicit_reads_}.first(i), [&](const auto& before) {
+                    return same_node(before.at, at) && move_only_type(*before.type);
+                })};
             if (!again && move_only_type(*type)) { report_copy(at, ref{}, *type, {}); }
         }
     }

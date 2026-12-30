@@ -755,6 +755,7 @@ class compilation {
     [[nodiscard]] auto warning_count() const noexcept -> usize { return warnings_.size(); }
     // Whether a speculative attempt is in progress, which never builds a compile-time closure
     [[nodiscard]] auto speculating() const noexcept -> bool { return speculating_ > 0; }
+    [[nodiscard]] auto speculations() const noexcept -> u32 { return speculating_; }
     // Whether the evaluation stands in for code that runs later, so must answer as that would
     [[nodiscard]] auto folds_for_runtime() const noexcept -> bool { return folds_for_runtime_; }
     [[nodiscard]] auto folding_scope(bool for_runtime) {
