@@ -332,6 +332,7 @@ class definedness {
             note_released_items(body);
         }
         note_deferred_waits(body);
+        check_implicit_reads();
         if (tracked_.empty() && !copies_matter_ && a_.drop_sites_.empty()) { return; }
         const auto reported{a_.comp_.report_count()};
         DISCARD(walk(body, at_entry()));
@@ -1399,12 +1400,31 @@ class definedness {
         copy_of(at, from, *a_.type_owned(value), std::move(fixes));
     }
 
+    // A `&T` given where a move-only `T` is wanted copies it out of where it stays
+    auto check_implicit_reads() -> void {
+        for (usize i{0}; i < a_.implicit_reads_.size(); ++i) {
+            const auto [at, type]{a_.implicit_reads_[i]};
+            const bool again{
+                std::ranges::any_of(gsl::span{a_.implicit_reads_}.first(i),
+                                    [&](const auto& before) { return same_node(before.at, at); })};
+            if (!again && move_only_type(*type)) { report_copy(at, ref{}, *type, {}); }
+        }
+    }
+
     // Reports a copy of a move-only `type`, read from `from`, at `at`
     auto
     copy_of(inst_id at, ref from, const types::type& type, std::vector<diagnostic_fix> fixes = {})
         -> void {
+        if (reported_.insert(at).second) {
+            report_copy(mod_.src_of(at), from, type, std::move(fixes));
+        }
+    }
+    auto report_copy(const source&               at,
+                     ref                         from,
+                     const types::type&          type,
+                     std::vector<diagnostic_fix> fixes) -> void {
         // The prelude is what hands values on for the rest, as `std.mem.replace` does
-        if (a_.comp_.is_prelude_source(a_.u_) || !reported_.insert(at).second) { return; }
+        if (a_.comp_.is_prelude_source(a_.u_)) { return; }
         const auto& ctx{a_.comp_.ctx()};
         const auto  shown{ctx.type_display_name(type)};
         const auto  path{types::move_only_path(marked_, type)};
@@ -1450,7 +1470,7 @@ class definedness {
                                     generic,
                                     shown,
                                     bound),
-                mod_.src_of(at),
+                at,
                 std::string{"builtin.Copy"}));
             return;
         }
@@ -1480,20 +1500,15 @@ class definedness {
                     *made->u, made->src, sema::error::MOVE_ONLY_COPY, COPY_MADE_HERE)) {
                 return;
             }
-            DISCARD(a_.comp_.report(
-                *made->u,
-                made->src,
-                sema::error::MOVE_ONLY_COPY,
-                message,
-                a_.comp_.located_note(a_.u_, mod_.src_of(at), std::string{COPY_MADE_HERE})));
+            DISCARD(a_.comp_.report(*made->u,
+                                    made->src,
+                                    sema::error::MOVE_ONLY_COPY,
+                                    message,
+                                    a_.comp_.located_note(a_.u_, at, std::string{COPY_MADE_HERE})));
             return;
         }
-        DISCARD(a_.comp_.report(a_.u_,
-                                mod_.src_of(at),
-                                sema::error::MOVE_ONLY_COPY,
-                                message,
-                                stdx::none,
-                                std::move(fixes)));
+        DISCARD(a_.comp_.report(
+            a_.u_, at, sema::error::MOVE_ONLY_COPY, message, stdx::none, std::move(fixes)));
     }
 
     [[nodiscard]] auto name_of(usize binding) const -> std::string_view {

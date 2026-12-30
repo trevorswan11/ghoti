@@ -1,7 +1,13 @@
+#include <string_view>
+
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 
@@ -118,6 +124,39 @@ TEST_CASE("Two module-level types that use one blanket impl get methods of their
             return a.twice() + b.twice();
         };
     )") == 2 + 204);
+}
+
+TEST_CASE("A move-only value isn't copied out of a reference given in its place (#1809)") {
+    const std::string_view use{GENERATE("let x: Own = r; _ = x;",
+                                        "l = r;",
+                                        "let q = &mut l; q = r;",
+                                        "let q = &mut l; *q = r;",
+                                        "eat(r);",
+                                        "_ = give(r);",
+                                        "let h: Hold = .{ .own = r }; _ = h;",
+                                        "let mut h: Hold = .{ .own = .{ .n = 1 } }; h.own = r;",
+                                        "let xs = [_]Own{ r }; _ = xs;",
+                                        "let mut f: Far = .{ .own = &mut l }; f.set(r);")};
+    CAPTURE(use);
+    const auto program{[&](std::string_view mark) {
+        return fmt::format(R"(
+            {} const Own = struct {{ n: i32 }};
+            const Hold = struct {{ own: Own }};
+            const Far = struct<'r> {{ own: &'r mut Own,
+                const set = fn(&mut self, to: &mut Own): void {{ self.own = to; }}; }};
+            const eat = fn(x: Own): void {{ _ = x; }};
+            const give = fn(x: &mut Own): Own {{ return x; }};
+            pub const main = fn(): i32 {{
+                let mut l: Own = .{{ .n = 1 }}; let mut m: Own = .{{ .n = 2 }}; let r = &mut m;
+                _ = &mut l; {} return 7;
+            }};
+        )",
+                           mark,
+                           use);
+    }};
+    CHECK(helpers::raised(program("@[move_only]"), sema::error::MOVE_ONLY_COPY));
+    // Any other is copied as ever
+    CHECK(helpers::compile_and_run(program("")) == 7);
 }
 
 } // namespace ghoti::tests

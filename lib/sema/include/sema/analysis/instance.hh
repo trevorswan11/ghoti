@@ -145,6 +145,8 @@ struct body_borrows {
         u32 from;
         u32 slot;
         u32 into;
+        // Whether it is of something inside what that borrow lends
+        bool behind{false};
 
         [[nodiscard]] auto operator==(const moving&) const noexcept -> bool = default;
     };
@@ -206,6 +208,14 @@ struct body_borrows {
     // A field of what a parameter lends, by the parameter
     using lent_field = std::pair<u32, std::vector<std::string_view>>;
 
+    // What is read by one borrow after a change by another, each a parameter and its slot
+    struct crossing {
+        std::pair<u32, u32> read;
+        std::pair<u32, u32> changed;
+
+        [[nodiscard]] auto operator==(const crossing&) const noexcept -> bool = default;
+    };
+
     // That a parameter was a success or `true`, or else the reverse, where the result is `where`
     struct telling {
         u32  param;
@@ -239,6 +249,7 @@ struct body_borrows {
     // Those left holding what the body then changed, and those given what another field held
     std::vector<lent_field> stale;
     std::vector<lent_field> shuffled;
+    std::vector<crossing>   crossings;
     std::vector<telling>    told;
 };
 

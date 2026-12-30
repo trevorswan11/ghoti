@@ -122,4 +122,31 @@ TEST_CASE("`@valueTable` reads the vtable of a `dyn` alone") {
           std::vector{error::TYPE_MISMATCH});
 }
 
+TEST_CASE("An erased owner made of a value borrows what the value does (#1810)") {
+    // It keeps its allocator, and finds the value by a raw pointer that says nothing of it
+    constexpr std::string_view KEPT{R"(
+        @[allocator] const Alloc = struct<'r> { at: ^mut opaque };
+        @[move_only] const KeptDyn = fn(comptime D: type): type { return struct {
+            ptr: ^mut D, from: Alloc<'self>,
+            const Self = @This();
+            pub const new = fn(from: Alloc, value: auto): Self {
+                let mut own = move value; return .{ .ptr = ^mut own, .from = from }; };
+            pub const get = fn(&self): &D { return @refFromPtr(self.ptr); };
+        }; };
+        const A: Alloc = .{ .at = nullptr };
+    )"};
+    const auto                 with{[&](std::string_view body) {
+        return raised(fmt::format("{} pub const run = fn(): u32 {{ {} }};", KEPT, body));
+    }};
+    CHECK(with("let mut s: KeptDyn(dyn Shape) = undefined; { let n: u32 = 3;"
+               "s = .new(A, View{ .side = &n }); } return s.get().area();") ==
+          std::vector{error::BORROW_OUTLIVED});
+    CHECK(with("let n: u32 = 3; let s: KeptDyn(dyn Shape) = .new(A, View{ .side = &n });"
+               "return s.get().area();")
+              .empty());
+    CHECK(with("let mut s: KeptDyn(dyn Shape) = undefined; { let n: u32 = 3;"
+               "s = .new(A, Square{ .side = n }); } return s.get().area();")
+              .empty());
+}
+
 } // namespace ghoti::tests
