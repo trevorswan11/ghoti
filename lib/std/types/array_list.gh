@@ -801,6 +801,36 @@ test ArrayList "clones items that borrow by its own method, but not as a `Clone`
     comptime testing.expect(!@implements(ArrayList([]u8), std.Clone))?;
 }
 
+test ArrayList "ends what another value borrowed from it as that value grows it" {
+    const Log = struct<'r> {
+        lines: &'r mut ArrayList(u8),
+
+        const last = fn(&self): &u8 {
+            return &self.lines.items[self.lines.items.len - 1];
+        };
+
+        const add = fn(&mut self, line: u8): void {
+            self.lines.push(line).unwrap();
+        };
+    };
+
+    let mut lines: ArrayList(u8) = .new(testing.allocator);
+    let mut log: Log = .{ .lines = &mut lines };
+    log.add(1);
+    testing.expect_equal(*log.last(), 1)?;
+    testing.expect_equal(
+        @compileErrors({
+            let mut kept_lines: ArrayList(u8) = .new(testing.allocator);
+            let mut keeping: Log = .{ .lines = &mut kept_lines };
+            keeping.add(1);
+            let kept = keeping.last();
+            keeping.add(2);
+            _ = *kept == 1;
+        }),
+        &.{ .borrow_outlived },
+    )?;
+}
+
 test ArrayList "ends what was borrowed from its items as it grows" {
     testing.expect_equal(
         @compileErrors({

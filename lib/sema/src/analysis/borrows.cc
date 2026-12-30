@@ -5199,6 +5199,9 @@ class borrow_check {
         // What a borrow of an argument may give, which is something the argument holds
         std::vector<std::vector<std::pair<gsl::not_null<const types::type*>, loan_set>>> inside(
             sig.regions.size());
+        // What lies behind the borrows an argument holds, which any of those may have led to
+        std::vector<std::vector<std::pair<gsl::not_null<const types::type*>, loan_set>>> beyond(
+            sig.regions.size());
         std::vector<std::tuple<u32, usize, lent_place>> given_places;
         for (usize i{0}; i < args.size(); ++i) {
             const auto& param{sig.params[i]};
@@ -5221,6 +5224,7 @@ class borrow_check {
                                 args[i].written.value_or(a_.src_of(inst)));
                 }
             }
+            if (!own) { add_beyond(inst, i, param, laid, beyond); }
             const auto reached{param.type && args[i].at ? types::pointee_of(*param.type)
                                                         : stdx::option<const types::type&>{}};
             if (own || !reached || param.type->get_kind() != types::type_kind::REFERENCE ||
@@ -5274,8 +5278,14 @@ class borrow_check {
             slot_loans kept;
             for (usize s{1}; s < param.regions.size(); ++s) {
                 kept.emplace_back(reaching(param.regions[s], param.slots[s]));
-                add_loans(kept.back(), held_inside(sig, inside, param.regions[s], [](const auto&) {
-                              return false;
+                const auto any{[](const auto&) { return false; }};
+                add_loans(kept.back(), held_inside(sig, inside, param.regions[s], any));
+                if (s - 1 >= slot_count(*p.type) || !regions_.leads_inside(*p.type, s - 1)) {
+                    continue;
+                }
+                add_loans(kept.back(),
+                          held_inside(sig, beyond, param.regions[s], [&](const types::type& type) {
+                              return regions_.refers_to(*p.type, s - 1, type);
                           }));
             }
             if (kept.size() != slot_count(*p.type)) { continue; }
@@ -5329,14 +5339,63 @@ class borrow_check {
                 }};
                 const auto part{to ? picked(region, s, *to) : stdx::none};
                 add_loans(slot, part ? *part : held_inside(sig, inside, region, whole));
+                if (given && s < slot_count(*given) && regions_.leads_inside(*given, s)) {
+                    add_loans(slot, held_inside(sig, beyond, region, whole));
+                }
             }
             if (what == kind::STATIC && to && sig.result_slots[s].is_mutable) {
                 add_loans(slot, {static_loan(inst, static_cast<u32>(s), *to)});
             }
-            if (what == kind::UNWRITTEN || what == kind::LOST) { add_loans(slot, captured); }
+            if (what == kind::UNWRITTEN || what == kind::LOST) {
+                add_loans(slot, captured);
+                if (given && s < slot_count(*given) && regions_.leads_inside(*given, s)) {
+                    add_loans(slot, within_captured(inst, captured, *given, s));
+                }
+            }
             if (what == kind::ORIGIN) { add_loans(slot, sources_in(captured)); }
         }
         return result;
+    }
+
+    // What slot `slot` of `given` may borrow inside what a closure `captured`
+    [[nodiscard]] auto
+    within_captured(inst_id inst, const loan_set& captured, const types::type& given, usize slot)
+        -> loan_set {
+        constexpr u32 CAPTURED_PART{1U << 14U};
+        loan_set      out;
+        for (const auto id : captured) {
+            const auto held{loans_[id]};
+            if (held.contents || !held.type || !may_own(*held.type)) { continue; }
+            if (regions_.refers_to(given, slot, *held.type)) { continue; }
+            const lent_place at{
+                .type = held.type.get(), .bases = {held.of}, .through = held.through};
+            add_loans(out, contents_loan(at, inst, CAPTURED_PART | static_cast<u32>(slot), false));
+        }
+        return out;
+    }
+
+    // Adds what lies in what the `i`th argument's borrows lend, under each region that reaches it
+    template <typename Param, typename Beyond>
+    auto
+    add_beyond(inst_id inst, usize i, const Param& param, const slot_loans& laid, Beyond& beyond)
+        -> void {
+        constexpr u32 HELD_PART{1U << 15U};
+        // A borrow given as the argument itself is read where it leads already
+        const bool lent{param.type && types::pointee_of(*param.type)};
+        for (usize s{lent ? 1UZ : 0UZ}; s < param.regions.size() && s < laid.size(); ++s) {
+            const auto part{HELD_PART | static_cast<u32>((s << 8U) | i)};
+            for (const auto id : loan_set{laid[s]}) {
+                const auto held{loans_[id]};
+                if (held.contents || !held.type || !may_own(*held.type)) { continue; }
+                const auto loans{contents_loan(
+                    {.type = held.type.get(), .bases = {held.of}, .through = held.through},
+                    inst,
+                    part,
+                    false)};
+                beyond[param.regions[s]].emplace_back(held.type.get(), loans);
+                if (lent) { beyond[param.regions.front()].emplace_back(held.type.get(), loans); }
+            }
+        }
     }
 
     // A borrow to write of something that lasts as long as the program, whatever it is
