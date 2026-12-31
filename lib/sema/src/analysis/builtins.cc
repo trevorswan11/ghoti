@@ -1376,23 +1376,7 @@ auto analyzer::builtin_field(gsl::span<const ref> args, const source& src) -> re
         const auto at{field.as_opt<comptime_place>()};
         return at ? load_comptime(*at) : field;
     }
-    auto value{TRY(field_value(args[0], field_name, src, false))};
-
-    // On a type it reads only static data, never a method to bind
-    const auto owner{comptime_value(TRY(resolve(args[0], src)))};
-    if (owner && comp_.constants().is_type(*owner) &&
-        (value.is<function_ref>() || value.is<generic_ref>())) {
-        return comp_.report(
-            u_,
-            src,
-            sema::error::FIELD_NOT_FOUND,
-            fmt::format("@field: '{}' has no static data member named '{}' (methods and bound "
-                        "access are not supported)",
-                        comp_.ctx().type_display_name(comp_.constants().type_at(*owner)),
-                        field_name));
-    }
-
-    return value;
+    return field_value(args[0], field_name, src, false);
 }
 
 auto analyzer::field_name_arg(ref arg, const source& src) -> result<stdx::option<std::string>> {

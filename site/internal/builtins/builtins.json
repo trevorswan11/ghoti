@@ -277,7 +277,8 @@
                             "name": "@field",
                             "signature": "@field(value: auto, comptime name: []u8): auto",
                             "doc": [
-                                "Accesses the field of `value` called `name`."
+                                "Accesses the field of `value` called `name`. Of a type, it is the constant or the function that the type declares, as `T.name` is.",
+                                "`std.meta.fields(T)` gives each field of a type with its name, its type and a `get(&value)`."
                             ]
                         },
                         {

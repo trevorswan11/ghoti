@@ -2855,3 +2855,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: what a function kept in a field gives was taken to borrow all that the field's owner does
 - `it.rev()` walks an iterator from its end, for those that are the new `std.BackIterator`: over slices, lists and boxes, and what `map`, `filter`, `zip`, `enumerate`, `take`, `chain`, `flat_map` and most others make of them (#1824)
 - `std.mem.split`, `split_once`, `lines` and `windows`. `split` is `tokenize` with the empty parts kept
+- `std.mem.write_int`, which writes what `read_int` reads, and `reverse`, `rotate`, `concat`, `zeroes`, `index_of_min` and `index_of_max` (#294)
+- `std.meta.fields(T)` gives a type for each field, to walk a value with: `unroll for (std.meta.fields(T)) |f| { use(f.name, f.get(&value)); }`. `std.meta.active(&u, f)` calls `f` with the variant a union holds
+- `std.meta.is_int`, `is_float`, `is_number`, `is_signed`, `bits_of`, `field_names` and `has_method`
+- `@field(T, "name")` gives a function that `T` declares too, as `T.name` does
