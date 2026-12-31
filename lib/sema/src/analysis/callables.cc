@@ -19,6 +19,7 @@
 #include "ast/id.hh"
 #include "bounds.hh"
 #include "calls.hh"
+#include "default_args.hh"
 #include "entry.hh"
 #include "generics.hh"
 #include "gir/const_value.hh"
@@ -1170,6 +1171,13 @@ auto callables::call_closure(const operand&       callee,
                              gsl::span<const ref> args,
                              const source&        src) -> result<operand> {
     TRY(a_.require_runtime(src));
+    const bool hidden{std::exchange(a_.defaults_hidden_, false)};
+    if (!hidden && args.size() < body.params.size()) {
+        if (const auto helper{
+                TRY(comp::default_args{a_.comp_}.helper_for(body, args.size(), a_.u_, src))}) {
+            return call_closure(callee, *helper, args, src);
+        }
+    }
     if (args.size() != body.params.size()) {
         return a_.comp_.report(
             a_.u_,

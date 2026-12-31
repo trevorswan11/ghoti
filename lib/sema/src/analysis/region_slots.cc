@@ -2149,48 +2149,6 @@ auto region_slots::lent_per_call(const instance&                                
     return out;
 }
 
-auto region_slots::defaults_read(const instance& wrapper) -> std::vector<std::vector<usize>> {
-    std::vector<std::vector<usize>> out;
-    const auto&                     m{*wrapper.owner->uir};
-    const auto                      written{func_of(m, wrapper.func)};
-    std::vector<inst_id>            pending;
-    record_reader                   rec{m, m.data_of(wrapper.func).pl.extra};
-    rec.skip_body().skip_body();
-    const auto body{rec.body_field()};
-    pending.assign(body.begin(), body.end());
-    // All it does is call the function, last
-    for (ankerl::unordered_dense::set<inst_id> seen; !pending.empty();) {
-        const auto at{pending.back()};
-        pending.pop_back();
-        if (!seen.insert(at).second) { continue; }
-        const auto t{m.tag_of(at)};
-        if (t == tag::call || t == tag::field_call) {
-            record_reader call{m, m.data_of(at).pl.extra};
-            const auto    object{call.ref_field()};
-            if (t == tag::field_call) {
-                call.skip_str().skip_u32();
-                out.emplace_back(object && as_inst(*object)
-                                     ? params_read(m, *as_inst(*object), written.params)
-                                     : std::vector<usize>{});
-            }
-            call.skip_ref();
-            for (const auto arg : call.refs_field()) {
-                out.emplace_back(as_inst(arg) ? params_read(m, *as_inst(arg), written.params)
-                                              : std::vector<usize>{});
-            }
-            return out;
-        }
-        uir::each_operand(
-            m,
-            at,
-            [&](ref r) {
-                if (const auto inst{as_inst(r)}) { pending.emplace_back(*inst); }
-            },
-            [](auto) {});
-    }
-    return out;
-}
-
 auto region_slots::check_later(given_function given) -> void {
     c_.given_functions_.emplace_back(std::move(given));
 }

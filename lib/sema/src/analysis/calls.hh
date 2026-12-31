@@ -26,8 +26,7 @@ class calls {
 
     explicit calls(analyzer& a) noexcept : a_{a} {}
 
-    // The values of the defaults that a call of `target` with `given` arguments, its receiver
-    // among them, leaves off, none unless each is a literal
+    // The defaults that a call with `given` arguments leaves off, none unless each is a literal
     [[nodiscard]] auto literal_defaults(instance& target, usize given)
         -> result<std::vector<operand>>;
     // Runs `call` the way a `@call` modifier asks

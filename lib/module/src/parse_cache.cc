@@ -22,7 +22,7 @@ auto parse_source(const source_file& source, ast::AST& ast, ghoti::arena& arena,
     -> syntax::diagnostics {
     PROFILE_FUNCTION();
     ast::parser p{source};
-    p.enable_default_wrappers();
+    p.enable_desugaring();
     if (recover) { p.enable_recovery(); }
     return p.consume(ast, arena);
 }

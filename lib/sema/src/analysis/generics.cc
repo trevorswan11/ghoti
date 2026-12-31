@@ -1270,8 +1270,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             }
             std::string note{"required by this bound"};
             if (failed->close) { note = fmt::format("{}; {}", note, *failed->close); }
-            // A default wrapper calls for whoever left the defaults off, where the call is written
-            const bool  stands_in{fn_ && fn_->made_at && is_default_wrapper(*fn_)};
+            // A default helper calls for whoever left the defaults off, where the call is written
+            const bool  stands_in{fn_ && fn_->made_at && is_default_helper(*fn_)};
             const auto& written{stands_in ? *fn_->made_at->u : u_};
             return comp_.report(written,
                                 stands_in ? fn_->made_at->src : src,
@@ -1661,8 +1661,7 @@ auto analyzer::call_generic(generic_fn&                     g,
         p.skip_str().skip_body().skip_body();
         return (p.u32_field() & flags::PARAM_PACK) != 0;
     })};
-    // A call leaving trailing defaulted arguments off goes to the declaration's wrapper for them
-    const bool has_self{std::ranges::any_of(params, [&](inst_id param) {
+    const bool    has_self{std::ranges::any_of(params, [&](inst_id param) {
         record_reader p{m, m.data_of(param).pl.extra};
         p.skip_str().skip_body().skip_body();
         return (p.u32_field() & flags::PARAM_SELF) != 0;
@@ -1684,33 +1683,13 @@ auto analyzer::call_generic(generic_fn&                     g,
         }
     }
     const bool left_off{has_pack ? args.size() + 1 < param_count : args.size() < param_count};
-    // A capturing one is called with its environment, which a helper has no way to be given
     const bool known{left_off && settles_defaults(m, g.func, args.size())};
-    const bool runs{left_off && !known && !g.env && fills_defaults(m, g.func, args.size())};
+    const bool runs{left_off && !known && fills_defaults(m, g.func, args.size())};
     const bool settled{known || runs};
     const auto listed_first{args.size()};
     if (settled && asks_its_place(m, g.func, args.size())) {
         default_place_.emplace(TRY(entry{*this}.call_location(src)));
     }
-    if (left_off && !settled) {
-        const auto written{args.size() - (has_self && !args.empty() ? 1 : 0)};
-        if (const auto wrapper{
-                TRY(decls{*this}.default_wrapper(*g.owner, g.decl, written, g.scope, src))}) {
-            receiver_first_ = receiver;
-            if (const auto other{wrapper->as_opt<generic_ref>()}) {
-                return call_generic(*other->fn, std::move(args), src, callee_src, env);
-            }
-
-            if (const auto fn{wrapper->as_opt<function_ref>()}) {
-                std::vector<operand> values;
-                values.reserve(args.size());
-                for (auto& arg : args) { values.emplace_back(std::move(arg.value)); }
-                return call_following_poly(*fn->fn, std::move(values), src, false);
-            }
-            receiver_first_ = false;
-        }
-    }
-
     if (!settled && (has_pack ? args.size() + 1 < param_count : args.size() != param_count)) {
         // One called through its type without its receiver needs that as well
         auto       count{counted_arguments(m, g.func)};
@@ -1744,7 +1723,7 @@ auto analyzer::call_generic(generic_fn&                     g,
                             type_of(args[i].value).get_kind() != types::type_kind::REFERENCE};
             if (lent) { note_borrowed_argument(*args[i].written); }
         }
-        if (runs || ast::wrapped_name(g.name)) {
+        if (runs) {
             auto& returned{*binding.return_type};
             auto& made{*TRY(comp::generics{comp_}.instance_for(g, std::move(binding)))};
             auto& follows{

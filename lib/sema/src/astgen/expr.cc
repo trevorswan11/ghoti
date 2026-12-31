@@ -230,19 +230,7 @@ auto generator::primitive_named(std::string_view name, token_type_t type, source
     return stdx::none;
 }
 
-auto generator::synthesized_location(const ast::decl_stmt& decl) const
-    -> stdx::option<source_location> {
-    if (!decl.is_synthesized || !ast::wrapped_name(name_of(decl.name))) { return stdx::none; }
-    return location_of(decl.name);
-}
-
-auto generator::is_synthesized_name(const source& at) const -> bool {
-    return synthesized_at_ &&
-           at.visit([&](auto id) { return ast_.location_of(id) == *synthesized_at_; });
-}
-
 auto generator::note_name(const source& use, const binding& b) -> void {
-    if (is_synthesized_name(use)) { return; }
     if (b.kind == binding_kind::DECL) {
         const auto node{out_.decl_at(*b.decl).node};
         if (!node) { return; }
@@ -261,7 +249,6 @@ auto generator::note_name(const source& use, const binding& b) -> void {
 }
 
 auto generator::note_declared(ast::node_id name) -> void {
-    if (is_synthesized_name(name)) { return; }
     names_.emplace_back(name_use{.use = source{name}, .name = stdx::none});
 }
 
@@ -776,11 +763,7 @@ auto generator::unregioned_call(const source& src, const ast::call_expr& node) -
         }
         return called;
     }
-    // A call leaving a local function's defaults off goes to the wrapper declared beside it
-    const auto wrapper{local_default_wrapper(node)};
-    const auto function{wrapper
-                            ? identifier(callee, location_of(callee), *wrapper, use::VALUE).value
-                            : unregioned_expr(node.function)};
+    const auto function{unregioned_expr(node.function)};
     auto [args, mask]{call_args(node)};
     return add_pl(
         tag::call,
@@ -790,27 +773,6 @@ auto generator::unregioned_call(const source& src, const ast::call_expr& node) -
 
 auto generator::lower_node(ast::node_id id, const ast::call_expr& node) -> ref {
     return call(id, location_of(id), node);
-}
-
-auto generator::local_default_wrapper(const ast::call_expr& node)
-    -> stdx::option<std::string_view> {
-    const auto ident{ast_.get_as_opt<ast::identifier_expr>(node.function)};
-    if (!ident || std::ranges::contains(node.pack_expansions, true)) { return stdx::none; }
-
-    // A module-level function's wrapper is Sema's to find, through its declaration
-    const auto local{lookup(ident->name)};
-    const auto fn{local.as_opt<lookup_hit>()};
-    if (!fn || fn->found.kind == binding_kind::DECL) { return stdx::none; }
-
-    const auto name{ast::default_wrapper_name(ident->name, node.arguments.size())};
-    const auto found{lookup(name)};
-    const auto wrapper{found.as_opt<lookup_hit>()};
-    if (!wrapper || wrapper->found.kind == binding_kind::DECL ||
-        wrapper->crossed.size() != fn->crossed.size()) {
-        return stdx::none;
-    }
-
-    return wrapper->found.name;
 }
 
 auto generator::builtin_call(const source&         src,

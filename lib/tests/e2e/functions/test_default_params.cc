@@ -433,4 +433,84 @@ TEST_CASE("A pattern's default settles before one that runs code reads it") {
     CHECK(helpers::compile_and_run(SOURCE) == 43);
 }
 
+TEST_CASE("An interface's defaults run code for an impl, a bound and a `dyn`") {
+    constexpr std::string_view DECLS{R"(
+        const twice = fn(n: i32): i32 { return n * 2; };
+        let mut log: i32 = 0;
+        const T = struct { d: i32 };
+        impl builtin.Drop for T {
+            pub const drop = fn(&mut self): void { log = log * 10 + self.d; };
+        }
+        const make = fn(d: i32): T { return .{ .d = d }; };
+        const I = interface {
+            pub const m = fn(&self, a: i32, b: i32 = twice(a), c: i32 = 1): i32;
+            pub const own = fn(&self, a: i32, b: i32 = self.m(a)): i32 { return a + b; };
+            pub const t = fn(&self, a: i32, t: &T = &make(4)): i32;
+            pub const grow = fn(&mut self, by: i32 = twice(2)): void;
+        };
+        const S = struct { k: i32 };
+        impl I for S {
+            pub const m = fn(&self, a: i32, b: i32, c: i32): i32 { return self.k + a + b * c; };
+            pub const t = fn(&self, a: i32, t: &T): i32 { log = log * 10 + a; return t.d; };
+            pub const grow = fn(&mut self, by: i32): void { self.k += by; };
+        }
+        const J = interface : I {};
+        impl J for S {}
+        const bound = fn(s: &impl I): i32 { return s.m(2); };
+        const folded = fn(): i32 {
+            let s: S = .{ .k = 3 };
+            let d: &dyn I = &s;
+            return d.m(2);
+        };
+        const FOLDED: i32 = folded();
+    )"};
+    const auto [body, gives]{GENERATE(table<std::string_view, u32>({
+        {"return s.m(2);", 9},
+        {"return I.m(&s, 2);", 9},
+        {"return bound(&s);", 9},
+        {"let d: &dyn I = &s; return d.m(2);", 9},
+        {"let d: &dyn J = &s; return d.m(2);", 9},
+        {"return FOLDED;", 9},
+        {"return s.own(2);", 11},
+        {"let d: &dyn I = &s; return d.own(2);", 11},
+        {"_ = s.t(1); return log;", 14},
+        {"let d: &dyn I = &s; let n = d.t(1); return log * 10 + n;", 144},
+        {"s.grow(); return s.k;", 7},
+        {"{ let d: &mut dyn I = &mut s; d.grow(); } return s.k;", 7},
+    }))};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(fmt::format(
+              "{}\npub const main = fn(): i32 {{ let mut s: S = .{{ .k = 3 }}; _ = &mut s; {} }};",
+              DECLS,
+              body)) == gives);
+}
+
+TEST_CASE("A closure's defaults read what it captured") {
+    const auto [body, gives]{GENERATE(table<std::string_view, u32>({
+        {"let f = fn(a: i32, b: i32 = k): i32 |k| { return a + b; }; return f(1) * 10 + f(1, 2);",
+         63},
+        {"let f = fn(a: i32, b: i32 = 7): i32 |k| { return a + b + k; }; return f(1);", 13},
+        {"let f = fn(a: auto, b: i32 = twice(k)): i32 |k| { _ = a; return b; }; return f(1u8);",
+         10},
+        {"const f = fn(a: i32, b: i32 = twice(a)): i32 { return a + b; }; return f(3);", 9},
+    }))};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(
+              fmt::format("const twice = fn(n: i32): i32 {{ return n * 2; }};\n"
+                          "pub const main = fn(): i32 {{ let mut k: i32 = 5; _ = &mut k; {} }};",
+                          body)) == gives);
+}
+
+TEST_CASE("A wrong default is reported where it is written, and by no made-up name") {
+    helpers::expect_diagnostics("const f = fn(a: i32, b: i32 = true): i32 { return a + b; };\n"
+                                "pub const main = fn(): i32 { return f(1, 2); };\n",
+                                sema::diagnostic{sema::error::TYPE_MISMATCH, std::pair{0UZ, 30UZ}});
+
+    const auto argument{helpers::analysis_diagnostics(
+        "const f = fn(a: i32, b: i32 = 1 + 1): i32 { return a + b; };\n"
+        "pub const main = fn(): i32 { return f(true); };\n")};
+    REQUIRE(argument.errors.size() == 1);
+    CHECK(UNWRAP(argument.errors[0].get_message()).contains("in call to 'f' ("));
+}
+
 } // namespace ghoti::tests

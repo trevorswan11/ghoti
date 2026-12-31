@@ -816,13 +816,13 @@ class analyzer {
                                            types::type&     iface,
                                            std::string_view name,
                                            const source&    src) -> result<operand>;
-    // The interface wrapper an impl inherits for a call of `name`, `called`, leaving defaults off
-    [[nodiscard]] auto interface_wrapper(types::type&               owner,
-                                         std::string_view           name,
-                                         usize                      written,
-                                         const instance&            called,
-                                         const source&              src,
-                                         stdx::option<types::type&> through = {})
+    // What a call of the impl's method `called` goes to for its interface's defaults
+    [[nodiscard]] auto interface_helper(types::type&               owner,
+                                        std::string_view           name,
+                                        usize                      written,
+                                        const instance&            called,
+                                        const source&              src,
+                                        stdx::option<types::type&> through = {})
         -> result<stdx::option<instance&>>;
 
     [[nodiscard]] auto analyze_nominal_decl(inst_id inst, types::type_kind kind) -> result<operand>;
@@ -1902,6 +1902,10 @@ class analyzer {
     bool hintless_body_{false};
     // The next call goes through a local binding, which takes no declaration's defaults
     bool defaults_hidden_{false};
+    // The helper that each call through a `dyn` which leaves defaults off goes to
+    ankerl::unordered_dense::map<inst_id, gsl::not_null<instance*>> dyn_helpers_;
+    // What the closure being analyzed captured, as its body is given it
+    stdx::option<gir::value> own_env_{};
     // Where the call being bound is, which `@src()` as a `comptime` default gives
     stdx::option<operand> default_place_{};
     // A `@[track_caller]` body's caller location, which `@src()` and the test builtins report

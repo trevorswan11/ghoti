@@ -14,6 +14,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "arguments.hh"
 #include "ast/id.hh"
 #include "bounded_bodies.hh"
 #include "calls.hh"
@@ -64,7 +65,7 @@ auto left_out::waits(generic_fn&                     g,
     const auto fits{[&](usize count) -> result<bool> {
         if (shape.has_pack ? count + 1 >= total : count == total) { return true; }
         if (count >= total) { return false; }
-        return TRY(decls{a_}.default_wrapper(*g.owner, g.decl, count, g.scope, src)).has_value();
+        return fills_defaults(*g.owner->uir, g.func, count + self);
     }};
 
     // A first argument that is a type was written for the first parameter, when that takes one

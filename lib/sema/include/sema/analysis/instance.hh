@@ -325,10 +325,13 @@ struct instance;
 
 // A call that leaves defaults off, by the function and how many of its parameters it gives
 struct default_fill {
-    gsl::not_null<instance*> target;
-    usize                    given;
+    // None for a `dyn`'s method, which only its vtable knows
+    stdx::option<instance&> target{};
+    usize                   given;
     // Whether the default of each one left off borrows what it made, once its body is analyzed
     std::vector<bool> borrows_own{};
+    // The method called through a `dyn`
+    std::string_view method{};
 };
 
 // A function's signature, and the GIR function its body is analyzed into
@@ -396,7 +399,7 @@ struct instance {
     bool sealed{false};
     // A `gen fn`'s, whose call makes its frame
     stdx::option<generator_info&> generator{};
-    // What the wrapper of a function with defaults calls
+    // What a function made for the calls that leave defaults off calls
     stdx::option<instance&> wraps{};
     // What it runs defaults for, when it is made for the calls that leave some off
     stdx::option<default_fill> fills{};

@@ -1529,7 +1529,6 @@ auto function_expr::parse(ast::parser& parser, bool is_extern)
     PROFILE_FINE_FUNCTION();
     const auto                        start_token{parser.get_current_token()};
     const bool                        signature_defaults{parser.take_signature_defaults()};
-    const ast::parser::checkpoint     fn_start{parser};
     const ast::parser::function_scope fn_scope{parser};
     auto                              region_params{TRY(try_parse_region_params(parser))};
     auto [self, parameters, impl_bounds, variadic, params_force_break]{
@@ -1552,9 +1551,6 @@ auto function_expr::parse(ast::parser& parser, bool is_extern)
                                syntax::error::EXPLICIT_FN_TYPE_HAS_BODY,
                                start_token);
     }
-
-    const bool has_defaults{
-        std::ranges::any_of(parameters, [](const auto& p) { return p.default_value.has_value(); })};
 
     // A `where` clause is checked where the function is instantiated, which needs a body
     std::vector<where_item> where_clause;
@@ -1623,7 +1619,6 @@ auto function_expr::parse(ast::parser& parser, bool is_extern)
         written.return_regions = std::move(return_bound.regions);
         written.region_params  = std::move(region_params);
         written.where_clause   = std::move(where_clause);
-        if (has_defaults) { parser.note_defaulted_function(*signature, fn_start); }
         return signature;
     }
 
@@ -1653,7 +1648,6 @@ auto function_expr::parse(ast::parser& parser, bool is_extern)
     literal.return_bound   = std::move(return_bound.interfaces);
     literal.return_regions = std::move(return_bound.regions);
     literal.region_params  = std::move(region_params);
-    if (has_defaults) { parser.note_defaulted_function(*fn, fn_start); }
     return fn;
 }
 
@@ -2078,7 +2072,7 @@ auto parse_destructure(ast::parser&           parser,
     stdx::option<stmt_handle> otherwise;
     stdx::option<capture_t>   else_capture;
     if (parser.peek_token_is(syntax::token_type_t::ELSE)) {
-        if (!parser.in_function_body() && parser.synthesizes_default_wrappers()) {
+        if (!parser.in_function_body() && parser.takes_patterns_apart()) {
             return make_syntax_err("A module-level destructuring can't have an `else`; its "
                                    "pattern has to match its value",
                                    syntax::error::ILLEGAL_MATCH_PATTERN,
@@ -2113,7 +2107,7 @@ auto parse_destructure(ast::parser&           parser,
     }
 
     // A pass that only looks at the source keeps it as written
-    if (!parser.synthesizes_default_wrappers()) {
+    if (!parser.takes_patterns_apart()) {
         const auto source{parser.add_node<stmt_handle, decl_stmt>(span_start,
                                                                   start_token,
                                                                   hidden_ident,
@@ -2293,7 +2287,7 @@ auto wrap_captured_body(ast::parser&                   parser,
                         stmt_handle                    body,
                         bool                           is_comptime,
                         bool                           is_statement) -> stmt_handle {
-    if (!capture || !capture->pattern || !parser.synthesizes_default_wrappers()) { return body; }
+    if (!capture || !capture->pattern || !parser.takes_patterns_apart()) { return body; }
     const auto tok{parser.get_current_token()};
     const auto matched{make_binding_match(parser,
                                           *capture->payload,
@@ -2312,7 +2306,7 @@ namespace {
                                        const stdx::option<capture_t>& capture,
                                        block_handle                   block,
                                        bool                           is_comptime) -> block_handle {
-    if (!capture || !capture->pattern || !parser.synthesizes_default_wrappers()) { return block; }
+    if (!capture || !capture->pattern || !parser.takes_patterns_apart()) { return block; }
     const auto tok{parser.get_current_token()};
     const auto wrapped{wrap_captured_body(parser, capture, stmt_handle{*block}, is_comptime, true)};
     block_stmt::statements_t statements;
@@ -4034,7 +4028,6 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
         if (parser.peek_token_is(tt::CONSTANT)) {
             parser.advance(); // current == const
             TRY(parser.expect_peek(tt::IDENT));
-            const auto        name_token{parser.get_current_token()};
             identifier_handle name{TRY(identifier_expr::parse(parser))};
             parser.attach_member_doc(name, doc_floor);
 
@@ -4052,17 +4045,6 @@ auto interface_expr::parse(ast::parser& parser) -> stdx::result<expr_handle, syn
                 if (kind) { parser.get_ast().get_as_mut<function_expr>(*signature).kind = *kind; }
                 if (is_pub) { name->set_token_type(mark_of(access)); }
                 methods.emplace_back(method{name, signature, std::move(attributes)});
-
-                // A call leaving defaults off reaches a default method every implementor shares
-                for (auto wrapper :
-                     TRY(build_default_wrappers(parser,
-                                                function_handle{signature},
-                                                name_token,
-                                                parser.get_ast().get_as<identifier_expr>(name).name,
-                                                true))) {
-                    if (is_pub) { wrapper.name->set_token_type(mark_of(access)); }
-                    methods.emplace_back(method{wrapper.name, wrapper.fn, stdx::none});
-                }
             } else if (attributes && !only_gates) {
                 return make_syntax_err("Only `@[cfg(...)]` may be applied to an associated `const`",
                                        syntax::error::MISPLACED_ATTRIBUTES,
@@ -4140,154 +4122,6 @@ auto type_expr::parse_dyn(ast::parser& parser) -> stdx::result<expr_handle, synt
     const auto start_token{parser.get_current_token()};
     const auto type{TRY(parse_dyn_type(parser, start_token, type_modifier{}))};
     return parser.add_expr<type_expr>(start_token, type);
-}
-
-auto default_wrapper_name(std::string_view fn_name, usize kept) -> std::string {
-    return fmt::format("__ghoti_{}@default{}", fn_name, kept);
-}
-
-auto wrapped_name(std::string_view name) noexcept -> stdx::option<std::string_view> {
-    static constexpr std::string_view PREFIX{"__ghoti_"};
-    const auto                        at{name.rfind("@default")};
-    if (!name.starts_with(PREFIX) || at == std::string_view::npos || at < PREFIX.size()) {
-        return stdx::none;
-    }
-    return stdx::string::substr(name, PREFIX.size(), at - PREFIX.size());
-}
-
-namespace {
-
-// A replayed parameter list with the return type after it, which a wrapper needs when it can't
-// infer one (an interface method's must be spelled out for `dyn`)
-[[nodiscard]] auto parse_signature_again(ast::parser& parser)
-    -> stdx::result<std::pair<function_header, explicit_type_id>, syntax::diagnostic> {
-    const ast::parser::function_scope fn_scope{parser};
-    DISCARD(TRY(try_parse_region_params(parser)));
-    auto header{TRY(parse_function_header(parser))};
-    DISCARD(TRY(try_parse_callconv(parser)));
-    TRY(parser.expect_peek(syntax::token_type_t::COLON));
-    const auto return_type{TRY([&] {
-        const ast::parser::impl_sugar_scope impl_sugar{parser};
-        return explicit_type::parse(parser, true);
-    }())};
-    return std::pair{std::move(header), return_type};
-}
-
-} // namespace
-
-auto build_default_wrappers(ast::parser&           parser,
-                            function_handle        fn_handle,
-                            const syntax::token_t& name_token,
-                            std::string_view       fn_name,
-                            bool                   keep_return_type)
-    -> stdx::result<std::vector<default_wrapper>, syntax::diagnostic> {
-    using tt = syntax::token_type_t;
-    std::vector<default_wrapper> wrappers;
-    const auto                   fn_start{parser.defaulted_function_start(*fn_handle)};
-    if (!fn_start || !parser.synthesizes_default_wrappers()) { return wrappers; }
-
-    auto&       ast{parser.get_ast()};
-    const auto& fn{ast.get_as<function_expr>(fn_handle)};
-    const auto  first_default{
-        std::ranges::find_if(fn.parameters, [](const function_expr::parameter& p) {
-            return p.default_value.has_value();
-        })};
-
-    // Spanning just the declaration's name, where the LSP already points for it
-    const auto ident{[&](std::string_view name) -> identifier_handle {
-        return identifier_handle{
-            ast.add_node(name_token, name_token, identifier_expr{ast.intern(name)})};
-    }};
-    // A discarded `_` still has to be passed along, so it gets a name the source can't spell
-    const auto param_name{[&](const function_expr::parameter& p, usize index) -> std::string {
-        if (p.name.is<identifier_expr>()) {
-            return std::string{ast.get_as<identifier_expr>(p.name).name};
-        }
-        return fmt::format("_@{}", index);
-    }};
-
-    const auto first_index{static_cast<usize>(first_default - fn.parameters.begin())};
-    for (usize kept{first_index}; kept < fn.parameters.size(); ++kept) {
-        if (fn.parameters[kept].is_pack) { break; }
-        auto [header, return_type]{
-            TRY(parser.replay_from(*fn_start, [&] { return parse_signature_again(parser); }))};
-
-        std::vector<function_expr::parameter> params;
-        std::vector<stmt_handle>              body;
-        std::vector<call_expr::argument>      args;
-        for (usize i{0}; i < header.parameters.size(); ++i) {
-            auto&       param{header.parameters[i]};
-            const auto& original{fn.parameters[i]};
-            if (param.is_pack) { continue; }
-            const auto name{param_name(param, i)};
-            if (i < kept) {
-                param.default_value.reset();
-                param.is_comptime         = original.is_comptime;
-                param.is_comptime_written = original.is_comptime_written;
-                if (!param.name.is<identifier_expr>()) {
-                    param.name = discardable_ident_handle{ident(name)};
-                }
-                params.emplace_back(param);
-            } else {
-                // A `type` is always compile-time, `comptime` written or not
-                const bool compile_time{original.is_comptime || param.spells_type()};
-                const auto binding{compile_time ? decl_modifiers::COMPTIME : decl_modifiers::LET};
-                body.emplace_back(parser.add_node<stmt_handle, decl_stmt>(
-                    name_token,
-                    ident(name),
-                    stdx::option<explicit_type_id>{param.explicit_type},
-                    param.default_value,
-                    binding,
-                    stdx::none,
-                    stdx::none,
-                    stdx::none));
-            }
-            args.emplace_back(expr_handle{ident(name)});
-        }
-        std::erase_if(header.impl_bounds,
-                      [&](const function_expr::impl_bound& b) { return b.param_index >= kept; });
-
-        expr_handle callee{ident(fn_name)};
-        if (header.self) {
-            const auto self_name{ast.get_as<identifier_expr>(header.self->name).name};
-            callee = parser.add_expr<dot_expr>(
-                name_token, expr_handle{ident(self_name)}, ident(fn_name));
-        }
-        const auto arg_count{args.size()};
-        const auto call{parser.add_expr<call_expr>(
-            name_token, callee, std::move(args), false, std::vector<bool>(arg_count, false))};
-        body.emplace_back(
-            parser.add_stmt<return_stmt>(name_token, stdx::option<expr_handle>{call}));
-
-        const bool makes_type{fn.explicit_return_type.get_token_type() == tt::TYPE_TYPE};
-        if (!keep_return_type && !makes_type) {
-            // A declaration's wrapper infers its result as a defaulted param may name it
-            const syntax::token_t auto_token{
-                tt::AUTO_TYPE, "auto", name_token.line, name_token.column};
-            return_type = parser.add_type<identifier_expr>(
-                auto_token, type_modifier{}, identifier_expr{"auto"});
-        }
-        const auto wrapper{parser.add_expr<function_expr>(
-            name_token,
-            header.self,
-            std::move(params),
-            return_type,
-            block_handle{parser.add_stmt<block_stmt>(name_token, std::move(body), false)},
-            false,
-            false,
-            false,
-            calling_convention::AUTO,
-            false,
-            false,
-            std::move(header.impl_bounds))};
-        ast.get_as_mut<function_expr>(*wrapper).region_params = fn.region_params;
-        wrappers.emplace_back<default_wrapper>({
-            .kept = kept,
-            .name = ident(default_wrapper_name(fn_name, kept)),
-            .fn   = function_handle{wrapper},
-        });
-    }
-    return wrappers;
 }
 
 auto parameter_name(const AST& ast, const function_expr::parameter& param) -> std::string_view {

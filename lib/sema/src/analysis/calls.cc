@@ -60,6 +60,26 @@
 
 namespace ghoti::sema::analysis {
 
+namespace {
+
+// Whether the local `inst` is written with a function, whose defaults it keeps
+[[nodiscard]] auto declares_function(const module_t& m, inst_id inst) -> bool {
+    bool       declares{false};
+    const auto note{[&](ref value) {
+        const auto made{as_inst(value)};
+        const auto t{made ? stdx::option<tag>{m.tag_of(*made)} : stdx::none};
+        declares = declares || t == tag::func || t == tag::closure;
+    }};
+    uir::each_operand(m, inst, note, [&](gsl::span<const inst_id> body) {
+        if (!body.empty() && m.tag_of(body.back()) == tag::yield) {
+            note(m.data_of(body.back()).un.operand);
+        }
+    });
+    return declares;
+}
+
+} // namespace
+
 auto calls::analyze_call(inst_id inst) -> result<operand> {
     auto        rec{a_.record(inst)};
     const auto& src{a_.src_of(inst)};
@@ -89,8 +109,10 @@ auto calls::analyze_call(inst_id inst) -> result<operand> {
 
         // A function bound to a local is a value, which leaves its declaration's defaults behind
         const auto callee_inst{as_inst(callee_ref)};
-        a_.defaults_hidden_ = callee_inst && (a_.mod().tag_of(*callee_inst) == tag::let_value ||
-                                              a_.mod().tag_of(*callee_inst) == tag::const_local);
+        a_.defaults_hidden_ = callee_inst &&
+                              (a_.mod().tag_of(*callee_inst) == tag::let_value ||
+                               a_.mod().tag_of(*callee_inst) == tag::const_local) &&
+                              !declares_function(a_.mod(), *callee_inst);
         auto called{call_expanding(callee, args, pack_mask, src, callee_src.value_or(src))};
         a_.defaults_hidden_ = false;
         return called;
@@ -834,7 +856,7 @@ auto calls::call_function(instance&            target,
                           const source&        src,
                           const source&        callee_src,
                           bool                 through_member) -> result<operand> {
-    // A call leaving trailing defaulted arguments off goes to the declaration's wrapper for them
+    // A call that leaves off defaults which run code goes to a helper made for it
     const bool           hidden{std::exchange(a_.defaults_hidden_, false)};
     const bool           variadic{target.type->get_data().as<types::function>().is_variadic};
     std::vector<operand> defaults;
@@ -845,15 +867,6 @@ auto calls::call_function(instance&            target,
         if (const auto helper{
                 TRY(comp::default_args{a_.comp_}.helper_for(target, args.size(), a_.u_, src))}) {
             return call_function(*helper, args, src, callee_src, through_member);
-        }
-        const auto written{args.size() - (target.self_modifier && !args.empty() ? 1 : 0)};
-        if (const auto wrapper{TRY(decls{a_}.default_wrapper(
-                *target.owner, target.decl, written, target.scope, src))}) {
-            if (const auto fn{wrapper->as_opt<function_ref>()}) {
-                return call_function(*fn->fn, args, src, callee_src, through_member);
-            }
-
-            return call_operand(*wrapper, args, src, callee_src);
         }
     }
 
@@ -983,10 +996,6 @@ auto calls::call_with(instance&            target,
                 a_.runs_.emplace_back<body_reach::call>({.to = given->fn, .at = src});
             }
         }
-    }
-    // The last call a wrapper makes is the one it is there for
-    if (a_.fn_ && !a_.fn_->sealed && !target.comptime_only && is_default_wrapper(*a_.fn_)) {
-        a_.fn_->wraps.emplace(target);
     }
     if (target.env && a_.is_comptime()) { return a_.comp_.needs_runtime(a_.u_, src); }
     // A generator called at compile time is a frame whose body runs as it's resumed

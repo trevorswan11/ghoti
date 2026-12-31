@@ -107,30 +107,6 @@ constexpr std::string_view GLOBAL_CONSTANT{
 
 } // namespace
 
-auto decls::default_wrapper(const unit&            owner,
-                            decl_id                decl,
-                            usize                  written,
-                            stdx::option<nominal&> scope,
-                            const source&          src) -> result<stdx::option<operand>> {
-    const auto& m{*owner.uir};
-    const auto& d{m.decl_at(decl)};
-    const auto  wanted{ast::default_wrapper_name(m.string(d.name), written)};
-    const auto  decls{m.decls()};
-    for (usize i{0}; i < decls.size(); ++i) {
-        if (decls[i].owner != d.owner || m.string(decls[i].name) != wanted) { continue; }
-
-        // A type made by a call reads its captures in its members, the wrapper among them
-        const decl_id found{static_cast<u32>(i)};
-        if (scope && d.owner) {
-            return stdx::option<operand>{
-                TRY(comp::decls{a_.comp_}.analyze_member(*scope, found, src))};
-        }
-        return stdx::option<operand>{TRY(comp::decls{a_.comp_}.analyze_decl(owner, found, src))};
-    }
-
-    return stdx::option<operand>{};
-}
-
 auto comp::decls::analyze_decl(const unit& u, decl_id decl, const source& use) -> result<operand> {
     // A revised module's declaration outside its changed bodies is its old unit's
     if (const auto [home, at]{c_.home_of(u, decl)}; home.get() != &u) {
@@ -699,7 +675,7 @@ auto compilation::declare_function(const unit&           u,
         record_reader p{m, m.data_of(param).pl.extra};
         p.skip_str();
         const auto type_body{p.body_field()};
-        p.skip_body(); // A default is computed by the wrapper a short call is sent to
+        p.skip_body(); // A default is for the calls that leave it off
         const auto  param_flags{p.u32_field()};
         const auto  modifier{p.u32_field()};
         const auto& param_src{m.src_of(param)};

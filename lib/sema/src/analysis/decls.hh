@@ -27,12 +27,6 @@ class decls {
 
     // A module-level declaration's value, emitting its GIR global when it has one
     [[nodiscard]] auto analyze_decl(decl_id decl) -> result<operand>;
-    // The wrapper a declaration's parser made for a call writing `written` of its arguments
-    [[nodiscard]] auto default_wrapper(const unit&            owner,
-                                       decl_id                decl,
-                                       usize                  written,
-                                       stdx::option<nominal&> scope,
-                                       const source&          src) -> result<stdx::option<operand>>;
     // Whether the declaration's value is a type it declares: `const P = struct { ... }`
     [[nodiscard]] auto declares_type(const decl& d) const -> bool;
 

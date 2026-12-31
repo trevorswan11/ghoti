@@ -5095,15 +5095,14 @@ class borrow_check {
         return count.most + (fn.self_modifier ? 1 : 0);
     }
 
-    // Gives each argument that `wrapper` fills in what those its default reads borrow
+    // Gives each argument that `helper` fills in what those its default reads borrow
     auto add_defaults(inst_id                        call,
-                      const instance&                wrapper,
+                      const instance&                helper,
                       const comp::signature_regions& sig,
                       std::vector<argument>&         args) -> void {
         const auto given{args.size()};
-        const auto read{given >= sig.params.size() ? std::vector<std::vector<usize>>{}
-                        : wrapper.fills            ? comp::default_args::reads(wrapper)
-                                                   : comp::region_slots::defaults_read(wrapper)};
+        const auto read{given < sig.params.size() ? comp::default_args::reads(helper)
+                                                  : std::vector<std::vector<usize>>{}};
         while (args.size() < sig.params.size()) {
             const auto i{args.size()};
             argument   filled;
@@ -5113,8 +5112,8 @@ class borrow_check {
                     if (from < given) { add_loans(all, all_of(args[from].loans)); }
                 }
                 // What the default made is dropped as the call returns
-                if (wrapper.fills && i < wrapper.fills->borrows_own.size() &&
-                    wrapper.fills->borrows_own[i] && !sig.params[i].slots.empty()) {
+                if (i < helper.fills->borrows_own.size() && helper.fills->borrows_own[i] &&
+                    !sig.params[i].slots.empty()) {
                     add_loans(all, lend_temporary(call, call));
                     ends_with_call_.insert(call);
                 }
@@ -5355,7 +5354,7 @@ class borrow_check {
         }};
 
         const auto target{a_.callees_.find(inst)};
-        // A call leaving defaults off is one of the function its wrapper calls
+        // A call leaving defaults off is one of the function its helper calls
         const auto called{target == a_.callees_.end() ? stdx::option<instance&>{}
                           : target->second->wraps ? stdx::option<instance&>{*target->second->wraps}
                                                   : stdx::option<instance&>{*target->second}};
@@ -5453,9 +5452,15 @@ class borrow_check {
             }
         }
         if (fn && sig && !packed) { gather_packs(*fn, args); }
+        // A `dyn`'s defaults are run by a helper, which the interface's signature doesn't show
+        if (const auto helper{a_.dyn_helpers_.find(inst)};
+            sig && !called && helper != a_.dyn_helpers_.end()) {
+            DISCARD(a_.comp_.settle_body(*helper->second));
+            add_defaults(inst, *helper->second, *sig, args);
+        }
         if (sig && called && called.get() != target_of(inst)) {
             // What its defaults lend shows from its body
-            if (target->second->fills) { DISCARD(a_.comp_.settle_body(*target->second)); }
+            DISCARD(a_.comp_.settle_body(*target->second));
             add_defaults(inst, *target->second, *sig, args);
         }
         // After what ran already, as a frame that this call makes runs later
@@ -9155,7 +9160,7 @@ auto analyzer::split_regions(gsl::span<const inst_id> body) -> void {
 auto analyzer::check_borrows(gsl::span<const inst_id> body, bool is_probe) -> void {
     PROFILE_FUNCTION();
     // A call that leaves defaults off is checked against the function itself
-    if (fn_ && is_default_wrapper(*fn_)) { return; }
+    if (fn_ && is_default_helper(*fn_)) { return; }
     const auto reported{comp_.report_count()};
     borrow_check{*this}.run(body);
     if (fn_ && !is_probe && comp_.report_count() == reported) { split_regions(body); }

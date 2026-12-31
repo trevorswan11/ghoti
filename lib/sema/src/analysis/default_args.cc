@@ -1,6 +1,7 @@
 #include "default_args.hh"
 
 #include <algorithm>
+#include <iterator>
 #include <ranges>
 #include <string>
 #include <utility>
@@ -17,7 +18,10 @@
 #include "ast/attributes.hh"
 #include "calls.hh"
 #include "drops.hh"
+#include "dyn.hh"
 #include "entry.hh"
+#include "generics.hh"
+#include "impls.hh"
 #include "module/sema/side_tables.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -111,24 +115,25 @@ auto default_args::lends_own(gsl::span<const inst_id> body) const -> bool {
 }
 
 auto default_args::bind_defaults(gsl::span<const inst_id> params) -> result<void> {
-    const auto& target{*a_.fn_->fills->target};
+    const auto& target{a_.fn_->fills->target};
     const auto  given{a_.fn_->fills->given};
     usize       slot{a_.fn_->params.size()};
     for (usize i{given}; i < params.size(); ++i) {
         const auto    param{params[i]};
         record_reader p{a_.record(param)};
-        p.skip_str().skip_body();
+        p.skip_str();
+        const auto type_body{p.body_field()};
         const auto fallback{p.body_field()};
         // Nothing is left for a pack behind what was left off
         if ((p.u32_field() & flags::PARAM_PACK) != 0) { break; }
-        if (!target.bindings.empty() && target.bindings[i].value) {
-            const auto known{*target.bindings[i].value};
+        if (target && !target->bindings.empty() && target->bindings[i].value) {
+            const auto known{*target->bindings[i].value};
             if (a_.is_comptime()) {
                 a_.values_.insert_or_assign(param, operand{known});
             } else {
                 TRY(a_.bind_comptime_param(param, known));
             }
-            if (has_slot(target, i)) { ++slot; }
+            if (has_slot(*target, i)) { ++slot; }
             continue;
         }
 
@@ -140,7 +145,8 @@ auto default_args::bind_defaults(gsl::span<const inst_id> params) -> result<void
             own.resize(params.size());
             own[i] = lends_own(fallback);
         }
-        auto&      type{*target.params[slot++]};
+        auto&      type{target ? *target->params[slot++]
+                               : *TRY(a_.signature_type(type_body, a_.src_of(param)))};
         const auto value{
             TRY(a_.coerce_to(*out.yielded, type, at, {.what = analyzer::use_site::kind::STORE}))};
         if (a_.is_comptime()) {
@@ -155,8 +161,56 @@ auto default_args::bind_defaults(gsl::span<const inst_id> params) -> result<void
     return {};
 }
 
+auto default_args::check_unused() -> void {
+    const auto params{params_of(*a_.fn_)};
+    if (!a_.fn_->bindings.empty() || params.size() != a_.fn_->params.size()) { return; }
+    for (usize i{0}; i < params.size(); ++i) {
+        record_reader p{a_.record(params[i])};
+        p.skip_str().skip_body();
+        const auto fallback{p.body_field()};
+        if (fallback.empty()) { continue; }
+        DISCARD(a_.in_scratch([&] -> result<void> {
+            const auto  out{TRY(a_.analyze_body(fallback))};
+            const auto& at{a_.src_of(fallback.back())};
+            ASSERT(out.yielded, "a default is an expression");
+            DISCARD(TRY(a_.coerce_to(
+                *out.yielded, *a_.fn_->params[i], at, {.what = analyzer::use_site::kind::STORE})));
+            return {};
+        }));
+    }
+}
+
+auto default_args::call_target(instance& target, gsl::span<const inst_id> params, const source& src)
+    -> result<operand> {
+    std::vector<operand> values;
+    for (usize i{0}; i < params.size(); ++i) {
+        if (!has_slot(target, i)) { continue; }
+        if (!target.bindings.empty() && target.bindings[i].pack_size) { break; }
+        if (!target.bindings.empty() && target.bindings[i].value) {
+            values.emplace_back(a_.comp_.constants().intern(ip::undefined_value{},
+                                                            a_.builtin(types::type_kind::TYPE)));
+            continue;
+        }
+        values.emplace_back(TRY(a_.resolve_value(inst_ref(params[i]), src)));
+    }
+    // A closure's helper is given what the closure captured, which it hands on
+    a_.call_env_ = a_.own_env_;
+    return calls{a_}.call_with(target, std::move(values), src, false);
+}
+
+auto default_args::call_method(gsl::span<const inst_id> params, const source& src)
+    -> result<operand> {
+    std::vector<ref> args;
+    std::ranges::transform(params | std::views::drop(1), std::back_inserter(args), inst_ref);
+    const auto object{TRY(a_.resolve(inst_ref(params.front()), src))};
+    const auto made{
+        TRY(dyn_objects{a_}.call_dyn(a_.fn_->func, object, a_.fn_->fills->method, args, src))};
+    ASSERT(made, "a helper through a `dyn` takes one first");
+    return *made;
+}
+
 auto default_args::run_helper() -> result<void> {
-    auto&       target{*a_.fn_->fills->target};
+    const auto& target{a_.fn_->fills->target};
     const auto& src{a_.src_of(a_.fn_->func)};
     const auto  params{params_of(*a_.fn_)};
     a_.set_location(src);
@@ -172,19 +226,8 @@ auto default_args::run_helper() -> result<void> {
     TRY(bind_defaults(params));
 
     a_.set_location(src);
-    std::vector<operand> values;
-    for (usize i{0}; i < params.size(); ++i) {
-        const bool typed{!target.bindings.empty() && target.bindings[i].value.has_value()};
-        if (!has_slot(target, i)) { continue; }
-        if (!target.bindings.empty() && target.bindings[i].pack_size) { break; }
-        if (typed) {
-            values.emplace_back(a_.comp_.constants().intern(ip::undefined_value{},
-                                                            a_.builtin(types::type_kind::TYPE)));
-            continue;
-        }
-        values.emplace_back(TRY(a_.resolve_value(inst_ref(params[i]), src)));
-    }
-    const auto result{TRY(calls{a_}.call_with(target, std::move(values), src, false))};
+    const auto result{target ? TRY(call_target(*target, params, src))
+                             : TRY(call_method(params, src))};
     if (a_.terminated()) { return {}; }
 
     // What the defaults made lasts as long as the call does
@@ -210,8 +253,7 @@ auto default_args::run_helper() -> result<void> {
 auto comp::default_args::helper_for(instance& target, usize given, const unit& u, const source& src)
     -> result<stdx::option<instance&>> {
     const auto params{params_of(target)};
-    if (target.env || given >= params.size() ||
-        !fills_defaults(*target.owner->uir, target.func, given)) {
+    if (given >= params.size() || !fills_defaults(*target.owner->uir, target.func, given)) {
         return stdx::option<instance&>{};
     }
     auto&      made{c_.default_helpers_[&target]};
@@ -222,22 +264,30 @@ auto comp::default_args::helper_for(instance& target, usize given, const unit& u
 
     usize slots{0};
     for (usize i{0}; i < given; ++i) { slots += has_slot(target, i) ? 1U : 0U; }
-    auto&      ret{target.generator ? *target.generator->type : *target.return_type};
+    auto& ret{target.generator ? *target.generator->type : *target.return_type};
+    auto& fn{make(target, given, slots, ret)};
+    fn.wraps.emplace(target);
+    fn.fills->target.emplace(target);
+    c_.default_helpers_[&target].emplace_back(given, &fn);
+    return stdx::option<instance&>{fn};
+}
+
+auto comp::default_args::make(instance like, usize given, usize slots, types::type& ret)
+    -> instance& {
     const auto span{c_.ctx_.pool.get_many_unsafe(slots)};
-    for (usize i{0}; i < slots; ++i) { span[i] = target.params[i]; }
-    auto& type{c_.ctx_.get_function(span, ret, false, ast::calling_convention::AUTO, false)};
+    for (usize i{0}; i < slots; ++i) { span[i] = like.params[i]; }
 
     // `@src()` as a default is where the call is, which a tracked function is told as well
-    const auto& m{*target.owner->uir};
-    const bool tracked{comp::entry::tracks_caller(target) || asks_its_place(m, target.func, given)};
     sema::resolved_attributes attributes{};
-    attributes.track_caller = tracked;
-    attributes.testing      = target.attributes && target.attributes->testing;
+    attributes.track_caller =
+        comp::entry::tracks_caller(like) || asks_its_place(*like.owner->uir, like.func, given);
+    attributes.testing = like.attributes && like.attributes->testing;
 
-    auto& fn{*c_.instances_.emplace_back(c_.arena_.make<instance>(target))};
-    fn.symbol        = fmt::format("{}@default{}", target.symbol, given);
-    fn.type          = &type;
-    fn.params        = {target.params.begin(), target.params.begin() + static_cast<idiff>(slots)};
+    auto& fn{*c_.instances_.emplace_back(c_.arena_.make<instance>(std::move(like)))};
+    fn.symbol = fmt::format("{}@default{}", fn.symbol, given);
+    fn.type   = &c_.ctx_.get_function(span, ret, false, ast::calling_convention::AUTO, false);
+    if (fn.env) { fn.type = &c_.with_environment(*fn.type, *fn.env->type); }
+    fn.params.erase(fn.params.begin() + static_cast<idiff>(slots), fn.params.end());
     fn.return_type   = &ret;
     fn.linkage       = gir::linkage::INTERNAL;
     fn.weak          = false;
@@ -251,10 +301,87 @@ auto comp::default_args::helper_for(instance& target, usize given, const unit& u
     fn.called_at.reset();
     fn.reach.reset();
     fn.borrows.reset();
+    fn.fills.emplace(default_fill{.given = given});
+    return fn;
+}
+
+auto comp::default_args::helper_of(impl_instance&          applied,
+                                   const interface_method& method,
+                                   instance&               target,
+                                   usize                   given,
+                                   const unit&             u,
+                                   const source&           src) -> result<stdx::option<instance&>> {
+    const auto  iface{c_.nominal_of(*applied.interface)};
+    const auto& m{*iface->owner->uir};
+    if (target.env || !target.bindings.empty() || given >= target.params.size() ||
+        !fills_defaults(m, method.func, given)) {
+        return stdx::option<instance&>{};
+    }
+    auto&      made{c_.default_helpers_[&target]};
+    const auto known{std::ranges::find(made, given, [](const auto& one) { return one.first; })};
+    if (known != made.end()) { return stdx::option<instance&>{*known->second}; }
+    TRY(c_.infer_return(target, u, src));
+
+    // The defaults are read where the interface writes them, for the type that implements it
+    auto member{comp::impls{c_}.impl_context(applied)};
+    if (method.closure) {
+        auto read{TRY(comp::dyn{c_}.method_captures(
+            *iface, *method.closure, applied, stdx::none, m.src_of(*method.closure)))};
+        member.captures      = std::move(read.captures);
+        member.pack_captures = std::move(read.pack_captures);
+    }
+    auto like{target};
+    like.owner         = iface->owner;
+    like.decl          = iface->declaring_decl.value_or(m.root_namespace().decls.front());
+    like.func          = method.func;
+    like.source_name   = method.name;
+    like.captures      = std::move(member.captures);
+    like.pack_captures = std::move(member.pack_captures);
+    like.self_type     = member.self_type;
+    like.scope         = member.scope;
+    like.impl          = member.impl;
+    like.bounds = c_.bounds_within(iface->bounds,
+                                   {held_bound{.subject = applied.target, .iface = iface->type}});
+    auto& ret{target.generator ? *target.generator->type : *target.return_type};
+    auto& fn{make(std::move(like), given, given, ret)};
     fn.wraps.emplace(target);
-    fn.fills.emplace(default_fill{.target = &target, .given = given});
+    fn.fills->target.emplace(target);
     c_.default_helpers_[&target].emplace_back(given, &fn);
     return stdx::option<instance&>{fn};
+}
+
+auto comp::default_args::helper_through(nominal&                                 iface,
+                                        const interface_method&                  method,
+                                        std::vector<gsl::not_null<types::type*>> params,
+                                        types::type&                             ret,
+                                        member_context member) -> instance& {
+    const auto  given{params.size()};
+    const auto& m{*iface.owner->uir};
+    auto symbol{fmt::format("{}.{}", comp::generics{c_}.mangle_type(*params.front()), method.name)};
+    if (const auto known{c_.instances_by_symbol_.find(fmt::format("{}@default{}", symbol, given))};
+        known != c_.instances_by_symbol_.end()) {
+        return *known->second;
+    }
+    auto& fn{make(
+        instance{
+            .owner         = iface.owner,
+            .decl          = iface.declaring_decl.value_or(m.root_namespace().decls.front()),
+            .func          = method.func,
+            .symbol        = std::move(symbol),
+            .type          = &ret,
+            .params        = std::move(params),
+            .return_type   = &ret,
+            .source_name   = std::string{method.name},
+            .captures      = std::move(member.captures),
+            .pack_captures = std::move(member.pack_captures),
+            .self_type     = member.self_type,
+        },
+        given,
+        given,
+        ret)};
+    fn.fills->method = method.name;
+    c_.instances_by_symbol_.emplace(fn.symbol, &fn);
+    return fn;
 }
 
 auto comp::default_args::reads(const instance& helper) -> std::vector<std::vector<usize>> {

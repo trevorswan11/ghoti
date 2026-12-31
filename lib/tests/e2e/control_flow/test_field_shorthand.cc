@@ -121,7 +121,7 @@ TEST_CASE("`.|name|` is rejected where it can't name a field") {
 
     // `.|_|` names no field
     ast::parser parser{"let .{ .|_| } = p;"};
-    parser.enable_default_wrappers();
+    parser.enable_desugaring();
     ghoti::arena arena;
     ast::AST     ast;
     CHECK_FALSE(parser.consume(ast, arena).empty());

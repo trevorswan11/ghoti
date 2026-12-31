@@ -22,6 +22,7 @@
 #include "ast/id.hh"
 #include "calls.hh"
 #include "conformance.hh"
+#include "default_args.hh"
 #include "drops.hh"
 #include "entry.hh"
 #include "gir/instruction.hh"
@@ -60,30 +61,6 @@ constexpr u64 DYN_VTABLE_FIELD{1};
 }
 
 } // namespace
-
-auto comp::dyn::method_has_defaults(const nominal& iface, std::string_view name) -> bool {
-    const auto& m{*iface.owner->uir};
-    for (const auto& method : interface_methods(iface)) {
-        if (method.name != name || m.tag_of(method.func) != tag::func) { continue; }
-        record_reader fn{m, m.data_of(method.func).pl.extra};
-        for (const auto param : params_of(m, fn.body_field())) {
-            record_reader p{m, m.data_of(param).pl.extra};
-            p.skip_str().skip_body();
-            if (!p.body_field().empty()) { return true; }
-        }
-    }
-
-    return false;
-}
-
-auto comp::dyn::defaulted_method(const nominal& iface, std::string_view name, usize written)
-    -> std::string {
-    if (!method_has_defaults(iface, name)) { return std::string{name}; }
-    auto       wrapper{ast::default_wrapper_name(name, written)};
-    const auto methods{interface_methods(iface)};
-    if (std::ranges::contains(methods, wrapper, &interface_method::name)) { return wrapper; }
-    return std::string{name};
-}
 
 auto comp::dyn::interface_methods(const nominal& iface) -> std::vector<interface_method> {
     const auto&   m{*iface.owner->uir};
@@ -948,10 +925,8 @@ auto dyn_objects::call_dyn(inst_id              call,
     const auto iface{a_.comp_.nominal_of(iface_type)};
     ASSERT(iface, "Sema declares every nominal type it reaches");
 
-    // A call leaving defaulted arguments off goes through the wrapper's slot
     const auto methods{comp::dyn{a_.comp_}.interface_methods(*iface)};
-    const auto chosen{comp::dyn{a_.comp_}.defaulted_method(*iface, name, args.size())};
-    const auto slot{std::ranges::find(methods, chosen, &interface_method::name)};
+    const auto slot{std::ranges::find(methods, name, &interface_method::name)};
     if (slot == methods.end()) {
         // A method of an interface it requires is called through that interface's `dyn`
         if (const auto path{comp::dyn{a_.comp_}.method_requirement_path(*iface, name)}) {
@@ -986,6 +961,16 @@ auto dyn_objects::call_dyn(inst_id              call,
         std::vector<operand> values;
         values.emplace_back(*held);
         for (const auto arg : args) { values.emplace_back(TRY(a_.resolve_value(arg, src))); }
+        // One that leaves defaults off goes to what fills them in for the type it is
+        const auto member{TRY(comp::impls{a_.comp_}.impl_member(*applied, name, src))};
+        const auto method{member ? member->as_opt<function_ref>() : stdx::none};
+        if (method && values.size() < method->fn->params.size()) {
+            if (const auto helper{TRY(comp::default_args{a_.comp_}.helper_of(
+                    *applied, *slot, *method->fn, values.size(), a_.u_, src))}) {
+                return stdx::option<operand>{
+                    TRY(calls{a_}.call_with(*helper, std::move(values), src, false))};
+            }
+        }
         return stdx::option<operand>{
             TRY(unwrap{a_}.call_impl_method(*applied, name, std::move(values), src))};
     }
@@ -1047,13 +1032,17 @@ auto dyn_objects::call_dyn(inst_id              call,
                                            a_.comp_.ctx().type_display_name(iface_type)));
     }
 
-    analyzer sig{a_.comp_, owner};
+    analyzer       sig{a_.comp_, owner};
+    member_context member;
     if (slot != methods.end() && slot->closure) {
-        sig.enter(TRY(comp::dyn{a_.comp_}.method_captures(
-            *iface, *slot->closure, stdx::none, dyn->get_data().as<types::dyn_t>(), src)));
+        member = TRY(comp::dyn{a_.comp_}.method_captures(
+            *iface, *slot->closure, stdx::none, dyn->get_data().as<types::dyn_t>(), src));
+        sig.enter(member);
     }
 
-    if (params.size() != args.size() + 1) {
+    const auto given{args.size() + 1};
+    const bool fills{given < params.size() && fills_defaults(m, slot->func, given)};
+    if (params.size() != given && !fills) {
         return a_.comp_.report(a_.u_,
                                src,
                                sema::error::ARITY_MISMATCH,
@@ -1067,14 +1056,16 @@ auto dyn_objects::call_dyn(inst_id              call,
             return found->second;
         }
 
+        // What fills defaults in is given the `dyn` itself
+        if (fills) { return dyn_entry{.data = TRY(a_.as_runtime(object, src)), .entry = {}}; }
         return load_dyn_entry(object, *dyn, index, src);
     }()};
     if (!loaded) { return stdx::err{loaded.error()}; }
     std::vector<gir::value>   values;
-    std::vector<types::type*> param_types{&loaded->data.type.value()};
+    std::vector<types::type*> param_types{fills ? &a_.type_of(object) : &loaded->data.type.value()};
     values.emplace_back(loaded->data);
     // A later type may ask a parameter's type but never its value, `self`'s included
-    sig.bind(params[0], operand{gir::value{gir::local_id{}, *loaded->data.type}});
+    sig.bind(params[0], operand{gir::value{gir::local_id{}, *param_types.front()}});
     for (usize i{0}; i < args.size(); ++i) {
         record_reader p{m, m.data_of(params[i + 1]).pl.extra};
         p.skip_str();
@@ -1092,12 +1083,32 @@ auto dyn_objects::call_dyn(inst_id              call,
     if (self_how) { a_.receiver_uses_.insert_or_assign(call, *self_how); }
     std::vector<gsl::not_null<const types::type*>> seen{&fat_type};
     for (usize i{1}; i < param_types.size(); ++i) { seen.emplace_back(param_types[i]); }
+    for (const auto left_off : params | std::views::drop(given)) {
+        record_reader p{m, m.data_of(left_off).pl.extra};
+        p.skip_str();
+        auto& type{*TRY(sig.signature_type(p.body_field(), m.src_of(left_off)))};
+        sig.bind(left_off, operand{gir::value{gir::local_id{}, type}});
+        seen.emplace_back(&type);
+    }
     a_.required_calls_.insert_or_assign(call,
                                         required_call{.owner     = &owner,
                                                       .func      = slot->func,
                                                       .params    = std::move(seen),
                                                       .result    = &ret_type,
                                                       .self_type = dyn.get()});
+
+    if (fills) {
+        member.self_type = *dyn;
+        auto&                helper{comp::default_args{a_.comp_}.helper_through(
+            *iface, *slot, {param_types.begin(), param_types.end()}, ret_type, std::move(member))};
+        std::vector<operand> given_values{values.begin(), values.end()};
+        // The interface says what the call may do, as for one that writes every argument
+        const auto outer{std::exchange(a_.calling_, stdx::none)};
+        const auto restore{gsl::finally([&] { a_.calling_ = outer; })};
+        a_.dyn_helpers_.insert_or_assign(call, &helper);
+        return stdx::option<operand>{
+            TRY(calls{a_}.call_with(helper, std::move(given_values), src, false))};
+    }
 
     // The entry is called as the method's own signature, taking the data pointer as `self`
     auto&      ctx{a_.comp_.ctx()};
@@ -1480,9 +1491,16 @@ void dyn_objects::prepare_dyn_call(inst_id call) {
     const auto iface{a_.comp_.nominal_of(dyn->get_data().as<types::dyn_t>().interface)};
     if (!iface) { return; }
     const auto methods{comp::dyn{a_.comp_}.interface_methods(*iface)};
-    const auto chosen{comp::dyn{a_.comp_}.defaulted_method(*iface, name, written)};
-    const auto slot{std::ranges::find(methods, chosen, &interface_method::name)};
+    const auto slot{std::ranges::find(methods, name, &interface_method::name)};
     if (slot == methods.end()) { return; }
+    // One that leaves defaults off hands the `dyn` on, which is read here as well
+    if (fills_defaults(*iface->owner->uir, slot->func, written + 1) &&
+        counted_arguments(*iface->owner->uir, slot->func).most > written) {
+        const auto held{a_.resolve_value(object_ref, a_.src_of(call))};
+        const auto read{held ? a_.as_runtime(*held, a_.src_of(call)) : stdx::err{held.error()}};
+        if (read) { a_.dyn_entries_.insert_or_assign(call, dyn_entry{.data = *read, .entry = {}}); }
+        return;
+    }
     const auto index{mod::dyn_vtable::HEADER + static_cast<u64>(slot - methods.begin())};
     if (const auto loaded{load_dyn_entry(*object, *dyn, index, a_.src_of(call))}) {
         a_.dyn_entries_.insert_or_assign(call, *loaded);

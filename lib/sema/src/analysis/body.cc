@@ -258,6 +258,7 @@ auto analyzer::analyze_function() -> result<void> {
         auto&       self_type{*fn_->type->get_data().as<types::function>().params[0]};
         const auto& added{gir_fn_->add_param(std::string{fn_->env->self_name}, self_type)};
         env_self.emplace(added.id, self_type);
+        own_env_ = env_self;
     }
 
     for (usize i{0}, slot{0}; const auto param : params) {
@@ -364,6 +365,7 @@ auto analyzer::analyze_function() -> result<void> {
     }
     if (attributes.naked) { TRY(check_naked_body()); }
     if (fn_->fills) { return default_args{*this}.run_helper(); }
+    default_args{*this}.check_unused();
 
     const auto reported{comp_.report_count()};
     whole_body_ = body;

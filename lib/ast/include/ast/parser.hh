@@ -477,7 +477,7 @@ class parser {
     // The next function literal belongs to a `const` declaration
     auto arm_comptime_param_inference() noexcept -> void { infer_next_fn_params_ = true; }
 
-    // Declarations the parser writes itself (a defaulted function's wrappers), which the statement
+    // Declarations the parser writes itself (what a pattern takes apart), which the statement
     // list holding the declaration that caused them takes right after it
     auto queue_synthesized(stmt_handle stmt) -> void { synthesized_stmts_.emplace_back(stmt); }
     [[nodiscard]] auto take_synthesized() -> std::vector<stmt_handle> {
@@ -487,38 +487,9 @@ class parser {
         for (const auto stmt : take_synthesized()) { items.emplace_back(Item{stmt}); }
     }
 
-    // Parses again from `from` with `fn`, then resumes exactly where the parser was
-    template <typename F> auto replay_from(const checkpoint& from, F&& fn) {
-        const checkpoint resume{*this};
-        auto             docs{pending_docs_};
-        auto             module_docs{pending_module_docs_};
-        auto             synthesized{synthesized_stmts_};
-        rollback(from);
-        auto result{std::forward<F>(fn)()};
-        rollback(resume);
-        pending_docs_        = std::move(docs);
-        pending_module_docs_ = std::move(module_docs);
-        synthesized_stmts_   = std::move(synthesized);
-        return result;
-    }
-
-    // Wrappers for defaulted parameters are only for analysis; the formatter wants the source as is
-    auto enable_default_wrappers() noexcept -> void { synthesize_default_wrappers_ = true; }
-    [[nodiscard]] auto synthesizes_default_wrappers() const noexcept -> bool {
-        return synthesize_default_wrappers_;
-    }
-
-    // The most recently parsed function literal with defaulted parameters, from its `fn` token
-    auto note_defaulted_function(node_id fn, const checkpoint& start) -> void {
-        last_defaulted_function_.emplace(fn, start);
-    }
-    [[nodiscard]] auto defaulted_function_start(node_id fn) const -> stdx::option<checkpoint> {
-        if (!last_defaulted_function_ ||
-            last_defaulted_function_->first.get_index() != fn.get_index()) {
-            return stdx::none;
-        }
-        return last_defaulted_function_->second;
-    }
+    // Patterns become bindings only for analysis, as the formatter wants the source as is
+    auto               enable_desugaring() noexcept -> void { desugars_ = true; }
+    [[nodiscard]] auto takes_patterns_apart() const noexcept -> bool { return desugars_; }
 
     // The next function literal is an interface method, whose bodyless signature may hold defaults
     auto arm_signature_defaults() noexcept -> void { signature_defaults_armed_ = true; }
@@ -716,10 +687,9 @@ class parser {
 
     std::vector<comptime_param_frame> comptime_param_frames_;
 
-    std::vector<pending_doc>                     pending_docs_;
-    std::vector<pending_doc>                     pending_module_docs_;
-    std::vector<stmt_handle>                     synthesized_stmts_;
-    stdx::option<std::pair<node_id, checkpoint>> last_defaulted_function_;
+    std::vector<pending_doc> pending_docs_;
+    std::vector<pending_doc> pending_module_docs_;
+    std::vector<stmt_handle> synthesized_stmts_;
 
     // Every `///` (and late `//!`) seen, in source order and keyed by its offset in the input
     // since a rollback lexes them again. Whatever is never attached is misplaced.
@@ -730,7 +700,7 @@ class parser {
     stdx::option<std::pair<usize, usize>> first_statement_;
     bool                                  infer_next_fn_params_{false};
     bool                                  signature_defaults_armed_{false};
-    bool                                  synthesize_default_wrappers_{false};
+    bool                                  desugars_{false};
     bool                                  in_pattern_{false};
     bool                                  recovers_{false};
     // The text ended inside a brace, and a line indented no deeper than a body's opener ends it

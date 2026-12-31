@@ -182,6 +182,8 @@ class impls {
     // The impls that hold among the groups `chosen` picks, in the order they were registered
     [[nodiscard]] auto chosen_impls(types::type& target, const impl_choice& chosen)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
+    // What an impl's member functions see of their target
+    [[nodiscard]] auto impl_context(impl_instance& applied) -> member_context;
 
   private:
     // An impl of a conversion a program writes, and what it is for
@@ -312,8 +314,6 @@ class impls {
         -> std::string;
     // A symbol-safe spelling of a type with no declaration, its nominal parts by their prefixes
     [[nodiscard]] auto structural_symbol(const types::type& t) -> std::string;
-    // What an impl's member functions see of their target
-    [[nodiscard]] auto impl_context(impl_instance& applied) -> member_context;
     // The interface's default method `name` instantiated for an impl's target
     [[nodiscard]] auto default_method(impl_instance& applied, std::string_view name)
         -> result<stdx::option<operand>>;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,6 +17,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arguments.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "conformance.hh"
@@ -553,7 +555,7 @@ auto bounded_bodies::exceeds_bounds(const types::type&        stand_in,
                                     std::string               message,
                                     const source&             src,
                                     stdx::option<std::string> needed) -> stdx::err<stop> {
-    // A use inside a default wrapper is the caller's, made where it left the argument off
+    // A use inside a default helper is the caller's, made where it left the argument off
     if (const auto site{a_.comp_.check_site_here()}) {
         analyzer   at_site{a_.comp_, *site->u};
         const auto restore{a_.comp_.enter_check_site(stdx::none)};
@@ -599,8 +601,8 @@ auto bounded_bodies::follow_defaults(instance&        fn,
     fn.queued   = true;
     fn.analyzed = true;
 
-    // The wrapper only fills the defaults in, so its body is checked where the call was made
-    const auto    callee{ast::wrapped_name(name).value_or(name)};
+    // The helper only fills the defaults in, so its body is checked where the call was made
+    const auto    callee{name};
     const auto    outer{a_.comp_.enter_check_site(
         a_.comp_.check_site_here() ? a_.comp_.check_site_here()
                                    : stdx::option<check_site>{check_site{&a_.u_, src, callee}})};
@@ -644,8 +646,7 @@ auto bounded_bodies::call_stand_in(const operand&             object,
         const auto n{a_.comp_.nominal_of(*bound)};
         if (!n) { continue; }
         const auto methods{comp::dyn{a_.comp_}.interface_methods(*n)};
-        const auto chosen{comp::dyn{a_.comp_}.defaulted_method(*n, name, args.size())};
-        const auto found{std::ranges::find(methods, chosen, &interface_method::name)};
+        const auto found{std::ranges::find(methods, name, &interface_method::name)};
         if (found == methods.end()) { continue; }
         iface.emplace(*n);
         func.emplace(found->func);
@@ -672,7 +673,11 @@ auto bounded_bodies::call_stand_in(const operand&             object,
     record_reader rec{m, m.data_of(*func).pl.extra};
     const auto    params{params_of(m, rec.body_field())};
     const auto    ret{rec.body_field()};
-    if (params.size() != args.size() + 1) { return stdx::err{stop::POISON}; }
+    const auto    given_count{args.size() + 1};
+    if (params.size() != given_count &&
+        (params.size() < given_count || !fills_defaults(m, *func, given_count))) {
+        return stdx::err{stop::POISON};
+    }
 
     // The interface's own signature, read with `@This()` as the stand-in
     analyzer sig{a_.comp_, owner};
@@ -709,6 +714,13 @@ auto bounded_bodies::call_stand_in(const operand&             object,
         sig.bind(params[i + 1], operand{gir::value{gir::local_id{}, param_type}});
         DISCARD(TRY(a_.coerce_to(
             arg, param_type, src, {.what = use_site::kind::ARGUMENT, .arg_index = i + 1})));
+    }
+    for (const auto left_off : params | std::views::drop(given_count)) {
+        record_reader p{m, m.data_of(left_off).pl.extra};
+        p.skip_str();
+        auto& type{*TRY(sig.signature_type(p.body_field(), m.src_of(left_off)))};
+        given.emplace_back(&type);
+        sig.bind(left_off, operand{gir::value{gir::local_id{}, type}});
     }
 
     TRY(check_argument_bounds(sig, *func, *info, given, name, src));

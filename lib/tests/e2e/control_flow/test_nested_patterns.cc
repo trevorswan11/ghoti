@@ -613,7 +613,7 @@ TEST_CASE("Destructuring rejects what can't work") {
 TEST_CASE("Destructuring syntax errors") {
     const auto fails_to_parse{[](std::string_view body) {
         ast::parser parser{body};
-        parser.enable_default_wrappers();
+        parser.enable_desugaring();
         ghoti::arena arena;
         ast::AST     ast;
         return !parser.consume(ast, arena).empty();

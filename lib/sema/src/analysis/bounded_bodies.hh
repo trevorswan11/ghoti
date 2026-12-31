@@ -51,7 +51,7 @@ class bounded_bodies {
         -> stdx::err<stop>;
     // A runtime value of `type` the check knows nothing about, as a stand-in's method returns
     [[nodiscard]] auto opaque_value(types::type& type) -> operand;
-    // Checks a default wrapper's body over stand-ins, reporting at the call that left defaults off
+    // Checks a default helper's body over stand-ins, reporting at the call that left defaults off
     [[nodiscard]] auto
     follow_defaults(instance& fn, std::string_view name, types::type& returned, const source& src)
         -> result<operand>;

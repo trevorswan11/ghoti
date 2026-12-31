@@ -438,11 +438,11 @@ class compilation {
             checked_calls_ = outer;
         });
     }
-    // The call a check followed into a default wrapper, if it's inside one
+    // The call a check followed into a default helper, if it's inside one
     [[nodiscard]] auto check_site_here() const noexcept -> const stdx::option<check_site>& {
         return check_site_;
     }
-    // Follows a call into a default wrapper, returning the site it replaced
+    // Follows a call into a default helper, returning the site it replaced
     auto enter_check_site(const stdx::option<check_site>& site) -> stdx::option<check_site> {
         return std::exchange(check_site_, site);
     }

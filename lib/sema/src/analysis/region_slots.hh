@@ -121,7 +121,7 @@ struct signature_regions {
     };
 
     // By UIR parameter, `self` first
-    std::vector<parameter>   params;
+    std::vector<parameter> params;
     // Whether it gives regions of their own to type parameters that are bound to one type
     bool                     is_apart{false};
     std::vector<region_slot> result_slots;
@@ -229,9 +229,6 @@ class region_slots {
                                      inst_id                                            param,
                                      gsl::span<const gsl::not_null<const types::type*>> takes,
                                      bool named_only) -> std::vector<lent_argument>;
-    // For each argument that `wrapper` calls its function with, which of its own it reads
-    [[nodiscard]] static auto defaults_read(const instance& wrapper)
-        -> std::vector<std::vector<usize>>;
     // Keeps `given` until its body is known, which `check_given_functions` then goes by
     auto check_later(given_function given) -> void;
     // Warns of each function that lets what an argument of one call borrows leave it
