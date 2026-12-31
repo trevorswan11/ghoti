@@ -109,6 +109,15 @@ class iteration {
                                         types::type&       elem,
                                         bool               is_const,
                                         bool is_poly) -> result<gsl::not_null<types::type*>>;
+    // An array, a slice or an iterator where a `for` walks it
+    struct walked_container {
+        place items;
+        // Whether it was reached through a reference, which keeps its items
+        bool borrowed;
+    };
+    [[nodiscard]] auto container_of(ref iterable, const source& src) -> result<walked_container>;
+    // The array or slice a compile-time reference leads to, unless it is walked where it is
+    [[nodiscard]] auto items_behind(const operand& held, const source& src) -> result<operand>;
     // A `for` at compile time, binding each iteration's values as constants
     [[nodiscard]] auto run_for(inst_id                  inst,
                                gsl::span<const ref>     iterables,

@@ -1275,12 +1275,15 @@ class definedness {
                 continue;
             }
 
-            // Each item of a slice is copied out of the memory the slice views
-            const auto type{a_.type_owned(walked)};
-            const auto viewed{type ? type->get_data().as_opt<types::slice>() : stdx::none};
-            if (viewed && move_only_type(viewed->underlying)) {
-                copy_of(bound, ref{}, viewed->underlying, capture_by_reference(bound));
-            }
+            // Each item behind a slice or a reference is copied out of what it views
+            auto       type{a_.type_owned(walked)};
+            const bool lent{type && type->get_kind() == types::type_kind::REFERENCE};
+            if (lent) { type = types::pointee_of(*type); }
+            const auto slice{type ? type->get_data().as_opt<types::slice>() : stdx::none};
+            const auto array{lent ? type->get_data().as_opt<types::array>() : stdx::none};
+            if (!slice && !array) { continue; }
+            const auto& item{slice ? slice->underlying : array->underlying};
+            if (move_only_type(item)) { copy_of(bound, ref{}, item, capture_by_reference(bound)); }
         }
     }
 

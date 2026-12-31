@@ -58,6 +58,13 @@ constexpr usize MAX_RANGE_VALUES{usize{1} << 20};
     return range_bounds_of(m, range);
 }
 
+// Whether `t` is a reference that leads to an array or a slice
+[[nodiscard]] auto leads_to_items(const types::type& t) -> bool {
+    if (t.get_kind() != types::type_kind::REFERENCE) { return false; }
+    const auto to{types::pointee_of(t)->get_kind()};
+    return to == types::type_kind::ARRAY || to == types::type_kind::SLICE;
+}
+
 } // namespace
 
 auto range_bounds_of(const module_t& m, inst_id range) -> range_bounds {
@@ -493,7 +500,8 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
         const bool writes{!base.pointee->is_constant() && !base.pointee->is_poly()};
         base = place{.address    = gir::value{a_.load(base).data, r->underlying},
                      .pointee    = &r->underlying,
-                     .is_mutable = writes};
+                     .is_mutable = writes,
+                     .poly       = base.pointee->is_poly()};
     }
 
     auto&      source_type{*base.pointee};
@@ -518,11 +526,11 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
                                "explicit `lo..hi` range instead");
     }
     // An array's slice is as writable as the path to it, a pointer's as the pointer says
-    const bool writable{source_type.get_kind() == types::type_kind::ARRAY
-                            ? base.is_mutable
-                            : !source_type.is_constant()};
+    const bool of_array{source_type.get_kind() == types::type_kind::ARRAY};
+    const bool writable{of_array ? base.is_mutable : !source_type.is_constant()};
+    const bool poly{of_array ? base.poly : source_type.is_poly()};
     const auto mut{writable ? types::mut::MUTABLE : types::mut::CONSTANT};
-    auto&      result_type{ctx.get_slice(mut, false, *elem)};
+    auto&      result_type{ctx.get_slice(poly ? types::mut::POLY : mut, false, *elem)};
     auto&      ptr_type{ctx.get_slot_pointer(mut, *elem)};
 
     gir::value base_ptr;
@@ -813,6 +821,28 @@ auto iteration::bind_item(inst_id inst, usize at, inst_id bind, const walked_ite
     return {};
 }
 
+auto iteration::container_of(ref iterable, const source& src) -> result<walked_container> {
+    const auto stored{TRY(calls{a_}.read_place(iterable, src, true))};
+    auto       container{stored ? *stored : TRY(a_.address_of(iterable, src))};
+    auto&      written{a_.binding_view(iterable, *container.pointee)};
+    container.address = gir::value{container.address.data, written};
+    // A reference to an array or a slice is walked as what it refers to
+    const bool borrowed{leads_to_items(written)};
+    if (borrowed) {
+        const gir::value to{a_.builder_.emit_load(container.address, written), written};
+        container      = TRY(a_.pointer_place(operand{to}, src));
+        container.poly = written.is_poly();
+    }
+    return walked_container{.items = container, .borrowed = borrowed};
+}
+
+auto iteration::items_behind(const operand& held, const source& src) -> result<operand> {
+    // An array in compile-time memory is walked through the reference, which may write it
+    if (!leads_to_items(a_.type_of(held)) || TRY(a_.view_of(held, src))) { return held; }
+    const auto referent{TRY(a_.comptime_referent(held, src))};
+    return referent ? operand{*referent} : held;
+}
+
 auto iteration::not_iterable(types::type& type, usize at, const source& src) -> stop {
     const auto& ctx{a_.comp_.ctx()};
     auto& held{type.get_kind() == types::type_kind::REFERENCE ? *types::pointee_of(type) : type};
@@ -1002,11 +1032,12 @@ auto iteration::run_for(inst_id                  inst,
         if (aliased(at)) {
             const bool reads{iterable_inst && a_.mod().tag_of(*iterable_inst) == tag::load};
             const auto in_memory{TRY(a_.comptime_read_place(iterable_ref, src))};
-            const auto held{in_memory
-                                ? operand{*in_memory}
-                                : TRY(a_.resolve(reads ? a_.mod().data_of(*iterable_inst).un.operand
-                                                       : iterable_ref,
-                                                 src))};
+            const auto named{
+                in_memory ? operand{*in_memory}
+                          : TRY(a_.resolve(reads ? a_.mod().data_of(*iterable_inst).un.operand
+                                                 : iterable_ref,
+                                           src))};
+            const auto held{TRY(items_behind(named, src))};
             const auto view{TRY(a_.view_of(held, src))};
             const auto elem{view ? stdx::option<types::type&>{*view->elem}
                                  : element_type_of(a_.type_of(held))};
@@ -1069,7 +1100,7 @@ auto iteration::run_for(inst_id                  inst,
             continue;
         }
 
-        const auto given{TRY(a_.resolve_value(iterable_ref, src))};
+        const auto given{TRY(items_behind(TRY(a_.resolve_value(iterable_ref, src)), src))};
 
         // A pack lists the values it was bound to, which may be runtime ones
         if (const auto pack{given.as_opt<pack_ref>()}) {
@@ -1436,18 +1467,16 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
         }
 
         // An element or field is iterated where it's stored, so a reference capture writes it
-        const auto stored{TRY(calls{a_}.read_place(iterable_ref, src, true))};
-        auto       container{stored ? *stored : TRY(a_.address_of(iterable_ref, src))};
-        auto&      container_type{a_.binding_view(iterable_ref, *container.pointee)};
-        container.address = gir::value{container.address.data, container_type};
+        const auto [container, borrowed]{TRY(container_of(iterable_ref, src))};
+        auto& container_type{*container.address.type};
         auto& ctx{a_.comp_.ctx()};
 
         // An iterator is advanced where the loop keeps it, or where the reference it was given goes
         if (auto walked{TRY(walked_at(inst, infos.size(), container_type))}) {
             auto&      cursor_type{ctx.get_reference(types::mut::MUTABLE, *walked->type)};
-            const bool borrowed{container_type.get_kind() == types::type_kind::REFERENCE};
+            const bool lent{container_type.get_kind() == types::type_kind::REFERENCE};
             const auto cursor{
-                borrowed
+                lent
                     ? gir::value{a_.builder_.emit_load(container.address, cursor_type), cursor_type}
                     : gir::value{container.address.data, cursor_type}};
             a_.values_.insert_or_assign(*as_inst(walked->cursor), operand{cursor});
@@ -1505,9 +1534,10 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
         const auto at{infos.size() - 1};
         const bool read_only{infos.back().is_slice ? container_type.is_constant()
                                                    : !container.is_mutable};
-        TRY(check_alias(at, *infos.back().elem, read_only, container_type.is_poly()));
-        if (binds[at] && keeps(*binds[at]) && !alias_types[at] && !infos.back().is_slice &&
-            drops{a_}.gives_items(iterable_ref, *infos.back().elem)) {
+        TRY(check_alias(
+            at, *infos.back().elem, read_only, container.poly || container_type.is_poly()));
+        if (!borrowed && binds[at] && keeps(*binds[at]) && !alias_types[at] &&
+            !infos.back().is_slice && drops{a_}.gives_items(iterable_ref, *infos.back().elem)) {
             const gir::value given{a_.builder_.emit_alloca(usize_type), usize_type};
             a_.builder_.emit_store(given, a_.usize_constant(0));
             a_.given_items_.insert_or_assign(*iterable_inst, given);

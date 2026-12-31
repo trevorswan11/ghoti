@@ -22,6 +22,7 @@ templ SyntaxLoopsPage() {
 					Iterables: A comma separated list in parenthesis. This is the first clause and is required
 					<ul>
 						<li>Iterables of different lengths are walked in lockstep, and the loop stops at the end of the shortest one</li>
+						<li>A reference to an array or a slice is walked as what it refers to, so <code>{ "for (r) |&mut x|" }</code> writes through a <code>{ "&mut [4]u8" }</code></li>
 						<li>An open-ended range like <code>0..</code> has no length of its own, so it needs a sibling array or slice to stop the loop</li>
 					</ul>
 				</li>
