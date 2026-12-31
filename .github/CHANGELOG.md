@@ -2874,3 +2874,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Iterator chains that end in `fold`, `sum`, `product`, `count` or `for_each` compile to the loop they stand for through `map`, `filter`, `copied` and `flatten`, `zip` of two slices and `step_by` over one: 2 to 3.5 times faster in release builds
 - `ghoti analyze` checks every declaration of the program and its packages, and std only where the program reaches it: 0.3 s for a small program, down from 1.4 s
 - A closure can be called through a reference to it, so `f(x)` works where `f` is given `&c` or `&mut c` (#1854)
+- Fixed: a method that emptied or freed a container through a borrow of a borrow, as in `let s = &mut self.e; let h = &mut s.list; h.clear();`, wasn't asked for `@[invalidates]`, so its callers could keep references to what was gone
+- Fixed: a value that `if comptime` made for the statement around it, as in `use(if comptime (x) make() else other())`, was never dropped
+- `for (0u64..@intCast(n))` gives the cast the type of the range's other end, and `@memcpy` copies from a reference to an array
+- Fixed: a default that gave a reference to a local of its own block, as in `n: &i32 = blk: { let x = f(); break :blk &x; }`, left it dangling
+- `std.time.Duration` can be printed with `{:?}`
+- Fixed: calling a closure held in a field, as in `h.f()`, didn't end the borrows its body ends, so a reference into a list could be used after the closure freed it

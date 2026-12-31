@@ -584,6 +584,18 @@ TEST_CASE("A closure is called through a reference to it as it is by name") {
                           call)) == 7);
 }
 
+TEST_CASE("A call through a reference changes the closure's own copy of what it captured") {
+    CHECK(helpers::compile_and_run(R"(
+        const calls = fn(): i32 {
+            let n = 0i32;
+            let next = fn(): i32 |mut n| { n += 1; return n; };
+            let g = &next;
+            return g() * 100 + g() * 10 + next();
+        };
+        pub const main = fn(): i32 { comptime @assert(calls() == 123); return calls(); };
+    )") == 123);
+}
+
 TEST_CASE("A call through a reference changes what the closure captured, at compile time too") {
     CHECK(helpers::compile_and_run(R"(
         const Held = fn(comptime F: type): type { return struct { f: F }; };
