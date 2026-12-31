@@ -10,6 +10,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "bounded_bodies.hh"
 #include "calls.hh"
 #include "impls.hh"
 #include "index.hh"
@@ -97,23 +98,102 @@ auto operators::interface_for(std::string_view           iface,
 
 auto operators::rights_of(types::type& lhs, const backing& by, const source& src)
     -> result<std::vector<gsl::not_null<types::type*>>> {
-    const auto made{TRY(a_.comp_.prelude_decl(by.iface, a_.u_, src))};
-    const auto ctor{made.as_opt<generic_ref>()};
-    ASSERT(ctor, "a binary operator's interface is a type constructor");
     comp::impls                              impls{a_.comp_};
     std::vector<gsl::not_null<types::type*>> found;
     for (const auto iface : TRY(impls.impl_interfaces(lhs))) {
-        const auto n{a_.comp_.nominal_of(*iface)};
-        if (!n || !n->creator || n->creator->owner != ctor->fn->owner ||
-            n->creator->decl != ctor->fn->decl || !TRY(impls.impl_for(lhs, *iface))) {
-            continue;
-        }
-        const auto& given{n->creator->bindings.front().value};
-        if (given && a_.comp_.constants().is_type(*given)) {
-            found.emplace_back(&a_.comp_.constants().type_at(*given));
-        }
+        if (!TRY(backs(*iface, by, src)) || !TRY(impls.impl_for(lhs, *iface))) { continue; }
+        if (const auto right{right_of(*iface)}) { found.emplace_back(right.raw()); }
     }
     return found;
+}
+
+auto operators::backs(const types::type& iface, const backing& by, const source& src)
+    -> result<bool> {
+    const auto n{a_.comp_.nominal_of(iface)};
+    if (!n) { return false; }
+    if (by.unary) { return TRY(a_.comp_.prelude_type(by.iface, a_.u_, src)).get() == &iface; }
+    const auto made{TRY(a_.comp_.prelude_decl(by.iface, a_.u_, src))};
+    const auto ctor{made.as_opt<generic_ref>()};
+    ASSERT(ctor, "a binary operator's interface is a type constructor");
+    return n->creator && n->creator->owner == ctor->fn->owner && n->creator->decl == ctor->fn->decl;
+}
+
+auto operators::right_of(const types::type& iface) -> stdx::option<types::type&> {
+    const auto n{a_.comp_.nominal_of(iface)};
+    if (!n || !n->creator) { return stdx::none; }
+    const auto& given{n->creator->bindings.front().value};
+    if (!given || !a_.comp_.constants().is_type(*given)) { return stdx::none; }
+    return a_.comp_.constants().type_at(*given);
+}
+
+auto operators::promised(inst_id                      inst,
+                         tag                          t,
+                         const operand&               lhs,
+                         stdx::option<const operand&> rhs,
+                         const source&                src) -> result<stdx::option<operand>> {
+    const auto by{backing_of(t)};
+    if (!by || awaits_type(lhs)) { return stdx::option<operand>{}; }
+    auto& left{through_reference(a_.type_of(lhs))};
+
+    // What the bounds say of the left side, which one that binds `Output` says the most of
+    std::vector<gsl::not_null<types::type*>> bounds;
+    if (const auto info{comp::bounded_bodies{a_.comp_}.stand_in_of(left)}) {
+        bounds = info->bounds;
+    }
+    for (const auto iface : comp::bounded_bodies{a_.comp_}.facts_of(left)) {
+        bounds.emplace_back(iface);
+    }
+    std::vector<gsl::not_null<types::type*>> rights;
+    for (const auto bound : bounds) {
+        auto& iface{types::bound_interface(*bound)};
+        if (!TRY(backs(iface, *by, src))) { continue; }
+        auto& right{by->unary ? iface : *right_of(iface)};
+        if (!std::ranges::contains(rights, gsl::not_null{&right})) { rights.emplace_back(&right); }
+    }
+    if (rights.empty()) { return stdx::option<operand>{}; }
+
+    stdx::option<types::type&> taken;
+    if (by->unary) {
+        taken = *rights.front();
+    } else if (!awaits_type(*rhs)) {
+        auto&      given{through_reference(a_.type_of(*rhs))};
+        const auto exact{std::ranges::find_if(
+            rights, [&](const auto type) { return types::is_same_unqualified(*type, given); })};
+        if (exact != rights.end()) { taken = **exact; }
+    }
+    if (!taken) { taken = TRY(pick(t, *rhs, rights, src)); }
+    if (!taken) { return stdx::option<operand>{}; }
+
+    // Both sides are only borrowed, as the impl's method has them
+    {
+        const auto& d{a_.mod().data_of(inst)};
+        const auto  outer{std::exchange(a_.calling_, inst)};
+        const auto  restore{gsl::finally([&] { a_.calling_ = outer; })};
+        a_.note_borrowed_argument(by->unary ? d.un.operand : d.bin.lhs);
+        if (!by->unary) { a_.note_borrowed_argument(d.bin.rhs); }
+    }
+    TRY(a_.require_runtime(src));
+    for (const auto bound : bounds) {
+        const auto binding{bound->get_data().as_opt<types::bound_t>()};
+        if (!binding || !TRY(backs(binding->interface, *by, src))) { continue; }
+        if (!by->unary && right_of(binding->interface).raw() != taken.raw()) { continue; }
+        const auto output{index_of(binding->names, "Output")};
+        if (!output) { continue; }
+        return stdx::option<operand>{bounded_bodies{a_}.opaque_value(*binding->types[*output])};
+    }
+    // One that doesn't bind `Output` leaves the result's type to each call
+    return stdx::err{stop::POISON};
+}
+
+auto operators::bound_needed(tag t, types::type& lhs, stdx::option<types::type&> rhs) const
+    -> std::string {
+    const auto by{backing_of(t)};
+    if (!by) { return {}; }
+    const auto& ctx{a_.comp_.ctx()};
+    const auto  left{ctx.type_display_name(lhs)};
+    if (by->unary) { return fmt::format("{}(Output = {})", by->iface, left); }
+    return fmt::format(
+        "{}({})(Output = {})", by->iface, rhs ? ctx.type_display_name(*rhs) : left, left);
 }
 
 auto operators::pick(tag                                             t,
@@ -221,6 +301,9 @@ auto operators::binary(inst_id        inst,
     }
 
     const auto found{backing_of(t) ? TRY(choose(t, *by, lhs, rhs, src)) : stdx::none};
+    if (!found && a_.comp_.checking_bounds()) {
+        if (const auto by_bounds{TRY(promised(inst, t, lhs, rhs, src))}) { return by_bounds; }
+    }
     if (!found) { return report_missing(t, *by, lhs, rhs, src); }
 
     // The call is the operator's own, so what is known of calls holds for it

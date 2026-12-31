@@ -245,6 +245,98 @@ pub const BitNot = interface {
     pub const bit_not = fn(&self): Output;
 };
 
+/// Returns the type each lane of a vector `T` has, and any other `T` as it is.
+const lane_of = fn(comptime T: type): type {
+    return if (@typeInfo(T) == .vector) @typeInfo(T).vector.child else T;
+};
+
+const has_bits = fn(comptime T: type): bool {
+    return @typeInfo(lane_of(T)) == .int;
+};
+
+const computes = fn(comptime T: type): bool {
+    return has_bits(T) or @typeInfo(lane_of(T)) == .float;
+};
+
+const has_sign = fn(comptime T: type): bool {
+    if (!has_bits(T)) return computes(T);
+    return @typeInfo(lane_of(T)).int.signedness == .signed;
+};
+
+// The language's own numbers and vectors of them, so that generic code can ask for an operator.
+// `a + b` on them stays the language's, and never comes here.
+impl(T: type) Add(T) for T where (computes(T)) {
+    pub const add = fn(&self, rhs: &T): T {
+        return *self + *rhs;
+    };
+}
+
+impl(T: type) Sub(T) for T where (computes(T)) {
+    pub const sub = fn(&self, rhs: &T): T {
+        return *self - *rhs;
+    };
+}
+
+impl(T: type) Mul(T) for T where (computes(T)) {
+    pub const mul = fn(&self, rhs: &T): T {
+        return *self * *rhs;
+    };
+}
+
+impl(T: type) Div(T) for T where (computes(T)) {
+    pub const div = fn(&self, rhs: &T): T {
+        return *self / *rhs;
+    };
+}
+
+impl(T: type) Rem(T) for T where (computes(T)) {
+    pub const rem = fn(&self, rhs: &T): T {
+        return *self % *rhs;
+    };
+}
+
+impl(T: type) BitAnd(T) for T where (has_bits(T)) {
+    pub const bit_and = fn(&self, rhs: &T): T {
+        return *self & *rhs;
+    };
+}
+
+impl(T: type) BitOr(T) for T where (has_bits(T)) {
+    pub const bit_or = fn(&self, rhs: &T): T {
+        return *self | *rhs;
+    };
+}
+
+impl(T: type) BitXor(T) for T where (has_bits(T)) {
+    pub const bit_xor = fn(&self, rhs: &T): T {
+        return *self ^ *rhs;
+    };
+}
+
+impl(T: type) Shl(T) for T where (has_bits(T)) {
+    pub const shl = fn(&self, rhs: &T): T {
+        return *self << *rhs;
+    };
+}
+
+impl(T: type) Shr(T) for T where (has_bits(T)) {
+    pub const shr = fn(&self, rhs: &T): T {
+        return *self >> *rhs;
+    };
+}
+
+impl(T: type) Neg for T where (has_sign(T)) {
+    pub const neg = fn(&self): T {
+        return -*self;
+    };
+}
+
+impl(T: type) BitNot for T where (has_bits(T)) {
+    pub const bit_not = fn(&self): T {
+        return ~*self;
+    };
+}
+
 /// Interface for types that hold a run of items in contiguous memory, such as a list.
 ///
 /// `x[i]`, `x[a..b]` and `for (x)` work on the slice `view` gives, which borrows `x` and is as

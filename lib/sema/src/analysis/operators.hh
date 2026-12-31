@@ -53,6 +53,16 @@ class operators {
     [[nodiscard]] auto unary(inst_id inst, tag t, const operand& value, const source& src)
         -> result<stdx::option<operand>>;
 
+    // `lhs op rhs` or `op lhs` as the bounds of the body being checked promise, none if none does
+    [[nodiscard]] auto promised(inst_id                      inst,
+                                tag                          t,
+                                const operand&               lhs,
+                                stdx::option<const operand&> rhs,
+                                const source&                src) -> result<stdx::option<operand>>;
+    // The bound `lhs op rhs` or `op lhs` needs, as a `where` clause writes it
+    [[nodiscard]] auto bound_needed(tag t, types::type& lhs, stdx::option<types::type&> rhs) const
+        -> std::string;
+
   private:
     [[nodiscard]] static auto backing_of(tag t) noexcept -> stdx::option<backing>;
     // The plain operator whose wrapping or saturating form `t` is, else `t`
@@ -67,6 +77,11 @@ class operators {
     // What each impl of the operator for `lhs` takes on its right
     [[nodiscard]] auto rights_of(types::type& lhs, const backing& by, const source& src)
         -> result<std::vector<gsl::not_null<types::type*>>>;
+    // Whether `iface` is made by the interface constructor `ctor`, or is it
+    [[nodiscard]] auto backs(const types::type& iface, const backing& by, const source& src)
+        -> result<bool>;
+    // The type on the right of the binary operator interface `iface`
+    [[nodiscard]] auto right_of(const types::type& iface) -> stdx::option<types::type&>;
     // The impl to call, none when there is none
     [[nodiscard]] auto
     choose(tag t, const backing& by, const operand& lhs, const operand& rhs, const source& src)

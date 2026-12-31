@@ -1,0 +1,92 @@
+//! What generic code asks for to compute with any kind of number.
+import std;
+@[testing] const testing = std.testing;
+
+const ops = std.ops;
+
+/// Interface for types that `+`, `-`, `*` and `/` work on as they do on a number, each giving the
+/// type itself, and whose values are ordered and copied freely.
+///
+/// Every integer and float implements it. Unary `-` and `%` aren't part of it, since not every
+/// number has them, so code that needs one asks with `std.ops.Neg` or `std.ops.Rem`.
+pub const Number = interface : ops.Add(@This())(Output = @This()) + ops.Sub(@This())(
+    Output = @This()
+) + ops.Mul(@This())(
+    Output = @This()
+) + ops.Div(@This())(Output = @This()) + std.cmp.PartialComparable + std.Copy {
+    /// The value that leaves others as they are when added.
+    const ZERO: @This();
+    /// The value that leaves others as they are when multiplied by it.
+    const ONE: @This();
+};
+
+const is_number = fn(comptime T: type): bool {
+    return @typeInfo(T) == .int or @typeInfo(T) == .float;
+};
+
+impl(T: type) Number for T where (is_number(T)) {
+    const ZERO: T = 0;
+    const ONE: T = 1;
+}
+
+@[testing] const mean = fn(comptime T: type, xs: []T): T where T: Number {
+    let mut total = T.ZERO;
+    let mut count = T.ZERO;
+    for (xs) |x| {
+        total = total + x;
+        count = count + T.ONE;
+    }
+    return if (count > T.ZERO) total / count else total;
+};
+
+// A fixed-point number with two decimals, as a program might bring its own.
+@[testing, derive(std.cmp.PartialComparable)] const Cents = struct {
+    raw: i64,
+
+    pub const of = fn(raw: i64): Cents {
+        return .{ .raw = raw };
+    };
+};
+
+@[testing] impl ops.Add(Cents) for Cents {
+    pub const add = fn(&self, rhs: &Cents): Cents {
+        return .of(self.raw + rhs.raw);
+    };
+}
+
+@[testing] impl ops.Sub(Cents) for Cents {
+    pub const sub = fn(&self, rhs: &Cents): Cents {
+        return .of(self.raw - rhs.raw);
+    };
+}
+
+@[testing] impl ops.Mul(Cents) for Cents {
+    pub const mul = fn(&self, rhs: &Cents): Cents {
+        return .of(self.raw * rhs.raw / 100);
+    };
+}
+
+@[testing] impl ops.Div(Cents) for Cents {
+    pub const div = fn(&self, rhs: &Cents): Cents {
+        return .of(self.raw * 100 / rhs.raw);
+    };
+}
+
+@[testing] impl Number for Cents {
+    const ZERO: Cents = .of(0);
+    const ONE: Cents = .of(100);
+}
+
+test Number "is what one function needs for integers, floats and a type of your own" {
+    testing.expect_equal(mean(i32, &.{ 2, 4, 9 }), 5)?;
+    testing.expect_equal(mean(u8, &.{ 200, 50, 5 }), 85)?;
+    testing.expect_equal(mean(f64, &.{ 1.0, 2.0 }), 1.5)?;
+    testing.expect_equal(mean(Cents, &.{ .of(150), .of(250) }), .of(200))?;
+    testing.expect_equal(comptime mean(i32, &.{ 2, 4 }), 3)?;
+}
+
+test Number "leaves out what isn't one" {
+    testing.expect(@implements(usize, Number) and @implements(f16, Number))?;
+    testing.expect(!@implements(bool, Number) and !@implements([]u8, Number))?;
+    testing.expect(!@implements(@Vector(4, f32), Number))?;
+}

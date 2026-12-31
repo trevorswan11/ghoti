@@ -90,6 +90,14 @@ test {
     import "frexp.gh";
 }
 
+import "number.gh" as number_;
+
+pub const Number = number_.Number;
+
+test {
+    import "number.gh";
+}
+
 import "extensions.gh" as _;
 
 test {

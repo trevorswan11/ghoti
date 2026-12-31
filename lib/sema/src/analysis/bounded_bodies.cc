@@ -28,6 +28,7 @@
 #include "markers.hh"
 #include "members.hh"
 #include "module/sema/error.hh"
+#include "operators.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
@@ -38,6 +39,7 @@
 #include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
 #include "support/diagnostic.hh"
+#include "types/conversions.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
@@ -228,6 +230,15 @@ auto comp::bounded_bodies::add_stand_in_fact(types::type& subject, types::type& 
     for (const auto bound : implied.bounds) {
         c_.stand_in_facts_.emplace_back<stand_in_fact>({.subject = &subject, .iface = bound});
     }
+}
+
+auto comp::bounded_bodies::facts_of(const types::type& subject) const
+    -> std::vector<gsl::not_null<types::type*>> {
+    std::vector<gsl::not_null<types::type*>> found;
+    for (const auto& fact : c_.stand_in_facts_) {
+        if (types::is_same_unqualified(*fact.subject, subject)) { found.emplace_back(fact.iface); }
+    }
+    return found;
 }
 
 auto comp::bounded_bodies::check_bounded_body(generic_fn& g) -> void {
@@ -774,7 +785,8 @@ auto bounded_bodies::stand_in_field(types::type& object, std::string_view name, 
                           src);
 }
 
-auto bounded_bodies::stand_in_binary(tag            t,
+auto bounded_bodies::stand_in_binary(inst_id        inst,
+                                     tag            t,
                                      const operand& lhs,
                                      const operand& rhs,
                                      const source&  src) -> result<stdx::option<operand>> {
@@ -812,11 +824,62 @@ auto bounded_bodies::stand_in_binary(tag            t,
                               fmt::format("builtin.{}", needed));
     }
 
-    return exceeds_bounds(*side,
-                          fmt::format("'{}' uses an operator on '{}' that no interface provides",
-                                      info->generic,
-                                      a_.comp_.ctx().type_display_name(*side)),
-                          src);
+    operators ops{a_};
+    if (const auto by_bounds{TRY(ops.promised(inst, t, lhs, rhs, src))}) { return by_bounds; }
+    auto&      given{types::pointee_of(rhs_type) ? *types::pointee_of(rhs_type) : rhs_type};
+    const bool typed{!a_.awaits_type(rhs) && !types::is_comptime_numeric(given.get_kind())};
+    if (!typed) {
+        return exceeds_bounds(*side,
+                              fmt::format("'{}' uses `{}` on '{}' and a literal, which no bound "
+                                          "of it takes",
+                                          info->generic,
+                                          operator_spelling(t),
+                                          a_.comp_.ctx().type_display_name(*side)),
+                              src);
+    }
+    const bool on_left{side.raw() == &lhs_type};
+    const auto needed{on_left ? ops.bound_needed(t, *side, given) : std::string{}};
+    return exceeds_operator(*side, *info, t, needed, src);
+}
+
+auto bounded_bodies::stand_in_unary(inst_id inst, tag t, const operand& value, const source& src)
+    -> result<stdx::option<operand>> {
+    const auto side{stand_in_behind(a_.type_of(value))};
+    const auto info{side ? comp::bounded_bodies{a_.comp_}.stand_in_of(*side)
+                         : stdx::option<stand_in_info&>{}};
+    if (!info) { return stdx::option<operand>{}; }
+    if (info->dependent) { return stdx::err{stop::POISON}; }
+    operators ops{a_};
+    if (const auto by_bounds{TRY(ops.promised(inst, t, value, stdx::none, src))}) {
+        return by_bounds;
+    }
+    return exceeds_operator(*side, *info, t, ops.bound_needed(t, *side, stdx::none), src);
+}
+
+auto bounded_bodies::exceeds_operator(const types::type&   stand_in,
+                                      const stand_in_info& info,
+                                      tag                  t,
+                                      const std::string&   needed,
+                                      const source&        src) -> stdx::err<stop> {
+    const auto shown{a_.comp_.ctx().type_display_name(stand_in)};
+    if (needed.empty()) {
+        return exceeds_bounds(stand_in,
+                              fmt::format("'{}' uses `{}` on '{}', which its bounds don't provide",
+                                          info.generic,
+                                          operator_spelling(t),
+                                          shown),
+                              src);
+    }
+    return exceeds_bounds(stand_in,
+                          fmt::format("'{}' uses `{}` on '{}', which its bounds don't provide; "
+                                      "`{}` needs '{}'",
+                                      info.generic,
+                                      operator_spelling(t),
+                                      shown,
+                                      operator_spelling(t),
+                                      needed),
+                          src,
+                          fmt::format("builtin.{}", needed));
 }
 
 } // namespace ghoti::sema::analysis

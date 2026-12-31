@@ -136,6 +136,10 @@ class dyn {
                                         stdx::option<impl_instance&> applied,
                                         std::string_view             name,
                                         const source&                use) -> result<ip::index>;
+    // An associated item's default, where `@This()` is `self`
+    [[nodiscard]] auto associated_default(nominal&                   iface,
+                                          stdx::option<types::type&> self,
+                                          std::string_view           name) -> result<ip::index>;
     // What a method's closure reads: the interface's own captures and its associated items
     [[nodiscard]] auto method_captures(nominal&                          iface,
                                        inst_id                           closure,

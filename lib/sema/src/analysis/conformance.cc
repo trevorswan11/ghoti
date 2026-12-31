@@ -788,7 +788,16 @@ auto comp::conformance::unmet_binding(types::type& target, types::type& iface)
     }
     const auto n{c_.nominal_of(bound->interface)};
     ASSERT(n, "Sema declares every nominal type it reaches");
-    const auto  applied{TRY(comp::impls{c_}.impl_for(target, bound->interface))};
+    const auto applied{TRY(comp::impls{c_}.impl_for(target, bound->interface))};
+    // A type that lacks the interface has no associated types to compare
+    if (!applied && !TRY(implements(target, bound->interface))) {
+        return stdx::option<std::string>{};
+    }
+    // One only a clause promises has the associated types it binds, which matched before this
+    if (!applied && c_.checking_bounds()) {
+        return stdx::option<std::string>{
+            fmt::format("its `{}` isn't known here", bound->names.front())};
+    }
     const auto& at{n->owner->uir->src_of(n->inst)};
     for (usize i{0}; i < bound->names.size(); ++i) {
         const auto name{bound->names[i]};

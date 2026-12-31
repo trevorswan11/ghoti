@@ -324,7 +324,17 @@ auto comp::dyn::associated_value(nominal&                     iface,
         }
     }
 
-    // The interface's default, read in its own module
+    return associated_default(
+        iface,
+        applied.transform([](const impl_instance& a) -> types::type& { return *a.target; }),
+        name);
+}
+
+auto comp::dyn::associated_default(nominal&                   iface,
+                                   stdx::option<types::type&> self,
+                                   std::string_view           name) -> result<ip::index> {
+    // It is read in the interface's own module
+    const auto&   owner{*iface.owner};
     const auto&   m{*owner.uir};
     record_reader rec{m, m.data_of(iface.inst).pl.extra};
     for (u32 i{0}, count{rec.count()}; i < count; ++i) { rec.skip_ref().skip_u32().skip_str(); }
@@ -336,8 +346,10 @@ auto comp::dyn::associated_value(nominal&                     iface,
             const auto fallback{rec.body_field()};
             if (item != name || fallback.empty()) { continue; }
             analyzer a{c_, owner};
-            a.enter(member_context{
-                .captures = iface.captures, .pack_captures = iface.pack_captures, .scope = iface});
+            a.enter(member_context{.captures      = iface.captures,
+                                   .pack_captures = iface.pack_captures,
+                                   .self_type     = self,
+                                   .scope         = iface});
             const auto& at{m.src_of(fallback.back())};
             if (list == 0) { return TRY(a.eval_type(fallback, at))->get_ip_index(); }
             const auto value{TRY(a.eval_comptime(fallback))};
@@ -349,8 +361,6 @@ auto comp::dyn::associated_value(nominal&                     iface,
         }
     }
 
-    // Reported where the interface is, since `use` may be in another module
-    DISCARD(use);
     return c_.report(owner,
                      m.src_of(iface.inst),
                      sema::error::TYPE_MISMATCH,

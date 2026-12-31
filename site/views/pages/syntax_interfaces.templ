@@ -262,7 +262,7 @@ const sum = fn(comptime T: type, items: &T): u32 where T: std.ops.Indexable(Item
 		<li>
 			A bounded generic's body is checked against its bounds where it's declared, even when nothing calls it: a bounded type may only be used as its bounds promise
 			<ul>
-				<li>Allowed: the methods of its bounds and of the interfaces they require, the operators those back (<code>==</code> from <code>PartialEquatable</code>, <code>&lt;</code> from <code>PartialComparable</code>), moving and borrowing values, and passing the type to a generic whose bounds yours imply</li>
+				<li>Allowed: the methods of its bounds and of the interfaces they require, the operators those back (<code>==</code> from <code>PartialEquatable</code>, <code>&lt;</code> from <code>PartialComparable</code>, <code>+</code> from <code>{ "Add(T)" }</code>), moving and borrowing values, and passing the type to a generic whose bounds yours imply</li>
 				<li>Anything else, such as a method or a field the bounds don't give, is <code>BODY_EXCEEDS_BOUNDS</code>, with a note at the bound</li>
 				<li>
 					A bounded type's value is copied only where <code>std.Copy</code> is among its bounds. Without it the value is <a href="/doc/syntax/moves">move-only</a> to the body: hand it on with <code>move</code>, pass a reference, or add the bound, which the error offers as a fix

@@ -8,6 +8,7 @@
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "module/sema/error.hh"
+#include "support/test.hh"
 
 // Operators on a program's own types, through `builtin`'s `Add` and the rest
 namespace ghoti::tests {
@@ -295,6 +296,78 @@ pub const main = fn(): i32 {
 };
 )",
         sema::diagnostic{sema::error::OPERATOR_TYPE_MISMATCH, std::pair{6UZ, 12UZ}});
+}
+
+TEST_CASE("A program's own interface keeps a method name the numbers have from the prelude") {
+    CHECK(helpers::compile_and_run(R"(
+const Tally = interface { pub const add = fn(&self, k: i32): i32; };
+impl Tally for i32 { pub const add = fn(&self, k: i32): i32 { return *self * 10 + k; }; }
+pub const main = fn(): i32 { let x: i32 = 4; return x.add(2) + builtin.Add(i32).add(x, 1); };
+)") == 47);
+}
+
+TEST_CASE("A bounded body has the operators its bounds give") {
+    CHECK(helpers::compile_and_run(program(V, R"(
+    let a = V.of(1, 2);
+    return n(twice(V, &a)) + twice(i32, &5) + n(scaled(V, &a)) + less(i32, 7);
+};
+const twice = fn(comptime T: type, a: &T): T where T: builtin.Add(T)(Output = T) { return a + a; };
+const scaled = fn(comptime T: type, a: &T): T where T: builtin.Mul(i32)(Output = T) { return a * 2; };
+const less = fn(comptime T: type, a: T): T where T: builtin.Neg(Output = T) { return -a;)")) == 51);
+    // The left side can be a type of its own that a bound is on
+    CHECK(helpers::compile_and_run(program(V, R"(
+    return n(by(i32, .of(2, 1), 3));
+};
+const by = fn(comptime T: type, v: V, k: T): V where V: builtin.Mul(T)(Output = V) { return v * k;)")) ==
+          63);
+}
+
+TEST_CASE("A generic type's operators can ask for its element's, on either side") {
+    CHECK(helpers::compile_and_run(R"(
+const Vec = fn(comptime T: type): type { return struct { x: T, y: T }; };
+impl(T: type) builtin.Mul(T) for Vec(T) where T: builtin.Mul(T)(Output = T) {
+    pub const mul = fn(&self, rhs: &T): Vec(T) { return .{ .x = self.x * rhs, .y = self.y * rhs }; };
+}
+impl(T: type) builtin.Mul(Vec(T)) for T where T: builtin.Mul(T)(Output = T) {
+    const Output = Vec(T);
+    pub const mul = fn(&self, rhs: &Vec(T)): Vec(T) { return rhs * self; };
+}
+pub const main = fn(): i32 {
+    let v: Vec(i32) = .{ .x = 3, .y = 1 };
+    let w = 2 * v;
+    return w.x * 10 + w.y;
+};
+)") == 62);
+}
+
+TEST_CASE("An operator the bounds don't give names the bound to add") {
+    const auto message{[](std::string_view bound, std::string_view body) {
+        const auto found{helpers::analysis_diagnostics(fmt::format(
+            "const f = fn(comptime T: type, a: &T, b: &T): void where T: {} {{ _ = b; _ = {}; }};\n"
+            "pub const main = fn(): i32 {{ return 0; }};\n",
+            bound,
+            body))};
+        REQUIRE(found.errors.size() == 1);
+        CHECK(found.errors[0].get_error() == sema::error::BODY_EXCEEDS_BOUNDS);
+        return std::string{UNWRAP(found.errors[0].get_message())};
+    }};
+    CHECK(message("builtin.Add(T)", "a - b").ends_with("`-` needs 'Sub(T)(Output = T)'"));
+    CHECK(message("builtin.Copy", "-a").ends_with("`-` needs 'Neg(Output = T)'"));
+    CHECK(
+        message("builtin.Add(T)", "a + 1").ends_with("and a literal, which no bound of it takes"));
+}
+
+TEST_CASE("The built-in numbers implement the operators they have") {
+    CHECK(helpers::compile_and_run(R"(
+const yes = fn(comptime ok: bool): i32 { return if (ok) 1 else 100; };
+pub const main = fn(): i32 {
+    return yes(@implements(u8, builtin.Add(u8))) + yes(@implements(f32, builtin.Rem(f32))) +
+        yes(@implements(usize, builtin.Shl(usize))) + yes(@implements(i8, builtin.Neg)) +
+        yes(@implements(@Vector(2, i32), builtin.BitAnd(@Vector(2, i32)))) +
+        yes(!@implements(u8, builtin.Add(u32))) + yes(!@implements(u8, builtin.Neg)) +
+        yes(!@implements(f32, builtin.BitOr(f32))) + yes(!@implements(bool, builtin.BitAnd(bool)));
+};
+)") == 9);
 }
 
 } // namespace ghoti::tests

@@ -1016,8 +1016,7 @@ auto analyzer::analyze_inst(inst_id inst) -> result<operand> {
         // A signature is read before its function's instance exists, so the impl is the analyzer's
         const auto impl{fn_ && fn_->impl ? fn_->impl : impl_};
         if (impl) {
-            if (const auto item{
-                    TRY(comp::impls{comp_}.default_associated(*impl, name, src_of(inst)))}) {
+            if (const auto item{TRY(comp::impls{comp_}.default_associated(*impl, name))}) {
                 return *item;
             }
             if (const auto own{TRY(impl_target_member(*impl, name, src_of(inst)))}) { return *own; }
