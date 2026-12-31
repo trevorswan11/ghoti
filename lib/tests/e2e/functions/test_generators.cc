@@ -97,7 +97,7 @@ TEST_CASE("Dropping a generator at a `yield` runs the pending defers once, as fi
             let mut finished: i32 = 0;
             let mut b = counted(^mut finished);
             while (b.next()) |_| {}
-            builtin.drop(move b);
+            _ = b;
 
             let mut unstarted: i32 = 0;
             let mut c = counted(^mut unstarted);

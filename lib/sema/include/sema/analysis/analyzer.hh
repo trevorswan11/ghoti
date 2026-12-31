@@ -2114,6 +2114,7 @@ class analyzer {
     friend class operators;
     friend class packed;
     friend class reflection;
+    friend class started_frames;
     friend class synthesized;
     friend class tuples;
     friend class comp::conversions;

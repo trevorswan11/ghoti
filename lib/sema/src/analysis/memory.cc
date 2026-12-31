@@ -107,8 +107,15 @@ constexpr u64 MAX_MATERIALIZED_ELEMENTS{u64{1} << 24};
            types::is_same_unqualified(x->underlying, y->underlying);
 }
 
-// What a pinned type holds that may point into itself: a generator, a future, a stream or a frame
-[[nodiscard]] auto pinned_part(const sema::context& ctx, const types::type& t) -> std::string_view {
+// A binding's written type, none when it is `auto` and takes its initializer's
+[[nodiscard]] auto written_type_of(stdx::option<ref> type) -> stdx::option<ref> {
+    if (type && as_well_known(*type) == well_known::auto_type) { return stdx::none; }
+    return type;
+}
+
+} // namespace
+
+auto pinned_part(const sema::context& ctx, const types::type& t) -> std::string_view {
     if (t.get_kind() == types::type_kind::FRAME) { return "frame"; }
     const auto name{ctx.type_display_name(t)};
     if (name.starts_with("Generator(")) { return "generator"; }
@@ -123,14 +130,6 @@ constexpr u64 MAX_MATERIALIZED_ELEMENTS{u64{1} << 24};
     }
     return {};
 }
-
-// A binding's written type, none when it is `auto` and takes its initializer's
-[[nodiscard]] auto written_type_of(stdx::option<ref> type) -> stdx::option<ref> {
-    if (type && as_well_known(*type) == well_known::auto_type) { return stdx::none; }
-    return type;
-}
-
-} // namespace
 
 auto analyzer::local_alignment(gsl::span<const inst_id> attrs)
     -> result<stdx::option<types::alignment>> {

@@ -52,6 +52,8 @@ namespace ghoti::sema::analysis {
 
 // Whether a value holds a compile-time address, whose memory a call may read or change
 [[nodiscard]] auto holds_memory(const ip::pool& pool, ip::index at) -> bool;
+// What the frame a pinned type holds belongs to, as "generator", empty when it holds none
+[[nodiscard]] auto pinned_part(const sema::context& ctx, const types::type& t) -> std::string_view;
 // The low `bits` of an integer's two's complement pattern, read as signed or unsigned
 [[nodiscard]] auto wrap_int(const big_int& value, u64 bits, bool is_signed) -> big_int;
 

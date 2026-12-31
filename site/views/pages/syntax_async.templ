@@ -42,7 +42,7 @@ pub const main = fn(): void {
 	</ul>
 	<h2>Staying in Place</h2>
 	<ul>
-		<li>A future may hold addresses into itself once polled, so it's used where it is, through <code>{ "&mut" }</code>: copying one out of a variable or field is an error. A safe build also panics when a polled future has been moved by other means</li>
+		<li>A future may hold addresses into itself once polled, so it's used where it is, through <code>{ "&mut" }</code>: copying one out of a variable or field is an error. Moving one that may have been polled is an error too, and the same goes { "for" } a generator or a stream after its first <code>next()</code>: move it before that, lend it with <code>{ "&mut" }</code>, or put it in a <code>std.Box</code> first, which can be moved at any time. One that has finished may still be given to <code>{ "std.async.retire" }</code> or <code>{ "std.mem.forget_unchecked" }</code>, which only let go of it. A safe build also panics when one was moved in a way the compiler can't see</li>
 		<li>A future, a generator and a stream are move-only: <code>{ "move f" }</code> hands one that was never polled on, and a temporary needs no <code>move</code>. See <a href="/doc/syntax/moves">Moves and Undefined</a></li>
 		<li><code>{ "for (move s) |x| .await" }</code> gives a binding's stream to the loop</li>
 		<li>A future made to be awaited, as in <code>{ "f(x).await" }</code>, is built in the awaiting future's frame, so a chain of them never copies a frame</li>
