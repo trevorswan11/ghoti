@@ -2830,3 +2830,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Returning a borrow of it, or of a parameter by way of a default, was accepted and is an error
 - Fixed: errors about default arguments. One of the wrong type is underlined itself, not the function's name, a wrong argument names the function and not a made-up one, and a wrong number of arguments says how many may be written: `Expected 1 or 2 arguments, found 0`
 - An interface's vtable no longer has an extra entry for each default argument of its methods
+- Leading `comptime` parameters can have defaults, whatever comes after them: `fn(comptime T: type, comptime BASE: u8 = 10, s: []u8)` (#1825)
+    - Each is what the call writes, else what the call's result is used as says, else its default. A call may write only the first of them, as `parse(u32, s)` does
+    - An error about a type that came from a default says so, and offers to write the type or to unwrap with `!` where `.unwrap()` hides it
+- A call that writes some leading `comptime` arguments and leaves off one with no default names it, instead of only counting arguments

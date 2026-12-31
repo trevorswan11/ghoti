@@ -191,11 +191,17 @@ class module_index {
         const auto found{dropped_.find(node)};
         return found == dropped_.end() ? stdx::none : stdx::option<bool>{found->second};
     }
-    // Records that the call at `node` left out its first `count` arguments, which its type gives
-    auto note_left_out(usize node, usize count) -> void { left_out_.insert_or_assign(node, count); }
-    [[nodiscard]] auto left_out(usize node) const -> usize {
+    // The leading arguments a call left out, after the `first` ones it does write
+    struct left_out_arguments {
+        usize count{0};
+        usize first{0};
+    };
+    auto note_left_out(usize node, left_out_arguments left) -> void {
+        left_out_.insert_or_assign(node, left);
+    }
+    [[nodiscard]] auto left_out(usize node) const -> left_out_arguments {
         const auto found{left_out_.find(node)};
-        return found == left_out_.end() ? 0 : found->second;
+        return found == left_out_.end() ? left_out_arguments{} : found->second;
     }
     // A name typed in a generic's instance, which another instance could type differently
     auto               note_per_instance(usize node) -> void { per_instance_.insert(node); }
@@ -217,7 +223,7 @@ class module_index {
     // Per local's declaration, whether something may move it before its scope drops it
     ankerl::unordered_dense::map<usize, bool> dropped_;
     // Per call, how many leading arguments it left out
-    ankerl::unordered_dense::map<usize, usize> left_out_;
+    ankerl::unordered_dense::map<usize, left_out_arguments> left_out_;
     // Per type declaration's name node, its layout
     ankerl::unordered_dense::map<usize, shown_layout> layouts_;
     // Per `async fn` or `gen fn` declaration's name node, what a call gives

@@ -14,9 +14,10 @@
 
 namespace ghoti::sema::analysis {
 
-auto counted_arguments(const uir::module_t& m, uir::inst_id func) -> argument_count {
-    argument_count count;
+auto leading_of(const module_t& m, inst_id func) -> leading_params {
+    leading_params out;
     record_reader  rec{m, m.data_of(func).pl.extra};
+    bool           leading{true};
     for (const auto param : params_of(m, rec.body_field())) {
         record_reader p{m, m.data_of(param).pl.extra};
         p.skip_str().skip_body();
@@ -24,12 +25,42 @@ auto counted_arguments(const uir::module_t& m, uir::inst_id func) -> argument_co
         const auto bits{p.u32_field()};
         if ((bits & flags::PARAM_SELF) != 0) { continue; }
         if ((bits & flags::PARAM_PACK) != 0) {
-            count.open = true;
+            out.rest.open = true;
             continue;
         }
-        ++count.most;
-        if (!defaulted) { count.least = count.most; }
+        leading = leading && (bits & flags::PARAM_COMPTIME_WRITTEN) != 0;
+        if (leading) {
+            out.params.emplace_back(param);
+            out.defaulted.emplace_back(defaulted);
+            continue;
+        }
+        ++out.rest.most;
+        if (!defaulted) { out.rest.least = out.rest.most; }
     }
+    return out;
+}
+
+auto leading_params::any_defaulted() const -> bool {
+    return std::ranges::contains(defaulted, true);
+}
+
+auto leading_params::written_by(usize given) const -> stdx::option<usize> {
+    if (given < rest.least) { return stdx::none; }
+    const auto count{std::min(params.size(), given - rest.least)};
+    if (!rest.open && given - count > rest.most) { return stdx::none; }
+    return count;
+}
+
+auto counted_arguments(const module_t& m, inst_id func) -> argument_count {
+    const auto leading{leading_of(m, func)};
+    auto       count{leading.rest};
+    count.most += leading.params.size();
+    // Writing one takes writing all before it
+    usize needed{0};
+    for (usize i{0}; i < leading.params.size(); ++i) {
+        if (!leading.defaulted[i]) { needed = i + 1; }
+    }
+    count.least = needed + leading.rest.least;
     return count;
 }
 

@@ -366,11 +366,11 @@ class hint_writer {
                                    .kind  = stdx::none});
     }
 
-    auto parameter_names(const ast::call_expr&        call,
-                         std::string_view             callee,
-                         const sema::declaration_ref& declaration,
-                         bool                         receiver,
-                         usize                        left_out) -> void {
+    auto parameter_names(const ast::call_expr&                         call,
+                         std::string_view                              callee,
+                         const sema::declaration_ref&                  declaration,
+                         bool                                          receiver,
+                         sema::index::module_index::left_out_arguments left_out) -> void {
         const auto names{sema::callable_params(declaration)};
         if (!names) { return; }
         const usize self{receiver && !names->empty() && names->front().name == "self" ? usize{1}
@@ -378,11 +378,14 @@ class hint_writer {
         // A call that lists `self` itself leaves out what comes after it
         const usize listed{
             self == 0 && !names->empty() && names->front().name == "self" ? usize{1} : usize{0}};
-        const usize skip{std::min(self + left_out, names->size())};
+        const usize skip{std::min(self + left_out.count, names->size())};
         const usize given{names->size() - skip};
         for (usize i{0}; i < call.arguments.size() && i < given; ++i) {
             if (i < call.pack_expansions.size() && call.pack_expansions[i]) { return; }
-            const auto param{(*names)[i < listed ? i : i + skip].name};
+            const auto param{(*names)[i < listed                    ? i
+                                      : i < listed + left_out.first ? i + self
+                                                                    : i + skip]
+                                 .name};
             if (param.size() <= 1 || param.starts_with('_') || param == "self") { continue; }
             if (given == 1 && call.arguments.size() == 1 && callee.ends_with(param)) { continue; }
 

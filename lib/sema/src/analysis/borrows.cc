@@ -5346,7 +5346,8 @@ class borrow_check {
         auto [callee, written, packed]{call_parts(inst, method)};
         // An argument left out has a place among the parameters, and nothing to borrow
         const auto left{a_.left_out_.find(inst)};
-        const auto omitted{left == a_.left_out_.end() ? 0UZ : left->second};
+        const auto [omitted,
+                    before]{left == a_.left_out_.end() ? std::pair{0UZ, 0UZ} : left->second};
         const auto omit_after{[&](usize place) {
             written.insert(written.begin() + static_cast<isize>(place),
                            omitted,
@@ -5399,7 +5400,7 @@ class borrow_check {
         }};
         // `Clone.clone(x)` names the method's type, and lists its receiver first
         const bool listed{has_receiver && names_type(callee) && !written.empty()};
-        omit_after(listed ? 1 : 0);
+        omit_after((listed ? 1 : 0) + before);
         if (has_receiver) {
             add_receiver(listed ? written.front() : callee);
         } else {
@@ -5414,8 +5415,10 @@ class borrow_check {
                              !sig->params[index].slots.front().is_mutable};
             args.emplace_back(argument_of(inst, arg, static_cast<u32>(index), lent, false, reads));
             const auto place{position++};
-            if (place >= omitted + (listed ? 1UZ : 0UZ)) {
-                args.back().written = a_.arg_src(a_.src_of(inst), place - omitted);
+            const auto left_at{before + (listed ? 1UZ : 0UZ)};
+            if (place < left_at || place >= left_at + omitted) {
+                args.back().written =
+                    a_.arg_src(a_.src_of(inst), place < left_at ? place : place - omitted);
             }
             // A literal is laid out as the type its parameter has, as what becomes a `dyn Fn` is
             const auto to{sig && index < sig->params.size() ? sig->params[index].type

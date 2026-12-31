@@ -85,6 +85,23 @@ pub const main = fn(): i32 {
     CHECK(hints_of(session, URI) == std::vector<std::string>{"5:24 value:", "5:27 factor:"});
 }
 
+TEST_CASE("ghoti lsp names the parameters around those that took their defaults (#1825)") {
+    lsp_session session;
+    session.open(
+        URI, R"(const scaled = fn(comptime Out: type, comptime BASE: i32 = 10, value: i32): Out {
+    return @intCast(value * BASE);
+};
+
+pub const main = fn(): i32 {
+    let a: i32 = scaled(3);
+    let b = scaled(i32, 4);
+    return a + b;
+};
+)");
+    CHECK(hints_of(session, URI) ==
+          std::vector<std::string>{"5:24 value:", "6:9 : i32", "6:19 Out:", "6:24 value:"});
+}
+
 TEST_CASE("ghoti lsp names the right parameters when `self` is written and a type is left out") {
     lsp_session session;
     session.open(URI, R"(const Pool = struct {

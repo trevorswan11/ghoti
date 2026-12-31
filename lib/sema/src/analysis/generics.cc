@@ -820,6 +820,22 @@ auto analyzer::inferred_type(const operand& arg) -> types::type& {
     return type;
 }
 
+auto analyzer::note_default(types::type&             type,
+                            const unit&              owner,
+                            std::string_view         param,
+                            gsl::span<const inst_id> fallback) -> void {
+    defaulted_types_.emplace_back(defaulted_type{
+        .type  = &type,
+        .param = param,
+        .note  = comp_.located_note(owner,
+                                    owner.uir->src_of(fallback.back()),
+                                    fmt::format("`{}` is '{}' here by its default",
+                                                param,
+                                                comp_.ctx().type_display_name(type))),
+        .call  = calling_,
+    });
+}
+
 auto analyzer::default_type(gsl::span<const inst_id> type_body,
                             gsl::span<const inst_id> fallback,
                             const source&            src) -> result<gsl::not_null<types::type*>> {
@@ -896,6 +912,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     prepare_pending();
 
     generic_binding binding{.key = {.fn = &g, .args = {}}};
+    const auto      defaulted_before{defaulted_types_.size()};
     const auto      hold{[&](std::vector<held_bound> held) {
         binding.bounds.insert(binding.bounds.end(), held.begin(), held.end());
     }};
@@ -1024,7 +1041,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         }
 
         // One left off is its default, read where the parameters before it are bound
-        const bool defaulted{i >= args.size()};
+        const bool defaulted{i >= args.size() || args[i].left_off};
         bool       runs{defaulted && (param_flags & flags::PARAM_COMPTIME) == 0 &&
                         !is_literal_default(m, fallback)};
         const auto shown{runs ? stdx::option<types::type&>{*TRY(
@@ -1041,6 +1058,12 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                            is_impl_fn(m, type_body)};
         stdx::option<types::type&> declared;
         if (!is_auto) { declared.emplace(*TRY(sig.pattern_type(type_body, param_src))); }
+
+        // An `auto` says nothing of a call that waits for its type, which its defaults then give
+        if (const auto cast{arg.as_opt<cast_ref>()}; cast && cast->waiting && is_auto) {
+            arg = TRY(cast_target_inferred(*cast, stdx::none));
+            binding.picked.emplace_back(i, arg);
+        }
 
         // Several impls' methods are the one with the signature the parameter asks for
         const auto pick_for{[&](const types::type& pattern) -> result<void> {
@@ -1120,18 +1143,23 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 .arg_index = written_arg(i),
                 .callee    = comp_.lasting_name(generic_source_name(g)),
             };
-            const auto index{
-                TRY(comptime_argument(given,
-                                      declared,
-                                      use,
-                                      src,
-                                      param_name,
-                                      inferred_comptime_reason(*g.owner, g.func, param)))};
-            auto& type{declared ? *declared : type_of(arg)};
+            const auto errors{comp_.diagnostic_count()};
+            const auto taken{comptime_argument(given,
+                                               declared,
+                                               use,
+                                               src,
+                                               param_name,
+                                               inferred_comptime_reason(*g.owner, g.func, param))};
+            if (!taken && !defaulted) { left_out{*this}.explain_landing(g, args, i, src, errors); }
+            const auto index{TRY(taken)};
+            auto&      type{declared ? *declared : type_of(arg)};
             for (const auto& bound : bounds) {
                 if (bounds_param(bound, i)) {
                     hold(TRY(check_bound(sig, bound, type, g, param, given, src)));
                 }
+            }
+            if (defaulted && comp_.constants().is_type(index)) {
+                note_default(comp_.constants().type_at(index), *g.owner, param_name, fallback);
             }
             sig.bind(param, operand{index});
             binding.key.args.emplace_back(index);
@@ -1271,13 +1299,19 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             std::string note{"required by this bound"};
             if (failed->close) { note = fmt::format("{}; {}", note, *failed->close); }
             // A default helper calls for whoever left the defaults off, where the call is written
-            const bool  stands_in{fn_ && fn_->made_at && is_default_helper(*fn_)};
-            const auto& written{stands_in ? *fn_->made_at->u : u_};
-            return comp_.report(written,
-                                stands_in ? fn_->made_at->src : src,
-                                sema::error::UNMET_BOUND,
-                                fmt::format("'{}' requires {}", g.name, failed->item),
-                                comp_.located_note(*g.owner, failed->at, std::move(note)));
+            const bool                   stands_in{fn_ && fn_->made_at && is_default_helper(*fn_)};
+            const auto&                  written{stands_in ? *fn_->made_at->u : u_};
+            std::vector<diagnostic_note> notes;
+            notes.emplace_back(comp_.located_note(*g.owner, failed->at, std::move(note)));
+            for (const auto& defaulted : defaulted_types_ | std::views::drop(defaulted_before)) {
+                notes.emplace_back(defaulted.note);
+            }
+            return comp_.report_noted(written,
+                                      stands_in ? fn_->made_at->src : src,
+                                      sema::error::UNMET_BOUND,
+                                      fmt::format("'{}' requires {}", g.name, failed->item),
+                                      std::move(notes),
+                                      {});
         }
         // What the return type names by a bounded parameter comes from its bound, as in the body
         const bool made{comp_.has_instance(binding.key)};
@@ -1677,6 +1711,7 @@ auto analyzer::call_generic(generic_fn&                     g,
                                                    env))}) {
         return operand{*waits};
     }
+    TRY(left_out{*this}.fill(g, args, has_self, callee_src));
     for (const auto place : params_marked(m, g.func, flags::PARAM_RELEASES)) {
         if (place < args.size() && args[place].written) {
             note_released_argument(*args[place].written);
@@ -1691,6 +1726,7 @@ auto analyzer::call_generic(generic_fn&                     g,
         default_place_.emplace(TRY(entry{*this}.call_location(src)));
     }
     if (!settled && (has_pack ? args.size() + 1 < param_count : args.size() != param_count)) {
+        TRY(left_out{*this}.check_partly_written(g, args, has_self, callee_src));
         // One called through its type without its receiver needs that as well
         auto       count{counted_arguments(m, g.func)};
         const bool listed{!has_self || args.empty()};

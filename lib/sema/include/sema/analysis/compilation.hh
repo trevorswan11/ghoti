@@ -784,6 +784,13 @@ class compilation {
     }
     // Drops the value errors reported since `from`, which an arm that never runs can't have
     [[nodiscard]] auto diagnostic_count() const noexcept -> usize { return diagnostics_.size(); }
+    // Adds to the last error, which was reported since there were `before` of them
+    auto note_last_error(usize before, std::string text) -> void {
+        if (diagnostics_.size() <= before) { return; }
+        auto last{diagnostics_.split_off(diagnostics_.size() - 1)[0]};
+        last.with_note(std::move(text));
+        diagnostics_.emplace_back(std::move(last));
+    }
     // Every report made, a repeat of an earlier one included
     [[nodiscard]] auto report_count() const noexcept -> usize { return reports_; }
     // Every `@compileError` reached, which stops the function that reached it
