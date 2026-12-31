@@ -2871,3 +2871,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an array length written with a cast that takes its type from there, as in `[@intCast(n)]u8`, made the rest of the function garbage
 - Fixed: `where x: J`, with a parameter rather than its type, compiled to a function that gave garbage. It is an error now, as is a condition that reads `x`
 - A value kept from an iterator inside a loop no longer counts as borrowing everything else the iterator does, so `names.iter().copied().extend(&mut list)` works for borrowed items
+- Iterator chains that end in `fold`, `sum`, `product`, `count` or `for_each` compile to the loop they stand for through `map`, `filter`, `copied` and `flatten`, `zip` of two slices and `step_by` over one: 2 to 3.5 times faster in release builds
+- `ghoti analyze` checks every declaration of the program and its packages, and std only where the program reaches it: 0.3 s for a small program, down from 1.4 s

@@ -28,7 +28,7 @@ ghoti build                           # every artifact of the package in this fo
 		<li><code>--target &lt;triple&gt;</code>, <code>--cpu &lt;model&gt;</code>, <code>--features +a,-b</code>: what to build for. See <a href="#targets">Targets</a></li>
 		<li><code>-m, --module &lt;name&gt;,&lt;path&gt;</code>: registers a library module, so the program can <code>import name;</code></li>
 		<li><code>-W &lt;warning&gt;=warn|error|ignore</code>: sets a warning family's level. <code>all</code> names every family</li>
-		<li><code>--check-all</code>: analyzes every declaration, not only what <code>main</code>, the exports and the tests reach</li>
+		<li><code>--check-all</code>: analyzes every declaration, not only what <code>main</code>, the exports and the tests reach. Of <code>std</code>, it is still only what the program reaches</li>
 		<li><code>-l, --library &lt;name&gt;</code> and <code>-L, --library-path &lt;dir&gt;</code>: link a library by name, and add a directory to search for one</li>
 		<li><code>--no-compiler-rt</code>: links without the compiler's own runtime library</li>
 		<li><code>--strip</code>: leaves the symbol table out of the linked executable or dynamic library</li>

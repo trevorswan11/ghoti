@@ -140,6 +140,9 @@ pub const Adapters = interface : Iterator {
 
     /// Works out one value from all of them: `f(f(f(from, x), y), z)`.
     pub const fold = fn(self, from: auto, f: auto): @TypeOf(from) {
+        if comptime (@implements(@This(), Walks)) {
+            return self.walk_all(move from, move f);
+        }
         let mut it = move self;
         let mut all: Held(@TypeOf(from)) = .{ move from };
         while (it.next()) |x| {
@@ -150,12 +153,12 @@ pub const Adapters = interface : Iterator {
 
     /// Returns how many values there are.
     pub const count = fn(self): usize {
-        let mut it = move self;
-        let mut n: usize = 0;
-        while (it.next()) |_| {
-            n += 1;
-        }
-        return n;
+        return self.fold(
+            0uz,
+            fn(n: usize, _: @This().Item): usize {
+                return n + 1;
+            },
+        );
     };
 
     /// Returns whether `f(x)` is `true` for any value, and asks for none past the first.
@@ -228,22 +231,24 @@ pub const Adapters = interface : Iterator {
 
     /// Adds the values up. With none, that is 0.
     pub const sum = fn(self): Amount(@This().Item) where (adds_up(@This().Item, "sum")) {
-        let mut it = move self;
-        let mut all = Amount(@This().Item).ZERO;
-        while (it.next()) |x| {
-            all = all + x;
-        }
-        return all;
+        const N = Amount(@This().Item);
+        return self.fold(
+            N.ZERO,
+            fn(all: N, x: @This().Item): N {
+                return all + x;
+            },
+        );
     };
 
     /// Multiplies the values. With none, that is 1.
     pub const product = fn(self): Amount(@This().Item) where (adds_up(@This().Item, "product")) {
-        let mut it = move self;
-        let mut all = Amount(@This().Item).ONE;
-        while (it.next()) |x| {
-            all = all * x;
-        }
-        return all;
+        const N = Amount(@This().Item);
+        return self.fold(
+            N.ONE,
+            fn(all: N, x: @This().Item): N {
+                return all * x;
+            },
+        );
     };
 
     /// Returns the smallest value, and the first of those that are equal.
@@ -319,10 +324,13 @@ pub const Adapters = interface : Iterator {
 
     /// Calls `f(x)` with every value.
     pub const for_each = fn(self, f: auto): void {
-        let mut it = move self;
-        while (it.next()) |x| {
-            f(move x);
-        }
+        let mut act = move f;
+        self.fold(
+            {},
+            fn(_: void, x: @This().Item): void |&mut act| {
+                act(move x);
+            },
+        );
     };
 
     /// Works out one value from all of them as `fold` does, with an `f` that can fail. It ends at the
@@ -610,6 +618,10 @@ const Until = fn(comptime C: type, comptime E: type): type where C: Collect {
     return struct { made: C.Builder, failed: Option(E) };
 };
 
+// What walks all of its values in a loop of its own, which `fold` then uses. The optimizer knows a
+// loop over a slice, which asking each layer for one value at a time hides from it.
+const Walks = interface { pub const walk_all = fn(self, from: auto, f: auto): @TypeOf(from); };
+
 const Map = fn(comptime I: type, comptime F: type): type {
     return struct { inner: I, f: F };
 };
@@ -620,6 +632,20 @@ impl(I: type, F: type) Iterator for Map(I, F) where I: Iterator {
     pub const next = fn(&mut self): Option(Item) {
         let x = self.inner.next()?;
         return .some((self.f)(move x));
+    };
+}
+
+impl(I: type, F: type) Walks for Map(I, F) where I: Iterator {
+    pub const walk_all = fn(self, from: auto, f: auto): @TypeOf(from) {
+        const A = @TypeOf(from);
+        let .{ .inner = |inner|, .f = |mut change| } = move self;
+        let mut act = move f;
+        return inner.fold(
+            move from,
+            fn(all: A, x: I.Item): A |&mut act, &mut change| {
+                return act(move all, change(move x));
+            },
+        );
     };
 }
 
@@ -635,6 +661,20 @@ impl(I: type, F: type) Iterator for Filter(I, F) where I: Iterator {
             if ((self.keep)(&x)) return .some(move x);
         }
         return .none;
+    };
+}
+
+impl(I: type, F: type) Walks for Filter(I, F) where I: Iterator {
+    pub const walk_all = fn(self, from: auto, f: auto): @TypeOf(from) {
+        const A = @TypeOf(from);
+        let .{ .inner = |inner|, .keep = |mut keep| } = move self;
+        let mut act = move f;
+        return inner.fold(
+            move from,
+            fn(all: A, x: I.Item): A |&mut act, &mut keep| {
+                return if (keep(&x)) act(move all, move x) else move all;
+            },
+        );
     };
 }
 
@@ -697,6 +737,22 @@ impl(A: type, B: type) Iterator for Zip(A, B) where A: Iterator, B: Iterator {
     };
 }
 
+// Two slices side by side have one end between them, so both are read by one index
+impl(R: type, S: type) Walks for Zip(Items(R), Items(S)) {
+    pub const walk_all = fn(self, from: auto, f: auto): @TypeOf(from) {
+        const A = @TypeOf(from);
+        let n = @min(self.first.rest.len, self.second.rest.len);
+        let xs = self.first.rest[..n];
+        let ys = self.second.rest[..n];
+        let mut act = move f;
+        let mut all: Held(A) = .{ move from };
+        for (0..n) |i| {
+            all = .{ act(move all.0, .{ &mut? xs[i], &mut? ys[i] }) };
+        }
+        return move all.0;
+    };
+}
+
 const Chain = fn(comptime A: type, comptime B: type): type {
     return struct { first: A, second: B, is_past: bool };
 };
@@ -722,6 +778,19 @@ impl(I: type) Iterator for Copied(I) where I: Iterator, std.meta.Child(I.Item): 
 
     pub const next = fn(&mut self): Option(Item) {
         return .some(*self.inner.next()?);
+    };
+}
+
+impl(I: type) Walks for Copied(I) where I: Iterator, std.meta.Child(I.Item): std.Copy {
+    pub const walk_all = fn(self, from: auto, f: auto): @TypeOf(from) {
+        const A = @TypeOf(from);
+        let mut act = move f;
+        return self.inner.fold(
+            move from,
+            fn(all: A, x: I.Item): A |&mut act| {
+                return act(move all, *x);
+            },
+        );
     };
 }
 
@@ -807,6 +876,22 @@ impl(I: type) Iterator for StepBy(I) where I: Iterator {
     };
 }
 
+impl(R: type) Walks for StepBy(Items(R)) {
+    pub const walk_all = fn(self, from: auto, f: auto): @TypeOf(from) {
+        const A = @TypeOf(from);
+        let rest = self.inner.rest;
+        let mut act = move f;
+        let mut all: Held(A) = .{ move from };
+        let start = if (self.is_begun) self.step - 1 else 0uz;
+        // How many are left is known ahead, so nothing overflows on the way to the last
+        let n = if (start < rest.len) (rest.len - 1 - start) / self.step + 1 else 0uz;
+        for (0..n) |i| {
+            all = .{ act(move all.0, &mut? rest[start + i * self.step]) };
+        }
+        return move all.0;
+    };
+}
+
 // What is walked now comes from the values `inner` gives, so the two borrow the same
 const Flatten = fn<'r>(comptime I: type): type where I: 'r, Walk(I.Item): 'r {
     return struct { inner: I, now: Option(Walk(I.Item)), back: Option(Walk(I.Item)) };
@@ -826,6 +911,50 @@ impl(I: type) Iterator for Flatten(I) where I: Iterator {
         // What is left is what the other end began on
         if (self.back) |&mut it| return it.next();
         return .none;
+    };
+}
+
+impl(I: type) Walks for Flatten(I) where I: Iterator {
+    pub const walk_all = fn(self, from: auto, f: auto): @TypeOf(from) {
+        const A = @TypeOf(from);
+        const T = Walk(I.Item).Item;
+        let .{ .inner = |inner|, .now = |now|, .back = |back| } = move self;
+        let mut act = move f;
+        let mut all: Held(A) = .{ move from };
+        if (move now) |it| {
+            all = .{
+                it.fold(
+                    move all.0,
+                    fn(so_far: A, x: T): A |&mut act| {
+                        return act(move so_far, move x);
+                    },
+                ),
+            };
+        }
+        all = .{
+            inner.fold(
+                move all.0,
+                fn(before: A, xs: I.Item): A |&mut act| {
+                    return walk(move xs).fold(
+                        move before,
+                        fn(so_far: A, x: T): A |&mut act| {
+                            return act(move so_far, move x);
+                        },
+                    );
+                },
+            ),
+        };
+        if (move back) |it| {
+            all = .{
+                it.fold(
+                    move all.0,
+                    fn(so_far: A, x: T): A |&mut act| {
+                        return act(move so_far, move x);
+                    },
+                ),
+            };
+        }
+        return move all.0;
     };
 }
 
@@ -1231,6 +1360,19 @@ impl(R: type) Iterator for Items(R) {
 }
 
 impl(R: type) ExactIterator for Items(R) {}
+
+impl(R: type) Walks for Items(R) {
+    pub const walk_all = fn(self, from: auto, f: auto): @TypeOf(from) {
+        const A = @TypeOf(from);
+        let rest = self.rest;
+        let mut act = move f;
+        let mut all: Held(A) = .{ move from };
+        for (0..rest.len) |i| {
+            all = .{ act(move all.0, &mut? rest[i]) };
+        }
+        return move all.0;
+    };
+}
 
 impl(R: type) BackIterator for Items(R) {}
 
@@ -2014,4 +2156,117 @@ test Adapters "with a closure that gives back what it was given" {
         return if (*a >= *b) a else b;
     });
     testing.expect_equal(*most?, 7)?;
+}
+
+// Takes `front` and `back` values first, then checks that `fold` gives what is left as `next` does
+@[testing] const folds_as_it_walks = fn(
+    make: auto,
+    front: usize,
+    back: usize,
+): std.Result(void, std.AnyError) {
+    let mix = fn(all: u64, x: i32): u64 {
+        return all *% 31 +% @as(u64, @bitCast(@as(i64, x))) +% 7;
+    };
+
+    let mut walked = make();
+    let mut folded = make();
+    for (0..front) |_| {
+        testing.expect_equal(walked.next(), folded.next())?;
+    }
+    for (0..back) |_| {
+        testing.expect_equal(walked.next_back(), folded.next_back())?;
+    }
+    let mut want: u64 = 1;
+    while (walked.next()) |x| {
+        want = mix(want, x);
+    }
+    testing.expect_equal(folded.fold(1u64, mix), want)?;
+    return .ok({});
+};
+
+test Adapters "fold the values that are left, in order, whatever was taken before" {
+    let xs = [_]i32{ 3, 1, 4, 1, 5, 9, 2, 6, 5, 3 };
+    let odd = fn(x: &i32): bool {
+        return *x % 2 == 1;
+    };
+
+    let ten = fn(x: i32): i32 {
+        return x * 10;
+    };
+
+    for (0..=xs.len) |len| {
+        let ys = xs[..len];
+        for (0..4uz) |front| {
+            for (0..4uz) |back| {
+                folds_as_it_walks(
+                    fn(): auto |ys| {
+                        return ys.iter().copied();
+                    },
+                    front,
+                    back,
+                )?;
+                folds_as_it_walks(
+                    fn(): auto |ys, odd, ten| {
+                        return ys.iter().copied().filter(odd).map(ten);
+                    },
+                    front,
+                    back,
+                )?;
+                folds_as_it_walks(
+                    fn(): auto |ys| {
+                        return ys.iter().zip(ys.iter()).map(fn(p: struct { &i32, &i32 }): i32 {
+                            return *p.0 * 100 + *p.1;
+                        });
+                    },
+                    front,
+                    back,
+                )?;
+                folds_as_it_walks(
+                    fn(): auto |ys| {
+                        return std.mem.chunks(ys, 3).flatten().copied();
+                    },
+                    front,
+                    back,
+                )?;
+                folds_as_it_walks(
+                    fn(): auto |ys| {
+                        return ys.iter().enumerate().map(fn(p: struct { usize, &i32 }): i32 {
+                            return *p.1 + @as(i32, @intCast(p.0)) * 10;
+                        });
+                    },
+                    front,
+                    back,
+                )?;
+                unroll for ([_]usize{ 1, 2, 3, 7 }) |step| {
+                    folds_as_it_walks(
+                        fn(): auto |ys| {
+                            return ys.iter().step_by(step).copied();
+                        },
+                        front,
+                        back,
+                    )?;
+                }
+            }
+        }
+    }
+}
+
+test Adapters "fold into what can't be copied, and count and add up as a loop would" {
+    let xs = [_]i32{ 1, 2, 3, 4, 5 };
+    let list = xs.iter().copied().filter(is_odd).fold(
+        std.ArrayList(i32).new(testing.allocator),
+        fn(all: std.ArrayList(i32), x: i32): std.ArrayList(i32) {
+            let mut into = move all;
+            into.push(x).unwrap();
+            return move into;
+        },
+    );
+    testing.expect_equal(list.items, &.{ 1, 3, 5 })?;
+    testing.expect_equal(xs.iter().copied().filter(is_odd).count(), 3)?;
+    testing.expect_equal(xs.iter().step_by(2).sum(), 9)?;
+    let mut seen: i32 = 0;
+    xs.iter().zip(xs[1..].iter()).for_each(fn(p: struct { &i32, &i32 }): void |&mut seen| {
+        seen += *p.0 * *p.1;
+    });
+    testing.expect_equal(seen, 40)?;
 }
