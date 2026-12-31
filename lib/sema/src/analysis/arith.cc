@@ -28,6 +28,7 @@
 #include "heap_bytes.hh"
 #include "index.hh"
 #include "module/sema/error.hh"
+#include "operators.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/helpers.hh"
 #include "sema/analysis/messages.hh"
@@ -350,6 +351,9 @@ auto arith::analyze_binary(inst_id inst, tag t) -> result<operand> {
             *side = operand{*referent};
         }
     }
+
+    // A type a program declares means what its impls of `std.ops` say
+    if (const auto called{TRY(operators{a_}.binary(inst, t, lhs, rhs, src))}) { return *called; }
 
     // An enum literal names a variant of the other side's enum
     if (lhs.is<enum_literal>() && a_.type_of(rhs).get_kind() == types::type_kind::ENUM) {
@@ -1339,6 +1343,10 @@ auto arith::unary_of(inst_id inst, tag t, const operand& operand_value) -> resul
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
     auto& pool{a_.comp_.constants()};
     if (vectors{a_}.vector_read(type)) { return vectors{a_}.vector_unary(t, operand_value, src); }
+
+    if (const auto called{TRY(operators{a_}.unary(inst, t, operand_value, src))}) {
+        return *called;
+    }
 
     // A lane read from a known vector folds, since the vector's value is still known once built
     if (operand_value.is<gir::value>()) {

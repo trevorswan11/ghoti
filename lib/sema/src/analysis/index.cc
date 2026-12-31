@@ -24,12 +24,39 @@
 #include "sema/analysis/operand.hh"
 #include "sema/uir/uir.hh"
 #include "support/diagnostic.hh"
+#include "support/source_file.hh"
 #include "syntax/builtins.hh"
+#include "syntax/lexer.hh"
+#include "syntax/operators.hh"
 #include "types/type.hh"
 
 namespace ghoti::sema::analysis {
 
 namespace {
+
+// Where an expression's operator is written, none for one that has no operator
+[[nodiscard]] auto operator_span(const mod::module_t& m, ast::node_id node)
+    -> stdx::option<source_span> {
+    const auto op{node.get_token_type()};
+    const auto covering{[&](source_location start) {
+        const auto width{static_cast<u32>(syntax::get_operator_opt(op).value_or("").size())};
+        return source_span{start, {start.line, start.column + width}};
+    }};
+    if (m.ast.get_as_opt<ast::unary_expr>(node)) { return covering(m.ast.location_of(node)); }
+
+    // Only its sides are placed, so it is looked for between them
+    const auto binary{m.ast.get_as_opt<ast::binary_expr>(node)};
+    if (!binary) { return stdx::none; }
+    const auto    from{m.source.offset_of(m.ast.end_location_of(ast::node_id{binary->lhs}))};
+    syntax::lexer lexer{std::string_view{m.source}.substr(from)};
+    for (const auto& token : lexer) {
+        if (token.type != op) { continue; }
+        const auto within{
+            static_cast<usize>(token.slice.data() - std::string_view{m.source}.data())};
+        return covering(m.source.location_of(within));
+    }
+    return stdx::none;
+}
 
 // The identifier a source names: itself, a declaration's name, or a member access's member.
 // `through_call` also takes a method call's member, which names what the call reaches
@@ -304,6 +331,13 @@ auto lsp_index::note_member(const source&              src,
         return;
     }
     const auto written{src.as_opt<ast::node_id>()};
+    if (const auto at{written ? operator_span(m, *written) : stdx::none}) {
+        m.index.add({.written     = *written,
+                     .span        = *at,
+                     .symbol      = sema::index::symbol_ref{.owner = &owner, .name = name},
+                     .is_operator = true});
+        return;
+    }
     if (const auto step{written ? m.ast.get_as_opt<ast::dot_expr>(*written) : stdx::none};
         step && step->is_destructured) {
         m.index.add_step(ast::node_id{step->member},

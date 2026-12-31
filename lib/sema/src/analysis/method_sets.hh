@@ -75,6 +75,11 @@ class method_sets {
                                        const source&     src,
                                        bool              called = false) const -> stdx::err<stop>;
 
+    // The types of `among` whose `&T` parameter `arg` fits best, any that take it as well as others
+    [[nodiscard]] auto best_lent(const operand&    arg,
+                                 const iface_list& among,
+                                 const source&     src) const -> result<iface_list>;
+
   private:
     // How well an argument fits a parameter, from not at all to being of its very type
     enum class fit : u8 {

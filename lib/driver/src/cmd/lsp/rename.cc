@@ -682,6 +682,10 @@ auto rename_target_at(const mod::module_manager& manager,
     };
     ankerl::unordered_dense::set<located_span, located_span_hash> listed;
     const auto                                                    add{[&](const located_span& at) {
+        // An operator that calls the method doesn't spell its name
+        const auto m{module_at(manager, at.path)};
+        const auto name{m ? m->index.at(at.span.start) : stdx::none};
+        if (name && name->is_operator) { return; }
         if (listed.insert(at).second) { out.names.emplace_back(at); }
     }};
     for (const auto& member : out.family) {

@@ -3095,6 +3095,11 @@ class borrow_check {
         now_ = inst;
         lent_now_.clear();
         const auto& d{mod_.data_of(inst)};
+        // An operator a type defines is a method call on its left side
+        if (a_.operator_calls_.contains(inst)) {
+            call(inst, true);
+            return true;
+        }
         switch (t) {
         case tag::alloc_mut: hold(inst, {}); return true;
         case tag::let_value: {
@@ -4934,7 +4939,8 @@ class borrow_check {
                     note_uses(nested, made, open);
                 });
             // Indexing a type may run its `view`, which may change what it lends
-            if (nests || may_end(t) || a_.viewed_.contains(inst)) { ++ran; }
+            const bool runs{a_.viewed_.contains(inst) || a_.operator_calls_.contains(inst)};
+            if (nests || may_end(t) || runs) { ++ran; }
             made.insert_or_assign(inst, std::pair{depth, ran});
         }
         open.pop_back();
@@ -5032,6 +5038,29 @@ class borrow_check {
         }
     }
 
+    // What a call names: the function or the receiver, the arguments, and whether any is a pack
+    struct parts_of_call {
+        ref              callee;
+        std::vector<ref> args;
+        bool             packed{false};
+    };
+
+    [[nodiscard]] auto call_parts(inst_id inst, bool method) -> parts_of_call {
+        if (a_.operator_calls_.contains(inst)) {
+            const auto& d{mod_.data_of(inst)};
+            const auto  t{mod_.tag_of(inst)};
+            if (t == tag::neg || t == tag::bit_not) { return {.callee = d.un.operand, .args = {}}; }
+            return {.callee = d.bin.lhs, .args = {d.bin.rhs}};
+        }
+        auto          rec{a_.record(inst)};
+        parts_of_call out{.callee = *rec.ref_field(), .args = {}};
+        if (method) { rec.skip_str().skip_u32(); }
+        rec.skip_ref();
+        std::ranges::copy(rec.refs_field(), std::back_inserter(out.args));
+        out.packed = std::ranges::any_of(rec.words_field(), [](u32 bits) { return bits != 0; });
+        return out;
+    }
+
     // Tells where in what `inst` gives each borrow is, where that is the payload of an argument
     auto place_payload(inst_id inst, bool method) -> void {
         const auto type{type_of(inst_ref(inst))};
@@ -5040,11 +5069,9 @@ class borrow_check {
             all_of(made->second).empty()) {
             return;
         }
-        auto             rec{a_.record(inst)};
-        std::vector<ref> given{*rec.ref_field()};
-        if (method) { rec.skip_str().skip_u32(); }
-        rec.skip_ref();
-        std::ranges::copy(rec.refs_field(), std::back_inserter(given));
+        const auto       parts{call_parts(inst, method)};
+        std::vector<ref> given{parts.callee};
+        std::ranges::copy(parts.args, std::back_inserter(given));
         // Only a method of the union itself can't know what its payload is made of
         if (!a_.receiver_uses_.contains(inst)) { return; }
         for (const auto r : given) {
@@ -5066,12 +5093,7 @@ class borrow_check {
 
     auto make_call(inst_id inst, bool method) -> void {
         outcomes_ = {};
-        auto             rec{a_.record(inst)};
-        std::vector<ref> written;
-        const auto       callee{*rec.ref_field()};
-        if (method) { rec.skip_str().skip_u32(); }
-        rec.skip_ref();
-        for (const auto arg : rec.refs_field()) { written.emplace_back(arg); }
+        auto [callee, written, packed]{call_parts(inst, method)};
         // An argument left out has a place among the parameters, and nothing to borrow
         const auto left{a_.left_out_.find(inst)};
         const auto omitted{left == a_.left_out_.end() ? 0UZ : left->second};
@@ -5080,8 +5102,6 @@ class borrow_check {
                            omitted,
                            to_ref(well_known::type_type));
         }};
-        const bool packed{
-            std::ranges::any_of(rec.words_field(), [](u32 bits) { return bits != 0; })};
 
         const auto target{a_.callees_.find(inst)};
         // A call leaving defaults off is one of the function its wrapper calls
@@ -7278,7 +7298,8 @@ class borrow_check {
             pending.pop_back();
             if (!seen.insert(at).second) { continue; }
             const auto t{mod_.tag_of(at)};
-            const bool calls{t == tag::call || t == tag::field_call};
+            const bool calls{t == tag::call || t == tag::field_call ||
+                             a_.operator_calls_.contains(at)};
             each_operand(
                 at,
                 [&](ref r) {

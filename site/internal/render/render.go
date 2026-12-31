@@ -28,6 +28,7 @@ var Nav = []NavSection{
 			{Title: "Arrays", Slug: "syntax/arrays", Component: pages.SyntaxArraysPage},
 			{Title: "Async", Slug: "syntax/async", Component: pages.SyntaxAsyncPage},
 			{Title: "Comparisons", Slug: "syntax/comparisons", Component: pages.SyntaxComparisonsPage},
+			{Title: "Operators", Slug: "syntax/operators", Component: pages.SyntaxOperatorsPage},
 			{Title: "Compile-time Allocation", Slug: "syntax/comptime_allocation", Component: pages.SyntaxComptimeAllocationPage},
 			{Title: "Control Flow", Slug: "syntax/control_flow", Component: pages.SyntaxControlFlowPage},
 			{Title: "Declarations", Slug: "syntax/declarations", Component: pages.SyntaxDeclarationsPage},

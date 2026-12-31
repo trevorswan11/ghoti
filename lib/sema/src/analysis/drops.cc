@@ -1000,7 +1000,7 @@ auto drops::passes_on(inst_id inst) const -> bool {
 
 auto drops::makes_own(inst_id inst) const -> bool {
     const auto t{a_.mod().tag_of(inst)};
-    if (t != tag::builtin) { return makes_value(t); }
+    if (t != tag::builtin) { return makes_value(t) || a_.operator_calls_.contains(inst); }
     // `@field(x, name)` is where the field lives
     return static_cast<syntax::builtin_t>(a_.record(inst).u32_field()) != syntax::builtin_t::FIELD;
 }

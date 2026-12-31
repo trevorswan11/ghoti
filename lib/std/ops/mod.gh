@@ -1,9 +1,22 @@
-//! Interfaces backing postfix `?` and `!` unwrapping, result wrapping, and indexing.
+//! Interfaces backing the operators, postfix `?` and `!` unwrapping, result wrapping, and indexing.
 pub const Flow = builtin.Flow;
 pub const Unwrappable = builtin.Unwrappable;
 pub const Rewrappable = builtin.Rewrappable;
 pub const Wrappable = builtin.Wrappable;
 pub const Indexable = builtin.Indexable;
+
+pub const Add = builtin.Add;
+pub const Sub = builtin.Sub;
+pub const Mul = builtin.Mul;
+pub const Div = builtin.Div;
+pub const Rem = builtin.Rem;
+pub const BitAnd = builtin.BitAnd;
+pub const BitOr = builtin.BitOr;
+pub const BitXor = builtin.BitXor;
+pub const Shl = builtin.Shl;
+pub const Shr = builtin.Shr;
+pub const Neg = builtin.Neg;
+pub const BitNot = builtin.BitNot;
 
 @[testing] import std;
 @[testing] const testing = std.testing;

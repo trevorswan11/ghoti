@@ -127,6 +127,9 @@ auto operator_spelling(tag t) noexcept -> std::string_view {
     case tag::bit_and:  return "&";
     case tag::bit_or:   return "|";
     case tag::bit_xor:  return "^";
+    case tag::neg:      return "-";
+    case tag::neg_wrap: return "-%";
+    case tag::bit_not:  return "~";
     case tag::cmp_eq:   return "==";
     case tag::cmp_ne:   return "!=";
     case tag::cmp_lt:   return "<";

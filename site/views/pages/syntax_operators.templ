@@ -1,0 +1,75 @@
+package pages
+
+templ SyntaxOperatorsPage() {
+	<h1>Operators</h1>
+	<p>A type gives an operator a meaning by implementing its interface from <code>std.ops</code>:</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `import std;
+
+const Vec = fn(comptime T: type): type {
+    return struct { x: T, y: T };
+};
+
+impl(T: type) std.ops.Add(Vec(T)) for Vec(T) {
+    pub const add = fn(&self, rhs: &Vec(T)): Vec(T) {
+        return .{ .x = self.x + rhs.x, .y = self.y + rhs.y };
+    };
+}
+
+impl(T: type) std.ops.Mul(T) for Vec(T) {
+    pub const mul = fn(&self, rhs: &T): Vec(T) {
+        return .{ .x = self.x * *rhs, .y = self.y * *rhs };
+    };
+}
+
+pub const main = fn(): i32 {
+    let a: Vec(f32) = .{ .x = 1, .y = 2 };
+    let b = a + a * 2.0;
+    return @intFromFloat(b.x + b.y);
+};
+` }
+		</code>
+	</pre>
+	<h2>The interfaces</h2>
+	<table>
+		<thead>
+			<tr><th>Operator</th><th>Interface</th><th>Method</th></tr>
+		</thead>
+		<tbody>
+			<tr><td><code>a + b</code></td><td><code>Add(Rhs)</code></td><td><code>add</code></td></tr>
+			<tr><td><code>a - b</code></td><td><code>Sub(Rhs)</code></td><td><code>sub</code></td></tr>
+			<tr><td><code>a * b</code></td><td><code>Mul(Rhs)</code></td><td><code>mul</code></td></tr>
+			<tr><td><code>a / b</code></td><td><code>Div(Rhs)</code></td><td><code>div</code></td></tr>
+			<tr><td><code>a % b</code></td><td><code>Rem(Rhs)</code></td><td><code>rem</code></td></tr>
+			<tr><td><code>a &amp; b</code></td><td><code>BitAnd(Rhs)</code></td><td><code>bit_and</code></td></tr>
+			<tr><td><code>a | b</code></td><td><code>BitOr(Rhs)</code></td><td><code>bit_or</code></td></tr>
+			<tr><td><code>a ^ b</code></td><td><code>BitXor(Rhs)</code></td><td><code>bit_xor</code></td></tr>
+			<tr><td><code>a &lt;&lt; b</code></td><td><code>Shl(Rhs)</code></td><td><code>shl</code></td></tr>
+			<tr><td><code>a &gt;&gt; b</code></td><td><code>Shr(Rhs)</code></td><td><code>shr</code></td></tr>
+			<tr><td><code>-a</code></td><td><code>Neg</code></td><td><code>neg</code></td></tr>
+			<tr><td><code>~a</code></td><td><code>BitNot</code></td><td><code>bit_not</code></td></tr>
+		</tbody>
+	</table>
+	<ul>
+		<li><code>Rhs</code> is the type on the right. A type may implement one interface for several, as <code>Mul(f32)</code> and <code>Mul(Vec(f32))</code></li>
+		<li>Each has an associated <code>Output</code>, the type of the result. It is the implementing type unless the impl says otherwise</li>
+		<li><code>==</code> and <code>&lt;</code> go through <a href="/doc/syntax/comparisons"><code>std.cmp</code></a>. No other operator can be defined, and precedence is always the same</li>
+		<li>The wrapping and saturating operators, such as <code>+%</code> and <code>+|</code>, are { "for" } integers only</li>
+	</ul>
+	<h2>How an operator runs</h2>
+	<ul>
+		<li>Both sides are borrowed where they live, the left one first, and neither is used up. So <code>a + b</code> works on a <code>{ "@[move_only]" }</code> type, and both are still there afterwards</li>
+		<li>A reference stands { "for" } what it refers to, on either side</li>
+		<li>It always calls the interface's method, even when the type has a method called <code>add</code> of its own</li>
+		<li>The sides are never swapped: <code>2.0 * v</code> needs its own <code>{ "impl(T: type) std.ops.Mul(Vec(T)) for T" }</code>, which the module that declares <code>Vec</code> may write</li>
+		<li>Two built-in values always use the language's operator</li>
+		<li>It works at compile time as any call does</li>
+	</ul>
+	<h2>Literals</h2>
+	<ul>
+		<li>A literal on the right takes the type of the one impl it fits, as in <code>{ "v * 2.0" }</code> and <code>{ "v + .{ .x = 1, .y = 2 }" }</code></li>
+		<li>One on the left takes the type of the one impl { "for" } the right side, as in <code>2.0 * v</code></li>
+		<li>When several fit, it's an error, and a suffix such as <code>2f32</code> picks one</li>
+	</ul>
+}

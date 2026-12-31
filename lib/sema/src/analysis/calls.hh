@@ -52,6 +52,10 @@ class calls {
     // A `&type` to a copy of `value` that lives for the call
     [[nodiscard]] auto borrow_copy(const operand& value, types::type& type, const source& src)
         -> result<operand>;
+    // A side of an operator as a `&T`, borrowed where it lives when `written` still gives it
+    [[nodiscard]] auto borrow_side(const operand&    given,
+                                   stdx::option<ref> written,
+                                   const source&     src) -> result<operand>;
     // The argument `arg`, borrowed when `param` is a `&T` that `borrow_argument` takes it for
     [[nodiscard]] auto
     argument_for(const types::type& param, ref arg, const use_site& site, const source& src)

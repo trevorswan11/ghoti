@@ -757,8 +757,7 @@ class definedness {
                 *a_.record(next).ref_field() == made) {
                 return true;
             }
-            const bool calls{t == tag::call || t == tag::field_call};
-            return calls && a_.borrowed_args_.contains(analyzer::borrowed_key(next, made));
+            return a_.borrowed_args_.contains(analyzer::borrowed_key(next, made));
         });
     }
 

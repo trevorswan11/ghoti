@@ -107,6 +107,8 @@ struct occurrence {
     written_name             written;
     source_span              span;
     stdx::option<symbol_ref> symbol{};
+    // Whether it is an operator that calls the symbol, which a rename leaves as it is
+    bool is_operator{false};
 
     [[nodiscard]] auto node() const noexcept -> stdx::option<ast::node_id> {
         return written.as_opt<ast::node_id>().transform([](const auto& id) { return id; });
