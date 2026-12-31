@@ -1,5 +1,4 @@
 #include "members.hh"
-#include "arguments.hh"
 
 #include <algorithm>
 #include <string>
@@ -17,6 +16,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arguments.hh"
 #include "ast/id.hh"
 #include "bounded_bodies.hh"
 #include "bounds.hh"
@@ -1005,7 +1005,10 @@ auto analyzer::call_found_method(types::type&               owner,
 
     // A call leaving trailing defaulted arguments off goes to the method's wrapper for them
     auto* chosen{fn->fn.get()};
-    if (count + 1 < chosen->params.size()) {
+    auto  defaults{count + 1 < chosen->params.size()
+                       ? TRY(calls{*this}.literal_defaults(*chosen, count + 1))
+                       : std::vector<operand>{}};
+    if (count + 1 + defaults.size() < chosen->params.size()) {
         if (const auto wrapper{TRY(decls{*this}.default_wrapper(
                 *chosen->owner, chosen->decl, count, chosen->scope, src))}) {
             if (const auto other{wrapper->as_opt<function_ref>()};
@@ -1016,14 +1019,14 @@ auto analyzer::call_found_method(types::type&               owner,
     }
 
     // An impl's method takes its defaults from the interface, whose wrapper the impl inherits
-    if (count + 1 < chosen->params.size()) {
+    if (count + 1 + defaults.size() < chosen->params.size()) {
         if (const auto other{TRY(interface_wrapper(owner, name, count, *chosen, src, through))}) {
             chosen = &*other;
         }
     }
 
     auto& method{*chosen};
-    if (count + 1 != method.params.size()) {
+    if (count + 1 + defaults.size() != method.params.size()) {
         return comp_.report(u_,
                             src,
                             sema::error::ARITY_MISMATCH,
@@ -1046,6 +1049,8 @@ auto analyzer::call_found_method(types::type&               owner,
                 TRY(calls{*this}.argument_for(*method.params[i + 1], args[i], site, src)));
         }
     }
+
+    std::ranges::move(defaults, std::back_inserter(values));
 
     // A spread's values were written as one argument, which stands for none of them
     std::vector<ref> written;

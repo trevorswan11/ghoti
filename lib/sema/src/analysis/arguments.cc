@@ -1,12 +1,16 @@
 #include "arguments.hh"
 
+#include <algorithm>
+#include <ranges>
 #include <string>
 
 #include <fmt/format.h>
+#include <gsl/span>
 #include <stdx/types.hh>
 
 #include "sema/analysis/helpers.hh"
 #include "sema/uir/uir.hh"
+#include "syntax/builtins.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -27,6 +31,59 @@ auto counted_arguments(const uir::module_t& m, uir::inst_id func) -> argument_co
         if (!defaulted) { count.least = count.most; }
     }
     return count;
+}
+
+namespace {
+
+// Whether evaluating `body` where it is declared gives what the call would have, unlike `@src()`
+[[nodiscard]] auto reads_its_place(const module_t& m, gsl::span<const inst_id> body) -> bool {
+    return std::ranges::any_of(body, [&](inst_id inst) {
+        if (m.tag_of(inst) == tag::builtin) {
+            record_reader rec{m, m.data_of(inst).pl.extra};
+            const auto    which{static_cast<syntax::builtin_t>(rec.u32_field())};
+            if (which == syntax::builtin_t::SRC) { return true; }
+        }
+        bool nested{false};
+        uir::each_operand(
+            m, inst, [](ref) {}, [&](auto inner) { nested = nested || reads_its_place(m, inner); });
+        return nested;
+    });
+}
+
+} // namespace
+
+auto is_literal_default(const module_t& m, gsl::span<const inst_id> body) -> bool {
+    return !body.empty() && std::ranges::all_of(body, [&](inst_id inst) {
+        switch (m.tag_of(inst)) {
+        case tag::int_value:
+        case tag::int_lit:
+        case tag::float_lit:
+        case tag::str:
+        case tag::implicit_access:
+        case tag::neg:             return true;
+        case tag::yield:           {
+            // One that gives an earlier parameter on isn't known before the call
+            const auto given{as_inst(m.data_of(inst).un.operand)};
+            return !given || std::ranges::contains(body, *given);
+        }
+        default: return false;
+        }
+    });
+}
+
+auto settles_defaults(const module_t& m, inst_id func, usize given) -> bool {
+    record_reader rec{m, m.data_of(func).pl.extra};
+    const auto    params{params_of(m, rec.body_field())};
+    if (given >= params.size()) { return false; }
+    return std::ranges::all_of(params | std::views::drop(given), [&](inst_id param) {
+        record_reader p{m, m.data_of(param).pl.extra};
+        p.skip_str().skip_body();
+        const auto fallback{p.body_field()};
+        const auto bits{p.u32_field()};
+        if ((bits & flags::PARAM_PACK) != 0) { return true; }
+        if (fallback.empty() || reads_its_place(m, fallback)) { return false; }
+        return (bits & flags::PARAM_COMPTIME) != 0 || is_literal_default(m, fallback);
+    });
 }
 
 auto wrong_count(const argument_count& count, usize given) -> std::string {

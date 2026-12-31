@@ -1,9 +1,9 @@
 #include "calls.hh"
-#include "arguments.hh"
 
 #include <algorithm>
 #include <functional>
 #include <iterator>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -17,6 +17,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arguments.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "attributes.hh"
@@ -833,9 +834,13 @@ auto calls::call_function(instance&            target,
                           const source&        callee_src,
                           bool                 through_member) -> result<operand> {
     // A call leaving trailing defaulted arguments off goes to the declaration's wrapper for them
-    const bool hidden{std::exchange(a_.defaults_hidden_, false)};
-    const bool variadic{target.type->get_data().as<types::function>().is_variadic};
+    const bool           hidden{std::exchange(a_.defaults_hidden_, false)};
+    const bool           variadic{target.type->get_data().as<types::function>().is_variadic};
+    std::vector<operand> defaults;
     if (!variadic && !hidden && args.size() < target.params.size()) {
+        defaults = TRY(literal_defaults(target, args.size()));
+    }
+    if (!variadic && !hidden && args.size() + defaults.size() < target.params.size()) {
         const auto written{args.size() - (target.self_modifier && !args.empty() ? 1 : 0)};
         if (const auto wrapper{TRY(decls{a_}.default_wrapper(
                 *target.owner, target.decl, written, target.scope, src))}) {
@@ -857,7 +862,7 @@ auto calls::call_function(instance&            target,
                                            args.size()));
     }
 
-    if (!variadic && args.size() != target.params.size()) {
+    if (!variadic && args.size() + defaults.size() != target.params.size()) {
         lsp_index{a_}.note_expected_arguments(target.type->get_data().as<types::function>().params,
                                               args);
         // One called through its type lists its receiver, which isn't counted
@@ -893,9 +898,37 @@ auto calls::call_function(instance&            target,
         }
         values.emplace_back(TRY(a_.resolve_value(args[i], src)));
     }
+    std::ranges::move(defaults, std::back_inserter(values));
 
     a_.written_args_ = args;
     return a_.call_following_poly(target, std::move(values), src, through_member);
+}
+
+auto calls::literal_defaults(instance& target, usize given) -> result<std::vector<operand>> {
+    std::vector<operand> values;
+    const auto&          m{*target.owner->uir};
+    // An instance of a generic settles its own, and one behind an environment has it to pass
+    if (!target.bindings.empty() || target.env) { return values; }
+    record_reader rec{m, m.data_of(target.func).pl.extra};
+    const auto    params{params_of(m, rec.body_field())};
+    if (params.size() != target.params.size()) { return values; }
+
+    std::vector<gsl::span<const inst_id>> bodies;
+    for (const auto param : params | std::views::drop(given)) {
+        record_reader p{m, m.data_of(param).pl.extra};
+        p.skip_str().skip_body();
+        bodies.emplace_back(p.body_field());
+        if (!is_literal_default(m, bodies.back())) { return values; }
+    }
+    analyzer own{a_.comp_, *target.owner};
+    for (const auto body : bodies) {
+        const auto value{TRY(own.eval_comptime(body))};
+        values.emplace_back(TRY(own.coerce_to(value,
+                                              *target.params[given + values.size()],
+                                              m.src_of(body.back()),
+                                              {.what = use_site::kind::STORE})));
+    }
+    return values;
 }
 
 auto calls::call_with(instance&            target,

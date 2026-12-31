@@ -18,6 +18,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arguments.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "markers.hh"
@@ -5087,6 +5088,12 @@ class borrow_check {
         return {.loans = std::move(loans), .at = p};
     }
 
+    // How many parameters `fn` has before its pack, its receiver among them
+    [[nodiscard]] static auto fixed_params(const instance& fn) -> usize {
+        const auto count{counted_arguments(*fn.owner->uir, fn.func)};
+        return count.most + (fn.self_modifier ? 1 : 0);
+    }
+
     // Gives each argument that `wrapper` fills in what those its default reads borrow
     static auto add_defaults(const instance&                wrapper,
                              const comp::signature_regions& sig,
@@ -5423,6 +5430,14 @@ class borrow_check {
         if (!fn && !sig && !constructs) { may_change(inst, type_of(callee), args); }
         run_later(inst, args);
         if (!called || !called->generator) { run_frames(inst, callee, args); }
+        // A default passed as it is borrows nothing, and keeps the place of its parameter
+        if (called && sig && !packed && called.get() == target_of(inst)) {
+            const auto fixed{std::min(fixed_params(*called), sig->params.size())};
+            while (args.size() < fixed) {
+                args.emplace_back(argument{
+                    .loans = slot_loans(sig->params[args.size()].slots.size()), .written = {}});
+            }
+        }
         if (fn && sig && !packed) { gather_packs(*fn, args); }
         if (sig && called && called.get() != target_of(inst)) {
             add_defaults(*target->second, *sig, args);

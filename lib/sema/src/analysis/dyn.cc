@@ -1,5 +1,4 @@
 #include "dyn.hh"
-#include "arguments.hh"
 
 #include <algorithm>
 #include <ranges>
@@ -18,6 +17,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arguments.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "calls.hh"

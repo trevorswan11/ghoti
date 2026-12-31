@@ -1,5 +1,4 @@
 #include "generics.hh"
-#include "arguments.hh"
 
 #include <algorithm>
 #include <bit>
@@ -22,6 +21,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arguments.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
@@ -878,10 +878,10 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         record_reader p{m, m.data_of(param).pl.extra};
         const auto    param_name{p.str_field()};
         const auto    type_body{p.body_field()};
-        p.skip_body(); // A default is computed by the wrapper a short call is sent to
-        const auto  param_flags{p.u32_field()};
-        const auto  modifier{p.u32_field()};
-        const auto& param_src{m.src_of(param)};
+        const auto    fallback{p.body_field()};
+        const auto    param_flags{p.u32_field()};
+        const auto    modifier{p.u32_field()};
+        const auto&   param_src{m.src_of(param)};
 
         if ((param_flags & flags::PARAM_SELF) != 0) {
             const auto how{static_cast<ast::type_modifier::modifier>(modifier)};
@@ -942,7 +942,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 binding.bindings.emplace_back<param_binding>({
                     .value       = stdx::none,
                     .has_slot    = false,
-                    .pack_size   = args.size() - i,
+                    .pack_size   = args.size() - std::min(i, args.size()),
                     .pack_values = std::move(values),
                 });
                 break;
@@ -991,34 +991,45 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             binding.bindings.emplace_back<param_binding>({
                 .value     = stdx::none,
                 .has_slot  = true,
-                .pack_size = args.size() - i,
+                .pack_size = args.size() - std::min(i, args.size()),
             });
             break;
         }
 
-        operand                    arg{args[i].value};
+        // One left off is its default, read where the parameters before it are bound
+        const bool defaulted{i >= args.size()};
+        operand    arg{defaulted ? TRY(sig.eval_comptime(fallback)) : args[i].value};
+        if (defaulted) { binding.picked.emplace_back(i, arg); }
+        const auto                 written{defaulted ? stdx::none : args[i].written};
         const bool                 is_auto{written_type(m, type_body) == well_known::auto_type ||
                                            is_impl_fn(m, type_body)};
         stdx::option<types::type&> declared;
         if (!is_auto) { declared.emplace(*TRY(sig.pattern_type(type_body, param_src))); }
+
+        // A default of the wrong type is reported where it is written
+        if (defaulted && declared && !holds_auto(*declared)) {
+            const auto& at{m.src_of(fallback.back())};
+            arg = TRY(sig.coerce_to(arg, *declared, at, {.what = use_site::kind::STORE}));
+            binding.picked.back().second = arg;
+        }
 
         // Several impls' methods are the one with the signature the parameter asks for
         const auto pick_for{[&](const types::type& pattern) -> result<void> {
             const auto set{arg.as_opt<method_set>()};
             const auto signature{pattern.get_data().as_opt<types::function>()};
             if (!set || !signature) { return {}; }
-            const auto at{args[i].written.and_then(as_inst)};
+            const auto at{written.and_then(as_inst)};
             arg = TRY(method_sets{*this}.pick_as(*set, *signature, at ? src_of(*at) : src));
             binding.picked.emplace_back(i, arg);
             return {};
         }};
         for (const auto& bound : bounds) {
             if (!bounds_param(bound, i) || !arg.is<method_set>()) { continue; }
-            for (const auto written : bound.interfaces) {
-                if (const auto named{as_inst(written)}; named && !sig.values_.contains(*named)) {
+            for (const auto listed : bound.interfaces) {
+                if (const auto named{as_inst(listed)}; named && !sig.values_.contains(*named)) {
                     TRY(sig.prepare(*named));
                 }
-                TRY(pick_for(*TRY(sig.resolve_type(written, param_src))));
+                TRY(pick_for(*TRY(sig.resolve_type(listed, param_src))));
             }
         }
 
@@ -1029,7 +1040,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             if (const auto why{callable_mismatch(pattern, arg)}) {
                 record_reader param_rec{m, m.data_of(param).pl.extra};
                 const auto    pname{param_rec.str_field()};
-                const auto    at{args[i].written.and_then(as_inst)};
+                const auto    at{written.and_then(as_inst)};
                 return comp_.report(u_,
                                     at ? src_of(*at) : src,
                                     sema::error::UNSATISFIED_BOUND,
@@ -1042,7 +1053,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
         // A method picked here isn't what is written, which would name all of them again
         const bool     picked{!binding.picked.empty() && binding.picked.back().first == i};
-        const call_arg given{.value = arg, .written = picked ? stdx::none : args[i].written};
+        const call_arg given{.value = arg, .written = picked ? stdx::none : written};
 
         // An untyped literal like `.empty` takes the instance a `Ctor(auto)` settles on
         const auto pattern{declared ? declared->get_data().as_opt<types::ctor_pattern>()
@@ -1634,7 +1645,9 @@ auto analyzer::call_generic(generic_fn&                     g,
             note_released_argument(*args[place].written);
         }
     }
-    if (has_pack ? args.size() + 1 < param_count : args.size() < param_count) {
+    const bool left_off{has_pack ? args.size() + 1 < param_count : args.size() < param_count};
+    const bool settled{left_off && settles_defaults(m, g.func, args.size())};
+    if (left_off && !settled) {
         const auto written{args.size() - (has_self && !args.empty() ? 1 : 0)};
         if (const auto wrapper{
                 TRY(decls{*this}.default_wrapper(*g.owner, g.decl, written, g.scope, src))}) {
@@ -1653,7 +1666,7 @@ auto analyzer::call_generic(generic_fn&                     g,
         }
     }
 
-    if (has_pack ? args.size() + 1 < param_count : args.size() != param_count) {
+    if (!settled && (has_pack ? args.size() + 1 < param_count : args.size() != param_count)) {
         // One called through its type without its receiver needs that as well
         auto       count{counted_arguments(m, g.func)};
         const bool listed{!has_self || args.empty()};
@@ -1665,7 +1678,10 @@ auto analyzer::call_generic(generic_fn&                     g,
     }
 
     auto binding{TRY(bind_generic(g, args, src))};
-    for (auto& [at, picked] : binding.picked) { args[at].value = std::move(picked); }
+    for (auto& [at, picked] : binding.picked) {
+        if (at >= args.size()) { args.resize(at + 1, call_arg{.value = picked}); }
+        args[at].value = std::move(picked);
+    }
 
     // Only a type constructor runs over a stand-in; anything else gives what its type says
     if (over_stand_ins) {
