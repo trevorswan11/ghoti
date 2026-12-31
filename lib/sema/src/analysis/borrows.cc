@@ -2445,11 +2445,12 @@ class borrow_check {
         return known->second;
     }
 
-    // The names under which the item at `p` lies in something viewed, beside its first
-    [[nodiscard]] static auto other_names(const lent_place& p) -> std::vector<place_base> {
+    // The names under which `p` lies in something viewed or in a parameter, beside its first
+    [[nodiscard]] auto other_names(const lent_place& p) const -> std::vector<place_base> {
         std::vector<place_base> out;
         for (const auto& base : p.bases | std::views::drop(1)) {
-            if (std::ranges::contains(base.path, VIEWED)) { out.emplace_back(base); }
+            const bool given{params_.contains(base.root) && !base.within};
+            if (given || std::ranges::contains(base.path, VIEWED)) { out.emplace_back(base); }
         }
         return out;
     }
