@@ -20,12 +20,14 @@
 #include "ast/expression.hh"
 #include "ast/id.hh"
 #include "ast/statement.hh"
+#include "driver/cmd/lsp/cfg_hints.hh"
 #include "driver/cmd/lsp/completion.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/json.hh"
 #include "driver/cmd/lsp/resolve.hh"
 #include "driver/cmd/lsp/text_edit.hh"
 #include "module/module.hh"
+#include "sema/context.hh"
 #include "support/diagnostic.hh"
 #include "support/path_utils.hh"
 
@@ -73,6 +75,7 @@ constexpr std::string_view SOURCE_EXTENSION{".gh"};
     return std::pair{named->second, gsl::not_null<const mod::module_t*>{found.get()}};
 }
 
+using build_context = stdx::option<const sema::context&>;
 using module_paths = ankerl::unordered_dense::map<gsl::not_null<const mod::module_t*>, std::string>;
 
 // Every module `from` reaches from `root` through `pub import`s, by the path that reaches it
@@ -80,16 +83,18 @@ auto add_reachable(const mod::module_manager& manager,
                    const mod::module_t&       from,
                    const mod::module_t&       root,
                    const std::string&         path,
-                   module_paths&              out) -> void {
+                   module_paths&              out,
+                   build_context              ctx) -> void {
     if (!out.try_emplace(&root, path).second) { return; }
     for (const auto id : root.ast.get_roots()) {
         const auto import_node{root.ast.get_as_opt<ast::import_stmt>(id)};
-        if (!import_node || !manager.reaches(ast::import_stmt::access(id), root, from)) {
+        if (!import_node || !manager.reaches(ast::import_stmt::access(id), root, from) ||
+            (ctx && is_left_out(root, id, *ctx))) {
             continue;
         }
         if (const auto next{imported_by(manager, root, *import_node)}) {
             add_reachable(
-                manager, from, *next->second, fmt::format("{}.{}", path, next->first), out);
+                manager, from, *next->second, fmt::format("{}.{}", path, next->first), out, ctx);
         }
     }
 }
@@ -168,7 +173,8 @@ auto import_name_completions(const mod::module_manager& manager, const mod::modu
 
 auto importable_completions(const mod::module_manager& manager,
                             const mod::module_t&       module,
-                            const completion_context&  context) -> json {
+                            const completion_context&  context,
+                            build_context              ctx) -> json {
     PROFILE_FUNCTION();
     auto out = json::array();
     if (context.word.size() < MIN_IMPORTABLE_WORD) { return out; }
@@ -182,7 +188,7 @@ auto importable_completions(const mod::module_manager& manager,
             if (const auto imported{imported_by(manager, module, *import_node)}) {
                 taken.insert(imported->first);
                 add_reachable(
-                    manager, module, *imported->second, std::string{imported->first}, reached);
+                    manager, module, *imported->second, std::string{imported->first}, reached, ctx);
             }
         } else if (const auto decl{module.ast.get_as_opt<ast::decl_stmt>(id)}) {
             if (const auto name{module.ast.get_as_opt<ast::identifier_expr>(decl->name)}) {
@@ -194,7 +200,7 @@ auto importable_completions(const mod::module_manager& manager,
     // The standard library's modules are named through `std`, which the file may still import
     module_paths in_std;
     const auto   std_root{manager.find_loaded_library_module("std")};
-    if (std_root) { add_reachable(manager, module, *std_root, "std", in_std); }
+    if (std_root) { add_reachable(manager, module, *std_root, "std", in_std, ctx); }
     const auto std_folder{std_root ? std_root->parent_path : std::filesystem::path{}};
 
     // What the file's package depends on is named through the dependency, as `std` is
@@ -203,19 +209,25 @@ auto importable_completions(const mod::module_manager& manager,
     if (package) {
         for (const auto& [name, root] : package->imports) {
             if (const auto loaded{manager.find_loaded(root)}) {
-                add_reachable(manager, module, *loaded, name, in_dependencies);
+                add_reachable(manager, module, *loaded, name, in_dependencies, ctx);
             }
         }
     }
 
     // A file above this one or beside its folder is named through the package's root, if it can be
     module_paths in_package;
-    if (package && !std::ranges::contains(package->read_before, module.path) &&
-        !taken.contains(mod::PACKAGE_IMPORT)) {
+    const bool   too_early{package && std::ranges::contains(package->read_before, module.path)};
+    // A parameter or a local of that name would clash with the import wherever it is
+    bool named{false};
+    for (const auto id : module.ast.nodes_of<ast::identifier_expr>()) {
+        named = named || module.ast.get_as<ast::identifier_expr>(id).name == mod::PACKAGE_IMPORT;
+    }
+    if (!too_early && !named) {
         const auto root{
             manager.find_loaded_library_module(mod::PACKAGE_IMPORT, module.parent_path)};
         if (root && root.get() != &module) {
-            add_reachable(manager, module, *root, std::string{mod::PACKAGE_IMPORT}, in_package);
+            add_reachable(
+                manager, module, *root, std::string{mod::PACKAGE_IMPORT}, in_package, ctx);
         }
     }
 

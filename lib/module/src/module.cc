@@ -272,15 +272,17 @@ auto module_manager::library_folder(const std::filesystem::path& path) const
 auto module_manager::library_root(const std::filesystem::path& folder) const
     -> stdx::option<std::filesystem::path> {
     stdx::option<std::filesystem::path> root;
+    bool                                several{false};
     for (stdx::option<const module_manager&> layer{*this}; layer; layer = layer->parent_) {
         for (const auto& [name, path] : layer->module_lut_) {
             if (path.parent_path() != folder || (root && *root == path)) { continue; }
             if (path.filename() == path_utils::DIRECTORY_MODULE) { return path; }
-            // Two libraries side by side are each a root of the folder, so neither is
-            if (root) { return stdx::none; }
+            several = several || root;
             root.emplace(path);
         }
     }
+    // Two libraries side by side are each a root of the folder, so neither is
+    if (several) { return stdx::none; }
     return root;
 }
 

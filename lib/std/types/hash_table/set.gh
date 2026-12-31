@@ -1048,12 +1048,15 @@ impl(K: type) std.Iterator for Iter(K) {
     const Item = &K;
 }
 
+// `Iter` in the impl is the impl's own
+const SetIter = Iter;
+
 impl(K: type, H: type) std.Iterable for HashSet(K, H) where K: Hashable, H: Hasher {
     const Element = K;
 
     // A value is never written to, as where it is goes by what it is
     pub const Iter = fn(comptime _: type): type {
-        return Iter(K);
+        return SetIter(K);
     };
 }
 

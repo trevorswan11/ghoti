@@ -196,6 +196,8 @@ class runner {
         }
         scope.no_root_file = "A build script runs before its package is built, so it can't import "
                              "the package";
+        // One script may serve several packages from outside of them
+        scope.folders.emplace_back(script_.root.parent_path());
         raw.packages.emplace_back(std::move(scope));
         auto           built{TRY(cmd::build::options::process_raw(
             raw, codegen::output_type::EXECUTABLE, error_stream_))};
@@ -241,6 +243,7 @@ class runner {
         std::vector<problem> problems;
         TRY(file.evaluate([&](const value& output) {
             usize index{0};
+            out.out_dir = out_dir();
             for (const auto& written : output.texts_of("generated")) {
                 const auto      path{rooted(written)};
                 const auto      at{where("generated", index++)};

@@ -45,6 +45,9 @@ namespace {
             if (n > 0) {{ return recur(a, c, b, n - 1); }}
             let s = a.items(); b.grow(); return s[0];
         }};
+        const get = fn(p: &Pair): &Buf {{ return &p.a; }};
+        const picked = fn(a: &Pair, @[invalidates] b: &mut Pair): i32 {{
+            let s = get(a).items(); b.a.grow(); return s[0]; }};
         const late = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{ let s = a.items(); b.grow(); return s[0]; }};
         const some = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{
             let s = a.items(); if (b.n == 0) {{ b.grow(); }} return s[0]; }};
@@ -79,6 +82,7 @@ TEST_CASE(
         "let mut f: Far = .{ .b = &mut b }; return far(&b, &mut f);",
         "let mut p: Pair = .{ .a = b, .b = c }; return late(&p.a, &mut p.a);",
         "let mut p: Pair = .{ .a = b, .b = c }; return alike(&p, &mut p);",
+        "let mut p: Pair = .{ .a = b, .b = c }; return picked(&p, &mut p);",
         "return looped(&b, &mut b);",
         // By way of a call of itself that gives them in another order
         "return recur(&b, &mut c, &mut b, 1);",
@@ -86,6 +90,10 @@ TEST_CASE(
         "let mut s: []i32 = c.items(); let f = fn(): void |&mut s, &mut b| { s = b.items(); "
         "b.grow(); };"
         "f(); return s[0];",
+        // In an earlier turn of a loop that lends it anew
+        "let mut s: []i32 = c.items(); let f = fn(n: i32): void |&mut s, &mut b| { let mut i: i32 "
+        "= 0; loop { let x = b.items(); if (i == n) { return; } s = x; b.grow(); i += 1; } }; "
+        "f(1); return s[0];",
         "let mut s: []i32 = c.items(); let f = fn(): void |&mut s, &b| { s = b.items(); }; f();"
         "b.grow(); return s[0];")};
     CAPTURE(body);

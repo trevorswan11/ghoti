@@ -170,6 +170,16 @@ TEST_CASE("A move-only value isn't copied out of a reference given in its place 
     CHECK(asked("@compiles({ let x: Own = r; _ = x; })") == 0);
     CHECK(asked("@compiles({ let x = &r.n; _ = x; })") == 1);
     CHECK(asked("@TypeOf(eat(r)) == i32") == 1);
+    // What is copied after one is asked about is still seen
+    CHECK(helpers::raised(R"(
+        @[move_only] const Own = struct { n: i32 };
+        pub const main = fn(): i32 {
+            let mut m: Own = .{ .n = 2 }; let r = &mut m;
+            _ = @compiles({ let x: Own = r; _ = x; });
+            let y: Own = r; return y.n;
+        };
+    )",
+                          sema::error::MOVE_ONLY_COPY));
     // Any other is copied as ever
     CHECK(helpers::compile_and_run(program("")) == 7);
 }

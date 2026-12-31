@@ -1429,11 +1429,14 @@ impl(K: type, V: type, R: type) std.Iterator for Iter(K, V, R) {
     const Item = struct { &K, ValueRef(R, V) };
 }
 
+// `Iter` in the impl is the impl's own
+const MapIter = Iter;
+
 impl(K: type, V: type, H: type) std.Iterable for HashMap(K, V, H) where K: Hashable, H: Hasher {
     const Element = KeyValue(K, V);
 
     pub const Iter = fn(comptime R: type): type {
-        return Iter(K, V, R);
+        return MapIter(K, V, R);
     };
 }
 

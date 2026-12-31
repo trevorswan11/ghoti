@@ -173,6 +173,11 @@ TEST_CASE("`import package;` finds the root of the package or library a file is 
     CHECK(loose.contains("\"package/mod.gh\""));
     CHECK_FALSE(manager.hidden_module("package", at("loose")));
 
+    // One that is a `mod.gh` is the folder's root, whichever was given first
+    loader.add(at("pair/mod.gh"), "");
+    REQUIRE(manager.add_library_module("c", at("pair/mod.gh")));
+    CHECK(root_from("pair") == at("pair/mod.gh"));
+
     CHECK(UNWRAP_ERR(manager.add_library_module("package", at("tools/a.gh"))).get_error() ==
           mod::error::RESERVED_MODULE_NAME);
 }
@@ -327,6 +332,37 @@ TEST_CASE("Parsing ahead leaves every reachable file parsed for the load that as
     CHECK(std::string_view{b->source} == "pub const y = 1;\n");
     // and a second import of a file finds the same module
     CHECK(UNWRAP(manager.try_get_file_module("sub/b.gh", a->parent_path)).get() == b.get());
+}
+
+TEST_CASE("Parsing ahead goes by the names of the package each file is in") {
+    const tempdir dir{"parse_ahead_packages"};
+    dir.write("app/lib.gh", "import dep;\nimport in;\n");
+    dir.write("app/in/mod.gh", "");
+    dir.write("app/deep/one.gh", "import package;\n");
+    dir.write("tide/lib.gh", "import dep;\n");
+    dir.write("first.gh", "pub const n = 1;\n");
+
+    mod::file_loader    loader;
+    mod::module_manager manager{loader};
+    manager.set_packages(
+        {{.name      = "app",
+          .root      = dir.path / "app",
+          .imports   = {{"dep", dir.path / "tide" / "lib.gh"}},
+          .root_file = dir.path / "app" / "lib.gh"},
+         {.name = "tide", .root = dir.path / "tide", .imports = {{"dep", dir.path / "first.gh"}}}});
+    const std::array roots{dir.path / "app" / "deep" / "one.gh"};
+    manager.parse_ahead(roots);
+
+    for (const auto* file : {"app/lib.gh", "app/in/mod.gh", "tide/lib.gh", "first.gh"}) {
+        std::filesystem::remove(dir.path / file);
+    }
+    const auto one{UNWRAP(manager.try_get_file_module(roots.front()))};
+    const auto root{UNWRAP(manager.try_get_library_module("package", one->parent_path))};
+    CHECK(root->path.filename() == "lib.gh");
+    const auto tide{UNWRAP(manager.try_get_library_module("dep", root->parent_path))};
+    CHECK(tide->path.parent_path().filename() == "tide");
+    const auto first{UNWRAP(manager.try_get_library_module("dep", tide->parent_path))};
+    CHECK(std::string_view{first->source} == "pub const n = 1;\n");
 }
 
 TEST_CASE("Parsing ahead reports nothing itself") {

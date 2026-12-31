@@ -279,6 +279,62 @@ TEST_CASE("The editor follows, offers and writes `import package;`") {
     CHECK(nearby.value("insertText", "") == "near.nearby");
 }
 
+TEST_CASE("A name is imported through the package only where that works") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"lsp_package_route"};
+    dir.write("tools/root.gh",
+              "pub import \"util.gh\" as util;\n"
+              "@[cfg(ptr_bits == 1)] pub import \"far.gh\" as far;\n");
+    dir.write("tools/util.gh", "pub const clamped = 1;\n");
+    dir.write("tools/far.gh", "pub const clampest = 1;\n");
+    constexpr std::string_view free{"pub const a = clam;\n"};
+    constexpr std::string_view bound{
+        "pub const f = fn(package: i32): i32 { return package + clam; };\n"};
+    dir.write("tools/in/free.gh", free);
+    dir.write("tools/in/bound.gh", bound);
+
+    // A library with no manifest has a root as well
+    lsp::analysis_config config{};
+    config.modules = {{.name = "tools", .path = dir.path / "tools" / "root.gh"}};
+    mod::overlay_loader   loader;
+    lsp::analysis_session session{loader, std::cerr, stdx::none, config};
+    const std::array      roots{dir.path / "tools/root.gh",
+                                dir.path / "tools/util.gh",
+                                dir.path / "tools/far.gh",
+                                dir.path / "tools/in/free.gh",
+                                dir.path / "tools/in/bound.gh"};
+    CHECK(session.analyze_all(roots).empty());
+    const auto inserted{[&](std::string_view file, source_location at, std::string_view label) {
+        const auto module{UNWRAP(session.analyze(dir.path / "tools" / "in" / file))};
+        const auto offered = lsp::importable_completions(
+            session.get_manager(),
+            *module,
+            lsp::completion_context_at(std::string_view{module->source}, at),
+            session.get_ctx());
+        INFO(offered.dump());
+        const auto found = UNWRAP(labeled(offered, label));
+        return std::string{found.value("insertText", "")};
+    }};
+    CHECK(inserted("free.gh", {0, 18}, "clamped") == "package.util.clamped");
+    // The root's import of this one is left out of the build
+    CHECK(inserted("free.gh", {0, 18}, "clampest") == "far.clampest");
+    // A parameter has the name already
+    CHECK(inserted("bound.gh", {0, 59}, "clamped") == "util.clamped");
+}
+
+TEST_CASE("ghoti lsp offers the names a package's files can import") {
+    const tempdir dir{"lsp_package_names"};
+    fill(dir);
+    lsp_session session{{.workspace = dir.path / "app"}};
+    const auto  uri{path_utils::path_to_uri(dir.path / "app" / "other.gh")};
+    session.open(uri, "import com$here;\n");
+    const auto listed = session.request("textDocument/completion", session.at(uri, "here"));
+    const auto items  = listed.member("result").member("items");
+    CHECK(labeled(items, "common"));
+    CHECK(labeled(items, "package"));
+    CHECK(labeled(items, "std"));
+}
+
 TEST_CASE("The editor offers no `import package;` where there is none to import") {
     const tempdir dir{"lsp_no_package"};
     dir.write("ghoti.gh", manifest_of("app", LIBRARY));

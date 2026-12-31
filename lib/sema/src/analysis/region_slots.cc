@@ -1477,6 +1477,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     const auto written_as{yielded(m, written.ret)};
     const auto read_by{written_as ? as_inst(*written_as) : stdx::none};
     const auto of_types{read_by ? params_read(m, *read_by, written.params) : std::vector<usize>{}};
+    const auto own_regions{m.regions_declared_by(fn.func)};
     const auto add_alike{[&](usize result_slot, bool any) {
         auto& from{out.result.back()};
         for (const auto& [part, index] : parts_holding(ret, result_slot)) {
@@ -1519,7 +1520,11 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             : result[i].what == term_kind::UNWRITTEN
                 ? slot.what == slot_kind::ERASED ? everything() : borrowed_from(slot.is_mutable)
                 : std::vector{numbering.number(result[i])});
-        add_alike(i, false);
+        // One the signature names is that one alone
+        const bool named{result[i].what == term_kind::STATIC ||
+                         (result[i].what == term_kind::DECLARED && own_regions &&
+                          result[i].scope == *own_regions)};
+        if (!named) { add_alike(i, false); }
         if (!made && (!owned || result[i].what != term_kind::UNWRITTEN)) { continue; }
         std::erase_if(out.result.back(), [&](u32 region) {
             return std::ranges::all_of(out.params, [&](const signature_regions::parameter& param) {
@@ -1853,15 +1858,10 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                 const auto n{c_.nominal_of(*part)};
                 if (!n || !n->creator || n.raw() == self.raw()) { continue; }
                 for (const auto& shorter : outlived_in(*n, index)) {
-                    for (usize to{0}; to < param.slots.size(); ++to) {
-                        const auto theirs{parts_holding(*param.type, to)};
-                        const bool same{std::ranges::any_of(theirs, [&](const auto& other) {
-                            return other.second == shorter &&
-                                   types::is_same_unqualified(*other.first, *part);
-                        })};
-                        if (same && to != s) {
-                            out.outlives[param.regions[s]].emplace_back(param.regions[to]);
-                        }
+                    // The slots of a part are one after the other, its own ones first
+                    const auto to{s - index + shorter};
+                    if (to != s && to < param.regions.size()) {
+                        out.outlives[param.regions[s]].emplace_back(param.regions[to]);
                     }
                 }
             }
@@ -1910,13 +1910,18 @@ auto region_slots::outlived_in(const nominal& n, usize slot) -> std::vector<usiz
     const auto         scope{scope_of(n)};
     if (!needs || needs->types.empty() || !scope) { return out; }
 
-    // The type given to the constructor that `slot` is of, past the regions of its own
-    auto                             first{own_count(n)};
-    stdx::option<const types::type&> held;
-    for (const auto argument : type_arguments(n)) {
-        const auto count{slots_of(*argument).size()};
-        if (slot >= first && slot < first + count) { held.emplace(*argument); }
+    // Which parameter of the constructor was given the type `slot` is of, past its own regions
+    auto                first{own_count(n)};
+    stdx::option<usize> held;
+    const auto          look_in{[&](usize param, ip::index value) {
+        if (!c_.constants().is_type(value)) { return; }
+        const auto count{slots_of(c_.constants().type_at(value)).size()};
+        if (slot >= first && slot < first + count) { held = param; }
         first += count;
+    }};
+    for (usize i{0}; i < made.bindings.size(); ++i) {
+        if (made.bindings[i].value) { look_in(i, *made.bindings[i].value); }
+        for (const auto value : made.bindings[i].pack_values) { look_in(i, value); }
     }
     if (!held) { return out; }
 
@@ -1927,12 +1932,7 @@ auto region_slots::outlived_in(const nominal& n, usize slot) -> std::vector<usiz
             continue;
         }
         const bool said{std::ranges::any_of(m.body(type.subject), [&](inst_id inst) {
-            return std::ranges::any_of(params_read(m, inst, params), [&](usize i) {
-                return i < made.bindings.size() && made.bindings[i].value &&
-                       c_.constants().is_type(*made.bindings[i].value) &&
-                       types::is_same_unqualified(c_.constants().type_at(*made.bindings[i].value),
-                                                  *held);
-            });
+            return std::ranges::contains(params_read(m, inst, params), *held);
         })};
         const auto term{term_of(*made.owner, type.outlives)};
         for (usize i{0}; said && i < own.size(); ++i) {
