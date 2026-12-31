@@ -54,6 +54,8 @@ class started_frames {
     [[nodiscard]] auto lent(ref arg, const aims& known) const -> std::vector<held_at>;
     // Whether the `move` at `inst` gives a frame only to what lets go of it, without running it
     [[nodiscard]] auto lets_go(inst_id inst) -> bool;
+    // Whether the `move` at `inst` gives a frame to `drop`, which drops it somewhere else
+    [[nodiscard]] auto is_dropped(inst_id inst) const -> bool;
     // Whether `made` goes straight into a local, by its declaration or a store
     [[nodiscard]] auto is_bound(inst_id made) const -> bool { return bound_.contains(made); }
     // Whether the call `inst` makes a frame, whose body runs later
@@ -75,6 +77,8 @@ class started_frames {
     auto note_uses(gsl::span<const inst_id> body) -> void;
     // How far the parameters are from what the call `inst` writes, past an implicit receiver
     [[nodiscard]] auto receivers_of(inst_id inst) const -> usize;
+    // The name of the `builtin` function `call` calls, empty for any other
+    [[nodiscard]] auto prelude_callee(inst_id call) const -> std::string_view;
     // Whether the function `call` calls lets go of its parameter `index`, running nothing of it
     [[nodiscard]] auto ends(inst_id call, usize index) -> bool;
     // Whether the function `call` calls may start the frame its parameter `index` leads to

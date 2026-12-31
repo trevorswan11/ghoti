@@ -317,15 +317,26 @@ auto started_frames::starts(inst_id call, usize index) -> bool {
     return !known || index >= 64 || ((known->starts >> index) & 1U) != 0;
 }
 
+auto started_frames::prelude_callee(inst_id call) const -> std::string_view {
+    const auto found{a_.callees_.find(call)};
+    if (found == a_.callees_.end()) { return {}; }
+    const auto& callee{found->second->wraps ? *found->second->wraps : *found->second};
+    if (!a_.comp_.is_prelude_source(*callee.owner)) { return {}; }
+    const auto& m{*callee.owner->uir};
+    return m.string(m.decl_at(callee.decl).name);
+}
+
+auto started_frames::is_dropped(inst_id inst) const -> bool {
+    const auto given{given_.find(inst)};
+    return given != given_.end() && prelude_callee(given->second.first) == "drop";
+}
+
 auto started_frames::ends(inst_id call, usize index) -> bool {
     const auto found{a_.callees_.find(call)};
     if (found == a_.callees_.end()) { return false; }
-    auto& callee{found->second->wraps ? *found->second->wraps : *found->second};
-    if (a_.comp_.is_prelude_source(*callee.owner)) {
-        const auto& m{*callee.owner->uir};
-        const auto  name{m.string(m.decl_at(callee.decl).name)};
-        if (name == "mem_forget" || name == "retire") { return true; }
-    }
+    auto&      callee{found->second->wraps ? *found->second->wraps : *found->second};
+    const auto name{prelude_callee(call)};
+    if (name == "mem_forget" || name == "retire") { return true; }
     if (!a_.comp_.settle_body(callee)) { return false; }
     const auto known{a_.comp_.borrows_of(callee)};
     return known && index < 64 && ((known->ends >> index) & 1U) != 0;

@@ -3194,10 +3194,13 @@ class borrow_check {
             sema::error::STARTED_FRAME_MOVED,
             fmt::format(
                 "{} is moved after the {} it holds may have started, which would leave what "
-                "that borrows of itself behind; move it before, lend it with `&mut`, or put "
-                "it in a `std.Box` first, which can be moved at any time",
+                "that borrows of itself behind; {}",
                 name,
-                what),
+                what,
+                starts_->is_dropped(at) && !root.empty()
+                    ? fmt::format("drop it where it is with `_ = {}`", root)
+                    : "move it before, lend it with `&mut`, or put it in a `std.Box` first, which "
+                      "can be moved at any time"),
             std::move(note)));
     }
 

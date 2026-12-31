@@ -110,7 +110,7 @@ TEST_CASE("Dropping a generator at compile time runs the defers pending at the `
             let mut cleaned: u32 = 0;
             let mut g = guarded(&mut cleaned);
             let v = g.next().unwrap();
-            builtin.drop(move g);
+            _ = g;
             return v + cleaned * 10;
         };
         const GOT: u32 = first_only();

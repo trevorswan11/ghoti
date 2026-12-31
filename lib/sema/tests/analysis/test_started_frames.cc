@@ -105,6 +105,15 @@ TEST_CASE("The error says where it started and what to do") {
     CHECK(found.errors[0].get_notes().front().text == "the generator may start here");
 }
 
+TEST_CASE("One that started is dropped where it is") {
+    const auto found{helpers::analysis_diagnostics(
+        program("let mut g = walks(1); _ = g.next(); builtin.drop(move g); return 0;"))};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(UNWRAP(found.errors[0].get_message()).ends_with("drop it where it is with `_ = g`"));
+    CHECK(helpers::compile_and_run(
+              program("let mut g = walks(1); let v = g.next()!; _ = g; return v;")) == 1);
+}
+
 TEST_CASE("A future that was polled stays too") {
     CHECK(helpers::raised(R"(
 const work = async fn(): i32 { return 3; };

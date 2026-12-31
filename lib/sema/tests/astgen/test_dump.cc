@@ -27,7 +27,7 @@ TEST_CASE("Locals are values, places, or comptime bodies") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %23 = func conv=AUTO
+        %27 = func conv=AUTO
             params {
                 %1 = param name="a", modifier=VALUE
                     type {
@@ -38,26 +38,33 @@ TEST_CASE("Locals are values, places, or comptime bodies") {
                 yield @i32_type
             }
             body {
+                %3 = temps
                 %4 = int_value 1
                 %5 = add %1, %4
                 %6 = let_value name="b", init=%5
-                %8 = alloc_mut name="c", type=@i32_type
-                store %8, %6
-                %11 = load %8
-                %12 = int_value 2
-                %13 = add %11, %12
-                store %8, %13
-                %17 = const_local name="d"
+                %7 = drop_temps temps=%3, flags=ends
+                %9 = alloc_mut name="c", type=@i32_type
+                store %9, %6
+                %11 = temps
+                %12 = load %9
+                %13 = int_value 2
+                %14 = add %12, %13
+                store %9, %14
+                %16 = drop_temps temps=%11, flags=ends
+                %19 = const_local name="d"
                     value {
-                        %15 = int_value 3
-                        yield %15
+                        %17 = int_value 3
+                        yield %17
                     }
-                %19 = load %8
-                %20 = mul %19, %17
-                %21 = drop_temps temps=%18, carried=(%20)
-                ret %20
+                %20 = temps
+                %21 = load %9
+                %22 = mul %21, %19
+                %23 = drop_temps temps=%20, carried=(%22)
+                %24 = drops carried=%22, locals=(%6)
+                ret %22
+                %26 = drop_temps temps=%20, flags=ends
             }
-        yield %23
+        yield %27
     }
 )");
 }
@@ -73,7 +80,7 @@ TEST_CASE("A labeled loop is the target of break and continue") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %36 = func conv=AUTO
+        %38 = func conv=AUTO
             params {
                 %1 = param name="n", modifier=VALUE
                     type {
@@ -87,6 +94,7 @@ TEST_CASE("A labeled loop is the target of break and continue") {
                 %4 = alloc_mut name="i", type=@i32_type
                 %5 = int_value 0
                 store %4, %5
+                %7 = temps
                 %12 = loop label="outer", flags=has_cond
                     cond {
                         %9 = load %4
@@ -94,15 +102,15 @@ TEST_CASE("A labeled loop is the target of break and continue") {
                         yield %10
                     }
                     body {
-                        %20 = load %4
-                        %21 = int_value 3
-                        %22 = cmp_eq %20, %21
-                        %30 = condbr cond=%22
+                        %21 = load %4
+                        %22 = int_value 3
+                        %23 = cmp_eq %21, %22
+                        %31 = condbr cond=%23
                             then {
-                                %27 = block
+                                %28 = block
                                     body {
-                                        %24 = drop_temps temps=%23
-                                        %25 = drop_temps temps=%18
+                                        %25 = drop_temps temps=%24
+                                        %26 = drop_temps temps=%19
                                         break_to %12, @void_value
                                     }
                                 yield @void_value
@@ -113,16 +121,19 @@ TEST_CASE("A labeled loop is the target of break and continue") {
                         repeat %12
                     }
                     cont {
+                        %13 = temps
                         %14 = load %4
                         %15 = int_value 1
                         %16 = add %14, %15
                         store %4, %16
+                        %18 = drop_temps temps=%13, flags=ends
                     }
-                %33 = load %4
-                %34 = drop_temps temps=%32, carried=(%33)
-                ret %33
+                %33 = drop_temps temps=%7, flags=ends
+                %35 = load %4
+                %36 = drop_temps temps=%34, carried=(%35)
+                ret %35
             }
-        yield %36
+        yield %38
     }
 )");
 }
@@ -326,7 +337,7 @@ TEST_CASE("A closure captures what it writes by reference, the rest by value") {
 };)",
               R"(decl#0 VALUE f CONSTANT
     value {
-        %47 = func conv=AUTO
+        %48 = func conv=AUTO
             ret {
                 yield @i32_type
             }
@@ -337,51 +348,53 @@ TEST_CASE("A closure captures what it writes by reference, the rest by value") {
                 %6 = int_value 1
                 %7 = let_value name="seen", type=@i32_type, init=%6
                 %8 = temps
-                %17 = func conv=AUTO
+                %18 = func conv=AUTO
                     ret {
                         yield @void_type
                     }
                     body {
+                        %11 = temps
                         %12 = capture capture#0
                         %13 = load %12
                         %14 = capture capture#1
                         %15 = add %13, %14
                         store %12, %15
+                        %17 = drop_temps temps=%11, flags=ends
                     }
-                %18 = closure func=%17, captures=[value=%2, by_ref=1, name="counted"; value=%7, by_ref=0, name="seen"]
-                %9 = let_value name="bump", init=%18
-                %19 = drop_temps temps=%8, flags=ends
-                %20 = temps
-                %31 = func conv=AUTO
+                %19 = closure func=%18, captures=[value=%2, by_ref=1, name="counted"; value=%7, by_ref=0, name="seen"]
+                %9 = let_value name="bump", init=%19
+                %20 = drop_temps temps=%8, flags=ends
+                %21 = temps
+                %32 = func conv=AUTO
                     ret {
                         yield @i32_type
                     }
                     body {
-                        %24 = capture capture#0
-                        %25 = int_value 5
-                        store %24, %25
-                        %28 = capture capture#0
-                        %29 = drop_temps temps=%27, carried=(%28)
-                        ret %28
+                        %25 = capture capture#0
+                        %26 = int_value 5
+                        store %25, %26
+                        %29 = capture capture#0
+                        %30 = drop_temps temps=%28, carried=(%29)
+                        ret %29
                     }
-                %32 = load %2
-                %33 = closure func=%31, captures=[value=%32, by_ref=8, name="counted"]
-                %21 = let_value name="copy", init=%33
-                %34 = drop_temps temps=%20, flags=ends
-                %35 = temps
-                %36 = call callee=%9
-                unused %36
-                %38 = drop_temps temps=%35, flags=ends
-                %39 = temps
-                %40 = call callee=%21
-                %41 = load %2
-                %42 = add %40, %41
-                %43 = drop_temps temps=%39, carried=(%42)
-                %44 = drops carried=%42, locals=(%21, %9)
-                ret %42
-                %46 = drop_temps temps=%39, flags=ends
+                %33 = load %2
+                %34 = closure func=%32, captures=[value=%33, by_ref=8, name="counted"]
+                %22 = let_value name="copy", init=%34
+                %35 = drop_temps temps=%21, flags=ends
+                %36 = temps
+                %37 = call callee=%9
+                unused %37
+                %39 = drop_temps temps=%36, flags=ends
+                %40 = temps
+                %41 = call callee=%22
+                %42 = load %2
+                %43 = add %41, %42
+                %44 = drop_temps temps=%40, carried=(%43)
+                %45 = drops carried=%43, locals=(%22, %9)
+                ret %43
+                %47 = drop_temps temps=%40, flags=ends
             }
-        yield %47
+        yield %48
     }
 )");
 }
@@ -462,7 +475,7 @@ const area = fn(s: Shape): i32 {
     }
 decl#1 VALUE area CONSTANT
     value {
-        %37 = func conv=AUTO
+        %39 = func conv=AUTO
             params {
                 %6 = param name="s", modifier=VALUE
                     type {
@@ -474,7 +487,8 @@ decl#1 VALUE area CONSTANT
                 yield @i32_type
             }
             body {
-                %10 = match operand=%6, catch_all=1, arms=[patterns=(%14, %18); patterns=(%29)]
+                %8 = temps
+                %10 = match operand=%6, catch_all=1, arms=[patterns=(%14, %18); patterns=(%30)]
                     arms[0].pattern_body {
                         %13 = pat_capture name="r", slot=0, modifier=VALUE
                         %14 = pat_call args=(%13)
@@ -496,24 +510,27 @@ decl#1 VALUE area CONSTANT
                         yield %22
                     }
                     arms[0].body {
+                        %24 = temps
                         %25 = mul %19, %19
-                        %27 = drops carried=%25, locals=(%19)
-                        %28 = drop_subject of=%10, arm=0
+                        %26 = drop_temps temps=%24, carried=(%25), flags=ends
+                        %28 = drops carried=%25, locals=(%19)
+                        %29 = drop_subject of=%10, arm=0
                         yield %25
                     }
                     arms[1].pattern_body {
-                        %29 = pat_wildcard
+                        %30 = pat_wildcard
                     }
                     arms[1].body {
-                        %31 = int_value 0
-                        %33 = drop_subject of=%10, arm=1
-                        yield %31
+                        %32 = int_value 0
+                        %34 = drop_subject of=%10, arm=1
+                        yield %32
                     }
-                %34 = drop_temps temps=%8, carried=(%10)
-                %35 = drops carried=%10, locals=(%6)
+                %35 = drop_temps temps=%8, carried=(%10)
+                %36 = drops carried=%10, locals=(%6)
                 ret %10
+                %38 = drop_temps temps=%8, flags=ends
             }
-        yield %37
+        yield %39
     }
 )");
 }
