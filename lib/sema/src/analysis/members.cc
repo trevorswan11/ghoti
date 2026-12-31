@@ -524,6 +524,25 @@ auto analyzer::receiver(modifier how, types::type& self_type, ref object_ref, co
                             std::string{messages::MUTABLE_ADDRESS_OF_IMMUTABLE});
     }
 
+    // Some bits of a packed struct, or a lane, have no address of their own
+    if (base.packed || base.lane) {
+        if (wants_mut) {
+            return comp_.report(
+                u_,
+                src,
+                base.packed ? sema::error::ILLEGAL_PACKED_FIELD_ADDRESS
+                            : sema::error::ILLEGAL_VECTOR_LANE_ADDRESS,
+                fmt::format("cannot call a method that writes its 'self' on {}; call it on a local "
+                            "copy, then assign that back",
+                            base.packed ? "a field of a 'packed struct'" : "a vector lane"));
+        }
+        const auto copy{spill(TRY(read(base, src)), *base.pointee, false)};
+        return receiver_arg{
+            .value = gir::value{builder_.emit_address_of(copy.address, self_type), self_type},
+            .mut   = types::mut::CONSTANT,
+        };
+    }
+
     // A part of an object reached through a `mut?` reference is as mutable as that one
     const bool writes{how == modifier::MUT_REF || how == modifier::MUT_PTR ||
                       how == modifier::POLY_REF || how == modifier::POLY_PTR};

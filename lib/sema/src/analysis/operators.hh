@@ -6,6 +6,7 @@
 
 #include <gsl/pointers>
 #include <stdx/option.hh>
+#include <stdx/types.hh>
 
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -26,13 +27,31 @@ class operators {
     struct backing {
         std::string_view iface;
         std::string_view method;
-        bool             unary{false};
+        // The interface and method of its compound assignment, empty for a unary one
+        std::string_view assign_iface{};
+        std::string_view assign_method{};
+
+        [[nodiscard]] auto is_unary() const noexcept -> bool { return assign_iface.empty(); }
+        // What backs `a += b` where `a` is changed in place
+        [[nodiscard]] auto assigning() const noexcept -> backing {
+            return {.iface         = assign_iface,
+                    .method        = assign_method,
+                    .assign_iface  = assign_iface,
+                    .assign_method = assign_method};
+        }
     };
 
     // One side of an operator, and the instruction that gave it unless it was converted since
     struct side {
         operand           value;
         stdx::option<ref> written{};
+    };
+
+    // Whether two places are in the same memory
+    enum class overlaps : u8 {
+        NEVER,
+        MAYBE,
+        ALWAYS,
     };
 
     // An impl to call, and the type each side it takes is given as
@@ -62,6 +81,8 @@ class operators {
     // The bound `lhs op rhs` or `op lhs` needs, as a `where` clause writes it
     [[nodiscard]] auto bound_needed(tag t, types::type& lhs, stdx::option<types::type&> rhs) const
         -> std::string;
+    // What the compound assignment whose operator `inst` is assigns to, none for any other operator
+    [[nodiscard]] auto target_of(inst_id inst) const -> stdx::option<ref>;
 
   private:
     [[nodiscard]] static auto backing_of(tag t) noexcept -> stdx::option<backing>;
@@ -77,6 +98,28 @@ class operators {
     // What each impl of the operator for `lhs` takes on its right
     [[nodiscard]] auto rights_of(types::type& lhs, const backing& by, const source& src)
         -> result<std::vector<gsl::not_null<types::type*>>>;
+    // `a += b` by an impl that changes `a` where it is, none when no impl does
+    [[nodiscard]] auto assign(inst_id        inst,
+                              tag            t,
+                              const backing& by,
+                              const operand& lhs,
+                              const operand& rhs,
+                              const source&  src) -> result<stdx::option<operand>>;
+    // Reports an `a += b` whose `a + b` can't go back into `a`
+    [[nodiscard]] auto
+    check_assigned(tag t, const backing& by, const chosen& found, const source& src)
+        -> result<void>;
+    // Whether changing `a` in place may change what `b` reads
+    [[nodiscard]] auto overlap_of(ref a, ref b) const -> overlaps;
+    // The operator as `inst` writes it, with the `=` of a compound assignment
+    [[nodiscard]] auto spelled(inst_id inst, tag t) const -> std::string;
+    // `promised`, by the bounds that `by` backs
+    [[nodiscard]] auto promised_by(inst_id                      inst,
+                                   tag                          t,
+                                   const backing&               by,
+                                   const operand&               lhs,
+                                   stdx::option<const operand&> rhs,
+                                   const source& src) -> result<stdx::option<operand>>;
     // Whether `iface` is made by the interface constructor `ctor`, or is it
     [[nodiscard]] auto backs(const types::type& iface, const backing& by, const source& src)
         -> result<bool>;
@@ -101,7 +144,8 @@ class operators {
     [[nodiscard]] auto lend(const side& given, types::type& type, const source& src)
         -> result<operand>;
     // Reports that no impl takes these sides, saying what would
-    [[nodiscard]] auto report_missing(tag            t,
+    [[nodiscard]] auto report_missing(inst_id        inst,
+                                      tag            t,
                                       const backing& by,
                                       const operand& lhs,
                                       const operand& rhs,

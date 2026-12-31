@@ -2274,6 +2274,9 @@ auto analyzer::field_builtin_place(ref r) -> result<stdx::option<operand>> {
 auto analyzer::analyze_store(inst_id inst) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto& src{src_of(inst)};
+    if (const auto made{as_inst(d.bin.rhs)}; made && assigned_in_place_.contains(*made)) {
+        return void_value();
+    }
 
     const auto target{TRY(store_target(d.bin.lhs, src))};
 

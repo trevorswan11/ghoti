@@ -15,6 +15,16 @@ pub const BitOr = builtin.BitOr;
 pub const BitXor = builtin.BitXor;
 pub const Shl = builtin.Shl;
 pub const Shr = builtin.Shr;
+pub const AddAssign = builtin.AddAssign;
+pub const SubAssign = builtin.SubAssign;
+pub const MulAssign = builtin.MulAssign;
+pub const DivAssign = builtin.DivAssign;
+pub const RemAssign = builtin.RemAssign;
+pub const BitAndAssign = builtin.BitAndAssign;
+pub const BitOrAssign = builtin.BitOrAssign;
+pub const BitXorAssign = builtin.BitXorAssign;
+pub const ShlAssign = builtin.ShlAssign;
+pub const ShrAssign = builtin.ShrAssign;
 pub const Neg = builtin.Neg;
 pub const BitNot = builtin.BitNot;
 

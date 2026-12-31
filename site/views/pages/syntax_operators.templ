@@ -72,9 +72,17 @@ pub const main = fn(): i32 {
 		<li>One on the left takes the type of the one impl { "for" } the right side, as in <code>2.0 * v</code></li>
 		<li>When several fit, it's an error, and a suffix such as <code>2f32</code> picks one</li>
 	</ul>
+	<h2>Compound assignment</h2>
+	<ul>
+		<li><code>a += b</code> is <code>a = a + b</code> { "for" } a type with <code>Add</code>, so it needs nothing of its own. <code>Output</code> has to be the type of <code>a</code></li>
+		<li>A type that can do better in place, such as one that reuses its memory, implements <code>{ "std.ops.AddAssign(Rhs)" }</code>, whose method is <code>{ "add_assign = fn(&mut self, rhs: &Rhs): void" }</code>. Each of the ten binary operators has one, up to <code>ShrAssign</code>, and it is used where it exists</li>
+		<li>The two should give the same result. Nothing checks that</li>
+		<li><code>a</code> is worked out once, so <code>{ "xs[next()] += v" }</code> calls <code>next</code> once</li>
+		<li>In <code>a += a</code> through <code>AddAssign</code> the right side is copied first, since the left one changes under it. For a type that can't be copied it's an error</li>
+	</ul>
 	<h2>In generic code</h2>
 	<ul>
-		<li>A bound gives a generic body the operator: <code>{ "T: std.ops.Add(T)(Output = T)" }</code> allows <code>a + b</code>, and says it gives a <code>T</code></li>
+		<li>A bound gives a generic body the operator: <code>{ "T: std.ops.Add(T)(Output = T)" }</code> allows <code>a + b</code>, and says it gives a <code>T</code>, so <code>a += b</code> works too. <code>{ "T: std.ops.AddAssign(T)" }</code> allows only the latter</li>
 		<li>Integers, floats and vectors of them implement the interface of each operator they have, with the same type on both sides. Unsigned integers have no <code>Neg</code></li>
 		<li><code>std.math.Number</code> asks { "for" } all a number needs at once: <code>+</code>, <code>-</code>, <code>*</code> and <code>/</code> that give back the type, an order, copies, and the values <code>ZERO</code> and <code>ONE</code>. Your own number type can implement it</li>
 	</ul>
@@ -83,7 +91,7 @@ pub const main = fn(): i32 {
 			{ `const sum = fn(comptime T: type, xs: []T): T where T: std.math.Number {
     let mut total = T.ZERO;
     for (xs) |x| {
-        total = total + x;
+        total += x;
     }
     return total;
 };

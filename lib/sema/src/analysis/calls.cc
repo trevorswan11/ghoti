@@ -613,11 +613,26 @@ auto calls::borrow_copy(const operand& value, types::type& type, const source& s
     return operand{gir::value{a_.builder_.emit_address_of(slot.address, ref_type), ref_type}};
 }
 
+auto calls::reads_bits(ref written, const source& src) -> result<bool> {
+    const auto inst{as_inst(written)};
+    if (!inst || a_.is_comptime()) { return false; }
+    const auto t{a_.mod().tag_of(*inst)};
+    if (t == tag::field_val) {
+        return is_bit_packed(a_.type_of(TRY(a_.resolve(*a_.record(*inst).ref_field(), src))));
+    }
+    if (t != tag::load) { return false; }
+    const auto held{TRY(a_.resolve(a_.mod().data_of(*inst).un.operand, src))};
+    const auto at{held.as_opt<place>()};
+    if (!at || (!at->pending && !at->address.type)) { return false; }
+    const auto settled{at->pending ? a_.settle(*at) : *at};
+    return settled.packed || settled.lane;
+}
+
 auto calls::borrow_side(const operand& given, stdx::option<ref> written, const source& src)
     -> result<operand> {
     auto& type{a_.type_of(given)};
     if (type.get_kind() == types::type_kind::REFERENCE) { return given; }
-    if (written) {
+    if (written && !TRY(reads_bits(*written, src))) {
         auto        stored{TRY(a_.resolve(*written, src))};
         const auto& stored_type{a_.type_of(stored)};
         if (stored_type.get_kind() == types::type_kind::REFERENCE &&

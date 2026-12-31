@@ -52,6 +52,8 @@ class calls {
     // A `&type` to a copy of `value` that lives for the call
     [[nodiscard]] auto borrow_copy(const operand& value, types::type& type, const source& src)
         -> result<operand>;
+    // Whether `written` reads some bits of a packed struct, or a lane, which nothing can point at
+    [[nodiscard]] auto reads_bits(ref written, const source& src) -> result<bool>;
     // A side of an operator as a `&T`, borrowed where it lives when `written` still gives it
     [[nodiscard]] auto borrow_side(const operand&    given,
                                    stdx::option<ref> written,

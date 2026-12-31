@@ -1,6 +1,11 @@
+#include <string_view>
+
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 
 #include "helpers/codegen.hh"
+#include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 
@@ -306,6 +311,30 @@ TEST_CASE("extern packed struct reports C's packed size and alignment (#567)") {
             return 0;
         };
     )") == 0);
+}
+
+TEST_CASE("A method called on a packed field works on a copy of it, and may not write it") {
+    constexpr std::string_view DECLS{R"(
+const B = packed struct {
+    v: u4,
+    pub const get = fn(&self): i32 { return self.v; };
+    pub const val = fn(self): i32 { return self.v; };
+    pub const inc = fn(&mut self): void { self.v += 1; };
+};
+const S = packed struct { a: u4, b: B };
+)"};
+    CHECK(helpers::compile_and_run(fmt::format(R"({}
+pub const main = fn(): i32 {{
+    let mut s: S = .{{ .a = 1, .b = .{{ .v = 2 }} }};
+    let t = s;
+    return s.b.get() * 100 + s.b.val() * 10 + t.b.get();
+}};
+)",
+                                               DECLS)) == 222);
+    CHECK(helpers::raised(fmt::format("{}\npub const main = fn(): void {{ let mut s: S = "
+                                      ".{{ .a = 1, .b = .{{ .v = 2 }} }}; s.b.inc(); }};\n",
+                                      DECLS),
+                          sema::error::ILLEGAL_PACKED_FIELD_ADDRESS));
 }
 
 } // namespace ghoti::tests

@@ -231,6 +231,58 @@ pub const Shr = fn(comptime Rhs: type): type {
     };
 };
 
+/// Interface for `a += b` that changes `a` in place, as one that reuses its memory does.
+///
+/// Without it, `a += b` is `a = a + b`, which the two should be equal to.
+pub const AddAssign = fn(comptime Rhs: type): type {
+    return interface { pub const add_assign = fn(&mut self, rhs: &Rhs): void; };
+};
+
+/// Interface for `a -= b`, as `AddAssign` is for `a += b`.
+pub const SubAssign = fn(comptime Rhs: type): type {
+    return interface { pub const sub_assign = fn(&mut self, rhs: &Rhs): void; };
+};
+
+/// Interface for `a *= b`, as `AddAssign` is for `a += b`.
+pub const MulAssign = fn(comptime Rhs: type): type {
+    return interface { pub const mul_assign = fn(&mut self, rhs: &Rhs): void; };
+};
+
+/// Interface for `a /= b`, as `AddAssign` is for `a += b`.
+pub const DivAssign = fn(comptime Rhs: type): type {
+    return interface { pub const div_assign = fn(&mut self, rhs: &Rhs): void; };
+};
+
+/// Interface for `a %= b`, as `AddAssign` is for `a += b`.
+pub const RemAssign = fn(comptime Rhs: type): type {
+    return interface { pub const rem_assign = fn(&mut self, rhs: &Rhs): void; };
+};
+
+/// Interface for `a &= b`, as `AddAssign` is for `a += b`.
+pub const BitAndAssign = fn(comptime Rhs: type): type {
+    return interface { pub const bit_and_assign = fn(&mut self, rhs: &Rhs): void; };
+};
+
+/// Interface for `a |= b`, as `AddAssign` is for `a += b`.
+pub const BitOrAssign = fn(comptime Rhs: type): type {
+    return interface { pub const bit_or_assign = fn(&mut self, rhs: &Rhs): void; };
+};
+
+/// Interface for `a ^= b`, as `AddAssign` is for `a += b`.
+pub const BitXorAssign = fn(comptime Rhs: type): type {
+    return interface { pub const bit_xor_assign = fn(&mut self, rhs: &Rhs): void; };
+};
+
+/// Interface for `a <<= b`, as `AddAssign` is for `a += b`.
+pub const ShlAssign = fn(comptime Rhs: type): type {
+    return interface { pub const shl_assign = fn(&mut self, rhs: &Rhs): void; };
+};
+
+/// Interface for `a >>= b`, as `AddAssign` is for `a += b`.
+pub const ShrAssign = fn(comptime Rhs: type): type {
+    return interface { pub const shr_assign = fn(&mut self, rhs: &Rhs): void; };
+};
+
 /// Interface for `-a`.
 pub const Neg = interface {
     Output: type = @This();
@@ -322,6 +374,66 @@ impl(T: type) Shl(T) for T where (has_bits(T)) {
 impl(T: type) Shr(T) for T where (has_bits(T)) {
     pub const shr = fn(&self, rhs: &T): T {
         return *self >> *rhs;
+    };
+}
+
+impl(T: type) AddAssign(T) for T where (computes(T)) {
+    pub const add_assign = fn(&mut self, rhs: &T): void {
+        *self = *self + *rhs;
+    };
+}
+
+impl(T: type) SubAssign(T) for T where (computes(T)) {
+    pub const sub_assign = fn(&mut self, rhs: &T): void {
+        *self = *self - *rhs;
+    };
+}
+
+impl(T: type) MulAssign(T) for T where (computes(T)) {
+    pub const mul_assign = fn(&mut self, rhs: &T): void {
+        *self = *self * *rhs;
+    };
+}
+
+impl(T: type) DivAssign(T) for T where (computes(T)) {
+    pub const div_assign = fn(&mut self, rhs: &T): void {
+        *self = *self / *rhs;
+    };
+}
+
+impl(T: type) RemAssign(T) for T where (computes(T)) {
+    pub const rem_assign = fn(&mut self, rhs: &T): void {
+        *self = *self % *rhs;
+    };
+}
+
+impl(T: type) BitAndAssign(T) for T where (has_bits(T)) {
+    pub const bit_and_assign = fn(&mut self, rhs: &T): void {
+        *self = *self & *rhs;
+    };
+}
+
+impl(T: type) BitOrAssign(T) for T where (has_bits(T)) {
+    pub const bit_or_assign = fn(&mut self, rhs: &T): void {
+        *self = *self | *rhs;
+    };
+}
+
+impl(T: type) BitXorAssign(T) for T where (has_bits(T)) {
+    pub const bit_xor_assign = fn(&mut self, rhs: &T): void {
+        *self = *self ^ *rhs;
+    };
+}
+
+impl(T: type) ShlAssign(T) for T where (has_bits(T)) {
+    pub const shl_assign = fn(&mut self, rhs: &T): void {
+        *self = *self << *rhs;
+    };
+}
+
+impl(T: type) ShrAssign(T) for T where (has_bits(T)) {
+    pub const shr_assign = fn(&mut self, rhs: &T): void {
+        *self = *self >> *rhs;
     };
 }
 
