@@ -254,7 +254,7 @@ const sum = fn(comptime T: type, items: &T): u32 where T: std.ops.Indexable(Item
 			</ul>
 		</li>
 		<li>On a function, the clause is checked at each call, before the body: an unmet bound is an error at the call site, with a note at the bound and, when the type is close, what it does implement, as <code>'f32' implements 'PartialComparable', but not 'Equatable'</code></li>
-		<li>A condition in <code>{ "where (...)" }</code> that reaches <code>@compileError</code> isn't met, and its message is the error at the call</li>
+		<li>A condition in <code>{ "where (...)" }</code> that reaches <code>{ "@compileError" }</code> isn't met, and its message is the error at the call</li>
 		<li>On an impl, a clause that doesn't hold leaves the impl off that instance, so <code>{ "@implements" }</code> says no. <code>Option(T)</code> is <code>Comparable</code> only where <code>T</code> is</li>
 		<li>A clause on a function type, an <code>extern</code> function or a required interface method is an error</li>
 	</ul>
