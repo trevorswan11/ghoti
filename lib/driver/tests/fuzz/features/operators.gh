@@ -1,0 +1,51 @@
+import std;
+const .{ .|Option| } = std;
+
+@[derive(std.cmp.Comparable, std.hash.Hashable, std.fmt.Debug)] const Money = struct { cents: i64 };
+
+impl std.ops.Add(Money) for Money {
+    const Output = Money;
+    pub const add = fn(&self, other: &Money): Money {
+        return .{ .cents = self.cents + other.cents };
+    };
+}
+
+impl std.ops.Mul(i64) for Money {
+    const Output = Money;
+    pub const mul = fn(&self, by: &i64): Money {
+        return .{ .cents = self.cents * *by };
+    };
+}
+
+impl std.From(i64) for Money {
+    pub const from = fn(cents: i64): Money {
+        return .{ .cents = cents };
+    };
+}
+
+const Shape = union(enum) { round: f32, flat: struct { w: u8, h: u8 }, none: void };
+
+const area = fn(s: Shape): u32 {
+    return match (s) {
+        .round(|r|) => @intFromFloat(r * r),
+        .flat(.{ .w = 0 }) => 0,
+        .flat(.{ .w = |w|, .h = |h| }) => @as(u32, w) * h,
+        .none => 9,
+    };
+};
+
+pub const main = fn(): i32 {
+    let mut m: Money = .from(2);
+    m += .{ .cents = 3 };
+    let n = m * 2 + .from(1);
+    let mut kept: Option(Money) = .none;
+    if (n > m and n != .from(0)) {
+        kept = .some(n);
+    }
+    let .some(|big|) = kept else return 1;
+    let v: @Vector(4, i32) = .{ 1, 2, 3, 4 };
+    let doubled = v +% v;
+    return @as(i32, @intCast(big.cents)) + doubled[3] +
+        @as(i32, @intCast(area(.{ .round = 2.0 }))) +
+        @as(i32, @intCast(area(.{ .flat = .{ .w = 2, .h = 3 } })));
+};

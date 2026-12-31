@@ -1,0 +1,56 @@
+const Point = struct { x: i32 = 1, y: i32 };
+
+const count = fn(comptime T: type): usize {
+    return match (@typeInfo(T)) {
+        .struct(|s|) => s.fields.len,
+        .enum(|e|) => e.fields.len,
+        _ => 0,
+    };
+};
+
+const sums = fn(value: auto): i32 {
+    let mut sum = 0i32;
+    unroll for (@typeInfo(@TypeOf(value)).struct.fields) |f| {
+        sum += @field(value, f.name);
+    }
+    return sum;
+};
+
+const table = comptime blk: {
+    @setEvalUnrollLimit(5000);
+    let mut out: [8]u32 = undefined;
+    for (&mut out, 0..) |&mut slot, i| {
+        slot = @intCast(i * i);
+    }
+    break :blk out;
+};
+
+const Raised = @Enum(.{ .tag_type = u8, .fields = &.{ .{ .name = "a", .value = 0 } } });
+
+const checked = fn(comptime n: usize, x: [n]u8): usize {
+    if comptime (n > 4) {
+        return n;
+    } else {
+        comptime @assert(@sizeOf(@TypeOf(x)) == n);
+    }
+    return if (@compiles({
+        const y: u8 = 300;
+        _ = y;
+    })) 0
+        else x.len;
+};
+
+const poke = fn(p: ^mut volatile i32): i32 {
+    let plain: ^mut i32 = @volatileCast(p);
+    *plain += 1;
+    return *p;
+};
+
+pub const main = fn(): i32 {
+    let mut word = @as(i32, @intCast(@targetTriple().len)) + @intFromBool(@targetAbi() == .gnu);
+    _ = poke(^mut word);
+    let p: Point = .{ .y = 2 };
+    let .{ |sum|, |over| } = @addWithOverflow(200u8, 100u8);
+    return sums(p) + @as(i32, @intCast(count(Point) + count(Raised) + table[3])) +
+        @as(i32, @intCast(checked(2, .{ 1, 2 }))) + sum + @intFromBool(over);
+};

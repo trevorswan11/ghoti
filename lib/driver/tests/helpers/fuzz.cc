@@ -25,6 +25,8 @@
 #include <fmt/base.h>
 #include <fmt/format.h>
 #include <gsl/pointers>
+#include <gsl/span>
+#include <stdx/fixed/vector.hh>
 #include <stdx/option.hh>
 #include <stdx/string.hh>
 #include <stdx/types.hh>
@@ -36,6 +38,8 @@
 #include "support/string_utils.hh"
 #include "support/subprocess.hh"
 #include "support/test.hh"
+#include "syntax/builtins.hh"
+#include "syntax/keywords.hh"
 
 namespace ghoti::tests::fuzz {
 
@@ -456,6 +460,73 @@ auto write_file(const std::filesystem::path& path, std::string_view text) -> voi
     return files;
 }
 
+// What takes several tokens to write, for an edit of one to put in
+constexpr std::array PHRASES{
+    "'a",
+    "<'a>",
+    "&'a ",
+    "&mut? ",
+    "[]'a u8",
+    "move ",
+    ".await",
+    ".clone()",
+    ".into()",
+    ".iter()",
+    ".unwrap()",
+    "[..]",
+    ".*",
+    "||",
+    "..=",
+    "+%",
+    "+|",
+    "<<|",
+    "if comptime (true)",
+    "if !comptime",
+    "unroll for",
+    "async fn",
+    "gen fn",
+    "impl(T: type)",
+    "where (true)",
+    "where T: std.Copy",
+    "comptime T: type",
+    "comptime T: type = i32",
+    "comptime n: auto = 4uz",
+    "xs: auto...",
+    "|&mut x|",
+    "|move x|",
+    ".{ .x = |x| }",
+    "const .{ .|Option| } = std;",
+    "builtin.Drop",
+    "std.Iterator",
+    "std.ops.Add(i32)",
+    "@[derive(std.cmp.Equatable)]",
+};
+
+constexpr std::array ATTRIBUTES{
+#define GHOTI_ATTRIBUTE(id, spelling, ...) spelling,
+#include "ghoti/attribute_names.inc"
+#undef GHOTI_ATTRIBUTE
+};
+
+// What one token may become, read from the language's own tables so that nothing new is missed
+[[nodiscard]] auto vocabulary() -> gsl::span<const std::string> {
+    static const auto words{[] {
+        constexpr auto total_words{REPLACEMENTS.size() + PHRASES.size() +
+                                   syntax::ALL_KEYWORDS.size() + syntax::ALL_BUILTINS.size() +
+                                   ATTRIBUTES.size()};
+        stdx::fixed::vector<std::string, total_words> out;
+        for (const auto* const word : REPLACEMENTS) { out.emplace_back(word); }
+        for (const auto* const phrase : PHRASES) { out.emplace_back(phrase); }
+        for (const auto& [spelling, _] : syntax::ALL_KEYWORDS) { out.emplace_back(spelling); }
+        for (const auto& def : syntax::ALL_BUILTINS) { out.emplace_back(def.name); }
+        for (const std::string_view name : ATTRIBUTES) {
+            out.emplace_back(fmt::format("@[{}]", name));
+        }
+        return out;
+    }()};
+    return words;
+}
+
 // Raw strings that look like programs, from every test file under `tests_dir`
 auto add_raw_string_seeds(std::vector<fuzz_case>&      programs,
                           const std::filesystem::path& tests_dir,
@@ -464,10 +535,12 @@ auto add_raw_string_seeds(std::vector<fuzz_case>&      programs,
         auto stem{std::filesystem::relative(file, tests_dir).replace_extension().generic_string()};
         std::ranges::replace(stem, '/', '.');
 
-        const auto text{path_utils::read_file(file)};
-        const auto bodies{raw_strings(text)};
+        const auto               text{path_utils::read_file(file)};
+        std::vector<std::string> bodies;
+        for (const auto raw : raw_strings(text)) { bodies.emplace_back(raw); }
+        for (auto& literal : string_literals(text)) { bodies.emplace_back(std::move(literal)); }
         for (usize i{0}; i < bodies.size(); ++i) {
-            const auto body{bodies[i]};
+            const auto& body{bodies[i]};
             if (body.size() < MIN_SEED_LENGTH ||
                 (!body.contains("fn") && !body.contains("struct"))) {
                 continue;
@@ -497,6 +570,18 @@ auto add_raw_string_seeds(std::vector<fuzz_case>&      programs,
 }
 
 // Every token of a kind `matches` accepts, as indices
+// `source` with each `import "x.gh"` naming the file in `dir`
+[[nodiscard]] auto with_whole_imports(std::string source, const std::filesystem::path& dir)
+    -> std::string {
+    constexpr std::string_view IMPORT{"import \""};
+    const auto                 prefix{std::filesystem::absolute(dir).generic_string() + '/'};
+    for (usize at{source.find(IMPORT)}; at != std::string::npos; at = source.find(IMPORT, at)) {
+        at += IMPORT.size();
+        source.insert(at, prefix);
+    }
+    return source;
+}
+
 [[nodiscard]] auto token_indices(const std::vector<std::string>& tokens, auto&& matches)
     -> std::vector<usize> {
     std::vector<usize> found;
@@ -554,6 +639,63 @@ auto raw_strings(std::string_view cc_source) -> std::vector<std::string_view> {
     return bodies;
 }
 
+auto string_literals(std::string_view cc_source) -> std::vector<std::string> {
+    std::vector<std::string>  literals;
+    stdx::option<std::string> open;
+    usize                     at{0};
+    const auto                finish{[&] {
+        if (open) { literals.emplace_back(std::move(*open)); }
+        open.reset();
+    }};
+    while (at < cc_source.size()) {
+        const auto rest{stdx::string::substr(cc_source, at)};
+        if (string_utils::is_space(rest.front())) {
+            ++at;
+        } else if (rest.starts_with("//")) {
+            at = line_end(cc_source, at);
+        } else if (rest.starts_with("R\"")) {
+            finish();
+            const auto paren{cc_source.find('(', at)};
+            if (paren == std::string_view::npos) { break; }
+            const auto tag{stdx::string::substr(cc_source, at + 2, paren - (at + 2))};
+            const auto close{cc_source.find(fmt::format("){}\"", tag), paren)};
+            if (close == std::string_view::npos) { break; }
+            at = close + tag.size() + 2;
+        } else if (rest.starts_with('\'') && rest.size() > 3) {
+            finish();
+            at += rest[1] == '\\' ? 4 : 3;
+        } else if (rest.starts_with('"')) {
+            // Literals beside one another are one string
+            if (!open) { open.emplace(); }
+            for (++at; at < cc_source.size() && cc_source[at] != '"'; ++at) {
+                if (cc_source[at] != '\\' || at + 1 == cc_source.size()) {
+                    *open += cc_source[at];
+                    continue;
+                }
+                const char escaped{cc_source[++at]};
+                *open += escaped == 'n' ? '\n' : escaped == 't' ? '\t' : escaped;
+            }
+            ++at;
+        } else {
+            finish();
+            ++at;
+        }
+    }
+    finish();
+    return literals;
+}
+
+auto code_samples(std::string_view page) -> std::vector<std::string_view> {
+    std::vector<std::string_view> samples;
+    for (usize open{page.find('`')}; open != std::string_view::npos;) {
+        const auto close{page.find('`', open + 1)};
+        if (close == std::string_view::npos) { break; }
+        samples.emplace_back(stdx::string::substr(page, open + 1, close - (open + 1)));
+        open = page.find('`', close + 1);
+    }
+    return samples;
+}
+
 auto seed_programs(const std::filesystem::path& repo_root) -> std::vector<fuzz_case> {
     std::vector<fuzz_case> programs;
     // The pipeline's tests, then each compiler library's own
@@ -570,14 +712,38 @@ auto seed_programs(const std::filesystem::path& repo_root) -> std::vector<fuzz_c
         });
     }
 
-    // Library files mostly import their siblings, so they matter more for their syntax
+    for (const auto& file : collect_files(
+             repo_root / "lib" / "driver" / "tests" / "fuzz" / "features", ".gh", false)) {
+        programs.emplace_back<fuzz_case>({
+            .name   = "feature_" + file.stem().string(),
+            .source = path_utils::read_file(file),
+        });
+    }
+
+    // The docs show each feature on its own, as whole programs or as a few statements
+    for (const auto& file :
+         collect_files(repo_root / "site" / "views" / "pages", ".templ", false)) {
+        const auto page{path_utils::read_file(file)};
+        const auto samples{code_samples(page)};
+        for (usize i{0}; i < samples.size(); ++i) {
+            if (samples[i].size() < MIN_SEED_LENGTH || !samples[i].contains(';')) { continue; }
+            programs.emplace_back<fuzz_case>({
+                .name   = fmt::format("site_{}_{}", file.stem().string(), i),
+                .source = std::string{samples[i]},
+            });
+        }
+    }
+
+    // A library file imports its siblings, which their whole paths find from anywhere
     const auto lib_dir{repo_root / "lib"};
     for (const auto& file : collect_files(lib_dir, ".gh", true)) {
-        auto stem{std::filesystem::relative(file, lib_dir).replace_extension().generic_string()};
+        const auto relative{std::filesystem::relative(file, lib_dir)};
+        if (*relative.begin() == "driver") { continue; }
+        auto stem{std::filesystem::path{relative}.replace_extension().generic_string()};
         std::ranges::replace(stem, '/', '.');
         programs.emplace_back<fuzz_case>({
             .name   = "lib." + stem,
-            .source = path_utils::read_file(file),
+            .source = with_whole_imports(path_utils::read_file(file), file.parent_path()),
         });
     }
     return programs;
@@ -635,7 +801,7 @@ auto mutate(std::string_view source, std::mt19937_64& rng) -> std::string {
         std::swap(tokens[i], tokens[pick(rng, tokens.size())]);
         return join(tokens);
     case REPLACE_WITH_TOKEN:
-        tokens[i] = fmt::format(" {} ", REPLACEMENTS[pick(rng, REPLACEMENTS.size())]);
+        tokens[i] = fmt::format(" {} ", vocabulary()[pick(rng, vocabulary().size())]);
         return join(tokens);
     case DELETE_A_SPAN: {
         const auto end{std::min(tokens.size(), i + 1 + pick(rng, MAX_SPAN))};
@@ -1037,7 +1203,8 @@ auto add_known(const std::filesystem::path& file, const failure_groups& groups) 
     auto          known{read_known(file)};
     std::ofstream out{file, std::ios::binary | std::ios::app};
     for (const auto& [sig, items] : groups) {
-        if (known.emplace(sig).second) { out << sig << '\n'; }
+        // One that only says how it ended may be any crash at all, so it is never an old one
+        if (!sig.ends_with(' ') && known.emplace(sig).second) { out << sig << '\n'; }
     }
 }
 

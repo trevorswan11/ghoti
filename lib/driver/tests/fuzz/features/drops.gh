@@ -1,0 +1,63 @@
+const Tag = struct {
+    log: ^mut i32,
+
+    pub const id = fn(&self): i32 {
+        return @refFromPtr(self.log);
+    };
+};
+
+impl builtin.Drop for Tag {
+    pub const drop = fn(&mut self): void {
+        @refFromPtr(self.log) += 1;
+    };
+}
+
+const Pair = struct { a: Tag, b: Tag };
+
+const made = fn(log: ^mut i32, fails: bool): builtin.Result(Tag, i32) {
+    if (fails) {
+        return .err(1);
+    }
+    return .ok(.{ .log = log });
+};
+
+const both = fn(log: ^mut i32, fails: bool): builtin.Result(Pair, i32) {
+    let a = made(log, false)?;
+    errdefer {
+        @refFromPtr(log) += 10;
+    }
+    return .ok(.{ .a = move a, .b = made(log, fails)? });
+};
+
+const eat = fn(t: Tag): i32 {
+    return t.id();
+};
+
+const walk = gen fn(log: ^mut i32): Tag {
+    for (0..3) |_| {
+        yield .{ .log = log };
+    }
+};
+
+pub const main = fn(): i32 {
+    let mut n = 0i32;
+    {
+        let p = both(^mut n, false);
+        _ = both(^mut n, true);
+        if (move p) |pair| {
+            _ = eat(move pair.a);
+        }
+        for (walk(^mut n)) |t| {
+            if (t.id() > 14) {
+                break;
+            }
+        }
+        let picked = if comptime (@sizeOf(usize) == 8) made(^mut n, false) else made(^mut n, true);
+        let mut slot: builtin.Option(Tag) = .none;
+        if (move picked) |t| {
+            slot = .some(move t);
+        }
+        _ = &slot;
+    }
+    return n;
+};
