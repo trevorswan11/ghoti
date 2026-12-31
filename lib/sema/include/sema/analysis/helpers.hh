@@ -68,8 +68,8 @@ namespace ghoti::sema::analysis {
 [[nodiscard]] auto params_marked(const module_t& m, inst_id func, u32 mark) -> std::vector<usize>;
 // The argument slot a function's parameter takes, by its place among those written
 [[nodiscard]] auto slot_of_param(const instance& fn, usize place) -> stdx::option<usize>;
-// Whether `fn` is the wrapper a declaration gets for a call that leaves its defaults off
-[[nodiscard]] auto is_default_wrapper(const instance& fn) -> bool;
+// Whether `fn` was made for the calls that leave defaults off
+[[nodiscard]] auto is_default_helper(const instance& fn) -> bool;
 // Whether an attribute list holds `kind`, whatever its arguments
 [[nodiscard]] auto lists_attribute(const module_t&          m,
                                    gsl::span<const inst_id> attrs,
@@ -121,6 +121,10 @@ struct range_bounds {
 // Each value the literal `init` lists, by its field or its place
 [[nodiscard]] auto fields_given(const module_t& m, inst_id init)
     -> std::vector<std::pair<std::string, ref>>;
+
+// Which of `params` the instruction `root` reads, in the bodies it runs too
+[[nodiscard]] auto params_read(const module_t& m, inst_id root, gsl::span<const inst_id> params)
+    -> std::vector<usize>;
 
 // The calling convention a `func` record settled on
 [[nodiscard]] auto conv_of(const module_t& m, inst_id func) -> ast::calling_convention;

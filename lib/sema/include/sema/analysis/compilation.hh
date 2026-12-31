@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <functional>
+#include <map>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -58,6 +59,7 @@ class bounded_bodies;
 class calls;
 class conformance;
 class decls;
+class default_args;
 class drops;
 class dyn;
 class entry;
@@ -436,11 +438,11 @@ class compilation {
             checked_calls_ = outer;
         });
     }
-    // The call a check followed into a default wrapper, if it's inside one
+    // The call a check followed into a default helper, if it's inside one
     [[nodiscard]] auto check_site_here() const noexcept -> const stdx::option<check_site>& {
         return check_site_;
     }
-    // Follows a call into a default wrapper, returning the site it replaced
+    // Follows a call into a default helper, returning the site it replaced
     auto enter_check_site(const stdx::option<check_site>& site) -> stdx::option<check_site> {
         return std::exchange(check_site_, site);
     }
@@ -1096,17 +1098,21 @@ class compilation {
     ankerl::unordered_dense::map<instance_key, gsl::not_null<instance*>, instance_key_hash>
                                                                         instances_by_key_;
     ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>> instances_by_symbol_;
-    std::vector<gsl::not_null<instance*>>                               queue_;
-    gir::module_t                                                       gir_;
-    sema::diagnostics                                                   diagnostics_;
-    sema::diagnostics                                                   warnings_;
-    sema::diagnostics                                                   logs_;
-    ankerl::unordered_dense::set<std::string>                           root_globals_;
-    bool                                                                cancelled_{false};
-    usize                                                               evaluated_{0};
-    u32                                                                 ptr_bits_;
-    std::vector<comptime_alloc>                                         allocs_;
-    u64                                                                 next_alloc_{0};
+    // The function that runs the defaults a call leaves off, by its target and what it gives
+    ankerl::unordered_dense::map<const instance*,
+                                 std::vector<std::pair<usize, gsl::not_null<instance*>>>>
+                                              default_helpers_;
+    std::vector<gsl::not_null<instance*>>     queue_;
+    gir::module_t                             gir_;
+    sema::diagnostics                         diagnostics_;
+    sema::diagnostics                         warnings_;
+    sema::diagnostics                         logs_;
+    ankerl::unordered_dense::set<std::string> root_globals_;
+    bool                                      cancelled_{false};
+    usize                                     evaluated_{0};
+    u32                                       ptr_bits_;
+    std::vector<comptime_alloc>               allocs_;
+    u64                                       next_alloc_{0};
     // Per declaration being resolved, whether it is a value's initializer rather than a block
     std::vector<bool>           initializers_;
     std::vector<comptime_frame> calls_;
@@ -1290,6 +1296,7 @@ class compilation {
     friend class comp::calls;
     friend class comp::conformance;
     friend class comp::decls;
+    friend class comp::default_args;
     friend class comp::drops;
     friend class comp::dyn;
     friend class comp::entry;

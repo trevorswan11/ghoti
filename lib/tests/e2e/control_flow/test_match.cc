@@ -922,7 +922,7 @@ TEST_CASE("An unroll arm is one capture, after the arms it completes") {
                                        "(c) { "} +
                            std::string{arms} + " }; };"};
         ast::parser parser{source};
-        parser.enable_default_wrappers();
+        parser.enable_desugaring();
         ghoti::arena arena;
         ast::AST     ast;
         return !parser.consume(ast, arena).empty();

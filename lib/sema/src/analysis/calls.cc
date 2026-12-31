@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <functional>
 #include <iterator>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,6 +17,7 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arguments.hh"
 #include "ast/attributes.hh"
 #include "ast/expression.hh"
 #include "attributes.hh"
@@ -23,6 +25,7 @@
 #include "bounds.hh"
 #include "callables.hh"
 #include "decls.hh"
+#include "default_args.hh"
 #include "drops.hh"
 #include "dyn.hh"
 #include "entry.hh"
@@ -57,6 +60,26 @@
 
 namespace ghoti::sema::analysis {
 
+namespace {
+
+// Whether the local `inst` is written with a function, whose defaults it keeps
+[[nodiscard]] auto declares_function(const module_t& m, inst_id inst) -> bool {
+    bool       declares{false};
+    const auto note{[&](ref value) {
+        const auto made{as_inst(value)};
+        const auto t{made ? stdx::option<tag>{m.tag_of(*made)} : stdx::none};
+        declares = declares || t == tag::func || t == tag::closure;
+    }};
+    uir::each_operand(m, inst, note, [&](gsl::span<const inst_id> body) {
+        if (!body.empty() && m.tag_of(body.back()) == tag::yield) {
+            note(m.data_of(body.back()).un.operand);
+        }
+    });
+    return declares;
+}
+
+} // namespace
+
 auto calls::analyze_call(inst_id inst) -> result<operand> {
     auto        rec{a_.record(inst)};
     const auto& src{a_.src_of(inst)};
@@ -86,8 +109,10 @@ auto calls::analyze_call(inst_id inst) -> result<operand> {
 
         // A function bound to a local is a value, which leaves its declaration's defaults behind
         const auto callee_inst{as_inst(callee_ref)};
-        a_.defaults_hidden_ = callee_inst && (a_.mod().tag_of(*callee_inst) == tag::let_value ||
-                                              a_.mod().tag_of(*callee_inst) == tag::const_local);
+        a_.defaults_hidden_ = callee_inst &&
+                              (a_.mod().tag_of(*callee_inst) == tag::let_value ||
+                               a_.mod().tag_of(*callee_inst) == tag::const_local) &&
+                              !declares_function(a_.mod(), *callee_inst);
         auto called{call_expanding(callee, args, pack_mask, src, callee_src.value_or(src))};
         a_.defaults_hidden_ = false;
         return called;
@@ -831,18 +856,17 @@ auto calls::call_function(instance&            target,
                           const source&        src,
                           const source&        callee_src,
                           bool                 through_member) -> result<operand> {
-    // A call leaving trailing defaulted arguments off goes to the declaration's wrapper for them
-    const bool hidden{std::exchange(a_.defaults_hidden_, false)};
-    const bool variadic{target.type->get_data().as<types::function>().is_variadic};
+    // A call that leaves off defaults which run code goes to a helper made for it
+    const bool           hidden{std::exchange(a_.defaults_hidden_, false)};
+    const bool           variadic{target.type->get_data().as<types::function>().is_variadic};
+    std::vector<operand> defaults;
     if (!variadic && !hidden && args.size() < target.params.size()) {
-        const auto written{args.size() - (target.self_modifier && !args.empty() ? 1 : 0)};
-        if (const auto wrapper{TRY(decls{a_}.default_wrapper(
-                *target.owner, target.decl, written, target.scope, src))}) {
-            if (const auto fn{wrapper->as_opt<function_ref>()}) {
-                return call_function(*fn->fn, args, src, callee_src, through_member);
-            }
-
-            return call_operand(*wrapper, args, src, callee_src);
+        defaults = TRY(literal_defaults(target, args.size()));
+    }
+    if (!variadic && !hidden && args.size() + defaults.size() < target.params.size()) {
+        if (const auto helper{
+                TRY(comp::default_args{a_.comp_}.helper_for(target, args.size(), a_.u_, src))}) {
+            return call_function(*helper, args, src, callee_src, through_member);
         }
     }
 
@@ -856,14 +880,17 @@ auto calls::call_function(instance&            target,
                                            args.size()));
     }
 
-    if (!variadic && args.size() != target.params.size()) {
+    if (!variadic && args.size() + defaults.size() != target.params.size()) {
         lsp_index{a_}.note_expected_arguments(target.type->get_data().as<types::function>().params,
                                               args);
-        return a_.comp_.report(
-            a_.u_,
-            callee_src,
-            sema::error::ARITY_MISMATCH,
-            fmt::format("Expected {} arguments, found {}", target.params.size(), args.size()));
+        // One called through its type lists its receiver, which isn't counted
+        auto        count{counted_arguments(*target.owner->uir, target.func)};
+        const usize receiver{target.self_modifier && !args.empty() ? 1UZ : 0UZ};
+        if (target.self_modifier && receiver == 0) { ++count.least, ++count.most; }
+        return a_.comp_.report(a_.u_,
+                               callee_src,
+                               sema::error::ARITY_MISMATCH,
+                               wrong_count(count, args.size() - receiver));
     }
 
     std::vector<operand> values;
@@ -889,9 +916,37 @@ auto calls::call_function(instance&            target,
         }
         values.emplace_back(TRY(a_.resolve_value(args[i], src)));
     }
+    std::ranges::move(defaults, std::back_inserter(values));
 
     a_.written_args_ = args;
     return a_.call_following_poly(target, std::move(values), src, through_member);
+}
+
+auto calls::literal_defaults(instance& target, usize given) -> result<std::vector<operand>> {
+    std::vector<operand> values;
+    const auto&          m{*target.owner->uir};
+    // An instance of a generic settles its own, and one behind an environment has it to pass
+    if (!target.bindings.empty() || target.env) { return values; }
+    record_reader rec{m, m.data_of(target.func).pl.extra};
+    const auto    params{params_of(m, rec.body_field())};
+    if (params.size() != target.params.size()) { return values; }
+
+    std::vector<gsl::span<const inst_id>> bodies;
+    for (const auto param : params | std::views::drop(given)) {
+        record_reader p{m, m.data_of(param).pl.extra};
+        p.skip_str().skip_body();
+        bodies.emplace_back(p.body_field());
+        if (!is_literal_default(m, bodies.back())) { return values; }
+    }
+    analyzer own{a_.comp_, *target.owner};
+    for (const auto body : bodies) {
+        const auto value{TRY(own.eval_comptime(body))};
+        values.emplace_back(TRY(own.coerce_to(value,
+                                              *target.params[given + values.size()],
+                                              m.src_of(body.back()),
+                                              {.what = use_site::kind::STORE})));
+    }
+    return values;
 }
 
 auto calls::call_with(instance&            target,
@@ -941,10 +996,6 @@ auto calls::call_with(instance&            target,
                 a_.runs_.emplace_back<body_reach::call>({.to = given->fn, .at = src});
             }
         }
-    }
-    // The last call a wrapper makes is the one it is there for
-    if (a_.fn_ && !a_.fn_->sealed && !target.comptime_only && is_default_wrapper(*a_.fn_)) {
-        a_.fn_->wraps.emplace(target);
     }
     if (target.env && a_.is_comptime()) { return a_.comp_.needs_runtime(a_.u_, src); }
     // A generator called at compile time is a frame whose body runs as it's resumed

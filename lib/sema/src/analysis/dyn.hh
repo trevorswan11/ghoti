@@ -116,9 +116,6 @@ class dyn {
 
     [[nodiscard]] static auto interface_methods(const nominal& iface)
         -> std::vector<interface_method>;
-    // The interface's wrapper a call of `name` with `written` arguments goes to, else `name`
-    [[nodiscard]] static auto
-    defaulted_method(const nominal& iface, std::string_view name, usize written) -> std::string;
     // The vtable of an impl's interface for its target, made and its methods requested on first use
     [[nodiscard]] auto vtable_for(impl_instance& applied) -> result<std::string_view>;
     // The symbol of the function that drops an `of` by its address, empty when nothing does
@@ -155,10 +152,6 @@ class dyn {
     [[nodiscard]] auto root_source() -> mod::module_t&;
 
   private:
-    // Whether the interface's method `name` gives any parameter a default argument
-    [[nodiscard]] static auto method_has_defaults(const nominal& iface, std::string_view name)
-        -> bool;
-
   private:
     compilation& c_;
 };

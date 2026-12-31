@@ -395,12 +395,9 @@ auto generator::lower_decl_bodies(decl_id id, const ast::decl_stmt& decl) -> voi
     const auto pop_path{gsl::finally([this] { decl_path_.pop_back(); })};
     const bool outer_deprecated{
         std::exchange(deprecated_scope_, out_.decl_at(id).has(decl_flags::QUIET_DEPRECATION))};
-    const auto outer_synthesized{std::exchange(
-        synthesized_at_, synthesized_location(decl).or_else([&] { return synthesized_at_; }))};
-    const auto pop_state{gsl::finally([this, outer_deprecated, outer_synthesized] {
+    const auto pop_state{gsl::finally([this, outer_deprecated] {
         functions_.pop_back();
         deprecated_scope_ = outer_deprecated;
-        synthesized_at_   = outer_synthesized;
     })};
     const bool initializes_fn{decl.value && decl.value->is<ast::function_expr>()};
 
@@ -490,7 +487,7 @@ auto generator::add_value_decl(const ast::decl_stmt& decl,
         (decl.attributes && decl.attributes->find(ast::attribute_kind::DEPRECATED))) {
         d.flags |= decl_flags::QUIET_DEPRECATION;
     }
-    if (!synthesized_location(decl)) { note_declared(decl.name); }
+    note_declared(decl.name);
     if (!decl.is_synthesized) { check_access(decl.access(), ast::node_id{decl.name}); }
     if (decl.extern_target) {
         d.extern_target = out_.intern(ast_.get_as<ast::string_expr>(*decl.extern_target).value);

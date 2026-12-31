@@ -18,8 +18,10 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arguments.hh"
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "default_args.hh"
 #include "markers.hh"
 #include "module/sema/error.hh"
 #include "operators.hh"
@@ -5087,21 +5089,35 @@ class borrow_check {
         return {.loans = std::move(loans), .at = p};
     }
 
-    // Gives each argument that `wrapper` fills in what those its default reads borrow
-    static auto add_defaults(const instance&                wrapper,
-                             const comp::signature_regions& sig,
-                             std::vector<argument>&         args) -> void {
+    // How many parameters `fn` has before its pack, its receiver among them
+    [[nodiscard]] static auto fixed_params(const instance& fn) -> usize {
+        const auto count{counted_arguments(*fn.owner->uir, fn.func)};
+        return count.most + (fn.self_modifier ? 1 : 0);
+    }
+
+    // Gives each argument that `helper` fills in what those its default reads borrow
+    auto add_defaults(inst_id                        call,
+                      const instance&                helper,
+                      const comp::signature_regions& sig,
+                      std::vector<argument>&         args) -> void {
         const auto given{args.size()};
-        const auto read{given < sig.params.size() ? comp::region_slots::defaults_read(wrapper)
+        const auto read{given < sig.params.size() ? comp::default_args::reads(helper)
                                                   : std::vector<std::vector<usize>>{}};
         while (args.size() < sig.params.size()) {
-            argument filled;
-            if (args.size() < read.size()) {
+            const auto i{args.size()};
+            argument   filled;
+            if (i < read.size()) {
                 loan_set all;
-                for (const auto from : read[args.size()]) {
+                for (const auto from : read[i]) {
                     if (from < given) { add_loans(all, all_of(args[from].loans)); }
                 }
-                filled.loans.assign(sig.params[args.size()].slots.size(), all);
+                // What the default made is dropped as the call returns
+                if (i < helper.fills->borrows_own.size() && helper.fills->borrows_own[i] &&
+                    !sig.params[i].slots.empty()) {
+                    add_loans(all, lend_temporary(call, call));
+                    ends_with_call_.insert(call);
+                }
+                filled.loans.assign(sig.params[i].slots.size(), all);
             }
             args.emplace_back(std::move(filled));
         }
@@ -5246,6 +5262,10 @@ class borrow_check {
         const auto outer{std::exchange(ran_, {})};
         state_.placed.erase(inst);
         make_call(inst, method);
+        if (ends_with_call_.contains(inst)) {
+            end_loans({ending_kind::DROPPED, inst},
+                      [&](const loan& l) { return !l.through && l.of.root == inst; });
+        }
         place_payload(inst, method);
         const auto ran{std::exchange(ran_, outer)};
         const auto type{type_of(inst_ref(inst))};
@@ -5334,7 +5354,7 @@ class borrow_check {
         }};
 
         const auto target{a_.callees_.find(inst)};
-        // A call leaving defaults off is one of the function its wrapper calls
+        // A call leaving defaults off is one of the function its helper calls
         const auto called{target == a_.callees_.end() ? stdx::option<instance&>{}
                           : target->second->wraps ? stdx::option<instance&>{*target->second->wraps}
                                                   : stdx::option<instance&>{*target->second}};
@@ -5423,9 +5443,25 @@ class borrow_check {
         if (!fn && !sig && !constructs) { may_change(inst, type_of(callee), args); }
         run_later(inst, args);
         if (!called || !called->generator) { run_frames(inst, callee, args); }
+        // A default passed as it is borrows nothing, and keeps the place of its parameter
+        if (called && sig && !packed && called.get() == target_of(inst)) {
+            const auto fixed{std::min(fixed_params(*called), sig->params.size())};
+            while (args.size() < fixed) {
+                args.emplace_back(argument{
+                    .loans = slot_loans(sig->params[args.size()].slots.size()), .written = {}});
+            }
+        }
         if (fn && sig && !packed) { gather_packs(*fn, args); }
+        // A `dyn`'s defaults are run by a helper, which the interface's signature doesn't show
+        if (const auto helper{a_.dyn_helpers_.find(inst)};
+            sig && !called && helper != a_.dyn_helpers_.end()) {
+            DISCARD(a_.comp_.settle_body(*helper->second));
+            add_defaults(inst, *helper->second, *sig, args);
+        }
         if (sig && called && called.get() != target_of(inst)) {
-            add_defaults(*target->second, *sig, args);
+            // What its defaults lend shows from its body
+            DISCARD(a_.comp_.settle_body(*target->second));
+            add_defaults(inst, *target->second, *sig, args);
         }
         // After what ran already, as a frame that this call makes runs later
         if (!constructs) { change_held(inst, callee, called, sig, args, written, skipped); }
@@ -8775,6 +8811,12 @@ class borrow_check {
             case ending_kind::MOVED:
                 return fmt::format("This uses a borrow of {} after {} was moved", name, name);
             case ending_kind::DROPPED:
+                if (ends_with_call_.contains(lent.of.root) && how->at == lent.of.root) {
+                    return std::string{
+                        "This uses a borrow of what a default argument of this call made, which "
+                        "went away as the call returned; write the argument, bound with `let` "
+                        "first"};
+                }
                 if (temporary) {
                     return std::string{
                         "This uses a borrow of a value nothing names, which was dropped as the "
@@ -9079,6 +9121,8 @@ class borrow_check {
     ankerl::unordered_dense::set<inst_id> lost_verdicts_;
     // What a call lent a copy of, which has no address of its own
     ankerl::unordered_dense::set<inst_id> copies_;
+    // Calls whose defaults lent what they made, which goes away with the call
+    ankerl::unordered_dense::set<inst_id> ends_with_call_;
     // Where the body starts generators and futures, and the moves after that already reported
     stdx::option<started_frames>          starts_;
     ankerl::unordered_dense::set<inst_id> reported_moves_;
@@ -9116,7 +9160,7 @@ auto analyzer::split_regions(gsl::span<const inst_id> body) -> void {
 auto analyzer::check_borrows(gsl::span<const inst_id> body, bool is_probe) -> void {
     PROFILE_FUNCTION();
     // A call that leaves defaults off is checked against the function itself
-    if (fn_ && is_default_wrapper(*fn_)) { return; }
+    if (fn_ && is_default_helper(*fn_)) { return; }
     const auto reported{comp_.report_count()};
     borrow_check{*this}.run(body);
     if (fn_ && !is_probe && comp_.report_count() == reported) { split_regions(body); }

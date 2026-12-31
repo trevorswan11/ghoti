@@ -174,7 +174,7 @@ struct stand_in_fact {
     gsl::not_null<types::type*> iface;
 };
 
-// A call a bounded-body check follows into a default wrapper, whose uses it reports there
+// A call a bounded-body check follows into a default helper, whose uses it reports there
 struct check_site {
     gsl::not_null<const unit*> u;
     source                     at;

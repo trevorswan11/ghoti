@@ -2825,3 +2825,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - One counts as started after `next()`, `poll()`, a `for` over `&mut g`, and a function that may do one of those to what it is lent. A `std.Box` of one still moves
 - Breaking: a `&mut self` method can't be called through a `&T` or a `^T`, whose value it changed
 - Fixed: a `dyn` of an interface that requires another called that one's methods with the associated types its defaults give, where the type has others. Making such a `dyn` is an error
+- A closure that captures can have default arguments, which may read what it captured: `fn(a: i32, b: i32 = k): i32 |k| { ... }`
+- Fixed: what a default argument makes, as in `t: &T = &make()`, was dropped before the function's body ran, which then read a dropped value. It lasts until the call returns
+    - Returning a borrow of it, or of a parameter by way of a default, was accepted and is an error
+- Fixed: errors about default arguments. One of the wrong type is underlined itself, not the function's name, a wrong argument names the function and not a made-up one, and a wrong number of arguments says how many may be written: `Expected 1 or 2 arguments, found 0`
+- An interface's vtable no longer has an extra entry for each default argument of its methods

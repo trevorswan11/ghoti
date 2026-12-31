@@ -98,6 +98,7 @@ class bounded_bodies;
 class bounds;
 class callables;
 class calls;
+class default_args;
 class comparisons;
 class concat;
 class decls;
@@ -815,13 +816,13 @@ class analyzer {
                                            types::type&     iface,
                                            std::string_view name,
                                            const source&    src) -> result<operand>;
-    // The interface wrapper an impl inherits for a call of `name`, `called`, leaving defaults off
-    [[nodiscard]] auto interface_wrapper(types::type&               owner,
-                                         std::string_view           name,
-                                         usize                      written,
-                                         const instance&            called,
-                                         const source&              src,
-                                         stdx::option<types::type&> through = {})
+    // What a call of the impl's method `called` goes to for its interface's defaults
+    [[nodiscard]] auto interface_helper(types::type&               owner,
+                                        std::string_view           name,
+                                        usize                      written,
+                                        const instance&            called,
+                                        const source&              src,
+                                        stdx::option<types::type&> through = {})
         -> result<stdx::option<instance&>>;
 
     [[nodiscard]] auto analyze_nominal_decl(inst_id inst, types::type_kind kind) -> result<operand>;
@@ -1480,6 +1481,10 @@ class analyzer {
                                     const source&                   callee_src,
                                     const stdx::option<gir::value>& env = stdx::none)
         -> result<operand>;
+    // The type a parameter left off has, from its declaration or else from its default
+    [[nodiscard]] auto default_type(gsl::span<const inst_id> type_body,
+                                    gsl::span<const inst_id> fallback,
+                                    const source& src) -> result<gsl::not_null<types::type*>>;
     [[nodiscard]] auto bind_generic(generic_fn&               g,
                                     gsl::span<const call_arg> args,
                                     const source&             src) -> result<generic_binding>;
@@ -1897,6 +1902,12 @@ class analyzer {
     bool hintless_body_{false};
     // The next call goes through a local binding, which takes no declaration's defaults
     bool defaults_hidden_{false};
+    // The helper that each call through a `dyn` which leaves defaults off goes to
+    ankerl::unordered_dense::map<inst_id, gsl::not_null<instance*>> dyn_helpers_;
+    // What the closure being analyzed captured, as its body is given it
+    stdx::option<gir::value> own_env_{};
+    // Where the call being bound is, which `@src()` as a `comptime` default gives
+    stdx::option<operand> default_place_{};
     // A `@[track_caller]` body's caller location, which `@src()` and the test builtins report
     stdx::option<operand> caller_location_{};
     // What `@setRuntimeSafety` set in each body being analyzed, innermost last
@@ -2101,6 +2112,7 @@ class analyzer {
     friend class decls;
     friend class borrow_check;
     friend class definedness;
+    friend class default_args;
     friend class drops;
     friend class dyn_objects;
     friend class entry;

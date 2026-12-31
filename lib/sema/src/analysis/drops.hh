@@ -47,6 +47,9 @@ class drops {
     // Begins the temporaries of the statement or condition at `inst`
     [[nodiscard]] auto begin_temps(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_drop_temps(inst_id inst) -> result<operand>;
+    // Drops the temporaries `made`, last made first, where the instruction `by` ends them
+    [[nodiscard]] auto drop_made(std::vector<inst_id> made, inst_id by, const source& src)
+        -> result<void>;
     // Drops what an arm left of the value its construct tests
     [[nodiscard]] auto analyze_drop_subject(inst_id inst) -> result<operand>;
     // Keeps what `body[at]` made where a drop finds it, when something may leave before it is used
@@ -173,6 +176,8 @@ class drops {
     auto note_emitted(inst_id inst) -> void;
 
   private:
+    [[nodiscard]] auto drop_each(gsl::span<const inst_id> made, inst_id by, const source& src)
+        -> result<void>;
     using drop_site = analyzer::drop_site;
 
   private:

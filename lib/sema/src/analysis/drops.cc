@@ -915,6 +915,31 @@ auto drops::begin_temps(inst_id inst) -> result<operand> {
     return a_.void_value();
 }
 
+auto drops::drop_made(std::vector<inst_id> made, inst_id by, const source& src) -> result<void> {
+    std::ranges::reverse(made);
+    return drop_each(made, by, src);
+}
+
+auto drops::drop_each(gsl::span<const inst_id> made, inst_id by, const source& src)
+    -> result<void> {
+    for (const auto temp : made) {
+        if (a_.is_comptime()) {
+            const auto held{a_.values_.find(temp)};
+            const auto known{held == a_.values_.end() ? stdx::none
+                                                      : held->second.as_opt<comptime_place>()};
+            if (known) {
+                const auto at{*known};
+                TRY(drop_known(at, {}, src));
+            }
+            continue;
+        }
+        const auto slot{storage_of(temp)};
+        ASSERT(slot, "a temporary is kept in a slot");
+        TRY(drop_part(*slot, {.at = by, .local = temp, .type = slot->pointee}, src));
+    }
+    return {};
+}
+
 auto drops::analyze_drop_temps(inst_id inst) -> result<operand> {
     auto       rec{a_.record(inst)};
     const auto marker{*as_inst(*rec.ref_field())};
@@ -938,21 +963,7 @@ auto drops::analyze_drop_temps(inst_id inst) -> result<operand> {
             TRY(settle_carried(carried));
         }
         const auto& src{a_.src_of(inst)};
-        for (const auto temp : dropped) {
-            if (a_.is_comptime()) {
-                const auto held{a_.values_.find(temp)};
-                const auto known{held == a_.values_.end() ? stdx::none
-                                                          : held->second.as_opt<comptime_place>()};
-                if (known) {
-                    const auto at{*known};
-                    TRY(drop_known(at, {}, src));
-                }
-                continue;
-            }
-            const auto slot{storage_of(temp)};
-            ASSERT(slot, "a temporary is kept in a slot");
-            TRY(drop_part(*slot, {.at = inst, .local = temp, .type = slot->pointee}, src));
-        }
+        TRY(drop_each(dropped, inst, src));
         a_.dropped_temps_.insert_or_assign(inst, dropped);
     }
 

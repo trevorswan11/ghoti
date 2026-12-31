@@ -449,14 +449,10 @@ auto generator::configured_members(const ast::interface_expr& written) -> ast::i
         }
     }
 
-    bool       kept{true};
     const auto leaves_out{[&](const auto& member) {
-        // The wrapper that fills in a method's defaults follows it, and goes where it goes
-        if (ast::wrapped_name(name_of(member.name))) { return !kept; }
         const auto gate{ast::attribute_arg(member.attributes, ast::attribute_kind::CFG)};
-        kept = !dropped.contains(ast::node_id{member.name}.get_index()) &&
-               (!gate || cfg_.eval_predicate(*gate).value_or(false));
-        return !kept;
+        return dropped.contains(ast::node_id{member.name}.get_index()) ||
+               (gate && !cfg_.eval_predicate(*gate).value_or(false));
     }};
     auto       node{written};
     std::erase_if(node.assoc_types, leaves_out);
@@ -1031,9 +1027,7 @@ auto generator::lower_function(ast::node_id                             id,
         // A type constructor's regions belong to the type it makes, which may only hold pointers
         const bool makes_type{fn.explicit_return_type.get_token_type() ==
                               syntax::token_type_t::TYPE_TYPE};
-        // A wrapper for defaults repeats the list, and names only some of it
-        const bool stands_in{decl && ast::wrapped_name(name_of(decl->name)).has_value()};
-        if (!makes_type && !stands_in) { report_unused_regions(regions.scope); }
+        if (!makes_type) { report_unused_regions(regions.scope); }
     }
     in_field_type_ = outer_field;
 

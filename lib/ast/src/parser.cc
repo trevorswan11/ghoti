@@ -144,7 +144,6 @@ auto parser::reset(std::string_view input) noexcept -> void {
     type_expression_depth_.reset();
     recovered_.clear();
     failed_arguments_.clear();
-    last_defaulted_function_.reset();
     pending_impl_bound_.reset();
     comptime_param_frames_.clear();
     hidden_name_count_ = 0;

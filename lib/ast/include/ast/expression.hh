@@ -805,28 +805,6 @@ struct function_header {
 // What a pattern takes apart is bound to first, which no source can spell
 inline constexpr std::string_view DESTRUCTURED_PREFIX{"__ghoti_destructure"};
 
-// `__ghoti_f@default1`: the hidden decl calling `fn_name` with the defaults after its first `kept`
-// params
-[[nodiscard]] auto default_wrapper_name(std::string_view fn_name, usize kept) -> std::string;
-// The function a default wrapper's name wraps, none for any other name
-[[nodiscard]] auto wrapped_name(std::string_view name) noexcept -> stdx::option<std::string_view>;
-
-// One hidden wrapper for a defaulted function
-struct default_wrapper {
-    usize             kept; // The first `kept` parameters
-    identifier_handle name;
-    function_handle   fn;
-};
-
-// The wrappers for the function literal just parsed at `fn`, re-parsing its parameters for each so
-// their defaults are nodes of their own. `keep_return_type` spells the result out instead of `auto`
-[[nodiscard]] auto build_default_wrappers(ast::parser&           parser,
-                                          function_handle        fn,
-                                          const syntax::token_t& name_token,
-                                          std::string_view       fn_name,
-                                          bool                   keep_return_type)
-    -> stdx::result<std::vector<default_wrapper>, syntax::diagnostic>;
-
 // A parameter's declared name, or empty for a discarded `_`
 [[nodiscard]] auto parameter_name(const AST& ast, const function_expr::parameter& param)
     -> std::string_view;

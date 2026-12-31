@@ -830,7 +830,7 @@ auto module_manager::get_or_create_builtin_module(std::string_view source) -> mo
                                                         std::filesystem::path{},
                                                         source_file{std::string{source}});
     ast::parser p{builtin_module_->source};
-    p.enable_default_wrappers();
+    p.enable_desugaring();
     const auto diagnostics{p.consume(builtin_module_->ast, *arena_)};
     VERIFY(diagnostics.empty(), "the compiler-provided target-fact enum source must parse cleanly");
 
@@ -858,7 +858,7 @@ auto module_manager::get_or_create_start_module(const std::filesystem::path& pat
     start_module_ = stdx::make_nullable_box<module_t>(
         path, path.parent_path(), source_file{std::string{source}});
     ast::parser p{start_module_->source};
-    p.enable_default_wrappers();
+    p.enable_desugaring();
     auto diagnostics{p.consume(start_module_->ast, *arena_)};
 
     start_module_->sema_side_tables.resize(start_module_->ast.get_pool_sizes());

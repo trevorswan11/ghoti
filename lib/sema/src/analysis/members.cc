@@ -16,12 +16,14 @@
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
 
+#include "arguments.hh"
 #include "ast/id.hh"
 #include "bounded_bodies.hh"
 #include "bounds.hh"
 #include "callables.hh"
 #include "calls.hh"
 #include "decls.hh"
+#include "default_args.hh"
 #include "dyn.hh"
 #include "gir/instruction.hh"
 #include "impls.hh"
@@ -662,29 +664,33 @@ auto analyzer::receiver_type(const operand& object) -> stdx::option<types::type&
     return open && *open ? stdx::option<types::type&>{type} : stdx::none;
 }
 
-auto analyzer::interface_wrapper(types::type&               owner,
-                                 std::string_view           name,
-                                 usize                      written,
-                                 const instance&            called,
-                                 const source&              src,
-                                 stdx::option<types::type&> through)
+auto analyzer::interface_helper(types::type&               owner,
+                                std::string_view           name,
+                                usize                      written,
+                                const instance&            called,
+                                const source&              src,
+                                stdx::option<types::type&> through)
     -> result<stdx::option<instance&>> {
-    // Only an interface with such a wrapper has its impls asked whether they hold
+    // Only an interface with such defaults has its impls asked whether they hold
     for (const auto wrapped : TRY(comp::impls{comp_}.impl_interfaces(owner))) {
         if (through && wrapped.get() != &*through) { continue; }
         const auto iface{comp_.nominal_of(*wrapped)};
         if (!iface) { continue; }
-        const auto wrapper{comp::dyn{comp_}.defaulted_method(*iface, name, written)};
-        if (wrapper == name) { continue; }
+        const auto methods{comp::dyn{comp_}.interface_methods(*iface)};
+        const auto method{std::ranges::find(methods, name, &interface_method::name)};
+        if (method == methods.end() ||
+            !fills_defaults(*iface->owner->uir, method->func, written + 1)) {
+            continue;
+        }
         for (const auto applied : TRY(comp_.impls_of(owner, *wrapped))) {
             if (!comp_.share_program(u_, *applied->entry->owner)) { continue; }
             // A type's own method doesn't take the defaults of another the interface has
             const auto meets{TRY(comp::impls{comp_}.impl_member(*applied, name, src))};
             const auto met{meets ? meets->as_opt<function_ref>() : stdx::none};
             if (!met || met->fn.get() != &called) { continue; }
-            const auto member{TRY(comp::impls{comp_}.impl_member(*applied, wrapper, src))};
-            const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
-            if (fn && fn->fn->self_modifier) { return stdx::option<instance&>{*fn->fn}; }
+            const auto helper{TRY(comp::default_args{comp_}.helper_of(
+                *applied, *method, *met->fn, written + 1, u_, src))};
+            if (helper) { return helper; }
         }
     }
 
@@ -904,7 +910,7 @@ auto analyzer::call_dispatched(generic_fn& g, std::vector<call_arg> args, const 
             u_,
             src,
             sema::error::ARITY_MISMATCH,
-            fmt::format("Expected {} arguments, found {}", method.params.size(), args.size()));
+            wrong_count(counted_arguments(*method.owner->uir, method.func), args.size() - 1));
     }
     std::vector<operand> values;
     for (usize i{0}; i < args.size(); ++i) {
@@ -1002,32 +1008,31 @@ auto analyzer::call_found_method(types::type&               owner,
     if (expands) { given.emplace(TRY(spread())); }
     const auto count{given ? given->size() : args.size()};
 
-    // A call leaving trailing defaulted arguments off goes to the method's wrapper for them
+    // A call that leaves off defaults which run code goes to a helper made for it
     auto* chosen{fn->fn.get()};
-    if (count + 1 < chosen->params.size()) {
-        if (const auto wrapper{TRY(decls{*this}.default_wrapper(
-                *chosen->owner, chosen->decl, count, chosen->scope, src))}) {
-            if (const auto other{wrapper->as_opt<function_ref>()};
-                other && other->fn->self_modifier) {
-                chosen = other->fn.get();
-            }
+    auto  defaults{count + 1 < chosen->params.size()
+                       ? TRY(calls{*this}.literal_defaults(*chosen, count + 1))
+                       : std::vector<operand>{}};
+    if (count + 1 + defaults.size() < chosen->params.size()) {
+        if (const auto helper{
+                TRY(comp::default_args{comp_}.helper_for(*chosen, count + 1, u_, src))}) {
+            chosen = helper.raw();
         }
     }
 
-    // An impl's method takes its defaults from the interface, whose wrapper the impl inherits
-    if (count + 1 < chosen->params.size()) {
-        if (const auto other{TRY(interface_wrapper(owner, name, count, *chosen, src, through))}) {
+    // An impl's method takes its defaults from the interface
+    if (count + 1 + defaults.size() < chosen->params.size()) {
+        if (const auto other{TRY(interface_helper(owner, name, count, *chosen, src, through))}) {
             chosen = &*other;
         }
     }
 
     auto& method{*chosen};
-    if (count + 1 != method.params.size()) {
-        return comp_.report(
-            u_,
-            src,
-            sema::error::ARITY_MISMATCH,
-            fmt::format("Expected {} arguments, found {}", method.params.size() - 1, count));
+    if (count + 1 + defaults.size() != method.params.size()) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::ARITY_MISMATCH,
+                            wrong_count(counted_arguments(*method.owner->uir, method.func), count));
     }
 
     const auto self{TRY(receiver(*method.self_modifier, *method.params.front(), object_ref, src))};
@@ -1046,6 +1051,8 @@ auto analyzer::call_found_method(types::type&               owner,
                 TRY(calls{*this}.argument_for(*method.params[i + 1], args[i], site, src)));
         }
     }
+
+    std::ranges::move(defaults, std::back_inserter(values));
 
     // A spread's values were written as one argument, which stands for none of them
     std::vector<ref> written;
