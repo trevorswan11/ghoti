@@ -120,8 +120,9 @@ class bounded_bodies {
     auto check_bounded_generics() -> void;
 
   private:
-    // Adds `iface` and every interface it requires to `info`'s bounds, unlogged
-    auto add_required(stand_in_info& info, types::type& iface) -> void;
+    // Adds `iface` and every interface it requires of `subject` to `info`'s bounds, unlogged
+    auto add_required(stand_in_info& info, stdx::option<types::type&> subject, types::type& iface)
+        -> void;
     // Takes back every bound added since the log held `mark` entries
     auto undo_bounds(usize mark) -> void;
     // Marks `info`'s stand-in move-only unless it is unjudged or `Copy` is among its bounds

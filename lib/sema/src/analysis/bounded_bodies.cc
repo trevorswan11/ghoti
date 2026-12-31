@@ -149,7 +149,11 @@ auto comp::bounded_bodies::add_bound(stand_in_info& info, types::type& iface, co
                                             .bounds       = info.bounds.size(),
                                             .written      = info.written.size(),
                                             .had_bound_at = info.bound_at.has_value()});
-    add_required(info, iface);
+    // `@This()` in what the bound requires is the stand-in itself
+    const auto subject{info.type.transform([&](const types::type& t) -> types::type& {
+        return c_.constants().type_at(t.get_ip_index());
+    })};
+    add_required(info, subject, iface);
     info.written.emplace_back(&iface);
     if (!info.bound_at) { info.bound_at.emplace(at); }
     settle_copy(info);
@@ -168,7 +172,9 @@ auto comp::bounded_bodies::undo_bounds(usize mark) -> void {
     }
 }
 
-auto comp::bounded_bodies::add_required(stand_in_info& info, types::type& iface) -> void {
+auto comp::bounded_bodies::add_required(stand_in_info&             info,
+                                        stdx::option<types::type&> subject,
+                                        types::type&               iface) -> void {
     std::vector<gsl::not_null<types::type*>> pending{&iface};
     while (!pending.empty()) {
         const auto next{pending.back()};
@@ -182,7 +188,14 @@ auto comp::bounded_bodies::add_required(stand_in_info& info, types::type& iface)
             continue;
         }
         if (const auto n{c_.nominal_of(*next)}) {
-            for (const auto& required : comp::conformance{c_}.interface_requirements(*n)) {
+            comp::conformance rules{c_};
+            if (!subject) {
+                for (const auto& required : rules.interface_requirements(*n)) {
+                    pending.emplace_back(required.type);
+                }
+                continue;
+            }
+            for (const auto& required : rules.requirements_for(*n, *subject)) {
                 pending.emplace_back(required.type);
             }
         }
@@ -211,7 +224,7 @@ auto comp::bounded_bodies::check_bounded_generics() -> void {
 
 auto comp::bounded_bodies::add_stand_in_fact(types::type& subject, types::type& iface) -> void {
     stand_in_info implied{.owner = &c_.root_unit(), .generic = {}};
-    add_required(implied, iface);
+    add_required(implied, subject, iface);
     for (const auto bound : implied.bounds) {
         c_.stand_in_facts_.emplace_back<stand_in_fact>({.subject = &subject, .iface = bound});
     }

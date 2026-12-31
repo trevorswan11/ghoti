@@ -42,6 +42,9 @@ class conformance {
     // The interfaces `interface : A + B` requires, each reported once if it isn't an interface
     [[nodiscard]] auto interface_requirements(nominal& iface)
         -> gsl::span<const interface_requirement>;
+    // The same for one implementing type, which `@This()` in a requirement stands for
+    [[nodiscard]] auto requirements_for(nominal& iface, types::type& target)
+        -> std::vector<interface_requirement>;
     // Whether `target` implements `iface` and every interface it requires
     [[nodiscard]] auto implements(types::type& target, types::type& iface) -> result<bool>;
     // The negative impl by which `target` never implements `iface`, its own or one it requires

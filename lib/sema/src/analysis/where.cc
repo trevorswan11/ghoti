@@ -134,7 +134,7 @@ auto where::unmet_bound(usize index, types::type& subject, types::type& iface, c
         if (&named != required[next].get()) { required.emplace_back(&named); }
         const auto n{a_.comp_.nominal_of(named)};
         if (!n) { continue; }
-        for (const auto& more : comp::conformance{a_.comp_}.interface_requirements(*n)) {
+        for (const auto& more : comp::conformance{a_.comp_}.requirements_for(*n, subject)) {
             if (!std::ranges::contains(required, gsl::not_null{more.type.get()})) {
                 required.emplace_back(more.type);
             }

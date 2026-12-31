@@ -412,6 +412,14 @@ auto method_sets::fit_of(const operand& arg, types::type& param, const source& s
     -> result<fit> {
     auto& given{a_.type_of(arg)};
     if (param.is_poison() || given.is_poison()) { return stdx::err{stop::POISON}; }
+
+    // What has no type of its own is lent to a `&T` as the `T` it fits
+    const bool untyped{a_.awaits_type(arg) || arg.is<merge_ref>() ||
+                       types::is_comptime_numeric(given.get_kind())};
+    if (untyped && param.get_kind() == types::type_kind::REFERENCE && param.is_constant()) {
+        const auto lent{TRY(fit_of(arg, *types::pointee_of(param), src))};
+        return lent == fit::NONE ? fit::NONE : fit::CONVERTS;
+    }
     if (a_.awaits_type(arg) || arg.is<merge_ref>()) {
         return TRY(literal_fits(arg, param, src)) ? fit::CONVERTS : fit::NONE;
     }

@@ -222,7 +222,7 @@ auto bounds::interfaces_naming(types::type& owner, std::string_view name, const 
             naming.emplace_back(iface);
             continue;
         }
-        for (const auto& required : comp::conformance{comp}.interface_requirements(*n)) {
+        for (const auto& required : comp::conformance{comp}.requirements_for(*n, subject)) {
             auto& next{types::bound_interface(*required.type)};
             if (!std::ranges::contains(pending, gsl::not_null{&next})) {
                 pending.emplace_back(&next);

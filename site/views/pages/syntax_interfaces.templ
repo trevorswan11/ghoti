@@ -64,6 +64,7 @@ const Marker = interface {};   // zero-member marker interface` }
 	<ul>
 		<li>An interface can require others: <code>{ "const Greeter = interface : Named + Debug { ... };" }</code>. Implementing <code>Greeter</code> means implementing <code>Named</code> and <code>Debug</code> too, each in its own impl</li>
 		<li>An impl of <code>Greeter</code> { "for" } a type that lacks one of them is an error, with a note at the requirement</li>
+		<li>A requirement can name the implementing type and bind associated types: <code>{ "interface : Add(@This())(Output = @This())" }</code> asks each type for an <code>Add</code> of its own type that gives that type back</li>
 		<li>Default methods may call the required interfaces' methods, and so may an <code>impl Greeter</code> parameter's body</li>
 		<li><code>{ "@implements(T, Greeter)" }</code>, <code>impl Greeter</code> and <code>where T: Greeter</code> hold only when the requirements are implemented as well</li>
 		<li>A requirement must be an interface, and an interface can't reach itself through its requirements</li>
@@ -320,7 +321,7 @@ impl(T: type) std.cmp.PartialEquatable for Box(T) where T: std.cmp.PartialEquata
 	<h2>Coherence</h2>
 	<ul>
 		<li>
-			<strong>Orphan rule</strong>: <code>{ "impl I for T" }</code> is accepted only in the module that declares <code>I</code>, the base type constructor of <code>T</code>, or a type <code>I</code> is made from, as <code>Mine</code> is in <code>{ "impl From(Mine) for Theirs" }</code>. An impl for every type, <code>{ "impl(T: type) I for T" }</code>, belongs with its interface
+			<strong>Orphan rule</strong>: <code>{ "impl I for T" }</code> is accepted only in the module that declares <code>I</code>, the base type constructor of <code>T</code>, or a type <code>I</code> is made from, as <code>Mine</code> is in <code>{ "impl From(Mine) for Theirs" }</code>. An impl for every type, <code>{ "impl(T: type) I for T" }</code>, belongs with its interface, or in the module of the type constructor that makes one of the interface's arguments from <code>T</code>, as <code>Vec</code> does in <code>{ "impl(T: type) Mul(Vec(T)) for T" }</code>
 		</li>
 		<li>
 			<strong>Overlap</strong>: every impl of one interface is compared with the others where it's written, before anything uses them. Two overlap when some type and interface instance fit both, the <code>where</code> clauses aside
@@ -328,6 +329,7 @@ impl(T: type) std.cmp.PartialEquatable for Box(T) where T: std.cmp.PartialEquata
 				<li>When one covers only types the other does, it's the more specific and wins for them: <code>impl Show for u8</code> over <code>{ "impl(T: type) Show for T" }</code>, <code>{ "Box(T)" }</code> over <code>T</code>, <code>[]u8</code> over <code>[]T</code></li>
 				<li>A blanket impl also gives way to a type's own methods, where they are all the interface requires and have its signatures</li>
 				<li>Any other overlap is a <code>DUPLICATE_IMPL</code> at the later impl, pointing at the other: two blankets of one interface, or <code>{ "Pair(T, i32)" }</code> beside <code>{ "Pair(u8, U)" }</code>, which meet at <code>{ "Pair(u8, i32)" }</code></li>
+				<li>No type holds itself, so <code>{ "Mul(T) for Vec(T)" }</code> and <code>{ "Mul(Vec(T)) for Vec(T)" }</code> never meet</li>
 				<li>Identity is the canonical type, never the name, so <code>a.Writer</code> and <code>b.Writer</code> are independent interfaces and one type may implement both</li>
 			</ul>
 		</li>
@@ -384,7 +386,7 @@ pub const main = fn(): i32 {
 			<strong>Associated-type binding</strong>: an interface with an unbound, undefaulted associated type must have it pinned at the use site with the call-like form: <code>&amp;dyn Iterator(Item = u8)</code>, <code>&amp;dyn Map(Key = []u8, Value = i32)</code>. The binding is substituted into the method signatures, so <code>it.next()</code> through <code>&amp;dyn Iterator(Item = u8)</code> is typed <code>u8</code>. An unbound associated type is an error. An interface a constructor makes takes its arguments first and its bindings after, <code>&amp;dyn Conv(i32)(Out = u8)</code>, and <code>impl</code> and <code>where</code> bounds are written the same way
 		</li>
 		<li>
-			An interface is <strong><code>dyn</code>-safe</strong> only if every method, its required interfaces' included, takes <code>self</code> by <code>&amp;</code> / <code>^</code> and names <code>{ "@This()" }</code> only behind <code>&amp;</code> / <code>^</code>. A by-value <code>self</code> (or a bare <code>{ "@This()" }</code> parameter / return) makes the interface not <code>dyn</code>-safe; it is still usable for static dispatch
+			An interface is <strong><code>dyn</code>-safe</strong> only if every method, its required interfaces' included, takes <code>self</code> by <code>&amp;</code> / <code>^</code> and names <code>{ "@This()" }</code> only behind <code>&amp;</code> / <code>^</code>. A by-value <code>self</code> (or a bare <code>{ "@This()" }</code> parameter / return), or a requirement made from <code>{ "@This()" }</code>, makes the interface not <code>dyn</code>-safe; it is still usable for static dispatch
 		</li>
 		<li>
 			<code>{ "@dynCast(T, w)" }</code> asks whether the <code>&amp;dyn I</code> / <code>^dyn I</code> <code>w</code> holds a <code>T</code>, and gives an <code>Option(&amp;T)</code>: <code>.some</code> with a reference to the object when it is one, <code>.none</code> otherwise. The reference is as mutable as <code>w</code>, so a <code>&amp;mut dyn I</code> gives an <code>Option(&amp;mut T)</code> and a <code>&amp;mut? dyn I</code> an <code>Option(&amp;mut? T)</code>. It compares <code>w</code>'s vtable with the one <code>T</code>'s impl of <code>I</code> made, so it needs no type information beyond the vtable and costs one comparison. A <code>T</code> with no impl of <code>I</code> is an error, since <code>w</code> can never hold one. <code>T</code> may be left out when the context wants an <code>Option(&amp;T)</code>

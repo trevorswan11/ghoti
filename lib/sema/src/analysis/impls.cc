@@ -34,6 +34,7 @@
 #include "drops.hh"
 #include "dyn.hh"
 #include "generics.hh"
+#include "left_out.hh"
 #include "markers.hh"
 #include "module/sema/error.hh"
 #include "modules.hh"
@@ -1412,17 +1413,16 @@ auto comp::impls::match_impls(types::type& target) -> result<gsl::not_null<match
         if (!iface) { continue; }
         std::vector<gsl::not_null<types::type*>> required;
         if (const auto n{c_.nominal_of(*iface)}) {
-            for (const auto& more : comp::conformance{c_}.interface_requirements(*n)) {
-                required.emplace_back(more.type);
+            for (const auto& more : comp::conformance{c_}.requirements_for(*n, target)) {
+                required.emplace_back(&types::bound_interface(*more.type));
             }
         }
         for (usize k{0}; k < required.size(); ++k) {
             auto& wanted{*required[k]};
             if (const auto n{c_.nominal_of(wanted)}) {
-                for (const auto& more : comp::conformance{c_}.interface_requirements(*n)) {
-                    if (!std::ranges::contains(required, gsl::not_null{more.type.get()})) {
-                        required.emplace_back(more.type);
-                    }
+                for (const auto& more : comp::conformance{c_}.requirements_for(*n, target)) {
+                    const gsl::not_null next{&types::bound_interface(*more.type)};
+                    if (!std::ranges::contains(required, next)) { required.emplace_back(next); }
                 }
             }
             group_of(wanted).derives.emplace_back(&entry);
@@ -1657,14 +1657,8 @@ auto comp::impls::unify_patterns(types::type&      a,
     if (std::ranges::contains(open, pair)) { return false; }
     open.emplace_back(pair);
     const auto closes{gsl::finally([&] { open.pop_back(); })};
-    if (vars.contains(x)) {
-        bound.emplace_back(x, y);
-        return true;
-    }
-    if (vars.contains(y)) {
-        bound.emplace_back(y, x);
-        return true;
-    }
+    if (vars.contains(x)) { return bind_stand_in(*x, *y, vars, bound); }
+    if (vars.contains(y)) { return bind_stand_in(*y, *x, vars, bound); }
     if (x->get_kind() != y->get_kind()) { return false; }
 
     // Two instances of one ctor meet where each argument does; an unknown value meets any
@@ -1726,6 +1720,46 @@ auto comp::impls::unify_patterns(types::type&      a,
                unify_patterns(vx->underlying, vy.underlying, vars, bound, open);
     }
     return false;
+}
+
+auto comp::impls::bind_stand_in(types::type&      stand_in,
+                                types::type&      to,
+                                const type_set_t& vars,
+                                var_vec_t&        bound) -> bool {
+    // No type holds itself, so `T` never stands for a `Vec(T)`, whatever it is reached through
+    comp::left_out                           parts{c_};
+    std::vector<gsl::not_null<types::type*>> pending{&to};
+    type_set_t                               seen;
+    const bool same{c_.ctx_.pool.value_type(stand_in) == c_.ctx_.pool.value_type(to)};
+    while (!same && !pending.empty()) {
+        auto& held{*pending.back()};
+        pending.pop_back();
+        if (parts.mentions(held, stand_in.get_ip_index())) { return false; }
+        for (const auto& [var, stands_for] : bound) {
+            if (vars.contains(var) && !seen.contains(var) &&
+                parts.mentions(held, var->get_ip_index())) {
+                seen.insert(var);
+                pending.emplace_back(stands_for);
+            }
+        }
+    }
+    bound.emplace_back(&stand_in, &to);
+    return true;
+}
+
+auto comp::impls::makes_own_argument(const impl_entry& entry) -> bool {
+    const auto pattern{
+        std::ranges::find_if(c_.impl_patterns_, [&](const auto& p) { return p.entry == &entry; })};
+    if (pattern == c_.impl_patterns_.end()) { return false; }
+    const auto iface{c_.nominal_of(*pattern->iface)};
+    if (!iface || !iface->creator) { return false; }
+    return std::ranges::any_of(iface->creator->bindings, [&](const auto& binding) {
+        if (!binding.value || !c_.constants().is_type(*binding.value)) { return false; }
+        auto&      made{c_.constants().type_at(*binding.value)};
+        const auto n{c_.nominal_of(made)};
+        return n && n->owner == entry.owner &&
+               comp::left_out{c_}.mentions(made, pattern->target->get_ip_index());
+    });
 }
 
 auto comp::impls::contradiction_in(gsl::span<const gsl::not_null<types::type*>> bounds,
