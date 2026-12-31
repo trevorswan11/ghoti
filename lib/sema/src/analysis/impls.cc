@@ -1584,6 +1584,39 @@ auto comp::impls::impl_for(types::type& target, types::type& iface)
     return bound;
 }
 
+auto comp::impls::targets_of(types::type& iface)
+    -> result<std::vector<gsl::not_null<types::type*>>> {
+    std::vector<gsl::not_null<types::type*>> found;
+    const auto                               wanted{c_.nominal_of(iface)};
+    if (!wanted || !wanted->creator) { return found; }
+    // Evaluating one may add impls, so each is reached by its place
+    for (usize i{0}; i < c_.impls_.size(); ++i) {
+        const auto& entry{*c_.impls_[i]};
+        if (entry.negative || is_derived(entry) || c_.broken_impls_.contains(&entry)) { continue; }
+        const auto& m{*entry.owner->uir};
+        const auto  shape{shape_of(m, entry.inst)};
+        const auto  pattern{yielded_inst(m, shape.interface)};
+        const bool  calls{
+            pattern && (m.tag_of(*pattern) == tag::call || m.tag_of(*pattern) == tag::field_call)};
+        if (!calls) { continue; }
+
+        // What the interface doesn't name, nothing here can tell
+        impl_unification unified{.bound =
+                                     std::vector<stdx::option<ip::index>>(shape.params.size())};
+        if (!TRY(unify_impl_target(entry, shape.params, *pattern, iface, unified)) ||
+            std::ranges::any_of(unified.bound, [](const auto& v) { return !v.has_value(); })) {
+            continue;
+        }
+        analyzer a{c_, *entry.owner};
+        for (usize k{0}; k < shape.params.size(); ++k) {
+            bind_impl_param(a, m, shape.params[k], *unified.bound[k]);
+        }
+        const gsl::not_null target{TRY(a.eval_type(shape.target, m.src_of(entry.inst))).get()};
+        if (!std::ranges::contains(found, target)) { found.emplace_back(target); }
+    }
+    return found;
+}
+
 auto comp::impls::denial_for(types::type& target, types::type& iface)
     -> result<stdx::option<impl_instance&>> {
     if (auto& subject{impl_subject(c_, target)}; &subject != &target) {

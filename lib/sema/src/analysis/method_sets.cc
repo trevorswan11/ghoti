@@ -255,6 +255,21 @@ auto method_sets::best_of(const method_set&        set,
     return kept;
 }
 
+auto method_sets::best_lent(const operand& arg, const iface_list& among, const source& src) const
+    -> result<iface_list> {
+    iface_list kept;
+    auto       best{fit::NONE};
+    for (const auto type : among) {
+        auto&      param{a_.comp_.ctx().get_reference(types::mut::CONSTANT, *type)};
+        const auto level{TRY(fit_of(arg, param, src))};
+        if (level == fit::NONE || level < best) { continue; }
+        if (level > best) { kept.clear(); }
+        best = level;
+        kept.emplace_back(type);
+    }
+    return kept;
+}
+
 auto method_sets::report_unpicked(const method_set& set, const source& src, bool called) const
     -> stdx::err<stop> {
     const iface_list all(set.interfaces.begin(), set.interfaces.end());
@@ -419,6 +434,11 @@ auto method_sets::fit_of(const operand& arg, types::type& param, const source& s
     if (untyped && param.get_kind() == types::type_kind::REFERENCE && param.is_constant()) {
         const auto lent{TRY(fit_of(arg, *types::pointee_of(param), src))};
         return lent == fit::NONE ? fit::NONE : fit::CONVERTS;
+    }
+    // An array lends the slice of it that a `&[]T` reads
+    if (given.get_kind() == types::type_kind::ARRAY && types::pointee_of(param) &&
+        param.is_constant() && types::pointee_of(param)->get_kind() == types::type_kind::SLICE) {
+        return fit_of(arg, *types::pointee_of(param), src);
     }
     if (a_.awaits_type(arg) || arg.is<merge_ref>()) {
         return TRY(literal_fits(arg, param, src)) ? fit::CONVERTS : fit::NONE;

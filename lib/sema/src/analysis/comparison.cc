@@ -172,30 +172,11 @@ auto comparisons::compare_through_interfaces(tag               t,
     std::vector<call_arg> args;
     args.emplace_back(call_arg{
         .value = operand{intern_int(a_.comp_.constants(), big_int{compare_op_of(t)}, u8_type)}});
-    // Each side is passed as a `&T`, borrowed where it lives so an aggregate isn't copied
-    const auto borrowed{[&](const operand&    value,
-                            const operand&    given,
-                            stdx::option<ref> written,
-                            bool              converted) -> result<operand> {
-        auto& type{a_.type_of(value)};
-        if (a_.type_of(given).get_kind() == types::type_kind::REFERENCE) { return given; }
-        if (written && !converted) {
-            auto        stored{TRY(a_.resolve(*written, src))};
-            const auto& stored_type{a_.type_of(stored)};
-            if (stored_type.get_kind() == types::type_kind::REFERENCE &&
-                types::is_same_unqualified(*types::pointee_of(stored_type), type)) {
-                return stored;
-            }
-            const auto& ref_type{a_.comp_.ctx().get_reference(types::mut::CONSTANT, type)};
-            if (auto in_place{TRY(calls{a_}.borrow_argument(
-                    ref_type, *written, {.what = use_site::kind::ARGUMENT}, src))}) {
-                return *in_place;
-            }
-        }
-        return calls{a_}.borrow_copy(value, type, src);
-    }};
-    args.emplace_back(call_arg{.value = TRY(borrowed(lhs, lhs_given, lhs_ref, lhs_converted))});
-    args.emplace_back(call_arg{.value = TRY(borrowed(rhs, rhs_given, rhs_ref, rhs_converted))});
+    calls lender{a_};
+    if (lhs_converted) { lhs_ref = stdx::none; }
+    if (rhs_converted) { rhs_ref = stdx::none; }
+    args.emplace_back(call_arg{.value = TRY(lender.borrow_side(lhs_given, lhs_ref, src))});
+    args.emplace_back(call_arg{.value = TRY(lender.borrow_side(rhs_given, rhs_ref, src))});
     return stdx::option<operand>{TRY(a_.call_generic(*generic->fn, std::move(args), src, src))};
 }
 

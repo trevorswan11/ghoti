@@ -2806,3 +2806,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `impl(T: type) Mul(Vec(T)) for T` is allowed in the module that declares `Vec`, so a scalar can be written on the left of a generic type
 - Fixed: `Mul(T) for Vec(T)` and `Mul(Vec(T)) for Vec(T)` were a `DUPLICATE_IMPL`, though no type is a `Vec` of itself
 - Fixed: a method called through a `dyn` borrows its arguments as any other call does, so `d.mul(2.0)` works where it takes a `&f32`
+- A type defines `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`, unary `-` and `~` by implementing `std.ops.Add(Rhs)` and the rest: `a + b * 2.0` works on your own `Vec(f32)` (#1789)
+    - Both sides are borrowed, so an operator uses up neither, and its result has the impl's `Output` type
+    - A literal takes the type of the one impl that takes it, on either side. The sides are never swapped
+    - Hover and go to definition on the operator show the method it calls

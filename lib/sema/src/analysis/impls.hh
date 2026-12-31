@@ -93,6 +93,9 @@ class impls {
     // as `impl(T: type, U: type) Into(U) for T` is for `Into(u64)`
     [[nodiscard]] auto impl_for(types::type& target, types::type& iface)
         -> result<stdx::option<impl_instance&>>;
+    // The types the impls of `iface` as it stands are for, whether or not each impl holds
+    [[nodiscard]] auto targets_of(types::type& iface)
+        -> result<std::vector<gsl::not_null<types::type*>>>;
     // The negative impl by which `target` never implements `iface`, when the narrowest is one
     [[nodiscard]] auto denial_for(types::type& target, types::type& iface)
         -> result<stdx::option<impl_instance&>>;

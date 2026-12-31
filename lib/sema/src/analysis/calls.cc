@@ -613,6 +613,26 @@ auto calls::borrow_copy(const operand& value, types::type& type, const source& s
     return operand{gir::value{a_.builder_.emit_address_of(slot.address, ref_type), ref_type}};
 }
 
+auto calls::borrow_side(const operand& given, stdx::option<ref> written, const source& src)
+    -> result<operand> {
+    auto& type{a_.type_of(given)};
+    if (type.get_kind() == types::type_kind::REFERENCE) { return given; }
+    if (written) {
+        auto        stored{TRY(a_.resolve(*written, src))};
+        const auto& stored_type{a_.type_of(stored)};
+        if (stored_type.get_kind() == types::type_kind::REFERENCE &&
+            types::is_same_unqualified(*types::pointee_of(stored_type), type)) {
+            return stored;
+        }
+        const auto& ref_type{a_.comp_.ctx().get_reference(types::mut::CONSTANT, type)};
+        if (auto in_place{TRY(
+                borrow_argument(ref_type, *written, {.what = use_site::kind::ARGUMENT}, src))}) {
+            return *in_place;
+        }
+    }
+    return borrow_copy(given, type, src);
+}
+
 auto calls::borrow_argument(const types::type& param,
                             ref                arg,
                             const use_site&    site,

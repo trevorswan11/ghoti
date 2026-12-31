@@ -60,6 +60,28 @@ auto generator::has_defers(usize height) const -> bool {
         });
 }
 
+namespace {
+
+// Whether a type can define the binary operator `op`
+[[nodiscard]] auto defines_value(syntax::token_type_t op) noexcept -> bool {
+    using enum syntax::token_type_t;
+    switch (op) {
+    case PLUS:
+    case MINUS:
+    case STAR:
+    case SLASH:
+    case PERCENT:
+    case BW_AND:
+    case BW_OR:
+    case CARET:
+    case SHL:
+    case SHR:     return true;
+    default:      return false;
+    }
+}
+
+} // namespace
+
 auto generator::never_drops(ast::explicit_type_id type) -> bool {
     const auto how{type.get_modifier()};
     return (!how.is_value() && !how.is_volatile()) ||
@@ -70,12 +92,14 @@ auto generator::never_drops(const ast::decl_stmt& decl) -> bool {
     using enum ast::node_kind;
     if (decl.explicit_type) { return never_drops(*decl.explicit_type); }
     if (!decl.value) { return false; }
-    switch (ast::node_id{*decl.value}.get_kind()) {
+    const ast::node_id value{*decl.value};
+    switch (value.get_kind()) {
+    // One a type can define gives whatever its impl says
+    case BINARY_EXPRESSION:        return !defines_value(value.get_token_type());
     case INT_LITERAL_EXPRESSION:
     case FLOAT_LITERAL_EXPRESSION:
     case BOOL_EXPRESSION:
     case STRING_EXPRESSION:
-    case BINARY_EXPRESSION:
     case REFERENCE_EXPRESSION:
     case ADDRESS_OF_EXPRESSION:    return true;
     default:                       return false;
@@ -118,7 +142,7 @@ namespace {
     case tag::await_future:
     case tag::move:
     case tag::closure:      return true;
-    default:                return false;
+    default:                return uir::is_overloadable(t);
     }
 }
 

@@ -2042,6 +2042,8 @@ class analyzer {
     ankerl::unordered_dense::set<inst_id> path_ends_;
     // Each call paired with an argument it borrows rather than copies
     ankerl::unordered_dense::set<u64> borrowed_args_;
+    // The operators that call an impl, whose left side is the receiver
+    ankerl::unordered_dense::set<inst_id> operator_calls_;
     // How each method call takes the object it is called on
     ankerl::unordered_dense::map<inst_id, ast::type_modifier::modifier> receiver_uses_;
     // The `dyn` calls whose interface method is `@[discardable]`
@@ -2107,6 +2109,7 @@ class analyzer {
     friend class math;
     friend class method_sets;
     friend class modules;
+    friend class operators;
     friend class packed;
     friend class reflection;
     friend class synthesized;

@@ -30,6 +30,25 @@ enum class tag : u8 {
 #undef UIR_TAG
 };
 
+// Whether `t` is an operator a program's own type can define, by an impl of a `std.ops` interface
+[[nodiscard]] constexpr auto is_overloadable(tag t) noexcept -> bool {
+    switch (t) {
+    case tag::add:
+    case tag::sub:
+    case tag::mul:
+    case tag::div:
+    case tag::mod:
+    case tag::bit_and:
+    case tag::bit_or:
+    case tag::bit_xor:
+    case tag::shl:
+    case tag::shr:
+    case tag::neg:
+    case tag::bit_not: return true;
+    default:           return false;
+    }
+}
+
 enum class payload_kind : u8 {
     NONE,
     UN,

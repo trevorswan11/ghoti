@@ -138,6 +138,113 @@ pub const Unwrappable = interface {
     pub const branch = fn(&mut? self): Flow(&mut? Output, Residual);
 };
 
+/// Interface for types that `a + b` adds, with a `Rhs` on the right.
+///
+/// Both sides are borrowed, so neither is used up. They are never swapped, so `2.0 + v` needs an
+/// `Add(V) for f32` of its own.
+pub const Add = fn(comptime Rhs: type): type {
+    return interface {
+        Output: type = @This();
+
+        pub const add = fn(&self, rhs: &Rhs): Output;
+    };
+};
+
+/// Interface for `a - b`, as `Add` is for `a + b`.
+pub const Sub = fn(comptime Rhs: type): type {
+    return interface {
+        Output: type = @This();
+
+        pub const sub = fn(&self, rhs: &Rhs): Output;
+    };
+};
+
+/// Interface for `a * b`, as `Add` is for `a + b`.
+pub const Mul = fn(comptime Rhs: type): type {
+    return interface {
+        Output: type = @This();
+
+        pub const mul = fn(&self, rhs: &Rhs): Output;
+    };
+};
+
+/// Interface for `a / b`, as `Add` is for `a + b`.
+pub const Div = fn(comptime Rhs: type): type {
+    return interface {
+        Output: type = @This();
+
+        pub const div = fn(&self, rhs: &Rhs): Output;
+    };
+};
+
+/// Interface for `a % b`, as `Add` is for `a + b`.
+pub const Rem = fn(comptime Rhs: type): type {
+    return interface {
+        Output: type = @This();
+
+        pub const rem = fn(&self, rhs: &Rhs): Output;
+    };
+};
+
+/// Interface for `a & b`, as `Add` is for `a + b`.
+pub const BitAnd = fn(comptime Rhs: type): type {
+    return interface {
+        Output: type = @This();
+
+        pub const bit_and = fn(&self, rhs: &Rhs): Output;
+    };
+};
+
+/// Interface for `a | b`, as `Add` is for `a + b`.
+pub const BitOr = fn(comptime Rhs: type): type {
+    return interface {
+        Output: type = @This();
+
+        pub const bit_or = fn(&self, rhs: &Rhs): Output;
+    };
+};
+
+/// Interface for `a ^ b`, as `Add` is for `a + b`.
+pub const BitXor = fn(comptime Rhs: type): type {
+    return interface {
+        Output: type = @This();
+
+        pub const bit_xor = fn(&self, rhs: &Rhs): Output;
+    };
+};
+
+/// Interface for `a << b`, as `Add` is for `a + b`.
+pub const Shl = fn(comptime Rhs: type): type {
+    return interface {
+        Output: type = @This();
+
+        pub const shl = fn(&self, rhs: &Rhs): Output;
+    };
+};
+
+/// Interface for `a >> b`, as `Add` is for `a + b`.
+pub const Shr = fn(comptime Rhs: type): type {
+    return interface {
+        Output: type = @This();
+
+        pub const shr = fn(&self, rhs: &Rhs): Output;
+    };
+};
+
+/// Interface for `-a`.
+pub const Neg = interface {
+    Output: type = @This();
+
+    pub const neg = fn(&self): Output;
+};
+
+/// Interface for `~a`.
+pub const BitNot = interface {
+    Output: type = @This();
+
+    pub const bit_not = fn(&self): Output;
+};
+
 /// Interface for types that hold a run of items in contiguous memory, such as a list.
 ///
 /// `x[i]`, `x[a..b]` and `for (x)` work on the slice `view` gives, which borrows `x` and is as
@@ -394,9 +501,7 @@ pub const value_table = fn(comptime T: type): ^ValueTable {
 /// that `T` implements or a `dyn Fn` that it can be called as. A `T` that must be released is
 /// refused.
 pub const ErasedFrom = fn(comptime Owner: type): type {
-    return interface {
-        pub const erase = fn(from: Owner): @This();
-    };
+    return interface { pub const erase = fn(from: Owner): @This(); };
 };
 
 /// Exchanges the values of `a` and `b`.
@@ -424,17 +529,13 @@ pub const Coerces = fn(comptime T: type): type {
 /// `T.from(x)` picks among several by the type of `x`, and `x.into()` by the type wanted. It holds
 /// for every `S` that `Coerces` to the type, for which it can't be implemented.
 pub const From = fn(comptime S: type): type {
-    return interface {
-        pub const from = fn(value: S): @This();
-    };
+    return interface { pub const from = fn(value: S): @This(); };
 };
 
 /// Interface for a type that can be made into a `T`. It comes from `T`'s `From`, which is what to
 /// implement.
 pub const Into = fn(comptime T: type): type {
-    return interface {
-        pub const into = fn(self): T;
-    };
+    return interface { pub const into = fn(self): T; };
 };
 
 /// Interface for a type that some values of an `S` can be made into. Every `From` is one that can't
@@ -493,18 +594,20 @@ const may_not_fit = fn(comptime S: type, comptime T: type): bool {
 
 // Whether an `S` is looked up among an enum `T`'s variants, as it is unless `T` says how with a `From`
 const names_variant = fn(comptime S: type, comptime T: type): bool {
-    return @typeInfo(T) == .enum and is_integer(S) and
-        (is_untyped(S) or !@implements(T, From(S)));
+    return @typeInfo(T) == .enum and is_integer(S) and (is_untyped(S) or !@implements(T, From(S)));
 };
 
 // Every `From` but one of an untyped number, and an integer that becomes an enum. The two share a
 // block since neither is written for fewer types than the other.
-impl(S: type, T: type) TryFrom(S) for T where (
-    names_variant(S, T) or (!is_untyped(S) and @implements(T, From(S)))
-) {
+impl(
+    S: type,
+    T: type
+) TryFrom(S) for T where (names_variant(S, T) or (!is_untyped(S) and @implements(T, From(S)))) {
     const Error = if (names_variant(S, T)) NoSuchVariant else noreturn;
 
-    pub const try_from = fn(value: S): Result(T, if (names_variant(S, T)) NoSuchVariant else noreturn) {
+    pub const try_from = fn(
+        value: S,
+    ): Result(T, if (names_variant(S, T)) NoSuchVariant else noreturn) {
         if comptime (!names_variant(S, T)) {
             return .ok(T.from(value));
         } else {
@@ -527,7 +630,8 @@ const fit = fn(comptime T: type, value: auto): Result(T, OutOfRange) {
     const S = @TypeOf(value);
     const range = @typeInfo(T).int;
     const least = if (range.signedness == .signed) -(1 << (@bitSizeOf(T) - 1)) else 0;
-    const most = if (range.signedness == .signed) (1 << (@bitSizeOf(T) - 1)) - 1 else (1 << @bitSizeOf(T)) - 1;
+    const most = if (range.signedness == .signed) (1 << (@bitSizeOf(T) - 1)) - 1
+        else (1 << @bitSizeOf(T)) - 1;
     if comptime (S == comptime_int) {
         if (value < least or value > most) return .err(.out_of_range);
         return .ok(@intCast(T, value));
@@ -535,7 +639,8 @@ const fit = fn(comptime T: type, value: auto): Result(T, OutOfRange) {
         // Only a bound that an `S` can be past is one it is compared with
         const from = @typeInfo(S).int;
         const lowest = if (from.signedness == .signed) -(1 << (@bitSizeOf(S) - 1)) else 0;
-        const highest = if (from.signedness == .signed) (1 << (@bitSizeOf(S) - 1)) - 1 else (1 << @bitSizeOf(S)) - 1;
+        const highest = if (from.signedness == .signed) (1 << (@bitSizeOf(S) - 1)) - 1
+            else (1 << @bitSizeOf(S)) - 1;
         if comptime (lowest < least) {
             if (value < least) return .err(.out_of_range);
         }
@@ -1477,8 +1582,10 @@ const ForNext = fn<'s>(comptime Cs: type): type {
         cursors: &'s mut Cs,
         got: ForItems(Cs, true),
 
-        @[invalidates]
-        pub const poll = fn(&mut self, cx: &mut Context): Poll(Option(ForItems(Cs, false))) {
+        @[invalidates] pub const poll = fn(&mut self, cx: &mut Context): Poll(Option(ForItems(
+            Cs,
+            false,
+        ))) {
             unroll for (0..@typeInfo(Cs).struct.fields.len) |i| {
                 if (self.got[i].is_none()) {
                     match (self.cursors[i].poll_item(cx)) {

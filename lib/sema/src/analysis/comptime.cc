@@ -891,7 +891,7 @@ auto analyzer::reaches_call(ref r) const -> bool {
     const auto inst{as_inst(r)};
     if (!inst || !values_.contains(*inst)) { return false; }
     const auto t{mod().tag_of(*inst)};
-    if (t == tag::call || t == tag::field_call) { return true; }
+    if (t == tag::call || t == tag::field_call || operator_calls_.contains(*inst)) { return true; }
     // An address is only compared where the program runs
     if (t == tag::ref_of || t == tag::address_of) { return true; }
 
