@@ -590,7 +590,9 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             DISCARD(rec.words_field());
             const auto at{static_cast<usize>(std::ranges::find(body, inst) - body.begin())};
             const auto args{arguments_of(body.first(at), rec.inst_field())};
-            if (!args.empty()) { dyn_receivers_.insert_or_assign(args.front(), inst); }
+            if (args.empty()) { continue; }
+            auto& calls{dyn_receivers_[args.front()]};
+            if (!std::ranges::contains(calls, inst)) { calls.emplace_back(inst); }
         }
     }
 
@@ -624,10 +626,10 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
 
         if (!is_comptime()) { arith{*this}.start_bool_ops(inst); }
         if (const auto call{dyn_receivers_.find(inst)}; call != dyn_receivers_.end()) {
-            dyn_objects{*this}.prepare_dyn_call(call->second);
+            for (const auto made : call->second) { dyn_objects{*this}.prepare_dyn_call(made); }
         }
         if (const auto call{receiver_reads_.find(inst)}; call != receiver_reads_.end()) {
-            read_receiver_first(call->second, inst);
+            for (const auto made : std::vector{call->second}) { read_receiver_first(made, inst); }
         }
 
         // A block statement among others is a scope of its own, which no hint may lead

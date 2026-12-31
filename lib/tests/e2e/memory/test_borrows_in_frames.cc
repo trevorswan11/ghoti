@@ -181,6 +181,8 @@ TEST_CASE("What runs a frame it only borrows has it hold what it does all the sa
         "b.grow(); return step();",
         "let mut g = walks(&b); let step = fn(): i32 |&mut g| { return g.next()!; }; _ = step();"
         "b.grow(); return g.next()!;",
+        "let mut g = walks(&b); let step = fn(_: auto): i32 |&mut g| { return g.next()!; };"
+        "_ = step(0); b.grow(); return g.next()!;",
         "let mut g = walks(&b); let r = &mut g; _ = r.next(); b.grow(); return g.next()!;")};
     CAPTURE(body);
     CHECK(helpers::raised(program(body), sema::error::BORROW_OUTLIVED));
@@ -198,6 +200,35 @@ TEST_CASE(
                           sema::error::BORROW_OUTLIVED));
     CHECK(helpers::compile_and_run(with("let mut s = b.items();"
                                         "for (0..3) |_| { yield s[0]; s = b.items(); }")) == 6);
+}
+
+TEST_CASE("Each part of what several frames give ends with the memory it lies in") {
+    const auto with{[](std::string_view body) {
+        return fmt::format(
+            "{} {}",
+            program(fmt::format("let mut ys = [_]i32{{ 3, 4 }};"
+                                "let mut c: Buf = .{{ .p = ^mut ys[0], .n = 7 }}; {}",
+                                body)),
+            "const Gave = struct<'a, 'b> { a: &'a i32, b: &'b i32 };"
+            "const pair = async fn(x: auto, y: auto): Gave { return .{ .a = x.await, .b = y.await "
+            "}; };");
+    }};
+    CHECK(helpers::raised(with("let p = run(pair(first(&b), first(&c))); c.grow(); return *p.b;"),
+                          sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::raised(with("let p = run(pair(first(&b), first(&c))); b.grow(); return *p.a;"),
+                          sema::error::BORROW_OUTLIVED));
+}
+
+TEST_CASE("A slice that only one path takes again is still held on the other") {
+    const std::string_view again{GENERATE("false", "true")};
+    CAPTURE(again);
+    CHECK(helpers::raised(
+        fmt::format(
+            "{} const it = gen fn(b: &Buf, again: bool): i32 {{ let mut s = b.items();"
+            "yield 0; let kept = s; if (again) {{ s = b.items(); }} yield s[0]; _ = kept; }};",
+            program(fmt::format("let mut g = it(&b, {}); _ = g.next(); b.grow(); return g.next()!;",
+                                again))),
+        sema::error::BORROW_OUTLIVED));
 }
 
 } // namespace ghoti::tests

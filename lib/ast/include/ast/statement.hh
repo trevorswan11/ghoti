@@ -164,7 +164,6 @@ struct expr_stmt {
         -> stdx::result<stmt_handle, syntax::diagnostic>;
 };
 
-// `let .{ .x = |x| } = v;`, with the current token on the last modifier
 // The `.{ .|A| }` of `import X as .{ .|A| }`, whose first token comes next
 [[nodiscard]] auto parse_taken_names(ast::parser& parser)
     -> stdx::result<match_pattern_handle, syntax::diagnostic>;
@@ -175,6 +174,7 @@ auto               declare_taken_names(ast::parser&                        parse
                                        identifier_handle                   imported,
                                        decl_modifiers                      access,
                                        const stdx::option<attribute_list>& attributes) -> void;
+// `let .{ .x = |x| } = v;`, with the current token on the last modifier
 [[nodiscard]] auto parse_destructure(ast::parser&           parser,
                                      const syntax::token_t& start_token,
                                      source_location        span_start,

@@ -140,10 +140,6 @@ struct required_call {
 
 // What a function written in a body gives back, or keeps, of what its parameters borrow
 struct body_borrows {
-    // For each slot of the result, the regions of the signature it was given
-    std::vector<std::vector<u32>> returned;
-    // The captures it writes to, and the region of what each may keep
-    std::vector<std::pair<u32, u32>> kept;
     // Each borrow of a capture, by its slot, that it puts into another capture
     struct moving {
         u32 from;
@@ -152,12 +148,7 @@ struct body_borrows {
 
         [[nodiscard]] auto operator==(const moving&) const noexcept -> bool = default;
     };
-    std::vector<moving> moved;
-    // The captures whose contents it may move, each with the slot it goes through
-    std::vector<std::pair<u32, u32>> ended;
-    // Those whose memory it frees, and those that have to be `'static`
-    std::vector<u32> freed;
-    std::vector<u32> lasting;
+
     // What another thread may still be using as it returns
     struct lending {
         bool of_capture; // whether `index` is a capture's slot, or a parameter and its slot
@@ -168,9 +159,7 @@ struct body_borrows {
 
         [[nodiscard]] auto operator==(const lending&) const noexcept -> bool = default;
     };
-    std::vector<lending> lent;
-    // The mutable globals whose contents it may move or release, by symbol
-    std::vector<std::string_view> globals;
+
     // A borrow that a parameter only holds, by the parameter and its slot, and where it is used
     struct held {
         u32     param;
@@ -180,10 +169,10 @@ struct body_borrows {
         bool on_success{true};
         // Whether something else is stored where it was held on every way out that freed it
         bool replaced{true};
+        // The field of the parameter that the borrow is in, where one alone does it
+        stdx::option<std::vector<std::string_view>> field{};
     };
-    // Those by which it may move or release what they lead to, and those whose memory it frees
-    std::vector<held> changed;
-    std::vector<held> released;
+
     // Something inside what a borrow lends, that a slot of the result or of a parameter is given
     struct leading {
         // The slot of what a frame holds past where it was suspended, not of what it gives
@@ -198,16 +187,14 @@ struct body_borrows {
 
         [[nodiscard]] auto operator==(const leading&) const noexcept -> bool = default;
     };
-    std::vector<leading> leads;
-    // The fields of a parameter that hold nothing from before its memory changed, on one kind of exit
+
     struct refilling {
         u32                                        param;
         stdx::option<u32>                          slot; // the borrow changed by, or none at all
         bool                                       on_success;
         std::vector<std::vector<std::string_view>> fields;
     };
-    std::vector<refilling> refilled;
-    // A field read while it may be as it was, and the borrow its memory was changed by before that
+
     struct reading {
         u32                           param;
         stdx::option<u32>             slot;
@@ -215,7 +202,10 @@ struct body_borrows {
 
         [[nodiscard]] auto operator==(const reading&) const noexcept -> bool = default;
     };
-    std::vector<reading> reads;
+
+    // A field of what a parameter lends, by the parameter
+    using lent_field = std::pair<u32, std::vector<std::string_view>>;
+
     // That a parameter was a success or `true`, or else the reverse, where the result is `where`
     struct telling {
         u32  param;
@@ -224,7 +214,32 @@ struct body_borrows {
 
         [[nodiscard]] auto operator==(const telling&) const noexcept -> bool = default;
     };
-    std::vector<telling> told;
+
+    // For each slot of the result, the regions of the signature it was given
+    std::vector<std::vector<u32>> returned;
+    // The captures it writes to, and the region of what each may keep
+    std::vector<std::pair<u32, u32>> kept;
+    std::vector<moving>              moved;
+    // The captures whose contents it may move, each with the slot it goes through
+    std::vector<std::pair<u32, u32>> ended;
+    // Those whose memory it frees, and those that have to be `'static`
+    std::vector<u32>     freed;
+    std::vector<u32>     lasting;
+    std::vector<lending> lent;
+    // The mutable globals whose contents it may move or release, by symbol
+    std::vector<std::string_view> globals;
+    // Those by which it may move or release what they lead to, and those whose memory it frees
+    std::vector<held>    changed;
+    std::vector<held>    released;
+    std::vector<leading> leads;
+    // The fields that hold nothing from before their memory changed, on one kind of exit
+    std::vector<refilling> refilled;
+    // A field read while it may be as it was, and the borrow its memory was changed by before that
+    std::vector<reading> reads;
+    // Those left holding what the body then changed, and those given what another field held
+    std::vector<lent_field> stale;
+    std::vector<lent_field> shuffled;
+    std::vector<telling>    told;
 };
 
 // What a body calls and which globals it names, for what another thread may reach through it

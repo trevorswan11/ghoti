@@ -22,6 +22,8 @@ constexpr std::string_view LIST{R"(
         pub const add = fn(&self, n: i32): i32 { return self.v * 10 + n; };
         pub const by = fn(self, n: i32): i32 { return self.v * 10 + n; };
         pub const set = fn(&mut self, n: i32): i32 { self.v = n; return n; };
+        pub const id2 = fn(n: i32): i32 { return n; };
+        pub const with = fn(self, o: &S, n: i32): i32 { return self.v + o.v + n; };
     };
     const In = struct { s: S };
     const Buf = struct {
@@ -77,6 +79,8 @@ TEST_CASE("A borrow made early in an expression ends with what a later part move
         "let mut n: i32 = 0; for (0..2) |i| { n += b.last().s.add(if (i == 1) grow(&mut b) else "
         "2); }"
         "return n;",
+        // An argument beside a receiver that was copied
+        "let c: S = .{ .v = 1 }; return c.with(&b.last().s, if (b.n == 2) grow(&mut b) else 2);",
         // A receiver of a call that is itself an argument
         "return id(.{ .v = 1 }, b.last().s.add(grow(&mut b)));")};
     CAPTURE(body);
@@ -121,6 +125,11 @@ TEST_CASE("A receiver taken by value is copied before the arguments run") {
         {"let mut s: S = .{ .v = 3 }; let r = ^s; return r.by(s.set(5));", 35},
         {"let mut s: S = .{ .v = 3 }; return s.by(blk: { s.v = 4; break :blk 6; });", 36},
         {"let mut s: S = .{ .v = 3 }; return s.by(if (s.set(5) == 5) 1 else 2);", 31},
+        // One call in another, whose arguments start at the same place
+        {"let mut s: S = .{ .v = 3 }; return s.by(s.by(s.set(5)));", 65},
+        {"let mut a: S = .{ .v = 3 }; let mut s: S = .{ .v = 4 }; return a.by(s.by(s.set(5)));",
+         75},
+        {"let mut s: S = .{ .v = 3 }; return S.id2(s.by(s.set(5)));", 35},
         // Each turn copies it again
         {"let mut s: S = .{ .v = 1 }; let mut n: i32 = 0;"
          "for (0..3) |_| { n += s.by(s.set(s.v + 1)); } return n;",
@@ -171,6 +180,58 @@ TEST_CASE("A by-value receiver of an interface's or a generic method is copied f
             return a.by(a.set(5)) + b.any(b.set(6)) + f(S, &mut a);
         };
     )") == 35 + 46 + 57);
+}
+
+TEST_CASE("A receiver that is copied first has to hold a value by then") {
+    CHECK(helpers::raised(
+        program("let mut s: S = undefined; return s.by(blk: { s = .{ .v = 3 }; break :blk 5; });"),
+        sema::error::READ_OF_UNDEFINED));
+    CHECK(helpers::compile_and_run(program("let mut s: S = undefined; s = .{ .v = 3 }; return "
+                                           "s.by(blk: { s.v = 4; break :blk 5; });")) == 35);
+}
+
+TEST_CASE("Indexing that may move a list ends what was borrowed for a store before it") {
+    const std::string_view value{GENERATE("x[0]", "x.view()[0]", "x[0..1][0]")};
+    CAPTURE(value);
+    CHECK(helpers::raised(fmt::format(R"({}
+        const X = struct<'r> {{ b: &'r mut Buf }};
+        impl builtin.Indexable for X {{
+            const Item = In;
+            pub const view = fn(&mut? self): []mut? In {{ _ = grow(self.b); return self.b.items(); }};
+        }}
+        pub const main = fn(): i32 {{
+            let mut xs = [_]In{{ .{{ .s = .{{ .v = 3 }} }}, .{{ .s = .{{ .v = 4 }} }} }};
+            let mut b: Buf = .{{ .p = ^mut xs[0], .n = 2 }};
+            let x: X = .{{ .b = &mut b }};
+            b.items()[0] = {};
+            return 0;
+        }};
+    )",
+                                      LIST,
+                                      value),
+                          sema::error::BORROW_OUTLIVED));
+}
+
+TEST_CASE("A call through `dyn` finds its method before an argument that branches") {
+    const auto [given, wanted]{GENERATE(table<std::string_view, u32>({
+        {"if (n == 1) other(&mut a) else 3", 14},
+        {"if (n == 2) other(&mut a) else 3", 13},
+        {"d.add(if (n == 1) 2 else 3)", 22},
+    }))};
+    CAPTURE(given);
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const Add = interface {{ pub const add = fn(&self, n: i32): i32; }};
+        const S = struct {{ v: i32 }};
+        impl Add for S {{ pub const add = fn(&self, n: i32): i32 {{ return self.v * 10 + n; }}; }}
+        const other = fn(s: &mut S): i32 {{ _ = s; return 4; }};
+        const run = fn(n: i32): i32 {{
+            let mut a: S = .{{ .v = 0 }}; let s: S = .{{ .v = 1 }}; let d: &dyn Add = &s;
+            _ = &mut a;
+            return d.add({});
+        }};
+        pub const main = fn(): i32 {{ return run(1); }};
+    )",
+                                               given)) == wanted);
 }
 
 } // namespace ghoti::tests

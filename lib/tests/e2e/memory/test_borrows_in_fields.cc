@@ -140,11 +140,103 @@ TEST_CASE("Filling a struct again ends what was taken from it before") {
         // Where filling it failed, it is as it was
         "r.fill(); match (r.attempt()) { .ok => {}, .err(|_|) => { return r.cur[0]; } } return 0;",
         "r.fill(); _ = r.attempt(); return r.cur[0];",
+        // A method that reads what it left stale itself
+        "r.fill(); return r.stale();",
+        "r.fill(); return r.later();",
         // The whole is what a method is given, whatever it goes on to do
         "r.fill(); b.grow(); r.fill(); return 0;",
         "r.fill(); for (0..2) |_| { _ = r.cur[0]; r.grow(); } return 0;")};
     CAPTURE(body);
     CHECK(helpers::raised(program(body), sema::error::BORROW_OUTLIVED));
+}
+
+namespace {
+
+// Ways to be left holding a slice, and to have the list changed after
+constexpr std::string_view MORE{R"(
+    const Two = struct<'r> {
+        buf: &'r mut Buf, cur: []'r i32 = NONE[..], tok: []'r i32 = NONE[..],
+        pub const new = fn(b: &'r mut Buf): Two<'r> { return .{ .buf = b, .cur = b.items() }; };
+        pub const make = fn(b: &'r mut Buf): builtin.Option(Two<'r>) { return .some(.{ .buf = b, .cur = b.items() }); };
+        pub const grow = fn(&mut self): void { self.buf.grow(); };
+        pub const fill = fn(&mut self): void { self.buf.grow(); self.cur = self.buf.items(); };
+        pub const skip = fn(&mut self): void {
+            if (self.cur.len == 0) { self.buf.grow(); self.cur = self.buf.items(); }
+            self.cur = self.cur[1..];
+        };
+        pub const late = fn(&mut self): void { self.cur = self.buf.items(); self.buf.grow(); };
+        pub const after = fn(&mut self): void { defer { self.buf.grow(); } self.cur = self.buf.items(); };
+        pub const same = fn(&mut self): void { self.buf.grow(); self.cur = self.cur; };
+        pub const swap = fn(&mut self): void { let old = self.cur; self.fill(); self.tok = old; };
+        pub const copy = fn(&mut self): void { self.tok = self.cur; };
+        pub const whole = fn(&mut self): void { *self = .{ .buf = self.buf, .cur = self.buf.items() }; };
+    };
+    const Over = struct<'a, 'r> {
+        of: &'a mut Two<'r>,
+        pub const twice = fn(&mut self): i32 { self.of.fill(); self.of.fill(); return self.of.cur[0]; };
+        pub const grow = fn(&mut self): void { self.of.buf.grow(); };
+    };
+    const Pair = struct<'r> { a: Two<'r>, b: Two<'r> };
+    const from = fn(_: &mut Two, b: &mut Two): void { b.buf.grow(); };
+)"};
+
+[[nodiscard]] auto with_two(std::string_view body) -> std::string {
+    return fmt::format(
+        "{} {}",
+        program(fmt::format("let mut t: Two = .{{ .buf = &mut b }}; _ = &mut t; {}", body)),
+        MORE);
+}
+
+} // namespace
+
+TEST_CASE("A slice is followed into whatever its struct is made of, copied to or reached through") {
+    const std::string_view body{GENERATE(
+        "let mut q: Two = .new(&mut b); q.grow(); return q.cur[0];",
+        "let mut q = Two.make(&mut b)!; q.grow(); return q.cur[0];",
+        "t.fill(); let mut c = t; c.grow(); return c.cur[0];",
+        "t.fill(); let mut c = t; c.grow(); return t.cur[0];",
+        "t.fill(); let q = &mut t; q.fill(); b.grow(); return q.cur[0];",
+        "t.late(); return t.cur[0];",
+        "t.after(); return t.cur[0];",
+        "t.fill(); t.same(); return t.cur[0];",
+        "t.fill(); t.swap(); return t.tok[0];",
+        "t.fill(); t.copy(); b.grow(); return t.tok[0];",
+        "t.whole(); t.grow(); return t.cur[0];",
+        "let mut o: Over = .{ .of = &mut t }; o.of.fill(); o.grow(); return o.of.cur[0];",
+        "let mut o: Over = .{ .of = &mut t }; _ = o.twice(); o.grow(); return t.cur[0];",
+        // By way of another argument
+        "let mut u: Two = .{ .buf = &mut b }; t.fill(); from(&mut t, &mut u); return t.cur[0];",
+        "for (0..2) |_| { t.fill(); let c = t.cur; for (0..2) |_| { t.fill(); } _ = c[0]; } return "
+        "0;")};
+    CAPTURE(body);
+    CHECK(helpers::raised(with_two(body), sema::error::BORROW_OUTLIVED));
+}
+
+TEST_CASE("Filling a struct again is fine by whatever way it is reached") {
+    const auto [body, wanted]{GENERATE(table<std::string_view, u32>({
+        {"for (0..2) |_| { t.fill(); for (0..2) |_| { t.fill(); } } return t.cur[0];", 11},
+        {"for (0..2) |_| { t.fill(); if (b.n == 99) { continue; } t.fill(); } return t.cur[0];", 9},
+        {"t.fill(); let q = &mut t; q.fill(); q.fill(); return q.cur[0];", 8},
+        {"let mut o: Over = .{ .of = &mut t }; _ = o.twice(); return o.twice();", 9},
+        {"t.skip(); t.skip(); return if (t.cur.len == 0) 4 else 5;", 4},
+        {"let mut q: Two = .new(&mut b); q.fill(); q.fill(); return q.cur[0];", 7},
+        {"t.fill(); let mut c = t; c.fill(); c.fill(); return c.cur[0];", 8},
+        {"let mut ys = [_]i32{ 3, 4 }; let mut d: Buf = .{ .p = ^mut ys[0], .n = 20 };"
+         "let mut p: Pair = .{ .a = .{ .buf = &mut b }, .b = .{ .buf = &mut d } };"
+         "p.a.fill(); p.b.fill(); p.a.fill(); return p.b.cur[0] + p.a.cur[0];",
+         28},
+    }))};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(with_two(body)) == wanted);
+}
+
+TEST_CASE("A method that reads through two borrows what it changed is refused itself") {
+    CHECK(helpers::raised(with_two("return 0;") +
+                              "const Bad = struct<'a, 'r> { of: &'a mut Two<'r>,"
+                              " pub const wrong = fn(&mut self): i32 { self.of.fill(); "
+                              "self.of.grow(); return self.of.cur[0]; }; };"
+                              "const use = fn(x: &mut Bad): i32 { return x.wrong(); };",
+                          sema::error::BORROW_OUTLIVED));
 }
 
 } // namespace ghoti::tests
