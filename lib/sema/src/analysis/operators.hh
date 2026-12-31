@@ -10,16 +10,43 @@
 
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
+#include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
-#include "support/diagnostic.hh"
 #include "types/type.hh"
 
 namespace ghoti::sema::analysis {
 
 // Operators a program's own types define through `builtin`'s `Add`, `Neg` and the rest
 class operators {
+
+  public:
+    explicit operators(analyzer& a) noexcept : a_{a} {}
+
+    // Whether `iface` is behind an operator, a compound assignment included
+    [[nodiscard]] static auto is_operator(compilation& c, const types::type& iface) -> bool;
+
+    // `lhs op rhs` where a side's type is a program's own, none when both are the language's
+    [[nodiscard]] auto
+    binary(inst_id inst, tag t, const operand& lhs, const operand& rhs, const source& src)
+        -> result<stdx::option<operand>>;
+    // `op value` where the value's type is a program's own, none when it is the language's
+    [[nodiscard]] auto unary(inst_id inst, tag t, const operand& value, const source& src)
+        -> result<stdx::option<operand>>;
+
+    // `lhs op rhs` or `op lhs` as the bounds of the body being checked promise, none if none does
+    [[nodiscard]] auto promised(inst_id                      inst,
+                                tag                          t,
+                                const operand&               lhs,
+                                stdx::option<const operand&> rhs,
+                                const source&                src) -> result<stdx::option<operand>>;
+    // The bound `lhs op rhs` or `op lhs` needs, as a `where` clause writes it
+    [[nodiscard]] auto bound_needed(tag t, types::type& lhs, stdx::option<types::type&> rhs) const
+        -> std::string;
+    // What the compound assignment whose operator `inst` is assigns to, none for any other operator
+    [[nodiscard]] auto target_of(inst_id inst) const -> stdx::option<ref>;
+
   private:
     using use_site = analyzer::use_site;
 
@@ -60,32 +87,6 @@ class operators {
         gsl::not_null<types::type*>   lhs;
         gsl::not_null<types::type*>   rhs;
     };
-
-  public:
-    explicit operators(analyzer& a) noexcept : a_{a} {}
-
-    // Whether `iface` is behind an operator, a compound assignment included
-    [[nodiscard]] static auto is_operator(compilation& c, const types::type& iface) -> bool;
-
-    // `lhs op rhs` where a side's type is a program's own, none when both are the language's
-    [[nodiscard]] auto
-    binary(inst_id inst, tag t, const operand& lhs, const operand& rhs, const source& src)
-        -> result<stdx::option<operand>>;
-    // `op value` where the value's type is a program's own, none when it is the language's
-    [[nodiscard]] auto unary(inst_id inst, tag t, const operand& value, const source& src)
-        -> result<stdx::option<operand>>;
-
-    // `lhs op rhs` or `op lhs` as the bounds of the body being checked promise, none if none does
-    [[nodiscard]] auto promised(inst_id                      inst,
-                                tag                          t,
-                                const operand&               lhs,
-                                stdx::option<const operand&> rhs,
-                                const source&                src) -> result<stdx::option<operand>>;
-    // The bound `lhs op rhs` or `op lhs` needs, as a `where` clause writes it
-    [[nodiscard]] auto bound_needed(tag t, types::type& lhs, stdx::option<types::type&> rhs) const
-        -> std::string;
-    // What the compound assignment whose operator `inst` is assigns to, none for any other operator
-    [[nodiscard]] auto target_of(inst_id inst) const -> stdx::option<ref>;
 
   private:
     [[nodiscard]] static auto backing_of(tag t) noexcept -> stdx::option<backing>;

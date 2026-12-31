@@ -10,7 +10,6 @@
 #include <stdx/types.hh>
 
 #include "sema/analysis/analyzer.hh"
-#include "sema/analysis/instance.hh"
 #include "sema/uir/uir.hh"
 #include "types/type.hh"
 
@@ -40,6 +39,7 @@ class started_frames {
         std::vector<held_at> later{};
     };
 
+  public:
     started_frames(analyzer& a, gsl::span<const inst_id> body);
 
     [[nodiscard]] auto started_by(inst_id inst, const aims& known) -> starting;

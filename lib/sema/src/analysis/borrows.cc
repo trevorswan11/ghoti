@@ -332,6 +332,22 @@ constexpr u32 ENTRY{std::numeric_limits<u32>::max()};
 using change_map = ankerl::unordered_dense::map<change_key, std::vector<refill>>;
 
 struct path_state {
+    // What a frame that was handed over may change, the values it runs with, and its own borrows
+    struct frame {
+        std::vector<inst_id> with;
+        loan_set             own;
+
+        [[nodiscard]] auto operator==(const frame&) const -> bool = default;
+    };
+
+    // The generators and futures that have started, and where each did
+    struct started_at {
+        started_frames::held_at of;
+        inst_id                 at;
+
+        [[nodiscard]] auto operator==(const started_at&) const -> bool = default;
+    };
+
     ankerl::unordered_dense::map<inst_id, slot_loans> held;
     // Where in a local each loan is that isn't just anywhere in it, in order
     ankerl::unordered_dense::map<inst_id, std::vector<placed_loan>> placed;
@@ -351,14 +367,7 @@ struct path_state {
     // The loans a call gave away for as long as another one lasts
     ankerl::unordered_dense::map<u32, std::vector<keeping>> kept;
     // The loans of threads that were waited for among others, on every path
-    loan_set waited;
-    // What a frame that was handed over may change, the values it runs with, and its own borrows
-    struct frame {
-        std::vector<inst_id> with;
-        loan_set             own;
-
-        [[nodiscard]] auto operator==(const frame&) const -> bool = default;
-    };
+    loan_set                                 waited;
     ankerl::unordered_dense::map<u32, frame> running;
     // The outcomes that may have happened, and what each local says of them
     loan_set                                       open;
@@ -367,14 +376,7 @@ struct path_state {
     loan_set dangling;
     // The fields of what a parameter lends that no longer hold what they did, on any path
     std::vector<std::pair<u32, place_path>> rewritten;
-    // The generators and futures that have started, and where each did
-    struct started_at {
-        started_frames::held_at of;
-        inst_id                 at;
-
-        [[nodiscard]] auto operator==(const started_at&) const -> bool = default;
-    };
-    std::vector<started_at> started;
+    std::vector<started_at>                 started;
     // What each local that is a mutable borrow may lead to by now
     started_frames::aims aims;
     // What each future that hasn't run yet was lent, and may start once it does
@@ -2159,7 +2161,6 @@ class borrow_check {
         return out;
     }
 
-    // Lends the value that `root` made, which nothing names
     // The loan of a copy that the call `at` made of what `root` is, to lend that instead
     [[nodiscard]] auto lend_copy(inst_id at, inst_id root) -> loan_set {
         const auto id{lend_temporary(at, root)};
@@ -2167,6 +2168,7 @@ class borrow_check {
         return id;
     }
 
+    // Lends the value that `root` made, which nothing names
     [[nodiscard]] auto lend_temporary(inst_id at, inst_id root) -> loan_set {
         const auto key{(u64{std::to_underlying(at)} << 32U) | TEMPORARY};
         const auto [known, fresh]{loan_ids_.try_emplace(key, static_cast<u32>(loans_.size()))};
