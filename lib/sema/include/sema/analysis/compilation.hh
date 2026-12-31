@@ -784,6 +784,8 @@ class compilation {
     }
     // Drops the value errors reported since `from`, which an arm that never runs can't have
     [[nodiscard]] auto diagnostic_count() const noexcept -> usize { return diagnostics_.size(); }
+    // Takes back what was reported since `s`, giving the text of a `@compileError` if that is all
+    [[nodiscard]] auto take_compile_error(const speculation& s) -> stdx::option<std::string>;
     // Adds to the last error, which was reported since there were `before` of them
     auto note_last_error(usize before, std::string text) -> void {
         if (diagnostics_.size() <= before) { return; }

@@ -270,6 +270,24 @@ impl(T: type, Z: bool) std.ops.Indexable for SliceBox(T, Z) {
     };
 }
 
+impl(T: type) std.Collect for SliceBox(T, false) {
+    const Accepts = T;
+    const Builder = std.ArrayList(T);
+
+    pub const begin = fn(a: Allocator, expected: usize): std.Result(Builder, AllocError) {
+        return std.ArrayList(T).with_capacity(a, expected);
+    };
+
+    pub const accept = fn(@[invalidates] into: &mut Builder, x: T): std.Result(void, AllocError) {
+        return into.push(move x);
+    };
+
+    pub const finish = fn(from: Builder): std.Result(@This(), AllocError) {
+        let mut list = move from;
+        return list.into_box();
+    };
+}
+
 impl(T: type, Z: bool) std.Clone for SliceBox(T, Z) where T: std.Clone, (clone_.is_item(T)) {}
 
 impl(T: type, Z: bool) std.Owned for SliceBox(T, Z) where T: std.Owned {}

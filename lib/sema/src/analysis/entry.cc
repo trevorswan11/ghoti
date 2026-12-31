@@ -696,7 +696,7 @@ auto comp::entry::says(const instance& fn,
 auto entry::analyze_unused(inst_id inst) -> result<operand> {
     const auto& src{a_.src_of(inst)};
     const auto& d{a_.mod().data_of(inst)};
-    const auto  value{a_.resolve(d.un.operand, src)};
+    auto        value{a_.resolve(d.un.operand, src)};
     if (!value) { return a_.void_value(); }
 
     // An untyped `.{...}` with nothing to give it a type is never built
@@ -710,8 +710,8 @@ auto entry::analyze_unused(inst_id inst) -> result<operand> {
                                "type or use in a typed context");
     }
 
-    // A call that waits for its type would never be made
-    if (analyzer::waits_for_type(*value)) { return a_.report_waiting(*value, src); }
+    // A call that waits for its type is made for its defaults, or else says what it needs
+    value.emplace(TRY(a_.settled(*value, src)));
 
     auto& type{a_.type_of(*value)};
     switch (type.get_kind()) {

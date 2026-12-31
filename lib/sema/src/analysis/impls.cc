@@ -2576,7 +2576,14 @@ auto comp::impls::impl_holds(impl_instance& matched, stdx::option<types::type&> 
 
         analyzer a{c_, *entry.owner};
         enter_impl(matched, a);
-        if (TRY(where{a}.failed_where_item(wheres))) { return false; }
+        if (const auto failed{TRY(where{a}.failed_where_item(wheres))}) {
+            // Which types an impl covers is no call's mistake
+            if (!failed->says.empty()) {
+                return c_.report(
+                    *entry.owner, failed->at, sema::error::COMPILE_ERROR_REACHED, failed->says);
+            }
+            return false;
+        }
     }
 
     // Nor is one that would say how a value becomes what it already does on its own

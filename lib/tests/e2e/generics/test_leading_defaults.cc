@@ -136,6 +136,39 @@ pub const main = fn(): i32 { let s: []u8 = "abc"; let n = read(u32, s, 3); retur
           "this argument is for `BASE`; written in full, the call is `read(u32, BASE, s, 3)`");
 }
 
+TEST_CASE("What a call settled by its defaults gives is dropped once, wherever it goes") {
+    constexpr std::string_view TRACKED{R"(
+let mut log: i32 = 0;
+const T = struct { d: i32 };
+impl builtin.Drop for T { pub const drop = fn(&mut self): void { log = log * 10 + self.d; }; }
+const make = fn(comptime C: type = T, d: i32): C { return .{ .d = d }; };
+const may = fn(comptime C: type = T, d: i32): builtin.Result(C, i32) { return .ok(.{ .d = d }); };
+const takes = fn(x: auto): void { _ = x; };
+const lent = fn(x: &auto): void { _ = x; };
+)"};
+    const auto [body, gives]{GENERATE(table<std::string_view, u32>({
+        {"_ = make(1);", 1},
+        {"_ = may(1);", 1},
+        {"_ = may(1)!;", 1},
+        {"let x = make(1); _ = &x;", 1},
+        {"let x = may(1)!; _ = &x;", 1},
+        {"_ = make(1).d;", 1},
+        {"takes(make(1));", 1},
+        {"lent(make(1));", 1},
+        {"let mut x = make(2); x = make(1);", 21},
+        {"_ = make(1); _ = make(T, 2);", 12},
+        {"if (may(1)) |x| { log = x.d * 5; }", 51},
+        {"match (may(1)) { .ok(|x|) => { log = x.d * 5; }, .err(_) => {}, }", 51},
+        {"while (may(1)) |x| { log = x.d * 5; break; }", 51},
+        {"_ = .{ make(1), 2 };", 1},
+        {"let x = if (log == 0) make(1) else make(2); _ = &x;", 1},
+    }))};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(fmt::format(
+              "{}\npub const main = fn(): i32 {{ {{ {} }} return log; }};", TRACKED, body)) ==
+          gives);
+}
+
 TEST_CASE("What a call writes is borrowed by the parameter it is for, whatever it leaves off") {
     constexpr std::string_view BORROWS{R"(
 const pick = fn(comptime T: type = u8, comptime N: usize = 1, a: &i32, b: &i32): &i32 {

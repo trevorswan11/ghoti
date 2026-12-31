@@ -44,17 +44,6 @@
 
 namespace ghoti::sema::analysis {
 
-namespace {
-
-// The name of `g` as a call writes it, without the type that has it
-[[nodiscard]] auto bare_name(const generic_fn& g) -> std::string {
-    const auto name{generic_source_name(g)};
-    const auto dot{name.rfind('.')};
-    return dot == std::string::npos ? name : name.substr(dot + 1);
-}
-
-} // namespace
-
 auto left_out::waits(generic_fn&                     g,
                      gsl::span<const call_arg>       args,
                      const call_shape&               shape,
@@ -178,7 +167,7 @@ auto left_out::too_few(generic_fn& g, usize written, usize lacking, const source
         record_reader p{m, m.data_of(param).pl.extra};
         names.emplace_back(fmt::format("`{}`", p.str_field()));
     }
-    const auto name{bare_name(g)};
+    const auto name{called_name(g)};
     if (written == 0) {
         return a_.comp_.report(
             a_.u_,
@@ -225,7 +214,7 @@ auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, 
             fmt::format("cannot infer {} of `{}` here; write it first, as in `{}`, or give the "
                         "result a type",
                         names_left_out(w),
-                        bare_name(*w.g),
+                        called_name(*w.g),
                         written_out(w)));
     }
     if (target && target->is_poison()) { return stdx::err{stop::POISON}; }
@@ -303,7 +292,31 @@ auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, 
         made   = inst;
     }
     if (untyped) {
+        // It is kept and dropped as what any other call gives is
+        for (const auto body : a_.running_ | std::views::reverse) {
+            const auto at{std::ranges::find(body, cast.inst)};
+            if (at == body.end()) { continue; }
+            result =
+                TRY(drops{a_}.keep_unused(body, static_cast<usize>(at - body.begin()), result));
+            // A condition's temporaries ended already, handing what it gave to what tests it
+            const bool handed_on{std::any_of(at + 1, body.end(), [&](inst_id next) {
+                if (a_.mod().tag_of(next) != tag::drop_temps || !a_.values_.contains(next)) {
+                    return false;
+                }
+                auto rec{a_.record(next)};
+                rec.skip_ref();
+                const auto carried{rec.refs_field()};
+                const auto bits{rec.u32_field()};
+                return (bits & flags::TEMPS_END) != 0 && (bits & flags::TEMPS_KEPT) == 0 &&
+                       std::ranges::contains(carried, inst_ref(cast.inst));
+            })};
+            if (handed_on && !a_.temp_scopes_.empty()) {
+                std::erase(a_.temp_scopes_.back().made, cast.inst);
+            }
+            break;
+        }
         if (!a_.comp_.speculating() && !a_.scratch_) {
+            a_.values_.insert_or_assign(cast.inst, result);
             a_.waiting_calls_[*cast.waiting].made.emplace(waiting_call::outcome{
                 .type = &a_.type_of(result), .comptime = a_.is_comptime(), .value = result});
         }
@@ -437,7 +450,7 @@ auto left_out::explain_landing(generic_fn&               g,
                              fmt::format("this argument is for `{}`; written in full, the call is "
                                          "`{}({})`",
                                          name_of(params[at]),
-                                         bare_name(g),
+                                         called_name(g),
                                          fmt::join(shown, ", ")));
 }
 
@@ -488,7 +501,7 @@ auto left_out::written_out(const waiting_call& w) const -> std::string {
         record_reader p{m, m.data_of(params[i]).pl.extra};
         listed.emplace_back(p.str_field());
     }
-    return fmt::format("{}({})", bare_name(*w.g), fmt::join(listed, ", "));
+    return fmt::format("{}({})", called_name(*w.g), fmt::join(listed, ", "));
 }
 
 auto left_out::names_left_out(const waiting_call& w) const -> std::string {

@@ -536,6 +536,7 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
     const bool hintless{std::exchange(hintless_body_, false)};
     body_hints_.emplace_back(hintless ? stdx::none : hint_inst_of(body));
     safety_scopes_.emplace_back();
+    running_.emplace_back(body);
     // `@setEval*Limit` scopes over the rest of the body it is written in
     const auto saved_limits{comp_.limits()};
     const auto temps{temp_scopes_.size()};
@@ -547,6 +548,7 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
         }
         body_hints_.pop_back();
         safety_scopes_.pop_back();
+        running_.pop_back();
         comp_.limits() = saved_limits;
     })};
 

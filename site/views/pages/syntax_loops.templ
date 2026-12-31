@@ -58,6 +58,8 @@ templ SyntaxLoopsPage() {
 				<li>A container isn't an iterator: write <code>{ "for (map.iter())" }</code>, which the error for <code>{ "for (map)" }</code> offers</li>
 				<li><code>{ "unroll for" }</code> takes an iterator whose value is known at compile time</li>
 				<li>Every iterator has the methods of <code>std.Adapters</code>. <code>map</code>, <code>filter</code>, <code>take</code>, <code>skip</code>, <code>enumerate</code>, <code>zip</code>, <code>chain</code> and <code>copied</code> give another iterator, which asks the one under it for nothing until it is asked itself. <code>fold</code>, <code>count</code>, <code>any</code>, <code>all</code>, <code>find</code> and <code>collect</code> run it. A type's own method of the same name is the one called</li>
+				<li><code>{ "collect(allocator)" }</code> fills the container its result is used as, else a list: <code>{ "let set: std.HashSet(i32) = it.collect(a)?" }</code>, or <code>{ "it.collect(std.HashSet(i32), a)?" }</code>. A map takes pairs, and keeps the last value of a key. A <code>Result</code> or an <code>Option</code> of a container stops at the first <code>.err</code> or <code>.none</code>. <code>{ "it.extend(&mut list)?" }</code> adds to one that is there already</li>
+				<li>A container of your own can be collected into once it implements <code>std.Collect</code>. An iterator that implements <code>std.ExactIterator</code> says how many items are left, so room for them is made once</li>
 				<li>Arrays, slices, lists, boxes of an array or a slice, maps and sets are <code>std.Iterable</code>. Their <code>iter()</code> gives references, to write through where the container can be written to</li>
 			</ul>
 		</li>
@@ -72,6 +74,7 @@ for (10..0) |i| { ... } // Counts down from 10 to 1
 for (map.iter(), 0..) |.{ |key|, |value| }, i| { ... } // Each entry of a map, and its position
 for (&mut receiver) |message| { ... } // Until the channel closes, then receiver is still usable
 let odd = xs.iter().copied().filter(is_odd).map(square).collect(allocator)?; // A list of the squares
+let ages: std.HashMap([]u8, u8) = names.iter().copied().zip(years.iter().copied()).collect(allocator)?;
 for (0..4) |i, j| { ... } else { return b; } // Illegal, the number of captures and iterables must match` }
 		</code>
 	</pre>

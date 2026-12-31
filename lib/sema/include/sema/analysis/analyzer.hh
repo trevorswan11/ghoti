@@ -330,6 +330,8 @@ class analyzer {
         stdx::option<std::string> close{};
         // The type that didn't implement the bound, for a `Type: Interface` item
         stdx::option<types::type&> subject{};
+        // What a condition's own `@compileError` says instead
+        std::string says{};
     };
 
     // A break or repeat destination, and what reaches its merge
@@ -1119,6 +1121,8 @@ class analyzer {
     // The runtime address of a compile-time address that names no global
     [[nodiscard]] auto stored_pointee(const ip::address_value& address, types::type& type)
         -> gir::value;
+    // What the call a branch of `m` first arrived with gives for its defaults
+    [[nodiscard]] auto settle_arrival(merge_ref m, const source& src) -> result<operand>;
     [[nodiscard]] auto materialize_merge(merge_ref m, types::type& type, const source& src)
         -> result<gir::value>;
     // A `.{...}` or `.name` that takes its type from where it is used
@@ -1153,8 +1157,8 @@ class analyzer {
         -> result<operand>;
     // Whether `op` is a call made only once something gives it a type
     [[nodiscard]] static auto waits_for_type(const operand& op) -> bool;
-    // Reports that nothing gives the call `op` the type it waits for
-    auto report_waiting(const operand& op, const source& src) -> stdx::err<stop>;
+    // `op` itself, or what a call that waits for its type gives when nothing says the type
+    [[nodiscard]] auto settled(const operand& op, const source& src) -> result<operand>;
     // The same for each call in a literal that is thrown away
     [[nodiscard]] auto reject_waiting_in(inst_id literal) -> result<void>;
     // `op` where a `bool` belongs, which a call that left its type out then gives
@@ -2044,8 +2048,10 @@ class analyzer {
     // The temporary arrays a `for` gives the items of away, and the slot counting those given
     ankerl::unordered_dense::map<inst_id, gir::value> given_items_;
     std::vector<temp_scope>                           temp_scopes_;
-    std::vector<subject_scope>                        subject_scopes_;
-    std::vector<copied_capture>                       copied_captures_;
+    // The bodies being analyzed, innermost last
+    std::vector<gsl::span<const inst_id>> running_;
+    std::vector<subject_scope>            subject_scopes_;
+    std::vector<copied_capture>           copied_captures_;
     // Every temporary kept where a drop can find it, and which of them each `drop_temps` drops
     ankerl::unordered_dense::set<inst_id>                       temps_;
     ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> dropped_temps_;

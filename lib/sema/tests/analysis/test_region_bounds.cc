@@ -261,4 +261,31 @@ TEST_CASE("A region that only a bound names is as good as one written in its pla
           std::vector{error::UNDECLARED_OUTLIVES});
 }
 
+TEST_CASE("What a type parameter alone says a result owns came from the allocator given (#1824)") {
+    constexpr std::string_view MAKERS{R"(
+@[allocator] const Alloc = struct<'r> { at: &'r i32 };
+const Owner = struct { mem: ^i32, from: Alloc<'self> };
+const Make = interface { pub const make = fn(a: Alloc): @This(); };
+impl Make for Owner { pub const make = fn(a: Alloc): Owner { return .{ .mem = nullptr, .from = a }; }; }
+let GLOBAL: i32 = 1;
+const see = fn(o: &Owner): void { _ = o; };
+const N = struct { n: i32, pub const build = fn(self, comptime C: type, a: Alloc): C where C: Make {
+    return C.make(a);
+}; };
+)"};
+    const auto                 found{[&](std::string_view body) {
+        mod::memory_loader loader;
+        loader.add(
+            helpers::TEST_FILENAME,
+            fmt::format("{}pub const test_body = fn(): void {{ let n: N = .{{ .n = 1 }}; {} }};\n",
+                        MAKERS,
+                        body));
+        return helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {}).errors.size();
+    }};
+    CHECK(found("let x: i32 = 1; let o = n.build(Owner, .{ .at = &x }); see(&o);") == 0);
+    // The result can't outlive what the allocator borrows
+    CHECK(found("let mut o = n.build(Owner, .{ .at = &GLOBAL }); "
+                "{ let x: i32 = 1; o = n.build(Owner, .{ .at = &x }); } see(&o);") == 1);
+}
+
 } // namespace ghoti::tests

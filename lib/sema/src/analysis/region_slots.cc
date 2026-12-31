@@ -1654,6 +1654,9 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             result[i].what == term_kind::LOST ? computed(result[i], i)
             : made                            ? everything()
             : result[i].what == term_kind::HELD && !taken(result[i]) &&
+                    slot.what == slot_kind::ORIGIN && !taken_from(i).empty()
+                ? taken_from(i)
+            : result[i].what == term_kind::HELD && !taken(result[i]) &&
                     (fn.required || fn.any_self || (has_self && result[i].outer))
                 ? slot.what == slot_kind::ORIGIN ? taken_from(i) : held_by_arguments()
             : result[i].what == term_kind::ORIGIN ? taken_from(i)

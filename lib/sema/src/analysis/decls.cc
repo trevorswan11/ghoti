@@ -741,9 +741,10 @@ auto compilation::declare_function(const unit&           u,
             return report(u,
                           failed->at,
                           sema::error::UNMET_BOUND,
-                          fmt::format("'{}' requires {}, which doesn't hold",
-                                      m.string(d.name),
-                                      failed->item));
+                          failed->says.empty() ? fmt::format("'{}' requires {}, which doesn't hold",
+                                                             m.string(d.name),
+                                                             failed->item)
+                                               : failed->says);
         }
         bounds = bounds_within(bounds, TRY(where{sig}.held_bounds(wheres)));
     }
