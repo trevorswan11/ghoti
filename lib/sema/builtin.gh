@@ -1788,6 +1788,8 @@ impl(F: type, T: type) Drop for AsyncGenerator(F, T) {
 /// One still waiting panics, as it has to be cancelled and waited for.
 pub const retire = fn(future: auto): void {
     retire_in_place(&mut future);
+    // It was dropped where it was
+    mem_forget(move future);
 };
 
 /// Lets go of the `future` or stream where it is, as `retire` does.

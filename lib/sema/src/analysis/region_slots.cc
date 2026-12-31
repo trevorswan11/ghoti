@@ -142,6 +142,34 @@ auto note_alias(gsl::span<region_term> terms, inst_id name) -> void {
     return out;
 }
 
+// The one type that a function such as `fn(comptime T: type): type { return Result(T, E); }` gives
+struct alias_record {
+    std::vector<inst_id> params;
+    ref                  given;
+};
+
+[[nodiscard]] auto alias_maker(const module_t& m, inst_id called) -> stdx::option<alias_record> {
+    if (m.tag_of(called) != tag::decl_val) { return stdx::none; }
+    const auto& d{m.decl_at(decl_id{m.data_of(called).un.aux})};
+    if (!d.has(decl_flags::CONSTANT) || !d.value_body) { return stdx::none; }
+    const auto value{yielded(m, m.body(d.value_body))};
+    const auto func{value ? as_inst(*value) : stdx::none};
+    if (!func || m.tag_of(*func) != tag::func) { return stdx::none; }
+
+    record_reader rec{m, m.data_of(*func).pl.extra};
+    rec.skip_body().skip_body();
+    const auto body{rec.body_field()};
+    const auto returns{[&](inst_id inst) { return m.tag_of(inst) == tag::ret; }};
+    const auto ret{std::ranges::find_if(body, returns)};
+    if (ret == body.end()) { return stdx::none; }
+    const auto given{m.data_of(*ret).un.operand};
+    const auto made{as_inst(given)};
+    if (!made || (m.tag_of(*made) != tag::call && m.tag_of(*made) != tag::field_call)) {
+        return stdx::none;
+    }
+    return alias_record{.params = func_of(m, *func).params, .given = given};
+}
+
 struct param_record {
     gsl::span<const inst_id>     type;
     bool                         is_self{false};
@@ -1042,9 +1070,19 @@ auto region_slots::read(const reading&            in,
         if (!n) { break; }
         record_reader rec{m, m.data_of(*inst).pl.extra};
         const auto    called{as_inst(*rec.ref_field())};
-        if (called && !names_maker(name_behind(m, *called), *n)) { break; }
         rec.skip_ref();
-        return read_nominal(in, *inst, *n, rec.refs_field(), out);
+        const auto args{rec.refs_field()};
+        // An alias takes other arguments, `Result(T)` for `std.Result(T, Error)`
+        const auto alias{called ? alias_maker(m, *called) : stdx::none};
+        if (alias && alias->params.size() == args.size() && m.regions_named_by(*inst).empty()) {
+            const alias_call call{.params = alias->params, .args = args, .from = &in};
+            const auto       start{out.size()};
+            read({.u = in.u, .maker = in.maker, .alias = call}, alias->given, t, out);
+            note_alias(gsl::span{out}.subspan(start), *inst);
+            return;
+        }
+        if (called && !names_maker(name_behind(m, *called), *n)) { break; }
+        return read_nominal(in, *inst, *n, args, out);
     }
     case tag::field_call: {
         const auto n{c_.nominal_of(t)};
@@ -1154,6 +1192,14 @@ auto region_slots::read(const reading&            in,
     // A type parameter, which holds whatever the type it is given does
     case tag::capture:
     case tag::param:
+        if (in.alias) {
+            const auto& call{*in.alias};
+            const auto  at{std::ranges::find(call.params, *inst)};
+            if (at != call.params.end()) {
+                return read(
+                    *call.from, call.args[static_cast<usize>(at - call.params.begin())], t, out);
+            }
+        }
         if (const auto n{c_.nominal_of(t)}; n && in.self && in.self->type == n->type) {
             return read_nominal(in, *inst, *n, {}, out);
         }
@@ -1647,6 +1693,22 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             }
         }
     }};
+    // Whether what a type parameter holds, which no argument has, may be from what they hold
+    const auto from_arguments{[&](const region_term& term) {
+        if (fn.required || fn.any_self) { return true; }
+        const bool of_impl{fn.impl && fn.impl->interface};
+        if (term.outer) { return has_self || of_impl; }
+        // A function can make a value of its own `T` only by what a bound says of it
+        const bool own{term.origin && std::ranges::contains(written.params, term.origin->param)};
+        for (auto scope{fn.bounds}; own && scope && term.type; scope = scope->outer) {
+            if (std::ranges::any_of(scope->bounds, [&](const held_bound& held) {
+                    return types::is_same_unqualified(*held.subject, *term.type);
+                })) {
+                return true;
+            }
+        }
+        return false;
+    }};
     for (usize i{0}; i < result.size(); ++i) {
         const auto& slot{out.result_slots[i]};
         if (result[i].follows && i > 0) {
@@ -1670,8 +1732,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             : result[i].what == term_kind::HELD && !taken(result[i]) &&
                     slot.what == slot_kind::ORIGIN && !taken_from(i).empty()
                 ? taken_from(i)
-            : result[i].what == term_kind::HELD && !taken(result[i]) &&
-                    (fn.required || fn.any_self || (has_self && result[i].outer))
+            : result[i].what == term_kind::HELD && !taken(result[i]) && from_arguments(result[i])
                 ? slot.what == slot_kind::ORIGIN ? taken_from(i) : held_by_arguments()
             : result[i].what == term_kind::ORIGIN ? taken_from(i)
             : result[i].what == term_kind::UNWRITTEN

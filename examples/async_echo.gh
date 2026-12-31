@@ -5,10 +5,9 @@
 //! the server by cancelling it.
 import std;
 
+const .{ .|Result|, .|net| } = std;
 const Loop = std.async.Loop;
 const Error = std.io.Error;
-const Result = std.Result;
-const net = std.net;
 
 /// Sends back each line `conn` sends, until it stops sending
 const echo_lines = async fn(conn: net.TcpStream): Result(void, Error) {

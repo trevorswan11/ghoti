@@ -1,0 +1,43 @@
+import std;
+@[testing] const testing = std.testing;
+
+const .{ .|Allocator|, .|AllocError| } = std.mem;
+
+/// How often each word of `text` appears.
+const count_words = fn<'t>(
+    alloc: Allocator,
+    text: []'t u8,
+): std.Result(std.HashMap([]'t u8, usize), AllocError) {
+    let mut counts: std.HashMap([]'t u8, usize) = .new(alloc);
+    for (std.mem.tokenize(u8, .any, text, " .,\n")) |word| {
+        counts.entry(word)?.or_insert(0) += 1;
+    }
+    return .ok(move counts);
+};
+
+test "words are counted" {
+    let counts = count_words(testing.allocator, "one fish, two fish.")?;
+    testing.expect_equal(*counts.get(&"fish"[..]).unwrap(), 2)?;
+    testing.expect_equal(counts.len(), 3)?;
+}
+
+test "a chain asks for each value only when it is needed" {
+    const primes = [_]u32{ 2, 3, 5, 7, 11, 13 };
+    let odd = primes.iter().copied().filter(fn(p: &u32): bool {
+        return *p % 2 == 1;
+    });
+    testing.expect_equal(odd.take(3).sum(), 15)?;
+    // Walked from the end, and collected into what the result is used as
+    let last: std.Box([]u32) = odd.rev().take(2).collect(testing.allocator)?;
+    testing.expect_equal(last.get(), &.{ 13, 11 })?;
+}
+
+test "a map is collected from pairs" {
+    const names = [_][]u8{ "ada", "alan" };
+    let lengths: std.HashMap([]u8, usize) = names.iter().map(fn(
+        n: &[]u8,
+    ): struct { []u8, usize } {
+        return .{ *n, n.len };
+    }).collect(testing.allocator)?;
+    testing.expect_equal(*lengths.get(&"alan"[..]).unwrap(), 4)?;
+}

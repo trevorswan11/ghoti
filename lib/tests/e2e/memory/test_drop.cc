@@ -1,6 +1,8 @@
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
@@ -681,6 +683,21 @@ TEST_CASE("Each turn of an `unroll` drops by the type it has") {
         note(9);
     };)",
                391));
+}
+
+TEST_CASE("Each turn of an `unroll` drops the temporaries it makes") {
+    const auto body{GENERATE(as<std::string_view>{},
+                             "_ = tag(n).peek();",
+                             "see(&tag(n));",
+                             "if (tag(n).peek() > 0) {}",
+                             "while (tag(n).peek() > 0) { break; }")};
+    CAPTURE(body);
+    CHECK(logs(fmt::format(R"(
+        const see = fn(t: &Tag): void {{ _ = t; }};
+        const run = fn(): void {{ unroll for ([_]u64{{ 1, 2, 3 }}) |n| {{ {} }} note(9); }};
+    )",
+                           body),
+               1'239));
 }
 
 TEST_CASE("The address of a field `unroll` names is of the field, at compile time too") {

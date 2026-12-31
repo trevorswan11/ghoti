@@ -319,4 +319,77 @@ pub const bad = fn(): i32 {
 )") == 1);
 }
 
+TEST_CASE("A type parameter's value made by its bound may borrow what the arguments do") {
+    constexpr std::string_view MAKES{R"(
+const Make = interface { pub const make = fn(s: []i32): @This(); };
+const View = struct<'v> { s: []'v i32 };
+impl<'v> Make for View<'v> {
+    pub const make = fn(s: []'v i32): View<'v> { return .{ .s = s }; };
+}
+const made = fn(comptime T: type, s: []i32): T where T: Make { return T.make(s); };
+const Source = struct<'s> { s: []'s i32,
+    pub const into = fn(self, comptime T: type): T where T: Make { return T.make(self.s); };
+};
+)"};
+    const auto                 found{[&](std::string_view expr) {
+        return raised(fmt::format(R"({}
+pub const good = fn(xs: []i32): i32 {{ let v = {}; return v.s[0]; }};
+pub const bad = fn(): i32 {{
+    let v = blk: {{ let ys: [2]i32 = .{{ 1, 2 }}; let xs: []i32 = ys[..]; break :blk {}; }};
+    return v.s[0];
+}};
+)",
+                                  MAKES,
+                                  expr,
+                                  expr));
+    }};
+    CHECK(found("made(View, xs)") == std::vector{error::BORROW_OUTLIVED});
+    CHECK(found("(Source{ .s = xs }).into(View)") == std::vector{error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("A type's own parameter, however it is bounded, holds nothing of what a maker takes") {
+    CHECK(raised(R"(
+const Key = interface { pub const hash = fn(&self): u32; };
+impl Key for []i32 { pub const hash = fn(&self): u32 { return @intCast(self.len); }; }
+const Pool = struct<'p> { at: &'p i32 };
+const Map = fn<'p>(comptime K: type): type where K: Key + builtin.Copy {
+    return struct { pool: Pool<'p>, key: builtin.Option(K) = .none,
+        pub const new = fn(pool: Pool<'p>): @This() { return .{ .pool = pool }; };
+        pub const first = fn(&self): K { return self.key!; };
+    };
+};
+pub const outlives_pool = fn<'x>(s: []'x i32): []'x i32 {
+    let at: i32 = 1;
+    let mut m: Map([]'x i32) = .new(.{ .at = &at });
+    m.key = .some(s);
+    return m.first();
+};
+)")
+              .empty());
+}
+
+TEST_CASE("An alias of a type constructor says what the type it gives does") {
+    constexpr std::string_view ALIASED{R"(
+const Out = fn(comptime T: type, comptime E: type): type { return struct { v: T, e: E }; };
+const Res = fn(comptime T: type): type { return Out(T, u32); };
+const Items = fn(comptime T: type): type { return Res([]T); };
+const wrap = fn(comptime T: type, v: T): Res(T) { return .{ .v = v, .e = 0 }; };
+const items = fn(v: []i32): Items(i32) { return .{ .v = v, .e = 0 }; };
+)"};
+    const auto                 errors{[&](std::string_view made) {
+        return raised(fmt::format(R"({}
+pub const good = fn(xs: []i32): i32 {{ let o = {}; return o.v[0]; }};
+pub const bad = fn(): i32 {{
+    let o = blk: {{ let ys: [2]i32 = .{{ 1, 2 }}; let xs: []i32 = ys[..]; break :blk {}; }};
+    return o.v[0];
+}};
+)",
+                                  ALIASED,
+                                  made,
+                                  made));
+    }};
+    CHECK(errors("wrap([]i32, xs)") == std::vector{error::BORROW_OUTLIVED});
+    CHECK(errors("items(xs)") == std::vector{error::BORROW_OUTLIVED});
+}
+
 } // namespace ghoti::tests

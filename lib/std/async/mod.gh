@@ -124,6 +124,20 @@ test block_on "runs a future that is ready at once" {
 
 @[testing] const COMPUTED: i32 = block_on(doubled(21));
 
+@[testing] const Dropped = struct { times: ^mut u32 };
+
+@[testing] impl std.Drop for Dropped {
+    pub const drop = fn(&mut self): void {
+        *self.times += 1;
+    };
+}
+
+test retire "drops what a future holds once" {
+    let mut times: u32 = 0;
+    retire(ready(Dropped{ .times = ^mut times }));
+    testing.expect_equal(times, 1)?;
+}
+
 test block_on "runs futures at compile time too" {
     testing.expect_equal(COMPUTED, 42)?;
 }
