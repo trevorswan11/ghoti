@@ -364,6 +364,11 @@ class compilation {
             fn.borrows.emplace(std::move(found));
         }
     }
+    // The calls of bodies that weren't known in full where they were made
+    [[nodiscard]] auto crossing_calls() noexcept -> std::vector<crossing_call>& {
+        return crossing_calls_;
+    }
+    [[nodiscard]] auto open_body_count() const noexcept -> usize { return open_bodies_.size(); }
     // Whether the body of `fn` is being analyzed, as it is where it calls itself
     [[nodiscard]] auto in_body_of(const instance& fn) const -> bool {
         return open_bodies_.contains(&fn);
@@ -1206,10 +1211,15 @@ class compilation {
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, std::vector<u8>> region_uses_;
     // Whether each one owns memory, by a `'self` of its own or of what it holds
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, bool> memory_owners_;
+    // Whether the fields of each one say which of its type arguments they hold
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>, bool> told_apart_;
     // Each called function's regions, worked out once
     ankerl::unordered_dense::map<gsl::not_null<const instance*>,
                                  gsl::not_null<const comp::signature_regions*>>
         signatures_;
+    // The same that tell alike type arguments apart, null for those with none
+    ankerl::unordered_dense::map<gsl::not_null<const instance*>, const comp::signature_regions*>
+        apart_signatures_;
     // The methods whose comparison waits for the end of the analysis
     std::vector<method_twin> twins_;
     // Functions whose own bodies decide whether they fit where they were given
@@ -1250,6 +1260,7 @@ class compilation {
     ankerl::unordered_dense::map<gsl::not_null<const instance*>, body_borrows> sealed_borrows_;
     // The functions whose bodies are being analyzed, one inside another
     ankerl::unordered_dense::set<gsl::not_null<const instance*>> open_bodies_;
+    std::vector<crossing_call>                                   crossing_calls_;
     // The members of sealed types and applied impls first analyzed here, by owner and declaration
     ankerl::unordered_dense::map<std::pair<uptr, decl_id>, decl_state> sealed_members_;
     // The default methods of sealed applied impls first instantiated here, by method index

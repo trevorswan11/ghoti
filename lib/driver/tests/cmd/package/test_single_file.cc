@@ -314,4 +314,32 @@ TEST_CASE("--c-runtime detect is kept over the one a manifest names") {
     CHECK(runtime_of("libc") == "libc");
 }
 
+TEST_CASE("What a package links tells one file whether it has the C library, by flag or manifest") {
+    const codegen::llvm_scope scope;
+    const tempdir             dir{"file_link_libc"};
+    dir.write("libc.so", "");
+    dir.write("main.gh",
+              "@cfg (!link_libc) { @compileError(\"no C library\"); }\n"
+              "pub const main = fn(): i32 { return 0; };\n");
+    const auto has_libc{[&](std::string_view link, std::vector<std::string> flags) {
+        dir.write(
+            "ghoti.gh",
+            manifest_of("app",
+                        fmt::format("    .artifacts = &.{{ .{{ .name = \"app\", .kind = .exe, "
+                                    ".root = \"main.gh\", .link = .{{ {} }} }} }},",
+                                    link)));
+        flags.insert(flags.end(), {"--target", "x86_64-unknown-linux-gnu"});
+        const auto ran{ghoti(dir, "analyze", "main.gh", std::move(flags))};
+        INFO(ran.said);
+        CHECK((ran.code == 0 || ran.said.contains("no C library")));
+        return ran.code == 0;
+    }};
+    CHECK_FALSE(has_libc("", {}));
+    // A library that an object can't hold is linked later all the same
+    CHECK(has_libc(".inputs = &.{\"libc.so\"}", {}));
+    CHECK_FALSE(has_libc(".inputs = &.{\"libc.so\"}, .c_runtime = .none", {}));
+    CHECK(has_libc(".inputs = &.{\"libc.so\"}, .c_runtime = .none", {"--c-runtime", "detect"}));
+    CHECK(has_libc(".c_runtime = .none", {"--c-runtime", "libc"}));
+}
+
 } // namespace ghoti::tests

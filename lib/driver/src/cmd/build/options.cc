@@ -854,9 +854,10 @@ auto compilation::prepare_link_inputs() -> stdx::result<void, clap::error> {
 
 auto compilation::settle_c_library() -> stdx::result<void, clap::error> {
     auto linker_opts{linker_options()};
-    auto objects{opts_.extra_objects};
+    std::vector<std::filesystem::path> objects{linker_opts.objects.begin(),
+                                               linker_opts.objects.end()};
     std::ranges::copy(opts_.later_libraries, std::back_inserter(objects));
-    if (!link_inputs_) { linker_opts.objects = objects; }
+    linker_opts.objects = objects;
     const auto chosen{codegen::choose_c_library(opts_.target_opts, linker_opts)};
     if (!chosen) { return report_codegen_error(error_stream_, chosen.error()); }
     if (!chosen->linked && chosen->reason) {

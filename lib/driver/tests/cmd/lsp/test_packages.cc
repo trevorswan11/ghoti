@@ -292,6 +292,8 @@ TEST_CASE("A name is imported through the package only where that works") {
         "pub const f = fn(package: i32): i32 { return package + clam; };\n"};
     dir.write("tools/in/free.gh", free);
     dir.write("tools/in/bound.gh", bound);
+    dir.write("tools/in/gated.gh",
+              "@[cfg(ptr_bits == 1)] import \"../far.gh\" as far;\npub const a = clam;\n");
 
     // A library with no manifest has a root as well
     lsp::analysis_config config{};
@@ -302,7 +304,8 @@ TEST_CASE("A name is imported through the package only where that works") {
                                 dir.path / "tools/util.gh",
                                 dir.path / "tools/far.gh",
                                 dir.path / "tools/in/free.gh",
-                                dir.path / "tools/in/bound.gh"};
+                                dir.path / "tools/in/bound.gh",
+                                dir.path / "tools/in/gated.gh"};
     CHECK(session.analyze_all(roots).empty());
     const auto inserted{[&](std::string_view file, source_location at, std::string_view label) {
         const auto module{UNWRAP(session.analyze(dir.path / "tools" / "in" / file))};
@@ -312,12 +315,15 @@ TEST_CASE("A name is imported through the package only where that works") {
             lsp::completion_context_at(std::string_view{module->source}, at),
             session.get_ctx());
         INFO(offered.dump());
-        const auto found = UNWRAP(labeled(offered, label));
-        return std::string{found.value("insertText", "")};
+        const auto found = labeled(offered, label);
+        return found ? found->value("insertText", "") : std::string{};
     }};
     CHECK(inserted("free.gh", {0, 18}, "clamped") == "package.util.clamped");
     // The root's import of this one is left out of the build
     CHECK(inserted("free.gh", {0, 18}, "clampest") == "far.clampest");
+    // As is this file's own, whose name is no less taken
+    CHECK(inserted("gated.gh", {1, 18}, "clamped") == "package.util.clamped");
+    CHECK(inserted("gated.gh", {1, 18}, "clampest").empty());
     // A parameter has the name already
     CHECK(inserted("bound.gh", {0, 59}, "clamped") == "util.clamped");
 }

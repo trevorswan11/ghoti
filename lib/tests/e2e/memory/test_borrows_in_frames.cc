@@ -49,6 +49,14 @@ constexpr std::string_view FRAMES{R"(
     // Holds what it walks from one item to the next, or only a borrow of the buffer
     const walks = gen fn(b: &Buf): i32 { for (b.items()) |x| { yield x; } };
     const walked = gen fn(w: &W): i32 { for (w.b.items()) |x| { yield x; } };
+    // What runs where one of these is dropped, instead of resumed, reads what it holds
+    const Tail = struct<'r> { s: []'r i32 };
+    impl builtin.Drop for Tail { pub const drop = fn(&mut self): void { _ = self.s[0]; }; }
+    const defers = gen fn(b: &Buf): i32 {
+        let s = b.items(); defer { _ = s[0]; } yield s[0]; yield s[1]; };
+    const drops = gen fn(b: &Buf): i32 {
+        let t: Tail = .{ .s = b.items() }; yield t.s[0]; yield t.s[1]; };
+    const nests = gen fn(b: &Buf): i32 { let mut g = defers(b); yield g.next()!; yield g.next()!; };
     const reads = gen fn(b: &Buf): i32 { for (0..2) |i| { yield b.items()[i]; } };
     const looks = gen fn(w: &W): i32 { for (0..2) |i| { yield w.b.items()[i]; } };
     const grows = gen fn(@[invalidates] b: &mut Buf): i32 {
@@ -100,6 +108,23 @@ TEST_CASE("What a frame holds as it waits ends with the memory it lies in") {
     // Nothing is held before it is first run
     CHECK(helpers::compile_and_run(program(fmt::format(
               "let mut g = {}; b.grow(); return g.next()! * 10 + g.next()!;", given))) == 62);
+}
+
+TEST_CASE("Dropping a frame uses what it holds only where its body does") {
+    const auto             after{[](std::string_view given) {
+        return program(
+            fmt::format("let mut g = {}(&b); let n = g.next()!; b.grow(); return n;", given));
+    }};
+    const std::string_view quiet{GENERATE("walks", "reads")};
+    CAPTURE(quiet);
+    CHECK(helpers::compile_and_run(after(quiet)) == 1);
+    const std::string_view loud{GENERATE("defers", "drops", "nests")};
+    CAPTURE(loud);
+    CHECK(helpers::raised(after(loud), sema::error::BORROW_OUTLIVED));
+    // Nor once it has run to its end
+    CHECK(helpers::compile_and_run(
+              program("let mut n: i32 = 0; let mut g = walks(&b);"
+                      "while (g.next()) |x| { n += x; } b.grow(); return n;")) == 3);
 }
 
 TEST_CASE("A frame that holds nothing of a buffer asks nothing of it") {

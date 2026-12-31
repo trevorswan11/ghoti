@@ -21,6 +21,7 @@
 #include "driver/package/manifest.hh"
 #include "module/module.hh"
 #include "support/file_cache.hh"
+#include "support/path_utils.hh"
 
 namespace ghoti::package {
 
@@ -294,6 +295,11 @@ auto graph::scopes() const -> std::vector<mod::package_scope> {
         // What its script generated is imported like a dependency, by the file's name
         for (const auto& file : each.scripted.generated) {
             scope.imports.emplace_back(file.stem().string(), file);
+            // One written where no package is belongs with the package it was written for
+            const bool elsewhere{std::ranges::none_of(packages, [&](const node& other) {
+                return path_utils::is_within(file, other.declared.root);
+            })};
+            if (elsewhere) { scope.folders.emplace_back(file.parent_path()); }
         }
         out.emplace_back(std::move(scope));
     }
