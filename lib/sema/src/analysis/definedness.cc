@@ -1135,8 +1135,9 @@ class definedness {
                 }
 
                 // A `let mut` is read through a load, and what else names it only borrows it
+                const bool viewed{t == tag::for_iter && views(inst, r)};
                 const bool by_value{mod_.tag_of(*as_inst(r)) != tag::alloc_mut &&
-                                    !uses_place_only(t) && t != tag::field_call};
+                                    (viewed || (!uses_place_only(t) && t != tag::field_call))};
                 if (by_value) { read(*binding, inst, state); }
             },
             [](auto) {});

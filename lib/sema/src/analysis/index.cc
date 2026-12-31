@@ -81,6 +81,31 @@ namespace {
     return stdx::none;
 }
 
+// Where a variant is declared, and the enum that declares it
+struct declared_variant {
+    gsl::not_null<const mod::module_t*> owner;
+    ast::node_id                        name;
+    gsl::not_null<types::type*>         type;
+};
+
+[[nodiscard]] auto variant_named(types::type& enum_type, std::string_view name)
+    -> stdx::option<declared_variant> {
+    const auto en{enum_type.get_data().as_opt<types::enum_t>()};
+    if (!en) { return stdx::none; }
+    const auto at{std::ranges::find(en->variant_names, name)};
+    const auto index{static_cast<usize>(at - en->variant_names.begin())};
+    if (index < en->ast_enumerations.size()) {
+        return declared_variant{.owner = &en->enclosing,
+                                .name  = ast::node_id{en->ast_enumerations[index].name},
+                                .type  = &enum_type};
+    }
+    // An enum `||` makes declares nothing, so the variant is the one it was merged from
+    for (const auto source_enum : en->merged_from) {
+        if (auto found{variant_named(*source_enum, name)}) { return found; }
+    }
+    return stdx::none;
+}
+
 // The `@field(x, name)` call written at `src`
 [[nodiscard]] auto field_call_of(const mod::module_t& m, const source& src)
     -> stdx::option<const ast::call_expr&> {
@@ -340,7 +365,9 @@ auto lsp_index::note_space(const source& pattern, const operand& space) -> void 
     if (!node || !a_.comp_.indexing(a_.u_)) { return; }
     const auto module{space.as_opt<module_ref>()};
     a_.u_.source->set_sema_type(
-        *node, module ? a_.comp_.ctx().get_module(*module->target->source) : a_.type_of(space));
+        *node,
+        module ? a_.comp_.ctx().get_module(*module->target->source)
+               : a_.comp_.ctx().get_meta(a_.comp_.constants().type_at(space.as<ip::index>())));
 }
 
 auto lsp_index::note_taken_name(const ast::initializer_expr::initializer& entry,
@@ -378,11 +405,8 @@ auto lsp_index::note_taken_name(const ast::initializer_expr::initializer& entry,
     }
 
     auto& type{a_.comp_.constants().type_at(space.as<ip::index>())};
-    if (const auto en{type.get_data().as_opt<types::enum_t>()}) {
-        const auto index{index_of(en->variant_names, name)};
-        if (index && *index < en->ast_enumerations.size()) {
-            return note(en->enclosing, ast::node_id{en->ast_enumerations[*index].name});
-        }
+    if (const auto variant{variant_named(type, name)}) {
+        return note(*variant->owner, variant->name);
     }
     const auto n{a_.comp_.nominal_of(type)};
     const auto ns{n ? n->owner->uir->namespace_of(n->inst) : stdx::none};
@@ -396,21 +420,8 @@ auto lsp_index::note_taken_name(const ast::initializer_expr::initializer& entry,
 auto lsp_index::note_variant(const source& src, types::type& enum_type, std::string_view name)
     -> void {
     if (!a_.comp_.indexing(a_.u_)) { return; }
-    const auto en{enum_type.get_data().as_opt<types::enum_t>()};
-    if (!en) { return; }
-    const auto at{std::ranges::find(en->variant_names, name)};
-    const auto index{static_cast<usize>(at - en->variant_names.begin())};
-    if (index >= en->ast_enumerations.size()) {
-        // An enum `||` makes declares nothing, so the variant is the one it was merged from
-        for (const auto source_enum : en->merged_from) {
-            const auto& names{source_enum->get_data().as<types::enum_t>().variant_names};
-            if (!std::ranges::contains(names, name)) { continue; }
-            note_variant(src, *source_enum, name);
-            return;
-        }
-        return;
-    }
-    note_member(src, en->enclosing, ast::node_id{en->ast_enumerations[index].name}, enum_type);
+    const auto variant{variant_named(enum_type, name)};
+    if (variant) { note_member(src, *variant->owner, variant->name, *variant->type); }
 }
 
 auto lsp_index::note_declared_name(ast::node_id name, types::type& type) -> void {

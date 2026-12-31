@@ -259,6 +259,9 @@ pub const f = fn(k: K): i32 {
 };
 import "taken_lib.gh" as .{ .LIMIT = |MOST| };
 const most = MOST;
+const Low = enum { gone };
+const Both = Low || enum { back };
+const .{ .gone = |lost| } = Both;
 )"));
 
     auto       session{stdx::make_box<lsp::analysis_session>(loader, std::cerr)};
@@ -279,6 +282,8 @@ const most = MOST;
     // An import's names lead the same way
     leads({9, 29}, "taken_lib.gh", 0, 10);
     leads({10, 13}, "test_module_destructure.gh", 9, 38);
+    // A variant of an enum `||` made leads to the enum it came from
+    leads({13, 10}, "test_module_destructure.gh", 11, 19);
 }
 
 TEST_CASE("definition_location_at returns none off any identifier") {

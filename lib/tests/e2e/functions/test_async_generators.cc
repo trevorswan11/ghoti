@@ -441,4 +441,78 @@ TEST_CASE("`for (s) |x| .await` belongs in an async body") {
                           sema::error::ILLEGAL_CONTROL_FLOW));
 }
 
+TEST_CASE("`for (...) |x| .await` views what is indexed once, through the interface") {
+    constexpr std::string_view shelf{R"(
+        let mut views: i32 = 0;
+        const Shelf = struct {
+            xs: [3]i32,
+            pub const view = fn(&self, skipped: usize): i32 { return self.xs[skipped]; };
+        };
+        impl builtin.Indexable for Shelf {
+            const Item = i32;
+            pub const view = fn(&mut? self): []mut? i32 { views += 1; return self.xs[..]; };
+        }
+        const shelf = fn(): Shelf { return .{ .xs = .{ 1, 2, 3 } }; };
+    )"};
+    const std::string_view     given{GENERATE("shelf()", "s", "&s")};
+    CAPTURE(given);
+    CHECK(helpers::compile_and_run(fmt::format(R"({}{}
+        const go = async fn(): i32 {{
+            let s = shelf();
+            let mut acc: i32 = 0;
+            for ({}, squares(9)) |x, y| .await {{ acc += x * y; }}
+            return acc + s.xs[0];
+        }};
+        pub const main = fn(): i32 {{ return run(go()) * 2 + views; }};
+    )",
+                                               RUNTIME,
+                                               shelf,
+                                               given)) == (1 + 8 + 27 + 1) * 2 + 1);
+}
+
+TEST_CASE("A `for (...) |x| .await` over what is indexed is `Send` where that is") {
+    const auto [extra, sends]{
+        GENERATE(table<std::string_view, bool>({{"i32 = 0", true}, {"^i32 = nullptr", false}}))};
+    CAPTURE(extra);
+    CHECK(helpers::compile_and_run(fmt::format(R"({}
+        const Row = struct {{ xs: [2]i32, extra: {} }};
+        impl builtin.Indexable for Row {{
+            const Item = i32;
+            pub const view = fn(&mut? self): []mut? i32 {{ return self.xs[..]; }};
+        }}
+        const go = async fn(): i32 {{
+            let mut acc: i32 = 0;
+            for (Row{{ .xs = .{{ 1, 2 }} }}, squares(2)) |x, y| .await {{ acc += x * y; }}
+            return acc;
+        }};
+        pub const main = fn(): i32 {{
+            const F = @TypeOf(go());
+            return run(go()) + @intFromBool(i32, @implements(F, builtin.Send)) * 10;
+        }};
+    )",
+                                               RUNTIME,
+                                               extra)) == 9 + (sends ? 10 : 0));
+}
+
+TEST_CASE("`for (...) |x| .await` takes no items of an iterator that is indexed too") {
+    CHECK(helpers::raised(fmt::format(R"({}
+        const Both = struct {{ xs: [2]i32 }};
+        impl builtin.Indexable for Both {{
+            const Item = i32;
+            pub const view = fn(&mut? self): []mut? i32 {{ return self.xs[..]; }};
+        }}
+        impl builtin.Iterator for Both {{
+            const Item = i32;
+            pub const next = fn(&mut self): builtin.Option(i32) {{ _ = self; return .none; }};
+        }}
+        const go = async fn(): void {{
+            let mut b = Both{{ .xs = .{{ 1, 2 }} }};
+            for (&mut b, squares(2)) |x, y| .await {{ _ = x + y; }}
+        }};
+        pub const main = fn(): i32 {{ run(go()); return 0; }};
+    )",
+                                      RUNTIME),
+                          sema::error::TYPE_MISMATCH));
+}
+
 } // namespace ghoti::tests

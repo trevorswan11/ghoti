@@ -749,14 +749,14 @@ auto generators::analyze_await_iterables(inst_id inst) -> result<operand> {
             continue;
         }
         if (walked.get_kind() == types::type_kind::ARRAY ||
-            walked.get_kind() == types::type_kind::SLICE ||
-            TRY(indexables{a_}.owner_of(walked, at))) {
+            walked.get_kind() == types::type_kind::SLICE) {
             continue;
         }
 
-        // An iterator's items come one call at a time, which a plain loop takes
+        // An iterator's items come one call at a time, which a plain loop takes, indexed or not
         auto&      iterator{*TRY(a_.comp_.prelude_type("Iterator", a_.u_, at))};
         const bool iterates{TRY(comp::conformance{a_.comp_}.implements(walked, iterator))};
+        if (!iterates && TRY(indexables{a_}.owner_of(walked, at))) { continue; }
         DISCARD(a_.comp_.report(
             a_.u_,
             at,

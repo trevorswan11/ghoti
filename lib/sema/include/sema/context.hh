@@ -288,6 +288,8 @@ struct context {
     [[nodiscard]] auto make_frame(std::string_view name) -> types::type&;
     // The type an import's name has, which names the module it imports
     [[nodiscard]] auto get_module(mod::module_t& imported) -> types::type&;
+    // The type of the type `instance`, for the editor to tell which type a pattern takes apart
+    [[nodiscard]] auto get_meta(types::type& instance) -> types::type&;
 
     // Resolves the builtin types and the target's C types, and creates the `builtin` module
     auto inject_prelude() -> void;

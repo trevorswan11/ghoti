@@ -40,6 +40,19 @@ auto comp::modules::import_target(const unit& u, import_id import, std::string_v
     UNREACHABLE("an import's module is one of the program's units");
 }
 
+auto comp::modules::captured(ip::index held) const -> stdx::option<module_ref> {
+    if (!c_.constants().is_type(held)) { return stdx::none; }
+    const auto named{c_.constants().type_at(held).get_data().as_opt<types::module_t>()};
+    if (!named) { return stdx::none; }
+    const auto& path{named->imported.path};
+    for (const auto& target : c_.units()) {
+        if (target.source->path == path) {
+            return module_ref{&target, c_.lasting_name(path.filename().string())};
+        }
+    }
+    return stdx::none;
+}
+
 auto comp::modules::prelude_module() -> stdx::option<module_ref> {
     if (!c_.prelude_unit_) { return stdx::none; }
     return module_ref{c_.units_[*c_.prelude_unit_], "builtin"};

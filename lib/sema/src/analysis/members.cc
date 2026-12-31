@@ -28,6 +28,7 @@
 #include "index.hh"
 #include "method_sets.hh"
 #include "module/sema/error.hh"
+#include "modules.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
@@ -157,6 +158,12 @@ auto analyzer::analyze_capture(inst_id inst) -> result<operand> {
     if (index >= captures_.size()) { return comp_.needs_runtime(u_, src_of(inst)); }
 
     if (const auto g{comp_.known_generic(captures_[index])}) { return generic_ref{&*g}; }
+    if (const auto m{comp::modules{comp_}.captured(captures_[index])}) {
+        const auto node{src_of(inst).as_opt<ast::node_id>()};
+        const auto written{node ? u_.source->ast.get_as_opt<ast::identifier_expr>(*node)
+                                : stdx::none};
+        return operand{module_ref{m->target, written ? written->name : m->name}};
+    }
     return operand{captures_[index]};
 }
 
@@ -927,10 +934,13 @@ auto analyzer::call_found_method(types::type&               owner,
     // A `mut?` method's result takes the mutability of the object it was called on
     const auto how{*method.self_modifier};
     if (how != modifier::POLY_REF && how != modifier::POLY_PTR) { return result; }
-    // The `view` of a slice that only reads does too, whatever the variable that holds the slice
-    const bool reads_only{owner.get_kind() == types::type_kind::SLICE && owner.is_constant() &&
-                          method.impl && comp_.is_prelude_source(*method.owner)};
-    return resolve_poly_result(result, reads_only ? types::mut::CONSTANT : self.mut, src);
+    const auto mut{views_read_only(method, owner) ? types::mut::CONSTANT : self.mut};
+    return resolve_poly_result(result, mut, src);
+}
+
+auto analyzer::views_read_only(const instance& method, const types::type& receiver) const -> bool {
+    return receiver.get_kind() == types::type_kind::SLICE && receiver.is_constant() &&
+           method.impl && comp_.is_prelude_source(*method.owner);
 }
 
 auto analyzer::report_receiver_writes(const receiver_arg& self) -> void {

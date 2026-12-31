@@ -907,7 +907,8 @@ auto iteration::items_behind(ref iterable, inst_id item, const operand& held, co
     if (unknown || held.is<pack_ref>()) { return held; }
     // An array in compile-time memory is walked through the reference, which may write it
     if (!leads_to_items(a_.type_of(held)) || TRY(a_.view_of(held, src))) { return held; }
-    const auto referent{TRY(a_.comptime_referent(held, src))};
+    // A reference that a `let mut` holds is read first
+    const auto referent{TRY(a_.comptime_referent(a_.held_address(held), src))};
     return referent ? operand{*referent} : held;
 }
 

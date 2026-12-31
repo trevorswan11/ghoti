@@ -611,6 +611,12 @@ auto callables::comptime_closure(inst_id inst) -> result<operand> {
 auto callables::known_capture(const operand& value) -> result<stdx::option<ip::index>> {
     if (const auto index{a_.comptime_value(value)}) { return index; }
 
+    // A module is captured as the type its name has, which reading the capture turns back
+    if (const auto m{value.as_opt<module_ref>()}) {
+        auto& named{a_.comp_.ctx().get_module(*m->target->source)};
+        return stdx::option<ip::index>{analyzer::interned_type(named)};
+    }
+
     // A local function is captured as its value, which a call goes through
     if (const auto fn{value.as_opt<function_ref>()}) {
         return stdx::option<ip::index>{a_.comp_.function_value(*fn->fn)};

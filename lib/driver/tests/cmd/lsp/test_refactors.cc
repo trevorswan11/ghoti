@@ -198,6 +198,18 @@ TEST_CASE("an impl block is given every method its interface leaves without a bo
     CHECK_FALSE(out.contains("twice = fn(&self): i32 {\n        unreachable"));
 }
 
+TEST_CASE("an impl of an interface an import takes, written on one line, is given its methods") {
+    const refactored on{"pub const Shape = interface { pub const area = fn(&self): i32; };\n"
+                        "import \"refactors.gh\" as .{ .Shape = |Form| };\n"
+                        "const Box = struct { w: i32 };\n"
+                        "impl Form for Box {\n"
+                        "}\n",
+                        "impl Form for Box",
+                        true};
+    CHECK(on.after("Implement the missing members")
+              .contains("impl Form for Box {\n    pub const area = fn(&self): i32 {\n"));
+}
+
 TEST_CASE("an if chain comparing one value becomes a match") {
     const refactored on{"const Color = enum { red, green, blue };\n"
                         "pub const f = fn(c: Color): i32 {\n"

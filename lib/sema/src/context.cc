@@ -315,6 +315,12 @@ auto context::get_module(mod::module_t& imported) -> types::type& {
     return type;
 }
 
+auto context::get_meta(types::type& instance) -> types::type& {
+    auto& type{*pool[{types::type_kind::TYPE, types::mut::CONSTANT, &instance}]};
+    type.resolve_if<types::meta_type>(instance);
+    return type;
+}
+
 auto context::get_dyn(types::type& interface, types::type_span assoc_bindings) -> types::type& {
     types::key_t key{types::type_kind::DYN, types::mut::CONSTANT, &interface};
     for (usize i{0}; i < assoc_bindings.size(); ++i) {

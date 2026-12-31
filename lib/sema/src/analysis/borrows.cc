@@ -2092,7 +2092,10 @@ class borrow_check {
         case tag::field_val:
         case tag::elem_val:  {
             if (t == tag::field_val) { read_length(inst); }
-            if (a_.viewed_.contains(inst)) { made_.erase(inst); }
+            if (a_.viewed_.contains(inst)) {
+                made_.erase(inst);
+                run_view(inst, d.bin.lhs);
+            }
             const auto p{place_of(inst_ref(inst))};
             if (!p) { return true; }
             const auto loans{loans_at(*p)};
@@ -2106,6 +2109,7 @@ class borrow_check {
         case tag::field_ptr:
         case tag::elem_ptr:
             if (t == tag::field_ptr) { read_length(inst); }
+            if (t == tag::elem_ptr) { run_view(inst, *a_.record(inst).ref_field()); }
             if (const auto p{place_of(inst_ref(inst))}) { use_way(inst, *p); }
             return true;
         case tag::move: {
@@ -2145,6 +2149,7 @@ class borrow_check {
             }
             return true;
         case tag::slice: {
+            run_view(inst, *a_.record(inst).ref_field());
             auto p{viewed_place(inst, place_of(*a_.record(inst).ref_field()))};
             if (!p) { return true; }
             if (p->type->get_kind() == types::type_kind::REFERENCE) { deref(*p); }
@@ -5408,19 +5413,32 @@ class borrow_check {
         return out;
     }
 
+    // What is at `p` as the one argument of the method `item` calls on it
+    [[nodiscard]] auto receiver_at(inst_id item, const lent_place& p) -> std::vector<argument> {
+        std::vector<argument> args;
+        const bool            refers{p.type->get_kind() == types::type_kind::REFERENCE};
+        args.emplace_back<argument>({.loans = refers ? loans_at(p) : borrowed(item, p), .at = p});
+        return args;
+    }
+
+    // Ends what the `view` that `user` runs on `object` changes, as calling it by name would
+    auto run_view(inst_id user, ref object) -> void {
+        const auto view{a_.callees_.find(user)};
+        if (view == a_.callees_.end() || !a_.viewed_.contains(user)) { return; }
+        const auto p{place_of(object)};
+        const auto sig{regions_.known_signature(*view->second)};
+        if (!p || !sig || sig->params.size() != 1) { return; }
+        auto args{receiver_at(user, *p)};
+        change_held(now_, object, *view->second, sig, args, {}, 1);
+    }
+
     // What the iterator at `p` gives through `next`, whose `Option` has the item's own slots
     [[nodiscard]] auto item_from(inst_id item, lent_place p) -> stdx::option<slot_loans> {
         const auto next{a_.callees_.find(item)};
         const auto sig{next == a_.callees_.end() ? stdx::none
                                                  : regions_.known_signature(*next->second)};
         if (!sig || sig->params.size() != 1) { return stdx::none; }
-        std::vector<argument> args;
-        if (p.type->get_kind() == types::type_kind::REFERENCE) {
-            args.emplace_back<argument>({.loans = loans_at(p), .at = p});
-        } else {
-            args.emplace_back<argument>({.loans = borrowed(item, p), .at = p});
-        }
-        auto given{passed_through(item, *sig, args, {})};
+        auto given{passed_through(item, *sig, receiver_at(item, p), {})};
         if (sig->is_disjoint) { split(item, given); }
         return given;
     }
@@ -5604,6 +5622,7 @@ class borrow_check {
             auto loans{use_value(inst, iterables[i])};
             // The slice a `view` gave is what each turn reads
             if (items[i] && a_.viewed_.contains(*items[i])) {
+                run_view(*items[i], iterables[i]);
                 if (const auto view{viewed_place(*items[i], place_of(iterables[i]))}) {
                     loans = loans_at(*view);
                     use(inst, loans);

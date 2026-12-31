@@ -355,4 +355,18 @@ TEST_CASE("A bound that promises a view to read doesn't promise one to write") {
     CHECK(helpers::raised(given("[]mut u8"), sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("An interface that requires `Coerces` holds where the conversion does") {
+    const auto program{[](std::string_view type) {
+        return fmt::format(
+            "const Wide = interface : builtin.Coerces(u32) {{}}; impl Wide for {0} {{}}"
+            "const widened = fn(comptime T: type, x: T): u32 where T: Wide {{ return x; }};"
+            "pub const main = fn(): i32 {{"
+            "return @intFromBool(i32, @implements({0}, Wide)) + @intCast(i32, widened({0}, 2)); "
+            "}};",
+            type);
+    }};
+    CHECK(helpers::compile_and_run(program("u8")) == 3);
+    CHECK_FALSE(helpers::type_check_diags(program("u64")).codes.empty());
+}
+
 } // namespace ghoti::tests

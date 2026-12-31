@@ -544,10 +544,12 @@ class finder {
                 return fix_edit{.span        = {tree.location_of(ast::node_id{entry.value}), end},
                                 .replacement = "_"};
             }
-            const auto& member{tree.get_as<ast::implicit_access_expr>(*entry.member).member};
+            // All up to the closing `|`, for a name written like `@"a b"`
+            const source_location closing{end.line, end.column - 1};
+            const auto            held{m.source_between(named.start, closing)};
+            const auto            written{held.substr(0, held.find_last_not_of(" \t\r\n") + 1)};
             return fix_edit{.span        = {tree.location_of(ast::node_id{*entry.member}), end},
-                            .replacement = fmt::format(
-                                ".{} = _", tree.get_as<ast::identifier_expr>(member).name)};
+                            .replacement = fmt::format(".{} = _", written)};
         }
     }
     return stdx::none;

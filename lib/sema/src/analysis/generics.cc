@@ -1740,7 +1740,10 @@ auto analyzer::call_following_poly(instance&            target,
     // A `mut?` parameter's result takes the mutability of the argument the call passed it
     auto mut{types::mut::POLY};
     for (usize i{0}; i < target.params.size() && i < values.size(); ++i) {
-        if (target.params[i]->is_poly()) { mut = type_of(values[i]).get_key().get_mut(); }
+        if (!target.params[i]->is_poly()) { continue; }
+        const auto held{types::pointee_of(*target.params[i])};
+        const bool reads_only{held && views_read_only(target, *held)};
+        mut = reads_only ? types::mut::CONSTANT : type_of(values[i]).get_key().get_mut();
     }
 
     const auto result{TRY(calls{*this}.call_with(target, std::move(values), src, through_member))};

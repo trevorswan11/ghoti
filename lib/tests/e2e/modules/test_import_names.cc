@@ -57,6 +57,30 @@ TEST_CASE("An import in a function or a test takes names too") {
         };
     )",
                                    LIB) == 14);
+    const std::string_view wanted{GENERATE("14", "15")};
+    CAPTURE(wanted);
+    CHECK((helpers::compile_and_run_tests(fmt::format(R"(
+        test "names" {{
+            import "lib.gh" as .{{ .|twice|, .inner = .{{ .|DEPTH| }} }};
+            if (twice(DEPTH) != {}) {{ @trap(); }}
+        }}
+    )",
+                                                      wanted),
+                                          LIB) == 0) == (wanted == "14"));
+}
+
+TEST_CASE("The names of an import in a function are there when it is") {
+    const std::string_view gate{GENERATE("@[cfg(ptr_bits == 8)]", "@[testing]")};
+    CAPTURE(gate);
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const twice = fn(n: i32): i32 {{ return n * 3; }};
+        pub const main = fn(): i32 {{
+            {} import "lib.gh" as .{{ .|DEPTH| }};
+            return twice(1);
+        }};
+    )",
+                                               gate),
+                                   LIB) == 3);
 }
 
 TEST_CASE("An import that takes names gives the module none") {
