@@ -189,10 +189,29 @@ struct body_borrows {
         std::pair<u32, u32> from;                  // which one, and the slot of its borrow
         stdx::option<std::pair<u32, u32>> into;    // the parameter and its slot, or the result
         u32                               slot{0}; // which slot of the result
+        // The field of the parameter it is stored in, where nothing but fields leads there
+        stdx::option<std::vector<std::string_view>> field{};
 
         [[nodiscard]] auto operator==(const leading&) const noexcept -> bool = default;
     };
     std::vector<leading> leads;
+    // The fields of a parameter that hold nothing from before its memory changed, on one kind of exit
+    struct refilling {
+        u32                                        param;
+        stdx::option<u32>                          slot; // the borrow changed by, or none at all
+        bool                                       on_success;
+        std::vector<std::vector<std::string_view>> fields;
+    };
+    std::vector<refilling> refilled;
+    // A field read while it may be as it was, and the borrow its memory was changed by before that
+    struct reading {
+        u32                           param;
+        stdx::option<u32>             slot;
+        std::vector<std::string_view> field;
+
+        [[nodiscard]] auto operator==(const reading&) const noexcept -> bool = default;
+    };
+    std::vector<reading> reads;
     // That a parameter was a success or `true`, or else the reverse, where the result is `where`
     struct telling {
         u32  param;
