@@ -135,6 +135,21 @@ auto keep_fuller(std::string& held, std::string shown) -> void;
 // What analysis found out about the names in one module
 class module_index {
   public:
+    // The leading arguments a call left out, after the `first` ones it does write
+    struct left_out_arguments {
+        usize count{0};
+        usize first{0};
+    };
+    // What a leading parameter that a call didn't write turned out to be, and what said so
+    struct settled_parameter {
+        std::string name;
+        std::string value;
+        bool        by_default{false};
+
+        auto operator==(const settled_parameter&) const noexcept -> bool = default;
+    };
+
+  public:
     // Records a name, replacing what an earlier record said of the same text
     auto add(occurrence found) -> void { occurrences_.emplace_back(std::move(found)); }
     // Records what the step `member` of a pattern names, which is written nowhere of its own
@@ -191,19 +206,6 @@ class module_index {
         const auto found{dropped_.find(node)};
         return found == dropped_.end() ? stdx::none : stdx::option<bool>{found->second};
     }
-    // The leading arguments a call left out, after the `first` ones it does write
-    struct left_out_arguments {
-        usize count{0};
-        usize first{0};
-    };
-    // What a leading parameter that a call didn't write turned out to be, and what said so
-    struct settled_parameter {
-        std::string name;
-        std::string value;
-        bool        by_default{false};
-
-        auto operator==(const settled_parameter&) const noexcept -> bool = default;
-    };
     // Records them for the call whose callee is named at `node`
     auto note_settled(usize node, std::vector<settled_parameter> settled) -> void {
         settled_.insert_or_assign(node, std::move(settled));

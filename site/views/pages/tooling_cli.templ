@@ -94,8 +94,8 @@ ghoti run main.gh --object impl.s --llvm-ir generated.txt` }
 const Point = extern struct { x: i32, y: i32 };
 
 /// The distance walked along the grid between two points.
-export const distance = fn(a: ^Point, b: ^Point): i32 {
-    return @abs(a.x - b.x) + @abs(a.y - b.y);
+export const distance = fn(a: ^Point, b: ^Point): i64 {
+    return @abs(i64.from(a.x) - b.x) + @abs(i64.from(a.y) - b.y);
 };` }
 		</code>
 	</pre>
@@ -110,7 +110,7 @@ struct Point {
 };
 
 /// The distance walked along the grid between two points.
-int32_t distance(const Point *a, const Point *b);` }
+int64_t distance(const Point *a, const Point *b);` }
 		</code>
 	</pre>
 	<ul>

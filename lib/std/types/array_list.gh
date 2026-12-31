@@ -104,8 +104,8 @@ pub const ArrayList = fn(comptime T: type): type {
 
         /// Gives up ownership of the elements, as a slice the caller must free with the list's
         /// allocator. Fails only if giving back the unused capacity takes new memory and there is
-        /// none, and then the list is released.
-        pub const into_owned_slice = fn(self): Result([]mut T) {
+        /// none, and then the list is released, so its items can't be ones that must be.
+        pub const into_owned_slice = fn(self): Result([]mut T) where T: !std.MustRelease {
             let mut list = move self;
             let len = list.items.len;
             // Through the pointer, as what is given up no longer borrows from the list
@@ -138,7 +138,7 @@ pub const ArrayList = fn(comptime T: type): type {
         };
 
         /// Turns the list into a `std.Box` of its elements. Fails as `into_owned_slice` does.
-        pub const into_box = fn(self): Result(std.Box([]T)) {
+        pub const into_box = fn(self): Result(std.Box([]T)) where T: !std.MustRelease {
             let allocator = self.allocator;
             return .ok(.from_owned_slice(allocator, (move self).into_owned_slice()?));
         };
@@ -365,6 +365,18 @@ impl(T: type) std.ops.Indexable for ArrayList(T) {
     };
 }
 
+impl(T: type) std.Collect for ArrayList(T) {
+    const Accepts = T;
+
+    pub const begin = fn(allocator: Allocator, expected: usize): std.Result(@This(), AllocError) {
+        return ArrayList(T).with_capacity(allocator, expected);
+    };
+
+    pub const accept = fn(@[invalidates] into: &mut @This(), x: T): std.Result(void, AllocError) {
+        return into.push(move x);
+    };
+}
+
 // Only implement `Clone` when elements are `Clone`; borrowing elements use the
 // inherent `clone` method.
 impl(T: type) std.Clone for ArrayList(T) where T: std.Clone, (clone_.is_item(T)) {}
@@ -402,6 +414,21 @@ test ArrayList "of what must be released is emptied and freed by hand" {
         more.push(.{ .log = &mut ended, .id = 1 }).unwrap();
         more.free_empty();
     }))?;
+    // Nor could giving its memory away, which may fail too
+    testing.expect_equal(
+        @compileErrors({
+            let more: ArrayList(Lease) = .new(testing.allocator);
+            _ = more.into_owned_slice();
+        }),
+        &.{ .unmet_bound },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            let more: ArrayList(Lease) = .new(testing.allocator);
+            _ = more.into_box();
+        }),
+        &.{ .unmet_bound },
+    )?;
 }
 
 /// A type that holds a list of its own kind
@@ -490,6 +517,28 @@ test ArrayList "gives up a slice that outlives it" {
     let owned = squares(allocator, 4)?;
     defer allocator.free(owned);
     testing.expect_equal(owned, &.{ 0, 1, 4, 9 })?;
+}
+
+test ArrayList "releases its items when a slice of them can't be made" {
+    let mut dropped: u32 = 0;
+    // The list's own memory is had, and neither shrinking it nor making more
+    let mut state: testing.FailingAllocator(.{
+        .fail_index = .some(1),
+        .resize_fail_index = .some(0),
+    }) = .new(testing.allocator);
+    let mut list: ArrayList(Counted) = .with_capacity(state.allocator(), 8)?;
+    list.push(.{ .dropped = ^mut dropped })?;
+    list.push(.{ .dropped = ^mut dropped })?;
+    testing.expect_equal(testing.expect_err(list.into_box())?, .out_of_memory)?;
+    testing.expect_equal(dropped, 2)?;
+}
+
+@[testing] const Counted = struct { dropped: ^mut u32 };
+
+@[testing] impl std.Drop for Counted {
+    pub const drop = fn(&mut self): void {
+        *self.dropped += 1;
+    };
 }
 
 test ArrayList "push and pop" {

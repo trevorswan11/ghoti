@@ -392,4 +392,185 @@ pub const bad = fn(): i32 {{
     CHECK(errors("items(xs)") == std::vector{error::BORROW_OUTLIVED});
 }
 
+TEST_CASE("An alias read for its regions may choose, call itself, or name its own type") {
+    const auto source{GENERATE(as<std::string_view>{},
+                               // Which `return` is taken isn't known where the signature is read
+                               R"(
+const Out = fn(comptime T: type, comptime E: type): type { return struct { v: T, e: E }; };
+const P = fn(comptime A: type, comptime B: type, comptime flip: bool): type {
+    if (flip) { return Out(B, A); }
+    return Out(A, B);
+};
+const mk = fn(a: []i32, b: []'static i32): P([]i32, []'static i32, true) {
+    return .{ .v = b, .e = a };
+};
+pub const go = fn(xs: []i32): i32 { return mk(xs, &.{ 1 }).v[0]; };
+)",
+                               R"(
+const Pair = fn(comptime A: type, comptime B: type): type { return struct { a: A, b: B }; };
+const Nest = fn(comptime T: type, comptime n: usize): type {
+    if (n == 0) { return Pair(T, u8); }
+    return Nest(T, n - 1);
+};
+const mk = fn(v: []i32): Nest([]i32, 2) { return .{ .a = v, .b = 0 }; };
+pub const go = fn(xs: []i32): i32 { return mk(xs).a[0]; };
+)",
+                               // A region of the alias itself is left out like any other
+                               R"(
+const View = fn<'v>(comptime T: type): type { return struct { s: []'v T }; };
+const Res = fn<'a>(comptime T: type): type { return View<'a>(T); };
+const mk = fn(v: []i32): Res(i32) { return .{ .s = v }; };
+pub const go = fn(xs: []i32): i32 { return mk(xs).s[0]; };
+)",
+                               R"(
+const Out = fn(comptime T: type, comptime E: type): type { return struct { v: T, e: E }; };
+const B = struct<'p> { s: []'p i32,
+    const Res = fn(comptime T: type): type { return Out(T, B); };
+    pub const get = fn(&self, n: i32): Res(i32) { return .{ .v = n, .e = .{ .s = self.s } }; };
+};
+pub const go = fn(xs: []i32): i32 {
+    let r = blk: { let b: B = .{ .s = xs }; break :blk b.get(1); };
+    return r.e.s[0];
+};
+)")};
+    CAPTURE(source);
+    CHECK(raised(source).empty());
+}
+
+TEST_CASE("A closure gives what it is given, whatever else it captured") {
+    CHECK(raised(R"(
+const Row = struct { id: i32 };
+const over = fn(rows: []Row, f: auto): builtin.Option(&Row) {
+    for (rows) |&row| { if (f(row)) |found| return .some(found); }
+    return .none;
+};
+pub const go = fn(rows: []Row, k: i32): i32 {
+    let found = over(rows, fn(r: &Row): builtin.Option(&Row) |k| {
+        return if (r.id == k) .some(r) else .none;
+    });
+    return if (found) |r| r.id else 0;
+};
+)")
+              .empty());
+}
+
+TEST_CASE("Two `auto` parameters share what they hold of one type") {
+    constexpr std::string_view KEEPS{R"(
+const Out = fn(comptime T: type): type { return struct { v: T, n: usize = 0 }; };
+const One = fn(comptime T: type): type { return struct { x: T }; };
+const put = fn(from: auto, into: &mut auto): void { into.v = from.x; };
+)"};
+    CHECK(raised(fmt::format("{}{}", KEEPS, R"(
+pub const go = fn(s: []i32): i32 {
+    let mut out: Out([]i32) = .{ .v = s };
+    let one: One([]i32) = .{ .x = s };
+    put(one, &mut out);
+    return out.v[0];
+};
+)"))
+              .empty());
+    // So the caller sees what may be there
+    CHECK(raised(fmt::format("{}{}", KEEPS, R"(
+pub const go = fn(s: []i32): i32 {
+    let mut out: Out([]i32) = .{ .v = s };
+    {
+        let xs = [_]i32{ 1 };
+        let one: One([]i32) = .{ .x = xs[..] };
+        put(one, &mut out);
+    }
+    return out.v[0];
+};
+)")) == std::vector{sema::error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("A field whose type is computed from a type argument holds what that one does") {
+    constexpr std::string_view WALKS{R"(
+const Walk = fn<'r>(comptime R: type): type where R: 'r {
+    const T = @typeInfo(R).reference.child;
+    return struct {
+        rest: []'r T,
+        pub const next = fn(&mut self): builtin.Option(&'r T) {
+            return if (self.rest.len > 0) .some(&self.rest[0]) else .none;
+        };
+    };
+};
+)"};
+    const auto [body, outlives]{GENERATE(table<std::string_view, bool>({
+        // The items are of `xs`, though what they borrow isn't
+        {"let r = blk: { let xs = [_][]i32{ s }; let mut w: Walk(&[]i32) = .{ .rest = xs[..] }; "
+         "break :blk *w.next().unwrap(); };",
+         false},
+        {"let r = blk: { let n = [_]i32{ 1 }; let xs = [_][]i32{ n[..] }; "
+         "let mut w: Walk(&[]i32) = .{ .rest = xs[..] }; break :blk *w.next().unwrap(); };",
+         true},
+    }))};
+    CAPTURE(body);
+    const auto found{raised(
+        fmt::format("{}pub const go = fn(s: []i32): i32 {{ {} return r[0]; }};\n", WALKS, body))};
+    CHECK(found ==
+          (outlives ? std::vector{sema::error::BORROW_OUTLIVED} : std::vector<sema::error>{}));
+}
+
+TEST_CASE("What a closure captured by value goes when the closure does") {
+    const auto [declared, body, gone]{GENERATE(table<std::string_view, std::string_view, bool>({
+        {"const dig = fn(): &i32 { let n = 5i32; let f = fn(): &i32 |n| { return &n; }; "
+         "return f(); };",
+         "return *dig();",
+         true},
+        {"const run = fn(f: impl Fn(): &i32): &i32 { return f(); };",
+         "let n = 5i32; return *run(fn(): &i32 |n| { return &n; });",
+         true},
+        {"",
+         "let r = blk: { let xs = [_]i32{ 5 }; let f = fn(): []i32 |xs| { return xs[..]; }; "
+         "break :blk f(); }; return r[0];",
+         true},
+        // Here it is still there, or was borrowed from further out
+        {"", "let n = 5i32; let f = fn(): &i32 |n| { return &n; }; return *f();", false},
+        {"",
+         "let n = 5i32; let r = blk: { let f = fn(): &i32 |&n| { return &n; }; break :blk f(); }; "
+         "return *r;",
+         false},
+    }))};
+    CAPTURE(declared, body);
+    const auto found{
+        raised(fmt::format("{}\npub const main = fn(): i32 {{ {} }};\n", declared, body))};
+    CHECK(found.empty() != gone);
+}
+
+TEST_CASE("A function known only by its type may swap what it is given") {
+    constexpr std::string_view SWAPS{R"(
+const Two = struct<'a, 'b> { a: &'a i32, b: &'b i32 };
+const sw = fn<'x>(t: Two<'x, 'x>): Two<'x, 'x> { return .{ .a = t.b, .b = t.a }; };
+const Held = struct { g: fn(t: Two): Two };
+)"};
+    const auto [declared, called, run]{
+        GENERATE(table<std::string_view, std::string_view, std::string_view>({
+            {"g: auto", "g(t)", "let g: fn(t: Two): Two = sw; return run(g);"},
+            {"g: dyn Fn(t: Two): Two", "g(t)", "return run(sw);"},
+            {"h: Held", "(h.g)(t)", "return run(.{ .g = sw });"},
+        }))};
+    CAPTURE(declared);
+    CHECK(raised(fmt::format(
+              "{}const run = fn({}): i32 {{ let o = 1i32; let r = blk: {{ let n = 2i32; "
+              "let t: Two = .{{ .a = &o, .b = &n }}; let u = {}; break :blk u.a; }}; "
+              "return *r; }};\npub const main = fn(): i32 {{ {} }};\n",
+              SWAPS,
+              declared,
+              called,
+              run)) == std::vector{sema::error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("A function known only by its type gives back what a reference led to as it was") {
+    CHECK(raised(R"(
+const Row = struct<'r> { name: []'r i32, n: i32 };
+const same = fn(r: &Row): &Row { return r; };
+const run = fn(f: auto, xs: []i32): i32 {
+    let name = blk: { let row: Row = .{ .name = xs, .n = 1 }; break :blk f(&row).name; };
+    return name[0];
+};
+pub const main = fn(): i32 { let g: fn(r: &Row): &Row = same; return run(g, &.{ 7 }); };
+)")
+              .empty());
+}
+
 } // namespace ghoti::tests

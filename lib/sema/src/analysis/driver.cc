@@ -1109,7 +1109,7 @@ auto compilation::infer_return(instance& fn, const unit& caller, const source& u
                       sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
                       fmt::format("'{}' calls itself with the same arguments, so its return type "
                                   "must be written out instead of inferred",
-                                  fn.source_name));
+                                  fn.source_name.empty() ? fn.symbol : fn.source_name));
     }
 
     const auto analyzed{analyze_body(fn)};

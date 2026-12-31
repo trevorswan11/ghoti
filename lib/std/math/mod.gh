@@ -271,10 +271,17 @@ test order {
 /// Order: `-NaN < -inf < negatives < -0.0 < +0.0 < positives < +inf < +NaN`. References compare what
 /// they refer to, so `it.min_by(std.math.total_cmp)` works.
 pub const total_cmp = fn(a: auto, b: auto): Order {
+    if comptime (@typeInfo(@TypeOf(a)) == .reference) return total_cmp(*a, b);
+    if comptime (@typeInfo(@TypeOf(b)) == .reference) return total_cmp(a, *b);
     const Peer = @TypeOf(a, b);
-    if comptime (@typeInfo(Peer) == .reference) return total_cmp(*a, *b);
     // Default untyped float literals to `f64`.
     const F = if comptime (Peer == comptime_float) f64 else Peer;
+    if comptime (!std.meta.is_float(F)) {
+        @compileError(
+            "`total_cmp` orders floats, not '" ++ @typeName(F) ++
+                "'; `std.math.order` orders other numbers",
+        );
+    }
     let key_a = total_key(@as(F, a));
     let key_b = total_key(@as(F, b));
     if (key_a < key_b) return .lt;
@@ -295,6 +302,11 @@ test total_cmp "orders every float, NaNs included" {
     testing.expect_equal(total_cmp(not_a_number, not_a_number), .eq)?;
     testing.expect_equal(total_cmp(-not_a_number, -infinity), .lt)?;
     testing.expect_equal(total_cmp(@as(f32, 2.5), 2.5), .eq)?;
+    let narrow: f32 = 1.0;
+    testing.expect_equal(total_cmp(&narrow, &infinity), .lt)?;
+    testing.expect(!@compiles({
+        _ = total_cmp(1i32, 2i32);
+    }))?;
 }
 
 /// Returns a less-than comparator for sorting floats by IEEE 754 total order,
@@ -522,9 +534,11 @@ test floor_power_of_two {
 /// Result is a type with 1 more bit than the input type.
 pub const ceil_power_of_two_promote = fn(
     value: auto,
-): @Int(.unsigned, std.meta.bits_of(@TypeOf(value)) + 1) {
+): @Int(
+    .unsigned,
+    std.meta.bits_of(@TypeOf(value)) + 1
+) where (std.meta.is_int(@TypeOf(value)) and !std.meta.is_signed(@TypeOf(value))) {
     const T = @TypeOf(value);
-    comptime @assert(!std.meta.is_signed(T));
     @assert(value != 0);
     const bits = std.meta.bits_of(T);
     return @as(@Int(.unsigned, bits + 1), 1) << @intCast(bits - @clz(value - 1));

@@ -1262,7 +1262,10 @@ auto iteration::run_for(inst_id                  inst,
         if (!unrolled && value.type && !elem) {
             return stdx::err{not_iterable(*value.type, at, src)};
         }
-        if ((!agg && !text) || !elem) {
+        // Nothing was ever written to an array of no items
+        const auto array{value.type ? value.type->get_data().as_opt<types::array>() : stdx::none};
+        const bool none{!agg && !text && array && array->len == 0};
+        if ((!agg && !text && !none) || !elem) {
             return not_static("iterable must be a compile-time-known array/slice value");
         }
 
@@ -1273,7 +1276,7 @@ auto iteration::run_for(inst_id                  inst,
                 values.elements.emplace_back(operand{
                     intern_int(pool, big_int{static_cast<u128>(static_cast<u8>(byte))}, *elem)});
             }
-        } else {
+        } else if (agg) {
             for (const auto element : agg->elements) {
                 values.elements.emplace_back(
                     operand{element.value_or(pool.intern(ip::undefined_value{}, *elem))});

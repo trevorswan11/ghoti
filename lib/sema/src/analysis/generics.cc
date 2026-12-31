@@ -72,6 +72,9 @@ namespace ghoti::sema::analysis {
 
 namespace {
 
+// How many `comptime` defaults may be evaluated for calls of one another
+constexpr usize MAX_DEFAULT_DEPTH{64};
+
 // How many instances of itself a generic may make for each level of the recursion limit
 constexpr usize SELF_MADE_PER_DEPTH{16};
 constexpr u64   CTOR_PATTERN_MARKER{0x63746f725f706174}; // a `Ctor(auto)` pattern's key
@@ -820,13 +823,30 @@ auto analyzer::inferred_type(const operand& arg) -> types::type& {
     return type;
 }
 
+auto analyzer::default_of(analyzer& sig, gsl::span<const inst_id> fallback, const source& src)
+    -> result<operand> {
+    // One that leaves itself off the call it makes never ends
+    if (comp_.default_depth() >= MAX_DEFAULT_DEPTH) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
+                            "This default makes a call that leaves the same default off, without "
+                            "end");
+    }
+    ++comp_.default_depth();
+    const auto left{gsl::finally([&] { --comp_.default_depth(); })};
+    return sig.eval_comptime(fallback);
+}
+
 auto analyzer::note_default(types::type&             type,
                             const unit&              owner,
                             std::string_view         param,
+                            usize                    at,
                             gsl::span<const inst_id> fallback) -> void {
     defaulted_types_.emplace_back(defaulted_type{
         .type  = &type,
         .param = param,
+        .at    = at,
         .note  = comp_.located_note(owner,
                                     owner.uir->src_of(fallback.back()),
                                     fmt::format("`{}` is '{}' here by its default",
@@ -914,6 +934,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     generic_binding binding{.key = {.fn = &g, .args = {}}};
     // The mutability that the argument of a `&mut? auto` has
     stdx::option<types::mut::mutability_modifiers> settled_mut;
+    bool                                           settled_const{false};
     const auto                                     defaulted_before{defaulted_types_.size()};
     const auto                                     hold{[&](std::vector<held_bound> held) {
         binding.bounds.insert(binding.bounds.end(), held.begin(), held.end());
@@ -1046,14 +1067,25 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         const bool defaulted{i >= args.size() || args[i].left_off};
         bool       runs{defaulted && (param_flags & flags::PARAM_COMPTIME) == 0 &&
                         !is_literal_default(m, fallback)};
+        // What is wrong with a default is so for this call, which left it off
+        const auto wrong{comp_.diagnostic_count()};
+        const auto blamed{[&](auto&& made) {
+            if (!made) {
+                comp_.note_last_error(
+                    wrong,
+                    comp_.located_note(
+                        u_, src, fmt::format("`{}` is left to its default here", param_name)));
+            }
+            return std::forward<decltype(made)>(made);
+        }};
         const auto shown{runs ? stdx::option<types::type&>{*TRY(
-                                    sig.default_type(type_body, fallback, param_src))}
+                                    blamed(sig.default_type(type_body, fallback, param_src)))}
                               : stdx::none};
         // One that no run-time value has is bound to its value, as a written one is
         if (shown && types::only_at_comptime(*shown)) { runs = false; }
         operand arg{!defaulted ? args[i].value
                     : runs     ? operand{gir::value{gir::local_id{}, *shown}}
-                               : TRY(sig.eval_comptime(fallback))};
+                               : TRY(blamed(default_of(sig, fallback, src)))};
         if (defaulted) { binding.picked.emplace_back(i, arg); }
         const auto                 written{defaulted ? stdx::none : args[i].written};
         const bool                 is_auto{written_type(m, type_body) == well_known::auto_type ||
@@ -1062,9 +1094,16 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         if (!is_auto) { declared.emplace(*TRY(sig.pattern_type(type_body, param_src))); }
 
         // An `auto` says nothing of a call that waits for its type, which its defaults then give
-        if (const auto cast{arg.as_opt<cast_ref>()};
-            cast && cast->waiting && (is_auto || (declared && holds_auto(*declared)))) {
-            arg = TRY(cast_target_inferred(*cast, stdx::none));
+        // A pattern gives a `.tag(x)` its type itself
+        const auto of_tags{[&](this const auto& self, const operand& op) -> bool {
+            const auto merged{op.as_opt<merge_ref>()};
+            return merged ? std::ranges::any_of(
+                                merges_[merged->index].arrivals, self, &incoming::value)
+                          : op.is<implicit_call>() || op.is<implicit_unwrap>();
+        }};
+        if ((is_auto || (declared && holds_auto(*declared) && !of_tags(arg))) &&
+            waits_within(arg)) {
+            arg = TRY(settled(arg, src, written ? as_inst(*written) : stdx::none));
             binding.picked.emplace_back(i, arg);
         }
 
@@ -1162,7 +1201,17 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 }
             }
             if (defaulted && comp_.constants().is_type(index)) {
-                note_default(comp_.constants().type_at(index), *g.owner, param_name, fallback);
+                const auto self{(record_reader{m, m.data_of(params.front()).pl.extra}
+                                     .skip_str()
+                                     .skip_body()
+                                     .skip_body()
+                                     .u32_field() &
+                                 flags::PARAM_SELF) != 0};
+                note_default(comp_.constants().type_at(index),
+                             *g.owner,
+                             param_name,
+                             i - (self ? 1 : 0),
+                             fallback);
             }
             sig.bind(param, operand{index});
             binding.key.args.emplace_back(index);
@@ -1223,7 +1272,11 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                    : declared ? *TRY(matched_type(*declared, arg, src))
                               : inferred_type(arg)};
         if (declared && declared->is_poly() && holds_auto(*declared)) {
-            settled_mut.emplace(type.get_key().get_mut());
+            // Only as writable as the least writable of them
+            if (!settled_mut || type.is_constant()) {
+                settled_mut.emplace(type.get_key().get_mut());
+                settled_const = type.is_constant();
+            }
         }
 
         for (const auto& bound : bounds) {
@@ -1316,6 +1369,10 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     const auto left{gsl::finally([&] { comp_.leave_return_type(); })};
     auto&      returned{*TRY(sig.signature_type(ret, m.src_of(g.func)))};
     binding.infers_return = returned.get_data().is<types::ctor_pattern>();
+    // One whose type is written has its say where the call is
+    const bool asks{std::ranges::any_of(
+        binding.slots, [](const auto slot) { return slot->is_poly() && !holds_auto(*slot); })};
+    if (asks && !settled_const) { settled_mut.reset(); }
     // What a `&mut? auto` was given settles `mut?` for the whole instance
     binding.return_type.emplace(settled_mut ? *TRY(with_mutability(returned, *settled_mut, src))
                                             : returned);
@@ -1706,8 +1763,15 @@ auto analyzer::call_generic(generic_fn&                     g,
     const bool runs{left_off && !known && fills_defaults(m, g.func, args.size())};
     const bool settled{known || runs};
     const auto listed_first{args.size()};
-    if (settled && asks_its_place(m, g.func, args.size())) {
-        default_place_.emplace(TRY(entry{*this}.call_location(src)));
+    const auto omitted{std::ranges::find_if(args, &call_arg::left_off) - args.begin()};
+    if ((settled || std::cmp_less(omitted, args.size())) &&
+        asks_its_place(m, g.func, static_cast<usize>(omitted), true)) {
+        // One known at compile time is told the place as a value it can read then
+        const auto known_place{[&]() -> result<operand> {
+            const auto scope{comptime_scope()};
+            return entry{*this}.call_location(src);
+        }};
+        default_place_.emplace(TRY(known_place()));
     }
     if (!settled && (has_pack ? args.size() + 1 < param_count : args.size() != param_count)) {
         TRY(left_out{*this}.check_partly_written(g, args, has_self, callee_src));
@@ -1873,6 +1937,15 @@ auto analyzer::matched_type(types::type& declared, const operand& arg, const sou
             }
             want = element_of(*want);
             have = element_of(*have);
+        }
+        if (is_untyped_literal(arg)) {
+            return comp_.report(
+                u_,
+                src,
+                sema::error::TYPE_MISMATCH,
+                fmt::format("A literal has no type of its own for '{}' to take; write "
+                            "it, as in `&[_]T{{ ... }}`",
+                            comp_.ctx().type_display_name(declared)));
         }
         return comp_.report(
             u_,

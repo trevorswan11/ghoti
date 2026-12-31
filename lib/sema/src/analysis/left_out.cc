@@ -189,6 +189,31 @@ auto left_out::too_few(generic_fn& g, usize written, usize lacking, const source
                     names[lacking]));
 }
 
+auto left_out::keep_made(inst_id inst, operand result) -> analysis::result<operand> {
+    for (const auto body : a_.running_ | std::views::reverse) {
+        const auto at{std::ranges::find(body, inst)};
+        if (at == body.end()) { continue; }
+        result = TRY(drops{a_}.keep_unused(body, static_cast<usize>(at - body.begin()), result));
+        // A condition's temporaries ended already, handing what it gave to what tests it
+        const bool handed_on{std::any_of(at + 1, body.end(), [&](inst_id next) {
+            if (a_.mod().tag_of(next) != tag::drop_temps || !a_.values_.contains(next)) {
+                return false;
+            }
+            auto rec{a_.record(next)};
+            rec.skip_ref();
+            const auto carried{rec.refs_field()};
+            const auto bits{rec.u32_field()};
+            return (bits & flags::TEMPS_END) != 0 && (bits & flags::TEMPS_KEPT) == 0 &&
+                   std::ranges::contains(carried, inst_ref(inst));
+        })};
+        if (handed_on && !a_.temp_scopes_.empty()) {
+            std::erase(a_.temp_scopes_.back().made, inst);
+        }
+        break;
+    }
+    return result;
+}
+
 auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, const source& src)
     -> result<operand> {
     auto        w{a_.waiting_calls_[*cast.waiting]};
@@ -292,29 +317,7 @@ auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, 
         made   = inst;
     }
     if (untyped) {
-        // It is kept and dropped as what any other call gives is
-        for (const auto body : a_.running_ | std::views::reverse) {
-            const auto at{std::ranges::find(body, cast.inst)};
-            if (at == body.end()) { continue; }
-            result =
-                TRY(drops{a_}.keep_unused(body, static_cast<usize>(at - body.begin()), result));
-            // A condition's temporaries ended already, handing what it gave to what tests it
-            const bool handed_on{std::any_of(at + 1, body.end(), [&](inst_id next) {
-                if (a_.mod().tag_of(next) != tag::drop_temps || !a_.values_.contains(next)) {
-                    return false;
-                }
-                auto rec{a_.record(next)};
-                rec.skip_ref();
-                const auto carried{rec.refs_field()};
-                const auto bits{rec.u32_field()};
-                return (bits & flags::TEMPS_END) != 0 && (bits & flags::TEMPS_KEPT) == 0 &&
-                       std::ranges::contains(carried, inst_ref(cast.inst));
-            })};
-            if (handed_on && !a_.temp_scopes_.empty()) {
-                std::erase(a_.temp_scopes_.back().made, cast.inst);
-            }
-            break;
-        }
+        result = TRY(keep_made(cast.inst, result));
         if (!a_.comp_.speculating() && !a_.scratch_) {
             a_.values_.insert_or_assign(cast.inst, result);
             a_.waiting_calls_[*cast.waiting].made.emplace(waiting_call::outcome{
@@ -339,7 +342,7 @@ auto left_out::note_settled(inst_id                   call,
     const auto left{a_.left_out_.find(call)};
     const auto node{a_.src_of(call).as_opt<ast::node_id>()};
     // What one instance of a generic settles isn't what the others do
-    const bool shared{a_.fn_ && !a_.fn_->bindings.empty()};
+    const bool shared{a_.is_made_for_types()};
     if (left == a_.left_out_.end() || !node || shared || !a_.comp_.indexing(a_.u_)) { return; }
     auto&      source{*a_.u_.source};
     const auto written{source.ast.get_as_opt<ast::call_expr>(*node)};
@@ -362,23 +365,46 @@ auto left_out::note_settled(inst_id                   call,
         const auto&   pool{a_.comp_.constants()};
         const auto    number{pool.is_type(value) ? stdx::none : int_of(pool, value)};
         settled.emplace_back(sema::index::module_index::settled_parameter{
-            .name  = std::string{p.str_field()},
-            .value = pool.is_type(value) ? a_.comp_.ctx().type_display_name(pool.type_at(value))
-                     : number            ? number->to_string()
-                                         : a_.comp_.mangle_value(value),
+            .name       = std::string{p.str_field()},
+            .value      = number ? number->to_string() : a_.comp_.display_value(value),
             .by_default = place < args.size() && args[place].left_off,
         });
     }
     source.index.note_settled(named.get_index(), std::move(settled));
 }
 
+auto left_out::made_from(ref value) const -> std::vector<inst_id> {
+    std::vector<inst_id> out;
+    auto                 at{as_inst(value)};
+    while (at && !std::ranges::contains(out, *at)) {
+        out.emplace_back(*at);
+        switch (a_.mod().tag_of(*at)) {
+        case tag::load:
+        case tag::move:       at = as_inst(a_.mod().data_of(*at).un.operand); break;
+        case tag::unwrap:
+        case tag::field_call: at = as_inst(*a_.record(*at).ref_field()); break;
+        case tag::let_value:  {
+            auto rec{a_.record(*at)};
+            rec.skip_str().skip_ref();
+            at = as_inst(*rec.ref_field());
+            break;
+        }
+        default: return out;
+        }
+    }
+    return out;
+}
+
 auto left_out::explain_default(const types::type&           from,
                                const types::type&           target,
+                               stdx::option<ref>            value,
                                std::vector<diagnostic_fix>& fixes) const
     -> stdx::option<diagnostic_note> {
+    const auto made_by{value ? made_from(*value) : std::vector<inst_id>{}};
     const auto given{
         std::ranges::find_if(a_.defaulted_types_ | std::views::reverse, [&](const auto& one) {
-            return types::is_same_unqualified(*one.type, from);
+            const bool gave{!value || (one.call && std::ranges::contains(made_by, *one.call))};
+            return gave && types::is_same_unqualified(*one.type, from);
         })};
     if (given == a_.defaulted_types_.rend() || !given->call) { return stdx::none; }
     auto       note{given->note};
@@ -397,12 +423,16 @@ auto left_out::explain_default(const types::type&           from,
             });
         }
     }
-    const auto first{a_.arg_src(a_.src_of(*given->call), 0)};
-    if (first) {
+    // Writing it means writing each before it, so only the first left out can be alone
+    const auto left{a_.left_out_.find(*given->call)};
+    const auto place{left != a_.left_out_.end() ? left->second.second : 0UZ};
+    const auto first{a_.arg_src(a_.src_of(*given->call), place)};
+    if (first && place == given->at) {
         const auto name{a_.comp_.ctx().type_display_name(target)};
         const auto at{a_.comp_.span_of(a_.u_, *first).start};
         fixes.emplace_back(diagnostic_fix{
-            .title = fmt::format("Write `{}` as the first argument", name),
+            .title = place == 0 ? fmt::format("Write `{}` as the first argument", name)
+                                : fmt::format("Write `{}` for `{}`", name, given->param),
             .edits = {fix_edit{.span = {at, at}, .replacement = name + ", "}},
         });
     }
@@ -436,8 +466,8 @@ auto left_out::explain_landing(generic_fn&               g,
     std::vector<std::string> shown;
     for (usize i{receiver}; i < written; ++i) {
         if (i == at) {
-            for (usize k{0}; k < params.size() - written; ++k) {
-                shown.emplace_back(name_of(params[at + k]));
+            for (auto skipped{leading}; skipped != listed.params.end(); ++skipped) {
+                shown.emplace_back(name_of(*skipped));
             }
         }
         const auto arg{a_.arg_src(src, i - receiver)};
@@ -447,11 +477,12 @@ auto left_out::explain_landing(generic_fn&               g,
     }
     if (at < self) { return; }
     a_.comp_.note_last_error(errors,
-                             fmt::format("this argument is for `{}`; written in full, the call is "
-                                         "`{}({})`",
-                                         name_of(params[at]),
-                                         called_name(g),
-                                         fmt::join(shown, ", ")));
+                             {.text = fmt::format("this argument is for `{}`; written in full, the "
+                                                  "call is `{}({})`",
+                                                  name_of(params[at]),
+                                                  called_name(g),
+                                                  fmt::join(shown, ", ")),
+                              .at   = stdx::none});
 }
 
 auto left_out::check_partly_written(generic_fn&               g,
@@ -579,7 +610,7 @@ auto comp::left_out::shape_of(generic_fn& g) -> const result_shape& {
         const auto returned{sig.signature_type(ret, m.src_of(g.func))};
         if (!returned || (*returned)->is_poison()) { return; }
         const auto said{[&](ip::index param) { return mentions(**returned, param); }};
-        // Without defaults, only those up to the first that the result doesn't say can be left out
+        // With no defaults, only those before the first that the result doesn't say may be left out
         const auto lost{std::ranges::find_if_not(leading, said)};
         if (!leading_of(m, g.func).any_defaulted()) { leading.erase(lost, leading.end()); }
         shape.given = static_cast<usize>(std::ranges::count_if(leading, said));

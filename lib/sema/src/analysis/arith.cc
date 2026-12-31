@@ -472,6 +472,22 @@ auto arith::analyze_binary(inst_id inst, tag t) -> result<operand> {
         }
     }
 
+    // A shift has the type of what it shifts, which waits for the one the shift is used as
+    if (info.cls == op_class::SHIFT && a_.waits_within(lhs)) { return cast_ref{inst}; }
+
+    // A comparison says nothing of the type of a call that left it out, so its defaults do
+    if (info.cls == op_class::EQUALITY || info.cls == op_class::ORDERING) {
+        const std::array sides{std::pair{&lhs, d.bin.lhs}, std::pair{&rhs, d.bin.rhs}};
+        for (usize i{0}; i < sides.size(); ++i) {
+            const auto& other{*sides[1 - i].first};
+            const bool  typed{!other.is<cast_ref>() && !a_.is_untyped_literal(other) &&
+                              !types::is_comptime_numeric(a_.type_of(other).get_kind())};
+            if (typed || !a_.waits_within(*sides[i].first)) { continue; }
+            *sides[i].first = TRY(a_.settled(*sides[i].first, src, as_inst(sides[i].second)));
+            break;
+        }
+    }
+
     if (cast_meets(lhs, rhs)) {
         lhs = TRY(a_.coerce_to(lhs, a_.type_of(rhs), src, {.what = use_site::kind::STORE}));
     } else if (cast_meets(rhs, lhs)) {

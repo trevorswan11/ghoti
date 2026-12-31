@@ -403,7 +403,8 @@ auto comp::dyn::root_source() -> mod::module_t& {
     return *c_.units_[c_.inherited_units_]->source;
 }
 
-auto dyn_objects::from_required(types::type& iface, std::string_view name) -> std::string {
+auto dyn_objects::from_required(types::type& iface, std::string_view name, bool alone)
+    -> std::string {
     const auto n{a_.comp_.nominal_of(iface)};
     if (!n) { return {}; }
     for (const auto& required : comp::conformance{a_.comp_}.requirements_for(*n, iface)) {
@@ -411,6 +412,13 @@ auto dyn_objects::from_required(types::type& iface, std::string_view name) -> st
         const auto  is{has.get_data().as_opt<types::interface_t>()};
         if (!is || !std::ranges::contains(is->assoc_type_names, name)) { continue; }
         const auto shown{a_.comp_.ctx().type_display_name(has)};
+        // A `dyn` is of one interface, so another has to say it
+        if (alone) {
+            return fmt::format(" of its own; it is `{0}`'s, which an interface that requires "
+                               "`{0}({1} = ...)` binds",
+                               shown,
+                               name);
+        }
         return fmt::format(" of its own; it is `{}`'s, which `{} + {}({} = ...)` binds",
                            shown,
                            a_.comp_.ctx().type_display_name(iface),
@@ -456,7 +464,7 @@ auto dyn_objects::assoc_bindings(inst_id inst, std::string_view what) -> result<
                                    fmt::format("`{}` has no associated type `{}`{}",
                                                ctx.type_display_name(iface),
                                                name,
-                                               from_required(iface, name)));
+                                               from_required(iface, name, what == "`dyn`")));
         }
     }
 

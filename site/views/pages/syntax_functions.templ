@@ -325,7 +325,7 @@ let c: u16 = parse(s, 16)?;` }
 		</code>
 	</pre>
 	<ul>
-		<li>The return type is read as a pattern: <code>T</code>, <code>[]T</code>, <code>[N]T</code>, <code>^T</code>, <code>{ "Result(T, E)" }</code> and any other type constructor. One that names no such parameter, as <code>usize</code>, gives nothing, so nothing can be left out</li>
+		<li>The return type is read as a pattern: <code>T</code>, <code>[]T</code>, <code>[N]T</code>, <code>^T</code>, <code>{ "Result(T, E)" }</code> and any other type constructor. One that names no such parameter, as <code>usize</code>, gives nothing, so only parameters with defaults can be left out</li>
 		<li>The type comes from where the call is used: a binding, an argument, a return, a field, a branch, arithmetic or a condition. <code>?</code> and <code>!</code> give the type they unwrap to</li>
 		<li>Without defaults, leave out all of them or none, after <code>self</code> in a method: <code>{ "let p: ^mut Node = alloc.create()?;" }</code></li>
 		<li><code>T</code> is exactly the type the call is used as, with no widening. Types never come from the other arguments, which <code>auto</code> is for</li>
@@ -457,7 +457,7 @@ for (&mut g) |v| { sum += v; }   // 0 + 2 + 4 + 6 + 8` }
 			A call evaluated at compile time has restrictions that runtime calls do not
 			<ul>
 				<li>IO must not be performed (reading from/writing to disk, via threading, printing to stdout, etc)</li>
-				<li>Memory can only be allocated with <a href="/doc/syntax/comptime_allocation"><code>std.heap.comptime_allocator</code></a></li>
+				<li>Memory can be allocated, with <a href="/doc/syntax/comptime_allocation"><code>std.heap.comptime_allocator</code></a> or <code>{ "@comptimeAlloc" }</code></li>
 			</ul>
 		</li>
 		<li>A local function can be declared <code>const</code> only if it captures no runtime values; a capturing closure is declared with <code>let</code></li>

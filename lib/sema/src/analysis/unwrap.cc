@@ -194,6 +194,14 @@ auto unwrap::propagation_for(const operand& op, const unwrap_shape& shape, const
                                "the '?' operator can only be used inside a function");
     }
 
+    if (a_.in_default_ || a_.fn_->fills) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::UNWRAP_RETURN_TYPE_MISMATCH,
+                               "'?' in a default would return from the function before it starts; "
+                               "unwrap it with `!` or `unwrap_or`, or have the caller pass it");
+    }
+
     if (a_.fn_->infers_return) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -299,7 +307,7 @@ auto unwrap::analyze_unwrap(inst_id inst) -> result<operand> {
     if (const auto cast{op.as_opt<cast_ref>()}; cast && cast->waiting) {
         return cast_ref{.inst = inst, .waiting = cast->waiting};
     }
-    return unwrap_value(inst, op);
+    return unwrap_value(inst, TRY(a_.settled(op, src, as_inst(operand_ref))));
 }
 
 auto unwrap::unwrap_value(inst_id inst, const operand& op) -> result<operand> {
@@ -438,8 +446,10 @@ auto unwrap::comptime_flow(ref                 operand_ref,
             const auto name{rec.str_field()};
             const auto field{TRY(a_.field_ptr(*inst, object, name, false, src))};
             if (const auto held{field.as_opt<comptime_place>()}) {
-                place    = *held;
-                is_const = !TRY(a_.writable_place(object, field, src));
+                place = *held;
+                const auto through{a_.type_held(object)};
+                is_const = (through && types::pointee_of(*through) && through->is_constant()) ||
+                           !TRY(a_.writable_place(object, field, src));
             }
         }
     }
@@ -658,14 +668,15 @@ auto unwrap::analyze_unwrap_branch(inst_id inst) -> result<operand> {
     }};
     const auto resolved{TRY([&] -> result<operand> {
         if (!node.comptime_condition) { return a_.resolve_value(cond_ref, src); }
-        auto known{[&] {
+        auto known{[&] -> result<operand> {
             const auto scope{a_.comptime_scope()};
-            return a_.reevaluate(cond_ref, cond_src.value_or(src));
+            const auto value{TRY(a_.reevaluate(cond_ref, cond_src.value_or(src)))};
+            return a_.settled(value, cond_src.value_or(src), as_inst(cond_ref));
         }()};
         if (!known && known.error() == stop::RUNTIME) { return not_known(); }
         return known;
     }())};
-    const auto op{TRY(a_.settled(resolved, cond_src.value_or(src)))};
+    const auto op{TRY(a_.settled(resolved, cond_src.value_or(src), as_inst(cond_ref)))};
     const auto shape{TRY(capture_shape(op, node.else_capture, "if", cond_src.value_or(src), src))};
     const auto flow{TRY([&] -> result<flow_result> {
         if (!node.comptime_condition) { return emit_flow(cond_ref, op, shape, src); }

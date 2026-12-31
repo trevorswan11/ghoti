@@ -525,7 +525,9 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
         target.get_kind() == types::type_kind::REFERENCE &&
         types::pointee_of(target)->get_kind() != types::type_kind::REFERENCE &&
         (target.is_constant() || !from.is_constant())) {
-        return coerce(TRY(read_through_reference(op, src)), target, src);
+        // One known only as `undefined` leads to nothing that could be read
+        const auto read{TRY(read_through_reference(op, src))};
+        if (!types::is_same_unqualified(type_of(read), from)) { return coerce(read, target, src); }
     }
 
     // A compile-time reference used as a value is what it refers to
@@ -1427,7 +1429,7 @@ auto analyzer::coerce_to(const operand&  op,
     if (auto through{index_through_fix(from, target, site)}) {
         fixes.emplace_back(std::move(*through));
     }
-    const auto by_default{left_out{*this}.explain_default(from, target, fixes)};
+    const auto by_default{left_out{*this}.explain_default(from, target, site.from, fixes)};
     switch (site.what) {
     case use_site::kind::STORE:
         return comp_.report(u_,
@@ -1555,8 +1557,37 @@ auto analyzer::waits_for_type(const operand& op) -> bool {
     return (cast && cast->waiting) || op.is<implicit_call>() || op.is<implicit_unwrap>();
 }
 
-auto analyzer::settled(const operand& op, const source& src) -> result<operand> {
-    if (!waits_for_type(op)) { return op; }
+auto analyzer::waits_within(const operand& op) const -> bool {
+    if (waits_for_type(op)) { return true; }
+    if (const auto m{op.as_opt<merge_ref>()}) {
+        return std::ranges::any_of(merges_[m->index].arrivals,
+                                   [&](const incoming& a) { return waits_within(a.value); });
+    }
+    const auto cast{op.as_opt<cast_ref>()};
+    if (!cast || mod().tag_of(cast->inst) == tag::builtin) { return false; }
+    bool waits{false};
+    uir::each_operand(
+        mod(),
+        cast->inst,
+        [&](ref r) {
+            const auto from{as_inst(r)};
+            const auto held{from ? values_.find(*from) : values_.end()};
+            waits = waits || (held != values_.end() && waits_within(held->second));
+        },
+        [](auto) {});
+    return waits;
+}
+
+auto analyzer::settled(const operand& op, const source& src, const stdx::option<inst_id>& from)
+    -> result<operand> {
+    if (!waits_for_type(op)) {
+        if (!waits_within(op)) { return op; }
+        auto made{TRY(concrete(op, src))};
+        if (!from || !op.is<merge_ref>()) { return made; }
+        auto kept{TRY(left_out{*this}.keep_made(*from, made))};
+        values_.insert_or_assign(*from, kept);
+        return kept;
+    }
     // Its defaults may say what the use doesn't, and else this reports what is missing
     if (op.is<cast_ref>()) { return concrete(op, src); }
     return comp_.report(u_,
@@ -1599,9 +1630,12 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
     if (const auto m{op.as_opt<merge_ref>()}) {
         // A lone untyped arrival, like a block breaking out a range, is that value
         const auto& arrivals{merges_[m->index].arrivals};
-        // Branches that all wait for a type take what the first one's defaults give
-        if (const auto cast{arrivals.front().value.as_opt<cast_ref>()}; cast && cast->waiting) {
-            const auto first{TRY(settle_arrival(*m, src))};
+        // Branches that wait for a type take what the first one's defaults give
+        const auto waits{std::ranges::find_if(
+            arrivals, [&](const incoming& a) { return waits_within(a.value); })};
+        if (waits != arrivals.end()) {
+            const auto first{
+                TRY(settle_arrival(*m, static_cast<usize>(waits - arrivals.begin()), src))};
             return operand{TRY(materialize_merge(*m, type_of(first), src))};
         }
         if (arrivals.size() == 1 && is_untyped_literal(arrivals.front().value)) {
@@ -1834,9 +1868,9 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
                         "A module, a generic function or a type has no runtime value");
 }
 
-auto analyzer::settle_arrival(merge_ref m, const source& src) -> result<operand> {
+auto analyzer::settle_arrival(merge_ref m, usize at, const source& src) -> result<operand> {
     TRY(require_runtime(src));
-    const auto arrival{merges_[m.index].arrivals.front()};
+    const auto arrival{merges_[m.index].arrivals[at]};
     const auto here{builder_.get_segment()};
     const bool was_splicing{builder_.is_splicing()};
     const auto back{gsl::finally([&] {
@@ -1847,9 +1881,11 @@ auto analyzer::settle_arrival(merge_ref m, const source& src) -> result<operand>
     // The call is made in its own branch, and only once
     builder_.set_segment(*gir_fn_->get_segment(arrival.seg));
     builder_.set_splice(true);
-    const auto made{TRY(concrete(arrival.value, arrival.src))};
+    auto made{TRY(concrete(arrival.value, arrival.src))};
     shift_merge_jump(arrival.seg);
-    merges_[m.index].arrivals.front().value = made;
+    auto& settled{merges_[m.index].arrivals[at]};
+    settled.value = made;
+    settled.seg   = builder_.get_segment()->get_id();
     return made;
 }
 

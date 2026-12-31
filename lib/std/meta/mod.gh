@@ -232,12 +232,14 @@ test is_number "and what it is made of tell numbers from the rest" {
     comptime testing.expect(bits_of(u24) == 24 and bits_of(f80) == 80)?;
 }
 
-/// Whether `T` declares a public function `name`.
+/// Whether `T` has a public function `name`, of its own or by an impl.
 pub const has_method = fn(comptime T: type, comptime name: []u8): bool {
     if comptime (!@compiles({
         _ = @field(T, name);
     })) return false;
-    return @typeInfo(@TypeOf(@field(T, name))) == .function;
+    // Several impls may each give one, which has a type only once it is called
+    const Member = @TypeOf(@field(T, name));
+    return Member == auto or @typeInfo(Member) == .function;
 };
 
 const field_count = fn(comptime T: type): usize {
@@ -295,7 +297,7 @@ pub const Field = fn(comptime T: type, comptime at: usize): type {
 ///
 /// ```ghoti
 /// unroll for (std.meta.fields(T)) |f| {
-///     std.io.println("{}: {?}", f.name, f.get(&value))?;
+///     std.io.println("{}: {:?}", f.name, f.get(&value))?;
 /// }
 /// ```
 pub const fields = fn(comptime T: type): [field_count(T)]type {
@@ -380,10 +382,41 @@ test active "visits the variant that is there" {
     testing.expect_equal(any.square, 4.0)?;
 }
 
+test fields "of a type without any walk nothing" {
+    let mut walked: usize = 0;
+    unroll for (fields(struct {})) |_| {
+        walked += 1;
+    }
+    testing.expect_equal(walked, 0)?;
+}
+
+@[testing] const Counted = struct {
+    n: i32,
+
+    pub const LIMIT = 3;
+};
+
+@[testing] impl std.cmp.PartialEquatable for Counted {}
+
+@[testing] impl std.From(u8) for Counted {
+    pub const from = fn(x: u8): Counted {
+        return .{ .n = x };
+    };
+}
+
+@[testing] impl std.From(bool) for Counted {
+    pub const from = fn(x: bool): Counted {
+        return .{ .n = @intFromBool(x) };
+    };
+}
+
 test field_names "and has_method ask about a type" {
     const names = field_names(Shape);
     testing.expect_equal(names[1], "named")?;
     testing.expect_equal(field_names(enum { a, bc })[1], "bc")?;
     testing.expect_equal(field_names(struct {}).len, 0)?;
     comptime testing.expect(has_method(Shape, "sides") and !has_method(Shape, "area"))?;
+    // By one impl, by several, and a constant, which is no method
+    comptime testing.expect(has_method(Counted, "eq") and has_method(Counted, "from"))?;
+    comptime testing.expect(!has_method(Counted, "LIMIT"))?;
 }

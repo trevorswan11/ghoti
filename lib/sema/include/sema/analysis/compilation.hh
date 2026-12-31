@@ -4,7 +4,6 @@
 #include <array>
 #include <atomic>
 #include <functional>
-#include <map>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -631,6 +630,10 @@ class compilation {
     call_comptime(const unit& caller, const source& src, instance& fn, std::vector<ip::index> args)
         -> result<operand>;
     [[nodiscard]] auto limits() noexcept -> eval_limits& { return limits_; }
+    // How many `comptime` defaults are being evaluated, each for a call of the one before
+    [[nodiscard]] auto default_depth() noexcept -> usize& { return default_depth_; }
+    // How much of the last `@compileError` is the name of the function it is in
+    [[nodiscard]] auto compile_error_prefix() noexcept -> usize& { return compile_error_prefix_; }
 
     // Comptime memory
     [[nodiscard]] auto new_alloc(const comptime_alloc& alloc) -> comptime_place;
@@ -787,10 +790,10 @@ class compilation {
     // Takes back what was reported since `s`, giving the text of a `@compileError` if that is all
     [[nodiscard]] auto take_compile_error(const speculation& s) -> stdx::option<std::string>;
     // Adds to the last error, which was reported since there were `before` of them
-    auto note_last_error(usize before, std::string text) -> void {
+    auto note_last_error(usize before, diagnostic_note note) -> void {
         if (diagnostics_.size() <= before) { return; }
         auto last{diagnostics_.split_off(diagnostics_.size() - 1)[0]};
-        last.with_note(std::move(text));
+        last.with_note(std::move(note.text), std::move(note.at));
         diagnostics_.emplace_back(std::move(last));
     }
     // Every report made, a repeat of an earlier one included
@@ -1107,9 +1110,9 @@ class compilation {
     ankerl::unordered_dense::map<instance_key, gsl::not_null<instance*>, instance_key_hash>
                                                                         instances_by_key_;
     ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>> instances_by_symbol_;
-    // The function that runs the defaults a call leaves off, by its target and what it gives
-    ankerl::unordered_dense::map<const instance*,
-                                 std::vector<std::pair<usize, gsl::not_null<instance*>>>>
+    // The functions that run the defaults a call leaves off, by their target
+    ankerl::unordered_dense::map<gsl::not_null<const instance*>,
+                                 std::vector<gsl::not_null<instance*>>>
                                               default_helpers_;
     std::vector<gsl::not_null<instance*>>     queue_;
     gir::module_t                             gir_;
@@ -1257,6 +1260,8 @@ class compilation {
     std::vector<gsl::not_null<const impl_entry*>>                  broken_order_;
     usize                                                          reports_{0};
     usize                                                          compile_errors_reached_{0};
+    usize                                                          default_depth_{0};
+    usize                                                          compile_error_prefix_{0};
     bool                                                           unreadable_{false};
     std::vector<gsl::not_null<const instance*>>                    bodies_;
     u32                                                            tests_{0};

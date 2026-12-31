@@ -43,7 +43,8 @@ namespace {
 
 // Whether `inst` is the `Item` of a type parameter `I`, written `I.Item`
 [[nodiscard]] auto is_item(const module_t& m, inst_id inst) -> bool {
-    if (m.tag_of(inst) != tag::field_val) { return false; }
+    // `&I.Item` is lowered as a borrow of the field
+    if (m.tag_of(inst) != tag::field_val && m.tag_of(inst) != tag::field_ptr) { return false; }
     const auto of{as_inst(*record_reader{m, m.data_of(inst).pl.extra}.ref_field())};
     return of && (m.tag_of(*of) == tag::capture || m.tag_of(*of) == tag::param);
 }
@@ -142,6 +143,21 @@ auto note_alias(gsl::span<region_term> terms, inst_id name) -> void {
     return out;
 }
 
+// Every `return` in `body`, at any depth
+auto returns_in(const module_t& m, gsl::span<const inst_id> body, std::vector<inst_id>& out)
+    -> void {
+    for (const auto inst : body) {
+        const auto t{m.tag_of(inst)};
+        if (t == tag::ret || t == tag::ret_value) { out.emplace_back(inst); }
+        if (t == tag::func) { continue; }
+        uir::each_operand(
+            m,
+            inst,
+            [](ref) {},
+            [&](gsl::span<const inst_id> inner) { returns_in(m, inner, out); });
+    }
+}
+
 // The one type that a function such as `fn(comptime T: type): type { return Result(T, E); }` gives
 struct alias_record {
     std::vector<inst_id> params;
@@ -156,12 +172,17 @@ struct alias_record {
     const auto func{value ? as_inst(*value) : stdx::none};
     if (!func || m.tag_of(*func) != tag::func) { return stdx::none; }
 
+    // Regions of its own are left out by a call that names none
+    if (m.regions_declared_by(*func)) { return stdx::none; }
     record_reader rec{m, m.data_of(*func).pl.extra};
     rec.skip_body().skip_body();
     const auto body{rec.body_field()};
+    // Which of several is taken isn't known here, nor whether one that calls itself goes on
+    std::vector<inst_id> returned;
+    returns_in(m, body, returned);
     const auto returns{[&](inst_id inst) { return m.tag_of(inst) == tag::ret; }};
     const auto ret{std::ranges::find_if(body, returns)};
-    if (ret == body.end()) { return stdx::none; }
+    if (ret == body.end() || returned.size() != 1) { return stdx::none; }
     const auto given{m.data_of(*ret).un.operand};
     const auto made{as_inst(given)};
     if (!made || (m.tag_of(*made) != tag::call && m.tag_of(*made) != tag::field_call)) {
@@ -756,14 +777,39 @@ auto region_slots::written_terms(const nominal& n, usize field) -> std::vector<r
 
     // A computed field type may still be made of what the type's own arguments hold
     const auto given{type_arguments(n)};
-    for (auto& term : out) {
-        if (term.what != term_kind::LOST || !term.type) { continue; }
-        for (const auto& [part, index] : parts_holding(*term.type, term.index)) {
+    const auto of_argument{[&](const region_term& term) -> stdx::option<region_term> {
+        const auto parts{parts_holding(*term.type, term.index)};
+        for (const auto& [part, index] : parts) {
             if (std::ranges::contains(given, part)) {
-                term = {.what = term_kind::HELD, .index = static_cast<u32>(index), .type = *part};
-                break;
+                return region_term{
+                    .what = term_kind::HELD, .index = static_cast<u32>(index), .type = *part};
             }
         }
+        // Or of something inside one, as `Child(R)` is, though an `I.Item` may be of anything
+        if (term.what == term_kind::LOST) { return stdx::none; }
+        for (const auto& [part, index] : parts) {
+            for (const auto argument : given) {
+                const auto count{slots_of(*argument).size()};
+                for (usize slot{0}; slot < count; ++slot) {
+                    if (std::ranges::any_of(parts_holding(*argument, slot), [&](const auto& inner) {
+                            return inner.first == part && inner.second == index;
+                        })) {
+                        return region_term{.what  = term_kind::HELD,
+                                           .index = static_cast<u32>(slot),
+                                           .type  = *argument};
+                    }
+                }
+            }
+        }
+        return stdx::none;
+    }};
+    for (auto& term : out) {
+        const bool computed{term.what == term_kind::LOST || term.what == term_kind::HELD};
+        if (!computed || !term.type) { continue; }
+        const bool argument{std::ranges::any_of(
+            given, [&](const auto type) { return type.get() == term.type.raw(); })};
+        if (term.what == term_kind::HELD && argument) { continue; }
+        if (auto of{of_argument(term)}) { term = std::move(*of); }
     }
 
     // What the field owns came from where the value's own memory did
@@ -1077,7 +1123,20 @@ auto region_slots::read(const reading&            in,
         if (alias && alias->params.size() == args.size() && m.regions_named_by(*inst).empty()) {
             const alias_call call{.params = alias->params, .args = args, .from = &in};
             const auto       start{out.size()};
-            read({.u = in.u, .maker = in.maker, .alias = call}, alias->given, t, out);
+            // One declared in the type around it may name that type bare
+            const auto name{decl_id{m.data_of(*called).un.aux}};
+            const auto scope{in.self && in.self->owner.get() == in.u.get()
+                                 ? m.namespace_of(in.self->inst)
+                                 : stdx::none};
+            const bool within{scope && std::ranges::contains(scope->decls, name)};
+            read({.u     = in.u,
+                  .self  = within ? in.self : stdx::none,
+                  .impl  = within ? in.impl : stdx::none,
+                  .maker = in.maker,
+                  .alias = call},
+                 alias->given,
+                 t,
+                 out);
             note_alias(gsl::span{out}.subspan(start), *inst);
             return;
         }
@@ -1693,6 +1752,21 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             }
         }
     }};
+    // Whether an argument has what `iface` makes a value of, as `From(S)` does of an `S`
+    const auto says_source{[&](const types::type& iface) {
+        return std::ranges::any_of(makes_self_from(iface), [&](const auto source) {
+            return std::ranges::any_of(out.params, [&](const signature_regions::parameter& param) {
+                for (usize s{0}; param.type && s < param.regions.size(); ++s) {
+                    if (std::ranges::any_of(parts_holding(*param.type, s), [&](const auto& part) {
+                            return types::is_same_unqualified(*part.first, *source);
+                        })) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+        });
+    }};
     // Whether what a type parameter holds, which no argument has, may be from what they hold
     const auto from_arguments{[&](const region_term& term) {
         if (fn.required || fn.any_self) { return true; }
@@ -1702,7 +1776,8 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         const bool own{term.origin && std::ranges::contains(written.params, term.origin->param)};
         for (auto scope{fn.bounds}; own && scope && term.type; scope = scope->outer) {
             if (std::ranges::any_of(scope->bounds, [&](const held_bound& held) {
-                    return types::is_same_unqualified(*held.subject, *term.type);
+                    return types::is_same_unqualified(*held.subject, *term.type) &&
+                           !says_source(types::bound_interface(*held.iface));
                 })) {
                 return true;
             }
@@ -1847,16 +1922,21 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     // One type parameter may be made of another, as an iterator's `&T` is, and holds what that does
     const auto parts_of{[&](u32 region) {
         const auto& term{out.regions[region]};
-        return term.what == term_kind::HELD && term.type ? parts_holding(*term.type, term.index)
-                                                         : decltype(parts_holding(ret, 0)){};
+        // An `auto` parameter is as much a type parameter, though none names it
+        const bool of_any{term.what == term_kind::HELD || term.what == term_kind::LOST};
+        return of_any && term.type ? parts_holding(*term.type, term.index)
+                                   : decltype(parts_holding(ret, 0)){};
     }};
     for (u32 from{0}; from < out.regions.size(); ++from) {
         const auto held{parts_of(from)};
         if (held.empty()) { continue; }
         for (u32 to{0}; to < out.regions.size(); ++to) {
             const auto theirs{from == to ? decltype(held){} : parts_of(to)};
-            // Two of one type are still apart, as a map's keys and values are
-            const bool same{!theirs.empty() &&
+            // Two of one type are apart, but `Elem(@TypeOf(xs))` is written as the type of another
+            const bool computed_from{std::ranges::any_of(std::array{from, to}, [&](u32 at) {
+                return out.regions[at].what == term_kind::LOST && out.regions[at].at;
+            })};
+            const bool same{!theirs.empty() && !computed_from &&
                             types::is_same_unqualified(*held.front().first, *theirs.front().first)};
             const bool alike{!same && std::ranges::any_of(theirs, [&](const auto& part) {
                 return std::ranges::any_of(held, [&](const auto& mine) {

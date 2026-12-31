@@ -86,7 +86,7 @@ pub const Windows = fn<'w>(comptime T: type): type {
 
         /// Returns how many windows are left.
         pub const len = fn(&self): usize {
-            return (self.rest.len + 1) -| self.size;
+            return self.rest.len -| (self.size - 1);
         };
     };
 };
@@ -126,13 +126,44 @@ pub const split_once = fn<'b, 'd>(
 ): std.Option(
     struct { @TypeOf(xs), @TypeOf(xs) }
 ) where std.meta.Elem(@TypeOf(xs)): std.cmp.PartialEquatable {
-    const T = std.meta.Elem(@TypeOf(xs));
-    let at = find(comptime pattern_of(kind), xs, delimiter)?;
-    return .some(.{ xs[..at], xs[at + width(kind, delimiter)..] });
+    let at = first_match(kind, xs, &delimiter)?;
+    return .some(.{ xs[..at], xs[at + width(kind, &delimiter)..] });
+};
+
+// Where `delimiter` first is in `xs`, compared where it lies if it can't be copied.
+const first_match = fn(
+    comptime kind: DelimiterType,
+    xs: []auto,
+    delimiter: &auto,
+): std.Option(usize) where std.meta.Elem(@TypeOf(xs)): std.cmp.PartialEquatable {
+    if comptime (kind == .scalar and !@implements(std.meta.Elem(@TypeOf(xs)), std.Copy)) {
+        for (xs, 0..) |&x, i| {
+            if (x == *delimiter) return .some(i);
+        }
+        return .none;
+    } else {
+        return find(comptime pattern_of(kind), xs, *delimiter);
+    }
+};
+
+// Where `delimiter` last is in `xs`.
+const last_match = fn(
+    comptime kind: DelimiterType,
+    xs: []auto,
+    delimiter: &auto,
+): std.Option(usize) where std.meta.Elem(@TypeOf(xs)): std.cmp.PartialEquatable {
+    if comptime (kind == .scalar and !@implements(std.meta.Elem(@TypeOf(xs)), std.Copy)) {
+        for (xs.len..0) |end| {
+            if (xs[end - 1] == *delimiter) return .some(end - 1);
+        }
+        return .none;
+    } else {
+        return rfind(comptime pattern_of(kind), xs, *delimiter);
+    }
 };
 
 // How many items a matched delimiter takes up.
-const width = fn(comptime kind: DelimiterType, delimiter: auto): usize {
+const width = fn(comptime kind: DelimiterType, delimiter: &auto): usize {
     if comptime (kind != .sequence) return 1;
     @assert(delimiter.len > 0, "splitting by nothing");
     return delimiter.len;
@@ -151,9 +182,9 @@ pub const Split = fn<'b, 'd>(comptime T: type, comptime kind: DelimiterType): ty
         /// Returns the next part, which may be empty.
         pub const next = fn(&mut self): std.Option([]'b T) {
             let rest = self.rest?;
-            if (split_once(kind, rest, self.delimiter)) |.{ |part|, |after| }| {
-                self.rest = .some(after);
-                return .some(part);
+            if (first_match(kind, rest, &self.delimiter)) |at| {
+                self.rest = .some(rest[at + width(kind, &self.delimiter)..]);
+                return .some(rest[..at]);
             }
             self.rest = .none;
             return .some(rest);
@@ -162,9 +193,9 @@ pub const Split = fn<'b, 'd>(comptime T: type, comptime kind: DelimiterType): ty
         /// Returns the last part left, which may be empty.
         pub const next_back = fn(&mut self): std.Option([]'b T) where (kind != .sequence) {
             let rest = self.rest?;
-            if (rfind(comptime pattern_of(kind), rest, self.delimiter)) |at| {
+            if (last_match(kind, rest, &self.delimiter)) |at| {
                 self.rest = .some(rest[..at]);
-                return .some(rest[at + width(kind, self.delimiter)..]);
+                return .some(rest[at + width(kind, &self.delimiter)..]);
             }
             self.rest = .none;
             return .some(rest);
@@ -347,4 +378,49 @@ test windows "overlap, from either end" {
     testing.expect_equal(windows("ab", 3).len(), 0)?;
     both_ways(chunks("abcde", 2), &.{ "ab", "cd", "e" })?;
     both_ways(chunks("abcd", 2), &.{ "ab", "cd" })?;
+}
+
+@[testing] const Owned = struct {
+    id: i32,
+    dropped: ^mut u32,
+};
+
+@[testing] impl std.cmp.PartialEquatable for Owned {
+    pub const eq = fn(&self, other: &Owned): bool {
+        return self.id == other.id;
+    };
+}
+
+@[testing] impl std.Drop for Owned {
+    pub const drop = fn(&mut self): void {
+        *self.dropped += 1;
+    };
+}
+
+test split "by an item that can't be copied" {
+    let mut dropped: u32 = 0;
+    {
+        let at = ^mut dropped;
+        let xs = [_]Owned{
+            .{ .id = 1, .dropped = at },
+            .{ .id = 0, .dropped = at },
+            .{ .id = 2, .dropped = at },
+        };
+        let mut parts = split(xs[..], Owned{ .id = 0, .dropped = at });
+        testing.expect_equal(parts.next()?[0].id, 1)?;
+        testing.expect_equal(parts.next_back()?[0].id, 2)?;
+        testing.expect(parts.next().is_none())?;
+        let mut last = split(xs[..], Owned{ .id = 0, .dropped = at });
+        testing.expect_equal(last.next_back()?[0].id, 2)?;
+        testing.expect_equal(last.next_back()?[0].id, 1)?;
+        testing.expect(last.next_back().is_none())?;
+    }
+    testing.expect_equal(dropped, 5)?;
+}
+
+test windows "count right up to the longest a slice can be" {
+    const MOST = std.math.max_int(usize);
+    let xs = @sliceFromPtr(@ptrFromInt(^u0, 1), MOST);
+    testing.expect_equal(windows(xs, 1).len(), MOST)?;
+    testing.expect_equal(windows(xs, 2).len(), MOST - 1)?;
 }

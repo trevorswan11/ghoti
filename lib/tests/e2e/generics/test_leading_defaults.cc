@@ -136,6 +136,44 @@ pub const main = fn(): i32 { let s: []u8 = "abc"; let n = read(u32, s, 3); retur
           "this argument is for `BASE`; written in full, the call is `read(u32, BASE, s, 3)`");
 }
 
+TEST_CASE("An argument that lands on a leading parameter counts only what it skipped") {
+    const auto found{helpers::analysis_diagnostics(R"(
+const read = fn(comptime T: type, comptime BASE: u8 = 10, s: []u8, a: u8 = 0, b: u8 = 0): T {
+    return @intCast(T, s.len + BASE + a + b);
+};
+pub const main = fn(): i32 { let s: []u8 = "abc"; return read(i32, s, 3); };
+)")};
+    REQUIRE(found.errors.size() == 1);
+    REQUIRE(found.errors[0].get_notes().size() == 1);
+    CHECK(found.errors[0].get_notes()[0].text ==
+          "this argument is for `BASE`; written in full, the call is `read(i32, BASE, s, 3)`");
+}
+
+TEST_CASE("A default is named only for the value it made, and written where it belongs") {
+    const auto fixes{[](std::string_view body) {
+        const auto found{helpers::analysis_diagnostics(fmt::format(R"(
+const pair = fn(comptime A: type = u8, comptime B: type = u16, n: i32): builtin.Result(B, u8) {{
+    _ = @sizeOf(A);
+    return .ok(@intCast(n));
+}};
+const one = fn(comptime T: type = i32, n: i32): T {{ return @intCast(n); }};
+pub const main = fn(): i32 {{ {} }};
+)",
+                                                                   body))};
+        REQUIRE(found.errors.size() == 1);
+        std::vector<std::string> titles;
+        for (const auto& fix : found.errors[0].get_fixes()) { titles.emplace_back(fix.title); }
+        for (const auto& note : found.errors[0].get_notes()) { titles.emplace_back(note.text); }
+        return titles;
+    }};
+    const auto partly{fixes("let x: bool = pair(u8, 1).unwrap(); _ = x; return 0;")};
+    CHECK(std::ranges::contains(partly, "Write `bool` for `B`"));
+    // What a later mismatch is of has nothing to do with the call
+    const auto apart{
+        fixes("let a = one(1); let b: i32 = 5; let c: bool = b; _ = a; _ = c; return 0;")};
+    CHECK_FALSE(std::ranges::contains(apart, "`T` is 'i32' here by its default"));
+}
+
 TEST_CASE("What a call settled by its defaults gives is dropped once, wherever it goes") {
     constexpr std::string_view TRACKED{R"(
 let mut log: i32 = 0;
@@ -162,6 +200,20 @@ const lent = fn(x: &auto): void { _ = x; };
         {"while (may(1)) |x| { log = x.d * 5; break; }", 51},
         {"_ = .{ make(1), 2 };", 1},
         {"let x = if (log == 0) make(1) else make(2); _ = &x;", 1},
+        {"_ = if (log == 0) make(1) else make(2);", 1},
+        {"_ = match (log) { 0 => make(1), _ => make(2), };", 1},
+        {"_ = blk: { break :blk make(1); };", 1},
+        {"_ = .{ if (log == 0) make(1) else make(2), 3 };", 1},
+        {"takes(blk: { break :blk make(1); });", 1},
+        {"takes(if (log == 0) make(1) else make(2));", 1},
+        {"lent(if (log == 0) make(1) else make(2));", 1},
+        {"if (if (log == 0) may(1) else may(2)) |x| { log = x.d * 5; }", 51},
+        {"let x = (if (log == 0) may(1) else may(2))!; _ = &x;", 1},
+        {"let x = if (log == 0) may(1)! else may(2)!; _ = &x;", 1},
+        {"let x = if (log == 1) may(1)! else may(2)!; _ = &x;", 2},
+        {"let c = log == 0; let x = if (c) (if (log == 1) make(1) else make(2)) else make(3); "
+         "_ = &x;",
+         2},
     }))};
     CAPTURE(body);
     CHECK(helpers::compile_and_run(fmt::format(
@@ -195,6 +247,52 @@ const S = struct {
                     BORROWS,
                     std::string_view{gives} == "pick(&x, &y)" ? "pick(x, &y)" : "pick(u16, x, &y)"),
         sema::error::BORROW_OUTLIVED));
+}
+
+TEST_CASE("A call that takes its defaults is a value like any other to what uses it") {
+    const auto [body, gives]{GENERATE(table<std::string_view, u32>({
+        {"let n = num(6) / 2; return n;", 3},
+        {"let n = 7 - num(2); return n;", 5},
+        {"let n = num(1) + num(2); return n;", 3},
+        {"let n = -num(2); return n + 6;", 4},
+        {"let n = 10 - may(3)!; return n;", 7},
+        {"let n = num(1) << 3; return n;", 8},
+        {"let n = 7 - num(2) * 3; return n;", 1},
+        {"let t = .{ num(1) + num(3), 1 }; return t.0 + t.1;", 5},
+        {"let mut k: i32 = 0; let s = tick(&mut k, 1) + tick(&mut k, 2); return s * 10 + k;", 32},
+        {"return Z;", 12},
+        {"let mut k: i32 = 0; _ = first(&mut k, true); return k;", 0},
+        {"return whole();", 4},
+        {"let c = num(1) == 1; let x = if (c) num(5) else num(6); return x;", 5},
+        {"let mut k: i32 = 0; let z = if (k == 0) tick(&mut k, 1) else tick(&mut k, 2); "
+         "let a: i32 = z; let b: i64 = z; _ = a; _ = b; return k;",
+         1},
+        {"return @intCast(@sizeOf(@TypeOf(num(1))));", 4},
+        {"return @intFromBool(num(1) == num(1) and num(1) < num(2) and num(3) == 3 and "
+         "2 < num(4));",
+         1},
+        {"if comptime (may(1)) |v| { return v; } return 0;", 1},
+    }))};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const num = fn(comptime C: type = i32, d: i32): C {{ return @intCast(C, d); }};
+        const may = fn(comptime C: type = i32, d: i32): builtin.Result(C, u8) {{
+            return .ok(@intCast(C, d));
+        }};
+        const tick = fn(comptime C: type = i32, k: &mut i32, n: i32): C {{
+            k += 1;
+            return @intCast(C, n);
+        }};
+        const Z = num(5) + num(7);
+        const first = fn(k: &mut i32, c: bool): auto {{
+            if (c) {{ return num(1); }}
+            k = 99;
+            return num(i32, 2);
+        }};
+        const whole = fn(): auto {{ return num(4); }};
+        pub const main = fn(): i32 {{ {} }};
+    )",
+                                               body)) == gives);
 }
 
 } // namespace ghoti::tests

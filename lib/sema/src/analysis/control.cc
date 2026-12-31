@@ -524,7 +524,8 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
         if (unwrapping) {
             const auto cond_ref{mod().data_of(cond_body.back()).un.operand};
             const auto cond_src{as_inst(cond_ref).transform([&](inst_id i) { return src_of(i); })};
-            const auto tested{TRY(settled(*out.yielded, cond_src.value_or(src)))};
+            const auto tested{
+                TRY(settled(*out.yielded, cond_src.value_or(src), as_inst(cond_ref)))};
             shape.emplace(TRY(unwrap{*this}.capture_shape(
                 tested, unwrapping->else_capture, "while", cond_src.value_or(src), src)));
             flow.emplace(TRY(unwrap{*this}.emit_flow(cond_ref, tested, *shape, src)));
@@ -855,9 +856,7 @@ auto analyzer::analyze_ret(inst_id inst) -> result<operand> {
     // An inferred return type is the first returned value's
     if (fn_->infers_return && fn_->return_type->get_kind() == types::type_kind::AUTO) {
         // A cast inferring its target has none to take from an inferred return
-        if (const auto cast{value.as_opt<cast_ref>()}) {
-            return cast_target_inferred(*cast, stdx::none);
-        }
+        if (value.is<cast_ref>() || waits_within(value)) { value = TRY(concrete(value, src)); }
 
         // An untyped number returns as its default type, which later returns must fit
         const auto pattern{fn_->return_type->get_data().as_opt<types::ctor_pattern>()};

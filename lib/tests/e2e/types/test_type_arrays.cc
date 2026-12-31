@@ -146,4 +146,15 @@ TEST_CASE("A generic signature's placeholder target never emits parameterized im
     )") == 3);
 }
 
+TEST_CASE("A cast that waits for its type gives an array's length") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            const five: i64 = 5;
+            let held: [@intCast(five)]u8 = undefined;
+            _ = &held;
+            return @intCast(held.len * 10 + @sizeOf([@intCast(five) + 1]u8));
+        };
+    )") == 56);
+}
+
 } // namespace ghoti::tests

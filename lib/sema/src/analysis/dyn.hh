@@ -13,6 +13,7 @@
 #include "module/module.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
+#include "sema/analysis/instance.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
@@ -95,7 +96,8 @@ class dyn_objects {
                                        types::type&  concrete,
                                        const source& src) -> result<void>;
     // Which interface that `iface` requires has the associated type `name`, as a message says it
-    [[nodiscard]] auto from_required(types::type& iface, std::string_view name) -> std::string;
+    [[nodiscard]] auto from_required(types::type& iface, std::string_view name, bool alone)
+        -> std::string;
     // The interface and bindings of a `dyn_type` or `bound_type`, `what` naming it in errors
     [[nodiscard]] auto assoc_bindings(inst_id inst, std::string_view what)
         -> result<bound_interface>;
@@ -153,7 +155,6 @@ class dyn {
     // The program's root module, whose list of vtables codegen lowers
     [[nodiscard]] auto root_source() -> mod::module_t&;
 
-  private:
   private:
     compilation& c_;
 };

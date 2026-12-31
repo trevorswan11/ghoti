@@ -65,16 +65,17 @@ auto where::failed_where_item(gsl::span<const where_check> items)
                 const auto before{a_.comp_.speculate()};
                 if (a_.eval_comptime(item.bound)) { return stdx::none; }
                 auto text{a_.comp_.take_compile_error(before)};
-                if (!text) { a_.comp_.abandon(before); }
+                // Going past the step limit is said only once, so it isn't undone
+                if (!text && !a_.comp_.over_step_limit()) { a_.comp_.abandon(before); }
                 return text;
             }()};
             if (says) {
                 return stdx::option<where_failure>{
                     where_failure{.index = i, .item = {}, .at = at, .says = std::move(*says)}};
             }
-            const auto value{TRY(a_.eval_comptime(item.bound))};
-            const auto known{a_.comptime_value(value)};
-            const auto holds{known ? known_as<bool>(a_.comp_.constants(), *known) : stdx::none};
+            const auto value{TRY(known<operand>(a_.eval_comptime(item.bound), at))};
+            const auto held{a_.comptime_value(value)};
+            const auto holds{held ? known_as<bool>(a_.comp_.constants(), *held) : stdx::none};
             if (!holds) {
                 return a_.comp_.report(
                     a_.u_,
@@ -123,7 +124,7 @@ auto where::held_bounds(gsl::span<const where_check> items) -> result<std::vecto
 
 auto where::where_subjects(gsl::span<const inst_id> subject, const source& at)
     -> result<std::vector<gsl::not_null<types::type*>>> {
-    const auto                               value{TRY(a_.eval_comptime(subject))};
+    const auto value{TRY(known<operand>(a_.eval_comptime(subject), at))};
     std::vector<gsl::not_null<types::type*>> out;
     if (const auto pack{value.as_opt<pack_ref>()}) {
         for (const auto& element : a_.packs_[pack->index]) {
@@ -243,7 +244,7 @@ auto where::report_unmet(const where_failure&         failed,
         stands_in ? *a_.fn_->made_at->u : a_.u_,
         stands_in ? a_.fn_->made_at->src : src,
         sema::error::UNMET_BOUND,
-        failed.says.empty() ? fmt::format("'{}' requires {}", name, failed.item) : failed.says,
+        failed.says.value_or(fmt::format("'{}' requires {}", name, failed.item)),
         std::move(notes),
         {});
 }

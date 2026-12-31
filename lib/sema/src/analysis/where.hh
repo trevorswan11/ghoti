@@ -44,6 +44,16 @@ class where {
     [[nodiscard]] auto require_met(const instance& fn, const source& src) -> result<void>;
 
   private:
+    // `read` of the clause, reported if it reads a parameter that only the running program has
+    template <typename T> [[nodiscard]] auto known(result<T> read, const source& at) -> result<T> {
+        if (read || read.error() != stop::RUNTIME) { return read; }
+        return a_.comp_.report_runtime_need(
+            a_.u_,
+            at,
+            sema::error::COMPTIME_EVALUATION_FAILED,
+            "A `where` clause is checked at compile time, so it can't read a runtime parameter; "
+            "its type is `@TypeOf(...)`");
+    }
     // The failure of `subject: iface`, as the `index` item of a `where` clause
     [[nodiscard]] auto
     unmet_bound(usize index, types::type& subject, types::type& iface, const source& at)

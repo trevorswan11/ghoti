@@ -212,7 +212,12 @@ pub const align_forward = fn(address: auto, alignment: @TypeOf(address)): @TypeO
         is_valid_align(alignment),
         "alignment must be a power of two",
     );
-    @assert(address <= std.math.max_int(@TypeOf(address)) - (alignment - 1), "address overflows");
+    if comptime (@TypeOf(address) != comptime_int) {
+        @assert(
+            address <= std.math.max_int(@TypeOf(address)) - (alignment - 1),
+            "address overflows",
+        );
+    }
     return align_backward(address + (alignment - 1), alignment);
 };
 
@@ -223,6 +228,8 @@ test align_forward "and align_backward" {
     testing.expect_equal(align_forward(9uz, 8uz), 16uz)?;
     testing.expect_equal(align_forward(17uz, 1uz), 17uz)?;
     testing.expect_equal(align_forward(200u8, 32u8), 224u8)?;
+    const known = align_forward(24, 16);
+    testing.expect_equal(known, 32)?;
 
     testing.expect_equal(align_backward(0uz, 8uz), 0uz)?;
     testing.expect_equal(align_backward(7uz, 8uz), 0uz)?;
@@ -680,7 +687,7 @@ test index_of_min "and index_of_max pick among equals" {
 
 /// Returns a `T` whose every number is 0, every `bool` is `false`, and every pointer is null, in its
 /// fields and elements too. A type with something that has no zero, such as a reference or an
-/// enum, is an error.
+/// enum, is an error, and so is a struct with a private field, which only its own file can set.
 pub const zeroes = fn(comptime T: type): T {
     match comptime (@typeInfo(T)) {
         .int, .float => return 0,

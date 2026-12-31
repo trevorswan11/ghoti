@@ -4,6 +4,7 @@
 #include <string_view>
 #include <utility>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
@@ -13,6 +14,7 @@
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "module/sema/error.hh"
+#include "support/test.hh"
 #include "syntax/error.hh"
 
 namespace ghoti::tests {
@@ -229,6 +231,90 @@ TEST_CASE("where is a keyword") {
     helpers::test_parser_fail(
         "const where = 1;",
         syntax::diagnostic{syntax::error::UNEXPECTED_TOKEN, std::pair{0UZ, 6UZ}});
+}
+
+TEST_CASE("A function whose clause doesn't hold is no more a value or an export than a call") {
+    const auto [declared, body]{GENERATE(table<std::string_view, std::string_view>({
+        {"const Held = fn(comptime T: type): type { return struct { v: T, "
+         "pub const dup = fn(&self): T where T: builtin.Copy { return self.v; }; }; };",
+         "let f: fn(h: &Held(Owner)): Owner = Held(Owner).dup; _ = f;"},
+        {"", "let n = 1i32; let f = fn(): void where (false) |n| { _ = n; }; f();"},
+        {"",
+         "let n = 1i32; let f = fn(): void where (false) |n| { _ = n; }; "
+         "let g: dyn Fn(): void = f; g();"},
+        {"const M = fn(comptime T: type): type { return struct { "
+         "pub const go = fn() callconv(.c): void where (@sizeOf(T) == 1) {}; }; }; "
+         "comptime { @export(M(i32).go, .{ .name = \"go\" }); }",
+         ""},
+    }))};
+    CAPTURE(declared, body);
+    CHECK(helpers::raised(
+        fmt::format("const Owner = struct {{ n: i32 }}; impl builtin.Drop for Owner {{ "
+                    "pub const drop = fn(&mut self): void {{ _ = self; }}; }}\n{}\n"
+                    "pub const main = fn(): i32 {{ {} return 0; }};\n",
+                    declared,
+                    body),
+        sema::error::UNMET_BOUND));
+}
+
+TEST_CASE("What a clause's `@compileError` says is kept as it was written, empty or not") {
+    const auto found{helpers::analysis_diagnostics(
+        "const f = fn(comptime T: type, x: T): T where (if (@sizeOf(T) <= 4) true else "
+        "@compileError(\"T: too big\")) { return x; };\n"
+        "pub const main = fn(): i32 { return @intCast(f(u64, 1)); };\n")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(UNWRAP(found.errors[0].get_message()) == "T: too big");
+    CHECK(
+        helpers::raised("const I = interface { pub const m = fn(&self): i32; }; "
+                        "impl(T: type) I for T where (@compileError(\"\")) { "
+                        "pub const m = fn(&self): i32 { return 1; }; }\n"
+                        "pub const main = fn(): i32 { return if (@implements(i32, I)) 1 else 2; };",
+                        sema::error::COMPILE_ERROR_REACHED));
+}
+
+TEST_CASE("A default no call may leave off without what it needs says which call did") {
+    const auto found{helpers::analysis_diagnostics(R"(
+const less = fn(comptime T: type): fn(a: &T, b: &T): bool where T: builtin.PartialComparable {
+    return fn(a: &T, b: &T): bool { return *a < *b; };
+};
+const order = fn(comptime T: type, x: T, by: impl Fn(a: &T, b: &T): bool = less(T)): bool {
+    return by(&x, &x);
+};
+const P = struct { x: i32 };
+pub const main = fn(): i32 { let p: P = .{ .x = 1 }; return @intFromBool(order(P, p)); };
+)")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(std::ranges::any_of(found.errors[0].get_notes(), [](const auto& note) {
+        return note.text == "`by` is left to its default here";
+    }));
+}
+
+TEST_CASE("A clause reads types and what is known, never a runtime parameter's value") {
+    const auto clause{GENERATE("x: J", "(x.k == 7)")};
+    CAPTURE(clause);
+    CHECK(helpers::raised(
+        fmt::format("const J = interface {{ pub const go = fn(&self): i32; }};\n"
+                    "const S = struct {{ k: i32 }};\n"
+                    "impl J for S {{ pub const go = fn(&self): i32 {{ return self.k; }}; }}\n"
+                    "const f = fn(x: &auto): i32 where {} {{ return x.go(); }};\n"
+                    "pub const main = fn(): i32 {{ let s: S = .{{ .k = 7 }}; return f(&s); }};\n",
+                    clause),
+        sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
+TEST_CASE("What a nested clause's `@compileError` says reaches the outer one whole") {
+    const auto found{helpers::analysis_diagnostics(R"(
+const check = fn(comptime T: type): bool { @compileError("bad"); };
+const I = interface { pub const m = fn(&self): i32; };
+impl(T: type) I for T where (check(T)) { pub const m = fn(&self): i32 { return 1; }; }
+const f = fn(comptime T: type): i32 where (@implements(T, I)) { return 1; };
+pub const main = fn(): i32 { return f(i32); };
+)")};
+    REQUIRE_FALSE(found.errors.empty());
+    CHECK(
+        std::ranges::none_of(found.errors, [](const auto& d) { return d.get_message()->empty(); }));
+    CHECK(std::ranges::any_of(found.errors,
+                              [](const auto& d) { return d.get_message()->contains("bad"); }));
 }
 
 } // namespace ghoti::tests

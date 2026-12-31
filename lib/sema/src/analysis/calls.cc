@@ -885,7 +885,8 @@ auto calls::call_function(instance&            target,
         lsp_index{a_}.note_expected_arguments(target.type->get_data().as<types::function>().params,
                                               args);
         // One called through its type lists its receiver, which isn't counted
-        auto        count{counted_arguments(*target.owner->uir, target.func)};
+        auto count{counted_arguments(*target.owner->uir, target.func)};
+        if (hidden) { count.least = count.most; }
         const usize receiver{target.self_modifier && !args.empty() ? 1UZ : 0UZ};
         if (target.self_modifier && receiver == 0) { ++count.least, ++count.most; }
         return a_.comp_.report(a_.u_,

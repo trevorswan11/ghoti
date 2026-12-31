@@ -2850,22 +2850,24 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.math.total_cmp` compares what references refer to
 - `<`, `<=`, `>` and `>=` work on `bool`, with `false` before `true`, so a struct with one can derive an order
 - Fixed: a borrow of a local `const` pointed at the stack, so `fn(n: usize): []i32 { const xs = [_]i32{ 7, 8, 9 }; return xs[..n]; }` gave memory that was gone. Such a constant is kept in the program
-- Fixed: `fold` with a reference as its value wrote what each turn gave through that reference
 - Fixed: `if (self.x) |&mut v|` was an error at compile time, and anywhere, using `v` after writing through it was
-- Fixed: what a function kept in a field gives was taken to borrow all that the field's owner does
 - `it.rev()` walks an iterator from its end, for those that are the new `std.BackIterator`: over slices, lists and boxes, and what `map`, `filter`, `zip`, `enumerate`, `take`, `chain`, `flat_map` and most others make of them (#1824)
 - `std.mem.split`, `split_once`, `lines` and `windows`. `split` is `tokenize` with the empty parts kept
 - `std.mem.write_int`, which writes what `read_int` reads, and `reverse`, `rotate`, `concat`, `zeroes`, `index_of_min` and `index_of_max` (#294)
 - `std.meta.fields(T)` gives a type for each field, to walk a value with: `unroll for (std.meta.fields(T)) |f| { use(f.name, f.get(&value)); }`. `std.meta.active(&u, f)` calls `f` with the variant a union holds
 - `std.meta.is_int`, `is_float`, `is_number`, `is_signed`, `bits_of`, `field_names` and `has_method`
 - `@field(T, "name")` gives a function that `T` declares too, as `T.name` does
-- Fixed: a statement inside `unroll for` that made a temporary dropped it in one turn only
-- Fixed: `std.async.retire` dropped what a hand-written future holds twice
-- Fixed: what a constructor alias such as `const Res = fn(comptime T: type): type { return std.Result(T, Error); }` gives was taken to borrow from the function's other arguments
 - **Breaking:** the functions of `std.mem`, `std.sort` and `std.math` that took the element type first take it from their arguments: `std.mem.eql(a, b)` for `std.mem.eql(u8, a, b)`
     - So do `order`, `starts_with`, `ends_with`, `join`, `split_at`, `chunks`, `swap_nonoverlapping`, `align_forward`, `align_backward`, `Allocator.dupe` and `dupeZ`, the slice sorts, `is_sorted`, and `floor_power_of_two` and `ceil_power_of_two`
     - A literal gives no type of its own, so it says one: `std.mem.eql(&[_]u32{ 1, 2 }, xs)`
 - **Breaking:** `std.mem.find`, `rfind`, `contains`, `contains_at_least`, `count`, `trim`, `trim_start`, `trim_end` and `tokenize` look for one value unless told otherwise, as `split` does: `find(text, ',')` and `find(.sequence, text, ", ")`
 - **Breaking:** `std.mem.is_aligned` and `is_valid_align` take any integer, so `is_aligned_generic` and `is_valid_align_generic` are gone
-- **Breaking:** `ArrayList.into_owned_slice` and `into_box` take the list itself, as `Box`'s do, where they emptied it before. The slice can be returned from the function that made the list
+- **Breaking:** `ArrayList.into_owned_slice` and `into_box` take the list itself, as `Box`'s do, where they emptied it before, so its items can't be `MustRelease`. The slice can be returned from the function that made the list
 - `?` turns a `std.mem.AllocError` into a `std.io.Error` or a `std.process.EnvVarError`
+- Fixed: a compile-time call given `&x` of a constant that points at memory could repeat an old result, so `std.sort` left arrays unsorted at compile time
+- Fixed: one generic impl used for arrays or slices of two types declared in a module gave both functions one name, as in `points.iter()` beside `lines.iter()`
+- Fixed: `unroll for` over an array of no items that was left `undefined` was an error
+- Fixed: `@memcpy(xs[..], ys)` into a slice, and a closure that gave back a reference to what it captured by value, could leave a borrow of what is gone unreported
+- Fixed: an array length written with a cast that takes its type from there, as in `[@intCast(n)]u8`, made the rest of the function garbage
+- Fixed: `where x: J`, with a parameter rather than its type, compiled to a function that gave garbage. It is an error now, as is a condition that reads `x`
+- A value kept from an iterator inside a loop no longer counts as borrowing everything else the iterator does, so `names.iter().copied().extend(&mut list)` works for borrowed items

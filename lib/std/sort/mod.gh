@@ -554,3 +554,16 @@ test "a sort borrows a context that can't be copied" {
     }
     testing.expect(!@implements(OwnedContext, std.Copy))?;
 }
+
+test "sort at compile time as at runtime" {
+    const sorted = comptime blk: {
+        let mut all: [algorithms.len][5]i32 = @splat(.{ 3, 1, 2, 7, 4 });
+        for (algorithms, &mut all) |algorithm, &mut items| {
+            run(i32, algorithm, items[..], asc(i32));
+        }
+        break :blk all;
+    };
+    for (sorted) |items| {
+        testing.expect_equal(items, .{ 1, 2, 3, 4, 7 })?;
+    }
+}

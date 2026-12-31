@@ -1717,6 +1717,9 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
                             "binding needs a type");
     }
 
+    // Branches that left their types out have none to take from an untyped binding
+    if (!type_ref && init.is<merge_ref>()) { init = TRY(settled(init, src, as_inst(init_ref))); }
+
     // A runtime choice between untyped integers is stored in their default type
     if (const auto m{init.as_opt<merge_ref>()}; m && !type_ref && !is_comptime()) {
         const auto& stored_as{
@@ -2846,7 +2849,7 @@ auto analyzer::reject_waiting_in(inst_id literal) -> result<void> {
         if (!inst || !values_.contains(*inst)) { continue; }
         const auto& at{src_of(*inst)};
         const auto  held{TRY(resolve(part, at))};
-        if (waits_for_type(held)) { DISCARD(TRY(settled(held, at))); }
+        if (waits_within(held)) { DISCARD(TRY(settled(held, at, inst))); }
         if (const auto inner{held.as_opt<anon_init>()}) { TRY(reject_waiting_in(inner->inst)); }
     }
     return {};
@@ -2854,7 +2857,8 @@ auto analyzer::reject_waiting_in(inst_id literal) -> result<void> {
 
 auto analyzer::analyze_discard(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
-    const auto  value{TRY(settled(TRY(resolve_value(mod().data_of(inst).un.operand, src)), src))};
+    const auto  given{mod().data_of(inst).un.operand};
+    const auto  value{TRY(settled(TRY(resolve_value(given, src)), src, as_inst(given)))};
     if (const auto literal{value.as_opt<anon_init>()}) { TRY(reject_waiting_in(literal->inst)); }
     if (value.is<merge_ref>() || value.is<cast_ref>()) { DISCARD(TRY(concrete(value, src))); }
     TRY(drops{*this}.drop_discarded(inst));

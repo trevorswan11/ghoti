@@ -642,6 +642,24 @@ class analyzer {
         bool    at_comptime;
     };
 
+    // A type that a parameter's default gave a call, for an error about the type to say so
+    struct defaulted_type {
+        gsl::not_null<const types::type*> type;
+        std::string_view                  param;
+        // Its place among those the call may leave out
+        usize           at;
+        diagnostic_note note;
+        // The call, and the method called on its result, which hides where that goes
+        stdx::option<inst_id> call{};
+        stdx::option<inst_id> hidden_by{};
+    };
+
+    // The call whose use compile time looks ahead for, and the type it is used as
+    struct asked_type {
+        inst_id                    inst;
+        stdx::option<types::type&> type{};
+    };
+
   private:
     // Names a local generic for the binding that holds it, which its instances are reported by
     auto name_local_generic(const operand& value, std::string_view name) -> void;
@@ -731,6 +749,9 @@ class analyzer {
     }
     // Reports by-value reads of locals that hold no value on some path to the read
     auto check_definedness(gsl::span<const inst_id> body, bool evaluated = false) -> void;
+    // Reports each of `params` that `defaults` moves, as the call is given it too
+    [[nodiscard]] auto check_default_moves(gsl::span<const gsl::span<const inst_id>> defaults,
+                                           gsl::span<const inst_id> params) -> bool;
     // Warns where a borrow is used after what it borrows has ended
     auto check_borrows(gsl::span<const inst_id> body, bool is_probe = false) -> void;
     // Lets callers tell apart what alike type arguments borrow, where `body` does as well
@@ -1110,10 +1131,9 @@ class analyzer {
     [[nodiscard]] auto stored_pointee(const ip::address_value& address, types::type& type)
         -> gir::value;
     // What the call a branch of `m` first arrived with gives for its defaults
-    [[nodiscard]] auto settle_arrival(merge_ref m, const source& src) -> result<operand>;
+    [[nodiscard]] auto settle_arrival(merge_ref m, usize at, const source& src) -> result<operand>;
     [[nodiscard]] auto materialize_merge(merge_ref m, types::type& type, const source& src)
         -> result<gir::value>;
-    // A `.{...}` or `.name` that takes its type from where it is used
     // The variant an enum literal names
     [[nodiscard]] auto literal_name(const enum_literal& literal) const -> std::string;
     // An enum literal as a compile-time value of `@EnumLiteral()`
@@ -1121,7 +1141,8 @@ class analyzer {
     // Whether a merge waiting for its type holds untyped literals, not untyped numbers
     [[nodiscard]] auto merge_holds_literals(merge_ref m) const -> bool;
     // Whether every arm of a merge waiting for its type is an untyped number or an inferred cast
-    [[nodiscard]] auto        merge_is_numeric(merge_ref m) -> bool;
+    [[nodiscard]] auto merge_is_numeric(merge_ref m) -> bool;
+    // A `.{...}` or `.name` that takes its type from where it is used
     [[nodiscard]] static auto is_untyped_literal(const operand& op) -> bool {
         return op.is<anon_init>() || op.is<enum_literal>() || op.is<cast_ref>() ||
                op.is<implicit_call>() || op.is<implicit_unwrap>() || op.is<slice_literal>();
@@ -1148,7 +1169,11 @@ class analyzer {
     // Whether `op` is a call made only once something gives it a type
     [[nodiscard]] static auto waits_for_type(const operand& op) -> bool;
     // `op` itself, or what a call that waits for its type gives when nothing says the type
-    [[nodiscard]] auto settled(const operand& op, const source& src) -> result<operand>;
+    [[nodiscard]] auto settled(const operand&               op,
+                               const source&                src,
+                               const stdx::option<inst_id>& from = stdx::none) -> result<operand>;
+    // The same of what branches give or an operator is applied to
+    [[nodiscard]] auto waits_within(const operand& op) const -> bool;
     // The same for each call in a literal that is thrown away
     [[nodiscard]] auto reject_waiting_in(inst_id literal) -> result<void>;
     // `op` where a `bool` belongs, which a call that left its type out then gives
@@ -1475,10 +1500,15 @@ class analyzer {
                                     const source&                   callee_src,
                                     const stdx::option<gir::value>& env = stdx::none)
         -> result<operand>;
+    // The value of a `comptime` parameter that `src` leaves off, read where `sig` is
+    [[nodiscard]] auto default_of(analyzer&                sig,
+                                  gsl::span<const inst_id> fallback,
+                                  const source&            src) -> result<operand>;
     // Remembers that a default gave the parameter `param` the type `type`
     auto note_default(types::type&             type,
                       const unit&              owner,
                       std::string_view         param,
+                      usize                    at,
                       gsl::span<const inst_id> fallback) -> void;
     // The type a parameter left off has, from its declaration or else from its default
     [[nodiscard]] auto default_type(gsl::span<const inst_id> type_body,
@@ -1904,16 +1934,7 @@ class analyzer {
     // The helper that each call through a `dyn` which leaves defaults off goes to
     ankerl::unordered_dense::map<inst_id, gsl::not_null<instance*>> dyn_helpers_;
     // What the closure being analyzed captured, as its body is given it
-    stdx::option<gir::value> own_env_{};
-    // A type that a parameter's default gave a call, for an error about the type to say so
-    struct defaulted_type {
-        gsl::not_null<const types::type*> type;
-        std::string_view                  param;
-        diagnostic_note                   note;
-        // The call, and the method called on its result, which hides where that goes
-        stdx::option<inst_id> call{};
-        stdx::option<inst_id> hidden_by{};
-    };
+    stdx::option<gir::value>    own_env_{};
     std::vector<defaulted_type> defaulted_types_;
     // Where the call being bound is, which `@src()` as a `comptime` default gives
     stdx::option<operand> default_place_{};
@@ -2006,12 +2027,7 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, gsl::not_null<const types::type*>> viewed_;
     // Per `?`, what turned the failure into the error its function gives
     ankerl::unordered_dense::map<inst_id, gsl::not_null<instance*>> converted_by_;
-    // The call whose use compile time looks ahead for, and the type it is used as
-    struct asked_type {
-        inst_id                    inst;
-        stdx::option<types::type&> type{};
-    };
-    stdx::option<asked_type> asking_;
+    stdx::option<asked_type>                                        asking_;
     // The empty segment left where each call that waits for its type was written
     ankerl::unordered_dense::map<inst_id, gir::segment_id> kept_places_;
     // How many leading arguments each such call left out, once it was made
@@ -2042,8 +2058,10 @@ class analyzer {
     std::vector<temp_scope>                           temp_scopes_;
     // The bodies being analyzed, innermost last
     std::vector<gsl::span<const inst_id>> running_;
-    std::vector<subject_scope>            subject_scopes_;
-    std::vector<copied_capture>           copied_captures_;
+    // Whether a default is checked in the function that declares it
+    bool                        in_default_{false};
+    std::vector<subject_scope>  subject_scopes_;
+    std::vector<copied_capture> copied_captures_;
     // Every temporary kept where a drop can find it, and which of them each `drop_temps` drops
     ankerl::unordered_dense::set<inst_id>                       temps_;
     ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> dropped_temps_;

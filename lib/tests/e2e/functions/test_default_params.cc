@@ -513,4 +513,174 @@ TEST_CASE("A wrong default is reported where it is written, and by no made-up na
     CHECK(UNWRAP(argument.errors[0].get_message()).contains("in call to 'f' ("));
 }
 
+namespace {
+
+// Each `T` adds its digit to a log as it is dropped
+constexpr std::string_view LOGGED{R"(
+let mut LOG: i32 = 0;
+const T = struct { d: i32 };
+impl builtin.Drop for T { pub const drop = fn(&mut self): void { LOG = LOG * 10 + self.d; }; }
+const make = fn(d: i32): T { return .{ .d = d }; };
+const id = fn(n: i32): i32 { LOG = LOG * 10 + n; return n; };
+const may = fn(b: bool): builtin.Option(i32) { return if (b) .some(3) else .none; };
+@[move_only, must_release] const Lease = struct { n: i32 };
+const lease = fn(): Lease { return .{ .n = 1 }; };
+)"};
+
+} // namespace
+
+TEST_CASE("A default's own value is dropped once, by what takes it") {
+    const auto call{GENERATE(as<std::string_view>{},
+                             "const f = fn(t: T = make(2)): void { _ = &t; };",
+                             "const f = fn(t: &T = &make(2)): void { _ = t; };",
+                             "const P = struct { t: T }; "
+                             "const f = fn(p: P = .{ .t = make(2) }): void { _ = &p; };",
+                             "const f = fn(comptime U: type = u8, t: T = make(2)): void "
+                             "{ _ = @sizeOf(U); _ = &t; };")};
+    CAPTURE(call);
+    CHECK(helpers::compile_and_run(fmt::format(
+              "{}{}\npub const main = fn(): i32 {{ f(); return LOG; }};\n", LOGGED, call)) == 2);
+}
+
+TEST_CASE("A default is checked as the body of the function that has it is") {
+    const auto [declared, expected]{GENERATE(table<std::string_view, sema::error>({
+        {"const f = fn(a: T, b: T = move a): void { _ = &a; _ = &b; };",
+         sema::error::READ_OF_UNDEFINED},
+        {"const f = fn(a: T, b: T = a): void { _ = &a; _ = &b; };", sema::error::MOVE_ONLY_COPY},
+        {"const f = fn(a: &T, b: T = *a): void { _ = a; _ = &b; };", sema::error::MOVE_ONLY_COPY},
+        {"const f = fn(a: T, n: i32 = blk: { let t = make(1); let u = move t; let v = move t; "
+         "break :blk u.d + v.d; }): void { _ = &a; _ = n; };",
+         sema::error::READ_OF_UNDEFINED},
+        {"const f = fn(a: T, l: &Lease = &lease()): void { _ = &a; _ = l; };",
+         sema::error::UNRELEASED_VALUE},
+        {"const f = fn(a: T, n: i32 = may(false)?): builtin.Option(i32) "
+         "{ _ = &a; return .some(n); };",
+         sema::error::UNWRAP_RETURN_TYPE_MISMATCH},
+    }))};
+    CAPTURE(declared);
+    CHECK(helpers::raised(
+        fmt::format("{}{}\npub const main = fn(): i32 {{ _ = f(make(1)); return 0; }};\n",
+                    LOGGED,
+                    declared),
+        expected));
+}
+
+TEST_CASE("What a default lends of a parameter or of its own ends with the call") {
+    const auto declared{
+        GENERATE(as<std::string_view>{},
+                 "const f = fn(xs: [2]i32, s: []i32 = xs[..]): []i32 { return s; };",
+                 "const own = fn(): [2]i32 { return .{ 1, 2 }; }; "
+                 "const f = fn(xs: [2]i32, s: []i32 = own()[..]): []i32 { _ = xs; return s; };")};
+    CAPTURE(declared);
+    CHECK(helpers::raised(
+        fmt::format("{}\npub const main = fn(): i32 {{ let r = f(.{{ 1, 2 }}); return r[1]; }};\n",
+                    declared),
+        sema::error::BORROW_OUTLIVED));
+    // One that reads an earlier default borrows what that one does
+    CHECK(helpers::raised(R"(
+        const f = fn<'x, 'a, 'b>(x: &'x i32, a: &'a i32 = x, b: &'b i32 = a): &'b i32 {
+            _ = x; _ = a; return b;
+        };
+        const out = fn(): &i32 { let n: i32 = 7; return f(&n); };
+        pub const main = fn(): i32 { return *out(); };
+    )",
+                          sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(R"(
+        const f = fn(xs: []i32, s: []i32 = xs[1..]): []i32 { return s; };
+        pub const main = fn(): i32 { const k = [_]i32{ 1, 2 }; return f(k[..])[0]; };
+    )") == 2);
+}
+
+TEST_CASE("Each interface a method is for gives it defaults of its own") {
+    CHECK(helpers::compile_and_run(R"(
+        const I = interface { pub const m = fn(&self, x: i32 = 1): i32; };
+        const J = interface { pub const m = fn(&self, x: i32 = 2): i32; };
+        const S = struct { pub const m = fn(&self, x: i32): i32 { return x; }; };
+        impl I for S {}
+        impl J for S {}
+        pub const main = fn(): i32 { let s: S = .{}; return I.m(&s) * 100 + J.m(&s) * 10 + I.m(&s); };
+    )") == 121);
+}
+
+TEST_CASE("A default may negate a parameter, never return, or call its own function") {
+    const auto [declared, call, gives]{GENERATE(table<std::string_view, std::string_view, u32>({
+        {"const f = fn(x: i32, y: i32 = -x): i32 { return x * 2 + y; };", "f(3)", 3},
+        {"const f = fn(x: auto, y: i32 = -x): i32 { return x * 2 + y; };", "f(3i32)", 3},
+        {"const f = fn(x: i32 = @panic(\"missing\")): i32 { return x; };", "f(5)", 5},
+        {"const f = fn(n: i32, m: i32 = f(n - 1, 0)): auto { return n + m; };", "f(4, 3)", 7},
+        {"const f = fn(n: i32, comptime L: usize = @src().line): i32 { _ = L; return n; };",
+         "f(6)",
+         6},
+        {"const f = fn(n: i32, comptime L: usize = @src().line): i32 "
+         "{ _ = n; return @intCast(L); };",
+         "f(6)",
+         2},
+    }))};
+    CAPTURE(declared);
+    CHECK(helpers::compile_and_run(fmt::format(
+              "{}\npub const main = fn(): i32 {{ return {}; }};\n", declared, call)) == gives);
+}
+
+TEST_CASE("A call without its defaults may still be left unused, and says how many it takes") {
+    CHECK(helpers::compile_and_run(fmt::format(R"({}
+        @[discardable] const f = fn(a: i32, b: i32 = id(a)): i32 {{ return a + b; }};
+        pub const main = fn(): i32 {{ f(1); return LOG; }};
+    )",
+                                               LOGGED)) == 1);
+    const auto message{[](std::string_view body) {
+        const auto found{helpers::analysis_diagnostics(
+            fmt::format("const add = fn(a: i32, b: i32 = 1): i32 {{ return a + b; }};\n"
+                        "pub const main = fn(): i32 {{ let k = 1i32; {} }};",
+                        body))};
+        return found.errors.empty() ? std::string{}
+                                    : std::string{UNWRAP(found.errors[0].get_message())};
+    }};
+    CHECK(message("let f = add; return f(k);").contains("Expected 2 arguments, found 1"));
+    CHECK(message("let f = fn(a: i32, b: i32 = 1): i32 |k| { return a + b + k; }; return f();")
+              .contains("Expected 1 or 2 arguments, found 0"));
+}
+
+TEST_CASE("A default copies nothing move-only, and moves nothing twice, however it ends") {
+    constexpr std::string_view OWNER{R"(
+const T = struct { n: i32 };
+impl builtin.Drop for T { pub const drop = fn(&mut self): void { _ = self; }; }
+const use = fn(t: T): void { _ = &t; };
+)"};
+    const auto [declared, call, code]{
+        GENERATE(table<std::string_view, std::string_view, sema::error>({
+            {"const f = fn(a: &T, b: T = a): i32 { return a.n + b.n; };",
+             "let t: T = .{ .n = 1 }; return f(&t);",
+             sema::error::MOVE_ONLY_COPY},
+            {"const f = fn(a: &T, b: T = *a): i32 { return a.n + b.n; };",
+             "let t: T = .{ .n = 1 }; return f(&t);",
+             sema::error::MOVE_ONLY_COPY},
+            {"const f = fn(n: i32 = blk: { let x: T = .{ .n = 1 }; let y = move x; use(move x); "
+             "_ = &y; @panic(\"stop\"); }): i32 { return n; };",
+             "return f();",
+             sema::error::READ_OF_UNDEFINED},
+            {"const f = fn(n: i32 = blk: { let x: T = .{ .n = 1 }; let y = move x; use(move x); "
+             "_ = &y; @panic(\"stop\"); }): i32 { return n; };",
+             "return f(1);",
+             sema::error::READ_OF_UNDEFINED},
+        }))};
+    CAPTURE(declared, call);
+    CHECK(helpers::raised(
+        fmt::format("{}{}\npub const main = fn(): i32 {{ {} }};\n", OWNER, declared, call), code));
+}
+
+TEST_CASE("A pattern's own default settles tags in branches of branches") {
+    CHECK(helpers::compile_and_run(R"(
+        const Maybe = fn(comptime T: type = i32): type {
+            return union(enum) { some: T, none: void };
+        };
+        const take = fn(v: Maybe(auto)): i32 {
+            return match (v) { .some(|x|) => x, .none => 0 };
+        };
+        const go = fn(a: bool, b: bool): i32 {
+            return take(if (a) (if (b) .some(5) else .none) else .none);
+        };
+        pub const main = fn(): i32 { return go(true, true) + go(true, false) + go(false, true); };
+    )") == 5);
+}
+
 } // namespace ghoti::tests
