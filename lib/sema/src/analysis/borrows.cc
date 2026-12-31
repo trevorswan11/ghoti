@@ -1119,6 +1119,7 @@ class borrow_check {
                 }
             }
             end_contents_of(at, bases, why, mine);
+            end_behind_slot(at, bases, why, mine);
         }};
         ankerl::unordered_dense::set<u32> seen;
         end_contents(p.bases);
@@ -1207,6 +1208,26 @@ class borrow_check {
             }
         }
         return out;
+    }
+
+    // Ends what a parameter's borrow led to, where no field tells it from others in the same slot
+    auto end_behind_slot(inst_id                     at,
+                         gsl::span<const place_base> bases,
+                         ending_kind                 why,
+                         const loan_set&             mine) -> void {
+        for (const auto& base : bases) {
+            const bool only{base.path.size() == 1 && is_behind_slot(base.path.front()) &&
+                            std::ranges::count(bases, base.root, &place_base::root) == 1};
+            if (!only || !params_.contains(base.root)) { continue; }
+            end_loans({why, at}, [&](const loan& l) {
+                const auto id{static_cast<u32>(&l - loans_.data())};
+                return l.contents && !std::ranges::binary_search(mine, id) &&
+                       std::ranges::any_of(l.reached_by, [&](u32 by) {
+                           const auto& of{loans_[by].of};
+                           return of.root == base.root && of.path == base.path;
+                       });
+            });
+        }
     }
 
     auto end_contents_of(inst_id                     at,
@@ -2264,6 +2285,10 @@ class borrow_check {
             return_loans(inst, returned(inst, d.un.operand));
             check_result(inst, d.un.operand);
             note_returned(inst, d.un.operand);
+            if (sig_ && !a_.fn_->generator) {
+                const auto given{value_for(inst, d.un.operand, *a_.fn_->return_type)};
+                for (u32 s{0}; s < given.size(); ++s) { note_leading(given[s], stdx::none, s); }
+            }
             note_lent();
             return false;
         case tag::ret_residual:
@@ -3026,6 +3051,58 @@ class borrow_check {
         }
     }
 
+    // Notes what `loans`, given to a parameter's slot or to the result's, lead to behind a borrow
+    auto note_leading(const loan_set& loans, stdx::option<std::pair<u32, u32>> into, u32 result)
+        -> void {
+        const auto note{[&](const place_base& at) {
+            if (mod_.tag_of(at.root) == tag::capture) {
+                if (const auto by{captured_slot(at)}) {
+                    note_once(own_borrows_.leads,
+                              {.of_capture = true,
+                               .from       = {mod_.data_of(at.root).un.aux, *by},
+                               .into       = into,
+                               .slot       = result});
+                }
+                return;
+            }
+            const auto param{params_.find(at.root)};
+            if (param == params_.end() || at.path.empty() || !is_behind_slot(at.path.front())) {
+                return;
+            }
+            const auto  slot{slot_behind(at.path.front())};
+            const auto& slots{sig_->params[param->second].slots};
+            // Memory leads back to its allocator, which nothing done to what lies there changes
+            if (slot >= slots.size() || slots[slot].allocates ||
+                slots[slot].what == comp::region_slot::kind::ORIGIN) {
+                return;
+            }
+            note_once(own_borrows_.leads,
+                      {.of_capture = false,
+                       .from       = {static_cast<u32>(param->second), slot},
+                       .into       = into,
+                       .slot       = result});
+        }};
+        for (const auto id : loans) {
+            if (!loans_[id].contents) { continue; }
+            for (const auto& place : loans_[id].places) { note(place); }
+            // A place is named by its fields, and the borrows on the way there by their slots
+            for (const auto by : loans_[id].reached_by) { note(loans_[by].of); }
+        }
+    }
+
+    // The same for what is stored at `p`, where that is something a parameter holds
+    auto note_stored(const lent_place& p, const slot_loans& loans) -> void {
+        for (const auto& base : p.bases) {
+            const auto param{params_.find(base.root)};
+            if (param == params_.end()) { continue; }
+            for (usize i{0}; i < loans.size() && i < base.slots.size(); ++i) {
+                if (!base.slots[i]) { continue; }
+                note_leading(
+                    loans[i], std::pair{static_cast<u32>(param->second), *base.slots[i]}, 0);
+            }
+        }
+    }
+
     // Which of its parameters' borrows a function written in a body gives back
     auto note_returned(inst_id at, ref given) -> void {
         if (!sig_ || !a_.fn_->is_literal || a_.fn_->generator) { return; }
@@ -3183,6 +3260,7 @@ class borrow_check {
         check_kept(at, *p, loans);
         check_captured(at, *p, loans);
         write(*p, loans);
+        note_stored(*p, loans);
         const bool whole{!p->through && !p->raw && p->bases.size() == 1 &&
                          p->bases.front().path.empty()};
         note_replaced(p->bases);
@@ -3695,6 +3773,7 @@ class borrow_check {
         if (fn) { note_given_functions(inst, *fn, *sig, written, skipped); }
         if (known) { keep_in_captures(inst, callee, *sig, *known, args); }
         auto result{passed_through(inst, *sig, args, captured, known, per_call)};
+        if (called) { lead_on(inst, *called, args, callee, result); }
         keep_longer(inst, *sig, args);
         if (sig->is_disjoint) { split(inst, result); }
         if (called && !a_.comp_.borrows_of(*called) && !called->is_literal && may_lend(*sig)) {
@@ -5438,7 +5517,9 @@ class borrow_check {
         const auto sig{next == a_.callees_.end() ? stdx::none
                                                  : regions_.known_signature(*next->second)};
         if (!sig || sig->params.size() != 1) { return stdx::none; }
-        auto given{passed_through(item, *sig, receiver_at(item, p), {})};
+        const auto args{receiver_at(item, p)};
+        auto       given{passed_through(item, *sig, args, {})};
+        lead_on(item, *next->second, args, stdx::none, given);
         if (sig->is_disjoint) { split(item, given); }
         return given;
     }
@@ -5498,8 +5579,85 @@ class borrow_check {
         return slot.what == comp::region_slot::kind::BORROW && slot.is_mutable;
     }
 
+    // Adds what a call's `result` and arguments lead to behind a borrow, which its body tells
+    auto lead_on(inst_id                      at,
+                 instance&                    called,
+                 const std::vector<argument>& args,
+                 stdx::option<ref>            callee,
+                 slot_loans&                  result) -> void {
+        const auto lends{[&](const slot_loans& loans) {
+            return std::ranges::any_of(all_of(loans), [&](u32 id) { return !loans_[id].contents; });
+        }};
+        const bool captures{called.env && callee && lends(loans_of(*callee))};
+        if (called.generator || a_.comp_.in_body_of(called) ||
+            (!captures && std::ranges::none_of(args, lends, &argument::loans)) ||
+            !a_.comp_.settle_body(called)) {
+            return;
+        }
+        const auto found{a_.comp_.borrows_of(called)};
+        if (!found || found->leads.empty()) { return; }
+
+        // Settling another body may move what this one found
+        const auto leads{found->leads};
+        const auto closure{captures ? type_of(*callee) : stdx::none};
+        const auto captured{closure ? captured_slots(*closure, loans_of(*callee))
+                                    : decltype(captured_slots(*closure, slot_loans{})){}};
+        for (const auto& one : leads) {
+            const auto [index, slot]{one.from};
+            loan_set borrows;
+            if (one.of_capture) {
+                const auto held{captured.find(index)};
+                if (held != captured.end() && slot < held->second.size()) {
+                    borrows = held->second[slot];
+                }
+            } else if (index < args.size() && slot < args[index].loans.size()) {
+                borrows = args[index].loans[slot];
+            }
+            const auto inside{behind(at, borrows)};
+            if (inside.empty()) { continue; }
+            if (!one.into) {
+                if (one.slot < result.size()) { add_loans(result[one.slot], inside); }
+                continue;
+            }
+            // What it kept in the same argument was there already, as far as anything here knows
+            const auto [keeper, into]{*one.into};
+            if ((!one.of_capture && keeper == index) || keeper >= args.size() || into == 0 ||
+                !args[keeper].at) {
+                continue;
+            }
+            auto p{*args[keeper].at};
+            if (p.type->get_kind() == types::type_kind::REFERENCE) { deref(p); }
+            slot_loans kept(into);
+            kept.back() = inside;
+            keep(p, kept);
+        }
+    }
+
+    // Lends, at `at`, what lies inside what each of `borrows` lends
+    [[nodiscard]] auto behind(inst_id at, const loan_set& borrows) -> loan_set {
+        constexpr u32 BEHIND_PART{1U << 15U};
+        loan_set      out;
+        for (const auto id : borrows) {
+            const auto lent{loans_[id]};
+            if (lent.contents) {
+                add_loans(out, {id});
+                continue;
+            }
+            if (lent.type && !may_own(*lent.type)) { continue; }
+            const auto  part{behind_parts_.try_emplace(id, static_cast<u32>(behind_parts_.size()))
+                                 .first->second};
+            const auto& type{lent.type ? *lent.type : a_.builtin(types::type_kind::VOID_)};
+            // The borrow it is reached by is what tells of a change where its type isn't known
+            const lent_place inside{
+                .type = &type, .bases = {lent.of}, .via = {{id}}, .through = true};
+            add_loans(out, contents_loan(inside, at, BEHIND_PART | part, false));
+        }
+        return out;
+    }
+
     // Adds `loans` to what `p` holds, wherever it may be
     auto keep(const lent_place& p, const slot_loans& loans) -> void {
+        note_stored(p, loans);
         for (const auto& base : p.bases) {
             const auto held{held_mut(base.root)};
             if (!held) { continue; }
@@ -6114,6 +6272,8 @@ class borrow_check {
     ankerl::unordered_dense::map<inst_id, usize> params_;
     // Each loan by the instruction that lends, and which of its parts
     ankerl::unordered_dense::map<u64, u32> loan_ids_;
+    // Tells apart what lies behind each borrow that one call leads on to
+    ankerl::unordered_dense::map<u32, u32> behind_parts_;
     // The value returned that is known to be a failure here
     stdx::option<inst_id> failing_;
     // The local being dropped, whose drop is what uses a borrow then

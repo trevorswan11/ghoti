@@ -183,6 +183,16 @@ struct body_borrows {
     // Those by which it may move or release what they lead to, and those whose memory it frees
     std::vector<held> changed;
     std::vector<held> released;
+    // Something inside what a borrow lends, that a slot of the result or of a parameter is given
+    struct leading {
+        bool                of_capture;            // whether `from` is a capture, not a parameter
+        std::pair<u32, u32> from;                  // which one, and the slot of its borrow
+        stdx::option<std::pair<u32, u32>> into;    // the parameter and its slot, or the result
+        u32                               slot{0}; // which slot of the result
+
+        [[nodiscard]] auto operator==(const leading&) const noexcept -> bool = default;
+    };
+    std::vector<leading> leads;
     // That a parameter was a success or `true`, or else the reverse, where the result is `where`
     struct telling {
         u32  param;
