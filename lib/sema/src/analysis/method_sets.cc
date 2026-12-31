@@ -431,13 +431,15 @@ auto method_sets::fit_of(const operand& arg, types::type& param, const source& s
     // What has no type of its own is lent to a `&T` as the `T` it fits
     const bool untyped{a_.awaits_type(arg) || arg.is<merge_ref>() ||
                        types::is_comptime_numeric(given.get_kind())};
-    if (untyped && param.get_kind() == types::type_kind::REFERENCE && param.is_constant()) {
+    if (untyped && param.get_kind() == types::type_kind::REFERENCE && param.is_constant() &&
+        types::pointee_of(param)->get_kind() != types::type_kind::REFERENCE) {
         const auto lent{TRY(fit_of(arg, *types::pointee_of(param), src))};
         return lent == fit::NONE ? fit::NONE : fit::CONVERTS;
     }
     // An array lends the slice of it that a `&[]T` reads
-    if (given.get_kind() == types::type_kind::ARRAY && types::pointee_of(param) &&
-        param.is_constant() && types::pointee_of(param)->get_kind() == types::type_kind::SLICE) {
+    if (given.get_kind() == types::type_kind::ARRAY &&
+        param.get_kind() == types::type_kind::REFERENCE && param.is_constant() &&
+        types::pointee_of(param)->get_kind() == types::type_kind::SLICE) {
         return fit_of(arg, *types::pointee_of(param), src);
     }
     if (a_.awaits_type(arg) || arg.is<merge_ref>()) {

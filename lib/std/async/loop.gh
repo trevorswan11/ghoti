@@ -658,7 +658,7 @@ pub const Executor = interface {
 
     /// Allocates a task for `future` (optionally in `group`) and schedules its first poll
     const start = fn(
-        &mut self,
+        &self,
         comptime F: type,
         future: F,
         owner: Option(^mut Group),

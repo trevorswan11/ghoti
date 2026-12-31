@@ -216,6 +216,8 @@ test Instant "measures spans and moves forward" {
     testing.expect_equal(later - start, Duration.from_nanos(50))?;
     testing.expect_equal(start - later, Duration.ZERO)?;
     at -= .from_nanos(20);
+    testing.expect_equal(at.nanos, 130)?;
+    testing.expect_equal(at - .from_nanos(131), Instant{ .nanos = 0 })?;
     at += Duration.FOREVER;
     testing.expect_equal(at - Duration.FOREVER, Instant{ .nanos = 0 })?;
     testing.expect_equal(at.nanos, std.math.max_int(u64))?;

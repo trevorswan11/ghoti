@@ -387,12 +387,11 @@ auto operators::assign(inst_id        inst,
                        const source&  src) -> result<stdx::option<operand>> {
     const auto target{target_of(inst)};
     if (!target || awaits_type(lhs)) { return stdx::option<operand>{}; }
-    const auto found{TRY(choose(t, by.assigning(), lhs, rhs, src))};
-    if (!found) { return stdx::option<operand>{}; }
-
     // A packed field has no address to change it at, so it is read, computed and stored
     const bool as_bits{TRY(calls{a_}.reads_bits(a_.mod().data_of(inst).bin.lhs, src))};
     if (as_bits && TRY(choose(t, by, lhs, rhs, src))) { return stdx::option<operand>{}; }
+    const auto found{TRY(choose(t, by.assigning(), lhs, rhs, src))};
+    if (!found) { return stdx::option<operand>{}; }
 
     // `a += a` reads what it is changing, so the right side is a copy made first
     const auto given{a_.mod().data_of(inst).bin.rhs};
@@ -415,13 +414,30 @@ auto operators::assign(inst_id        inst,
                             ctx.type_display_name(*found->rhs)));
         }
         if (!moves) {
-            auto copied{TRY(calls{a_}.borrow_copy(rhs, *found->rhs, src))};
+            const bool behind{a_.type_of(rhs).get_kind() == types::type_kind::REFERENCE};
+            const auto value{behind ? TRY(a_.read_through_reference(rhs, src)) : rhs};
+            auto       copied{TRY(calls{a_}.borrow_copy(value, *found->rhs, src))};
             a_.values_.insert_or_assign(*given_inst, std::move(copied));
         }
     }
     const auto restore{gsl::finally([&] {
         if (saved) { a_.values_.insert_or_assign(*given_inst, *saved); }
     })};
+
+    // A reference is one value on both sides, so the copy can't stand for the left one too
+    if (saved && as_inst(*target) == given_inst &&
+        a_.type_of(*saved).get_kind() == types::type_kind::REFERENCE) {
+        using enum ast::type_modifier::modifier;
+        TRY(a_.check_receiver_writes(MUT_REF, a_.type_of(*saved), src));
+        const auto outer{std::exchange(a_.calling_, inst)};
+        const auto resume{gsl::finally([&] { a_.calling_ = outer; })};
+        a_.note_borrowed_argument(given);
+        a_.assigned_in_place_.insert(inst);
+        const auto done{TRY(call(
+            inst, *found->applied, by.assign_method, {*saved, a_.values_.at(*given_inst)}, src))};
+        a_.receiver_uses_.insert_or_assign(inst, MUT_REF);
+        return stdx::option<operand>{done};
+    }
 
     const auto outer{std::exchange(a_.calling_, inst)};
     const auto resume{gsl::finally([&] { a_.calling_ = outer; })};

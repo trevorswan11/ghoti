@@ -644,6 +644,55 @@ auto dyn_objects::runtime_dyn(const ip::dyn_value& dyn, types::type& type, const
     return fat_dyn(gir::value{data, opaque_ptr}, dyn.vtable_symbol, type);
 }
 
+auto dyn_objects::check_inherited(types::type&  object_type,
+                                  types::type&  dyn,
+                                  types::type&  concrete,
+                                  const source& src) -> result<void> {
+    comp::impls                              impls{a_.comp_};
+    std::vector<gsl::not_null<types::type*>> pending{&dyn};
+    std::vector<gsl::not_null<types::type*>> seen;
+    while (!pending.empty()) {
+        auto& from{*pending.back()};
+        pending.pop_back();
+        if (std::ranges::contains(seen, gsl::not_null{&from})) { continue; }
+        seen.emplace_back(&from);
+        const auto iface{a_.comp_.nominal_of(from.get_data().as<types::dyn_t>().interface)};
+        ASSERT(iface, "Sema declares every nominal type it reaches");
+        const auto required{comp::conformance{a_.comp_}.interface_requirements(*iface)};
+        const std::vector<interface_requirement> all{required.begin(), required.end()};
+        for (const auto& one : all) {
+            auto&      wanted{types::bound_interface(*one.type)};
+            const auto n{a_.comp_.nominal_of(wanted)};
+            if (!n || comp::dyn{a_.comp_}.is_builtin_unit(*n->owner)) { continue; }
+            const auto applied{TRY(impls.impl_for(concrete, wanted))};
+            if (!applied) { continue; }
+            auto& seen_as{
+                *types::pointee_of(*TRY(super_dyn_type(object_type, from, *one.type, src)))};
+            const auto& bound{seen_as.get_data().as<types::dyn_t>().assoc_bindings};
+            const auto& names{wanted.get_data().as<types::interface_t>().assoc_type_names};
+            for (usize i{0}; i < bound.size() && i < names.size(); ++i) {
+                const auto given{
+                    TRY(comp::dyn{a_.comp_}.associated_value(*n, *applied, names[i], src))};
+                if (given == bound[i]->get_ip_index()) { continue; }
+                const auto& ctx{a_.comp_.ctx()};
+                return a_.comp_.report(
+                    a_.u_,
+                    src,
+                    sema::error::TYPE_MISMATCH,
+                    fmt::format("'{}' binds '{}' of '{}' to '{}', and a '{}' calls it as '{}'",
+                                ctx.type_display_name(concrete),
+                                names[i],
+                                ctx.type_display_name(wanted),
+                                ctx.type_display_name(a_.comp_.constants().type_at(given)),
+                                ctx.type_display_name(dyn),
+                                ctx.type_display_name(*bound[i])));
+            }
+            pending.emplace_back(&seen_as);
+        }
+    }
+    return {};
+}
+
 auto dyn_objects::coerce_to_dyn(const operand& op, types::type& target, const source& src)
     -> result<stdx::option<operand>> {
     const auto dyn{dyn_behind(target)};
@@ -713,6 +762,8 @@ auto dyn_objects::coerce_to_dyn(const operand& op, types::type& target, const so
                             ctx.type_display_name(*dyn)));
         }
     }
+
+    TRY(check_inherited(target, *dyn, *concrete, src));
 
     // A global's address and its vtable are both symbols, so the pair is a constant
     if (a_.is_comptime()) {

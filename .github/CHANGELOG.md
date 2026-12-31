@@ -2823,3 +2823,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - `Instant + Duration`, `Instant - Duration`, and `Instant - Instant`, which gives a `Duration`. `after` and `since` stay
 - Breaking: moving a generator, future or stream that may have started is an error, naming where it started. It compiled and then panicked, or trapped with nothing said in a program without std (#1823)
     - One counts as started after `next()`, `poll()`, a `for` over `&mut g`, and a function that may do one of those to what it is lent. A `std.Box` of one still moves
+- Breaking: a `&mut self` method can't be called through a `&T` or a `^T`, whose value it changed
+- Fixed: a `dyn` of an interface that requires another called that one's methods with the associated types its defaults give, where the type has others. Making such a `dyn` is an error

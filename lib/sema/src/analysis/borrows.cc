@@ -332,6 +332,22 @@ constexpr u32 ENTRY{std::numeric_limits<u32>::max()};
 using change_map = ankerl::unordered_dense::map<change_key, std::vector<refill>>;
 
 struct path_state {
+    // What a frame that was handed over may change, the values it runs with, and its own borrows
+    struct frame {
+        std::vector<inst_id> with;
+        loan_set             own;
+
+        [[nodiscard]] auto operator==(const frame&) const -> bool = default;
+    };
+
+    // The generators and futures that have started, and where each did
+    struct started_at {
+        started_frames::held_at of;
+        inst_id                 at;
+
+        [[nodiscard]] auto operator==(const started_at&) const -> bool = default;
+    };
+
     ankerl::unordered_dense::map<inst_id, slot_loans> held;
     // Where in a local each loan is that isn't just anywhere in it, in order
     ankerl::unordered_dense::map<inst_id, std::vector<placed_loan>> placed;
@@ -351,14 +367,7 @@ struct path_state {
     // The loans a call gave away for as long as another one lasts
     ankerl::unordered_dense::map<u32, std::vector<keeping>> kept;
     // The loans of threads that were waited for among others, on every path
-    loan_set waited;
-    // What a frame that was handed over may change, the values it runs with, and its own borrows
-    struct frame {
-        std::vector<inst_id> with;
-        loan_set             own;
-
-        [[nodiscard]] auto operator==(const frame&) const -> bool = default;
-    };
+    loan_set                                 waited;
     ankerl::unordered_dense::map<u32, frame> running;
     // The outcomes that may have happened, and what each local says of them
     loan_set                                       open;
@@ -367,14 +376,11 @@ struct path_state {
     loan_set dangling;
     // The fields of what a parameter lends that no longer hold what they did, on any path
     std::vector<std::pair<u32, place_path>> rewritten;
-    // The generators and futures that have started, and where each did
-    struct started_at {
-        started_frames::held_at of;
-        inst_id                 at;
-
-        [[nodiscard]] auto operator==(const started_at&) const -> bool = default;
-    };
-    std::vector<started_at> started;
+    std::vector<started_at>                 started;
+    // What each local that is a mutable borrow may lead to by now
+    started_frames::aims aims;
+    // What each future that hasn't run yet was lent, and may start once it does
+    std::vector<std::pair<started_frames::held_at, started_frames::held_at>> owing;
 
     [[nodiscard]] auto operator==(const path_state&) const -> bool = default;
 };
@@ -531,6 +537,12 @@ template <typename T> auto insert_sorted(std::vector<T>& all, const T& one) -> v
     for (const auto& one : b->started) {
         const bool known{std::ranges::contains(a->started, one.of, &path_state::started_at::of)};
         if (!known) { a->started.emplace_back(one); }
+    }
+    for (const auto& one : b->aims) {
+        if (!std::ranges::contains(a->aims, one)) { a->aims.emplace_back(one); }
+    }
+    for (const auto& one : b->owing) {
+        if (!std::ranges::contains(a->owing, one)) { a->owing.emplace_back(one); }
     }
     for (const auto& [id, with] : b->running) {
         auto& mine{a->running[id]};
@@ -1938,7 +1950,7 @@ class borrow_check {
         case tag::init_struct: {
             located                                out;
             ankerl::unordered_dense::map<u32, u32> times;
-            for (const auto& [name, value] : fields_given(*inst)) {
+            for (const auto& [name, value] : analysis::fields_given(mod_, *inst)) {
                 for (const auto id : all_of(loans_of(value))) { ++times[id]; }
                 std::ranges::move(within(a_.comp_.lasting_name(name), value),
                                   std::back_inserter(out));
@@ -2149,6 +2161,13 @@ class borrow_check {
         return out;
     }
 
+    // The loan of a copy that the call `at` made of what `root` is, to lend that instead
+    [[nodiscard]] auto lend_copy(inst_id at, inst_id root) -> loan_set {
+        const auto id{lend_temporary(at, root)};
+        copies_.insert(root);
+        return id;
+    }
+
     // Lends the value that `root` made, which nothing names
     [[nodiscard]] auto lend_temporary(inst_id at, inst_id root) -> loan_set {
         const auto key{(u64{std::to_underlying(at)} << 32U) | TEMPORARY};
@@ -2175,7 +2194,7 @@ class borrow_check {
         case tag::init_struct:
         case tag::init_array:
         case tag::array_lit:
-            return std::ranges::all_of(fields_given(*inst),
+            return std::ranges::all_of(analysis::fields_given(mod_, *inst),
                                        [&](const auto& field) { return is_known(field.second); });
         default: return false;
         }
@@ -2184,6 +2203,7 @@ class borrow_check {
     // Whether `root` is a value made in the function's own frame that nothing names
     [[nodiscard]] auto is_made_here(inst_id root) const -> bool {
         if (at_comptime_) { return false; }
+        if (copies_.contains(root)) { return true; }
         const auto t{mod_.tag_of(root)};
         switch (t) {
         case tag::call:
@@ -3109,11 +3129,10 @@ class borrow_check {
 
     // Whether anything goes on after `inst`
     [[nodiscard]] auto step(inst_id inst, tag t) -> bool {
-        if (t == tag::move || t == tag::closure) { check_started(inst, t); }
-        // What a loop walks has started in its body as well
-        if (t == tag::for_iter) { note_started(inst, t); }
+        check_started(inst, t);
         const bool goes_on{step_borrows(inst, t)};
-        note_started(inst, t);
+        // A loop starts what it walks at each turn
+        if (t != tag::for_iter) { note_started(inst, t); }
         return goes_on;
     }
 
@@ -3121,19 +3140,30 @@ class borrow_check {
     auto check_started(inst_id inst, tag t) -> void {
         if (at_comptime_ || state_.started.empty()) { return; }
         const auto check{[&](ref moved) {
-            const auto from{starts_->place_of(moved)};
             const auto type{type_of(moved)};
             const auto what{type ? starts_->held_in(*type) : std::string_view{}};
-            if (!from || what.empty()) { return; }
-            const auto begun{std::ranges::find_if(
-                state_.started, [&](const auto& one) { return one.of.meets(*from); })};
-            if (begun != state_.started.end()) { report_started(inst, *from, what, begun->at); }
+            const auto from{what.empty() ? stdx::none : starts_->place_of(moved)};
+            if (!from) { return; }
+            for (const auto& at : starts_->resolve(*from, state_.aims)) {
+                const auto begun{std::ranges::find_if(
+                    state_.started, [&](const auto& one) { return one.of.meets(at); })};
+                if (begun == state_.started.end()) { continue; }
+                return report_started(inst, at, what, begun->at);
+            }
         }};
+        // A method that takes `self` by value takes all of what it is called on
+        if (const auto how{a_.receiver_uses_.find(inst)}; t == tag::field_call &&
+                                                          how != a_.receiver_uses_.end() &&
+                                                          how->second == modifier::VALUE) {
+            const auto object{*a_.record(inst).ref_field()};
+            if (!names_type(object)) { check(object); }
+        }
         if (t == tag::move) {
             // One that has finished may be let go of from anywhere
             if (!starts_->lets_go(inst)) { check(mod_.data_of(inst).un.operand); }
             return;
         }
+        if (t != tag::closure) { return; }
         auto rec{a_.record(inst)};
         rec.skip_ref();
         for (u32 i{0}, count{rec.count()}; i < count; ++i) {
@@ -3164,46 +3194,139 @@ class borrow_check {
             sema::error::STARTED_FRAME_MOVED,
             fmt::format(
                 "{} is moved after the {} it holds may have started, which would leave what "
-                "that borrows of itself behind; move it before, lend it with `&mut`, or put "
-                "it in a `std.Box` first, which can be moved at any time",
+                "that borrows of itself behind; {}",
                 name,
-                what),
+                what,
+                starts_->is_dropped(at) && !root.empty()
+                    ? fmt::format("drop it where it is with `_ = {}`", root)
+                    : "move it before, lend it with `&mut`, or put it in a `std.Box` first, which "
+                      "can be moved at any time"),
             std::move(note)));
     }
 
     // Keeps track of which generators and futures have started
     auto note_started(inst_id inst, tag t) -> void {
         if (at_comptime_) { return; }
-        const auto forget{[&](const started_frames::held_at& at) {
-            std::erase_if(state_.started, [&](const auto& one) {
-                return one.of.root == at.root && one.of.path.size() >= at.path.size() &&
-                       one.of.meets(at);
-            });
-        }};
         switch (t) {
-        // A local declared again, or given another value, holds one that hasn't
-        case tag::let_value:
-        case tag::alloc_mut: return forget({.root = inst});
-        case tag::store:
-            if (state_.started.empty()) { return; }
-            if (const auto to{starts_->place_of(mod_.data_of(inst).bin.lhs)}) { forget(*to); }
+        // A local declared again holds one that hasn't
+        case tag::let_value: {
+            auto rec{a_.record(inst)};
+            rec.skip_str().skip_ref();
+            forget_started({.root = inst});
+            if (const auto init{rec.ref_field()}) { put_frame({.root = inst}, *init); }
             return;
-        case tag::move:
-            if (state_.started.empty()) { return; }
-            if (const auto from{starts_->place_of(mod_.data_of(inst).un.operand)}) {
-                forget(*from);
-            }
+        }
+        case tag::alloc_mut: return forget_started({.root = inst});
+        case tag::store:     return replace_frame(inst);
+        case tag::move:      {
+            const auto from{starts_->place_of(mod_.data_of(inst).un.operand)};
+            const auto type{type_of(mod_.data_of(inst).un.operand)};
+            if (!from || !type || starts_->held_in(*type).empty()) { return; }
+            // Handed to something else, a future may run there
+            if (!starts_->is_bound(inst) && !starts_->lets_go(inst)) { run_owing(inst, *from); }
+            std::erase_if(state_.started, [&](const auto& one) { return from->covers(one.of); });
             return;
+        }
         case tag::call:
         case tag::field_call:
         case tag::for_iter:
-        case tag::builtin:    break;
-        default:              return;
+        case tag::await_future:
+        case tag::builtin:      break;
+        default:                return;
         }
-        for (auto& at : starts_->started_by(inst)) {
+        const auto found{starts_->started_by(inst, state_.aims)};
+        for (const auto& at : found.now) { start_frame(inst, at); }
+        // A frame that goes nowhere the check follows may run at once
+        if (starts_->is_bound(inst)) { return; }
+        for (const auto& at : found.later) { start_frame(inst, at); }
+    }
+
+    // Forgets what is known of a local, which is given a value anew
+    auto forget_started(const started_frames::held_at& at) -> void {
+        std::erase_if(state_.started, [&](const auto& one) { return at.covers(one.of); });
+        std::erase_if(state_.owing, [&](const auto& one) { return at.covers(one.first); });
+        std::erase_if(state_.aims, [&](const auto& one) { return at.covers(one.first); });
+    }
+
+    // Notes what the frames in `given` were lent, now that they are at `to`, or what it borrows
+    auto put_frame(const started_frames::held_at& to, ref given) -> void {
+        const auto made{as_inst(given)};
+        if (made && mod_.tag_of(*made) == tag::move) {
+            const auto from{starts_->place_of(mod_.data_of(*made).un.operand)};
+            auto       owed{from ? owed_by(*from) : std::vector<started_frames::held_at>{}};
+            for (auto& lent : owed) { state_.owing.emplace_back(to, std::move(lent)); }
+        } else if (made && starts_->makes_frame(*made)) {
+            for (auto& lent : starts_->started_by(*made, state_.aims).later) {
+                state_.owing.emplace_back(to, std::move(lent));
+            }
+            return;
+        }
+        // A borrow that was moved leads where it did
+        note_aims(to, starts_->led_by(given, state_.aims));
+    }
+
+    // Notes what the borrows in the value put at `to` lead to, by their place in it
+    auto note_aims(const started_frames::held_at&                                       to,
+                   std::vector<std::pair<analyzer::part_path, started_frames::held_at>> led)
+        -> void {
+        for (auto& [path, at] : led) {
+            if (at.root == to.root) { continue; }
+            auto from{to};
+            from.path.insert(from.path.end(), path.begin(), path.end());
+            const std::pair aim{std::move(from), std::move(at)};
+            if (!std::ranges::contains(state_.aims, aim)) { state_.aims.emplace_back(aim); }
+        }
+    }
+
+    auto replace_frame(inst_id store) -> void {
+        const auto& d{mod_.data_of(store)};
+        const auto  to{starts_->place_of(d.bin.lhs)};
+        const auto  type{type_of(d.bin.rhs)};
+        if (!to) { return; }
+        // One given another borrow leads there from now on, and what it led to stays
+        if (type && types::pointee_of(*type)) {
+            auto led{starts_->led_by(d.bin.rhs, state_.aims)};
+            std::erase_if(state_.aims, [&](const auto& one) { return to->covers(one.first); });
+            return note_aims(*to, std::move(led));
+        }
+        // Only a place that is sure to be the one is known to hold another now
+        const auto places{starts_->resolve(*to, state_.aims)};
+        const auto led{starts_->led_by(d.bin.rhs, state_.aims)};
+        if (places.size() == 1) { forget_started(places.front()); }
+        for (const auto& at : places) {
+            put_frame(at, d.bin.rhs);
+            note_aims(at, led);
+        }
+    }
+
+    [[nodiscard]] auto owed_by(const started_frames::held_at& at) const
+        -> std::vector<started_frames::held_at> {
+        std::vector<started_frames::held_at> out;
+        for (const auto& [holder, lent] : state_.owing) {
+            if (holder.meets(at)) { out.emplace_back(lent); }
+        }
+        return out;
+    }
+
+    // Starts what the futures at `at` were lent
+    auto run_owing(inst_id inst, const started_frames::held_at& at) -> void {
+        for (const auto& lent : owed_by(at)) { start_frame(inst, lent); }
+    }
+
+    auto start_frame(inst_id inst, const started_frames::held_at& first) -> void {
+        std::vector<started_frames::held_at> pending{first};
+        std::vector<started_frames::held_at> seen;
+        while (!pending.empty()) {
+            const auto at{std::move(pending.back())};
+            pending.pop_back();
+            if (std::ranges::contains(seen, at)) { continue; }
+            seen.emplace_back(at);
             const bool known{
                 std::ranges::contains(state_.started, at, &path_state::started_at::of)};
-            if (!known) { state_.started.push_back({.of = std::move(at), .at = inst}); }
+            if (!known) {
+                state_.started.emplace_back<path_state::started_at>({.of = at, .at = inst});
+            }
+            std::ranges::move(owed_by(at), std::back_inserter(pending));
         }
     }
 
@@ -4855,31 +4978,10 @@ class borrow_check {
         make(inst, std::move(out));
     }
 
-    // The fields a `T{ .a = x }`, a `.{ .a = x }` or a tuple's `.{ x, y }` gives, in order
-    [[nodiscard]] auto fields_given(inst_id init) const
-        -> std::vector<std::pair<std::string, ref>> {
-        std::vector<std::pair<std::string, ref>> out;
-        auto                                     rec{a_.record(init)};
-        rec.skip_ref();
-        const bool typed{mod_.tag_of(init) == tag::array_lit};
-        if (typed) { rec.skip_ref().skip_u32(); }
-        if (typed || mod_.tag_of(init) == tag::init_array) {
-            for (const auto value : rec.refs_field()) {
-                out.emplace_back(fmt::format("{}", out.size()), value);
-            }
-            return out;
-        }
-        for (u32 i{0}, count{rec.count()}; i < count; ++i) {
-            const auto name{rec.str_field()};
-            out.emplace_back(name, *rec.ref_field());
-        }
-        return out;
-    }
-
     // The parts of a literal, each used where it is written
     [[nodiscard]] auto parts_of(inst_id init) -> shape {
         shape out;
-        for (const auto& [name, value] : fields_given(init)) {
+        for (const auto& [name, value] : analysis::fields_given(mod_, init)) {
             DISCARD(use_value(init, value));
             out.fields.emplace_back(name, shape_of(value));
         }
@@ -5268,6 +5370,12 @@ class borrow_check {
             const auto how{receiver->second};
             args.emplace_back(argument_of(
                 inst, object, 0, borrows(how), how == modifier::VALUE, how == modifier::REF));
+            // One without an address of its own was lent as a copy, which ends with the function
+            const auto from{as_inst(object)};
+            const bool copied{a_.copied_receivers_.contains(inst)};
+            if (copied && from && !args.back().loans.empty()) {
+                args.back().loans.front() = lend_copy(inst, *from);
+            }
         }};
         // `Clone.clone(x)` names the method's type, and lists its receiver first
         const bool listed{has_receiver && names_type(callee) && !written.empty()};
@@ -5768,6 +5876,8 @@ class borrow_check {
 
     // Notes what the value `inst` made says of the outcomes, where nothing else has
     auto judge(inst_id inst, tag t) -> void {
+        // An operator that calls an impl gave its own, as any call does
+        if (a_.operator_calls_.contains(inst)) { return; }
         const auto& d{mod_.data_of(inst)};
         switch (t) {
         case tag::let_value: {
@@ -8369,6 +8479,11 @@ class borrow_check {
             const auto lost{lost_verdicts_.size()};
             if (head) { head->waited.clear(); }
             begun = head;
+            if (begun) {
+                state_ = std::move(*begun);
+                note_started(inst, tag::for_iter);
+                begun = std::move(state_);
+            }
             if (begun && (!later_.empty() || !deferred_.empty())) {
                 state_ = std::move(*begun);
                 // Each turn runs a generator on, and nothing else that it walks
@@ -8962,6 +9077,8 @@ class borrow_check {
     ankerl::unordered_dense::map<inst_id, verdict> verdicts_;
     // The locals that something else may write to, which say nothing
     ankerl::unordered_dense::set<inst_id> lost_verdicts_;
+    // What a call lent a copy of, which has no address of its own
+    ankerl::unordered_dense::set<inst_id> copies_;
     // Where the body starts generators and futures, and the moves after that already reported
     stdx::option<started_frames>          starts_;
     ankerl::unordered_dense::set<inst_id> reported_moves_;

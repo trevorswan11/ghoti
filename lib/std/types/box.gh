@@ -698,6 +698,19 @@ test Box "clones item by item, releasing what it made when one fails" {
     }
 }
 
+@[testing] const counts = gen fn(): i32 {
+    for (1..4) |n| {
+        yield n;
+    }
+};
+
+test Box "moves a generator that has started, which stays where it is" {
+    let mut boxed: Box(@TypeOf(counts())) = .new(testing.allocator, counts())?;
+    testing.expect_equal(boxed.get().next(), .some(1))?;
+    let mut moved = move boxed;
+    testing.expect_equal(moved.get().next(), .some(2))?;
+}
+
 test Box "goes where what it holds may" {
     comptime testing.expect(@implements(Box([]u8), std.Send))?;
     comptime testing.expect(@implements(Box([]u8), std.Owned))?;

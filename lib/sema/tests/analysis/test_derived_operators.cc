@@ -149,4 +149,58 @@ pub const main = fn(): i32 { let v: V = .{ .x = 3 }; return (v + 2.0).x; };
                    "giving 'V'");
 }
 
+TEST_CASE("An empty impl works field by field too, and names a field that can't") {
+    CHECK(helpers::compile_and_run(R"(
+const V = struct { x: i32, y: i32 };
+impl builtin.Add(V) for V {}
+pub const main = fn(): i32 { let v: V = .{ .x = 1, .y = 2 }; let w = v + v; return w.x * 10 + w.y; };
+)") == 24);
+    const auto found{helpers::analysis_diagnostics(R"(
+const V = struct { x: i32, ok: bool };
+impl builtin.Add(V) for V {}
+pub const main = fn(): i32 { let v: V = .{ .x = 1, .ok = true }; return (v + v).x; };
+)")};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(UNWRAP(found.errors[0].get_message())
+              .ends_with("V.ok is a 'bool', which has no `add`; write `add` yourself"));
+}
+
+TEST_CASE("A field whose operator gives another type is refused, by name") {
+    CHECK(message(R"(
+const F = struct { x: i32 };
+impl builtin.Add(F) for F {
+    const Output = i32;
+    pub const add = fn(&self, rhs: &F): i32 { return self.x + rhs.x; };
+}
+@[derive(builtin.Add)] const V = struct { f: F };
+pub const main = fn(): i32 { return 0; };
+)",
+                  sema::error::UNMET_BOUND) ==
+          "`V` can't derive `Add(V)`: field `f` is a 'F', whose `Add(F)` gives a 'i32' instead");
+}
+
+TEST_CASE("Another interface made from the type may be asked of a field as it is") {
+    CHECK(helpers::compile_and_run(R"(
+const I = fn(comptime T: type): type { return interface {}; };
+impl I(V) for i32 {}
+@[derive(I(V))] const V = struct { f: i32 };
+pub const main = fn(): i32 { return if (@implements(V, I(V))) 1 else 0; };
+)") == 1);
+}
+
+TEST_CASE("A flattened field is read by a computed name at compile time") {
+    CHECK(helpers::compile_and_run(R"(
+const In = struct { x: i32 };
+const S = struct { @[flatten] inner: In, y: i32 };
+const f = fn(): i32 {
+    let mut v: S = .{ .inner = .{ .x = 4 }, .y = 1 };
+    v.y = 2;
+    let n = "x";
+    return @field(v, n);
+};
+const known = f();
+pub const main = fn(): i32 { return known; };
+)") == 4);
+}
+
 } // namespace ghoti::tests

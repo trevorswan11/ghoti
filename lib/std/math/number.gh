@@ -7,7 +7,7 @@ const ops = std.ops;
 /// Interface for types that `+`, `-`, `*` and `/` work on as they do on a number, each giving the
 /// type itself, and whose values are ordered and copied freely.
 ///
-/// Every integer and float implements it. Unary `-` and `%` aren't part of it, since not every
+/// Every integer and float implements it, but for `u0` and `i1`, which can't hold a 1. Unary `-` and `%` aren't part of it, since not every
 /// number has them, so code that needs one asks with `std.ops.Neg` or `std.ops.Rem`.
 pub const Number = interface : ops.Add(@This())(Output = @This()) + ops.Sub(@This())(
     Output = @This()
@@ -21,7 +21,11 @@ pub const Number = interface : ops.Add(@This())(Output = @This()) + ops.Sub(@Thi
 };
 
 const is_number = fn(comptime T: type): bool {
-    return @typeInfo(T) == .int or @typeInfo(T) == .float;
+    return match (@typeInfo(T)) {
+        .int(|info|) => info.bits > 1 or (info.bits == 1 and info.signedness == .unsigned),
+        .float(_) => true,
+        _ => false,
+    };
 };
 
 impl(T: type) Number for T where (is_number(T)) {
@@ -89,4 +93,8 @@ test Number "leaves out what isn't one" {
     testing.expect(@implements(usize, Number) and @implements(f16, Number))?;
     testing.expect(!@implements(bool, Number) and !@implements([]u8, Number))?;
     testing.expect(!@implements(@Vector(4, f32), Number))?;
+    // Neither can hold a 1
+    testing.expect(!@implements(u0, Number) and !@implements(i1, Number))?;
+    testing.expect(@implements(u1, Number) and @implements(i2, Number))?;
+    testing.expect_equal(u1.ONE, 1)?;
 }

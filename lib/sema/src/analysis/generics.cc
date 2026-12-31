@@ -1198,7 +1198,10 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
     // A `where` clause holds for these arguments, or the call is reported where it's made
     if (const auto wheres{func_where(m, g.func)}; !wheres.empty() && !placeholder_args_) {
-        if (const auto failed{TRY(where{sig}.failed_where_item(wheres))}) {
+        const auto failed{TRY(where{sig}.failed_where_item(wheres))};
+        const bool given{failed && failed->subject && comp_.reading_requirements() &&
+                         comp::bounded_bodies{comp_}.stand_in_within(*failed->subject)};
+        if (failed && !given) {
             // Inside a check, a stand-in falling short is the checked body's to answer for
             const auto stand_in{failed->subject && comp_.checking_bounds()
                                     ? comp::bounded_bodies{comp_}.stand_in_within(*failed->subject)
@@ -2106,6 +2109,25 @@ auto declared_func(const module_t& m, const decl& d) -> stdx::option<inst_id> {
     }
     if (!yielded || m.tag_of(*yielded) != tag::func) { return stdx::none; }
     return yielded;
+}
+
+auto fields_given(const module_t& m, inst_id init) -> std::vector<std::pair<std::string, ref>> {
+    std::vector<std::pair<std::string, ref>> out;
+    record_reader                            rec{m, m.data_of(init).pl.extra};
+    rec.skip_ref();
+    const bool typed{m.tag_of(init) == tag::array_lit};
+    if (typed) { rec.skip_ref().skip_u32(); }
+    if (typed || m.tag_of(init) == tag::init_array) {
+        for (const auto value : rec.refs_field()) {
+            out.emplace_back(fmt::format("{}", out.size()), value);
+        }
+        return out;
+    }
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+        const auto name{rec.str_field()};
+        out.emplace_back(name, *rec.ref_field());
+    }
+    return out;
 }
 
 auto params_of(const module_t& m, gsl::span<const inst_id> body) -> std::vector<inst_id> {

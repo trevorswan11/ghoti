@@ -180,8 +180,8 @@ auto carry_results(const mod::module_t&       before,
             if (!declared) { continue; }
             symbol = sema::index::symbol_ref{.owner = &after, .name = *declared};
         }
-        kept_names.emplace_back(
-            sema::index::occurrence{.written = *written, .span = *span, .symbol = symbol});
+        kept_names.emplace_back(sema::index::occurrence{
+            .written = *written, .span = *span, .symbol = symbol, .is_operator = name.is_operator});
     }
     after.index.adopt(std::move(kept_names), after);
     after.index.adopt_values(before.index, node_now_at);

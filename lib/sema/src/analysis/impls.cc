@@ -1653,7 +1653,19 @@ auto comp::impls::targets_of(types::type& iface)
         const auto& m{*entry.owner->uir};
         const auto  shape{shape_of(m, entry.inst)};
         const auto  pattern{yielded_inst(m, shape.interface)};
-        const bool  calls{
+        // One with no parameters is for a type of its own, however its interface is named
+        if (shape.params.empty()) {
+            // One still being read, as by the constant that names it, isn't known to be the one
+            const auto before{c_.speculate()};
+            const auto named{impl_interface(entry)};
+            if (!named) { c_.abandon(before); }
+            if (!named || !*named || named->raw() != &iface) { continue; }
+            analyzer            a{c_, *entry.owner};
+            const gsl::not_null target{TRY(a.eval_type(shape.target, m.src_of(entry.inst))).get()};
+            if (!std::ranges::contains(found, target)) { found.emplace_back(target); }
+            continue;
+        }
+        const bool calls{
             pattern && (m.tag_of(*pattern) == tag::call || m.tag_of(*pattern) == tag::field_call)};
         if (!calls) { continue; }
 
@@ -1668,8 +1680,14 @@ auto comp::impls::targets_of(types::type& iface)
         for (usize k{0}; k < shape.params.size(); ++k) {
             bind_impl_param(a, m, shape.params[k], *unified.bound[k]);
         }
-        const gsl::not_null target{TRY(a.eval_type(shape.target, m.src_of(entry.inst))).get()};
-        if (!std::ranges::contains(found, target)) { found.emplace_back(target); }
+        // A target whose constructor refuses these is only not the one
+        const auto before{c_.speculate()};
+        const auto target{a.eval_type(shape.target, m.src_of(entry.inst))};
+        if (!target) {
+            c_.abandon(before);
+            continue;
+        }
+        if (!std::ranges::contains(found, *target)) { found.emplace_back(*target); }
     }
     return found;
 }
@@ -2692,8 +2710,18 @@ auto comp::impls::derived_fields_hold(impl_instance& applied) -> result<bool> {
         const bool skipped{i < markers.size() && std::ranges::contains(markers[i], skip)};
         if (skipped && !computes) { continue; }
         if (shared && TRY(comp::conformance{c_}.implements(*fields[i], *shared))) { continue; }
+        // Any other interface may be asked of the field as the derive writes it
+        if (!computes && TRY(comp::conformance{c_}.implements(*fields[i], iface))) { continue; }
         auto& wanted{*TRY(wanted_of_field(iface, target, *fields[i]))};
-        if (TRY(comp::conformance{c_}.implements(*fields[i], wanted))) { continue; }
+        if (TRY(comp::conformance{c_}.implements(*fields[i], wanted))) {
+            const auto given{computes ? TRY(output_of(*fields[i], wanted, at)) : stdx::none};
+            if (!given || types::is_same_unqualified(*given, *fields[i])) { continue; }
+            return fail(fmt::format("field `{}` is a '{}', whose `{}` gives a '{}' instead",
+                                    i < names.size() ? names[i] : std::string_view{"?"},
+                                    c_.ctx_.type_display_name(*fields[i]),
+                                    c_.ctx_.type_display_name(wanted),
+                                    c_.ctx_.type_display_name(*given)));
+        }
         return fail(fmt::format("{} `{}` is a '{}', which doesn't implement {}",
                                 st ? "field" : "variant",
                                 i < names.size() ? names[i] : std::string_view{"?"},
@@ -2703,6 +2731,19 @@ auto comp::impls::derived_fields_hold(impl_instance& applied) -> result<bool> {
                                     : fmt::format("`{}`", c_.ctx_.type_display_name(wanted))));
     }
     return true;
+}
+
+auto comp::impls::output_of(types::type& target, types::type& iface, const source& at)
+    -> result<stdx::option<types::type&>> {
+    const auto  n{c_.nominal_of(iface)};
+    const auto  applied{TRY(impl_for(target, iface))};
+    const auto& names{iface.get_data().as<types::interface_t>().assoc_type_names};
+    if (!n || !applied || !std::ranges::contains(names, "Output")) {
+        return stdx::option<types::type&>{};
+    }
+    const auto given{TRY(comp::dyn{c_}.associated_value(*n, *applied, "Output", at))};
+    if (!c_.constants().is_type(given)) { return stdx::option<types::type&>{}; }
+    return stdx::option<types::type&>{c_.constants().type_at(given)};
 }
 
 auto comp::impls::skip_marker_for(types::type& iface, const unit& u, const source& at)

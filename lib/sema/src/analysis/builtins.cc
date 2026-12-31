@@ -1368,8 +1368,10 @@ auto analyzer::builtin_field(gsl::span<const ref> args, const source& src) -> re
     const auto object{as_inst(args[0])};
     const bool loads{object && is_comptime() && mod().tag_of(*object) == tag::load};
     const auto held{loads ? TRY(resolve(mod().data_of(*object).un.operand, src)) : operand{}};
-    if (const auto variable{held.as_opt<comptime_place>()};
-        variable && type_of(held).get_kind() == types::type_kind::STRUCT) {
+    const auto variable{held.as_opt<comptime_place>()};
+    const bool of_struct{variable && type_of(held).get_kind() == types::type_kind::STRUCT};
+    // One that a flattened field brings in is found through that field
+    if (of_struct && !TRY(promoted_hop(type_of(held), field_name, src))) {
         const auto field{TRY(comptime_field_place(*variable, field_name, src))};
         const auto at{field.as_opt<comptime_place>()};
         return at ? load_comptime(*at) : field;

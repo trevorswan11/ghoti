@@ -275,6 +275,22 @@ auto analyzer::global_symbol(decl_id decl, const source& src) -> result<std::str
     return comp::decls{comp_}.symbol_for(u_, decl, src, false);
 }
 
+auto analyzer::check_receiver_writes(ast::type_modifier::modifier how,
+                                     const types::type&           through,
+                                     const source&                src) -> result<void> {
+    const ast::type_modifier self{how};
+    const bool               writes{self.is_mutable_ref() || self.is_mutable_ptr()};
+    if (!writes || !through.is_constant()) { return {}; }
+    return comp_.report(
+        u_,
+        src,
+        sema::error::ASSIGNMENT_TO_CONST,
+        fmt::format("this method writes its `self`, which a '{}' only reads; take "
+                    "it as `{}` instead",
+                    comp_.ctx().type_display_name(through),
+                    through.get_kind() == types::type_kind::POINTER ? "^mut" : "&mut"));
+}
+
 auto analyzer::receiver_value(types::type& self_type, ref object_ref, const source& src)
     -> result<operand> {
     // A receiver named as a place or a mutable global is read from where it lives
@@ -308,7 +324,10 @@ auto analyzer::may_change(gsl::span<const inst_id> args) const -> bool {
         case tag::store:
         case tag::builtin:
         case tag::await_future: return true;
-        default:                break;
+        default:
+            // A type's own operator is a call
+            if (uir::is_overloadable(mod().tag_of(inst))) { return true; }
+            break;
         }
         bool nested{false};
         uir::each_operand(
@@ -485,6 +504,7 @@ auto analyzer::receiver(modifier how, types::type& self_type, ref object_ref, co
     const bool of_pointer{object_pointee && types::is_same_unqualified(
                                                 *types::pointee_of(self_type), type_of(object))};
     if (direct && object_pointee && !of_pointer) {
+        TRY(check_receiver_writes(how, type_of(object), src));
         // The method takes a reference, which a null pointer can't become
         TRY(check_not_null(gir::value{direct->data, type_of(object)}, src));
         return receiver_arg{.value = gir::value{direct->data, self_type},
@@ -496,6 +516,9 @@ auto analyzer::receiver(modifier how, types::type& self_type, ref object_ref, co
 
     // An object reached through a pointer or reference already has the address the method takes
     if (base.address.data != object_place.address.data) {
+        if (!base.is_mutable && !base.poly) {
+            TRY(check_receiver_writes(how, *object_place.pointee, src));
+        }
         return receiver_arg{.value = gir::value{base.address.data, self_type},
                             .mut   = place_mutability(base, object_place)};
     }
@@ -537,6 +560,7 @@ auto analyzer::receiver(modifier how, types::type& self_type, ref object_ref, co
                             base.packed ? "a field of a 'packed struct'" : "a vector lane"));
         }
         const auto copy{spill(TRY(read(base, src)), *base.pointee, false)};
+        if (calling_) { copied_receivers_.insert(*calling_); }
         return receiver_arg{
             .value = gir::value{builder_.emit_address_of(copy.address, self_type), self_type},
             .mut   = types::mut::CONSTANT,

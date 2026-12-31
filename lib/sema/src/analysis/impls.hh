@@ -102,6 +102,9 @@ class impls {
     // What the interface constructor `ctor` makes from the type `of`
     [[nodiscard]] auto made_from(analyzer& a, generic_fn& ctor, types::type& of, const source& src)
         -> result<gsl::not_null<types::type*>>;
+    // What `target`'s impl of `iface` binds `Output` to, none where the interface has none
+    [[nodiscard]] auto output_of(types::type& target, types::type& iface, const source& at)
+        -> result<stdx::option<types::type&>>;
     // What a field of type `field` has to implement for a derive of `iface` for `target`
     [[nodiscard]] auto wanted_of_field(types::type& iface, types::type& target, types::type& field)
         -> result<gsl::not_null<types::type*>>;
