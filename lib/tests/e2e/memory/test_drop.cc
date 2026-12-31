@@ -961,4 +961,12 @@ const eat = fn(o: O): void { _ = &o; };
               "{}pub const main = fn(): i32 {{ {{ {} }} return n; }};\n", DECLS, body)) == drops);
 }
 
+TEST_CASE("What `if comptime` makes for a statement ends with it") {
+    CHECK(logs_either_way("_ = (if comptime (true) tag(l, 1) else tag(l, 2)).peek(); note(l, 9);",
+                          19));
+    CHECK(logs_either_way("let look = fn(t: &Tag): u64 { return t.id; }; "
+                          "_ = look(if comptime (false) tag(l, 1) else tag(l, 2)); note(l, 9);",
+                          29));
+}
+
 } // namespace ghoti::tests

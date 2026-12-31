@@ -3609,8 +3609,8 @@ class borrow_check {
                 make(inst, {});
                 return true;
             }
-            if (static_cast<syntax::builtin_t>(a_.record(inst).u32_field()) ==
-                syntax::builtin_t::MEMCPY) {
+            if (const auto which{static_cast<syntax::builtin_t>(a_.record(inst).u32_field())};
+                which == syntax::builtin_t::MEMCPY || which == syntax::builtin_t::MEMMOVE) {
                 copy_items(inst);
                 return true;
             }

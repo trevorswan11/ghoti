@@ -2,7 +2,9 @@
 #include <string_view>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "helpers/analysis.hh"
@@ -303,13 +305,22 @@ TEST_CASE("Nothing turns the check off") {
               .size() == 1);
 }
 
-TEST_CASE("What `@memcpy` writes through a slice of a slice is in the first one too") {
-    check_one(body("let mut held = [_][]i32{ &.{} }; let to = held[..]; "
-                   "{ let n = [_]i32{ 7 }; let from = [_][]i32{ n[..] }; "
-                   "@memcpy(to[..], from[..]); } _ = to[0][0];"),
+TEST_CASE("What a copy writes through a slice of a slice is in the first one too") {
+    const auto copy{GENERATE(as<std::string_view>{},
+                             "@memcpy(to[..], from[..]);",
+                             "@memcpy(to[..], &from);",
+                             "@memmove(to[..], from[..]);",
+                             "@memmove(to[..], &from);")};
+    CAPTURE(copy);
+    check_one(body(fmt::format("let mut held = [_][]i32{{ &.{{}} }}; let to = held[..]; "
+                               "{{ let n = [_]i32{{ 7 }}; let from = [_][]i32{{ n[..] }}; {} }} "
+                               "_ = to[0][0];",
+                               copy)),
               "This uses a borrow of `n` after the block that declares it");
-    check_none(body("let mut held = [_][]i32{ &.{} }; let to = held[..]; let n = [_]i32{ 7 }; "
-                    "{ let from = [_][]i32{ n[..] }; @memcpy(to[..], from[..]); } _ = to[0][0];"));
+    check_none(body(fmt::format("let mut held = [_][]i32{{ &.{{}} }}; let to = held[..]; "
+                                "let n = [_]i32{{ 7 }}; {{ let from = [_][]i32{{ n[..] }}; {} }} "
+                                "_ = to[0][0];",
+                                copy)));
 }
 
 } // namespace ghoti::tests

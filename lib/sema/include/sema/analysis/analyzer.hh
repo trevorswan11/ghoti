@@ -424,6 +424,8 @@ class analyzer {
         stdx::option<operand> lo;
         stdx::option<operand> hi;
         bool                  lo_is_literal{false};
+        // Whether each is to be known at compile time
+        bool unrolled{false};
     };
 
     // One `for` iterable while its loop is emitted: a range's counter, or an index into a container

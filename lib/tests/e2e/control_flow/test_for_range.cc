@@ -360,4 +360,22 @@ TEST_CASE("A cast at one end of a range takes the type of the other") {
     )") == 15);
 }
 
+TEST_CASE("A cast at one end of a range takes the type of the other where the loop is unrolled") {
+    CHECK(helpers::compile_and_run(R"(
+        const sizes = fn(comptime n: i64): i32 {
+            let mut sum: i32 = 0;
+            unroll for (0u8..@intCast(n)) |x| { sum += @as(i32, @intCast(@sizeOf(@TypeOf(x)))); }
+            unroll for (@intCast(n)..6u8) |x| { sum += x; }
+            return sum;
+        };
+        const known = fn(n: i64): i32 {
+            let mut sum: i32 = 0;
+            for (0u8..@intCast(n)) |x| { sum += @as(i32, @intCast(@sizeOf(@TypeOf(x)))); }
+            for (@intCast(n)..6u8) |x| { sum += x; }
+            return sum;
+        };
+        pub const main = fn(): i32 { comptime @assert(known(3) == 15); return sizes(3); };
+    )") == 15);
+}
+
 } // namespace ghoti::tests
