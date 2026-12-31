@@ -456,10 +456,17 @@ auto method_sets::fit_of(const operand& arg, types::type& param, const source& s
 auto method_sets::literal_fits(const operand& arg, types::type& target, const source& src) const
     -> result<bool> {
     if (!a_.untyped_takes(arg, target)) { return false; }
-    // `.name` is a variant or a member, which another enum may not have
+    // `.name` is a variant or a member, which another enum may not have, and `.name(x)` calls one
     const auto kind{target.get_kind()};
-    if (const auto literal{arg.as_opt<enum_literal>()};
-        literal && (kind == types::type_kind::ENUM || kind == types::type_kind::STRUCT ||
+    const auto literal{[&]() -> stdx::option<enum_literal> {
+        if (const auto named{arg.as_opt<enum_literal>()}) { return *named; }
+        const auto call{arg.as_opt<implicit_call>()};
+        if (!call || a_.mod().tag_of(call->inst) != tag::call) { return stdx::none; }
+        const auto callee{as_inst(*a_.record(call->inst).ref_field())};
+        const bool names{callee && a_.mod().tag_of(*callee) == tag::implicit_access};
+        return names ? stdx::option<enum_literal>{enum_literal{*callee}} : stdx::none;
+    }()};
+    if (literal && (kind == types::type_kind::ENUM || kind == types::type_kind::STRUCT ||
                     kind == types::type_kind::UNION)) {
         TRY(a_.comp_.require_fields(a_.u_, src, target));
         const auto name{a_.literal_name(*literal)};

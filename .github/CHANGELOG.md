@@ -2819,3 +2819,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `@[derive(std.ops.Add)]` gives a struct an operator that works field by field, and so does each of the other operators and compound assignments (#1792)
     - A derive can name an interface constructor that takes one type, which is then made from the type itself
 - Fixed: `@field(x, name) = v` with a computed name, as in an `unroll for` over the fields, was refused at compile time while other fields were unset
+- Breaking: `Duration` adds, subtracts and scales with operators: `a + b`, `a - b`, `d * 3` and `3 * d` replace `plus`, `minus` and `times`. They saturate as those did (#1793)
+    - `Instant + Duration`, `Instant - Duration`, and `Instant - Instant`, which gives a `Duration`. `after` and `since` stay

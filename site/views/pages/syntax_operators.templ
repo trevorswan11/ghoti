@@ -66,6 +66,9 @@ pub const main = fn(): i32 {
 		<li>Two built-in values always use the language's operator</li>
 		<li>It works at compile time as any call does</li>
 	</ul>
+	<p>
+		<code>std.time</code> is an example of it: <code>{ "Instant.now() + pause * 2" }</code> is an <code>Instant</code>, and <code>later - earlier</code> is the <code>Duration</code> between two. These saturate, where the <code>+</code> of integers panics on overflow. What an operator does at its limits is each type's to decide, so say it in its documentation.
+	</p>
 	<h2>Literals</h2>
 	<ul>
 		<li>A literal on the right takes the type of the one impl it fits, as in <code>{ "v * 2.0" }</code> and <code>{ "v + .{ .x = 1, .y = 2 }" }</code></li>
