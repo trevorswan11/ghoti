@@ -167,12 +167,15 @@ auto compilation::display_value(ip::index value) -> std::string {
     if (!aggregate || !st) { return mangle_value(value); }
 
     read_field_defaults(*held.type);
-    const auto               defaults{field_defaults_.find(held.type.get())};
+    // Naming a field may read the defaults of its own type, which moves the entries of the map
+    std::vector<stdx::option<ip::index>> defaults;
+    if (const auto known{field_defaults_.find(held.type.get())}; known != field_defaults_.end()) {
+        defaults = known->second;
+    }
     std::vector<std::string> fields;
     for (usize i{0}; i < aggregate->elements.size(); ++i) {
         const auto element{aggregate->elements[i]};
-        const bool defaulted{defaults != field_defaults_.end() && i < defaults->second.size() &&
-                             defaults->second[i] == element};
+        const bool defaulted{i < defaults.size() && defaults[i] == element};
         if (!element || defaulted) { continue; }
         if (i >= st->field_names.size()) { return mangle_value(value); }
         fields.emplace_back(fmt::format(".{} = {}", st->field_names[i], display_value(*element)));
@@ -194,7 +197,15 @@ auto compilation::read_field_defaults(types::type& type) -> void {
         if (!from.known && from.body.empty()) { continue; }
         // One that is wrong is reported where it is used
         const auto before{speculate()};
-        if (!init.field_default(type, i, from, n->owner->uir->src_of(n->inst))) { abandon(before); }
+        if (!init.field_default(type, i, from, n->owner->uir->src_of(n->inst))) {
+            abandon(before);
+        } else if (logs_.size() != before.logs) {
+            // Its `@compileLog` prints where the default is used, which then runs it again
+            while (memo_.values().size() > before.memo) {
+                memo_.erase(memo_.values().back().first);
+            }
+            abandon(before);
+        }
     }
 }
 

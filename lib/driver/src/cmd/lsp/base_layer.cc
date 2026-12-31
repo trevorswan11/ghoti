@@ -46,7 +46,6 @@ base_layer::base_layer(mod::overlay_loader             files,
       session_{stdx::make_box<analysis_session>(files_, error_stream, cache, *config_)} {
     // The base is std whoever's workspace it serves, so it can't say which of its files are theirs
     session_->defer_library_unused();
-    if (!config_->library_tests) { session_->skip_library_tests(); }
 }
 
 auto base_layer::build(const mod::overlay_loader&             files,

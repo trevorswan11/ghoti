@@ -95,9 +95,6 @@ class analysis_session {
     // Leaves a library's unused names to the session over this one, which knows a user's files
     auto defer_library_unused() noexcept -> void { ctx_.defers_library_unused = true; }
 
-    // Leaves std's own tests out even where std is what is analyzed
-    auto skip_library_tests() noexcept -> void { library_tests_ = false; }
-
     [[nodiscard]] auto parent_reports_of() const noexcept -> const parent_report_map& {
         return parent_reports_;
     }
@@ -149,7 +146,7 @@ class analysis_session {
     ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> checked_;
     // Those of std that were, but for their tests
     ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> untested_;
-    bool                                                              library_tests_{true};
+    bool                                                              library_tests_;
     // The parent's library roots whose unused names this session reported
     ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> unused_reported_;
     // Boxed so a revision reads one while another module's are added

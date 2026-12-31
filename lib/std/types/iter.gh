@@ -140,20 +140,13 @@ pub const Adapters = interface : Iterator {
 
     /// Works out one value from all of them: `f(f(f(from, x), y), z)`.
     pub const fold = fn(self, from: auto, f: auto): @TypeOf(from) {
-        if comptime (@implements(@This(), Walks)) {
-            return self.walk_all(move from, move f);
-        }
-        let mut it = move self;
-        let mut all: Held(@TypeOf(from)) = .{ move from };
-        while (it.next()) |x| {
-            all = .{ f(move all.0, move x) };
-        }
-        return move all.0;
+        return fold_all(move self, move from, move f);
     };
 
     /// Returns how many values there are.
     pub const count = fn(self): usize {
-        return self.fold(
+        return fold_all(
+            move self,
             0uz,
             fn(n: usize, _: @This().Item): usize {
                 return n + 1;
@@ -232,7 +225,8 @@ pub const Adapters = interface : Iterator {
     /// Adds the values up. With none, that is 0.
     pub const sum = fn(self): Amount(@This().Item) where (adds_up(@This().Item, "sum")) {
         const N = Amount(@This().Item);
-        return self.fold(
+        return fold_all(
+            move self,
             N.ZERO,
             fn(all: N, x: @This().Item): N {
                 return all + x;
@@ -243,7 +237,8 @@ pub const Adapters = interface : Iterator {
     /// Multiplies the values. With none, that is 1.
     pub const product = fn(self): Amount(@This().Item) where (adds_up(@This().Item, "product")) {
         const N = Amount(@This().Item);
-        return self.fold(
+        return fold_all(
+            move self,
             N.ONE,
             fn(all: N, x: @This().Item): N {
                 return all * x;
@@ -325,7 +320,8 @@ pub const Adapters = interface : Iterator {
     /// Calls `f(x)` with every value.
     pub const for_each = fn(self, f: auto): void {
         let mut act = move f;
-        self.fold(
+        fold_all(
+            move self,
             {},
             fn(_: void, x: @This().Item): void |&mut act| {
                 act(move x);
@@ -622,6 +618,19 @@ const Until = fn(comptime C: type, comptime E: type): type where C: Collect {
 // loop over a slice, which asking each layer for one value at a time hides from it.
 const Walks = interface { pub const walk_all = fn(self, from: auto, f: auto): @TypeOf(from); };
 
+// `fold` for the iterators here, which one of an iterator's own by that name has no say in.
+const fold_all = fn(values: auto, from: auto, f: auto): @TypeOf(from) {
+    if comptime (@implements(@TypeOf(values), Walks)) {
+        return Walks.walk_all(move values, move from, move f);
+    }
+    let mut it = move values;
+    let mut all: Held(@TypeOf(from)) = .{ move from };
+    while (it.next()) |x| {
+        all = .{ f(move all.0, move x) };
+    }
+    return move all.0;
+};
+
 const Map = fn(comptime I: type, comptime F: type): type {
     return struct { inner: I, f: F };
 };
@@ -640,7 +649,8 @@ impl(I: type, F: type) Walks for Map(I, F) where I: Iterator {
         const A = @TypeOf(from);
         let .{ .inner = |inner|, .f = |mut change| } = move self;
         let mut act = move f;
-        return inner.fold(
+        return fold_all(
+            move inner,
             move from,
             fn(all: A, x: I.Item): A |&mut act, &mut change| {
                 return act(move all, change(move x));
@@ -669,7 +679,8 @@ impl(I: type, F: type) Walks for Filter(I, F) where I: Iterator {
         const A = @TypeOf(from);
         let .{ .inner = |inner|, .keep = |mut keep| } = move self;
         let mut act = move f;
-        return inner.fold(
+        return fold_all(
+            move inner,
             move from,
             fn(all: A, x: I.Item): A |&mut act, &mut keep| {
                 return if (keep(&x)) act(move all, move x) else move all;
@@ -785,7 +796,8 @@ impl(I: type) Walks for Copied(I) where I: Iterator, std.meta.Child(I.Item): std
     pub const walk_all = fn(self, from: auto, f: auto): @TypeOf(from) {
         const A = @TypeOf(from);
         let mut act = move f;
-        return self.inner.fold(
+        return fold_all(
+            move self.inner,
             move from,
             fn(all: A, x: I.Item): A |&mut act| {
                 return act(move all, *x);
@@ -923,7 +935,8 @@ impl(I: type) Walks for Flatten(I) where I: Iterator {
         let mut all: Held(A) = .{ move from };
         if (move now) |it| {
             all = .{
-                it.fold(
+                fold_all(
+                    move it,
                     move all.0,
                     fn(so_far: A, x: T): A |&mut act| {
                         return act(move so_far, move x);
@@ -932,10 +945,12 @@ impl(I: type) Walks for Flatten(I) where I: Iterator {
             };
         }
         all = .{
-            inner.fold(
+            fold_all(
+                move inner,
                 move all.0,
                 fn(before: A, xs: I.Item): A |&mut act| {
-                    return walk(move xs).fold(
+                    return fold_all(
+                        walk(move xs),
                         move before,
                         fn(so_far: A, x: T): A |&mut act| {
                             return act(move so_far, move x);
@@ -946,7 +961,8 @@ impl(I: type) Walks for Flatten(I) where I: Iterator {
         };
         if (move back) |it| {
             all = .{
-                it.fold(
+                fold_all(
+                    move it,
                     move all.0,
                     fn(so_far: A, x: T): A |&mut act| {
                         return act(move so_far, move x);
@@ -1510,6 +1526,16 @@ test Adapters "hand on values that own memory" {
     pub const count = fn(self): usize {
         return self.n + 100;
     };
+
+    pub const fold = fn(self, from: auto, f: auto): @TypeOf(from) {
+        _ = &self;
+        _ = &f;
+        return from;
+    };
+};
+
+@[testing] const plus_one = fn(x: u32): u32 {
+    return x + 1;
 };
 
 @[testing] impl Iterator for Down {
@@ -1520,6 +1546,11 @@ test Adapters "work on a type of one's own, and leave its own methods be" {
     let down: Down = .{ .n = 3 };
     testing.expect_equal(down.count(), 103)?;
     testing.expect_equal(down.take(2).count(), 2)?;
+    // What walks it for something else has no use for its own `fold`
+    testing.expect_equal(down.fold(1u32, std.math.max), 1)?;
+    testing.expect_equal(down.map(plus_one).count(), 3)?;
+    testing.expect_equal(down.map(plus_one).fold(0u32, std.math.max), 3)?;
+    testing.expect_equal(down.sum(), 3)?;
     testing.expect_equal(
         down.find(fn(x: &u32): bool {
             return *x == 0;

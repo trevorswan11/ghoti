@@ -3,6 +3,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <fmt/format.h>
 
 #include "helpers/analysis_run.hh"
 #include "module/sema/error.hh"
@@ -112,6 +113,22 @@ TEST_CASE("`@compileLog` rejects a message it can't know") {
         )")};
         CHECK(run.codes() == std::vector{error::COMPILE_ERROR_REACHED});
     }
+}
+
+TEST_CASE("Naming a type leaves alone the `@compileLog` of a default nothing uses") {
+    constexpr std::string_view NAMED{R"(
+        const made = fn(): type {
+            return struct { a: i32 = blk: { @compileLog("used"); break :blk 1; }, b: i32 };
+        };
+        const Of = fn(comptime T: type, comptime o: T): type { return struct { v: i32 }; };
+        pub const main = fn(): i32 {
+            const T = made();
+            let w: Of(T, .{ .a = 2, .b = 3 }) = .{ .v = 0 };
+    )"};
+    CHECK(logs_of(fmt::format("{}return w.v; }};", NAMED)).size() <= 1);
+    // One that is used says so, though the name was read first
+    CHECK(logs_of(fmt::format("{}let t: T = .{{ .b = 0 }}; return w.v + t.a; }};", NAMED)) ==
+          std::vector<std::string>{"used"});
 }
 
 } // namespace ghoti::tests

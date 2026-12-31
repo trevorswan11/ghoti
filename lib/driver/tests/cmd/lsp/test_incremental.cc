@@ -444,6 +444,11 @@ class edited_workspace {
                     const auto wanted{members_after(fresh, expected, at)};
                     INFO(fmt::format("{}\n{}", fmt::join(offered, ", "), fmt::join(wanted, ", ")));
                     CHECK(std::ranges::includes(offered, wanted));
+                    // What the workspace itself declares is offered only where it still applies
+                    for (const auto& name : offered) {
+                        if (std::ranges::contains(wanted, name)) { continue; }
+                        CHECK_FALSE(files_.shapes.contains(fmt::format("const {} = fn", name)));
+                    }
                 }
                 at = c == '\n' ? source_location{at.line + 1, 0}
                                : source_location{at.line, at.column + 1};

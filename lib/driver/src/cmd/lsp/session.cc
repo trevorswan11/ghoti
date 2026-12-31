@@ -48,7 +48,8 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
                                    std::ostream&                   error_stream,
                                    stdx::option<mod::parse_cache&> cache,
                                    const analysis_config&          config) noexcept
-    : manager_{loader}, ctx_{manager_, error_stream, false, config.target_options()} {
+    : manager_{loader}, ctx_{manager_, error_stream, false, config.target_options()},
+      library_tests_{config.library_tests} {
     PROFILE_FUNCTION();
     manager_.enable_syntax_recovery();
     if (cache) { manager_.set_parse_cache(*cache); }
@@ -98,7 +99,7 @@ analysis_session::analysis_session(mod::overlay_loader&            loader,
                                    stdx::option<mod::parse_cache&> cache,
                                    analysis_session&               parent) noexcept
     : parent_{parent}, manager_{loader, parent.manager_},
-      ctx_{manager_, error_stream, false, parent.ctx_} {
+      ctx_{manager_, error_stream, false, parent.ctx_}, library_tests_{parent.library_tests_} {
     ASSERT(parent.is_frozen(), "a session is only built over a frozen one");
     manager_.enable_syntax_recovery();
     if (cache) { manager_.set_parse_cache(*cache); }
