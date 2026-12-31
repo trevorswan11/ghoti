@@ -37,7 +37,7 @@ pub const S_PER_WEEK = S_PER_DAY * 7;
 /// Durations add, subtract and scale by a number, as `Duration.from_secs(1) + pause * 2` does.
 /// Unlike the operators of integers, which panic on overflow, all of it saturates: a sum too long
 /// is `FOREVER`, and a difference that would be negative is `ZERO`.
-@[derive(std.cmp.Comparable, std.hash.Hashable)] pub const Duration = struct {
+@[derive(std.cmp.Comparable, std.hash.Hashable, std.fmt.Debug)] pub const Duration = struct {
     pub nanos: u64,
 
     pub const ZERO: Duration = .{ .nanos = 0 }; /// Zero-length duration.

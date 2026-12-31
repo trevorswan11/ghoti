@@ -742,8 +742,11 @@ class borrow_check {
             std::vector<std::pair<inst_id, usize>>                         open;
             note_uses(body, made, open);
         }
-        if (auto end{walk(body, std::move(in)).state}) {
+        auto walked_to{walk(body, std::move(in))};
+        if (auto& end{walked_to.state}) {
             state_ = std::move(*end);
+            // The function that is given a default uses it once the default's own locals are gone
+            if (a_.in_default_ && !body.empty()) { use(body.back(), walked_to.yielded); }
             if (!body.empty()) { note_verdict(body.back(), {}); }
             note_lent();
         }
