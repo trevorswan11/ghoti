@@ -7,6 +7,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "helpers/analysis_run.hh"
+#include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "module/sema/error.hh"
 
@@ -380,6 +381,26 @@ TEST_CASE("Math and memory builtins reject operands of the wrong kind") {
 TEST_CASE("@panic reached while evaluating at compile time is an error") {
     CHECK(helpers::raised(R"(const x = comptime { @panic("boom"); };)",
                           sema::error::COMPTIME_EVALUATION_FAILED));
+}
+
+TEST_CASE("@field of a type gives what it declares, a function included") {
+    CHECK(helpers::compile_and_run(R"(
+const Pt = struct {
+    x: i32,
+    pub const K = 3;
+    pub const of = fn(x: i32): Pt { return .{ .x = x }; };
+    pub const twice = fn(&self): i32 { return self.x * 2; };
+    pub const plus = fn(&self, n: auto): i32 { return self.x + n; };
+};
+const has = fn(comptime T: type, comptime name: []u8): bool {
+    return @compiles({ _ = @field(T, name); });
+};
+pub const main = fn(): i32 {
+    comptime @assert(has(Pt, "twice") and has(Pt, "K") and !has(Pt, "none"));
+    let p = @field(Pt, "of")(5);
+    return @field(Pt, "twice")(&p) + @field(Pt, "plus")(&p, 1i32) + @field(Pt, "K");
+};
+)") == 19);
 }
 
 } // namespace ghoti::tests
