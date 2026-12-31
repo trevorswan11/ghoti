@@ -22,6 +22,7 @@
 #include "ast/id.hh"
 #include "markers.hh"
 #include "module/sema/error.hh"
+#include "operators.hh"
 #include "races.hh"
 #include "region_slots.hh"
 #include "sema/analysis/analyzer.hh"
@@ -3115,8 +3116,10 @@ class borrow_check {
             }
             return true;
         }
-        case tag::bind:      bind(inst); return true;
-        case tag::store:     store(inst, d.bin.lhs, d.bin.rhs); return true;
+        case tag::bind: bind(inst); return true;
+        case tag::store:
+            if (!is_done_in_place(inst)) { store(inst, d.bin.lhs, d.bin.rhs); }
+            return true;
         case tag::load:
         case tag::deref:
         case tag::field_val:
@@ -5045,11 +5048,21 @@ class borrow_check {
         bool             packed{false};
     };
 
+    // Whether the operator of the compound assignment that `store` ends has changed its left side
+    [[nodiscard]] auto is_done_in_place(inst_id store) const -> bool {
+        const auto made{as_inst(mod_.data_of(store).bin.rhs)};
+        return made && a_.assigned_in_place_.contains(*made);
+    }
+
     [[nodiscard]] auto call_parts(inst_id inst, bool method) -> parts_of_call {
         if (a_.operator_calls_.contains(inst)) {
             const auto& d{mod_.data_of(inst)};
             const auto  t{mod_.tag_of(inst)};
             if (t == tag::neg || t == tag::bit_not) { return {.callee = d.un.operand, .args = {}}; }
+            // `a += b` borrows where `a` is, not what was read of it
+            if (a_.assigned_in_place_.contains(inst)) {
+                return {.callee = *operators{a_}.target_of(inst), .args = {d.bin.rhs}};
+            }
             return {.callee = d.bin.lhs, .args = {d.bin.rhs}};
         }
         auto          rec{a_.record(inst)};

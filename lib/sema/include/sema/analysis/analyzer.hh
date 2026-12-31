@@ -2044,6 +2044,8 @@ class analyzer {
     ankerl::unordered_dense::set<u64> borrowed_args_;
     // The operators that call an impl, whose left side is the receiver
     ankerl::unordered_dense::set<inst_id> operator_calls_;
+    // The ones of `a += b` that changed `a` where it is, which its store has nothing to do for
+    ankerl::unordered_dense::set<inst_id> assigned_in_place_;
     // How each method call takes the object it is called on
     ankerl::unordered_dense::map<inst_id, ast::type_modifier::modifier> receiver_uses_;
     // The `dyn` calls whose interface method is `@[discardable]`

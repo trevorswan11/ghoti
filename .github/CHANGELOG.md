@@ -2814,3 +2814,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A bounded body can use an operator its bounds give: `a + b` where `T: std.ops.Add(T)(Output = T)`. It was always an error, and now names the bound to add
 - `std.math.Number` is what generic number code asks for: `+`, `-`, `*` and `/` on its own type, an order, copies, `ZERO` and `ONE`. Every integer and float implements it, and your own type can
 - Fixed: an associated type that defaults to `@This()` was an error where a bound named it, as `(Output = T)` does
+- `a += b` works on your own types, as `a = a + b` where `+` gives the type of `a`. A type that can change itself in place implements `std.ops.AddAssign(Rhs)`, which then runs instead. Each binary operator has such an interface (#1791)
+- Fixed: a `&self` method called on a field of a packed struct read other bits of the struct. It gets a copy of the field, and calling a `&mut self` one is an error, since the field has no address
