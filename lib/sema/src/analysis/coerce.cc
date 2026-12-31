@@ -29,6 +29,7 @@
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "gir/semantics.hh"
+#include "impls.hh"
 #include "index.hh"
 #include "init.hh"
 #include "iteration.hh"
@@ -597,11 +598,6 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
         types::is_enum_widenable(from, target)) {
         return operand{TRY(synthesized{*this}.widen_enum(op, target, src))};
     }
-    // Every error enum's value converts to `AnyError`, with the enum it came from
-    if (from.get_kind() == types::type_kind::ENUM && synthesized{*this}.is_any_error(target)) {
-        return TRY(synthesized{*this}.to_any_error(op, src));
-    }
-
     // A pointer or slice converts to a smaller alignment, which still holds (#430)
     if (const auto lowered{TRY(lowered_alignment(op, from, target, src))}) { return *lowered; }
 
@@ -1199,6 +1195,37 @@ auto analyzer::wrap_hint(const types::type& from, types::type& target, const sou
                        ctx.type_display_name(from));
 }
 
+auto analyzer::conversion_hint(types::type&                 from,
+                               types::type&                 target,
+                               const use_site&              site,
+                               const source&                src,
+                               std::vector<diagnostic_fix>& fixes) -> result<std::string> {
+    if (!types::is_value_type(from.get_kind()) || !types::is_value_type(target.get_kind()) ||
+        comp_.checking_bounds()) {
+        return std::string{};
+    }
+    const auto before{comp_.speculate()};
+    const auto iface{unwrap{*this}.conversion_from(from, src)};
+    const auto applied{iface ? comp::impls{comp_}.impl_for(target, **iface)
+                             : result<stdx::option<impl_instance&>>{stdx::none}};
+    comp_.abandon(before);
+    if (!applied || !*applied) { return std::string{}; }
+
+    const auto& tree{u_.source->ast};
+    const auto  value{site.written ? site.written : site.from};
+    const auto  inst{value.and_then([](ref r) { return as_inst(r); })};
+    if (const auto node{inst ? src_of(*inst).as_opt<ast::node_id>() : stdx::none}) {
+        const auto [start, end]{ast::expression_span(tree, *node)};
+        fixes.emplace_back(diagnostic_fix{
+            .title = "Convert it with `.from(...)`",
+            .edits = {fix_edit{.span = {start, start}, .replacement = ".from("},
+                      fix_edit{.span = {end, end}, .replacement = ")"}},
+        });
+    }
+    return fmt::format("; `.from(...)` converts it, as `{}` has a `From` for it",
+                       comp_.ctx().type_display_name(target));
+}
+
 auto analyzer::merge_wraps(merge_ref m, types::type& target, const source& src) -> result<bool> {
     if (types::is_generic_type(target) || !comp_.nominal_of(target)) { return false; }
     const auto applied{TRY(unwrap{*this}.prelude_impl(target, "Wrappable", src))};
@@ -1291,7 +1318,7 @@ auto analyzer::coerce_to(const operand&  op,
     if (auto coerced{TRY(coerce(op, target, src))}) { return std::move(*coerced); }
     if (const auto wrapped{TRY(wrap_success(op, target, src, site))}) { return *wrapped; }
     const auto& ctx{comp_.ctx()};
-    const auto& from{type_of(op)};
+    auto&       from{type_of(op)};
 
     // A type given where a value of a value type belongs
     if (const auto known{comptime_value(op)};
@@ -1379,6 +1406,7 @@ auto analyzer::coerce_to(const operand&  op,
                                     : "A reference does not implicitly convert to a pointer");
     }
     auto fixes{TRY(generators{*this}.await_fixes(type_of(op), target, site, src))};
+    const auto converts{TRY(conversion_hint(from, target, site, src, fixes))};
     if (auto through{index_through_fix(from, target, site)}) {
         fixes.emplace_back(std::move(*through));
     }
@@ -1388,7 +1416,7 @@ auto analyzer::coerce_to(const operand&  op,
                             src,
                             sema::error::TYPE_MISMATCH,
                             messages::store_mismatch(ctx, from, target, comp_.ptr_bits()) +
-                                TRY(wrap_hint(from, target, src)),
+                                (converts.empty() ? TRY(wrap_hint(from, target, src)) : converts),
                             stdx::none,
                             std::move(fixes));
     case use_site::kind::RETURN:
@@ -1396,7 +1424,7 @@ auto analyzer::coerce_to(const operand&  op,
                             src,
                             sema::error::RETURN_TYPE_MISMATCH,
                             messages::return_mismatch(ctx, from, target, comp_.ptr_bits()) +
-                                TRY(wrap_hint(from, target, src)),
+                                (converts.empty() ? TRY(wrap_hint(from, target, src)) : converts),
                             stdx::none,
                             std::move(fixes));
     case use_site::kind::ARGUMENT:
@@ -1405,7 +1433,7 @@ auto analyzer::coerce_to(const operand&  op,
                             sema::error::TYPE_MISMATCH,
                             messages::argument_mismatch(
                                 ctx, site.arg_index, from, target, site.callee, comp_.ptr_bits()) +
-                                TRY(wrap_hint(from, target, src)),
+                                (converts.empty() ? TRY(wrap_hint(from, target, src)) : converts),
                             stdx::none,
                             std::move(fixes));
     }

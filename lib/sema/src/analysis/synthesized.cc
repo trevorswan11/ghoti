@@ -372,34 +372,6 @@ auto synthesized::widen_enum(const operand& op, types::type& target, const sourc
         a_.builder_.emit_cast(gir::instruction_kind::WIDEN_CAST, dst_int, target), target}};
 }
 
-auto synthesized::is_any_error(const types::type& type) -> bool {
-    if (type.get_kind() != types::type_kind::STRUCT) { return false; }
-    const auto n{a_.comp_.nominal_of(type)};
-    return n && !n->in_call && a_.comp_.is_prelude_source(*n->owner) && n->name == "AnyError";
-}
-
-auto synthesized::to_any_error(const operand& op, const source& src) -> result<operand> {
-    auto&       from{a_.type_of(op)};
-    const auto& tag{from.get_data().as<types::enum_t>().underlying};
-    if (a_.domain_of(tag).bits > 64) {
-        return a_.comp_.report(a_.u_,
-                               src,
-                               sema::error::TYPE_MISMATCH,
-                               fmt::format("'{}' has a tag wider than 64 bits, which an 'AnyError' "
-                                           "can't hold",
-                                           a_.comp_.ctx().type_display_name(from)));
-    }
-
-    const auto convert{TRY(a_.comp_.prelude_decl("__ghoti_any_error", a_.u_, src))};
-    const auto generic{convert.as_opt<generic_ref>()};
-    ASSERT(generic, "`builtin.__ghoti_any_error` is a generic function");
-
-    std::vector<call_arg> args;
-    args.emplace_back(call_arg{.value = operand{a_.interned_type(from)}});
-    args.emplace_back(call_arg{.value = op});
-    return a_.call_generic(*generic->fn, std::move(args), src, src);
-}
-
 auto synthesized::known_field(ip::index object, std::string_view name, const source& src)
     -> result<stdx::option<ip::index>> {
     const auto field{TRY(a_.comptime_field(object, name, src))};

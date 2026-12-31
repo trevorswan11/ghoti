@@ -566,6 +566,8 @@ class analyzer {
         unwrap_shape                 shape;
         stdx::option<impl_instance&> rewrap;
         gsl::not_null<types::type*>  from;
+        // The impl of `From` that turns the residual into what is rebuilt from, when one has to
+        stdx::option<impl_instance&> converts{};
         stdx::option<operand>        rewrapped{};
         // In a `test` block, the residual fails the test with this message
         stdx::option<std::string> test_failure{};
@@ -1009,6 +1011,12 @@ class analyzer {
                                                   types::type&   target,
                                                   const source&  src) -> result<void>;
     // What a mismatch with a `target` that wraps success values adds: the type it wraps
+    // What to write where an impl of `From` would make a `target`, added to `fixes` too
+    [[nodiscard]] auto conversion_hint(types::type&                 from,
+                                       types::type&                 target,
+                                       const use_site&              site,
+                                       const source&                src,
+                                       std::vector<diagnostic_fix>& fixes) -> result<std::string>;
     [[nodiscard]] auto wrap_hint(const types::type& from, types::type& target, const source& src)
         -> result<std::string>;
     // Whether every value meeting at `m` is a `target` or one `target`'s success wrapping takes
@@ -1907,6 +1915,8 @@ class analyzer {
     bool reads_pattern_{false};
     // Calls waiting for the type that gives the arguments they left out
     std::vector<waiting_call> waiting_calls_;
+    // Each `?` that hands on an error with something to drop, which takes what it unwraps apart
+    ankerl::unordered_dense::set<inst_id> residuals_taken_;
     // The call whose use compile time looks ahead for, and the type it is used as
     struct asked_type {
         inst_id                    inst;

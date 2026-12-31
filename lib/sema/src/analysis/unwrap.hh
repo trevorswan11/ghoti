@@ -32,6 +32,9 @@ class unwrap {
     // What unwrapping a `type` gives, none for one that can't be
     [[nodiscard]] auto output_of(types::type& type, const source& src)
         -> result<stdx::option<types::type&>>;
+    // `builtin.From(source_type)`
+    [[nodiscard]] auto conversion_from(types::type& source_type, const source& src)
+        -> result<gsl::not_null<types::type*>>;
     [[nodiscard]] auto analyze_unwrap(inst_id inst) -> result<operand>;
     // Unwraps `op`, the value of `inst`'s operand
     [[nodiscard]] auto unwrap_value(inst_id inst, const operand& op) -> result<operand>;

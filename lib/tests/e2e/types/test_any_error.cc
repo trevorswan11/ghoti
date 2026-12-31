@@ -1,9 +1,13 @@
-#include <catch2/catch_test_macros.hpp>
+#include <string_view>
 
-#include "module/sema/error.hh"
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 
@@ -33,15 +37,15 @@ TEST_CASE("`?` converts errors of different enums to `AnyError`") {
     )") == 5);
 }
 
-TEST_CASE("An enum converts to `AnyError` at a store, `@as` and compile time") {
+TEST_CASE("`AnyError.from` takes any enum, at run time and compile time") {
     CHECK(helpers::compile_and_run(R"(
         const E = enum : i8 { low = -3, high = 4 };
-        const K: builtin.AnyError = E.high;
-        let g: builtin.AnyError = E.low;
+        const K: builtin.AnyError = .from(E.high);
+        let g: builtin.AnyError = .from(E.low);
         pub const main = fn(): i32 {
-            let a: builtin.AnyError = E.low;
+            let a: builtin.AnyError = .from(E.low);
             if (a != g or a == K) return 1;
-            if (@as(builtin.AnyError, E.high) != K) return 2;
+            if (builtin.AnyError.from(E.high) != K) return 2;
             if (a.downcast(E).unwrap() != .low or a.name() != "low") return 3;
             const ok = K.is(E);
             return if (ok) 0 else 4;
@@ -57,12 +61,12 @@ TEST_CASE("`AnyError` downcasts through a merge in either direction by variant n
         const AB = A || B;
         const ABC = AB || C;
         pub const main = fn(): i32 {
-            let leaf: builtin.AnyError = A.a2;
+            let leaf: builtin.AnyError = .from(A.a2);
             if (leaf.downcast(ABC).unwrap() != ABC.a2) return 1;
-            let merged: builtin.AnyError = ABC.b1;
+            let merged: builtin.AnyError = .from(ABC.b1);
             if (merged.downcast(B).unwrap() != .b1 or merged.downcast(AB).unwrap() != AB.b1) return 2;
             if (merged.is(A) or merged.is(C)) return 3;
-            let other: builtin.AnyError = C.c1;
+            let other: builtin.AnyError = .from(C.c1);
             if (other.is(AB)) return 4;
             return 0;
         };
@@ -74,9 +78,9 @@ TEST_CASE("`AnyError`s are equal when of the same enum and value") {
         const A = enum { x, y };
         const B = enum { x, y };
         pub const main = fn(): i32 {
-            let a: builtin.AnyError = A.y;
-            let b: builtin.AnyError = B.y;
-            let c: builtin.AnyError = A.y;
+            let a: builtin.AnyError = .from(A.y);
+            let b: builtin.AnyError = .from(B.y);
+            let c: builtin.AnyError = .from(A.y);
             if (a == b or a != c) return 1;
             return 0;
         };
@@ -111,11 +115,11 @@ TEST_CASE("Only an enum with a tag of at most 64 bits converts to `AnyError`") {
     const auto wide{helpers::type_check_diags(R"(
         const Wide = enum : u128 { a, b };
         pub const main = fn(): i32 {
-            let e: builtin.AnyError = Wide.b;
+            let e: builtin.AnyError = .from(Wide.b);
             return @truncate(i32, e.value);
         };
     )")};
-    CHECK(wide.has_code(sema::error::TYPE_MISMATCH));
+    CHECK(wide.has_code(sema::error::COMPILE_ERROR_REACHED));
 
     CHECK(helpers::raised(R"(
         pub const main = fn(): i32 { let e: builtin.AnyError = 5; _ = e; return 0; };
@@ -131,6 +135,17 @@ TEST_CASE("Only an enum with a tag of at most 64 bits converts to `AnyError`") {
         pub const main = fn(): i32 { _ = f(); return 0; };
     )")};
     CHECK(residual.has_code(sema::error::UNWRAP_RETURN_TYPE_MISMATCH));
+}
+
+TEST_CASE("An enum no longer becomes an `AnyError` unseen (#1709)") {
+    const std::string_view made{
+        GENERATE("let e: builtin.AnyError = E.low; _ = e;",
+                 "let r: builtin.Result(void, builtin.AnyError) = .err(E.low); _ = r;")};
+    CAPTURE(made);
+    CHECK(helpers::raised(
+        fmt::format("const E = enum {{ low }}; pub const main = fn(): i32 {{ {} return 0; }};",
+                    made),
+        sema::error::TYPE_MISMATCH));
 }
 
 } // namespace ghoti::tests

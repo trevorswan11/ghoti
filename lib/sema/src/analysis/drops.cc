@@ -523,7 +523,9 @@ auto drops::takes(inst_id inst, ref r) const -> bool {
     case tag::await_future:
     case tag::closure:      return true;
     // One that gives a plain copy leaves the rest to be dropped
-    case tag::unwrap:       return !made || types::needs_drop(a_.comp_.ctx().drop_types, *made);
+    case tag::unwrap:
+        return !made || types::needs_drop(a_.comp_.ctx().drop_types, *made) ||
+               a_.residuals_taken_.contains(inst);
     case tag::call:         return *a_.record(inst).ref_field() != r && !lent();
     case tag::field_call:   return *a_.record(inst).ref_field() == r ? by_value : !lent();
     // A builtin gives back what it was given, or only looks at it, as `@TypeOf` does

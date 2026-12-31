@@ -2127,27 +2127,11 @@ const ErrorTable = fn(comptime E: type): type {
 };
 
 /// Type-erased error value paired with metadata for its originating error enum.
-/// Every error enum converts to `AnyError` implicitly, allowing `?` propagation in functions
-/// returning `Result(T, AnyError)`.
+/// It has a `From` for every error enum, so `?` passes any of them up in a function that returns a
+/// `Result(T, AnyError)`, and `AnyError.from(e)` makes one.
 @[derive(PartialEquatable, Equatable)] pub const AnyError = struct {
     info: ^ErrorInfo, // Points to static `ErrorTable(E).table` storage.
     value: u64, /// Raw 64-bit representation of the enum tag.
-
-    /// Wraps an error enum value `e` as an `AnyError` (used for implicit conversions).
-    pub const from = fn(comptime E: type, e: E): AnyError {
-        const tag = @typeInfo(E).enum.tag_type;
-        if comptime (@bitSizeOf(tag) > 64) {
-            @compileError(
-                "'" ++ @typeName(E) ++ "' has a tag wider than 64 bits, which an " ++
-                    "'AnyError' can't hold",
-            );
-        }
-
-        const signed = @typeInfo(tag).int.signedness == .signed;
-        let bits: u64 =
-            if comptime (signed) @bitCast(@as(i64, @backingInt(e))) else @as(@backingInt(e));
-        return .{ .info = ^ErrorTable(E).table, .value = bits };
-    };
 
     /// Returns the name of the originating error enum.
     pub const type_name = fn(self): []u8 {
@@ -2188,6 +2172,23 @@ const ErrorTable = fn(comptime E: type): type {
     };
 };
 
+impl(E: type) From(E) for AnyError where (@typeInfo(E) == .enum) {
+    pub const from = fn(e: E): AnyError {
+        const tag = @typeInfo(E).enum.tag_type;
+        if comptime (@bitSizeOf(tag) > 64) {
+            @compileError(
+                "'" ++ @typeName(E) ++ "' has a tag wider than 64 bits, which an " ++
+                    "'AnyError' can't hold",
+            );
+        }
+
+        const signed = @typeInfo(tag).int.signedness == .signed;
+        let bits: u64 =
+            if comptime (signed) @bitCast(@as(i64, @backingInt(e))) else @as(@backingInt(e));
+        return .{ .info = ^ErrorTable(E).table, .value = bits };
+    };
+}
+
 impl ExitCode for AnyError {
     pub const to_exit_code = fn(&self): i32 {
         return @truncate(self.value);
@@ -2198,11 +2199,6 @@ impl ExitCode for AnyError {
 impl Send for AnyError {}
 
 impl Sync for AnyError {}
-
-/// Compiler hook that implicitly converts an error enum value to `AnyError`.
-const __ghoti_any_error = fn(comptime E: type, e: E): AnyError {
-    return .from(E, e);
-};
 
 extern const __ghoti_test_take_skipped: fn(): bool;
 
