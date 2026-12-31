@@ -371,16 +371,22 @@ constexpr std::array<std::string_view, 13> CRASH_LITERALS{
 [[nodiscard]] auto find_source_location(std::string_view output) -> stdx::option<usize> {
     for (auto at{output.find("): ")}; at != std::string_view::npos;
          at = output.find("): ", at + 1)) {
+        // A file is named by its whole path, or from the folder ghoti was built in
         const auto drive{at + 3};
-        if (drive + 1 >= output.size() || std::isalpha(static_cast<u8>(output[drive])) == 0 ||
-            output[drive + 1] != ':') {
-            continue;
-        }
+        if (drive + 1 >= output.size()) { continue; }
+        const bool whole{std::isalpha(static_cast<u8>(output[drive])) != 0 &&
+                         output[drive + 1] == ':'};
+        const bool from_build{output[drive] == '.' &&
+                              (output[drive + 1] == '\\' || output[drive + 1] == '/')};
+        if (!whole && !from_build) { continue; }
         const auto line{
             stdx::string::substr(output, drive + 2, line_end(output, drive + 2) - (drive + 2))};
         for (const std::string_view ext : {".cc:", ".hh:"}) {
             for (auto e{line.find(ext)}; e != std::string_view::npos; e = line.find(ext, e + 1)) {
-                if (is_line_column(line, e + ext.size())) { return at; }
+                if (!is_line_column(line, e + ext.size())) { continue; }
+                // An assertion's own message comes first on its line, and tells it from others
+                const auto before{output.rfind('\n', at)};
+                return whole ? at : before == std::string_view::npos ? 0 : before + 1;
             }
         }
     }
@@ -539,7 +545,10 @@ auto add_raw_string_seeds(std::vector<fuzz_case>&      programs,
         const auto               text{path_utils::read_file(file)};
         std::vector<std::string> bodies;
         for (const auto raw : raw_strings(text)) { bodies.emplace_back(raw); }
-        for (auto& literal : string_literals(text)) { bodies.emplace_back(std::move(literal)); }
+        // Most ordinary strings are prose, which a crash marker is among
+        for (auto& literal : string_literals(text)) {
+            if (literal.contains(';')) { bodies.emplace_back(std::move(literal)); }
+        }
         for (usize i{0}; i < bodies.size(); ++i) {
             const auto& body{bodies[i]};
             if (body.size() < MIN_SEED_LENGTH ||

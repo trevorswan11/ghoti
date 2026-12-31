@@ -3,7 +3,9 @@
 #include <string_view>
 #include <utility>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/option.hh>
 
@@ -559,6 +561,19 @@ TEST_CASE("A VALUE capture loads once at env-construction and once at call time"
     CHECK(dump.contains("fn closure"));
     CHECK(dump.contains("self: &mut closure"));
     CHECK(dump.contains("alloca closure"));
+}
+
+TEST_CASE("A closure in a probe outside a function has nothing to capture from") {
+    CHECK(helpers::raised("f(@compileErrors({ let n = 1; _ = fn(): i32 |&n| { return n; }; }));\n",
+                          sema::error::UNDECLARED_IDENTIFIER));
+}
+
+TEST_CASE("A function type written in parentheses has no `self`") {
+    const auto source{GENERATE(as<std::string_view>{},
+                               "const S = struct { x: (fn(self): i32) };\n",
+                               "pub const f = fn(x: (fn(&self): i32)): void { _ = x; };\n")};
+    CAPTURE(source);
+    CHECK(helpers::raised(source, sema::error::ILLEGAL_SELF_PARAMETER));
 }
 
 } // namespace ghoti::tests

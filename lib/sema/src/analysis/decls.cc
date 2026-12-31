@@ -886,6 +886,13 @@ auto comp::decls::function_type_of(const unit& u, inst_id func, const member_con
         record_reader p{m, m.data_of(param).pl.extra};
         p.skip_str();
         const auto type_body{p.body_field()};
+        if ((p.skip_body().u32_field() & flags::PARAM_SELF) != 0) {
+            return c_.report(
+                u,
+                m.src_of(param),
+                sema::error::ILLEGAL_SELF_PARAMETER,
+                "A function type has no `self`; name the parameter and write its type");
+        }
         param_types.emplace_back(TRY(sig.signature_type(type_body, m.src_of(param))));
         TRY(type_checks{sig}.check_passable(*param_types.back(), m.src_of(param)));
         // A later type may ask a parameter's type but never its value

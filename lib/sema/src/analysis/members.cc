@@ -186,7 +186,14 @@ auto analyzer::analyze_closure(inst_id inst) -> result<operand> {
     const bool  further{!declaring_ && declared_ && is_comptime()};
     // A probe in a declaration's value has no function for a closure in it to belong to
     if (!further && !declaring_) {
-        ASSERT(fn_, "a closure outside a function is part of a declaration");
+        // One in a top-level statement, as in a probe there, has nothing around it to capture from
+        if (!fn_) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_CLOSURE_CAPTURE,
+                                "A capture clause takes values from an enclosing function, which "
+                                "a module-level function doesn't have");
+        }
         return callables{*this}.local_closure(inst);
     }
 

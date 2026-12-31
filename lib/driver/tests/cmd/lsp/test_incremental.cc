@@ -15,6 +15,7 @@
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
+#include "driver/cmd/lsp/analysis_config.hh"
 #include "driver/cmd/lsp/base_layer.hh"
 #include "driver/cmd/lsp/completion_context.hh"
 #include "driver/cmd/lsp/document_store.hh"
@@ -196,7 +197,11 @@ struct resolved_use {
 // A workspace whose every revision is analyzed over the kept base and afresh, to answer alike
 class edited_workspace {
   public:
-    edited_workspace(std::string_view tag, fixture files) : dir_{tag}, files_{std::move(files)} {
+    edited_workspace(std::string_view                     tag,
+                     fixture                              files,
+                     stdx::rc<const lsp::analysis_config> config = lsp::default_analysis_config())
+        : dir_{tag}, files_{std::move(files)}, config_{std::move(config)} {
+        store_.configure(config_);
         dir_.write("shapes.gh", files_.shapes);
         dir_.write("table.gh", TABLE);
         dir_.write("main.gh", files_.main);
@@ -294,8 +299,8 @@ class edited_workspace {
 
     auto check() -> void {
         auto       inputs{store_.inputs()};
-        const auto base{
-            UNWRAP(layers().bases.serving(inputs.files, layers().base_parses, std::cerr))};
+        const auto base{UNWRAP(layers().bases.serving(
+            inputs.files, layers().base_parses, std::cerr, stdx::none, config_))};
         const auto sealed{base->digest()};
         const auto layered{analyzed(base)};
 
@@ -457,9 +462,10 @@ class edited_workspace {
     }
 
   private:
-    tempdir             dir_;
-    fixture             files_;
-    lsp::document_store store_{std::cerr};
+    tempdir                              dir_;
+    fixture                              files_;
+    stdx::rc<const lsp::analysis_config> config_;
+    lsp::document_store                  store_{std::cerr};
     // Each file the last revision reported in, with what it showed
     ankerl::unordered_dense::map<std::filesystem::path, std::string> reported_;
     ankerl::unordered_dense::set<std::filesystem::path>              held_;
@@ -696,8 +702,11 @@ auto std_edits(std::string_view tag, fixture files) -> void {
 }
 
 auto std_body_edits(std::string_view tag, fixture files) -> void {
-    edited_workspace workspace{tag, std::move(files)};
-    // The compiler's own workspace holds the source of `builtin`
+    // The compiler's own workspace holds std, tests and all, and the source of `builtin`
+    edited_workspace workspace{
+        tag,
+        std::move(files),
+        stdx::make_rc<const lsp::analysis_config>(lsp::analysis_config{.library_tests = true})};
     workspace.add_root(std_path("../sema/builtin.gh"));
     const auto before{workspace.revisions()};
     for (const std::string_view relative : {"sort/mod.gh", "fmt/mod.gh", "mem/allocator.gh"}) {
