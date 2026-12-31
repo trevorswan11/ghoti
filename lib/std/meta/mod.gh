@@ -165,14 +165,12 @@ test marker "finds the first marker a type constructor made" {
 pub const Elem = fn(
     comptime T: type,
 ): type where (@typeInfo(T) == .slice or @typeInfo(T) == .array or @typeInfo(T) == .vector) {
-    const info = @typeInfo(T);
-    if comptime (info == .slice) {
-        return info.slice.child;
-    }
-    if comptime (info == .vector) {
-        return info.vector.child;
-    }
-    return info.array.child;
+    return match (@typeInfo(T)) {
+        .slice(|info|) => info.child,
+        .array(|info|) => info.child,
+        .vector(|info|) => info.child,
+        _ => unreachable,
+    };
 };
 
 test Elem "of slices and arrays" {
@@ -188,11 +186,11 @@ test Elem "of slices and arrays" {
 pub const Child = fn(
     comptime T: type,
 ): type where (@typeInfo(T) == .pointer or @typeInfo(T) == .reference) {
-    const info = @typeInfo(T);
-    if comptime (info == .pointer) {
-        return info.pointer.child;
-    }
-    return info.reference.child;
+    return match (@typeInfo(T)) {
+        .pointer(|info|) => info.child,
+        .reference(|info|) => info.child,
+        _ => unreachable,
+    };
 };
 
 test Child "of pointers and references" {

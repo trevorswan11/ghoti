@@ -64,8 +64,8 @@ test ArrayList "drops each item once through every method that takes one out" {
     let mut tally: Tally = .{};
     {
         let mut list: std.ArrayList(Item) = .new(testing.allocator);
-        for (0..12) |i| {
-            list.push(tally.item(@intCast(u32, i)))?;
+        for (0u32..12) |i| {
+            list.push(tally.item(i))?;
         }
         list.insert(3, tally.item(50))?;
         expect_gone(&tally, 0)?;
@@ -107,8 +107,8 @@ test HashMap "drops each key and value once through every method that takes one 
     {
         let mut map: std.HashMap(Item, Item) = .new(testing.allocator);
         // Growing moves what the table holds, and drops none of it
-        for (0..20) |i| {
-            _ = map.insert(tally.item(@intCast(u32, i)), tally.item(100))?;
+        for (0u32..20) |i| {
+            _ = map.insert(tally.item(i), tally.item(100))?;
         }
         expect_gone(&tally, 0)?;
 
@@ -169,8 +169,8 @@ test HashSet "drops each value once through every method that takes one out" {
     let mut tally: Tally = .{};
     {
         let mut set: std.HashSet(Item) = .new(testing.allocator);
-        for (0..10) |i| {
-            testing.expect(set.insert(tally.item(@intCast(u32, i)))?)?;
+        for (0u32..10) |i| {
+            testing.expect(set.insert(tally.item(i))?)?;
         }
         testing.expect(!set.insert(tally.item(3))?)?;
         expect_gone(&tally, 1)?;

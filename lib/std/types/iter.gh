@@ -8,8 +8,7 @@ import std;
 pub const Iterator = builtin.Iterator;
 pub const Generator = builtin.Generator;
 
-const Allocator = std.mem.Allocator;
-const AllocError = std.mem.AllocError;
+const .{ .|Allocator|, .|AllocError| } = std.mem;
 const Option = std.Option;
 
 /// What every `Iterator` has besides `next`, whoever wrote it. Each takes the iterator it is called

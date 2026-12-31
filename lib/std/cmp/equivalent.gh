@@ -8,10 +8,8 @@ const Equatable = std.cmp.Equatable;
 
 /// Key equivalence interface for customizing hash table lookups.
 ///
-/// This trait allows hash table lookup to be customized. It has one blanket
-/// implementation that uses the regular solution with `Borrow` and `Eq`, just
-/// like `HashMap` does, so that you can pass `[]u8` to lookup into a map with
-/// `[]mut u8` keys and so on.
+/// Every `Equatable` key matches itself, and a slice matches one with the same items however
+/// mutable either is, so a `[]u8` finds an entry in a map with `[]mut u8` keys.
 ///
 /// The implementor **must** hash like `K`, if it is hashable. In other words,
 /// `self.equivalent(key)` implies `hash(self) == hash(key)`.

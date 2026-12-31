@@ -4,7 +4,7 @@ import std;
 /// An integer that is never zero.
 /// `Option(NonZero(T))` has the same size as `T`, representing `.none` as `0`.
 @[derive(std.cmp.Comparable, std.hash.Hashable)]
-pub const NonZero = fn(comptime T: type): type where (@typeInfo(T) == .int) {
+pub const NonZero = fn(comptime T: type): type where (std.meta.is_int(T)) {
     return struct {
         @[excludes(0)] value: T,
 
@@ -29,23 +29,23 @@ pub const NonZero = fn(comptime T: type): type where (@typeInfo(T) == .int) {
 
         /// Returns `self + rhs`, or `.none` if the sum overflows or is zero.
         pub const checked_add = fn(self, rhs: T): std.Option(Self) {
-            return new(std.math.checked_add(self.value, rhs)?);
+            return new(self.value.checked_add(rhs)?);
         };
 
         /// Returns `self - rhs`, or `.none` if the difference overflows or is zero.
         pub const checked_sub = fn(self, rhs: T): std.Option(Self) {
-            return new(std.math.checked_sub(self.value, rhs)?);
+            return new(self.value.checked_sub(rhs)?);
         };
 
         /// Returns `self * rhs`, or `.none` if the product overflows.
         pub const checked_mul = fn(self, rhs: Self): std.Option(Self) {
-            return new(std.math.checked_mul(self.value, rhs.value)?);
+            return new(self.value.checked_mul(rhs.value)?);
         };
 
         /// Returns `self + rhs`, saturating at the maximum value on overflow.
         /// Only unsigned `NonZero` types are supported, since a signed sum could be zero.
         pub const saturating_add = fn(self, rhs: T): Self {
-            if comptime (@typeInfo(T).int.signedness == .signed) {
+            if comptime (std.meta.is_signed(T)) {
                 @compileError(
                     "`saturating_add` needs an unsigned `NonZero`, since a signed sum may be zero",
                 );
@@ -123,7 +123,7 @@ test NonZero "compares, hashes and formats as its integer" {
     const a = NonZero(u32).new_unchecked(3);
     const b = NonZero(u32).new_unchecked(4);
     testing.expect(a == a and a != b and a < b and b >= a)?;
-    testing.expect_equal(std.cmp.Comparable.max(&a, &b).get(), 4)?;
+    testing.expect_equal(a.max(b).get(), 4)?;
 
     let mut hasher_a = std.hash.Fnv1a_64.new(0);
     let mut hasher_int = std.hash.Fnv1a_64.new(0);
@@ -132,5 +132,5 @@ test NonZero "compares, hashes and formats as its integer" {
     testing.expect_equal(hasher_a.finish(), hasher_int.finish())?;
 
     let mut buf: [16]u8 = undefined;
-    testing.expect(std.mem.eql(u8, std.fmt.buf_print(buf[..], "{} {:?}", a, b)?, "3 4"))?;
+    testing.expect_equal(std.fmt.buf_print(buf[..], "{} {:?}", a, b)?, "3 4")?;
 }

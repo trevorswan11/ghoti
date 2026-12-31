@@ -5,14 +5,9 @@ import "clone.gh" as clone_;
 import "erased.gh" as erased_;
 @[testing] const testing = std.testing;
 
-const Allocator = std.mem.Allocator;
-const AllocError = std.mem.AllocError;
-const Equatable = std.cmp.Equatable;
-const PartialEquatable = std.cmp.PartialEquatable;
-const Equivalent = std.cmp.Equivalent;
-const Hashable = std.hash.Hashable;
-const Hasher = std.hash.Hasher;
-const Alignment = std.mem.Alignment;
+const .{ .|Allocator|, .|AllocError|, .|Alignment| } = std.mem;
+const .{ .|Equatable|, .|PartialEquatable|, .|Equivalent| } = std.cmp;
+const .{ .|Hashable|, .|Hasher| } = std.hash;
 const Erased = erased_.Erased;
 
 /// Owns one heap-allocated `T`, or a whole slice when `T` is `[]Item` or `[:0]Item`.
@@ -338,7 +333,6 @@ test Box "owns one value, and gives it back" {
     let mut copy = number.clone()?;
     testing.expect_equal(number.into_inner(), 5)?;
     testing.expect_equal(*copy.get(), 5)?;
-    std.drop(move copy);
 }
 
 test Box "gives what it holds through `get`, whatever that is" {
@@ -706,13 +700,8 @@ test Box "clones item by item, releasing what it made when one fails" {
             parts.push_assume_capacity(alloc.dupe(u8, "ab")?);
         }
         let mut whole: Box(std.ArrayList(Box([]u8))) = .new(alloc, move parts)?;
-        match (whole.get().clone()) {
-            .ok(|mut copy|) => {
-                std.drop(move copy);
-                testing.expect_equal(n, CLONES)?;
-            },
-            .err => testing.expect(n < CLONES)?,
-        }
+        let copy = whole.get().clone();
+        testing.expect_equal(copy.is_ok(), n == CLONES)?;
     }
 }
 

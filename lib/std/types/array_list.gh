@@ -5,8 +5,7 @@ import "clone.gh" as clone_;
 @[testing] const testing = std.testing;
 
 const mem = std.mem;
-const Allocator = mem.Allocator;
-const AllocError = mem.AllocError;
+const .{ .|Allocator|, .|AllocError| } = mem;
 @[testing] const math = std.math;
 
 /// A contiguous, growable list of items in memory.
@@ -413,11 +412,7 @@ test ArrayList "of what must be released is emptied and freed by hand" {
     kids: ArrayList(Tree),
 
     const total = fn(&self): u32 {
-        let mut sum = self.id;
-        for (self.kids.items) |&kid| {
-            sum += kid.total();
-        }
-        return sum;
+        return self.id + self.kids.iter().map(Tree.total).sum();
     };
 };
 
@@ -472,9 +467,7 @@ test ArrayList "owned slice conversions" {
     let allocator = std.testing.allocator;
 
     let mut owned_buf = allocator.alloc(i64, 8)?;
-    for (owned_buf) |&mut i| {
-        i = -3;
-    }
+    @memset(owned_buf, -3);
 
     let mut a: ArrayList(i64) = .from_owned_slice(allocator, owned_buf);
     testing.expect_equal(a.items, owned_buf)?;
@@ -497,7 +490,7 @@ test ArrayList "push and pop" {
     for (a.items, 0u32..) |item, i| {
         testing.expect_equal(item, i)?;
     }
-    testing.expect(a.last()? == 99u32)?;
+    testing.expect_equal(*a.last()?, 99)?;
 
     testing.expect_equal(a.pop(), .some(99u32))?;
     testing.expect_equal(a.pop(), .some(98u32))?;
@@ -601,7 +594,7 @@ test ArrayList "insert" {
     a.insert(0, 'a')?;
     a.insert(2, 'd')?;
     a.insert(2, 'c')?;
-    testing.expect(mem.eql(u8, a.items, "abcd"))?;
+    testing.expect_equal(a.items, "abcd")?;
 }
 
 test ArrayList "remove and swap_remove" {
@@ -610,14 +603,14 @@ test ArrayList "remove and swap_remove" {
 
     a.extend_from_slice("abcdef")?;
     testing.expect_equal(a.remove(1), 'b')?;
-    testing.expect(mem.eql(u8, a.items, "acdef"))?;
+    testing.expect_equal(a.items, "acdef")?;
     testing.expect_equal(a.remove(4), 'f')?;
-    testing.expect(mem.eql(u8, a.items, "acde"))?;
+    testing.expect_equal(a.items, "acde")?;
 
     testing.expect_equal(a.swap_remove(0), 'a')?;
-    testing.expect(mem.eql(u8, a.items, "ecd"))?;
+    testing.expect_equal(a.items, "ecd")?;
     testing.expect_equal(a.swap_remove(2), 'd')?;
-    testing.expect(mem.eql(u8, a.items, "ec"))?;
+    testing.expect_equal(a.items, "ec")?;
 }
 
 test ArrayList "extend from slice" {
@@ -627,11 +620,11 @@ test ArrayList "extend from slice" {
     a.extend_from_slice("hello")?;
     a.extend_from_slice("")?;
     a.extend_from_slice(", world")?;
-    testing.expect(mem.eql(u8, a.items, "hello, world"))?;
+    testing.expect_equal(a.items, "hello, world")?;
 
     a.reserve_exact(3)?;
     a.extend_from_slice_assume_capacity("!!!");
-    testing.expect(mem.eql(u8, a.items, "hello, world!!!"))?;
+    testing.expect_equal(a.items, "hello, world!!!")?;
 }
 
 test ArrayList "reserve" {
@@ -676,7 +669,7 @@ test ArrayList "unused capacity" {
     testing.expect_equal(unused.len, 7)?;
     unused[0] = 'y';
     a.items.len += 1;
-    testing.expect(mem.eql(u8, a.items, "xy"))?;
+    testing.expect_equal(a.items, "xy")?;
     testing.expect_equal(a.allocated().len, 8)?;
 }
 
@@ -685,16 +678,16 @@ test ArrayList "truncate and resize" {
     let mut a: ArrayList(u8) = .new(allocator);
 
     a.resize(4, 'z')?;
-    testing.expect(mem.eql(u8, a.items, "zzzz"))?;
+    testing.expect_equal(a.items, "zzzz")?;
     a.resize(6, 'y')?;
-    testing.expect(mem.eql(u8, a.items, "zzzzyy"))?;
+    testing.expect_equal(a.items, "zzzzyy")?;
     a.resize(2, 'x')?;
-    testing.expect(mem.eql(u8, a.items, "zz"))?;
+    testing.expect_equal(a.items, "zz")?;
 
     a.truncate(10);
     testing.expect_equal(a.items.len, 2)?;
     a.truncate(1);
-    testing.expect(mem.eql(u8, a.items, "z"))?;
+    testing.expect_equal(a.items, "z")?;
 }
 
 test ArrayList "shrink to fit" {
@@ -702,10 +695,10 @@ test ArrayList "shrink to fit" {
     let mut a: ArrayList(u16) = .new(allocator);
 
     a.reserve_exact(32)?;
-    a.extend_from_slice(&.{ 1u16, 2u16, 3u16 })?;
+    a.extend_from_slice(&.{ 1, 2, 3 })?;
     a.shrink_to_fit()?;
     testing.expect_equal(a.capacity, 3)?;
-    testing.expect(a.items[0] == 1u16 and a.items[2] == 3u16)?;
+    testing.expect_equal(a.items, &.{ 1, 2, 3 })?;
 
     a.clear();
     a.shrink_to_fit()?;
@@ -725,7 +718,6 @@ test ArrayList "clear and free" {
     // The list remains usable after `clear_and_free`.
     a.push('q')?;
     testing.expect_equal(a.items[0], 'q')?;
-    std.drop(move a);
 }
 
 test ArrayList "into owned slice after growth" {
@@ -738,8 +730,7 @@ test ArrayList "into owned slice after growth" {
 
     let owned = a.into_owned_slice()?;
     defer allocator.free(owned);
-    testing.expect_equal(owned.len, 2)?;
-    testing.expect(owned[0] == -1 and owned[1] == -2)?;
+    testing.expect_equal(owned, &.{ -1, -2 })?;
     testing.expect_equal(a.capacity, 0)?;
     testing.expect_equal(a.items.len, 0)?;
 }
@@ -747,14 +738,7 @@ test ArrayList "into owned slice after growth" {
 test ArrayList "nested lists" {
     let allocator = std.testing.allocator;
     let mut outer: ArrayList(ArrayList(u8)) = .new(allocator);
-    defer {
-        for (outer.items) |&mut inner| {
-            std.drop(move inner);
-        }
-        std.drop(move outer);
-    }
-
-    for (0uz..4uz) |i| {
+    for (0..4) |i| {
         let mut inner: ArrayList(u8) = .new(allocator);
         inner.resize(i, 'n')?;
         outer.push(move inner)?;
@@ -772,7 +756,7 @@ test ArrayList "allocation failure leaves the list intact" {
     a.reserve_exact(2)?;
     a.extend_from_slice("ab")?;
     testing.expect_equal(a.push('c'), .err(AllocError.out_of_memory))?;
-    testing.expect(mem.eql(u8, a.items, "ab"))?;
+    testing.expect_equal(a.items, "ab")?;
     testing.expect_equal(a.capacity, 2)?;
 }
 
@@ -783,8 +767,8 @@ test ArrayList "is cloned on purpose, and never copied" {
 
     let mut b = a.clone()?;
     b.push('d')?;
-    testing.expect(mem.eql(u8, a.items, "abc"))?;
-    testing.expect(mem.eql(u8, b.items, "abcd"))?;
+    testing.expect_equal(a.items, "abc")?;
+    testing.expect_equal(b.items, "abcd")?;
     testing.expect(@implements(ArrayList(u8), std.Clone))?;
 
     let mut c = move b;
@@ -894,8 +878,8 @@ test ArrayList "clones each item that owns something" {
     }
     let mut copy = names.clone()?;
     copy.items[1].items[0] = 'z';
-    testing.expect(mem.eql(u8, names.items[1].items, "abc"))?;
-    testing.expect(mem.eql(u8, copy.items[1].items, "zbc"))?;
+    testing.expect_equal(names.items[1].items, "abc")?;
+    testing.expect_equal(copy.items[1].items, "zbc")?;
 
     let mut shared: ArrayList(std.Arc(u32)) = .new(allocator);
     shared.push(.new(allocator, 5)?)?;
@@ -934,8 +918,7 @@ test ArrayList "holds move-only items, handing each on once" {
     handles.push(.{ .id = 3 })?;
     testing.expect_equal(handles.swap_remove(0).id, 1)?;
     testing.expect_equal(handles.remove(0).id, 3)?;
-    let last = handles.pop().unwrap();
-    testing.expect_equal(last.id, 2)?;
+    testing.expect_equal(handles.pop()?.id, 2)?;
     testing.expect_equal(handles.items.len, 0)?;
 }
 
