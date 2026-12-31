@@ -608,23 +608,6 @@ auto record_reader::index_field() noexcept -> stdx::option<u32> {
     return value;
 }
 
-auto record_reader::body_field() noexcept -> gsl::span<const inst_id> {
-    const auto words{words_field()};
-    return {reinterpret_cast<const inst_id*>(words.data()), words.size()};
-}
-
-auto record_reader::refs_field() noexcept -> gsl::span<const ref> {
-    const auto words{words_field()};
-    return {reinterpret_cast<const ref*>(words.data()), words.size()};
-}
-
-auto record_reader::words_field() noexcept -> gsl::span<const u32> {
-    const auto len{word()};
-    const auto out{mod_.extra().subspan(at_, len)};
-    at_ += len;
-    return out;
-}
-
 auto record_writer::str_field(std::string_view text) -> record_writer& {
     const auto s{mod_.intern(text)};
     word(s.start);

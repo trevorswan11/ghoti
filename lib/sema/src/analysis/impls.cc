@@ -89,6 +89,24 @@ struct impl_shape {
     return as_inst(m.data_of(body.back()).un.operand);
 }
 
+// Whether `body` reads nothing but declarations and their members, so that it always gives the same
+[[nodiscard]] auto names_only(const module_t& m, gsl::span<const inst_id> body) -> bool {
+    return std::ranges::all_of(body, [&](inst_id inst) {
+        const auto t{m.tag_of(inst)};
+        bool       known{t == tag::decl_val || t == tag::decl_ref || t == tag::field_val ||
+                         t == tag::field_ptr || t == tag::load || t == tag::yield};
+        uir::each_operand(
+            m,
+            inst,
+            [&](ref r) {
+                const auto from{as_inst(r)};
+                known = known && (!from || std::ranges::contains(body, *from));
+            },
+            [&](auto) { known = false; });
+        return known;
+    });
+}
+
 constexpr std::string_view REFERENCE_TARGET{
     "An impl can't target a reference: references are transparent, so the impl for `T` already "
     "covers `&T`"};
@@ -584,6 +602,7 @@ auto comp::impls::impl_params_for(const impl_entry&                     entry,
             return c_.report(
                 *entry.owner, src, sema::error::TYPE_MISMATCH, std::string{REFERENCE_TARGET});
         }
+        c_.impl_names_[&entry].target.emplace(**named);
         if (named->get() != &target) { return stdx::option<std::vector<ip::index>>{}; }
         return stdx::option<std::vector<ip::index>>{std::vector<ip::index>{}};
     }
@@ -2534,6 +2553,11 @@ auto comp::impls::match_impl(const impl_entry&          entry,
                              types::type&               target,
                              stdx::option<types::type&> wanted)
     -> result<stdx::option<impl_instance&>> {
+    if (const auto names{c_.impl_names_.find(&entry)}; names != c_.impl_names_.end() &&
+                                                       names->second.target &&
+                                                       names->second.target.raw() != &target) {
+        return stdx::option<impl_instance&>{};
+    }
     const impl_key key{
         .entry = &entry, .target = &target, .interface = wanted ? &*wanted : nullptr};
     if (const auto known{c_.impl_matches_.find(key)}; known != c_.impl_matches_.end()) {
@@ -2938,9 +2962,13 @@ auto comp::impls::impl_interface(const impl_entry&          entry,
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
     if (shape.interface.empty()) { return stdx::option<types::type&>{}; }
-    // Which interfaces a type has can't depend on one that naming it would find
     const auto src{m.src_of(entry.inst)};
     const bool derived{is_derived(entry)};
+    const auto known{c_.impl_names_.find(&entry)};
+    if (known != c_.impl_names_.end() && known->second.interface) {
+        return known->second.interface;
+    }
+    // Which interfaces a type has can't depend on one that naming it would find
     if (derived && !c_.reading_derives_.insert(&entry).second) {
         return c_.report(*entry.owner,
                          src,
@@ -2979,6 +3007,9 @@ auto comp::impls::impl_interface(const impl_entry&          entry,
                                      c_.ctx_.type_display_name(interface)));
     }
 
+    if (!derived && names_only(m, shape.interface)) {
+        c_.impl_names_[&entry].interface.emplace(interface);
+    }
     return stdx::option<types::type&>{interface};
 }
 

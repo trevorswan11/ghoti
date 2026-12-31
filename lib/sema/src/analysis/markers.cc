@@ -271,7 +271,7 @@ auto comp::markers::owned_obstacle(std::string_view                   part,
     if (const auto st{data.as_opt<types::struct_t>()}; st && st->is_anonymous) {
         for (const auto field : st->fields) {
             if (!field) { continue; }
-            const auto count{comp::region_slots{c_}.slots_of(*field).size()};
+            const auto count{comp::region_slots{c_}.slot_count(*field)};
             if (auto found{TRY(owned_obstacle(part, *field, terms.first(count), q))}) {
                 return found;
             }

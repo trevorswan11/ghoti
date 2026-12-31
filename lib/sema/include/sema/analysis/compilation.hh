@@ -75,6 +75,7 @@ class region_slots;
 class revisions;
 struct signature_regions;
 enum class hidden_borrow : u8;
+struct region_slot;
 class synthesized;
 
 } // namespace comp
@@ -1068,6 +1069,13 @@ class compilation {
     // Impls matched to a target, which hold there only once `impl_instances_` says so
     ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
         impl_matches_;
+    // What an impl names that no type it is matched against changes, read once
+    struct impl_names {
+        // The only type that an impl with no parameters is for
+        stdx::option<types::type&> target{};
+        stdx::option<types::type&> interface{};
+    };
+    ankerl::unordered_dense::map<gsl::not_null<const impl_entry*>, impl_names> impl_names_;
     // A type's impls as last matched in full
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, gsl::not_null<matched_impls*>>
         matched_impls_;
@@ -1231,6 +1239,13 @@ class compilation {
     ankerl::unordered_dense::set<gsl::not_null<const generic_fn*>> bounded_seen_;
     std::vector<gsl::not_null<const impl_entry*>>                  bounded_impls_;
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
+    // Each part of a type that borrows or owns memory, once all that the type holds is known
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>,
+                                 gsl::not_null<const std::vector<comp::region_slot>*>>
+        type_slots_;
+    // Whether the slots being listed may gain some yet, and how many types are being worked out
+    bool open_slots_{false};
+    u32  slots_depth_{0};
     // Whether each struct or union met so far borrows in a field that names no region
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, comp::hidden_borrow>
         unnamed_borrows_;

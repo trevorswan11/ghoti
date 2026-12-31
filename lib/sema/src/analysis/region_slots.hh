@@ -187,6 +187,7 @@ class region_slots {
 
     // Where `t` borrows, outermost first
     [[nodiscard]] auto slots_of(const types::type& t) -> std::vector<region_slot>;
+    [[nodiscard]] auto slot_count(const types::type& t) -> usize;
     // Slot `index` of `t`, then the same one as a slot of each part of `t` it lies in
     [[nodiscard]] auto parts_holding(const types::type& t, usize index)
         -> std::vector<std::pair<gsl::not_null<const types::type*>, usize>>;
@@ -222,7 +223,7 @@ class region_slots {
     // The list declaring them, which a type constructor may hold for the struct it returns
     [[nodiscard]] static auto scope_of(const nominal& n) -> stdx::option<uir::region_scope_id>;
     [[nodiscard]] auto signature_of(const instance& fn, bool apart = false) -> signature_regions;
-    [[nodiscard]] auto        signature_of(const written_signature& fn) -> signature_regions;
+    [[nodiscard]] auto signature_of(const written_signature& fn) -> signature_regions;
     // Which arguments of `fn`'s `param`, an `impl Fn<'s>(x: &'s T)`, are lent for each call alone
     // where `takes` are the parameters of the function that it was given
     [[nodiscard]] auto lent_per_call(const instance&                                    fn,

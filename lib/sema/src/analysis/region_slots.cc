@@ -12,6 +12,7 @@
 #include <fmt/ranges.h>
 #include <gsl/pointers>
 #include <gsl/span>
+#include <gsl/util>
 #include <stdx/option.hh>
 #include <stdx/types.hh>
 
@@ -320,7 +321,7 @@ auto region_slots::parts_holding(const types::type& t, usize index)
     const auto enter{[&](const auto& inner) {
         at.reset();
         for (const auto& part : inner) {
-            const auto count{slots_of(*part).size()};
+            const auto count{slot_count(*part)};
             if (index < count) {
                 at.emplace(*part);
                 return;
@@ -360,6 +361,8 @@ auto region_slots::borrows_unnamed(const nominal& n) -> hidden_borrow {
     if (const auto found{known.find(n.type)}; found != known.end()) { return found->second; }
     // A type reached again through its own fields adds nothing to what it is known by
     c_.unnamed_borrows_.insert_or_assign(n.type, hidden_borrow::NONE);
+    ++c_.slots_depth_;
+    const auto done{gsl::finally([&] { --c_.slots_depth_; })};
 
     const auto& data{n.type->get_data()};
     const auto  fields{data.visit(
@@ -420,6 +423,8 @@ auto region_slots::declared_slots(const nominal& n) -> std::vector<region_slot> 
     if (uses.empty()) { return {}; }
     // A type reached again through its own fields adds nothing to what it is known by
     c_.region_uses_.insert_or_assign(n.type, uses);
+    ++c_.slots_depth_;
+    const auto done{gsl::finally([&] { --c_.slots_depth_; })};
 
     const auto& data{n.type->get_data()};
     const auto  st{data.as_opt<types::struct_t>()};
@@ -456,6 +461,8 @@ auto region_slots::owns_memory(const nominal& n) -> bool {
     if (const auto found{known.find(n.type)}; found != known.end()) { return found->second; }
     // A type reached again through its own fields adds nothing to what it is known by
     known.insert_or_assign(n.type, false);
+    ++c_.slots_depth_;
+    const auto done{gsl::finally([&] { --c_.slots_depth_; })};
 
     const auto& data{n.type->get_data()};
     const auto  st{data.as_opt<types::struct_t>()};
@@ -481,9 +488,23 @@ auto region_slots::own_count(const nominal& n) -> usize {
 }
 
 auto region_slots::slots_of(const types::type& t) -> std::vector<region_slot> {
+    if (const auto known{c_.type_slots_.find(&t)}; known != c_.type_slots_.end()) {
+        return *known->second;
+    }
+    const bool               outer{std::exchange(c_.open_slots_, false)};
     std::vector<region_slot> out;
     add_slots(t, out);
+    // A type still being worked out, or found on the way to working one out, may gain some yet
+    if (!c_.open_slots_ && c_.slots_depth_ == 0) {
+        c_.type_slots_.emplace(&t, c_.arena_.make<std::vector<region_slot>>(out));
+    }
+    c_.open_slots_ = c_.open_slots_ || outer;
     return out;
+}
+
+auto region_slots::slot_count(const types::type& t) -> usize {
+    const auto known{c_.type_slots_.find(&t)};
+    return known != c_.type_slots_.end() ? known->second->size() : slots_of(t).size();
 }
 
 auto region_slots::add_slots(const types::type& t, std::vector<region_slot>& out) -> void {
@@ -505,6 +526,8 @@ auto region_slots::add_slots(const types::type& t, std::vector<region_slot>& out
             out.emplace_back<region_slot>({.what = slot_kind::ERASED});
         } else if (const auto generic{c_.closure_generic(t)}; generic && generic->env) {
             add_slots(*generic->env->type, out);
+        } else {
+            c_.open_slots_ = true;
         }
         return;
     case type_kind::DYN:      out.emplace_back<region_slot>({.what = slot_kind::OBJECT}); return;
@@ -523,6 +546,7 @@ auto region_slots::add_slots(const types::type& t, std::vector<region_slot>& out
     }
     const auto n{c_.nominal_of(t)};
     if (!n) { return; }
+    if (n->state != nominal_state::RESOLVED) { c_.open_slots_ = true; }
     for (const auto& slot : declared_slots(*n)) { out.emplace_back(slot); }
     if (const auto hidden{borrows_unnamed(*n)}; hidden != hidden_borrow::NONE) {
         out.emplace_back<region_slot>(
@@ -558,14 +582,14 @@ auto region_slots::term_of(const unit& u, const uir::region_ref& region) -> regi
 
 auto region_slots::fill(region_term::kind what, const types::type& t, std::vector<region_term>& out)
     -> void {
-    const auto count{slots_of(t).size()};
+    const auto count{slot_count(t)};
     for (usize i{0}; i < count; ++i) {
         out.emplace_back<region_term>({.what = what, .index = static_cast<u32>(i), .type = t});
     }
 }
 
 auto region_slots::hold(const types::type& t, std::vector<region_term>& out) -> void {
-    const auto count{slots_of(t).size()};
+    const auto count{slot_count(t)};
     for (usize i{0}; i < count; ++i) {
         out.emplace_back<region_term>(
             {.what = term_kind::HELD, .index = static_cast<u32>(i), .type = t});
@@ -789,7 +813,7 @@ auto region_slots::written_terms(const nominal& n, usize field) -> std::vector<r
         if (term.what == term_kind::LOST) { return stdx::none; }
         for (const auto& [part, index] : parts) {
             for (const auto argument : given) {
-                const auto count{slots_of(*argument).size()};
+                const auto count{slot_count(*argument)};
                 for (usize slot{0}; slot < count; ++slot) {
                     if (std::ranges::any_of(parts_holding(*argument, slot), [&](const auto& inner) {
                             return inner.first == part && inner.second == index;
@@ -922,7 +946,7 @@ auto region_slots::read_nominal(const reading&            in,
         hold_arguments(n, out);
         return;
     }
-    out.resize(start + slots_of(*n.type).size());
+    out.resize(start + slot_count(*n.type));
 }
 
 auto region_slots::part_of_param(const reading& in, ref written) -> stdx::option<typed_terms> {
@@ -1177,7 +1201,7 @@ auto region_slots::read(const reading&            in,
     case tag::field_val:
         if (is_computed(m, *inst)) {
             const auto child{part_of_type(in, written)};
-            if (!child || child->terms.size() != slots_of(t).size()) { break; }
+            if (!child || child->terms.size() != slot_count(t)) { break; }
             out.insert(out.end(), child->terms.begin(), child->terms.end());
             return;
         }
@@ -1236,11 +1260,11 @@ auto region_slots::read(const reading&            in,
                                 : in.params.end()};
         const auto place{static_cast<usize>(pack - in.params.begin())};
         if (!reached && place < in.param_terms.size() &&
-            in.param_terms[place].size() == slots_of(t).size()) {
+            in.param_terms[place].size() == slot_count(t)) {
             out.insert(out.end(), in.param_terms[place].begin(), in.param_terms[place].end());
             return;
         }
-        if (!reached || reached->terms.size() != slots_of(t).size()) {
+        if (!reached || reached->terms.size() != slot_count(t)) {
             fill(term_kind::LOST, t, out);
             for (auto& term : gsl::span{out}.subspan(start)) { term.at.emplace(*inst); }
             return;
@@ -1516,7 +1540,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         fill(term_kind::LOST, ret, result);
         // A frame's type ends with what it gives, which the signature does write
         if (fn.output) {
-            const auto given{slots_of(*fn.output).size()};
+            const auto given{slot_count(*fn.output)};
             if (given <= result.size()) {
                 result.resize(result.size() - given);
                 read_body(in, written.ret, *fn.output, result);
@@ -1674,7 +1698,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             // The values of a pack follow one another
             for (usize region{0}; left > 0 && at < fn.params.size(); --left) {
                 const auto& type{*fn.params[at++]};
-                const auto  count{slots_of(type).size()};
+                const auto  count{slot_count(type)};
                 for (usize s{0}; s < count && region < out.params[i].regions.size(); ++s) {
                     if (s == 0 && frees(out.params[i])) {
                         ++region;
