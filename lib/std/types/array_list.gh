@@ -359,6 +359,15 @@ impl(T: type) std.Drop for ArrayList(T) {
     };
 }
 
+// `list[i]`, `list[a..b]` and `for (list)` go to the items.
+impl(T: type) std.ops.Indexable for ArrayList(T) {
+    const Item = T;
+
+    pub const view = fn(&mut? self): []mut? T {
+        return self.items;
+    };
+}
+
 // Only implement `Clone` when elements are `Clone`; borrowing elements use the
 // inherent `clone` method.
 impl(T: type) std.Clone for ArrayList(T) where T: std.Clone, (clone_.is_item(T)) {}
@@ -508,6 +517,80 @@ test ArrayList "last is a mutable reference" {
     a.push(2)?;
     a.last()? = 7;
     testing.expect_equal(a.items[1], 7)?;
+}
+
+test ArrayList "is indexed, sliced and walked as its items" {
+    let mut list: ArrayList(u32) = .new(testing.allocator);
+    list.extend_from_slice(&.{ 1, 2, 3, 4 })?;
+    list[0] = 10;
+    list[1] += list[2];
+    testing.expect_equal(list[0] + list[1], 15)?;
+    testing.expect_equal(list[2..], &.{ 3, 4 })?;
+    testing.expect_equal(list[..2].len, 2)?;
+
+    // What it holds is pushed onto it, and stored over itself
+    list.push(list[0])?;
+    list[3] = list[4];
+    testing.expect_equal(list.items, &.{ 10, 5, 3, 10, 10 })?;
+
+    for (list, 0u32..) |&mut x, i| {
+        x += i;
+    }
+    let mut total: u32 = 0;
+    for (list) |x| {
+        total += x;
+    }
+    testing.expect_equal(total, 48)?;
+    let fixed = &list;
+    for (fixed) |&x| {
+        total -= x;
+    }
+    testing.expect_equal(total, 0)?;
+    testing.expect_equal(fixed[1..][0], 6)?;
+    testing.expect_equal(
+        @compileErrors({
+            fixed[0] = 1;
+        }),
+        &.{ .assignment_to_const },
+    )?;
+}
+
+test ArrayList "ends what an index borrowed from it as it grows" {
+    testing.expect_equal(
+        @compileErrors({
+            let mut list: ArrayList(u8) = .new(testing.allocator);
+            list.push(1).unwrap();
+            let first = &list[0];
+            list.push(2).unwrap();
+            _ = *first == 1;
+        }),
+        &.{ .borrow_outlived },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            let mut list: ArrayList(u8) = .new(testing.allocator);
+            for (list) |&x| {
+                list.push(x).unwrap();
+            }
+        }),
+        &.{ .borrow_outlived },
+    )?;
+}
+
+test ArrayList "gives items that are move-only where they are" {
+    let mut lists: ArrayList(ArrayList(u8)) = .new(testing.allocator);
+    lists.push(.new(testing.allocator))?;
+    lists.push(.new(testing.allocator))?;
+    lists[1].push(7)?;
+    lists[0].push(lists[1][0])?;
+    lists[0][0] += 1;
+    let mut total: u32 = 0;
+    for (lists) |&inner| {
+        for (inner) |x| {
+            total += x;
+        }
+    }
+    testing.expect_equal(total, 15)?;
 }
 
 test ArrayList "insert" {

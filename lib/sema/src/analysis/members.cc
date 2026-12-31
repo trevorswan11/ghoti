@@ -927,7 +927,10 @@ auto analyzer::call_found_method(types::type&               owner,
     // A `mut?` method's result takes the mutability of the object it was called on
     const auto how{*method.self_modifier};
     if (how != modifier::POLY_REF && how != modifier::POLY_PTR) { return result; }
-    return resolve_poly_result(result, self.mut, src);
+    // The `view` of a slice that only reads does too, whatever the variable that holds the slice
+    const bool reads_only{owner.get_kind() == types::type_kind::SLICE && owner.is_constant() &&
+                          method.impl && comp_.is_prelude_source(*method.owner)};
+    return resolve_poly_result(result, reads_only ? types::mut::CONSTANT : self.mut, src);
 }
 
 auto analyzer::report_receiver_writes(const receiver_arg& self) -> void {

@@ -274,3 +274,25 @@ test Next "a `for` loop drops each item as its turn ends, at compile time too" {
     testing.expect_equal(log_all(), 5162)?;
     testing.expect_equal(LOGGED, 5162)?;
 }
+
+test Item "a list is walked beside a stream, by reference or handed over" {
+    const numbers = async gen fn(): u32 {
+        yield 10;
+        yield 20;
+    };
+
+    const paired = async fn(alloc: Allocator): std.Result(u32, AllocError) {
+        let mut list: ArrayList(u32) = .new(alloc);
+        list.extend_from_slice(&.{ 1, 2, 3 })?;
+        let mut total: u32 = 0;
+        for (list, numbers()) |x, n| .await {
+            total += x * n;
+        }
+        for (move list, numbers()) |x, n| .await {
+            total += x * n;
+        }
+        return .ok(total);
+    };
+
+    testing.expect_equal(std.async.block_on(paired(testing.allocator))?, 100)?;
+}
