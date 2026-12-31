@@ -11,9 +11,7 @@ import std;
 
 import "parse.gh" as parse_;
 
-const Mantissa = parse_.Mantissa;
-const BiasedFp = parse_.BiasedFp;
-const Stream = parse_.Stream;
+const .{ .|Mantissa|, .|BiasedFp|, .|Stream| } = parse_;
 
 /// Binary shift counts large enough to move the decimal point by `n` digits, indexed by `n`.
 const POWERS = [_]u8{ 0, 3, 6, 9, 13, 16, 19, 23, 26, 29, 33, 36, 39, 43, 46, 49, 53, 56, 59 };

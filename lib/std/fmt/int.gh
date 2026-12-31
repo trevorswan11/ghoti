@@ -148,24 +148,16 @@ pub const format_radix = fn(
 const check_radix = fn(value: auto, base: u8, case: std.fmt.Case, expected: []u8): testing.Check {
     let mut backing: [32]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    _ = format_radix(&mut stream, value, base, case, .{});
-    testing.expect_equal(expected, backing[..stream.pos])?;
-    return .ok;
+    testing.expect_ok(format_radix(&mut stream, value, base, case, .{}))?;
+    return testing.expect_equal(backing[..stream.pos], expected);
 };
 
 /// Calls `format` into a scratch buffer and asserts the output equals `expected`.
 @[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): testing.Check {
     let mut backing: [64]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    match (format(&mut stream, value, spec)) {
-        .ok => {
-            testing.expect_equal(expected, backing[..stream.pos])?;
-        },
-        .err => {
-            testing.fail("format failed")?;
-        },
-    }
-    return .ok;
+    testing.expect_ok(format(&mut stream, value, spec))?;
+    return testing.expect_equal(backing[..stream.pos], expected);
 };
 
 test format_radix "base 10" {
@@ -203,16 +195,9 @@ pub const format = fn(
         .X => format_radix(w, value, 16, .upper, spec),
         .b => format_radix(w, value, 2, .lower, spec),
         .o => format_radix(w, value, 8, .lower, spec),
-        .c => blk: {
-            const value_info = @typeInfo(@TypeOf(value)).int;
-            if comptime (value_info.signedness == .signed) {
-                if (value < 0) break :blk .err(.bad_arg);
-            }
-            if comptime (value_info.bits > 8) {
-                if (value > 255) break :blk .err(.bad_arg);
-            }
-
-            break :blk std.fmt.pad(w, spec, &.{ @intCast(u8, value) }, .left);
+        .c => match (u8.try_from(value)) {
+            .ok(|c|) => std.fmt.pad(w, spec, &.{ c }, .left),
+            .err => .err(.bad_arg),
         },
         .e => .err(.unsupported),
         .s, .f, .p => .err(.bad_spec),
@@ -267,15 +252,7 @@ test format "kinds and alt prefixes" {
 const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: std.fmt.Error): testing.Check {
     let mut backing: [64]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    match (format(&mut stream, value, spec)) {
-        .ok => {
-            testing.fail("format succeeded")?;
-        },
-        .err(|e|) => {
-            testing.expect_equal(e, expected)?;
-        },
-    }
-    return .ok;
+    return testing.expect_equal(format(&mut stream, value, spec), .err(expected));
 };
 
 test format "char kind" {

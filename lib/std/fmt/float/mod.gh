@@ -7,12 +7,9 @@ import std;
 
 import "ryu.gh" as ryu;
 
-const Result = std.Result;
-const Option = std.Option;
+const .{ .|Result|, .|Option| } = std;
 const Error = std.fmt.Error;
-const SPECIAL_EXPONENT = ryu.SPECIAL_EXPONENT;
-const DecimalInt = ryu.DecimalInt;
-const decimal_length = ryu.decimal_length;
+const .{ .|SPECIAL_EXPONENT|, .|DecimalInt|, .|decimal_length| } = ryu;
 
 pub const FloatDecimal = ryu.FloatDecimal;
 pub const to_decimal = ryu.to_decimal;
@@ -36,7 +33,7 @@ pub const Mode = enum { scientific, decimal };
 pub const buffer_size = fn(
     comptime mode: Mode,
     comptime T: type,
-): comptime_int where (@typeInfo(T) == .float) {
+): comptime_int where (std.meta.is_float(T)) {
     return match comptime (mode) {
         .scientific => MIN_BUFFER_SIZE,
         // Based on the minimum subnormal values
@@ -85,27 +82,21 @@ pub const render = fn(buf: []mut u8, value: auto, options: Options): Result([]u8
 @[testing] const check = fn(comptime T: type, value: T, expected: []u8): testing.Check {
     const Bits = @Int(.unsigned, @bitSizeOf(T));
     let mut buf: [6000]u8 = undefined;
-    let s = render(buf[..], value, .{}).unwrap();
-    testing.expect_equal(expected, s)?;
+    let s = testing.expect_ok(render(buf[..], value, .{}))?;
+    testing.expect_equal(s, expected)?;
 
     // Verify the rendered string parses back to the original value.
-    let parsed = std.fmt.parse_float(T, s).unwrap();
+    let parsed = testing.expect_ok(std.fmt.parse_float(T, s))?;
     if (std.math.is_nan(value)) {
-        testing.expect(std.math.is_nan(parsed))?;
-    } else {
-        testing.expect_equal(@bitCast(Bits, parsed), @bitCast(Bits, value))?;
+        return testing.expect(std.math.is_nan(parsed));
     }
-    return .ok;
+    return testing.expect_equal(@bitCast(Bits, parsed), @bitCast(Bits, value));
 };
 
 /// Renders `value` with `options` and asserts the output equals `expected`.
 @[testing] const check_render = fn(value: auto, options: Options, expected: []u8): testing.Check {
     let mut buf: [6000]u8 = undefined;
-    match (render(buf[..], value, options)) {
-        .ok(|s|) => testing.expect_equal(expected, s)?,
-        .err => testing.fail("render failed")?,
-    }
-    return .ok;
+    return testing.expect_equal(testing.expect_ok(render(buf[..], value, options))?, expected);
 };
 
 test render "f32" {
@@ -344,11 +335,8 @@ pub const format = fn(
 @[testing] const check_fmt = fn(value: auto, spec: std.fmt.Spec, expected: []u8): testing.Check {
     let mut backing: [128]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    match (format(&mut stream, value, spec)) {
-        .ok => testing.expect_equal(expected, backing[..stream.pos])?,
-        .err => testing.fail("format failed")?,
-    }
-    return .ok;
+    testing.expect_ok(format(&mut stream, value, spec))?;
+    return testing.expect_equal(backing[..stream.pos], expected);
 };
 
 test format "float to decimal with zero precision" {
@@ -391,11 +379,7 @@ test format "nan and inf ignore zero padding" {
 const check_fmt_err = fn(value: auto, spec: std.fmt.Spec, expected: Error): testing.Check {
     let mut backing: [128]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
-    match (format(&mut stream, value, spec)) {
-        .ok => testing.fail("format succeeded")?,
-        .err(|e|) => testing.expect_equal(e, expected)?,
-    }
-    return .ok;
+    return testing.expect_equal(format(&mut stream, value, spec), .err(expected));
 };
 
 test format "rejects non-float kinds" {
@@ -468,14 +452,8 @@ const round = fn(
     let olength = decimal_length(output);
 
     let round_digit: usize = match (mode) {
-        .decimal => blk: {
-            if (f.exponent > 0) {
-                break :blk (olength - 1) + precision + @intCast(usize, f.exponent);
-            }
-            let digits = precision + olength;
-            let min_exp_required = @intCast(usize, -f.exponent);
-            break :blk if (digits > min_exp_required) digits - min_exp_required else 0;
-        },
+        .decimal => if (f.exponent > 0) (olength - 1) + precision + @intCast(usize, f.exponent)
+            else (precision + olength) -| @intCast(usize, -f.exponent),
         .scientific => 1 + precision,
     };
 

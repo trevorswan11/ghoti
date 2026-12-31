@@ -120,7 +120,7 @@ test bitmask "packs bool lanes into bits" {
 pub const load = fn(comptime V: type, s: []Lane(V)): V {
     const len = lanes_of(V);
     if (@runtimeSafety() and s.len < len) {
-        @panic("std.simd.load: the slice is shorter than the vector");
+        @panic("the slice is shorter than the vector");
     }
 
     if comptime (Lane(V) == bool) {
@@ -149,7 +149,7 @@ test load "and store move a vector through a slice" {
 pub const store = fn(s: []mut auto, v: auto): void {
     const len = lanes_of(@TypeOf(v));
     if (@runtimeSafety() and s.len < len) {
-        @panic("std.simd.store: the slice is shorter than the vector");
+        @panic("the slice is shorter than the vector");
     }
 
     if comptime (Lane(@TypeOf(v)) == bool) {
@@ -164,7 +164,7 @@ pub const store = fn(s: []mut auto, v: auto): void {
 /// Like `@reduce(op, v)`, except floating-point `.add` and `.mul` fold strictly from lane 0
 /// upward for deterministic rounding across targets.
 pub const reduce_ordered = fn(comptime op: ReduceOp, v: auto): Lane(@TypeOf(v)) {
-    const ordered = (op == .add or op == .mul) and @typeInfo(Lane(@TypeOf(v))) == .float;
+    const ordered = (op == .add or op == .mul) and std.meta.is_float(Lane(@TypeOf(v)));
     if comptime (!ordered) {
         return @reduce(op, v);
     }

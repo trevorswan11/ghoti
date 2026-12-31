@@ -7,8 +7,9 @@ const ops = std.ops;
 /// Interface for types that `+`, `-`, `*` and `/` work on as they do on a number, each giving the
 /// type itself, and whose values are ordered and copied freely.
 ///
-/// Every integer and float implements it, but for `u0` and `i1`, which can't hold a 1. Unary `-` and `%` aren't part of it, since not every
-/// number has them, so code that needs one asks with `std.ops.Neg` or `std.ops.Rem`.
+/// Every integer and float implements it, but for `u0` and `i1`, which can't hold a 1. Unary `-` and
+/// `%` aren't part of it, since not every number has them, so code that needs one asks with
+/// `std.ops.Neg` or `std.ops.Rem`.
 pub const Number = interface : ops.Add(@This())(Output = @This()) + ops.Sub(@This())(
     Output = @This()
 ) + ops.Mul(@This())(
@@ -21,11 +22,7 @@ pub const Number = interface : ops.Add(@This())(Output = @This()) + ops.Sub(@Thi
 };
 
 const is_number = fn(comptime T: type): bool {
-    return match (@typeInfo(T)) {
-        .int(|info|) => info.bits > 1 or (info.bits == 1 and info.signedness == .unsigned),
-        .float(_) => true,
-        _ => false,
-    };
+    return std.meta.is_number(T) and T != u0 and T != i1;
 };
 
 impl(T: type) Number for T where (is_number(T)) {
@@ -37,32 +34,20 @@ impl(T: type) Number for T where (is_number(T)) {
     let mut total = T.ZERO;
     let mut count = T.ZERO;
     for (xs) |x| {
-        total = total + x;
-        count = count + T.ONE;
+        total += x;
+        count += T.ONE;
     }
     return if (count > T.ZERO) total / count else total;
 };
 
 // A fixed-point number with two decimals, as a program might bring its own.
-@[testing, derive(std.cmp.PartialComparable)] const Cents = struct {
+@[testing, derive(std.cmp.PartialComparable, ops.Add, ops.Sub)] const Cents = struct {
     raw: i64,
 
     pub const of = fn(raw: i64): Cents {
         return .{ .raw = raw };
     };
 };
-
-@[testing] impl ops.Add(Cents) for Cents {
-    pub const add = fn(&self, rhs: &Cents): Cents {
-        return .of(self.raw + rhs.raw);
-    };
-}
-
-@[testing] impl ops.Sub(Cents) for Cents {
-    pub const sub = fn(&self, rhs: &Cents): Cents {
-        return .of(self.raw - rhs.raw);
-    };
-}
 
 @[testing] impl ops.Mul(Cents) for Cents {
     pub const mul = fn(&self, rhs: &Cents): Cents {

@@ -6,8 +6,7 @@ import std;
 
 import "backend.gh" as backend;
 
-const Backend = backend.Backend;
-const pow5_bits = backend.pow5_bits;
+const .{ .|Backend|, .|pow5_bits| } = backend;
 
 /// Sentinel exponent for NaN and Inf; `mantissa` is nonzero if and only if the value is NaN.
 pub const SPECIAL_EXPONENT: i32 = 0x7fffffff;
@@ -30,7 +29,7 @@ pub const DecimalInt = fn(comptime T: type): type {
 pub const to_decimal = fn(
     comptime T: type,
     value: T,
-): FloatDecimal(DecimalInt(T)) where (@typeInfo(T) == .float) {
+): FloatDecimal(DecimalInt(T)) where (std.meta.is_float(T)) {
     const Bits = @Int(.unsigned, @bitSizeOf(T));
     const mantissa_bits = std.math.float_mantissa_bits(T);
     const explicit_leading_bit = mantissa_bits != std.math.float_fractional_bits(T);

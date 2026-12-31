@@ -28,9 +28,9 @@ test ParseIntError "joins other errors and passes through ?" {
     };
 
     testing.expect_equal(port("8080")?, 8080)?;
-    testing.expect_equal(port(""), .err(ConfigError.missing))?;
-    testing.expect_equal(port("70000"), .err(ConfigError.pos_overflow))?;
-    testing.expect_equal(port("80a"), .err(ConfigError.invalid_digit))?;
+    testing.expect_equal(port(""), .err(.missing))?;
+    testing.expect_equal(port("70000"), .err(.pos_overflow))?;
+    testing.expect_equal(port("80a"), .err(.invalid_digit))?;
 }
 
 /// Parses `s` as an integer of type `T` in `base` (must be in `[2, 36]`).
@@ -46,9 +46,9 @@ pub const parse_int = fn(comptime T: type, s: []u8, base: u8 = 10): Result(T, Pa
     @assert(base >= 2 and base <= 36, "parse_int base must be in [2, 36]");
     if (s.len == 0) return .err(.empty);
 
-    let sign = split_sign(T, s);
-    if (sign.digits.len == 0) return .err(.invalid_digit);
-    return accumulate(T, sign.digits, base, sign.negative, false);
+    let .{ .|negative|, .|digits| } = split_sign(T, s);
+    if (digits.len == 0) return .err(.invalid_digit);
+    return accumulate(T, digits, base, negative, false);
 };
 
 test parse_int "decimal" {
@@ -58,71 +58,62 @@ test parse_int "decimal" {
     testing.expect_equal(parse_int(u32, "+10", 10)?, 10)?;
     testing.expect_equal(parse_int(u16, "050124", 10)?, 50124)?;
     testing.expect_equal(parse_int(u8, "255", 10)?, 255)?;
-    testing.expect_equal(parse_int(u8, "256", 10), .err(ParseIntError.pos_overflow))?;
+    testing.expect_equal(parse_int(u8, "256", 10), .err(.pos_overflow))?;
     testing.expect_equal(parse_int(u64, "18446744073709551615", 10)?, std.math.max_int(u64))?;
-    testing.expect_equal(
-        parse_int(u64, "18446744073709551616", 10),
-        .err(ParseIntError.pos_overflow),
-    )?;
+    testing.expect_equal(parse_int(u64, "18446744073709551616", 10), .err(.pos_overflow))?;
 }
 
 test parse_int "signs" {
     testing.expect_equal(parse_int(u8, "+0", 10)?, 0)?;
     testing.expect_equal(parse_int(i8, "-0", 10)?, 0)?;
-    testing.expect_equal(parse_int(u8, "-0", 10), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(u32, "-10", 10), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(u32, "+", 10), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(i32, "+", 10), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(u32, "-", 10), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(i32, "-", 10), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(i32, "--1", 10), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(i32, "+-1", 10), .err(ParseIntError.invalid_digit))?;
+    testing.expect_equal(parse_int(u8, "-0", 10), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(u32, "-10", 10), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(u32, "+", 10), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(i32, "+", 10), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(u32, "-", 10), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(i32, "-", 10), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(i32, "--1", 10), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(i32, "+-1", 10), .err(.invalid_digit))?;
 }
 
 test parse_int "rejects anything but digits" {
-    testing.expect_equal(parse_int(u32, "", 10), .err(ParseIntError.empty))?;
-    testing.expect_equal(parse_int(i32, "", 10), .err(ParseIntError.empty))?;
-    testing.expect_equal(parse_int(u32, " 10", 10), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(u32, "10 ", 10), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(u32, "1_000", 10), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(u32, "0x10", 16), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(u32, "f", 10), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(u8, "109", 8), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(u8, "2", 2), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int(u8, "1.0", 10), .err(ParseIntError.invalid_digit))?;
+    testing.expect_equal(parse_int(u32, "", 10), .err(.empty))?;
+    testing.expect_equal(parse_int(i32, "", 10), .err(.empty))?;
+    testing.expect_equal(parse_int(u32, " 10", 10), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(u32, "10 ", 10), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(u32, "1_000", 10), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(u32, "0x10", 16), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(u32, "f", 10), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(u8, "109", 8), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(u8, "2", 2), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int(u8, "1.0", 10), .err(.invalid_digit))?;
 }
 
 test parse_int "type limits" {
     testing.expect_equal(parse_int(i8, "127", 10)?, 127)?;
     testing.expect_equal(parse_int(i8, "-128", 10)?, -128)?;
-    testing.expect_equal(parse_int(i8, "128", 10), .err(ParseIntError.pos_overflow))?;
-    testing.expect_equal(parse_int(i8, "-129", 10), .err(ParseIntError.neg_overflow))?;
+    testing.expect_equal(parse_int(i8, "128", 10), .err(.pos_overflow))?;
+    testing.expect_equal(parse_int(i8, "-129", 10), .err(.neg_overflow))?;
     testing.expect_equal(parse_int(i64, "-9223372036854775808", 10)?, std.math.min_int(i64))?;
     testing.expect_equal(parse_int(i64, "9223372036854775807", 10)?, std.math.max_int(i64))?;
-    testing.expect_equal(
-        parse_int(i64, "-9223372036854775809", 10),
-        .err(ParseIntError.neg_overflow),
-    )?;
-    testing.expect_equal(
-        parse_int(i64, "9223372036854775808", 10),
-        .err(ParseIntError.pos_overflow),
-    )?;
+    testing.expect_equal(parse_int(i64, "-9223372036854775809", 10), .err(.neg_overflow))?;
+    testing.expect_equal(parse_int(i64, "9223372036854775808", 10), .err(.pos_overflow))?;
     testing.expect_equal(parse_int(i1, "-1", 10)?, -1)?;
-    testing.expect_equal(parse_int(i1, "1", 10), .err(ParseIntError.pos_overflow))?;
+    testing.expect_equal(parse_int(i1, "1", 10), .err(.pos_overflow))?;
     testing.expect_equal(parse_int(i43, "-4398046511104", 10)?, std.math.min_int(i43))?;
-    testing.expect_equal(parse_int(i43, "-4398046511105", 10), .err(ParseIntError.neg_overflow))?;
+    testing.expect_equal(parse_int(i43, "-4398046511105", 10), .err(.neg_overflow))?;
 }
 
 test parse_int "types narrower than the base" {
     testing.expect_equal(parse_int(u1, "0", 10)?, 0)?;
     testing.expect_equal(parse_int(u1, "1", 10)?, 1)?;
-    testing.expect_equal(parse_int(u1, "2", 10), .err(ParseIntError.pos_overflow))?;
+    testing.expect_equal(parse_int(u1, "2", 10), .err(.pos_overflow))?;
     testing.expect_equal(parse_int(u1, "001", 16)?, 1)?;
     testing.expect_equal(parse_int(u2, "3", 16)?, 3)?;
-    testing.expect_equal(parse_int(u2, "4", 16), .err(ParseIntError.pos_overflow))?;
+    testing.expect_equal(parse_int(u2, "4", 16), .err(.pos_overflow))?;
     testing.expect_equal(parse_int(i2, "-10", 2)?, -2)?;
     testing.expect_equal(parse_int(i3, "-4", 10)?, -4)?;
-    testing.expect_equal(parse_int(i3, "4", 10), .err(ParseIntError.pos_overflow))?;
+    testing.expect_equal(parse_int(i3, "4", 10), .err(.pos_overflow))?;
     testing.expect_equal(parse_int(i4, "-10", 8)?, -8)?;
     testing.expect_equal(parse_int(i5, "-10", 16)?, -16)?;
     testing.expect_equal(parse_int(u7, "1000", 2)?, 8)?;
@@ -132,10 +123,7 @@ test parse_int "other bases" {
     testing.expect_equal(parse_int(u32, "DeadBeef", 16)?, 0xDEADBEEF)?;
     testing.expect_equal(parse_int(u32, "deadbeef", 16)?, 0xDEADBEEF)?;
     testing.expect_equal(parse_int(u64, "0ffffffffffffffff", 16)?, std.math.max_int(u64))?;
-    testing.expect_equal(
-        parse_int(u64, "10000000000000000", 16),
-        .err(ParseIntError.pos_overflow),
-    )?;
+    testing.expect_equal(parse_int(u64, "10000000000000000", 16), .err(.pos_overflow))?;
     testing.expect_equal(parse_int(i32, "-111", 2)?, -7)?;
     testing.expect_equal(parse_int(i32, "777", 8)?, 511)?;
     testing.expect_equal(parse_int(u32, "NUMBER", 36)?, 1442151747)?;
@@ -159,20 +147,18 @@ test parse_int "around the unchecked length" {
             "1000000000000000000000000000000000000000000000000000000000000000",
             2,
         ),
-        .err(ParseIntError.pos_overflow),
+        .err(.pos_overflow),
     )?;
     testing.expect_equal(parse_int(u8, "99", 10)?, 99)?;
     testing.expect_equal(parse_int(u8, "099", 10)?, 99)?;
-    testing.expect_equal(parse_int(u8, "999", 10), .err(ParseIntError.pos_overflow))?;
+    testing.expect_equal(parse_int(u8, "999", 10), .err(.pos_overflow))?;
     testing.expect_equal(parse_int(u8, "0000000255", 10)?, 255)?;
-    testing.expect_equal(parse_int(u8, "0000000256", 10), .err(ParseIntError.pos_overflow))?;
+    testing.expect_equal(parse_int(u8, "0000000256", 10), .err(.pos_overflow))?;
 }
 
 test parse_int "round trips every u8 and i8 through formatting" {
     let mut buf: [8]u8 = undefined;
-    let mut i: u16 = 0;
-    while (i <= 255) : (i += 1) {
-        let n = @intCast(u8, i);
+    for (0u8..=255) |n| {
         testing.expect_equal(parse_int(u8, std.fmt.buf_print(buf[..], "{}", n)?, 10)?, n)?;
         testing.expect_equal(parse_int(u8, std.fmt.buf_print(buf[..], "{:x}", n)?, 16)?, n)?;
         testing.expect_equal(parse_int(u8, std.fmt.buf_print(buf[..], "{:b}", n)?, 2)?, n)?;
@@ -185,7 +171,7 @@ test parse_int "at compile time" {
     const n = parse_int(usize, "1234", 10);
     testing.expect_equal(n, .ok(1234uz))?;
     const bad = parse_int(u8, "300", 10);
-    testing.expect_equal(bad, .err(ParseIntError.pos_overflow))?;
+    testing.expect_equal(bad, .err(.pos_overflow))?;
 }
 
 /// Parses `s` as an integer of type `T` using native integer literal syntax:
@@ -196,8 +182,7 @@ test parse_int "at compile time" {
 pub const parse_int_literal = fn(comptime T: type, s: []u8): Result(T, ParseIntError) {
     if (s.len == 0) return .err(.empty);
 
-    let sign = split_sign(T, s);
-    let mut digits = sign.digits;
+    let .{ .|negative|, .|mut digits| } = split_sign(T, s);
     let mut base: u8 = 10;
     if (digits.len >= 2 and digits[0] == '0') {
         base = match (digits[1]) {
@@ -209,7 +194,7 @@ pub const parse_int_literal = fn(comptime T: type, s: []u8): Result(T, ParseIntE
         if (base != 10) digits = digits[2..];
     }
     if (digits.len == 0) return .err(.invalid_digit);
-    return accumulate(T, digits, base, sign.negative, true);
+    return accumulate(T, digits, base, negative, true);
 };
 
 test parse_int_literal "prefixes" {
@@ -226,7 +211,7 @@ test parse_int_literal "prefixes" {
     testing.expect_equal(parse_int_literal(i32, "-0X111")?, -273)?;
     testing.expect_equal(parse_int_literal(i8, "-0x80")?, -128)?;
     testing.expect_equal(parse_int_literal(u8, "0xff")?, 255)?;
-    testing.expect_equal(parse_int_literal(u8, "0x100"), .err(ParseIntError.pos_overflow))?;
+    testing.expect_equal(parse_int_literal(u8, "0x100"), .err(.pos_overflow))?;
 }
 
 test parse_int_literal "underscores only between digits" {
@@ -235,31 +220,28 @@ test parse_int_literal "underscores only between digits" {
     testing.expect_equal(parse_int_literal(i32, "+0b1_11")?, 7)?;
     testing.expect_equal(parse_int_literal(i32, "-0x1_11")?, -273)?;
     testing.expect_equal(parse_int_literal(u16, "0b1010_0110_1100_0011")?, 0b1010_0110_1100_0011)?;
-    testing.expect_equal(parse_int_literal(u32, "_10"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(u32, "10_"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(u32, "1__0"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(u32, "_"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(u32, "0x_10"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(u32, "0x10_"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(i32, "-_1"), .err(ParseIntError.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "_10"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "10_"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "1__0"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "_"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "0x_10"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "0x10_"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(i32, "-_1"), .err(.invalid_digit))?;
 }
 
 test parse_int_literal "rejects malformed literals" {
-    testing.expect_equal(parse_int_literal(u32, ""), .err(ParseIntError.empty))?;
-    testing.expect_equal(parse_int_literal(u32, "-"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(u32, "0b"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(u32, "0o"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(u32, "0x"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(i32, "-0x"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(u32, "0b102"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(u32, "0o8"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(u32, "12u8"), .err(ParseIntError.invalid_digit))?;
-    testing.expect_equal(parse_int_literal(u32, "-0"), .err(ParseIntError.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, ""), .err(.empty))?;
+    testing.expect_equal(parse_int_literal(u32, "-"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "0b"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "0o"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "0x"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(i32, "-0x"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "0b102"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "0o8"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "12u8"), .err(.invalid_digit))?;
+    testing.expect_equal(parse_int_literal(u32, "-0"), .err(.invalid_digit))?;
     testing.expect_equal(parse_int_literal(u32, "0xffffffff")?, std.math.max_int(u32))?;
-    testing.expect_equal(
-        parse_int_literal(u32, "0x1_0000_0000"),
-        .err(ParseIntError.pos_overflow),
-    )?;
+    testing.expect_equal(parse_int_literal(u32, "0x1_0000_0000"), .err(.pos_overflow))?;
 }
 
 const Sign = struct<'r> {
@@ -270,9 +252,8 @@ const Sign = struct<'r> {
 /// Strips a leading `+`, or `-` for signed `T`.
 /// Leaves `-` unconsumed for unsigned `T` so it fails validation.
 const split_sign = fn(comptime T: type, s: []u8): Sign {
-    const signed = @typeInfo(T).int.signedness == .signed;
     if (s[0] == '+') return .{ .negative = false, .digits = s[1..] };
-    if comptime (signed) {
+    if comptime (std.meta.is_signed(T)) {
         if (s[0] == '-') return .{ .negative = true, .digits = s[1..] };
     }
     return .{ .negative = false, .digits = s };
@@ -336,8 +317,5 @@ const accumulate = fn(
         acc = if (negative) acc * radix - digit else acc * radix + digit;
     }
 
-    return match (T.try_from(acc)) {
-        .ok(|v|) => .ok(v),
-        .err(|_|) => .err(overflow),
-    };
+    return T.try_from(acc).ok_value().ok_or(overflow);
 };

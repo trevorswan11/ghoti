@@ -10,9 +10,7 @@ import std;
 import "parse.gh" as parse;
 
 const Option = std.Option;
-const Number = parse.Number;
-const Mantissa = parse.Mantissa;
-const FastPath = parse.FastPath;
+const .{ .|Number|, .|Mantissa|, .|FastPath| } = parse;
 
 /// Converts `n` using a single float multiply or divide when both its mantissa and power of ten
 /// are exact in `T`, guaranteeing correct IEEE-754 rounding.

@@ -9,7 +9,7 @@ import "float/exact.gh" as exact;
 import "float/lemire.gh" as lemire;
 import "float/decimal.gh" as decimal;
 
-const Result = std.Result;
+const .{ .|Result|, .|testing|, .|math| } = std;
 
 /// Error returned when parsing a float fails.
 pub const ParseFloatError = enum {
@@ -32,7 +32,7 @@ pub const ParseFloatError = enum {
 pub const parse_float = fn(
     comptime T: type,
     s: []u8,
-): Result(T, ParseFloatError) where (@typeInfo(T) == .float) {
+): Result(T, ParseFloatError) where (std.meta.is_float(T)) {
     return parse_in(T, s, false);
 };
 
@@ -49,17 +49,16 @@ pub const parse_float = fn(
 };
 
 @[testing] const expect_approx = fn(comptime T: type, s: []u8, expected: T): testing.Check {
-    testing.expect(math.approx_eq_abs(T, parse_float_literal(T, s).unwrap(), expected, 1e-7))?;
-    return .ok;
+    let actual = testing.expect_ok(parse_float_literal(T, s))?;
+    return testing.expect_approx_eq_abs(actual, expected, 1e-7);
 };
 
 @[testing] const expect_invalid = fn(comptime T: type, s: []u8): testing.Check {
-    testing.expect_equal(parse_float_literal(T, s), .err(ParseFloatError.invalid))?;
-    return .ok;
+    return testing.expect_equal(parse_float_literal(T, s), .err(.invalid));
 };
 
 @[testing] const check_common = fn(comptime T: type): testing.Check {
-    testing.expect_equal(parse_float(T, ""), .err(ParseFloatError.empty))?;
+    testing.expect_equal(parse_float(T, ""), .err(.empty))?;
     expect_invalid(T, "   1")?;
     expect_invalid(T, "1abc")?;
     expect_invalid(T, "+")?;
@@ -106,8 +105,8 @@ pub const parse_float = fn(
     testing.expect_equal(parse_float(T, "inF").unwrap(), math.inf(T))?;
     testing.expect_equal(parse_float(T, "+Infinity").unwrap(), math.inf(T))?;
     testing.expect_equal(parse_float(T, "-INF").unwrap(), -math.inf(T))?;
-    testing.expect_equal(parse_float(T, "infx"), .err(ParseFloatError.invalid))?;
-    testing.expect_equal(parse_float(T, "infinit"), .err(ParseFloatError.invalid))?;
+    testing.expect_equal(parse_float(T, "infx"), .err(.invalid))?;
+    testing.expect_equal(parse_float(T, "infinit"), .err(.invalid))?;
     return .ok;
 };
 
@@ -120,10 +119,10 @@ test parse_float "every float type" {
 }
 
 test parse_float "rejects literal syntax" {
-    testing.expect_equal(parse_float(f64, "1_000"), .err(ParseFloatError.invalid))?;
-    testing.expect_equal(parse_float(f64, "0x1p0"), .err(ParseFloatError.invalid))?;
-    testing.expect_equal(parse_float(f64, " 1"), .err(ParseFloatError.invalid))?;
-    testing.expect_equal(parse_float(f64, "1 "), .err(ParseFloatError.invalid))?;
+    testing.expect_equal(parse_float(f64, "1_000"), .err(.invalid))?;
+    testing.expect_equal(parse_float(f64, "0x1p0"), .err(.invalid))?;
+    testing.expect_equal(parse_float(f64, " 1"), .err(.invalid))?;
+    testing.expect_equal(parse_float(f64, "1 "), .err(.invalid))?;
 }
 
 test parse_float "largest normals" {
@@ -190,8 +189,7 @@ test parse_float "needs the slow path" {
     let mut buf: [64]u8 = undefined;
     let text = std.fmt.buf_print(buf[..], "{:e}", value).unwrap();
     let parsed = parse_float(T, text).unwrap();
-    testing.expect_equal(@bitCast(Bits, parsed), @bitCast(Bits, value))?;
-    return .ok;
+    return testing.expect_equal(@bitCast(Bits, parsed), @bitCast(Bits, value));
 };
 
 test parse_float "round trips through formatting" {
@@ -273,7 +271,7 @@ test parse_float "round trips wide floats through formatting" {
 pub const parse_float_literal = fn(
     comptime T: type,
     s: []u8,
-): Result(T, ParseFloatError) where (@typeInfo(T) == .float) {
+): Result(T, ParseFloatError) where (std.meta.is_float(T)) {
     return parse_in(T, s, true);
 };
 
@@ -308,8 +306,7 @@ test parse_float_literal "hex specials and zeros" {
     expect_bits(T, "0x10p+10", 16384.0)?;
     expect_bits(T, "0x10p-10", 0.015625)?;
     expect_bits(T, "0X1.8P3", 12.0)?;
-    expect_bits(T, max, math.float_max(T))?;
-    return .ok;
+    return expect_bits(T, max, math.float_max(T));
 };
 
 test parse_float_literal "hex floats" {
@@ -359,13 +356,9 @@ const parse_in = fn(comptime T: type, s: []u8, comptime literal: bool): Result(T
         }
     }
 
-    let n = match (parse.parse_number(T, rest, negative, literal)) {
-        .some(|n|) => n,
-        .none => return match (parse.parse_special(T, rest, negative)) {
-            .some(|v|) => .ok(v),
-            .none => .err(.invalid),
-        },
-    };
+    let .some(|n|) = parse.parse_number(T, rest, negative, literal) else {
+        return parse.parse_special(T, rest, negative).ok_or(ParseFloatError.invalid);
+    }
     if (n.hex) return .ok(exact.convert_hex(T, n));
     if (exact.convert_fast(T, n)) |v| return .ok(v);
 
@@ -380,6 +373,3 @@ const parse_in = fn(comptime T: type, s: []u8, comptime literal: bool): Result(T
     }
     return .ok(decimal.convert_slow(T, rest).to_float(T, negative));
 };
-
-const testing = std.testing;
-const math = std.math;

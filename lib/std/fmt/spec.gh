@@ -251,7 +251,7 @@ test is_digit "at compile time" {
 /// Parses a decimal digit slice (width, precision, or argument index) as `usize`,
 /// raising a compile error if it overflows.
 pub const parse_usize = fn(comptime digits: []u8): usize {
-    return match comptime (std.fmt.parse_int(usize, digits, 10)) {
+    return match comptime (std.fmt.parse_int(usize, digits)) {
         .ok(|n|) => n,
         .err => @compileError("bad spec: number does not fit in usize"),
     };
@@ -384,29 +384,21 @@ pub const pad = fn(
         .right => padding,
         .center => padding / 2,
     };
-    let right_pad = padding - left_pad;
-
-    for (0..left_pad) |_| {
-        w.write_byte(spec.fill)?;
-    }
+    write_fill_n(w, spec.fill, left_pad)?;
     w.write_all(body)?;
-
-    for (0..right_pad) |_| {
-        w.write_byte(spec.fill)?;
-    }
-    return .ok;
+    return write_fill_n(w, spec.fill, padding - left_pad);
 };
 
 test pad "applies default and explicit alignment" {
     let mut backing: [16]u8 = undefined;
     let mut stream: std.io.FixedBufferStream = .{ .buf = backing[..] };
 
-    testing.expect_equal(pad(^mut stream, .{ .width = .some(6) }, "hi", .left), .ok)?;
+    testing.expect_equal(pad(&mut stream, .{ .width = .some(6) }, "hi", .left), .ok)?;
     testing.expect_equal(backing[..stream.pos], "hi    ")?;
 
     stream.pos = 0;
     testing.expect_equal(
-        pad(^mut stream, .{ .width = .some(6), .align = .some(.right) }, "hi", .left),
+        pad(&mut stream, .{ .width = .some(6), .align = .some(.right) }, "hi", .left),
         .ok,
     )?;
     testing.expect_equal(backing[..stream.pos], "    hi")?;
@@ -502,8 +494,7 @@ pub const write_literal = fn(
 ): std.Result(void, std.fmt.Error) {
     let mut start: usize = 0;
     let mut i: usize = 0;
-    loop {
-        if (i >= raw.len) break;
+    while (i < raw.len) {
         if (raw[i] == '{' or raw[i] == '}') {
             if (i > start) {
                 w.write_all(raw[start..i])?;

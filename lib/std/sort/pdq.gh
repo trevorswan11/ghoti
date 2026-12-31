@@ -64,9 +64,7 @@ pub const pdq_context = fn(a: usize, b: usize, context: &impl sort.SortContext):
                 range.limit -= 1;
             }
 
-            let choice = choose_pivot(range.a, range.b, context);
-            let mut pivot = choice.pivot;
-            let mut hint = choice.hint;
+            let .{ .|mut pivot|, .|mut hint| } = choose_pivot(range.a, range.b, context);
 
             // Every pivot comparison swapped, so the range is likely descending; reverse it.
             if (hint == .decreasing) {
@@ -87,8 +85,7 @@ pub const pdq_context = fn(a: usize, b: usize, context: &impl sort.SortContext):
                 continue;
             }
 
-            let part = partition(range.a, range.b, pivot, context);
-            let mid = part.mid;
+            let .{ .|mid|, .|already_partitioned| } = partition(range.a, range.b, pivot, context);
 
             let left_len = mid - range.a;
             let right_len = range.b - (mid + 1);
@@ -102,14 +99,14 @@ pub const pdq_context = fn(a: usize, b: usize, context: &impl sort.SortContext):
                 .b = if (left_is_smaller) range.b else mid,
                 .limit = range.limit,
                 .balanced = was_balanced,
-                .partitioned = part.already_partitioned,
+                .partitioned = already_partitioned,
             };
             top += 1;
 
             // Sort the smaller side now. It's either balanced or small enough not to matter
             if (left_is_smaller) range.b = mid else range.a = mid + 1;
             range.balanced = true;
-            range.partitioned = part.already_partitioned;
+            range.partitioned = already_partitioned;
         }
 
         if (top == 0) break;
@@ -244,8 +241,8 @@ const break_patterns = fn(a: usize, b: usize, context: &impl sort.SortContext): 
     // The ceiling power of two of the length
     let modulus = 1u64 << @intCast(u6, 64 - @clz(@intCast(u64, len - 1)));
 
-    let mut i = a + (len / 4) * 2 - 1;
-    while (i <= a + (len / 4) * 2 + 1) : (i += 1) {
+    let middle = a + (len / 4) * 2;
+    for (middle - 1..=middle + 1) |i| {
         let mut other = @intCast(usize, rng.next() & (modulus - 1));
         if (other >= len) other -= len;
         context.swap(i, a + other);
@@ -280,8 +277,11 @@ const choose_pivot = fn(a: usize, b: usize, context: &impl sort.SortContext): Pi
         swaps += sort3(i, j, k, context);
     }
 
-    let hint: Hint =
-        if (swaps == 0) .increasing else if (swaps == max_swaps) .decreasing else .unknown;
+    let hint: Hint = match (swaps) {
+        0 => .increasing,
+        max_swaps => .decreasing,
+        _ => .unknown,
+    };
     return .{ .pivot = j, .hint = hint };
 };
 
