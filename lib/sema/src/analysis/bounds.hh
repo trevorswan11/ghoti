@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string_view>
+#include <vector>
 
 #include <gsl/pointers>
 #include <stdx/option.hh>
@@ -21,6 +22,8 @@ class bounds {
     struct bounded_receiver {
         gsl::not_null<types::type*> owner;
         gsl::not_null<types::type*> iface;
+        // The method, when bounds from one constructor each give it and the call has to pick
+        stdx::option<method_set> among{};
     };
 
     explicit bounds(analyzer& a) noexcept : a_{a} {}
@@ -47,10 +50,10 @@ class bounds {
                                     stdx::option<types::type&> through,
                                     const source&              src) const
         -> result<stdx::option<diagnostic_note>>;
-    // The interface a bound on `owner` takes `name` from, reporting two that disagree
+    // The interfaces a bound on `owner` takes `name` from, which one constructor made if several
     [[nodiscard]] auto
-    interface_naming(types::type& owner, std::string_view name, const source& src) const
-        -> result<stdx::option<types::type&>>;
+    interfaces_naming(types::type& owner, std::string_view name, const source& src) const
+        -> result<std::vector<gsl::not_null<types::type*>>>;
 
   private:
     analyzer& a_;

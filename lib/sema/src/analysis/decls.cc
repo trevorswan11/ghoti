@@ -33,6 +33,7 @@
 #include "impls.hh"
 #include "index.hh"
 #include "members.hh"
+#include "method_sets.hh"
 #include "module/sema/error.hh"
 #include "module/sema/side_tables.hh"
 #include "modules.hh"
@@ -1088,7 +1089,7 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
         a_.mod().tag_of(value_body.back()) == tag::yield) {
         a_.aliased_ = as_inst(a_.mod().data_of(value_body.back()).un.operand);
     }
-    const auto value{a_.eval_comptime(value_body)};
+    auto value{a_.eval_comptime(value_body)};
     if (!value && value.error() == stop::RUNTIME) {
         return a_.comp_.report_runtime_need(
             a_.u_, src, sema::error::COMPTIME_EVALUATION_FAILED, std::string{GLOBAL_CONSTANT});
@@ -1123,6 +1124,16 @@ auto decls::decl_value(decl_id decl) -> result<operand> {
                 "A module has no type to annotate; write `const m = ...` without one");
         }
         return *value;
+    }
+
+    if (const auto set{value->as_opt<method_set>()}) {
+        // Without a type to pick by it goes on naming all of them
+        if (!declared) { return *value; }
+        const auto pointee{types::pointee_of(*declared)};
+        const auto signature{(pointee ? *pointee : *declared).get_data().as_opt<types::function>()};
+        const method_sets sets{a_};
+        if (!signature) { return sets.report_unpicked(*set, src); }
+        value = result<operand>{TRY(sets.pick_as(*set, *signature, src))};
     }
 
     if (value->is<function_ref>() || value->is<generic_ref>()) {

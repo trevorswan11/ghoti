@@ -1072,7 +1072,8 @@ auto analyzer::type_of(const operand& op) -> types::type& {
         [&](pack_ref) -> types::type& { return builtin(types::type_kind::VOID_); },
         [&](implicit_call) -> types::type& { return builtin(types::type_kind::UNDEFINED); },
         [&](implicit_unwrap) -> types::type& { return builtin(types::type_kind::UNDEFINED); },
-        [&](slice_literal) -> types::type& { return builtin(types::type_kind::UNDEFINED); });
+        [&](slice_literal) -> types::type& { return builtin(types::type_kind::UNDEFINED); },
+        [&](const method_set&) -> types::type& { return builtin(types::type_kind::AUTO); });
 }
 
 auto analyzer::denoted_type(const operand& op, const source& src)

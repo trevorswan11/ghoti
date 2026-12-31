@@ -32,6 +32,7 @@
 #include "impls.hh"
 #include "index.hh"
 #include "init.hh"
+#include "method_sets.hh"
 #include "module/sema/error.hh"
 #include "modules.hh"
 #include "sema/analysis/analyzer.hh"
@@ -166,6 +167,16 @@ auto calls::call_expanding(const operand&       callee,
     const bool expands{std::ranges::any_of(pack_mask, [](u32 word) { return word != 0; })};
     if (!expands) { return call_operand(callee, args, src, callee_src); }
 
+    if (const auto set{callee.as_opt<method_set>()}) {
+        const auto picked{TRY(method_sets{a_}.pick(*set, args, pack_mask, false, src))};
+        if (!picked) { return method_sets{a_}.report_unpicked(*set, callee_src, true); }
+        return call_expanding(TRY(method_sets{a_}.method(*set, *picked, callee_src)),
+                              args,
+                              pack_mask,
+                              src,
+                              callee_src);
+    }
+
     // `f(rest...)` passes each of the pack's values as an argument of its own
     const auto generic{callee.as_opt<generic_ref>()};
     const auto function{callee.as_opt<function_ref>()};
@@ -255,6 +266,12 @@ auto calls::call_operand(const operand&       callee,
                          gsl::span<const ref> args,
                          const source&        src,
                          const source&        callee_src) -> result<operand> {
+    if (const auto set{callee.as_opt<method_set>()}) {
+        const auto picked{TRY(method_sets{a_}.pick(*set, args, {}, false, src))};
+        if (!picked) { return method_sets{a_}.report_unpicked(*set, callee_src, true); }
+        return call_operand(
+            TRY(method_sets{a_}.method(*set, *picked, callee_src)), args, src, callee_src);
+    }
     if (const auto generic{callee.as_opt<generic_ref>()}) {
         std::vector<call_arg> values;
         for (const auto arg : args) {
@@ -377,6 +394,13 @@ auto calls::field_call_unmodified(inst_id              inst,
         // A bounded type's method is its bound's, whatever else the type has by that name
         if (const auto bounded{TRY(bounds{a_}.receiver_of(object, name, src))};
             bounded && !named_by_impl(*bounded, name)) {
+            if (bounded->among) {
+                const auto picked{
+                    TRY(method_sets{a_}.pick(*bounded->among, args, pack_mask, true, src))};
+                if (!picked) { return implicit_call{inst}; }
+                return a_.call_method(
+                    *bounded->owner, object_ref, name, args, pack_mask, src, *picked);
+            }
             return a_.call_method(
                 *bounded->owner, object_ref, name, args, pack_mask, src, *bounded->iface);
         }
@@ -405,10 +429,11 @@ auto calls::field_call_unmodified(inst_id              inst,
             return call_through_field(object_ref, name, args, pack_mask, src);
         }
 
-        // A method only an impl the interface fixes gives waits for the type it must return
-        if (!TRY(a_.has_direct_member(*owner, name)) &&
-            TRY(comp::impls{a_.comp_}.has_interface_bound_method(*owner, name))) {
-            return implicit_call{inst};
+        // The arguments pick among several impls' methods, else the type the call must return does
+        if (const auto set{TRY(method_sets{a_}.of(*owner, name, src))}) {
+            const auto picked{TRY(method_sets{a_}.pick(*set, args, pack_mask, true, src))};
+            if (!picked) { return implicit_call{inst}; }
+            return a_.call_method(*owner, object_ref, name, args, pack_mask, src, *picked);
         }
 
         // In an impl, `self.f()` is the type's own `f`, or the interface's where it has none
@@ -430,6 +455,12 @@ auto calls::field_call_unmodified(inst_id              inst,
     if (expands) {
         auto&      owner{a_.comp_.constants().type_at(*index)};
         const auto member{TRY(bounds{a_}.member_of(owner, name, src))};
+        if (const auto set{member.as_opt<method_set>()}) {
+            const auto picked{TRY(method_sets{a_}.pick(*set, args, pack_mask, false, src))};
+            if (!picked) { return implicit_call{inst}; }
+            return call_expanding(
+                TRY(method_sets{a_}.method(*set, *picked, src)), args, pack_mask, src, src);
+        }
         return call_expanding(member, args, pack_mask, src, src);
     }
 
@@ -447,16 +478,22 @@ auto calls::field_call_unmodified(inst_id              inst,
     }
 
     const auto before{a_.comp_.reported().size()};
-    auto       result{call_type_member(owner, name, args, src)};
+    auto       result{call_type_member(inst, owner, name, args, src)};
     if (!result) { bounds{a_}.explain_shared_name(owner, name, before, src); }
     return result;
 }
 
-auto calls::call_type_member(types::type&         owner,
+auto calls::call_type_member(inst_id              inst,
+                             types::type&         owner,
                              std::string_view     name,
                              gsl::span<const ref> args,
                              const source&        src) -> result<operand> {
-    const auto member{TRY(bounds{a_}.member_of(owner, name, src))};
+    auto member{TRY(bounds{a_}.member_of(owner, name, src))};
+    if (const auto set{member.as_opt<method_set>()}) {
+        const auto picked{TRY(method_sets{a_}.pick(*set, args, {}, false, src))};
+        if (!picked) { return implicit_call{inst}; }
+        member = TRY(method_sets{a_}.method(*set, *picked, src));
+    }
     if (const auto generic{member.as_opt<generic_ref>()}) {
         std::vector<call_arg> values;
         for (const auto arg : args) {

@@ -102,6 +102,9 @@ struct range_bounds {
 // Whether a type body spells `auto` behind pointers, references, slices or an array
 [[nodiscard]] auto is_auto_pattern(const module_t& m, gsl::span<const inst_id> body) -> bool;
 
+// The function a member's value is, through the closure over associated items it may be
+[[nodiscard]] auto declared_func(const module_t& m, const decl& d) -> stdx::option<inst_id>;
+
 // The `param` instructions of a function's parameter body, which also holds what its `impl`
 // bounds name
 [[nodiscard]] auto params_of(const module_t& m, gsl::span<const inst_id> body)

@@ -78,7 +78,8 @@ TEST_CASE("A blanket impl of a parameterized interface covers its own type") {
         };
     )") == 11);
 
-    CHECK(helpers::raised(R"(
+    // Its argument tells which of the two a plain call is
+    CHECK(helpers::compile_and_run(R"(
         const Equivalent = fn(comptime K: type): type {
             return interface { pub const equivalent = fn(&self, key: &K): bool; };
         };
@@ -90,8 +91,7 @@ TEST_CASE("A blanket impl of a parameterized interface covers its own type") {
             pub const equivalent = fn(&self, key: &Name): bool { return *self == key.s; };
         }
         pub const main = fn(): i32 { let q: []u8 = "ab"; let n: Name = .{ .s = "ab" }; return @intFromBool(q.equivalent(&n)); };
-    )",
-                          sema::error::AMBIGUOUS_METHOD));
+    )") == 1);
 }
 
 TEST_CASE("An impl written for a type wins over a blanket impl of the same interface") {

@@ -26,6 +26,7 @@
 #include "gir/instruction.hh"
 #include "impls.hh"
 #include "index.hh"
+#include "method_sets.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -643,12 +644,36 @@ auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& s
     const auto  pack_mask{rec.words_field()};
     const auto& call_src{src_of(inst)};
     const auto  object{TRY(resolve(object_ref, call_src))};
-    const auto  owner{receiver_type(object)};
+    // `T.name(args)` waits as `x.name(args)` does, with no receiver of its own
+    const auto known{comptime_value(object)};
+    const bool on_type{known && comp_.constants().is_type(*known)};
+    const auto owner{on_type ? stdx::option<types::type&>{comp_.constants().type_at(*known)}
+                             : receiver_type(object)};
     ASSERT(owner, "a call waits for its result type only with a receiver type");
     const auto outer{std::exchange(calling_, inst)};
     const auto restore{gsl::finally([&] { calling_ = outer; })};
 
-    const auto  found{TRY(comp::impls{comp_}.impls_by_result(*owner, name, wanted, call_src))};
+    const method_sets       sets{*this};
+    method_sets::iface_list found;
+    const auto              set{TRY([&] -> analysis::result<stdx::option<method_set>> {
+        if (on_type) {
+            const auto member{TRY(bounds{*this}.member_of(*owner, name, call_src))};
+            return member.as_opt<method_set>().transform([](const auto& s) { return s; });
+        }
+        const auto bounded{TRY(bounds{*this}.receiver_of(object, name, call_src))};
+        if (bounded && bounded->among) { return bounded->among; }
+        return sets.of(*owner, name, call_src);
+    }())};
+    if (set) { found = TRY(sets.returning(*set, args, pack_mask, !on_type, wanted, call_src)); }
+    for (const auto applied :
+         TRY(comp::impls{comp_}.impls_by_result(u_, *owner, name, wanted, call_src))) {
+        const gsl::not_null iface{applied->interface.raw()};
+        if (!std::ranges::contains(found, iface)) { found.emplace_back(iface); }
+    }
+    // An impl the result fixes still has to take the arguments, and as well as any other does
+    found = TRY(
+        sets.taking(sets.among(*owner, name, found, false), args, pack_mask, !on_type, call_src));
+
     const auto& ctx{comp_.ctx()};
     if (found.empty()) {
         return comp_.report(u_,
@@ -667,14 +692,15 @@ auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& s
                                         "the one meant",
                                         name,
                                         ctx.type_display_name(wanted),
-                                        ctx.type_display_name(*found[0]->interface),
-                                        ctx.type_display_name(*found[1]->interface),
-                                        ctx.type_display_name(*found[0]->interface),
-                                        name));
+                                        ctx.type_display_name(*found[0]),
+                                        ctx.type_display_name(*found[1])));
     }
     DISCARD(src);
-    return call_method(
-        *owner, object_ref, name, args, pack_mask, call_src, *found.front()->interface);
+    if (on_type) {
+        const auto method{TRY(interface_member_of(*owner, *found.front(), name, call_src))};
+        return calls{*this}.call_expanding(method, args, pack_mask, call_src, call_src);
+    }
+    return call_method(*owner, object_ref, name, args, pack_mask, call_src, *found.front());
 }
 
 auto analyzer::call_dispatched(generic_fn& g, std::vector<call_arg> args, const source& src)

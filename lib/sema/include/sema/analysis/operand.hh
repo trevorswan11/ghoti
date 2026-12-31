@@ -258,6 +258,15 @@ struct slice_literal {
     inst_id init;
 };
 
+// The `from` of both `From(Feet)` and `From(Inch)`, which arguments or a function type pick one of
+struct method_set {
+    gsl::not_null<types::type*>                  owner;
+    std::string_view                             name;
+    gsl::span<const gsl::not_null<types::type*>> interfaces;
+    // Whether an impl whose parameters only its interface fixes gives one too
+    bool open{false};
+};
+
 // A pack parameter's values, held by the analysis that bound them
 struct pack_ref {
     u32 index;
@@ -281,6 +290,7 @@ using operand = stdx::variant<ip::index,       // a comptime value
                               pack_ref,        // a pack parameter's values
                               implicit_call,   // a `.name(args)` waiting for its type
                               implicit_unwrap, // a `.name(args)?` waiting for its payload type
-                              slice_literal>;  // a `&.{ ... }` waiting for its slice type
+                              slice_literal,   // a `&.{ ... }` waiting for its slice type
+                              method_set>;     // a method its arguments pick the impl of
 
 } // namespace ghoti::sema::analysis

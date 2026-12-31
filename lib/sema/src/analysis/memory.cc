@@ -33,6 +33,7 @@
 #include "init.hh"
 #include "iteration.hh"
 #include "math.hh"
+#include "method_sets.hh"
 #include "module/sema/error.hh"
 #include "packed.hh"
 #include "sema/analysis/analyzer.hh"
@@ -1982,6 +1983,14 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
     name_local_generic(yielded, name);
     if (yielded.is<generic_ref>() && !type_ref) { return yielded; }
     // A function is bound only at its signature, while `^f` coerces to a pointer type like a value
+    // A method several impls give is the one of the type declared for it
+    if (const auto set{yielded.as_opt<method_set>()}; set && type_ref) {
+        const auto& declared{*TRY(resolve_type(*type_ref, src))};
+        if (const auto signature{declared.get_data().as_opt<types::function>()}) {
+            yielded = TRY(method_sets{*this}.pick_as(*set, *signature, src));
+        }
+    }
+
     if (const auto fn{yielded.as_opt<function_ref>()}) {
         if (!type_ref || callables{*this}.names_function(*fn, *TRY(resolve_type(*type_ref, src)))) {
             return yielded;
@@ -2529,7 +2538,7 @@ auto analyzer::analyze_load(inst_id inst) -> result<operand> {
 
     // A field of a compile-time value was already read, and a module's member is itself
     if (comptime_value(target) || target.is<function_ref>() || target.is<generic_ref>() ||
-        target.is<module_ref>()) {
+        target.is<module_ref>() || target.is<method_set>()) {
         return target;
     }
 

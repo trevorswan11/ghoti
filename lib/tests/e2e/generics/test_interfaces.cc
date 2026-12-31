@@ -1337,7 +1337,8 @@ TEST_CASE("An impl target's fixed arguments pick the instances it covers") {
                           sema::error::DUPLICATE_IMPL));
 }
 
-TEST_CASE("A parameterized impl's target calls a constructor with its parameters directly") {
+TEST_CASE(
+    "A parameterized impl's target calls a constructor with its parameters, or shapes of them") {
     constexpr std::string_view DEFS{R"(
         const I = interface { const f = fn(&self): i32; };
         const Box = fn(comptime T: type): type { return struct { v: T }; };
@@ -1350,16 +1351,18 @@ TEST_CASE("A parameterized impl's target calls a constructor with its parameters
     )",
                                       DEFS),
                           sema::error::TYPE_MISMATCH));
-    CHECK(helpers::raised(fmt::format(R"({}
-        impl(T: type) I for Pair([]T, i32) {{ pub const f = fn(&self): i32 {{ return 1; }}; }}
+    // A shape in a constructor's argument is matched as one written alone is
+    CHECK(helpers::compile_and_run(fmt::format(R"({}
+        impl(T: type) I for Pair([]T, i32) {{
+            pub const f = fn(&self): i32 {{ let first: T = self.a[0]; return self.b + first; }};
+        }}
         const g = fn(s: []u8): i32 {{
             const p: Pair([]u8, i32) = .{{ .a = s, .b = 2 }};
             return p.f();
         }};
-        pub const main = fn(): i32 {{ return g("hi"); }};
+        pub const main = fn(): i32 {{ return g("\x07i"); }};
     )",
-                                      DEFS),
-                          sema::error::TYPE_MISMATCH));
+                                               DEFS)) == 9);
 }
 
 TEST_CASE("An impl target binds a parameter nested in a constructor argument at any depth") {

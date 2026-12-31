@@ -37,6 +37,7 @@
 #include "init.hh"
 #include "markers.hh"
 #include "members.hh"
+#include "method_sets.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
@@ -919,15 +920,36 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             break;
         }
 
-        const auto&                arg{args[i].value};
+        operand                    arg{args[i].value};
         const bool                 is_auto{written_type(m, type_body) == well_known::auto_type ||
                                            is_impl_fn(m, type_body)};
         stdx::option<types::type&> declared;
         if (!is_auto) { declared.emplace(*TRY(sig.signature_type(type_body, param_src))); }
 
+        // Several impls' methods are the one with the signature the parameter asks for
+        const auto pick_for{[&](const types::type& pattern) -> result<void> {
+            const auto set{arg.as_opt<method_set>()};
+            const auto signature{pattern.get_data().as_opt<types::function>()};
+            if (!set || !signature) { return {}; }
+            const auto at{args[i].written.and_then(as_inst)};
+            arg = TRY(method_sets{*this}.pick_as(*set, *signature, at ? src_of(*at) : src));
+            binding.picked.emplace_back(i, arg);
+            return {};
+        }};
+        for (const auto& bound : bounds) {
+            if (!bounds_param(bound, i) || !arg.is<method_set>()) { continue; }
+            for (const auto written : bound.interfaces) {
+                if (const auto named{as_inst(written)}; named && !sig.values_.contains(*named)) {
+                    TRY(sig.prepare(*named));
+                }
+                TRY(pick_for(*TRY(sig.resolve_type(written, param_src))));
+            }
+        }
+
         // An `impl Fn(...)` parameter takes a callable of exactly that signature
         if (is_impl_fn(m, type_body)) {
             const auto& pattern{*TRY(sig.eval_type(type_body, param_src))};
+            TRY(pick_for(pattern));
             if (const auto why{callable_mismatch(pattern, arg)}) {
                 record_reader param_rec{m, m.data_of(param).pl.extra};
                 const auto    pname{param_rec.str_field()};
@@ -941,6 +963,10 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                                 *why));
             }
         }
+
+        // A method picked here isn't what is written, which would name all of them again
+        const bool     picked{!binding.picked.empty() && binding.picked.back().first == i};
+        const call_arg given{.value = arg, .written = picked ? stdx::none : args[i].written};
 
         // An untyped literal like `.empty` takes the instance a `Ctor(auto)` settles on
         const auto pattern{declared ? declared->get_data().as_opt<types::ctor_pattern>()
@@ -965,7 +991,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                 .callee    = comp_.lasting_name(generic_source_name(g)),
             };
             const auto index{
-                TRY(comptime_argument(args[i],
+                TRY(comptime_argument(given,
                                       declared,
                                       use,
                                       src,
@@ -974,7 +1000,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             auto& type{declared ? *declared : type_of(arg)};
             for (const auto& bound : bounds) {
                 if (bounds_param(bound, i)) {
-                    hold(TRY(check_bound(sig, bound, type, g, param, args[i], src)));
+                    hold(TRY(check_bound(sig, bound, type, g, param, given, src)));
                 }
             }
             sig.bind(param, operand{index});
@@ -1038,7 +1064,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
         for (const auto& bound : bounds) {
             if (bounds_param(bound, i)) {
-                hold(TRY(check_bound(sig, bound, type, g, param, args[i], src)));
+                hold(TRY(check_bound(sig, bound, type, g, param, given, src)));
             }
         }
 
@@ -1537,6 +1563,7 @@ auto analyzer::call_generic(generic_fn&                     g,
     }
 
     auto binding{TRY(bind_generic(g, args, src))};
+    for (auto& [at, picked] : binding.picked) { args[at].value = std::move(picked); }
 
     // Only a type constructor runs over a stand-in; anything else gives what its type says
     if (over_stand_ins) {
@@ -1951,6 +1978,18 @@ auto analyzer::bind_comptime_param(inst_id param, ip::index value) -> result<voi
     const auto  slot{spill(built, type, true)};
     bind(param, slot_value{.address = slot.address, .type = &type, .known = value});
     return {};
+}
+
+auto declared_func(const module_t& m, const decl& d) -> stdx::option<inst_id> {
+    const auto body{m.body(d.value_body)};
+    if (body.empty() || m.tag_of(body.back()) != tag::yield) { return stdx::none; }
+    auto yielded{as_inst(m.data_of(body.back()).un.operand)};
+    if (yielded && m.tag_of(*yielded) == tag::closure) {
+        record_reader closure{m, m.data_of(*yielded).pl.extra};
+        yielded = as_inst(*closure.ref_field());
+    }
+    if (!yielded || m.tag_of(*yielded) != tag::func) { return stdx::none; }
+    return yielded;
 }
 
 auto params_of(const module_t& m, gsl::span<const inst_id> body) -> std::vector<inst_id> {
