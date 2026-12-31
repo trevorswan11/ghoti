@@ -205,10 +205,10 @@ class module_index {
     auto order() -> void;
 
   private:
-    std::vector<occurrence> occurrences_;
+    std::vector<occurrence>                         occurrences_;
     ankerl::unordered_dense::map<usize, occurrence> steps_;
-    symbol_table            symbols_;
-    std::vector<u32>        typed_by_; // per node, the pass that typed it, none when zero
+    symbol_table                                    symbols_;
+    std::vector<u32> typed_by_; // per node, the pass that typed it, none when zero
     // Per constant's name node, the value it evaluated to
     ankerl::unordered_dense::map<usize, std::string> values_;
     ankerl::unordered_dense::set<usize>              per_instance_;

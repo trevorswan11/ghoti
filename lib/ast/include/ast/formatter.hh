@@ -441,7 +441,7 @@ class formatter {
     // A labeled `comptime` block, whose `comptime` goes before its label (`comptime blk: {`)
     bool label_wrote_comptime_{false};
     // End of the formatted statement's expression when it emits `;` (bodies defer to it)
-    stdx::option<source_location> semicolon_after_{};
+    stdx::option<source_location>                            semicolon_after_{};
     ankerl::unordered_dense::map<syntax::doc_id, call_chain> chains_;
     // The names imports bind, once a chain has asked
     stdx::option<ankerl::unordered_dense::set<std::string_view>> imported_;

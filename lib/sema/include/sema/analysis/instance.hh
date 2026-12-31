@@ -278,8 +278,8 @@ struct body_borrows {
     std::vector<shuffling>  shuffled;
     std::vector<crossing>   crossings;
     // The parameters that lend one of their borrows to where another of them was
-    std::vector<u32>        mixed;
-    std::vector<telling>    told;
+    std::vector<u32>     mixed;
+    std::vector<telling> told;
 };
 
 // What a body calls and which globals it names, for what another thread may reach through it

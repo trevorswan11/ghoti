@@ -17,8 +17,6 @@
 #include "ghoti/config.h"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
-#include "support/test.hh"
-#include "target/triple.hh"
 
 namespace ghoti::tests {
 
@@ -58,12 +56,12 @@ struct outcome {
     return {result ? 0 : static_cast<u64>(result.error()), said.str()};
 }
 
-constexpr std::string_view LIB{".{ .name = \"lib\", .kind = .static_lib, .root = \"lib.gh\" }"};
-constexpr std::string_view APP{".{ .name = \"app\", .kind = .exe, .root = \"main.gh\" }"};
-constexpr std::string_view OTHER{".{ .name = \"other\", .kind = .exe, .root = \"other.gh\" }"};
+constexpr std::string_view LIB{R"(.{ .name = "lib", .kind = .static_lib, .root = "lib.gh" })"};
+constexpr std::string_view APP{R"(.{ .name = "app", .kind = .exe, .root = "main.gh" })"};
+constexpr std::string_view OTHER{R"(.{ .name = "other", .kind = .exe, .root = "other.gh" })"};
 constexpr std::string_view AGAIN{".{ .name = \"again\", .kind = .exe, .root = \"main.gh\", "
                                  ".required_features = &.{\"wide\"} }"};
-constexpr std::string_view CHECKS{".{ .name = \"checks\", .kind = .tests, .root = \"checks.gh\" }"};
+constexpr std::string_view CHECKS{R"(.{ .name = "checks", .kind = .tests, .root = "checks.gh" })"};
 
 } // namespace
 
@@ -142,8 +140,18 @@ TEST_CASE("Two programs whose roots are one file by a link are one root") {
 TEST_CASE("A generated file outside of the script's folder leaves the files beside it be") {
     const codegen::llvm_scope scope;
     const tempdir             dir{"import_package_beside"};
-    // In a folder of another package, and in one of none
-    const auto [where, wanted]{GENERATE(table<std::string, u64>({{"app/nested", 5}, {"out", 25}}))};
+    // or by another name for either, where a link can be made without rights
+    const auto [where, wanted]{GENERATE(table<std::string, u64>(
+        {{"app/nested", 5}, {"out", 25}, {"alias", 5}, {"linked file", 25}, {"linked root", 5}}))};
+    const bool links{where == "alias" || where.starts_with("linked")};
+    if (GHOTI_WINDOWS && links) { return; }
+    // Where the file is written, and what the script calls it
+    const std::string folder{where == "linked file"   ? "out"
+                             : where == "linked root" ? "app/nested"
+                                                      : where};
+    const std::string named{where == "linked file" ? "app/nested" : folder};
+    // The package may be reached by a link too, as the file is by its real path
+    const std::string root{where == "linked root" ? "link" : "app"};
     CAPTURE(where);
     dir.write("tide/ghoti.gh",
               manifest_of("tide",
@@ -153,8 +161,12 @@ TEST_CASE("A generated file outside of the script's folder leaves the files besi
               fmt::format("import script;\npub const main = fn(args: [][:0]u8): void {{\n"
                           "    _ = script.Run.from(args);\n"
                           "    script.emit(.{{ .generated = &.{{\"{}\"}} }});\n}};\n",
-                          (dir.path / where / "made.gh").generic_string()));
-    dir.write(fmt::format("{}/made.gh", where), "import package;\npub const n = package.which;\n");
+                          (dir.path / named / "made.gh").generic_string()));
+    if (where == "alias") {
+        std::filesystem::create_directories(dir.path / "app" / "nested");
+        std::filesystem::create_directory_symlink(dir.path / "app" / "nested", dir.path / "alias");
+    }
+    dir.write(fmt::format("{}/made.gh", folder), "import package;\npub const n = package.which;\n");
     dir.write("app/ghoti.gh",
               manifest_of("app",
                           artifacts_of(APP) + "\n    .dependencies = &.{ .{ .name = \"tide\", "
@@ -163,7 +175,13 @@ TEST_CASE("A generated file outside of the script's folder leaves the files besi
     dir.write("app/nested/one.gh",
               "import package;\nimport tide;\npub const main = fn(): i32 {\n"
               "    return package.which + (if (tide.n == 20) 20 else 0);\n};\n");
-    const auto ran{ghoti(dir, "run", "app/nested/one.gh")};
+    if (where == "linked root") {
+        std::filesystem::create_directory_symlink(dir.path / "app", dir.path / "link");
+    } else if (where == "linked file") {
+        std::filesystem::create_symlink(dir.path / "out" / "made.gh",
+                                        dir.path / "app" / "nested" / "made.gh");
+    }
+    const auto ran{ghoti(dir, "run", root + "/nested/one.gh")};
     INFO(ran.said);
     CHECK(ran.code == wanted);
 }

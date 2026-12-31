@@ -358,11 +358,14 @@ TEST_CASE("A closure that moves a borrow within what it captures is followed") {
         return fmt::format(R"(
             const Pair = struct<'r> {{ a: []'r i32, b: []'r i32,
                 pub const copy = fn(&mut self): void {{ self.b = self.a; }}; }};
+            const Alike = fn(comptime A: type, comptime B: type): type {{ return struct {{ a: A, b: B,
+                pub const copy = fn(&mut self): void {{ self.b = self.a; }}; }}; }};
             pub const main = fn(): i32 {{
                 let xs = [_]i32{{ 1, 7 }}; let mut kept: []i32 = xs[..]; _ = &mut kept;
                 {{
                     let ys = [_]i32{{ 2, 8 }}; let mut t: Pair = .{{ .a = ys[..], .b = xs[..] }};
-                    _ = &mut t; {}
+                    let mut d: Alike([]i32, []i32) = .{{ .a = ys[..], .b = xs[..] }};
+                    _ = &mut t; _ = &mut d; {}
                 }}
                 return kept[0];
             }};
@@ -373,6 +376,11 @@ TEST_CASE("A closure that moves a borrow within what it captures is followed") {
         "let f = fn(): void |&mut t| { t.b = t.a; }; f(); kept = t.b;",
         "let f = fn(): void |&mut t| { t.copy(); }; f(); kept = t.b;",
         "let f = fn(): void |&mut t| { builtin.mem_swap(&mut t.a, &mut t.b); }; f(); kept = t.b;",
+        // Where each field has a region of its own as well, in a copy that the closure keeps
+        "let f = fn(): []i32 |mut d| { let was = d.b; d.copy(); return was; }; _ = f(); kept = "
+        "f();",
+        "let f = fn(): []i32 |mut d| { d.copy(); return d.b; }; kept = f();",
+        "let f = fn(): void |&mut d| { d.copy(); }; f(); kept = d.b;",
         "let f = fn(): []i32 |mut t| { let was = t.b; t.b = t.a; return was; };"
         "_ = f(); kept = f();")};
     CAPTURE(bad);

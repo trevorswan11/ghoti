@@ -181,6 +181,7 @@ uint32_t distance(const Point *a, const Point *b);` }
 	<ul>
 		<li>A package is a folder with a <code>ghoti.gh</code> manifest: one constant of the type <code>build.Package</code>, naming the package and what it builds. A single file needs none, and every command above works without one</li>
 		<li>A command given a file under a <code>ghoti.gh</code>, such as <code>ghoti test src/geo/mod.gh</code>, uses the nearest one: the file has the package's dependencies, features, build script and compile-time seed. Its C and link settings are those of the artifact it is the root of, and otherwise of the package's library or its only executable. Profiles and output folders are left out, and flags win over the manifest</li>
+		<li>A build script is a program, which runs with all that you may do. <code>ghoti analyze</code> and the language server never run one: they read what its last run answered, and <code>analyze</code> warns where there is no current answer. <code>ghoti analyze --run-scripts</code> runs it, as every command that builds does once its own flags are known to be valid</li>
 	</ul>
 	<pre>
 		<code class="language-ghoti">

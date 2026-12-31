@@ -1730,18 +1730,18 @@ auto formatter::visit(node_id id, const call_expr& node) -> syntax::doc_id {
         return rendered;
     }};
 
-    auto       args{format_commented_items(
+    auto           args{format_commented_items(
         lead + node.arguments.size(),
         ast_.end_location_of(id).line,
         [&](usize i) { return arg_line(i, false); },
         [&](usize i) { return arg_line(i, true); },
         render_arg)};
-    const auto lone{lead == 0 && node.arguments.size() == 1 && !written(node.args_force_break)
-                        ? node.arguments.front().as_opt<expr_handle>()
-                        : stdx::none};
-    const auto last{lead + node.arguments.size() > 1 && !written(node.args_force_break)
-                        ? node.arguments.back().as_opt<expr_handle>()
-                        : stdx::none};
+    const auto     lone{lead == 0 && node.arguments.size() == 1 && !written(node.args_force_break)
+                            ? node.arguments.front().as_opt<expr_handle>()
+                            : stdx::none};
+    const auto     last{lead + node.arguments.size() > 1 && !written(node.args_force_break)
+                            ? node.arguments.back().as_opt<expr_handle>()
+                            : stdx::none};
     const call_hug hug{
         .lone_aggregate = lone && ends_with_aggregate(*lone),
         .lone_bracket   = lone && opens_bracket(*lone),

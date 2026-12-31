@@ -168,12 +168,12 @@ struct expr_stmt {
 [[nodiscard]] auto parse_taken_names(ast::parser& parser)
     -> stdx::result<match_pattern_handle, syntax::diagnostic>;
 // Declares each name `taken` binds as that of the module `imported` is bound to
-auto               declare_taken_names(ast::parser&                        parser,
-                                       const syntax::token_t&              start,
-                                       match_pattern_handle                taken,
-                                       identifier_handle                   imported,
-                                       decl_modifiers                      access,
-                                       const stdx::option<attribute_list>& attributes) -> void;
+auto declare_taken_names(ast::parser&                        parser,
+                         const syntax::token_t&              start,
+                         match_pattern_handle                taken,
+                         identifier_handle                   imported,
+                         decl_modifiers                      access,
+                         const stdx::option<attribute_list>& attributes) -> void;
 // `let .{ .x = |x| } = v;`, with the current token on the last modifier
 [[nodiscard]] auto parse_destructure(ast::parser&           parser,
                                      const syntax::token_t& start_token,

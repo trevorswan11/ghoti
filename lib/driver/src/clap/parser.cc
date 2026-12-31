@@ -183,7 +183,8 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
 
     if (build_obj_cmd->parsed()) {
         auto opts{TRY(cmd::build::options::process_raw(
-            TRY(cmd::packages::in_package(build_obj_opts_, error_stream_)),
+            TRY(cmd::packages::in_package(
+                build_obj_opts_, codegen::output_type::OBJECT, error_stream_)),
             codegen::output_type::OBJECT,
             error_stream_))};
         return stdx::make_box<cmd::build_obj>(std::move(opts), error_stream_);
@@ -191,7 +192,8 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
 
     if (build_exe_cmd->parsed()) {
         auto opts{TRY(cmd::build::options::process_raw(
-            TRY(cmd::packages::in_package(build_exe_opts_, error_stream_)),
+            TRY(cmd::packages::in_package(
+                build_exe_opts_, codegen::output_type::EXECUTABLE, error_stream_)),
             codegen::output_type::EXECUTABLE,
             error_stream_))};
         return stdx::make_box<cmd::build_exe>(std::move(opts), error_stream_);
@@ -201,7 +203,9 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
         const auto type{build_lib_opts_.dynamic ? codegen::output_type::DYNAMIC_LIBRARY
                                                 : codegen::output_type::STATIC_LIBRARY};
         auto       opts{TRY(cmd::build::options::process_raw(
-            TRY(cmd::packages::in_package(build_lib_opts_, error_stream_)), type, error_stream_))};
+            TRY(cmd::packages::in_package(build_lib_opts_, type, error_stream_)),
+            type,
+            error_stream_))};
         return stdx::make_box<cmd::build_lib>(std::move(opts), error_stream_);
     }
 
@@ -250,7 +254,8 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
 
     if (test_cmd->parsed()) {
         auto opts{TRY(cmd::build::options::process_raw(
-            TRY(cmd::packages::in_package(test_opts_, error_stream_)),
+            TRY(cmd::packages::in_package(
+                test_opts_, codegen::output_type::EXECUTABLE, error_stream_)),
             codegen::output_type::EXECUTABLE,
             error_stream_))};
         TRY(require_source(opts, "test", error_stream_));
@@ -259,7 +264,8 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
 
     if (run_cmd->parsed()) {
         auto opts{TRY(cmd::build::options::process_raw(
-            TRY(cmd::packages::in_package(run_opts_, error_stream_)),
+            TRY(cmd::packages::in_package(
+                run_opts_, codegen::output_type::EXECUTABLE, error_stream_)),
             codegen::output_type::EXECUTABLE,
             error_stream_))};
         TRY(require_source(opts, "run", error_stream_));
@@ -268,7 +274,8 @@ auto parser::parse() -> stdx::result<stdx::box<cmd::command>, error> {
 
     if (analyze_cmd->parsed()) {
         auto opts{TRY(cmd::build::options::process_raw(
-            TRY(cmd::packages::in_package(analyze_opts_, error_stream_)),
+            TRY(cmd::packages::in_package(
+                analyze_opts_, codegen::output_type::OBJECT, error_stream_)),
             codegen::output_type::OBJECT,
             error_stream_))};
         TRY(require_source(opts, "analyze", error_stream_));
@@ -438,6 +445,12 @@ auto parser::setup_analyze_subcmd() -> gsl::not_null<CLI::App*> {
     sub->add_flag("--test", analyze_as_test_, "Analyze the input as the root of a test build")
         ->default_val(analyze_as_test_);
     cmd::build::setup_analysis_flags(sub, analyze_opts_);
+    // Nothing else about analyzing a file runs code that the file's package picks
+    analyze_opts_.runs_scripts = false;
+    sub->add_flag("--run-scripts",
+                  analyze_opts_.runs_scripts,
+                  "Run the package's build scripts where they have no current output, as a build "
+                  "does");
     return sub;
 }
 

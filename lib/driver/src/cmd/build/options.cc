@@ -853,7 +853,7 @@ auto compilation::prepare_link_inputs() -> stdx::result<void, clap::error> {
 }
 
 auto compilation::settle_c_library() -> stdx::result<void, clap::error> {
-    auto linker_opts{linker_options()};
+    auto                               linker_opts{linker_options()};
     std::vector<std::filesystem::path> objects{linker_opts.objects.begin(),
                                                linker_opts.objects.end()};
     std::ranges::copy(opts_.later_libraries, std::back_inserter(objects));

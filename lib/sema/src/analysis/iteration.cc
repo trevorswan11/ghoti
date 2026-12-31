@@ -414,7 +414,7 @@ auto iteration::through_poly(ref r, const source& src) -> result<bool> {
             const auto given{a_.type_held(inst_ref(*at))};
             return given && given->is_poly();
         }
-        case tag::param:     {
+        case tag::param: {
             auto rec{a_.record(*at)};
             rec.skip_str();
             const auto type_body{rec.body_field()};
