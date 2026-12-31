@@ -31,10 +31,7 @@ const drive = fn(@[invalidates] future: &mut auto, cancel_after: Option(usize)):
         .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut woken), .wake_fn = set_woken },
     };
     let mut polls: usize = 0;
-    loop {
-        if (cancel_after) |at| {
-            if (polls == at) break;
-        }
+    while (cancel_after != .some(polls)) {
         woken = false;
         polls += 1;
         if (future.poll(&mut cx).is_ready()) return polls;
@@ -75,19 +72,13 @@ const drive_stream = fn(stream: &mut auto, cancel_after: Option(usize)): usize {
         .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut woken), .wake_fn = set_woken },
     };
     let mut polls: usize = 0;
-    loop {
-        if (cancel_after) |at| {
-            if (polls == at) break;
-        }
+    while (cancel_after != .some(polls)) {
         woken = false;
         polls += 1;
         match (stream.poll_next(&mut cx)) {
-            .ready(|item|) => {
-                if (item.is_none()) return polls;
-            },
-            .pending => {
-                if (!woken) @panic("a pending stream never woke its waker");
-            },
+            .ready(.none) => return polls,
+            .ready(.some) => {},
+            .pending => if (!woken) @panic("a pending stream never woke its waker"),
         }
     }
     loop {

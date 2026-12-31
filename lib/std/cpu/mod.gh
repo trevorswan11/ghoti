@@ -69,11 +69,8 @@ pub const detect = fn(): CpuFeatureSet {
 
 test detect "finds every feature the code was compiled for" {
     let found = detect();
-    for (0..found.words.len) |i| {
-        testing.expect_equal(
-            (found.words[i] & target.features.words[i]),
-            target.features.words[i],
-        )?;
+    for (found.words, target.features.words) |have, want| {
+        testing.expect_equal(have & want, want)?;
     }
     @cfg (arch == .x86_64) {
         testing.expect(found.has(.sse2))?;
@@ -280,15 +277,6 @@ const bit = fn(word: u64, n: u6): bool {
         const AT_HWCAP: u64 = 16;
         const AT_HWCAP2: u64 = 26;
 
-        /// Reads a little-endian `u64` from `bytes` starting at byte offset `at`.
-        const read_word = fn(bytes: []u8, at: usize): u64 {
-            let mut out: u64 = 0;
-            for (0..8) |i| {
-                out |= @as(u64, bytes[at + i]) << @as(u64, i * 8);
-            }
-            return out;
-        };
-
         const on = fn(
             set: &mut CpuFeatureSet,
             feature: CpuFeature,
@@ -310,33 +298,25 @@ const bit = fn(word: u64, n: u6): bool {
             let mut len: usize = 0;
             while (len < buf.len) {
                 let .ok(|got|) = std.os.read(handle, buf[len..]) else break;
-                if (got == 0) {
-                    break;
-                }
+                if (got == 0) break;
                 len += got;
             }
 
             let mut at: usize = 0;
             while (at + 16 <= len) : (at += 16) {
-                let kind = read_word(buf[..len], at);
-                let value = read_word(buf[..len], at + 8);
-                if (kind == AT_NULL) {
-                    break;
-                }
-                if (kind == AT_HWCAP) {
-                    caps[0] = value;
-                }
-                if (kind == AT_HWCAP2) {
-                    caps[1] = value;
+                let value = std.mem.read_int(u64, buf[at + 8..], .little);
+                match (std.mem.read_int(u64, buf[at..], .little)) {
+                    AT_NULL => break,
+                    AT_HWCAP => caps[0] = value,
+                    AT_HWCAP2 => caps[1] = value,
+                    _ => {},
                 }
             }
             return caps;
         };
 
         const detect = fn(set: &mut CpuFeatureSet): void {
-            let caps = hwcaps();
-            let hw = caps[0];
-            let hw2 = caps[1];
+            let .{ |hw|, |hw2| } = hwcaps();
             on(set, .fp_armv8, hw, 0);
             on(set, .neon, hw, 1);
             on(set, .aes, hw, 3);

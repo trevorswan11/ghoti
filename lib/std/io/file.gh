@@ -2,9 +2,7 @@
 import std;
 @[testing] const testing = std.testing;
 
-const Result = std.Result;
-const os = std.os;
-const io = std.io;
+const .{ .|Result|, .|os|, .|io| } = std;
 
 pub const OpenFlags = struct {
     pub access: enum : u8 { read, write, read_write } = .read,
@@ -20,13 +18,8 @@ pub const OpenFlags = struct {
     /// Opens a file at `path` with the options specified in `flags`.
     pub const open = fn(path: [:0]u8, flags: OpenFlags): Result(File, io.Error) {
         // Reject flag combinations with undefined or inconsistent behavior on Windows and POSIX.
-        if (flags.exclusive and !flags.create) {
-            return .err(.invalid_input);
-        } else if (flags.truncate and flags.access == .read) {
-            return .err(.invalid_input);
-        } else if (flags.truncate and flags.append) {
-            return .err(.invalid_input);
-        }
+        if (flags.exclusive and !flags.create) return .err(.invalid_input);
+        if (flags.truncate and (flags.access == .read or flags.append)) return .err(.invalid_input);
 
         @cfg (os == .windows) {
             let access: u32 = match (flags.access) {

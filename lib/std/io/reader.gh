@@ -9,14 +9,9 @@ pub const Reader = interface {
     /// Reads repeatedly until `buf` is full or EOF is reached, returning the total bytes read.
     pub const read_all = fn(&mut self, buf: []mut u8): std.Result(usize, Error) {
         let mut i: usize = 0;
-        loop {
-            if (i == buf.len) {
-                break;
-            }
+        while (i != buf.len) {
             let n = self.read(buf[i..])?;
-            if (n == 0) { // EOF
-                break;
-            }
+            if (n == 0) break; // EOF
             i += n;
         }
         return .ok(i);

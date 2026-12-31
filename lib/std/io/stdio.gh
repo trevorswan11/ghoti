@@ -58,8 +58,7 @@ const write_formatted = fn(
     errdefer buffered.discard();
     std.fmt.format(&mut buffered, fmt, args...)?;
     if comptime (newline) {
-        let w: &mut dyn std.io.Writer = &mut buffered;
-        w.write_byte('\n')?;
+        buffered.write_byte('\n')?;
     }
     buffered.finish()?;
     return .ok;

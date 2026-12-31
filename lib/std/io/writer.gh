@@ -9,19 +9,14 @@ pub const Writer = interface {
     /// Writes all bytes in `bytes`, looping until complete or an error occurs.
     pub const write_all = fn(&mut self, bytes: []u8): std.Result(void, Error) {
         let mut off: usize = 0;
-        loop {
-            if (off == bytes.len) {
-                break;
-            }
-            let n = self.write(bytes[off..])?;
-            off += n;
+        while (off != bytes.len) {
+            off += self.write(bytes[off..])?;
         }
         return .ok;
     };
 
     /// Writes a single byte.
     pub const write_byte = fn(&mut self, b: u8): std.Result(void, Error) {
-        let one = [1uz]u8{ b };
-        return self.write_all(one[..]);
+        return self.write_all(&.{ b });
     };
 };

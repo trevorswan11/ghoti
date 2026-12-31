@@ -2,9 +2,7 @@
 import std;
 @[testing] const testing = std.testing;
 
-const Result = std.Result;
-
-const io = std.io;
+const .{ .|Result|, .|io| } = std;
 
 pub const FixedBufferStream = struct<'b> {
     pub buf: []'b mut u8,
@@ -67,9 +65,7 @@ test FixedBufferStream "write, seek-to-start, read roundtrips the bytes" {
 
     let mut out: [5]u8 = undefined;
     testing.expect_equal(s.read(out[..]), .ok(5uz))?;
-    testing.expect_equal(out[0], 'h')?;
-    testing.expect_equal(out[1], 'e')?;
-    testing.expect_equal(out[4], 'o')?;
+    testing.expect_equal(out[..], "hello")?;
 }
 
 test FixedBufferStream.read "past the end returns a short count, then zero" {
@@ -87,8 +83,7 @@ test FixedBufferStream "read_all fills the buffer and then stops at EOF" {
 
     let mut out: [4]u8 = undefined;
     testing.expect_equal(s.read_all(out[..]), .ok(4uz))?;
-    testing.expect_equal(out[0], 'a')?;
-    testing.expect_equal(out[3], 'd')?;
+    testing.expect_equal(out[..], "abcd")?;
     let mut rest: [8]u8 = undefined; // asks for 8, only 'e','f' remain
     testing.expect_equal(s.read_all(rest[..]), .ok(2uz))?;
 }
@@ -99,9 +94,7 @@ test FixedBufferStream "write_all writes every byte; write_byte appends one" {
     testing.expect_equal(s.write_all("abcdefgh"), .ok)?;
     testing.expect_equal(s.write_byte('!'), .ok)?;
     testing.expect_equal(s.pos, 9)?;
-    testing.expect_equal(backing[0], 'a')?;
-    testing.expect_equal(backing[7], 'h')?;
-    testing.expect_equal(backing[8], '!')?;
+    testing.expect_equal(backing[..9], "abcdefgh!")?;
 }
 
 test FixedBufferStream.write "is short when nearly full, then reports no_space" {
@@ -111,10 +104,9 @@ test FixedBufferStream.write "is short when nearly full, then reports no_space" 
     testing.expect_equal(s.write("ab"), .ok(2uz))?;
     testing.expect_equal(s.write("cdefg"), .ok(2uz))?; // 2 bytes room
     testing.expect_equal(s.pos, 4uz)?;
-    testing.expect_equal(backing[2], 'c')?;
-    testing.expect_equal(backing[3], 'd')?;
-    testing.expect(match (s.write("!")) { .ok => false, .err(|e|) => e == .no_space })?;
-    testing.expect(match (s.write_all("!")) { .ok => false, .err(|e|) => e == .no_space })?;
+    testing.expect_equal(backing[..], "abcd")?;
+    testing.expect_equal(s.write("!"), .err(.no_space))?;
+    testing.expect_equal(s.write_all("!"), .err(.no_space))?;
 }
 
 test FixedBufferStream.seek "from start, current, end; then read at the new pos" {
@@ -132,14 +124,8 @@ test FixedBufferStream.seek "from start, current, end; then read at the new pos"
 test FixedBufferStream.seek "out of range is invalid_input; one-past-end is allowed" {
     let mut backing: [4]u8 = undefined;
     let mut s: FixedBufferStream = .{ .buf = backing[..] };
-    testing.expect(match (s.seek(
-        -1i64,
-        .start,
-    )) { .ok => false, .err(|e|) => e == .invalid_input })?;
-    testing.expect(match (s.seek(
-        5i64,
-        .start,
-    )) { .ok => false, .err(|e|) => e == .invalid_input })?;
-    testing.expect(match (s.seek(1i64, .end)) { .ok => false, .err(|e|) => e == .invalid_input })?;
+    testing.expect_equal(s.seek(-1i64, .start), .err(.invalid_input))?;
+    testing.expect_equal(s.seek(5i64, .start), .err(.invalid_input))?;
+    testing.expect_equal(s.seek(1i64, .end), .err(.invalid_input))?;
     testing.expect_equal(s.seek(0i64, .end), .ok(4i64))?; // one-past OK
 }

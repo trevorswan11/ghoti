@@ -7,8 +7,7 @@ import std;
 @[testing] const testing = std.testing;
 
 const mem = std.mem;
-const Allocator = mem.Allocator;
-const Alignment = mem.Alignment;
+const .{ .|Allocator|, .|Alignment| } = mem;
 
 pub const Config = struct {
     /// Number of allocations that succeed before subsequent allocations fail.
@@ -73,12 +72,11 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
             }
             return .none;
         }
-        let result = self.internal_allocator.raw_alloc(len, alignment, ret_addr);
-        if (result == .none) return .none;
+        let ptr = self.internal_allocator.raw_alloc(len, alignment, ret_addr)?;
         self.allocated_bytes += len;
         self.allocations += 1uz;
         self.alloc_index += 1uz;
-        return result;
+        return .some(ptr);
     };
 
     pub const resize = fn(
@@ -104,10 +102,9 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         ret_addr: usize,
     ): std.Option(^mut u8) {
         if (config.resize_fail_index == .some(self.resize_index)) return .none;
-        let result = self.internal_allocator.raw_remap(memory, alignment, new_len, ret_addr);
-        if (result == .none) return .none;
+        let ptr = self.internal_allocator.raw_remap(memory, alignment, new_len, ret_addr)?;
         self.track_resize(memory.len, new_len);
-        return result;
+        return .some(ptr);
     };
 
     pub const free = fn(
@@ -143,10 +140,7 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         let second = a.create(i32)?;
         defer a.destroy(second);
 
-        match (a.create(i32)) {
-            .ok => testing.fail("third create should fail")?,
-            .err(|e|) => testing.expect_equal(e, .out_of_memory)?,
-        }
+        testing.expect_equal(a.create(i32), .err(.out_of_memory))?;
         testing.expect(state.has_induced_failure)?;
         testing.expect_not_equal(state.induced_failure_ret_addr, 0uz)?;
         testing.expect_equal(state.allocations, 2uz)?;
@@ -160,13 +154,10 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         let a = state.allocator();
 
         let slice = a.alloc(u8, 8uz)?;
-        let resized = match (a.remap(slice, 6uz)) {
-            .some(|s|) => s,
-            .none => {
-                a.free(slice);
-                @fail("first remap should succeed");
-            },
-        };
+        let .some(|resized|) = a.remap(slice, 6uz) else {
+            a.free(slice);
+            @fail("first remap should succeed");
+        }
 
         // Remap and resize fail from here on.
         if (a.remap(resized, 4uz)) |less| {
@@ -190,8 +181,8 @@ impl(comptime config: Config) mem.AllocatorVTable for FailingAllocator(config) {
         let a = state.allocator();
 
         let orig = a.alloc(u32, 4uz)?;
-        for (0uz..orig.len) |i| {
-            orig[i] = @intCast(u32, i + 7uz);
+        for (orig, 0..) |&mut v, i| {
+            v = @intCast(i + 7);
         }
 
         // Both remap and fallback alloc fail: realloc must return OOM without modifying `orig`.
