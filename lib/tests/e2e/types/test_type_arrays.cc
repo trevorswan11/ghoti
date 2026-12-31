@@ -121,7 +121,7 @@ TEST_CASE("A generic signature's placeholder target never emits parameterized im
         }
 
         impl(T: type, E: type) builtin.Rewrappable for Res(T, E) {
-            const From = E;
+            const Residual = E;
             pub const from_residual = fn(r: E): @This() {
                 return .{ .err = r };
             };

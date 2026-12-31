@@ -147,10 +147,14 @@ struct written_signature {
     // The impl around a method, whose own regions name its target's
     stdx::option<const impl_instance&> impl{};
     gsl::span<const param_binding>     bindings{};
+    // What its `where` clause says of its types, and of those around it
+    stdx::option<const bound_scope&> bounds{};
     // The values the names it takes from around it stand for
     gsl::span<const ip::index> captures{};
     // Whether it is an interface's, whose associated types stand for ones that aren't known
     bool required{false};
+    // Whether what it gives as `@This()` may borrow what it was given, as an impl's type decides
+    bool any_self{false};
 };
 
 // A parameter an impl's method borrows from for longer than the interface's says
@@ -232,6 +236,8 @@ class region_slots {
         stdx::option<const nominal&> self{};
         // The impl around a method, whose own regions name its target's
         stdx::option<const impl_instance&> impl{};
+        // Whether `@This()` is what an interface's method gives, which each impl's type decides
+        bool any_self{false};
         // A function's parameters and what each is known to say, for a `@TypeOf(x)` after them
         gsl::span<const inst_id>                  params{};
         gsl::span<const std::vector<region_term>> param_terms{};
@@ -246,6 +252,9 @@ class region_slots {
     };
 
   private:
+    // The types an interface's methods take to make a `@This()`, as `From(S)` takes an `S`
+    [[nodiscard]] auto makes_self_from(const types::type& iface)
+        -> std::vector<gsl::not_null<const types::type*>>;
     auto add_slots(const types::type& t, std::vector<region_slot>& out) -> void;
     // Adds the slot of the borrow `t` is, then those of what it borrows
     auto add_borrow(const types::type& t, const types::type& reached, std::vector<region_slot>& out)

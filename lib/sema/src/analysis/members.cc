@@ -514,7 +514,10 @@ auto analyzer::receiver_type(const operand& object) -> stdx::option<types::type&
     for (auto deeper{types::pointee_of(type)}; deeper; deeper = types::pointee_of(*deeper)) {
         if (comp_.nominal_of(*deeper) || has_impls(*deeper)) { return *deeper; }
     }
-    return stdx::none;
+    // Any other value still has what impls for every type give it, as `into` is
+    if (!types::is_value_type(type.get_kind()) || is_untyped_literal(object)) { return stdx::none; }
+    const auto open{comp::impls{comp_}.has_open_impls(u_, type)};
+    return open && *open ? stdx::option<types::type&>{type} : stdx::none;
 }
 
 auto analyzer::interface_wrapper(types::type&               owner,
@@ -681,6 +684,12 @@ auto analyzer::call_by_result(inst_id inst, types::type& wanted, const source& s
     // An impl the result fixes still has to take the arguments, and as well as any other does
     found = TRY(
         sets.taking(sets.among(*owner, name, found, false), args, pack_mask, !on_type, call_src));
+    // A program's own interface comes before one the prelude gives every type
+    const auto from_prelude{[&](const auto iface) {
+        const auto n{comp_.nominal_of(*iface)};
+        return n && comp_.is_prelude_source(*n->owner);
+    }};
+    if (!std::ranges::all_of(found, from_prelude)) { std::erase_if(found, from_prelude); }
 
     const auto& ctx{comp_.ctx()};
     if (found.empty()) {

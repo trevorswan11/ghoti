@@ -177,7 +177,7 @@ TEST_CASE("nominal `?` and `!` work on custom renamed-variant unions") {
             };
         }
         impl builtin.Rewrappable for Custom {
-            const From = u8;
+            const Residual = u8;
             pub const from_residual = fn(r: u8): @This() {
                 return .{ .failure = r };
             };

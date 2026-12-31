@@ -261,7 +261,7 @@ TEST_CASE(
             };
         }
         impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {
-            const From = E;
+            const Residual = E;
             pub const from_residual = fn(r: E): @This() { return .{ .err = r }; };
         }
     )"};
@@ -326,7 +326,7 @@ TEST_CASE("One inherited cross-module default method calls another through `self
             };
         }
         impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {
-            const From = E;
+            const Residual = E;
             pub const from_residual = fn(r: E): @This() { return .{ .err = r }; };
         }
     )"};
@@ -394,7 +394,7 @@ TEST_CASE("A second impl of the same interface still inherits its default method
             };
         }
         impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {
-            const From = E;
+            const Residual = E;
             pub const from_residual = fn(r: E): @This() { return .{ .err = r }; };
         }
     )"};
@@ -501,7 +501,7 @@ TEST_CASE("A parameterized impl only expands for its own module's type construct
             }};
         }}
         impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {{
-            const From = E;
+            const Residual = E;
             pub const from_residual = fn(r: E): @This() {{ return .{{ .err = r }}; }};
         }}
         {}

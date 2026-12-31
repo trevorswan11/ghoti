@@ -213,7 +213,7 @@ TEST_CASE("A returned failure runs the errdefers in scope with its residual") {
             };
         }
         impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {
-            const From = E;
+            const Residual = E;
             pub const from_residual = fn(r: E): @This() { return .{ .err = r }; };
         }
         const R = Result(i32, u8);

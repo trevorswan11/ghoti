@@ -724,10 +724,11 @@ auto compilation::declare_function(const unit&           u,
         ASSERT(modifier == 0, "AstGen gives only a `self` parameter a modifier");
         auto& type{*TRY(sig.signature_type(type_body, param_src))};
         TRY(type_checks{sig}.check_param(type, param_src));
-        // A ctor instance's method taking an untyped number runs only at compile time
+        // A ctor instance's method taking an untyped number runs only at compile time, if at all
         const bool is_void{type.get_kind() == types::type_kind::VOID_};
         const bool instance_member{!member.symbol_prefix.empty()};
-        if (instance_member && types::only_at_comptime(type)) {
+        const bool never{type.get_kind() == types::type_kind::NORETURN};
+        if (instance_member && (types::only_at_comptime(type) || never)) {
             takes_comptime = true;
         } else if ((!types::is_value_type(type.get_kind()) && !is_void) ||
                    types::is_comptime_numeric(type.get_kind())) {

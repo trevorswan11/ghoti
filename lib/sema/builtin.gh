@@ -356,15 +356,15 @@ pub const value_table = fn(comptime T: type): ^ValueTable {
     return ^TableOf(T).table;
 };
 
-/// Implemented by an owning type like `Box(dyn I)` for the owner `From` it can be made from, like
-/// `Box(T)`, so that a `From` converts to it wherever one is wanted.
+/// Implemented by an owning type like `Box(dyn I)` for the `Owner` it can be made from, like
+/// `Box(T)`, so that an `Owner` converts to it wherever one is wanted.
 ///
-/// The first type argument of both is what they own: a `T` for `From`, and for the other a `dyn I`
+/// The first type argument of both is what they own: a `T` for `Owner`, and for the other a `dyn I`
 /// that `T` implements or a `dyn Fn` that it can be called as. A `T` that must be released is
 /// refused.
-pub const ErasedFrom = fn(comptime From: type): type {
+pub const ErasedFrom = fn(comptime Owner: type): type {
     return interface {
-        pub const erase = fn(from: From): @This();
+        pub const erase = fn(from: Owner): @This();
     };
 };
 
@@ -380,12 +380,91 @@ pub const mem_swap = fn(
     *second = move held;
 };
 
+/// Holds for a type whose values become a `T` wherever one is wanted, with nothing written: a `T`
+/// itself, a `u8` for a `u32`, or a `T`'s success value for a `Result`.
+///
+/// Determined solely by the compiler and cannot be implemented manually.
+pub const Coerces = fn(comptime T: type): type {
+    return interface {};
+};
+
+/// Interface for a type that can be made from an `S`.
+///
+/// `T.from(x)` picks among several by the type of `x`, and `x.into()` by the type wanted. It holds
+/// for every `S` that `Coerces` to the type, for which it can't be implemented.
+pub const From = fn(comptime S: type): type {
+    return interface {
+        pub const from = fn(value: S): @This();
+    };
+};
+
+/// Interface for a type that can be made into a `T`. It comes from `T`'s `From`, which is what to
+/// implement.
+pub const Into = fn(comptime T: type): type {
+    return interface {
+        pub const into = fn(self): T;
+    };
+};
+
+/// Interface for a type that some values of an `S` can be made into. Every `From` is one that can't
+/// fail.
+pub const TryFrom = fn(comptime S: type): type {
+    return interface {
+        Error: type;
+
+        pub const try_from = fn(value: S): Result(@This(), Error);
+    };
+};
+
+/// Interface for a type that some values can be made into a `T` of. It comes from `T`'s `TryFrom`,
+/// which is what to implement.
+pub const TryInto = fn(comptime T: type): type {
+    return interface {
+        Error: type;
+
+        pub const try_into = fn(self): Result(T, Error);
+    };
+};
+
+impl(S: type, T: type) From(S) for T where S: Coerces(T) {
+    pub const from = fn(value: S): T {
+        return value;
+    };
+}
+
+impl(S: type, T: type) Into(T) for S where T: From(S) {
+    pub const into = fn(self): T {
+        return T.from(self);
+    };
+}
+
+// A number known only at compile time may not fit, so it isn't one that can't fail.
+const is_untyped = fn(comptime T: type): bool {
+    return T == comptime_int or T == comptime_float;
+};
+
+impl(S: type, T: type) TryFrom(S) for T where T: From(S), (!is_untyped(S)) {
+    const Error = noreturn;
+
+    pub const try_from = fn(value: S): Result(T, noreturn) {
+        return .ok(T.from(value));
+    };
+}
+
+impl(S: type, T: type) TryInto(T) for S where T: TryFrom(S) {
+    const Error = T.Error;
+
+    pub const try_into = fn(self): Result(T, T.Error) {
+        return T.try_from(self);
+    };
+}
+
 /// Interface implemented by enclosing function return types to construct an early-return
 /// value from an unwrap expression's residual payload during `?` propagation.
 pub const Rewrappable = interface {
-    From: type;
+    Residual: type;
 
-    pub const from_residual = fn(r: From): @This();
+    pub const from_residual = fn(r: Residual): @This();
 };
 
 /// Interface for types that automatically wrap a success value of `Output`.
@@ -631,7 +710,7 @@ impl(T: type) Comparable for Option(T) where T: Comparable {
 }
 
 impl(T: type) Rewrappable for Option(T) {
-    const From = void;
+    const Residual = void;
     pub const from_residual = fn(_: void): @This() {
         return .none;
     };
@@ -1547,7 +1626,7 @@ impl(
 impl(T: type, E: type) Equatable for Result(T, E) where T: Equatable, E: Equatable {}
 
 impl(T: type, E: type) Rewrappable for Result(T, E) {
-    const From = E;
+    const Residual = E;
     pub const from_residual = fn(r: E): @This() {
         return .err(r);
     };

@@ -16,9 +16,11 @@
 
 #include "arith.hh"
 #include "ast/span.hh"
+#include "bounded_bodies.hh"
 #include "bounds.hh"
 #include "callables.hh"
 #include "calls.hh"
+#include "conversions.hh"
 #include "drops.hh"
 #include "dyn.hh"
 #include "entry.hh"
@@ -179,6 +181,11 @@ auto analyzer::converts(const operand& op, types::type& target, const source& sr
         return true;
     }
 
+    return becomes(op, target, src);
+}
+
+auto analyzer::becomes(const operand& op, types::type& target, const source& src) -> bool {
+    auto&      given{type_of(op)};
     const auto before{comp_.speculate()};
     const auto undone{gsl::finally([&] { comp_.abandon(before); })};
     const auto tried{
@@ -186,7 +193,8 @@ auto analyzer::converts(const operand& op, types::type& target, const source& sr
     // Which conversions a number has is its type's to say, even where its value is known
     const bool number{types::is_numeric(given.get_kind()) &&
                       !types::is_comptime_numeric(given.get_kind())};
-    if (!number && (!gir_fn_ || is_comptime())) { return tried(); }
+    const bool runtime{op.is<gir::value>()};
+    if (!number && !runtime && (!gir_fn_ || is_comptime())) { return tried(); }
 
     // At runtime only the type matters, so a value of it is converted in a function no one emits
     const operand held{(comptime_value(op) && !number) || op.is<function_ref>() ||
@@ -500,6 +508,12 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     }
 
     auto& from{type_of(op)};
+
+    // In a body checked against its bounds, one may say that this converts
+    if (comp_.checking_bounds() && !types::is_same_unqualified(from, target) &&
+        TRY(comp::conversions{comp_}.promised(from, target))) {
+        return bounded_bodies{*this}.opaque_value(target);
+    }
 
     // A compile-time reference used as a value is what it refers to
     if (from.get_kind() == types::type_kind::REFERENCE &&

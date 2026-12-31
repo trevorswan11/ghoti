@@ -1082,7 +1082,9 @@ class analyzer {
         if (const auto m{op.as_opt<merge_ref>()}) { return merge_holds_literals(*m); }
         return is_untyped_literal(op);
     }
-    // Whether `op` given for a `target` converts to it, or is borrowed for it, emitting nothing
+    // Whether `op` stored as a `target` converts to it, emitting nothing
+    [[nodiscard]] auto becomes(const operand& op, types::type& target, const source& src) -> bool;
+    // The same for an argument, which a read-only `&T` parameter also borrows
     [[nodiscard]] auto converts(const operand& op, types::type& target, const source& src) -> bool;
     // Whether an untyped value, or every arm of a merge of them, can take the type of `target`
     [[nodiscard]] auto untyped_takes(const operand& op, const types::type& target) const -> bool;
@@ -2035,6 +2037,7 @@ class analyzer {
     friend class reflection;
     friend class synthesized;
     friend class tuples;
+    friend class comp::conversions;
     friend class comp::races;
     friend class type_checks;
     friend class unwrap;

@@ -94,7 +94,7 @@ TEST_CASE("the `?` operator works inside a generic function body") {
             };
         }
         impl builtin.Rewrappable for R {
-            const From = u8;
+            const Residual = u8;
             pub const from_residual = fn(r: u8): @This() { return .{ .err = r }; };
         }
         const first = fn(comptime T: type, r: R): R {

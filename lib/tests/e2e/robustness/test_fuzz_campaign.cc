@@ -159,7 +159,7 @@ TEST_CASE("A failing return value under errdefer is reported, not an assert (#63
             };
         }
         impl builtin.Rewrappable for R {
-            const From = u8;
+            const Residual = u8;
             pub const from_residual = fn(r: u8): @This() { return .{ .err = r }; };
         }
         const work = fn(mode: i32): R {
@@ -208,7 +208,7 @@ TEST_CASE("errdefer needs a result that can be tested for a failure (#652)") {
     constexpr std::string_view rewrap{R"(
         const R = union(enum) { ok: i32, err: u8 };
         impl builtin.Rewrappable for R {
-            const From = u8;
+            const Residual = u8;
             pub const from_residual = fn(r: u8): @This() { return .{ .err = r }; };
         }
     )"};
@@ -247,7 +247,8 @@ TEST_CASE("errdefer needs a result that can be tested for a failure (#652)") {
 }
 
 TEST_CASE("A `?` through an incomplete Rewrappable impl is reported, not an assert (#656)") {
-    const auto from{GENERATE(as<std::string_view>{}, "const From = 0;", "const From = u8;")};
+    const auto from{
+        GENERATE(as<std::string_view>{}, "const Residual = 0;", "const Residual = u8;")};
     CHECK(helpers::raised(fmt::format(R"(
             const Custom = union(enum) {{ failure: u8 }};
             impl builtin.Unwrappable for Custom {{ const Output = i32; const Residual = u8; }}

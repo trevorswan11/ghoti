@@ -32,6 +32,7 @@
 #include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "types/conversions.hh"
+#include "types/kinds.hh"
 #include "types/ownership.hh"
 #include "types/type.hh"
 
@@ -986,6 +987,7 @@ auto region_slots::read(const reading&            in,
     case tag::builtin: {
         record_reader rec{m, m.data_of(*inst).pl.extra};
         if (static_cast<syntax::builtin_t>(rec.u32_field()) != syntax::builtin_t::THIS) { break; }
+        if (in.any_self) { return hold(t, out); }
         const auto own{self_terms(in, t)};
         out.insert(out.end(), own.begin(), own.end());
         return;
@@ -1141,6 +1143,7 @@ auto region_slots::signature_of(const instance& fn) -> signature_regions {
         .self_type = fn.self_type ? stdx::option<const types::type&>{*fn.self_type} : stdx::none,
         .impl      = fn.impl ? stdx::option<const impl_instance&>{*fn.impl} : stdx::none,
         .bindings  = fn.bindings,
+        .bounds    = fn.bounds,
         .captures  = fn.captures,
     })};
 
@@ -1254,6 +1257,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
     }
 
     std::vector<region_term> result;
+    in.any_self = fn.required || fn.any_self;
     if (fn.infers) {
         fill(term_kind::LOST, ret, result);
         // A frame's type ends with what it gives, which the signature does write
@@ -1488,7 +1492,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         out.result.emplace_back(
             result[i].what == term_kind::LOST ? computed(result[i], i)
             : result[i].what == term_kind::HELD && !taken(result[i]) &&
-                    (fn.required || (has_self && result[i].outer))
+                    (fn.required || fn.any_self || (has_self && result[i].outer))
                 ? held_by_arguments()
             : result[i].what == term_kind::ORIGIN ? taken_from(i)
             : result[i].what == term_kind::UNWRITTEN
@@ -1508,6 +1512,54 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                 return true;
             });
         });
+    }
+
+    // With `T: From(S)` a `T` may borrow what an `S` does, as only the caller knows whether it will
+    const auto named_by{[&](const held_bound& held) {
+        std::vector<uir::region_ref> named;
+        const auto                   bound{yielded(m, held.written)};
+        const auto                   call{bound ? as_inst(*bound) : stdx::none};
+        if (!call) { return named; }
+        uir::each_operand(
+            m,
+            *call,
+            [&](ref arg) {
+                const auto inst{as_inst(arg)};
+                if (!inst) { return; }
+                const auto regions{m.regions_named_by(*inst)};
+                named.insert(named.end(), regions.begin(), regions.end());
+            },
+            [](auto) {});
+        return named;
+    }};
+    for (usize i{0}; i < result.size(); ++i) {
+        if (result[i].what != term_kind::HELD || !result[i].type) { continue; }
+        for (auto scope{fn.bounds}; scope; scope = scope->outer) {
+            for (const auto& held : scope->bounds) {
+                if (!types::is_same_unqualified(*held.subject, *result[i].type)) { continue; }
+                const auto named{named_by(held)};
+                for (const auto source : makes_self_from(types::bound_interface(*held.iface))) {
+                    for (const auto& param : out.params) {
+                        for (usize p{0}; param.type && p < param.regions.size(); ++p) {
+                            const auto parts{parts_holding(*param.type, p)};
+                            const bool of_source{std::ranges::any_of(parts, [&](const auto& part) {
+                                return types::is_same_unqualified(*part.first, *source);
+                            })};
+                            // A region the bound names picks the arguments that name it
+                            const bool said{named.empty() ||
+                                            std::ranges::any_of(named, [&](const auto& of) {
+                                                return out.regions[param.regions[p]].same_region(
+                                                    term_of(*fn.owner, of));
+                                            })};
+                            if (of_source && said &&
+                                !std::ranges::contains(out.result[i], param.regions[p])) {
+                                out.result[i].emplace_back(param.regions[p]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // `: impl (I + 'a)` says what a result whose type the body decides may borrow
@@ -1961,6 +2013,35 @@ auto region_slots::check_given_functions() -> void {
             break;
         }
     }
+}
+
+auto region_slots::makes_self_from(const types::type& iface)
+    -> std::vector<gsl::not_null<const types::type*>> {
+    std::vector<gsl::not_null<const types::type*>> from;
+    const auto                                     n{c_.nominal_of(iface)};
+    if (!n) { return from; }
+    const auto& m{*n->owner->uir};
+    for (const auto& method : comp::dyn{c_}.interface_methods(*n)) {
+        const auto written{func_of(m, method.func)};
+        const bool makes_self{std::ranges::any_of(written.ret, [&](inst_id inst) {
+            return m.tag_of(inst) == tag::builtin &&
+                   static_cast<syntax::builtin_t>(
+                       record_reader{m, m.data_of(inst).pl.extra}.u32_field()) ==
+                       syntax::builtin_t::THIS;
+        })};
+        if (!makes_self) { continue; }
+        const auto before{c_.speculate()};
+        for (const auto inst : written.params) {
+            const auto param{param_of(m, inst)};
+            if (param.is_self || param.type.empty()) { continue; }
+            analyzer sig{c_, *n->owner};
+            sig.enter(*n);
+            const auto type{sig.signature_type(param.type, m.src_of(inst))};
+            if (type) { from.emplace_back(type->get()); }
+        }
+        c_.abandon(before);
+    }
+    return from;
 }
 
 auto region_slots::unmet_requirement(const signature_regions& given,

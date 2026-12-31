@@ -234,7 +234,7 @@ TEST_CASE("a shared session that analyzes two impls of one interface keeps inher
             };
         }
         impl(T: type, E: type) builtin.Rewrappable for Result(T, E) {
-            const From = E;
+            const Residual = E;
             pub const from_residual = fn(r: E): @This() { return .{ .err = r }; };
         }
         pub const Reader = interface {

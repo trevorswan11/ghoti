@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -10,6 +11,7 @@
 #include <gsl/span>
 #include <stdx/option.hh>
 
+#include "conversions.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/instance.hh"
@@ -71,6 +73,8 @@ class impls {
         -> result<stdx::option<const bound_scope&>>;
     // Whether an interface declares a method or associated item `name`
     [[nodiscard]] auto interface_names(const nominal& iface, std::string_view name) -> bool;
+    // Whether `user` sees an impl for `target` that only its interface fixes
+    [[nodiscard]] auto has_open_impls(const unit& user, types::type& target) -> result<bool>;
     // Whether `user` sees any impl that holds for `target`
     [[nodiscard]] auto has_impls(const unit& user, types::type& target) -> result<bool>;
     // The interfaces an impl's target matches `target` for, whether or not the impl holds there
@@ -96,6 +100,8 @@ class impls {
     [[nodiscard]] auto written_for(types::type& target, types::type& iface) -> result<bool>;
     // Whether `entry`'s target is `n`, asked before its `where` clause or interface matter
     [[nodiscard]] auto targets(const impl_entry& entry, nominal& n) -> result<bool>;
+    // Whether `entry` targets a parameter outright, as `impl(T: type) I for T` does
+    [[nodiscard]] static auto is_blanket(const impl_entry& entry) -> bool;
     // Whether `fn` is written for no type in particular: a blanket impl's or an interface's default
     [[nodiscard]] auto is_for_any(const instance& fn) -> bool;
     // Whether `entry` targets a declared struct, union or enum, or a constructor of one
@@ -157,9 +163,20 @@ class impls {
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
 
   private:
-    // The impls only their interface fixes that `user` sees write a `name` for `subject`
+    // An impl of a conversion a program writes, and what it is for
+    struct conversion_impl {
+        gsl::not_null<const impl_entry*> entry;
+        conversions::made                as;
+        gsl::not_null<types::type*>      target;
+        // Whether a parameterized one is for what converts without it
+        bool already;
+    };
+
+    // Reports a conversion no program may write: `Into`, or one that needs no impl
+    auto check_conversion_impl(const conversion_impl& written) -> void;
+    // The impls only their interface fixes that write a `name`: a program's, then the prelude's
     [[nodiscard]] auto bound_entries(const unit& user, types::type& subject, std::string_view name)
-        -> result<std::vector<gsl::not_null<const impl_entry*>>>;
+        -> result<std::array<std::vector<gsl::not_null<const impl_entry*>>, 2>>;
     // The types a method takes where the parameters `bound` leaves out don't matter
     [[nodiscard]] auto params_known(const impl_entry&                        entry,
                                     decl_id                                  decl,
