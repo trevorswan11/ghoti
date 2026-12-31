@@ -97,8 +97,8 @@ _ = baz(&mut b);    // Illegal, cannot mutate const` }
 		<li>
 			Variadic function parameters are supported to allow for c-interop
 			<ul>
-				<li>Currently, ghoti does not expose primitives for interacting with this parameter type</li>
-				<li>For example, you can declare an extern function like <code>printf</code> from libc as: <code>{ `extern const printf: fn(^u8, ...): i32;` }</code></li>
+				<li>A C-variadic function reads its arguments through a <code>builtin.VaList</code>, with <code>{ "@cVaStart" }</code>, <code>{ "@cVaArg" }</code> and <code>{ "@cVaEnd" }</code></li>
+				<li>For example, you can declare an extern function like <code>printf</code> from libc as: <code>{ `extern const printf: fn(fmt: ^u8, ...): i32;` }</code></li>
 			</ul>
 		</li>
 		<li>
@@ -150,7 +150,7 @@ _ = baz(&mut b);    // Illegal, cannot mutate const` }
 	<pre>
 		<code class="language-ghoti">
 			{ `const cmp = fn(a: ^u8, b: ^u8) callconv(.c): c_int { ... };
-extern const qsort: fn(base: ^mut u8, n: usize, size: usize, cmp: extern fn(^u8, ^u8): c_int): void;
+extern const qsort: fn(base: ^mut u8, n: usize, size: usize, cmp: extern fn(a: ^u8, b: ^u8): c_int): void;
 qsort(buf.ptr, n, 1, cmp);   // Allowed, cmp uses C's convention
 
 const less = fn(a: ^u8, b: ^u8): c_int { ... };
@@ -243,7 +243,7 @@ let counter = fn(): i32 |mut val| { val += 1; return val; }; // changes its own 
 
 const new = fn(): State {
     let mut grid: [480000]u8 = @splat(0);  // built in the caller's state.grid
-    let mut pixels: [480000]u32 = @splat(0xffffffff);
+    let pixels: [480000]u32 = @splat(0xffffffff);
     grid[0] = 1;
     return .{ .grid = grid, .pixels = pixels };
 };
@@ -370,13 +370,13 @@ let c: u16 = parse(s, 16)?;` }
 		<code class="language-ghoti">
 			{ `const apply = fn(g: auto, v: i32): i32 { return g(v); };
 const make_adder = fn(off: i32): auto {
-    return fn(x: auto): i32 { return @as(i32, @intCast(x)) + off; };
+    return fn(x: auto): i32 { return @intCast(x) + off; };
 };
 
 let mut calls: i32 = 0;
-let scale = fn(x: auto): i32 { calls += 1; return @as(i32, @intCast(x)) * 2; };
+let scale = fn(x: auto): i32 { calls += 1; return @intCast(x) * 2; };
 let as_fn: dyn Fn(n: i32): i32 = scale; // the monomorph for i32
-let total = apply(scale, 4) + scale(@as(u8, 1)) + as_fn(5) + make_adder(10)(@as(i64, 1));` }
+let total = apply(scale, 4) + scale(1u8) + as_fn(5) + make_adder(10)(1i64);` }
 		</code>
 	</pre>
 	<h2>Generators</h2>
@@ -433,13 +433,13 @@ for (&mut g) |v| { sum += v; }   // 0 + 2 + 4 + 6 + 8` }
 		<li>
 			Function's signatures are their types, including parameter modifiers and the return type
 			<ul>
-				<li>Note that these signatures do not contain parameter names (this is not supported, even optionally)</li>
+				<li>Every parameter in a function type is given a name. It is documentation, and isn't part of the type</li>
 				<li>Signatures do include the variadic argument distinction</li>
 			</ul>
 		</li>
 		<li>A function can be declared verbosely by using the type before the declaration function</li>
 	</ul>
-	<pre><code class="language-ghoti">{ `const f: fn(bool): i32 = fn(b: bool): i32 { ... };` }</code></pre>
+	<pre><code class="language-ghoti">{ `const f: fn(b: bool): i32 = fn(b: bool): i32 { ... };` }</code></pre>
 	<ul>
 		<li>You can also use this to indicate that a function takes a function as an argument</li>
 	</ul>
@@ -457,7 +457,7 @@ for (&mut g) |v| { sum += v; }   // 0 + 2 + 4 + 6 + 8` }
 			A call evaluated at compile time has restrictions that runtime calls do not
 			<ul>
 				<li>IO must not be performed (reading from/writing to disk, via threading, printing to stdout, etc)</li>
-				<li>Heap allocations may not be made</li>
+				<li>Memory can only be allocated with <a href="/doc/syntax/comptime_allocation"><code>std.heap.comptime_allocator</code></a></li>
 			</ul>
 		</li>
 		<li>A local function can be declared <code>const</code> only if it captures no runtime values; a capturing closure is declared with <code>let</code></li>

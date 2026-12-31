@@ -154,7 +154,7 @@ a.b;   // Syntactic sugar
 	<h2>Caller-chosen Mutability: <code>mut?</code></h2>
 	<ul>
 		<li>
-			<code>&amp;mut?</code>, <code>^mut?</code>, <code>[]mut?</code>, and <code>[N]mut?</code> take their mutability from each call, so one function serves both mutable and immutable callers
+			<code>&amp;mut?</code>, <code>^mut?</code>, and <code>[]mut?</code> take their mutability from each call, so one function serves both mutable and immutable callers
 			<ul>
 				<li>A call is mutable only when every argument bound to a <code>mut?</code> parameter is mutable; its <code>mut?</code> result follows</li>
 			</ul>
@@ -270,11 +270,11 @@ test Atomic "refuses an operation its value has no meaning for" {
     pen: i32,
     shoe: void,
     deck: struct {
-        let mut hearts: [12uz]Card;
-        let mut diamonds: [12uz]Card;
-        let mut clubs: [12uz]Card;
-        let mut spades: [12uz]Card;
-        let mut has_jokers: bool;
+        hearts: [12]Card,
+        diamonds: [12]Card,
+        clubs: [12]Card,
+        spades: [12]Card,
+        has_jokers: bool,
     },
 };` }
 		</code>
@@ -292,7 +292,7 @@ test Atomic "refuses an operation its value has no meaning for" {
 				<li>The wrapping operators <code>+% -% *% &lt;&lt;%</code> (binary), their compound forms <code>+%= -%= *%= &lt;&lt;%=</code>, and prefix <code>-%</code> always wrap silently. They never trap, even with <code>--runtime-safety</code> on. Otherwise they behave exactly like the plain operator. See the <a href="/doc/internals/builtins">builtins</a> page for <code>{ "@addWithOverflow" }</code> and friends, the overflow-flag form of the same operation</li>
 				<li>The saturating operators <code>+| -| *| &lt;&lt;|</code> and their compound forms <code>+|= -|= *|= &lt;&lt;|=</code> clamp the exact result to the operand type's range instead of wrapping, e.g. <code>250u8 +| 10</code> is <code>255</code> and <code>-100i8 *| 2</code> is <code>-128</code>. They never trap, and <code>&lt;&lt;|</code> saturates for any shift amount, including one at or past the bit width. Between two untyped integer constants there is no range to clamp to, so they fold like the plain operator</li>
 				<li>The amount of a shift (<code>&lt;&lt; &gt;&gt; &lt;&lt;% &lt;&lt;|</code> and their compound forms) is a bit count of any integer type, independent of the value shifted: <code>x &gt;&gt; s</code> with <code>x: u64</code> and <code>s: u6</code>, <code>u32</code>, or <code>i8</code> is a <code>u64</code>. For <code>&lt;&lt;</code> and <code>&gt;&gt;</code> the amount must be in <code>[0, N)</code>: a constant outside that range is a compile error, and a runtime one panics under runtime safety</li>
-				<li>A value implicitly widens to a same-signed integer of greater or equal width; narrowing needs an explicit <code>{ "@as" }</code></li>
+				<li>A value implicitly widens to a same-signed integer of greater or equal width; narrowing needs an explicit <code>{ "@intCast" }</code></li>
 				<li>
 					Where values of different types meet, they are converted to their <em>peer type</em>: the one operand type every other widens into. This applies to the two sides of an arithmetic, bitwise, or comparison operator, the arms of an <code>if</code> or <code>match</code>, the values a label is broken with, and the operands of <code>{ "@min" }</code>, <code>{ "@max" }</code>, and the division and overflow builtins
 					<ul>
@@ -323,7 +323,7 @@ test Atomic "refuses an operation its value has no meaning for" {
 			An <em>unsuffixed</em> integer literal (e.g. <code>42</code>) has type <code>comptime_int</code>: compile-time known, coercible to any concrete numeric type it fits, materializing as <code>i32</code> when left un-anchored
 		</li>
 		<li>
-			<code>u8</code> doubles as the character/byte type &mdash; a character literal such as <code>'a'</code> has type <code>u8</code>
+			<code>u8</code> doubles as the byte type &mdash; a <a href="/doc/internals/literals">character literal</a> such as <code>'a'</code> takes any integer type that holds it, a <code>u8</code> included
 			<ul>
 				<li>There is no string type in ghoti. Instead you must use an array or slice of bytes (i.e. <code>[]u8</code> or <code>[N]u8</code>)</li>
 			</ul>

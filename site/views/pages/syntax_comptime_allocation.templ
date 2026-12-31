@@ -8,15 +8,14 @@ templ SyntaxComptimeAllocationPage() {
 	<pre>
 		<code class="language-ghoti">
 			{ `const primes_below = fn(alloc: std.mem.Allocator, n: u32): []u32 {
+    @setEvalUnrollLimit(1000);
     let mut list: std.ArrayList(u32) = .new(alloc);
     for (2u32..n) |i| {
-        let mut prime = true;
         for (list.items) |p| {
-            if (i % p == 0) { prime = false; break; }
-        }
-        if (prime) list.push(i)!;
+            if (i % p == 0) break;
+        } else list.push(i)!;
     }
-    return list.into_owned_slice()!;
+    return list.into_box()!.into_owned_slice();
 };
 
 const primes: []u32 = primes_below(std.heap.comptime_allocator, 1000);
@@ -126,17 +125,16 @@ const start: ^Node = ring(std.heap.comptime_allocator); // two globals, pointing
 
 const keywords_of = fn(alloc: std.mem.Allocator): std.HashMap([]u8, Keyword).Frozen {
     let mut map: std.HashMap([]u8, Keyword) = .new(alloc);
-    _ = map.insert("if", .@"if")!;
-    _ = map.insert("else", .@"else")!;
-    _ = map.insert("while", .@"while")!;
+    _ = map.insert("if", .if)!;
+    _ = map.insert("else", .else)!;
+    _ = map.insert("while", .while)!;
     return (move map).into_frozen();
 };
 
 const keywords = keywords_of(std.heap.comptime_allocator); // the table is in the program
 
 pub const classify = fn(word: []u8): std.Option(Keyword) {
-    if (keywords.get(&word)) |found| return .some(*found);
-    return .none;
+    return *keywords.get(&word)?;
 };` }
 		</code>
 	</pre>
@@ -167,7 +165,7 @@ pub const classify = fn(word: []u8): std.Option(Keyword) {
 				<li>An address has to point at the start of a value or between values, not into the middle of one</li>
 			</ul>
 		</li>
-		<li>A <code>std.HashMap</code> or <code>std.HashSet</code> can't itself be a <code>const</code>, since it holds mutable pointers. Keep its read-only view instead, below</li>
+		<li>A <code>std.HashMap</code> or <code>std.HashSet</code> can't itself be a <code>const</code>, since it holds mutable pointers. Keep its read-only view instead, above</li>
 		<li>A block over 2<sup>24</sup> elements can't become a global</li>
 	</ul>
 }

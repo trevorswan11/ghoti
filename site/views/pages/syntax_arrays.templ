@@ -81,8 +81,8 @@ let bytes: [3]u8 = @splat(@intCast(n));` }
 	</ul>
 	<pre>
 		<code class="language-ghoti">
-			{ `let mut a: &[S]&^mut T; // Normal array type
-let mut a: &[]&^mut T; // Analogous slice type` }
+			{ `let a: &[S]^mut T = ...; // Normal array type
+let b: &[]^mut T = ...; // Analogous slice type` }
 		</code>
 	</pre>
 	<ul>
@@ -161,8 +161,8 @@ let mut a: &[]&^mut T; // Analogous slice type` }
 	<pre>
 		<code class="language-ghoti">
 			{ `const a = [_:0]u8{'a', 'b'}; // Two bytes, then a null terminator
-let mut a: [:0]i32; // Null terminated slice type
-let mut a: [5uz:0]i32; // Null terminated array type` }
+let mut b: [:0]i32 = undefined; // Null terminated slice type
+let mut c: [5uz:0]i32 = undefined; // Null terminated array type` }
 		</code>
 	</pre>
 	<ul>

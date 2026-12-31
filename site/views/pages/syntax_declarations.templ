@@ -32,7 +32,7 @@ templ SyntaxDeclarationsPage() {
 	</ul>
 	<pre>
 		<code class="language-ghoti">
-			{ `const a = 2;          // Type deduced to be i32
+			{ `const a = 2;          // Known at compile time, and an i32 where nothing else is wanted
 let b = "str";        // Type deduced to be [3:0]u8: three bytes, then a null terminator
 let c: u8 = 's';      // Explicitly typed, so value must agree
 let d;                // Illegal, an unannotated declaration needs a value!
@@ -210,7 +210,7 @@ export const x = 1;                     // Illegal, a const has no symbol to exp
 		<li>
 			<code>std.testing</code>'s checks are how a test checks things: <code>expect</code>, <code>expect_equal</code>, <code>expect_not_equal</code>, <code>expect_approx_eq_abs</code>, <code>expect_approx_eq_rel</code>, <code>expect_some</code>, <code>expect_none</code>, <code>expect_ok</code>, <code>expect_err</code>, <code>expect_contains</code> and <code>fail</code>
 			<ul>
-				<li>Each gives a <code>std.testing.Check</code>, and <code>?</code> stops the test when one fails: <code>std.testing.expect_equal(list.len, 3)?;</code></li>
+				<li>Each gives a <code>std.testing.Check</code>, and <code>?</code> stops the test when one fails: <code>std.testing.expect_equal(list.items.len, 3)?;</code></li>
 				<li>A failure prints what the check found, like both values of an <code>expect_equal</code> and where two slices first differ, at the line that called it</li>
 				<li><code>expect_some</code>, <code>expect_ok</code> and <code>expect_err</code> give what they unwrap: <code>let first = std.testing.expect_some(list.first())?;</code></li>
 			</ul>

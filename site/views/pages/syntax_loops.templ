@@ -122,10 +122,10 @@ for (0..4) |i, j| { ... } else { return b; } // Illegal, the number of captures 
 	</ul>
 	<pre>
 		<code class="language-ghoti">
-			{ `while (true) : (i += 1) {a;}; // (i += 1) is evaluated evaluated in between loop iterations
+			{ `while (true) : (i += 1) {a;}; // (i += 1) is evaluated in between loop iterations
 while (true) {a;} else return b; // The return statement only runs if the loop body does not break
 while (it.next()) |item| : (i += 1) { use(item); } // Runs until next() returns .none
-while (reader.read(buf)) |n| { consume(buf[0..n]); } else |err| { log(err); }` }
+while (reader.read(buf)) |n| { consume(buf[..n]); } else |err| { log(err); }` }
 		</code>
 	</pre>
 	<h2>Unrolled Loops</h2>
@@ -163,6 +163,6 @@ unroll for (0..3) |i| { ... } else return b; // Illegal, an unrolled loop has no
 				<li>Blocks</li>
 			</ul>
 		</li>
-		<li>Loops are expressions and must be terminated by a semicolon</li>
+		<li>Loops are expressions. One used as a statement needs no semicolon after its closing brace, but a <code>{ "do" }</code> loop does after its condition</li>
 	</ul>
 }

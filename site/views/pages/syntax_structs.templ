@@ -183,7 +183,7 @@ const make = fn(hi: bool): Point {
 	<ul>
 		<li><code>{ "p with .{ .x = 3 }" }</code> is a copy of the struct <code>p</code> with the listed fields replaced, the rest kept</li>
 		<li>The value runs once, before the replacements, which run in the order written. A reference is read and the struct it points at copied</li>
-		<li>Each replacement takes its field's type, so <code>{ ".tag = .{ .some = 1 }" }</code> and enum literals work as they do in an initializer</li>
+		<li>Each replacement takes its field's type, so <code>{ ".tag = .some(1)" }</code> and enum literals work as they do in an initializer</li>
 		<li>Each field must exist, be named once, and be writable from where the <code>with</code> is, as in an initializer. <code>{ "with .{}" }</code> replaces nothing, so it's an error</li>
 		<li>It binds as tightly as a call: <code>{ "p with .{ .x = 1 }.len()" }</code> calls <code>len</code> on the copy, <code>{ "-p with .{}" }</code> negates it, and <code>with</code> chains left to right</li>
 		<li>Known values fold at compile time, so a module-level <code>const</code> can be built from another</li>
@@ -217,7 +217,7 @@ const Login = struct<'r> {
 // How many fields a log may print: those without a Secret marker
 const loggable_fields = fn(comptime T: type): usize {
     let mut n: usize = 0;
-    unroll for (@typeInfo(T).@"struct".fields) |field| {
+    unroll for (@typeInfo(T).struct.fields) |field| {
         if comptime (!std.meta.has_marker(field, Secret)) n += 1;
     }
     return n;
