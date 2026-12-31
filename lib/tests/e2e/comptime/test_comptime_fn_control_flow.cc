@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "helpers/codegen.hh"
+#include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 
@@ -60,6 +62,27 @@ TEST_CASE("the same `eql`-shaped comptime fn also folds at COMPILE TIME under `i
             return 0;
         };
     )") == 0);
+}
+
+TEST_CASE("A compile-time call that returns early has the loop it didn't reach taken as filling") {
+    CHECK(helpers::compile_and_run(R"(
+        const copied = fn(comptime n: usize, value: []u8): builtin.Option([n]u8) {
+            if (value.len != n) return .none;
+            let mut out: [n]u8 = undefined;
+            for (value, 0..) |item, i| { out[i] = item; }
+            return .some(out);
+        };
+        const SHORT = copied(3, "abcd").is_none();
+        const FULL = copied(4, "abcd").unwrap();
+        pub const main = fn(): i32 { return if (SHORT) FULL[3] else 0; };
+    )") == 'd');
+}
+
+TEST_CASE("A compile-time call still reads nothing it left without a value") {
+    CHECK(helpers::raised("const f = fn(v: []u8): [3]u8 { let mut out: [3]u8 = undefined;"
+                          "if (v.len == 9) { for (0..3) |i| { out[i] = 1; } } return out; };"
+                          "const A = f(\"abcd\"); pub const main = fn(): i32 { return A[0]; };",
+                          sema::error::READ_OF_UNDEFINED));
 }
 
 } // namespace ghoti::tests

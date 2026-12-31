@@ -159,4 +159,17 @@ TEST_CASE("An enum does not widen into a merge it is no part of, nor a merge int
     CHECK(narrowing.has_code(sema::error::RETURN_TYPE_MISMATCH));
 }
 
+TEST_CASE("`@typeInfo` lists the enums a merge was built from") {
+    CHECK(helpers::compile_and_run(R"(
+        const A = enum { a };
+        const B = enum { b };
+        const AB = A || B;
+        pub const main = fn(): i32 {
+            const sources = @typeInfo(AB).@"enum".merged_from;
+            if (sources.len != 2 or sources[0] != A or sources[1] != B) return 1;
+            return @typeInfo(A).@"enum".merged_from.len;
+        };
+    )") == 0);
+}
+
 } // namespace ghoti::tests

@@ -182,17 +182,17 @@ pub const Address = union(enum) {
 
     /// Creates a socket of `kind` with `SO_REUSEADDR` and binds it to `addr`
     const bound = fn(addr: Address, kind: u32): Result(Handle, Error) {
-        let fd = sys.socket(family_of(addr), kind).map_err(Error.from_os)?;
+        let fd = sys.socket(family_of(addr), kind)?;
         errdefer _ = sys.close(fd);
-        sys.setsockopt(fd, sys.SOL_SOCKET, sys.SO_REUSEADDR, 1).map_err(Error.from_os)?;
+        sys.setsockopt(fd, sys.SOL_SOCKET, sys.SO_REUSEADDR, 1)?;
         let sa = Sockaddr.of(addr);
-        sys.bind(fd, sa.ptr(), sa.len).map_err(Error.from_os)?;
+        sys.bind(fd, sa.ptr(), sa.len)?;
         return .ok(fd);
     };
 
     const local_of = fn(fd: Handle): Result(Address, Error) {
         let mut sa: Sockaddr = .{};
-        sys.getsockname(fd, sa.mut_ptr(), ^mut sa.len).map_err(Error.from_os)?;
+        sys.getsockname(fd, sa.mut_ptr(), ^mut sa.len)?;
         return .ok(sa.address());
     };
 
@@ -206,7 +206,7 @@ pub const Address = union(enum) {
             pub const bind = fn(ev: &'ev E, addr: Address): Result(TcpListenerOn(E), Error) {
                 let fd = bound(addr, sys.SOCK_STREAM)?;
                 errdefer _ = sys.close(fd);
-                sys.listen(fd, 128).map_err(Error.from_os)?;
+                sys.listen(fd, 128)?;
                 return .ok(.{ .ev = ev, .fd = fd });
             };
 
@@ -222,7 +222,7 @@ pub const Address = union(enum) {
                     match (sys.accept(self.fd, sa.mut_ptr(), ^mut sa.len)) {
                         .ok(|fd|) => return .ok(.{ .ev = self.ev, .fd = fd }),
                         .err(.EAGAIN) => self.ev.ready_for(self.fd, .read).await?,
-                        .err(|e|) => return .err(.from_os(e)),
+                        .err(|e|) => return .err(.from(e)),
                     }
                 }
             };
@@ -259,7 +259,7 @@ pub const Address = union(enum) {
                 ev: &'ev E,
                 addr: Address,
             ): Result(TcpStreamOn<'ev>(E), Error) {
-                let fd = sys.socket(family_of(addr), sys.SOCK_STREAM).map_err(Error.from_os)?;
+                let fd = sys.socket(family_of(addr), sys.SOCK_STREAM)?;
                 errdefer fd_ops.close(ev, fd);
                 let sa = Sockaddr.of(addr);
                 match (sys.connect(fd, sa.ptr(), sa.len)) {
@@ -267,22 +267,20 @@ pub const Address = union(enum) {
                     .err(.EINPROGRESS) => {
                         // Connect completes once writable; `SO_ERROR` reports the result.
                         ev.ready_for(fd, .write).await?;
-                        let failed = sys.getsockopt(fd, sys.SOL_SOCKET, sys.SO_ERROR).map_err(
-                            Error.from_os,
-                        )?;
-                        if (failed != 0) return .err(.from_os(@fromBackingInt(@intCast(
+                        let failed = sys.getsockopt(fd, sys.SOL_SOCKET, sys.SO_ERROR)?;
+                        if (failed != 0) return .err(.from(@fromBackingInt(@intCast(
                             i32,
                             failed,
                         ))));
                     },
-                    .err(|e|) => return .err(.from_os(e)),
+                    .err(|e|) => return .err(.from(e)),
                 }
                 return .ok(.{ .ev = ev, .fd = fd });
             };
 
             /// Shuts down the write half so the peer sees EOF while reads remain open
             pub const shutdown_write = fn(&mut self): Result(void, Error) {
-                return sys.shutdown(self.fd, sys.SHUT_WR).map_err(Error.from_os);
+                return sys.shutdown(self.fd, sys.SHUT_WR).map_err(Error.from);
             };
 
             pub const local_address = fn(&self): Result(Address, Error) {
@@ -364,7 +362,7 @@ pub const Address = union(enum) {
                     match (sys.sendto(self.fd, buf, sa.ptr(), sa.len)) {
                         .ok(|n|) => return .ok(n),
                         .err(.EAGAIN) => self.ev.ready_for(self.fd, .write).await?,
-                        .err(|e|) => return .err(.from_os(e)),
+                        .err(|e|) => return .err(.from(e)),
                     }
                 }
             };
@@ -376,7 +374,7 @@ pub const Address = union(enum) {
                     match (sys.recvfrom(self.fd, buf, sa.mut_ptr(), ^mut sa.len)) {
                         .ok(|n|) => return .ok(.{ .len = n, .from = sa.address() }),
                         .err(.EAGAIN) => self.ev.ready_for(self.fd, .read).await?,
-                        .err(|e|) => return .err(.from_os(e)),
+                        .err(|e|) => return .err(.from(e)),
                     }
                 }
             };
@@ -404,7 +402,7 @@ pub const Address = union(enum) {
 
     /// Creates an overlapped socket associated with `ev`, closing it if association fails
     const loop_socket = fn(ev: &impl Io, family: u16, kind: u32): Result(Socket, Error) {
-        let s = sys.socket(family, kind).map_err(Error.from_os)?;
+        let s = sys.socket(family, kind)?;
         errdefer _ = sys.close_socket(s);
         ev.associate(sys.socket_handle(s))?;
         return .ok(s);
@@ -415,27 +413,27 @@ pub const Address = union(enum) {
         let s = loop_socket(ev, family_of(addr), kind)?;
         errdefer _ = sys.close_socket(s);
         let sa = Sockaddr.of(addr);
-        sys.bind(s, sa.ptr(), sa.len).map_err(Error.from_os)?;
+        sys.bind(s, sa.ptr(), sa.len)?;
         return .ok(s);
     };
 
     const local_of = fn(s: Socket): Result(Address, Error) {
         let mut sa: Sockaddr = .{};
-        sys.getsockname(s, sa.mut_ptr(), ^mut sa.len).map_err(Error.from_os)?;
+        sys.getsockname(s, sa.mut_ptr(), ^mut sa.len)?;
         return .ok(sa.address());
     };
 
     /// Waits for incoming data on `s` and receives it into `buf`
     const receive = async fn(ev: &impl Io, s: Socket, buf: []mut u8): Result(usize, Error) {
         let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
-        sys.start_recv(s, buf, ^mut op.overlapped).map_err(Error.from_os)?;
+        sys.start_recv(s, buf, ^mut op.overlapped)?;
         return ev.completed(&mut op).await;
     };
 
     /// Sends up to `buf.len` bytes on `s` and returns the count sent
     const send_some = async fn(ev: &impl Io, s: Socket, buf: []u8): Result(usize, Error) {
         let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
-        sys.start_send(s, buf, ^mut op.overlapped).map_err(Error.from_os)?;
+        sys.start_send(s, buf, ^mut op.overlapped)?;
         return ev.completed(&mut op).await;
     };
 
@@ -450,7 +448,7 @@ pub const Address = union(enum) {
             pub const bind = fn(ev: &'ev E, addr: Address): Result(TcpListenerOn(E), Error) {
                 let s = bound_socket(ev, addr, sys.SOCK_STREAM)?;
                 errdefer _ = sys.close_socket(s);
-                sys.listen(s, 128).map_err(Error.from_os)?;
+                sys.listen(s, 128)?;
                 return .ok(.{ .ev = ev, .s = s, .family = family_of(addr) });
             };
 
@@ -466,11 +464,9 @@ pub const Address = union(enum) {
                 // `AcceptEx` writes local and remote addresses here, each with 16 extra reserved bytes.
                 let mut addresses: [288]u8 = undefined;
                 let mut op: iocp.Completion = .{ .handle = sys.socket_handle(self.s) };
-                sys.start_accept(self.s, into, addresses[..], ^mut op.overlapped).map_err(
-                    Error.from_os,
-                )?;
+                sys.start_accept(self.s, into, addresses[..], ^mut op.overlapped)?;
                 _ = self.ev.completed(&mut op).await?;
-                sys.accepted(self.s, into).map_err(Error.from_os)?;
+                sys.accepted(self.s, into)?;
                 return .ok(.{ .ev = self.ev, .s = into });
             };
 
@@ -486,7 +482,7 @@ pub const Address = union(enum) {
             @[discardable] pub const close = fn(self): Result(void, Error) {
                 let s = self.s;
                 std.mem.forget_unchecked(move self);
-                return sys.close_socket(s).map_err(Error.from_os);
+                return sys.close_socket(s).map_err(Error.from);
             };
         };
     };
@@ -514,15 +510,15 @@ pub const Address = union(enum) {
                 errdefer _ = sys.close_socket(s);
                 let sa = Sockaddr.of(addr);
                 let mut op: iocp.Completion = .{ .handle = sys.socket_handle(s) };
-                sys.start_connect(s, sa.ptr(), sa.len, ^mut op.overlapped).map_err(Error.from_os)?;
+                sys.start_connect(s, sa.ptr(), sa.len, ^mut op.overlapped)?;
                 _ = ev.completed(&mut op).await?;
-                sys.connected(s).map_err(Error.from_os)?;
+                sys.connected(s)?;
                 return .ok(.{ .ev = ev, .s = s });
             };
 
             /// Shuts down the write half so the peer sees EOF while reads remain open
             pub const shutdown_write = fn(&mut self): Result(void, Error) {
-                return sys.shutdown(self.s, sys.SD_SEND).map_err(Error.from_os);
+                return sys.shutdown(self.s, sys.SD_SEND).map_err(Error.from);
             };
 
             pub const local_address = fn(&self): Result(Address, Error) {
@@ -534,7 +530,7 @@ pub const Address = union(enum) {
             @[discardable] pub const close = fn(self): Result(void, Error) {
                 let s = self.s;
                 std.mem.forget_unchecked(move self);
-                return sys.close_socket(s).map_err(Error.from_os);
+                return sys.close_socket(s).map_err(Error.from);
             };
         };
     };
@@ -600,9 +596,7 @@ pub const Address = union(enum) {
             pub const send_to = async fn(&mut self, buf: []u8, to: Address): Result(usize, Error) {
                 let sa = Sockaddr.of(to);
                 let mut op: iocp.Completion = .{ .handle = sys.socket_handle(self.s) };
-                sys.start_send_to(self.s, buf, sa.ptr(), sa.len, ^mut op.overlapped).map_err(
-                    Error.from_os,
-                )?;
+                sys.start_send_to(self.s, buf, sa.ptr(), sa.len, ^mut op.overlapped)?;
                 return self.ev.completed(&mut op).await;
             };
 
@@ -617,7 +611,7 @@ pub const Address = union(enum) {
                     sa.mut_ptr(),
                     ^mut from_len,
                     ^mut op.overlapped,
-                ).map_err(Error.from_os)?;
+                )?;
                 let n = self.ev.completed(&mut op).await?;
                 return .ok(.{ .len = n, .from = sa.address() });
             };
@@ -627,7 +621,7 @@ pub const Address = union(enum) {
             @[discardable] pub const close = fn(self): Result(void, Error) {
                 let s = self.s;
                 std.mem.forget_unchecked(move self);
-                return sys.close_socket(s).map_err(Error.from_os);
+                return sys.close_socket(s).map_err(Error.from);
             };
         };
     };

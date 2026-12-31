@@ -13,14 +13,14 @@ pub const StdStream = struct { handle: std.os.Handle };
 impl std.io.Reader for StdStream {
     const Error = std.io.Error;
     pub const read = fn(&mut self, buf: []mut u8): Result(usize, Error) {
-        return std.os.read(self.handle, buf).map_err(Error.from_os);
+        return std.os.read(self.handle, buf).map_err(Error.from);
     };
 }
 
 impl std.io.Writer for StdStream {
     const Error = std.io.Error;
     pub const write = fn(&mut self, bytes: []u8): Result(usize, Error) {
-        return std.os.write(self.handle, bytes).map_err(Error.from_os);
+        return std.os.write(self.handle, bytes).map_err(Error.from);
     };
 }
 
@@ -30,26 +30,17 @@ impl std.Sync for StdStream {}
 
 /// Returns the standard output stream (infallible on POSIX).
 pub const stdout = fn(): Result(StdStream, Error) {
-    return match (std.os.stdout()) {
-        .ok(|h|) => .ok(.{ .handle = h }),
-        .err(|e|) => .err(.from_os(e)),
-    };
+    return .ok(.{ .handle = std.os.stdout()? });
 };
 
 /// Returns the standard input stream (infallible on POSIX).
 pub const stdin = fn(): Result(StdStream, Error) {
-    return match (std.os.stdin()) {
-        .ok(|h|) => .ok(.{ .handle = h }),
-        .err(|e|) => .err(.from_os(e)),
-    };
+    return .ok(.{ .handle = std.os.stdin()? });
 };
 
 /// Returns the standard error stream (infallible on POSIX).
 pub const stderr = fn(): Result(StdStream, Error) {
-    return match (std.os.stderr()) {
-        .ok(|h|) => .ok(.{ .handle = h }),
-        .err(|e|) => .err(.from_os(e)),
-    };
+    return .ok(.{ .handle = std.os.stderr()? });
 };
 
 const FmtError = std.fmt.Error;

@@ -24,9 +24,11 @@ pub const Error = enum : i32 {
     timed_out,
     no_route,
     _,
+};
 
-    @cfg (std.os.HAS_BACKEND) {
-        pub const from_os = fn(errno: std.os.Errno): @This() {
+@cfg (std.os.HAS_BACKEND) {
+    impl std.From(std.os.Errno) for Error {
+        pub const from = fn(errno: std.os.Errno): Error {
             @cfg (os == .macos) {
                 return match (errno) {
                     .ENOENT => .not_found,
@@ -122,4 +124,4 @@ pub const Error = enum : i32 {
             }
         };
     }
-};
+}

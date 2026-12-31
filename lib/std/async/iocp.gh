@@ -52,7 +52,7 @@ pub const Completion = struct {
     /// Returns the completed byte count or error
     pub const result = fn(&self): std.Result(usize, Error) {
         if (self.status == 0) return .ok(@as(usize, self.bytes));
-        return .err(.from_os(win32.status_errno(self.status)));
+        return .err(.from(win32.status_errno(self.status)));
     };
 };
 
@@ -112,9 +112,9 @@ pub(mod) const Poller = struct {
     pub waiting: usize = 0,
 
     pub const init = fn(_: Allocator): std.Result(Poller, Error) {
-        win32.winsock_start().map_err(Error.from_os)?;
+        win32.winsock_start()?;
         errdefer win32.winsock_end();
-        let port = win32.completion_port().map_err(Error.from_os)?;
+        let port = win32.completion_port()?;
         return .ok(.{ .port = .some(port) });
     };
 
@@ -131,7 +131,7 @@ pub(mod) const Poller = struct {
     /// Associates handle `h` with this loop's completion port
     pub const associate = fn(&mut self, h: Handle): std.Result(void, Error) {
         let port = self.port.expect("a loop with a virtual clock can't wait for I/O");
-        return win32.associate(port, h).map_err(Error.from_os);
+        return win32.associate(port, h).map_err(Error.from);
     };
 
     pub const arm = fn(
@@ -170,7 +170,7 @@ pub(mod) const Poller = struct {
     pub const wait = fn(&mut self, timeout_ms: Option(u32)): std.Result(void, Error) {
         let .some(|port|) = self.port else return .ok;
         let mut entries: [64]win32.OverlappedEntry = undefined;
-        let count = win32.dequeue(port, entries[..], timeout_ms).map_err(std.io.Error.from_os)?;
+        let count = win32.dequeue(port, entries[..], timeout_ms)?;
         for (entries[..count]) |entry| {
             // A null `OVERLAPPED` pointer indicates a wakeup posted by `nudge`.
             if (entry.overlapped == nullptr) continue;

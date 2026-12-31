@@ -438,16 +438,117 @@ impl(S: type, T: type) Into(T) for S where T: From(S) {
     };
 }
 
-// A number known only at compile time may not fit, so it isn't one that can't fail.
+/// The error of an integer that isn't in the range of the type it was to become.
+pub const OutOfRange = enum { out_of_range };
+
+/// The error of an integer that no variant of the enum it was to become has.
+pub const NoSuchVariant = enum { no_such_variant };
+
+/// The error of a slice that isn't as long as the array it was to become.
+pub const WrongLength = enum { wrong_length };
+
 const is_untyped = fn(comptime T: type): bool {
     return T == comptime_int or T == comptime_float;
 };
 
-impl(S: type, T: type) TryFrom(S) for T where T: From(S), (!is_untyped(S)) {
-    const Error = noreturn;
+const is_integer = fn(comptime T: type): bool {
+    return @typeInfo(T) == .int or T == comptime_int;
+};
 
-    pub const try_from = fn(value: S): Result(T, noreturn) {
-        return .ok(T.from(value));
+// Whether an `S` may fail to be a `T`, both integers. A number known only at compile time may.
+const may_not_fit = fn(comptime S: type, comptime T: type): bool {
+    return is_integer(S) and @typeInfo(T) == .int and (is_untyped(S) or !@implements(T, From(S)));
+};
+
+// Whether an `S` is looked up among an enum `T`'s variants, as it is unless `T` says how with a `From`
+const names_variant = fn(comptime S: type, comptime T: type): bool {
+    return @typeInfo(T) == .enum and is_integer(S) and
+        (is_untyped(S) or !@implements(T, From(S)));
+};
+
+// Every `From` but one of an untyped number, and an integer that becomes an enum. The two share a
+// block since neither is written for fewer types than the other.
+impl(S: type, T: type) TryFrom(S) for T where (
+    names_variant(S, T) or (!is_untyped(S) and @implements(T, From(S)))
+) {
+    const Error = if (names_variant(S, T)) NoSuchVariant else noreturn;
+
+    pub const try_from = fn(value: S): Result(T, if (names_variant(S, T)) NoSuchVariant else noreturn) {
+        if comptime (!names_variant(S, T)) {
+            return .ok(T.from(value));
+        } else {
+            const info = @typeInfo(T).enum;
+            if comptime (!info.exhaustive) {
+                return match (info.tag_type.try_from(value)) {
+                    .ok(|tag|) => .ok(@fromBackingInt(T, tag)),
+                    .err(|_|) => .err(.no_such_variant),
+                };
+            }
+            unroll for (info.fields) |field| {
+                if (value == field.value) return .ok(@fromBackingInt(T, field.value));
+            }
+            return .err(.no_such_variant);
+        }
+    };
+}
+
+const fit = fn(comptime T: type, value: auto): Result(T, OutOfRange) {
+    const S = @TypeOf(value);
+    const range = @typeInfo(T).int;
+    const least = if (range.signedness == .signed) -(1 << (@bitSizeOf(T) - 1)) else 0;
+    const most = if (range.signedness == .signed) (1 << (@bitSizeOf(T) - 1)) - 1 else (1 << @bitSizeOf(T)) - 1;
+    if comptime (S == comptime_int) {
+        if (value < least or value > most) return .err(.out_of_range);
+        return .ok(@intCast(T, value));
+    } else {
+        // Only a bound that an `S` can be past is one it is compared with
+        const from = @typeInfo(S).int;
+        const lowest = if (from.signedness == .signed) -(1 << (@bitSizeOf(S) - 1)) else 0;
+        const highest = if (from.signedness == .signed) (1 << (@bitSizeOf(S) - 1)) - 1 else (1 << @bitSizeOf(S)) - 1;
+        if comptime (lowest < least) {
+            if (value < least) return .err(.out_of_range);
+        }
+        if comptime (highest > most) {
+            if (value > most) return .err(.out_of_range);
+        }
+        return .ok(@intCast(T, value));
+    }
+};
+
+impl(s: Signedness, n: u16, S: type) TryFrom(S) for @Int(s, n) where (may_not_fit(S, @Int(s, n))) {
+    const Error = OutOfRange;
+
+    pub const try_from = fn(value: S): Result(@This(), OutOfRange) {
+        return fit(@This(), value);
+    };
+}
+
+impl(S: type) TryFrom(S) for usize where (may_not_fit(S, usize)) {
+    const Error = OutOfRange;
+
+    pub const try_from = fn(value: S): Result(usize, OutOfRange) {
+        return fit(usize, value);
+    };
+}
+
+impl(S: type) TryFrom(S) for isize where (may_not_fit(S, isize)) {
+    const Error = OutOfRange;
+
+    pub const try_from = fn(value: S): Result(isize, OutOfRange) {
+        return fit(isize, value);
+    };
+}
+
+impl(E: type, n: usize) TryFrom([]E) for [n]E where E: Copy {
+    const Error = WrongLength;
+
+    pub const try_from = fn(value: []E): Result([n]E, WrongLength) {
+        if (value.len != n) return .err(.wrong_length);
+        let mut out: [n]E = undefined;
+        for (value, 0..) |item, i| {
+            out[i] = item;
+        }
+        return .ok(out);
     };
 }
 
@@ -2066,139 +2167,6 @@ impl ExitCode for usize {
         return if comptime (@bitSizeOf(usize) == 32) @bitCast(*self) else @truncate(*self);
     };
 }
-
-/// Metadata describing the error enum an `AnyError` originated from.
-pub const ErrorInfo = struct {
-    /// The enum's name as returned by `@typeName`.
-    pub type_name: []'static u8,
-    /// Metadata for the component enums of a `||` merge; empty for non-merged enums.
-    pub sources: []'static ^ErrorInfo,
-    tag_name: fn(value: u64): Option([]u8),
-
-    /// Returns the variant name matching `value`, or `.none` for an unnamed value.
-    pub const name_of = fn(&self, value: u64): Option([]u8) {
-        return self.tag_name(value);
-    };
-
-    /// Returns `true` if `part` equals `whole` or appears anywhere in its merge tree.
-    pub const contains = fn(whole: ^ErrorInfo, part: ^ErrorInfo): bool {
-        if (whole == part) return true;
-        for (whole.sources) |source| {
-            if (ErrorInfo.contains(source, part)) return true;
-        }
-        return false;
-    };
-};
-
-/// Encodes an error enum tag value into the 64-bit representation stored by `AnyError`.
-const error_bits = fn(value: comptime_int): u64 {
-    if comptime (value < 0) return @bitCast(@as(i64, value));
-    return @as(value);
-};
-
-/// Generates the static `ErrorInfo` table for error enum `E`.
-const ErrorTable = fn(comptime E: type): type {
-    return struct {
-        const info = @typeInfo(E).enum;
-
-        const tag_name = fn(value: u64): Option([]u8) {
-            unroll for (info.fields) |field| {
-                if (value == error_bits(field.value)) return .some(field.name);
-            }
-            return .none;
-        };
-
-        const merged = info.merged_from.len != 0;
-        let sources: [info.merged_from.len]^ErrorInfo = sources_of();
-        const sources_of = fn(): [info.merged_from.len]^ErrorInfo {
-            let mut out: [info.merged_from.len]^ErrorInfo = @splat(undefined);
-            unroll for (info.merged_from, 0..) |source, i| {
-                out[i] = ^ErrorTable(source).table;
-            }
-            return out;
-        };
-
-        pub let table: ErrorInfo = .{
-            .type_name = @typeName(E),
-            .sources = if comptime (merged) sources[0..] else &.{},
-            .tag_name = tag_name,
-        };
-    };
-};
-
-/// Type-erased error value paired with metadata for its originating error enum.
-/// It has a `From` for every error enum, so `?` passes any of them up in a function that returns a
-/// `Result(T, AnyError)`, and `AnyError.from(e)` makes one.
-@[derive(PartialEquatable, Equatable)] pub const AnyError = struct {
-    info: ^ErrorInfo, // Points to static `ErrorTable(E).table` storage.
-    value: u64, /// Raw 64-bit representation of the enum tag.
-
-    /// Returns the name of the originating error enum.
-    pub const type_name = fn(self): []u8 {
-        return self.info.type_name;
-    };
-
-    /// Returns the error variant's name, or `"_"` for an unnamed value in a non-exhaustive enum.
-    pub const name = fn(self): []u8 {
-        return match (self.info.name_of(self.value)) {
-            .some(|tag|) => tag,
-            .none => "_",
-        };
-    };
-
-    /// Attempts to convert the error back to enum `E`.
-    /// Succeeds when `E` matches the error's enum, is part of its merge tree (or vice versa),
-    /// and contains the matching variant (or is the exact type for unnamed values).
-    pub const downcast = fn(self, comptime E: type): Option(E) {
-        let target = ^ErrorTable(E).table;
-        if (!ErrorInfo.contains(self.info, target) and !ErrorInfo.contains(target, self.info)) {
-            return .none;
-        }
-
-        let tag = self.info.name_of(self.value);
-        if (tag.is_none()) {
-            if (self.info != target) return .none;
-            return .some(@fromBackingInt(E, @truncate(self.value)));
-        }
-        unroll for (@typeInfo(E).enum.fields) |field| {
-            if (tag.unwrap() == field.name) return .some(@fromBackingInt(E, field.value));
-        }
-        return .none;
-    };
-
-    /// Returns `true` if `self.downcast(E)` succeeds.
-    pub const is = fn(self, comptime E: type): bool {
-        return self.downcast(E).is_some();
-    };
-};
-
-impl(E: type) From(E) for AnyError where (@typeInfo(E) == .enum) {
-    pub const from = fn(e: E): AnyError {
-        const tag = @typeInfo(E).enum.tag_type;
-        if comptime (@bitSizeOf(tag) > 64) {
-            @compileError(
-                "'" ++ @typeName(E) ++ "' has a tag wider than 64 bits, which an " ++
-                    "'AnyError' can't hold",
-            );
-        }
-
-        const signed = @typeInfo(tag).int.signedness == .signed;
-        let bits: u64 =
-            if comptime (signed) @bitCast(@as(i64, @backingInt(e))) else @as(@backingInt(e));
-        return .{ .info = ^ErrorTable(E).table, .value = bits };
-    };
-}
-
-impl ExitCode for AnyError {
-    pub const to_exit_code = fn(&self): i32 {
-        return @truncate(self.value);
-    };
-}
-
-// `info` points to immutable static metadata, so it is safe to send and share across threads.
-impl Send for AnyError {}
-
-impl Sync for AnyError {}
 
 extern const __ghoti_test_take_skipped: fn(): bool;
 

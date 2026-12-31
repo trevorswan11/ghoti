@@ -1,0 +1,113 @@
+//! Tests of the conversions `builtin` gives integers, enums and arrays.
+@[testing] import std;
+@[testing] const testing = std.testing;
+@[testing] const TryFrom = std.TryFrom;
+
+@[testing] const Color = enum : u8 { red = 1, green = 4 };
+
+@[testing] const Open = enum : u8 { a, _ };
+
+@[testing] const Signed = enum : i8 { low = -3, high = 4 };
+
+test TryFrom "an integer fits or is out of range" {
+    testing.expect_equal(u8.try_from(255u32), .ok(255))?;
+    testing.expect_equal(u8.try_from(300u32), .err(.out_of_range))?;
+    testing.expect_equal(u8.try_from(-1i8), .err(.out_of_range))?;
+    testing.expect_equal(i8.try_from(-128i32), .ok(-128))?;
+    testing.expect_equal(i8.try_from(-129i32), .err(.out_of_range))?;
+    testing.expect_equal(i8.try_from(128u8), .err(.out_of_range))?;
+    testing.expect_equal(u64.try_from(-1i8), .err(.out_of_range))?;
+    testing.expect_equal(i128.try_from(@as(u128, 1) << 127), .err(.out_of_range))?;
+    testing.expect(@TypeOf(u8.try_from(255u32)?) == u8)?;
+}
+
+test TryFrom "a pointer-sized integer either way" {
+    testing.expect_equal(usize.try_from(7i32), .ok(7))?;
+    testing.expect_equal(usize.try_from(-7i32), .err(.out_of_range))?;
+    testing.expect_equal(isize.try_from(std.math.max_int(usize)), .err(.out_of_range))?;
+    testing.expect_equal(u8.try_from(@as(usize, 256)), .err(.out_of_range))?;
+}
+
+test TryFrom "a number known at compile time" {
+    testing.expect_equal(u8.try_from(255), .ok(255))?;
+    testing.expect_equal(u8.try_from(300), .err(.out_of_range))?;
+    testing.expect_equal(i8.try_from(-200), .err(.out_of_range))?;
+    testing.expect_equal(u64.try_from(-1), .err(.out_of_range))?;
+}
+
+test TryFrom "what always fits can't fail" {
+    let wide = u32.try_from(7u8);
+    testing.expect_equal(wide.unwrap(), 7)?;
+    testing.expect(@TypeOf(wide) == std.Result(u32, noreturn))?;
+}
+
+test TryFrom "an integer that is one of an enum's variants" {
+    testing.expect_equal(Color.try_from(4u8), .ok(.green))?;
+    testing.expect_equal(Color.try_from(4), .ok(.green))?;
+    testing.expect_equal(Color.try_from(3u32), .err(.no_such_variant))?;
+    testing.expect_equal(Color.try_from(-1i64), .err(.no_such_variant))?;
+    testing.expect_equal(Signed.try_from(-3i32), .ok(.low))?;
+}
+
+@[testing] const Level = enum : u8 { low = 1, high = 9 };
+
+@[testing] impl std.From(u8) for Level {
+    pub const from = fn(n: u8): Level {
+        return if (n < 5) .low else .high;
+    };
+}
+
+test TryFrom "an enum's own `From` comes before its variants" {
+    let zero = Level.try_from(0u8);
+    testing.expect(@TypeOf(zero) == std.Result(Level, noreturn))?;
+    testing.expect_equal(zero.unwrap(), .low)?;
+    let seven: Level = (7u8).try_into()?;
+    testing.expect_equal(seven, .high)?;
+
+    // It takes no other integer, so those are looked up
+    testing.expect_equal(Level.try_from(9u32), .ok(.high))?;
+    testing.expect_equal(Level.try_from(0u32), .err(.no_such_variant))?;
+}
+
+test TryFrom "any tag of an enum that lists only some" {
+    testing.expect_equal(@backingInt(Open.try_from(9u8)?), 9)?;
+    testing.expect_equal(Open.try_from(256u32), .err(.no_such_variant))?;
+}
+
+test TryFrom "a slice as long as the array" {
+    let bytes: []u8 = "abcd";
+    let four = ([4]u8).try_from(bytes)?;
+    testing.expect_equal(four[3], 'd')?;
+    testing.expect_equal(([3]u8).try_from(bytes), .err(.wrong_length))?;
+}
+
+// Whether each typed conversion works both where it holds and where it doesn't
+@[testing] const narrows = fn(fits: u32, past: u32, below: i32): bool {
+    return u8.try_from(fits).is_ok() and u8.try_from(past) == .err(.out_of_range) and
+        usize.try_from(below) == .err(.out_of_range) and
+        i8.try_from(below).unwrap() == @truncate(i8, below);
+};
+
+@[testing] const names = fn(tag: u32, gap: u32): bool {
+    return Color.try_from(tag) == .ok(.green) and Color.try_from(gap) == .err(.no_such_variant) and
+        @backingInt(Open.try_from(gap).unwrap()) == gap;
+};
+
+@[testing] const copies = fn(bytes: []u8): bool {
+    let four = ([4]u8).try_from(bytes).unwrap();
+    return four[0] == bytes[0] and four[3] == bytes[3] and ([3]u8).try_from(bytes).is_err();
+};
+
+test TryFrom "typed values convert alike at run time and compile time" {
+    testing.expect(narrows(255, 256, -2) and names(4, 3) and copies("abcd"))?;
+    comptime testing.expect(narrows(255, 256, -2))?;
+    comptime testing.expect(names(4, 3))?;
+    comptime testing.expect(copies("abcd"))?;
+}
+
+test std.TryInto "goes by the type it is used as" {
+    let n: u32 = 40;
+    let small: u8 = n.try_into()?;
+    let color: std.Result(Color, std.NoSuchVariant) = n.try_into();
+    testing.expect(small == 40 and color.is_err())?;
+}

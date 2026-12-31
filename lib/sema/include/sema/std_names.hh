@@ -20,8 +20,6 @@ struct std_name {
 inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"Option", "std.Option"},
     std_name{"Result", "std.Result"},
-    std_name{"ErrorInfo", "std.ErrorInfo"},
-    std_name{"AnyError", "std.AnyError"},
     std_name{"SourceLocation", "std.SourceLocation"},
     std_name{"Drop", "std.Drop"},
     std_name{"NeedsDrop", "std.NeedsDrop"},
@@ -33,6 +31,9 @@ inline constexpr std::array STD_REEXPORTED_TYPE_NAMES{
     std_name{"Into", "std.Into"},
     std_name{"TryFrom", "std.TryFrom"},
     std_name{"TryInto", "std.TryInto"},
+    std_name{"OutOfRange", "std.OutOfRange"},
+    std_name{"NoSuchVariant", "std.NoSuchVariant"},
+    std_name{"WrongLength", "std.WrongLength"},
     std_name{"Order", "std.cmp.Order"},
     std_name{"PartialEquatable", "std.cmp.PartialEquatable"},
     std_name{"Equatable", "std.cmp.Equatable"},

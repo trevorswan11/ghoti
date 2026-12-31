@@ -208,6 +208,14 @@ const area = fn(side: impl std.Into(Meters)): f32 { ... };` }
 	<ul>
 		<li>Only <code>From</code> and <code>TryFrom</code> are written. <code>{ "TryFrom(S)" }</code> has an <code>Error</code> type, and <code>try_from</code> returns a <code>{ "Result(T, Error)" }</code></li>
 		<li>Whatever converts with nothing written is a <code>From</code> as well: <code>u32</code> from <code>u8</code>, <code>{ "[]u8" }</code> from <code>{ "[]mut u8" }</code>, <code>{ "Option(T)" }</code> from <code>T</code>, and a type from itself. <code>{ "std.Coerces(T)" }</code> is only that, answered by the compiler</li>
+		<li>
+			These may fail, and say so with a <code>TryFrom</code> that comes with the language
+			<ul>
+				<li><code>u8.try_from(n)</code> of any integer <code>n</code>, a <code>std.OutOfRange</code> where it doesn't fit</li>
+				<li><code>Color.try_from(3)</code> makes an enum, and is a <code>std.NoSuchVariant</code> where no variant has the value. An enum that ends in <code>_</code> takes any value its tag can hold</li>
+				<li><code>{ "([4]u8).try_from(bytes)" }</code> copies a slice into an array, a <code>std.WrongLength</code> unless it is as long</li>
+			</ul>
+		</li>
 		<li>The impl may be in the module of either type, so one for a type of yours and one of std's belongs to you</li>
 		<li>A value made from a borrow borrows the same thing: a <code>View</code> from <code>s.into()</code> can't outlive what <code>s</code> does. Neither the impl nor a function with <code>{ "where T: std.From([]u8)" }</code> says so anywhere. A bound that names a region, <code>{ "std.From([]'a u8)" }</code>, picks the arguments that count</li>
 		<li>A conversion that needs an allocator, or a unit, keeps a name of its own</li>
