@@ -258,6 +258,8 @@ class region_slots {
         std::vector<inst_id>       params;
     };
 
+    struct alias_call;
+
     struct reading {
         gsl::not_null<const unit*>   u;
         stdx::option<const nominal&> self{};
@@ -272,6 +274,15 @@ class region_slots {
         gsl::span<const stdx::option<const types::type&>> param_types{};
         // What a type parameter that isn't one of `params` is of
         stdx::option<type_maker> maker{};
+        // The call whose arguments the parameters of an alias stand for
+        stdx::option<const alias_call&> alias{};
+    };
+
+    // `Res(X)` of a `const Res = fn(comptime T: type): type { return Result(T, E); }`
+    struct alias_call {
+        gsl::span<const inst_id>      params;
+        gsl::span<const ref>          args;
+        gsl::not_null<const reading*> from;
     };
 
     // A part of a parameter, by its type and what each slot of that is

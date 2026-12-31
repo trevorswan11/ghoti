@@ -2859,3 +2859,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.meta.fields(T)` gives a type for each field, to walk a value with: `unroll for (std.meta.fields(T)) |f| { use(f.name, f.get(&value)); }`. `std.meta.active(&u, f)` calls `f` with the variant a union holds
 - `std.meta.is_int`, `is_float`, `is_number`, `is_signed`, `bits_of`, `field_names` and `has_method`
 - `@field(T, "name")` gives a function that `T` declares too, as `T.name` does
+- Fixed: a statement inside `unroll for` that made a temporary dropped it in one turn only
+- Fixed: `std.async.retire` dropped what a hand-written future holds twice
+- Fixed: what a constructor alias such as `const Res = fn(comptime T: type): type { return std.Result(T, Error); }` gives was taken to borrow from the function's other arguments

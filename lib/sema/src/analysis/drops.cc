@@ -1089,8 +1089,12 @@ auto drops::keep_unused(gsl::span<const inst_id> body, usize at, operand value) 
 }
 
 auto drops::keep_borrowed(inst_id inst, place& slot) -> result<void> {
-    if (a_.temp_scopes_.empty() || a_.is_comptime() || !makes_own(inst) ||
-        a_.temps_.contains(inst) || !TRY(needed(*slot.pointee))) {
+    // Each turn of an `unroll` makes its temporaries anew, so only an open statement's are kept yet
+    const bool kept{std::ranges::any_of(a_.temp_scopes_, [&](const auto& scope) {
+        return std::ranges::contains(scope.made, inst);
+    })};
+    if (a_.temp_scopes_.empty() || a_.is_comptime() || !makes_own(inst) || kept ||
+        !TRY(needed(*slot.pointee))) {
         return {};
     }
     // What a call or a `?` gave a reference to belongs to someone else

@@ -10,13 +10,9 @@ pub const main = fn(): std.Result(void, std.mem.AllocError || std.fmt.Error) {
     defer allocator.free(mem); // Comment me out to see a leak!
 
     for (mem, 0..) |&mut v, i| {
-        v = @intCast(i32, i);
+        v = @intCast(i);
     }
 
-    let mut acc: i32 = 0;
-    for (mem) |v| {
-        acc += v;
-    };
-    std.io.println("Sum of buf: {}", acc)?;
+    std.io.println("Sum of buf: {}", mem.iter().sum())?;
     return .ok;
 };

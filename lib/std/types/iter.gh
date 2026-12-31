@@ -1511,6 +1511,21 @@ test Collect "takes the container from the call, the result's use, or its defaul
     testing.expect_equal(list.items, &.{ 0, 1, 0, 1, 2 })?;
 }
 
+test Collect "takes values that borrow" {
+    let a = testing.allocator;
+    const words = [_][]u8{ "one", "two", "one" };
+    let list = words.iter().copied().collect(a)?;
+    testing.expect_equal(list.items[1], "two")?;
+    let set: std.HashSet([]u8) = words.iter().copied().collect(a)?;
+    testing.expect_equal(set.len(), 2)?;
+    let boxed: std.Box([][]u8) = words.iter().copied().collect(a)?;
+    testing.expect_equal(boxed.get()[2], "one")?;
+    let places: std.HashMap([]u8, usize) = words.iter().copied().zip(upto(3).map(fn(n: i32): usize {
+        return @intCast(n);
+    })).collect(a)?;
+    testing.expect_equal(*places.get(&"one"[..]).unwrap(), 2)?;
+}
+
 test Collect "stops at the first failure among the values" {
     let a = testing.allocator;
     let mut asked: usize = 0;
