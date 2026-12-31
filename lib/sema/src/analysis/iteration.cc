@@ -95,7 +95,20 @@ auto iteration::analyze_range(inst_id inst) -> result<operand> {
     return anon_init{inst};
 }
 
-auto iteration::check_range_bounds(const range_operands& r, const source& src) -> result<void> {
+auto iteration::check_range_bounds(range_operands& r, const source& src) -> result<void> {
+    // A cast that waits for its type takes the other bound's
+    const auto settle{
+        [&](stdx::option<operand>& bound, const stdx::option<operand>& other) -> result<void> {
+            const auto cast{bound ? bound->as_opt<cast_ref>() : stdx::none};
+            if (!cast || !other || other->is<cast_ref>()) { return {}; }
+            auto& type{a_.type_of(*other)};
+            if (is_int_like(type) && !types::is_comptime_numeric(type.get_kind())) {
+                bound = TRY(a_.cast_target_inferred(*cast, type));
+            }
+            return {};
+        }};
+    TRY(settle(r.lo, r.hi));
+    TRY(settle(r.hi, r.lo));
     for (const auto& bound : {r.lo, r.hi}) {
         if (!bound) { continue; }
         if (const auto known{a_.comptime_value(*bound)};

@@ -1218,6 +1218,12 @@ auto analyzer::conversion_hint(types::type&                 from,
         comp_.checking_bounds()) {
         return std::string{};
     }
+    // Nothing is lent to be written to unless the call says so
+    if (const auto lent{types::pointee_of(target)};
+        lent && target.get_kind() == types::type_kind::REFERENCE &&
+        types::is_same_unqualified(*lent, from)) {
+        return std::string{target.is_constant() ? "" : "; lend it with `&mut`"};
+    }
     const auto before{comp_.speculate()};
     const auto iface{unwrap{*this}.conversion_from(from, src)};
     const auto applied{iface ? comp::impls{comp_}.impl_for(target, **iface)

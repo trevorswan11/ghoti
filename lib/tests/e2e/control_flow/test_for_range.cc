@@ -348,4 +348,16 @@ TEST_CASE("a range counter converts in a `comptime` block and with a `comptime` 
     )") == 6 + 3);
 }
 
+TEST_CASE("A cast at one end of a range takes the type of the other") {
+    CHECK(helpers::compile_and_run(R"(
+        pub const main = fn(): i32 {
+            let n: i64 = 3;
+            let mut sum: i32 = 0;
+            for (0u8..@intCast(n)) |x| { sum += @as(i32, @intCast(@sizeOf(@TypeOf(x)))); }
+            for (@intCast(n)..6u8) |x| { sum += x; }
+            return sum;
+        };
+    )") == 15);
+}
+
 } // namespace ghoti::tests
