@@ -2881,3 +2881,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.time.Duration` can be printed with `{:?}`
 - Fixed: calling a closure held in a field, as in `h.f()`, didn't end the borrows its body ends, so a reference into a list could be used after the closure freed it
 - Fixed: `@memmove` could leave a borrow of what is gone unreported, as `@memcpy` no longer does
+- A generic method written in an impl takes the defaults that its interface gives the parameters, and an `auto` parameter with a default leaves the ones after it to the result
+- Fixed: shifts and bitwise operators on vectors of floats crashed the compiler or were accepted. They are errors
+- Fixed: `ghoti analyze` crashed on some files that don't parse, on a parameter type that calls its own function without end, and on a bound that starts with a string literal

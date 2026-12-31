@@ -4,7 +4,10 @@
 #include <vector>
 
 #include <ankerl/unordered_dense.h>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "helpers/analysis_run.hh"
 #include "helpers/codegen.hh"
@@ -547,6 +550,21 @@ pub const main = fn(): i32 {
     return n + m;
 };
 )") == 12);
+}
+
+TEST_CASE("A parameter's type that calls its own function without end says so") {
+    const auto type{GENERATE(as<std::string_view>{}, "[n](f(0, undefined))", "[f(n, 0)]u8")};
+    CAPTURE(type);
+    CHECK(helpers::raised(fmt::format("const f = fn(comptime n: usize, x: {}): usize {{ _ = &x; "
+                                      "return n; }};\npub const g = f(0, undefined);\n",
+                                      type),
+                          sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED));
+}
+
+TEST_CASE("A bound that starts with a string literal is read like any other") {
+    CHECK(helpers::raised("const w = fn(x: impl \"x\".Into(u64)): u64 { return x; };\n"
+                          "pub const g = w(5u64);\n",
+                          sema::error::TYPE_USED_AS_VALUE));
 }
 
 } // namespace ghoti::tests

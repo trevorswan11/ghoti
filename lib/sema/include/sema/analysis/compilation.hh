@@ -635,6 +635,8 @@ class compilation {
     [[nodiscard]] auto limits() noexcept -> eval_limits& { return limits_; }
     // How many `comptime` defaults are being evaluated, each for a call of the one before
     [[nodiscard]] auto default_depth() noexcept -> usize& { return default_depth_; }
+    // How many generic calls are reading their parameters' types, each for one of the one before
+    [[nodiscard]] auto binding_depth() noexcept -> usize& { return binding_depth_; }
     // How much of the last `@compileError` is the name of the function it is in
     [[nodiscard]] auto compile_error_prefix() noexcept -> usize& { return compile_error_prefix_; }
 
@@ -1280,6 +1282,7 @@ class compilation {
     usize                                                          reports_{0};
     usize                                                          compile_errors_reached_{0};
     usize                                                          default_depth_{0};
+    usize                                                          binding_depth_{0};
     usize                                                          compile_error_prefix_{0};
     bool                                                           unreadable_{false};
     std::vector<gsl::not_null<const instance*>>                    bodies_;

@@ -32,6 +32,7 @@
 #include "decls.hh"
 #include "default_args.hh"
 #include "drops.hh"
+#include "dyn.hh"
 #include "entry.hh"
 #include "generators.hh"
 #include "gir/const_value.hh"
@@ -74,6 +75,9 @@ namespace {
 
 // How many `comptime` defaults may be evaluated for calls of one another
 constexpr usize MAX_DEFAULT_DEPTH{64};
+
+// How many calls may each be made to read a parameter's type of the one before
+constexpr usize MAX_BINDING_DEPTH{64};
 
 // How many instances of itself a generic may make for each level of the recursion limit
 constexpr usize SELF_MADE_PER_DEPTH{16};
@@ -838,6 +842,37 @@ auto analyzer::default_of(analyzer& sig, gsl::span<const inst_id> fallback, cons
     return sig.eval_comptime(fallback);
 }
 
+auto analyzer::promised_default(const promised_method&   promised,
+                                const generic_fn&        g,
+                                gsl::span<const operand> before,
+                                const source&            src) -> result<operand> {
+    // It is read where the interface writes it, for the type that implements that
+    const auto&   m{*promised.iface->owner->uir};
+    record_reader rec{m, m.data_of(promised.method.func).pl.extra};
+    const auto    params{params_of(m, rec.body_field())};
+    if (before.size() >= params.size()) { return stdx::err{stop::POISON}; }
+    auto member{comp::impls{comp_}.impl_context(*g.impl)};
+    if (const auto closure{promised.method.closure}) {
+        auto read{TRY(comp::dyn{comp_}.method_captures(
+            *promised.iface, *closure, *g.impl, stdx::none, m.src_of(*closure)))};
+        member.captures      = std::move(read.captures);
+        member.pack_captures = std::move(read.pack_captures);
+    }
+    analyzer sig{comp_, *promised.iface->owner};
+    sig.enter(std::move(member));
+    sig.caller_location_ = default_place_;
+    for (usize i{0}; i < before.size(); ++i) { sig.bind(params[i], before[i]); }
+    record_reader p{m, m.data_of(params[before.size()]).pl.extra};
+    const auto&   at{m.src_of(params[before.size()])};
+    p.skip_str();
+    const auto type_body{p.body_field()};
+    const auto given{TRY(default_of(sig, p.body_field(), src))};
+    if (written_type(m, type_body) == well_known::auto_type) { return given; }
+    auto&      declared{*TRY(sig.signature_type(type_body, at))};
+    const auto scope{sig.comptime_scope()};
+    return sig.coerce_to(given, declared, at, {.what = use_site::kind::STORE});
+}
+
 auto analyzer::note_default(types::type&             type,
                             const unit&              owner,
                             std::string_view         param,
@@ -882,6 +917,17 @@ auto analyzer::default_type(gsl::span<const inst_id> type_body,
 
 auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const source& src)
     -> result<generic_binding> {
+    if (comp_.binding_depth() >= MAX_BINDING_DEPTH) {
+        return comp_.report(u_,
+                            src,
+                            sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
+                            fmt::format("The type of a parameter of '{}' makes calls that need "
+                                        "their own parameters' types, without end",
+                                        generic_source_name(g)));
+    }
+    ++comp_.binding_depth();
+    const auto unbound{gsl::finally([&] { --comp_.binding_depth(); })};
+
     const auto&   m{*g.owner->uir};
     record_reader rec{m, m.data_of(g.func).pl.extra};
     const auto    param_body{rec.body_field()};
@@ -939,6 +985,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     const auto                                     hold{[&](std::vector<held_bound> held) {
         binding.bounds.insert(binding.bounds.end(), held.begin(), held.end());
     }};
+    // What each parameter so far is, for a default the interface of the method writes
+    std::vector<operand> settled_params;
     for (usize i{0}; i < params.size(); ++i) {
         prepare_pending();
         const auto    param{params[i]};
@@ -961,6 +1009,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             }
             binding.self_modifier.emplace(how);
             sig.bind(param, operand{gir::value{gir::local_id{}, *self}});
+            settled_params.emplace_back(gir::value{gir::local_id{}, *self});
             binding.key.args.emplace_back(interned_type(*self));
             binding.bindings.emplace_back<param_binding>({.value = stdx::none, .has_slot = true});
             binding.slots.emplace_back(self.get());
@@ -1065,7 +1114,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
         // One left off is its default, read where the parameters before it are bound
         const bool defaulted{i >= args.size() || args[i].left_off};
-        bool       runs{defaulted && (param_flags & flags::PARAM_COMPTIME) == 0 &&
+        const auto promised{defaulted && fallback.empty() ? comp::left_out{comp_}.promised(g)
+                                                          : stdx::none};
+        bool       runs{defaulted && !promised && (param_flags & flags::PARAM_COMPTIME) == 0 &&
                         !is_literal_default(m, fallback)};
         // What is wrong with a default is so for this call, which left it off
         const auto wrong{comp_.diagnostic_count()};
@@ -1085,6 +1136,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         if (shown && types::only_at_comptime(*shown)) { runs = false; }
         operand arg{!defaulted ? args[i].value
                     : runs     ? operand{gir::value{gir::local_id{}, *shown}}
+                    : promised ? TRY(blamed(promised_default(*promised, g, settled_params, src)))
                                : TRY(blamed(default_of(sig, fallback, src)))};
         if (defaulted) { binding.picked.emplace_back(i, arg); }
         const auto                 written{defaulted ? stdx::none : args[i].written};
@@ -1154,7 +1206,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                     : stdx::none};
         // A default is read, and reported if it's wrong, where it is written
         auto&       reader{defaulted ? sig : *this};
-        const auto& read_at{defaulted ? m.src_of(fallback.back()) : src};
+        const auto& read_at{!defaulted         ? src
+                            : fallback.empty() ? param_src
+                                               : m.src_of(fallback.back())};
         if (pattern && awaits_type(arg)) {
             declared.emplace(*TRY(reader.settled_instance(*pattern, arg, read_at)));
         } else if (pattern && types::only_at_comptime(type_of(arg))) {
@@ -1200,7 +1254,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                     hold(TRY(check_bound(sig, bound, type, g, param, given, src)));
                 }
             }
-            if (defaulted && comp_.constants().is_type(index)) {
+            if (defaulted && !fallback.empty() && comp_.constants().is_type(index)) {
                 const auto self{(record_reader{m, m.data_of(params.front()).pl.extra}
                                      .skip_str()
                                      .skip_body()
@@ -1214,6 +1268,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                              fallback);
             }
             sig.bind(param, operand{index});
+            settled_params.emplace_back(index);
             binding.key.args.emplace_back(index);
             binding.bindings.emplace_back<param_binding>({.value = index, .has_slot = binds_type});
             if (binds_type) {
@@ -1300,6 +1355,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
         // A later type may ask a runtime parameter's type but never its value
         sig.bind(param, operand{gir::value{gir::local_id{}, type}});
+        settled_params.emplace_back(gir::value{gir::local_id{}, type});
         binding.key.args.emplace_back(interned_type(type));
         binding.bindings.emplace_back<param_binding>({.value = stdx::none, .has_slot = true});
         binding.slots.emplace_back(&type);
@@ -1759,7 +1815,14 @@ auto analyzer::call_generic(generic_fn&                     g,
         }
     }
     const bool left_off{has_pack ? args.size() + 1 < param_count : args.size() < param_count};
-    const bool known{left_off && settles_defaults(m, g.func, args.size())};
+    // What the impl leaves unsaid its interface may
+    const auto promised{left_off && !fills_defaults(m, g.func, args.size())
+                            ? comp::left_out{comp_}.promised(g)
+                            : stdx::none};
+    const bool known{left_off && (settles_defaults(m, g.func, args.size()) ||
+                                  (promised && settles_defaults(*promised->iface->owner->uir,
+                                                                promised->method.func,
+                                                                args.size())))};
     const bool runs{left_off && !known && fills_defaults(m, g.func, args.size())};
     const bool settled{known || runs};
     const auto listed_first{args.size()};
@@ -2476,6 +2539,8 @@ auto comp::generics::fits_ctor_pattern(const types::ctor_pattern& pattern, types
 }
 
 auto analyzer::prepare(inst_id inst) -> result<void> {
+    // The text of a string is read where it is used
+    if (mod().tag_of(inst) == tag::str) { return {}; }
     values_.insert_or_assign(inst, TRY(analyze_inst(inst)));
     return {};
 }

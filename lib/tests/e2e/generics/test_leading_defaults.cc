@@ -295,4 +295,56 @@ TEST_CASE("A call that takes its defaults is a value like any other to what uses
                                                body)) == gives);
 }
 
+TEST_CASE("An `auto` with a default leaves those after it to the result") {
+    CHECK(helpers::compile_and_run(R"(
+        const Buf = fn(comptime n: usize, comptime T: type): type { return struct { d: [n]T }; };
+        const mk = fn(comptime n: auto = 4uz, comptime T: type = u8): Buf(n, T) {
+            return .{ .d = undefined };
+        };
+        const may = fn(comptime a: auto = 7i32, comptime T: type = u8): builtin.Option(T) {
+            return .some(@intCast(a));
+        };
+        pub const main = fn(): i32 {
+            let b: Buf(4, i64) = mk();
+            let x: builtin.Option(i64) = may();
+            return @as(i32, @intCast(@sizeOf(@TypeOf(b)))) + @as(i32, @intCast(x.unwrap()));
+        };
+    )") == 39);
+}
+
+TEST_CASE("A generic method takes the defaults its interface writes") {
+    CHECK(helpers::compile_and_run(R"(
+        const Sized = interface {
+            const D: type;
+            pub const size = fn(&self, comptime T: type = u16): i32;
+            pub const own = fn(&self, comptime T: type = D): i32;
+            pub const made = fn(&self, comptime T: type = u8): builtin.Option(T);
+            pub const like = fn(&self, x: auto, comptime T: type = @TypeOf(x), n: i32 = 2): i32;
+        };
+        const of = fn(comptime T: type): i32 { return @intCast(@sizeOf(T)); };
+        const S = struct { v: i32 };
+        impl Sized for S {
+            const D = u32;
+            pub const size = fn(&self, comptime T: type): i32 { return self.v * of(T); };
+            pub const own = fn(&self, comptime T: type): i32 { return self.v * of(T); };
+            pub const made = fn(&self, comptime T: type): builtin.Option(T) {
+                return .some(@intCast(self.v + of(T)));
+            };
+            pub const like = fn(&self, x: auto, comptime T: type, n: i32): i32 {
+                _ = &x;
+                return self.v * of(T) + n;
+            };
+        }
+        const via = fn(s: &impl Sized): i32 { return s.size(); };
+        pub const main = fn(): i32 {
+            let s: S = .{ .v = 1 };
+            let x: builtin.Option(i64) = s.made();
+            if (s.size() != 2 or s.size(u64) != 8 or via(&s) != 2) { return 1; }
+            if (s.own() != 4 or x.unwrap() != 9) { return 2; }
+            if (s.like(4i32) != 6 or s.like(4u8, u64, 1) != 9) { return 3; }
+            return 7;
+        };
+    )") == 7);
+}
+
 } // namespace ghoti::tests

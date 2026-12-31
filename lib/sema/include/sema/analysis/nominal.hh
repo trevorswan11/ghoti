@@ -238,6 +238,12 @@ struct interface_method {
     ast::access_level access{ast::access_level::EVERYWHERE};
 };
 
+// The method of an interface that an impl's own function of the same name meets
+struct promised_method {
+    gsl::not_null<nominal*> iface;
+    interface_method        method;
+};
+
 // A function an impl's target declares in its own body, which meets the interface's method
 struct body_method {
     gsl::not_null<nominal*> owner;

@@ -1506,6 +1506,11 @@ class analyzer {
     [[nodiscard]] auto default_of(analyzer&                sig,
                                   gsl::span<const inst_id> fallback,
                                   const source&            src) -> result<operand>;
+    // The default that the interface's method gives the parameter after those that `before` binds
+    [[nodiscard]] auto promised_default(const promised_method&   promised,
+                                        const generic_fn&        g,
+                                        gsl::span<const operand> before,
+                                        const source&            src) -> result<operand>;
     // Remembers that a default gave the parameter `param` the type `type`
     auto note_default(types::type&             type,
                       const unit&              owner,

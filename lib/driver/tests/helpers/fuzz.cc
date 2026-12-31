@@ -486,6 +486,8 @@ auto add_raw_string_seeds(std::vector<fuzz_case>&      programs,
                 }
                 source = std::move(undoubled);
             }
+            // One that is meant to run until it is cancelled only times out
+            if (source.contains("while (i < 4000000000)")) { continue; }
             programs.emplace_back<fuzz_case>({
                 .name   = fmt::format("{}{}_{}", prefix, stem, i),
                 .source = std::move(source),

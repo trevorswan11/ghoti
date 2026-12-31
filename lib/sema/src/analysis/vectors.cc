@@ -325,6 +325,17 @@ auto vectors::vector_binary(const binary_info& info,
     // A scalar takes the vector side's lanes
     const auto len{lhs_vec ? lhs_vec->len : rhs_vec->len};
     auto&      lane{lhs_vec ? lhs_vec->underlying : rhs_vec->underlying};
+    const bool applies{info.cls == op_class::SHIFT     ? is_int_like(lane)
+                       : info.cls == op_class::BITWISE ? is_int_like(lane) || is_bool(lane)
+                                                       : true};
+    if (!applies) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::OPERATOR_TYPE_MISMATCH,
+                               fmt::format("Lanes of type '{}' have no bits to {}",
+                                           ctx.type_display_name(lane),
+                                           info.cls == op_class::SHIFT ? "shift" : "combine"));
+    }
     const auto l{TRY(vector_operand(lhs, lane, len, src))};
     // A known vector is built before a runtime scalar is broadcast against it
     stdx::option<gir::value> built_l;

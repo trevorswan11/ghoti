@@ -2,10 +2,14 @@
 #include <string_view>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
+#include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
 
@@ -142,6 +146,18 @@ TEST_CASE("`@shuffle` rejects a mask entry past its operand") {
     )")};
     CHECK(run.codes() == std::vector{error::TYPE_MISMATCH});
     CHECK(run.codes().front() == sema::error::TYPE_MISMATCH);
+}
+
+TEST_CASE("Lanes with no bits take no bitwise operator") {
+    const auto op{GENERATE(as<std::string_view>{},
+                           "_ = v << 1;",
+                           "_ = v >> 1;",
+                           "_ = v & v;",
+                           "_ = v ^ v;",
+                           "let mut w = v; w <<= 1; _ = &w;")};
+    CAPTURE(op);
+    CHECK(helpers::raised(fmt::format("pub const f = fn(v: @Vector(4, f32)): void {{ {} }};\n", op),
+                          sema::error::OPERATOR_TYPE_MISMATCH));
 }
 
 } // namespace ghoti::tests
