@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 
 #include "helpers/analysis.hh"
+#include "helpers/analysis_run.hh"
 #include "helpers/common.hh"
 #include "helpers/sema.hh"
 #include "module/memory_loader.hh"
@@ -745,6 +746,50 @@ TEST_CASE(
     accepted("let mut s: S = .{ .now = .some(.some(1)) }; if (s.now) |&mut outer| { "
              "if (outer) |&mut inner| { inner = 5; _ = inner + 1; } }",
              NESTED);
+}
+
+TEST_CASE("What a method reaches by a borrow of a borrow is still what it was given") {
+    const auto reach{GENERATE("self.all.push(1);",
+                              "let h = &mut self.all; h.push(1);",
+                              "let s = &mut self.in; s.all.push(1);",
+                              "let s = &mut self.in; let h = &mut s.all; h.push(1);")};
+    CAPTURE(reach);
+    CHECK(raised(fmt::format(
+                     "const In = struct {{ all: Ints }}; const S = struct {{ all: Ints, in: In, "
+                     "pub const go = fn(&mut self): void {{ {} }}; }};",
+                     reach),
+                 "let mut s: S = .{ .all = .new(), .in = .{ .all = .new() } }; s.go();") ==
+          std::vector{error::UNMARKED_INVALIDATES});
+}
+
+TEST_CASE("A closure called through what holds it ends what was borrowed from its captures") {
+    constexpr std::string_view LIST{R"(
+        const List = struct {
+            items: ^mut i32,
+            @[invalidates] pub const clear = fn(&mut self): void { self.items = ^mut STORE; };
+            pub const at = fn(&self): &i32 { return @refFromPtr(self.items); };
+        };
+        let mut STORE: i32 = 5;
+        const Holds = fn(comptime F: type): type { return struct { f: F }; };
+        const Lent = fn(comptime F: type): type { return struct<'r> { f: &'r F }; };
+        const through = fn(h: &auto): void { h.f(); };
+        pub const main = fn(): i32 {
+            let mut l: List = .{ .items = ^mut STORE };
+            let clear = fn(): void |&mut l| { l.clear(); };
+    )"};
+    const auto call{GENERATE(as<std::string_view>{},
+                             "let g = &clear; g();",
+                             "let h: Holds(@TypeOf(clear)) = .{ .f = clear }; h.f();",
+                             "let h: Holds(@TypeOf(clear)) = .{ .f = clear }; let k = &h; k.f();",
+                             "let h: Lent(@TypeOf(clear)) = .{ .f = &clear }; h.f();",
+                             "let h: Holds(@TypeOf(clear)) = .{ .f = clear }; through(&h);")};
+    CAPTURE(call);
+    CHECK(helpers::raised(fmt::format("{}let first = l.at(); {} return *first; }};", LIST, call),
+                          error::BORROW_OUTLIVED));
+    CHECK(helpers::analyze_accepted(
+              fmt::format("{}{} let first = l.at(); return *first; }};", LIST, call))
+              .warnings()
+              .empty());
 }
 
 } // namespace ghoti::tests

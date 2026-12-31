@@ -5362,11 +5362,15 @@ class borrow_check {
     // Where the function called at `inst` is, which may be in a field of `callee`
     [[nodiscard]] auto callee_place(inst_id inst, ref callee, bool in_field)
         -> stdx::option<lent_place> {
-        auto base{place_of(callee)};
-        if (!in_field || !base) { return base; }
-        auto rec{a_.record(inst)};
-        rec.skip_ref();
-        return field_of(std::move(*base), rec.str_field());
+        auto at{place_of(callee)};
+        if (in_field && at) {
+            auto rec{a_.record(inst)};
+            rec.skip_ref();
+            at = field_of(std::move(*at), rec.str_field());
+        }
+        // One called through a reference is where that leads
+        while (at && at->type->get_kind() == types::type_kind::REFERENCE) { deref(*at); }
+        return at;
     }
 
     // Whether a function given a `type` gives back only what that led to, never changed or remade
@@ -5409,10 +5413,29 @@ class borrow_check {
         return stdx::none;
     }
 
+    // Whether the call at `inst` is of what a field holds, and not of a method
+    [[nodiscard]] auto calls_field(inst_id inst) const -> bool {
+        return mod_.tag_of(inst) == tag::field_call && !a_.receiver_uses_.contains(inst);
+    }
+
+    // The type of what the call at `inst` runs, and the loans that has in each of its slots
+    struct called_value {
+        stdx::option<const types::type&> type{};
+        slot_loans                       loans{};
+    };
+    [[nodiscard]] auto closure_called(inst_id inst, ref callee) -> called_value {
+        const auto held{calls_field(inst) ? callee_place(inst, callee, true) : stdx::none};
+        if (held && !held->raw && held->type->get_kind() == types::type_kind::CLOSURE) {
+            return {.type = *held->type, .loans = loans_at(*held)};
+        }
+        return {.type = type_of(callee), .loans = loans_of(callee)};
+    }
+
     // What the function called at `inst` holds, which may be a field of `callee`
     [[nodiscard]] auto callee_loans(inst_id inst, ref callee, bool in_field) -> slot_loans {
-        if (in_field) {
-            const auto at{callee_place(inst, callee, true)};
+        const auto type{type_of(callee)};
+        if (in_field || (type && type->get_kind() == types::type_kind::REFERENCE)) {
+            const auto at{callee_place(inst, callee, in_field)};
             if (at && !at->raw && !types::pointee_of(*at->type)) { return loans_at(*at); }
         }
         return loans_of(callee);
@@ -5563,10 +5586,10 @@ class borrow_check {
             }
         }
 
-        if (const auto type{type_of(callee)}) {
+        if (const auto run{closure_called(inst, callee)}; run.type) {
             // What its body goes on lending is lent only once it was called
-            touch_captured(inst, *type, loans_of(callee));
-            run_closure(inst, *type, loans_of(callee), false);
+            touch_captured(inst, *run.type, run.loans);
+            run_closure(inst, *run.type, run.loans, false);
         }
         for (const auto arg : written) {
             if (const auto type{type_of(arg)}) { run_closure(inst, *type, loans_of(arg), true); }
@@ -5583,8 +5606,8 @@ class borrow_check {
         if (called && sig && !packed && called.get() == target_of(inst)) {
             const auto fixed{std::min(fixed_params(*called), sig->params.size())};
             while (args.size() < fixed) {
-                args.emplace_back<argument>({
-                    .loans = slot_loans(sig->params[args.size()].slots.size()), .written = {}});
+                args.emplace_back<argument>(
+                    {.loans = slot_loans(sig->params[args.size()].slots.size()), .written = {}});
             }
         }
         if (fn && sig && !packed) { gather_packs(*fn, args); }
@@ -6482,14 +6505,25 @@ class borrow_check {
         }
     }
 
+    // What `type` leads to through every reference around it, and how many those are
+    [[nodiscard]] static auto behind_references(const types::type& type)
+        -> std::pair<gsl::not_null<const types::type*>, usize> {
+        gsl::not_null<const types::type*> own{&type};
+        usize                             count{0};
+        while (const auto reached{types::pointee_of(*own)}) {
+            own = reached.raw();
+            ++count;
+        }
+        return {own, count};
+    }
+
     // A call of a closure uses what it captured by reference
     auto touch_captured(inst_id at, const types::type& type, const slot_loans& loans) -> void {
         if (state_.lent.empty()) { return; }
-        const auto  reached{types::pointee_of(type)};
-        const auto& own{reached ? *reached : type};
-        const auto  closure{own.get_data().as_opt<types::closure_t>()};
+        const auto [own, behind]{behind_references(type)};
+        const auto closure{own->get_data().as_opt<types::closure_t>()};
         if (!closure) { return; }
-        usize first{reached ? 1UZ : 0UZ};
+        usize first{behind};
         for (const auto& capture : closure->captures) {
             const bool writes{capture.mode == types::capture_mode::MUT_REF};
             if ((writes || capture.mode == types::capture_mode::REF) && first < loans.size()) {
@@ -6601,9 +6635,10 @@ class borrow_check {
                           const comp::signature_regions& sig,
                           const body_borrows&            known,
                           const std::vector<argument>&   args) -> void {
-        const auto type{type_of(callee)};
-        if (!type || known.kept.empty()) { return; }
-        const auto captures{captured_loans(*type, loans_of(callee))};
+        if (known.kept.empty()) { return; }
+        const auto run{closure_called(inst, callee)};
+        if (!run.type) { return; }
+        const auto captures{captured_loans(*run.type, run.loans)};
         for (const auto& [slot, region] : known.kept) {
             loan_set given;
             for (usize i{0}; i < args.size() && i < sig.params.size(); ++i) {
@@ -6634,13 +6669,12 @@ class borrow_check {
     captured_slots(const types::type& type, const slot_loans& loans, bool writable = false)
         -> ankerl::unordered_dense::map<u32, slot_loans> {
         ankerl::unordered_dense::map<u32, slot_loans> out;
-        const auto                                    reached{types::pointee_of(type)};
-        const auto&                                   own{reached ? *reached : type};
-        const auto                                    closure{closure_in(own)};
-        const auto fn{closure ? a_.comp_.closure_body(own) : stdx::none};
+        const auto [own, behind]{behind_references(type)};
+        const auto closure{closure_in(*own)};
+        const auto fn{closure ? a_.comp_.closure_body(*own) : stdx::none};
         if (!fn || !fn->env) { return out; }
         const auto known{a_.comp_.borrows_of(*fn)};
-        usize      first{reached ? 1UZ : 0UZ};
+        usize      first{behind};
         for (u32 i{0}; i < closure->captures.size(); ++i) {
             const auto& capture{closure->captures[i]};
             const auto  slot{std::ranges::find(fn->env->fields, stdx::option<u32>{i})};
@@ -7611,10 +7645,9 @@ class borrow_check {
     // A closure's signature says nothing of its captures, so any call its body makes on one counts
     auto run_closure(inst_id at, const types::type& type, const slot_loans& loans, bool is_given)
         -> void {
-        const auto  reached{types::pointee_of(type)};
-        const auto& own{reached ? *reached : type};
-        const auto  closure{own.get_data().as_opt<types::closure_t>()};
-        const auto  fn{closure ? a_.comp_.closure_body(own) : stdx::none};
+        const auto [own, behind]{behind_references(type)};
+        const auto closure{own->get_data().as_opt<types::closure_t>()};
+        const auto fn{closure ? a_.comp_.closure_body(*own) : stdx::none};
         if (!fn || !fn->env) { return; }
         // One that is only handed on may not have been asked for yet
         if (!fn->generator && is_given && !loans.empty()) { a_.comp_.request_body(*fn); }
@@ -8178,7 +8211,7 @@ class borrow_check {
         deferred_call made{.fn       = &called,
                            .sig      = &sig,
                            .args     = args,
-                           .captured = called.env ? captured_by(callee) : capture_loans{},
+                           .captured = called.env ? captured_by(inst, callee) : capture_loans{},
                            .at       = inst,
                            .frame    = frame};
         if (known == deferred_.end()) {
@@ -8400,7 +8433,8 @@ class borrow_check {
         const auto lends{[&](const slot_loans& loans) {
             return std::ranges::any_of(all_of(loans), [&](u32 id) { return !loans_[id].contents; });
         }};
-        const bool captures{called.env && callee && lends(loans_of(*callee))};
+        const bool captures{called.env && callee &&
+                            lends(callee_loans(at, *callee, calls_field(at)))};
         if (called.generator || a_.comp_.in_body_of(called) ||
             (!captures && std::ranges::none_of(args, lends, &argument::loans)) ||
             !a_.comp_.settle_body(called)) {
@@ -8411,7 +8445,7 @@ class borrow_check {
 
         // Settling another body may move what this one found
         const auto leads{found->leads};
-        const auto captured{captures ? captured_by(*callee) : capture_loans{}};
+        const auto captured{captures ? captured_by(at, *callee) : capture_loans{}};
         for (const auto& one : leads) {
             if (one.into || one.slot >= result.size()) { continue; }
             const auto inside{behind(at, led_from(one, args, captured))};
@@ -8450,9 +8484,9 @@ class borrow_check {
         return borrows;
     }
 
-    [[nodiscard]] auto captured_by(ref callee) -> capture_loans {
-        const auto closure{type_of(callee)};
-        return closure ? captured_slots(*closure, loans_of(callee)) : capture_loans{};
+    [[nodiscard]] auto captured_by(inst_id inst, ref callee) -> capture_loans {
+        const auto run{closure_called(inst, callee)};
+        return run.type ? captured_slots(*run.type, run.loans) : capture_loans{};
     }
 
     // Has the arguments hold what a call stored in them

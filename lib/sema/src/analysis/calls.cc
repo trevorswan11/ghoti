@@ -223,6 +223,9 @@ auto calls::call_expanding(const operand&       callee,
     if (function) { return call_expanded(*function->fn, std::move(values), src, callee_src); }
 
     if (const auto held{TRY(held_callable(callee, src))}) {
+        if (!a_.type_of(*held).get_data().is<types::function>()) {
+            return call_expanding(*held, args, pack_mask, src, callee_src);
+        }
         return call_value(TRY(a_.as_runtime(*held, src)),
                           a_.type_of(*held).get_data().as<types::function>(),
                           values,
@@ -252,11 +255,21 @@ auto calls::held_callable(const operand& callee, const source& src)
     if (type.get_kind() != types::type_kind::REFERENCE && !types::is_fn_slot_pointer(type)) {
         return stdx::option<operand>{};
     }
-    const auto& held{*types::pointee_of(type)};
-    if (held.get_kind() != types::type_kind::FUNCTION || held.is_generic_value()) {
+    auto&      held{*types::pointee_of(type)};
+    const bool closure{a_.comp_.closure_body(held) || a_.comp_.closure_generic(held)};
+    // A reference to a reference is read once for each
+    const bool nested{type.get_kind() == types::type_kind::REFERENCE &&
+                      held.get_kind() == types::type_kind::REFERENCE};
+    if (!closure && !nested &&
+        (held.get_kind() != types::type_kind::FUNCTION || held.is_generic_value())) {
         return stdx::option<operand>{};
     }
     if (a_.is_comptime()) { return a_.comptime_deref(callee, src); }
+    // A closure is called through where it is, never through a copy of what it captured
+    if (closure) {
+        const auto at{TRY(a_.pointer_place(callee, src))};
+        return stdx::option<operand>{slot_value{.address = at.address, .type = &held}};
+    }
     return stdx::option<operand>{operand{a_.load(TRY(a_.pointer_place(callee, src)))}};
 }
 

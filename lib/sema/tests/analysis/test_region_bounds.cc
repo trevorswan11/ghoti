@@ -573,4 +573,21 @@ pub const main = fn(): i32 { let g: fn(r: &Row): &Row = same; return run(g, &.{ 
               .empty());
 }
 
+TEST_CASE("A closure called through a reference is borrowed from as one called by name") {
+    const auto [body, gone]{GENERATE(table<std::string_view, bool>({
+        {"let g = blk: { let v = 2i32; let c = fn(x: i32): i32 |v| { return x + v; }; "
+         "break :blk &c; }; return g(5);",
+         true},
+        {"let r = blk: { let n = 5i32; let c = fn(): &i32 |n| { return &n; }; let g = &c; "
+         "break :blk g(); }; return *r;",
+         true},
+        // What it captured by reference outlives the closure itself
+        {"let n = 5i32; let r = blk: { let c = fn(): &i32 |&n| { return &n; }; let g = &c; "
+         "break :blk g(); }; return *r;",
+         false},
+    }))};
+    CAPTURE(body);
+    CHECK(raised(fmt::format("pub const main = fn(): i32 {{ {} }};\n", body)).empty() != gone);
+}
+
 } // namespace ghoti::tests
