@@ -275,6 +275,114 @@ auto analyzer::global_symbol(decl_id decl, const source& src) -> result<std::str
     return comp::decls{comp_}.symbol_for(u_, decl, src, false);
 }
 
+auto analyzer::receiver_value(types::type& self_type, ref object_ref, const source& src)
+    -> result<operand> {
+    // A receiver named as a place or a mutable global is read from where it lives
+    const auto object{TRY(resolve(object_ref, src))};
+    const auto global{object.as_opt<global_ref>()};
+    if (is_comptime() && (object.is<place>() || global)) { return comp_.needs_runtime(u_, src); }
+
+    auto value{TRY([&] -> result<operand> {
+        if (const auto p{object.as_opt<place>()}) { return operand{TRY(read(*p, src))}; }
+        if (global) {
+            TRY(require_runtime(src));
+            const auto at{global_place(global->symbol, *global->type, true)};
+            return operand{TRY(read(at, src))};
+        }
+        return resolve_value(object_ref, src);
+    }())};
+
+    // A pointer to the receiver is read through, as a field of it is
+    while (!types::is_same_unqualified(type_of(value), self_type) &&
+           type_of(value).get_data().is<types::pointer>()) {
+        value = TRY(read_through_pointer(value, src));
+    }
+    return value;
+}
+
+auto analyzer::may_change(gsl::span<const inst_id> args) const -> bool {
+    return std::ranges::any_of(args, [&](inst_id inst) {
+        switch (mod().tag_of(inst)) {
+        case tag::call:
+        case tag::field_call:
+        case tag::store:
+        case tag::builtin:
+        case tag::await_future: return true;
+        default:                break;
+        }
+        bool nested{false};
+        uir::each_operand(
+            mod(), inst, [](ref) {}, [&](auto body) { nested = nested || may_change(body); });
+        return nested;
+    });
+}
+
+auto analyzer::arguments_of(gsl::span<const inst_id> before, stdx::option<inst_id> first)
+    -> gsl::span<const inst_id> {
+    // The first one written may lie in a body of its own, as the arms of an `if` do
+    const auto at{first ? std::ranges::find_if(before, [&](inst_id inst) { return inst >= *first; })
+                        : before.end()};
+    return before.subspan(static_cast<usize>(at - before.begin()));
+}
+
+auto analyzer::note_receiver_reads(gsl::span<const inst_id> body) -> void {
+    if (body.empty() || !read_bodies_.insert(body.front()).second) { return; }
+    for (usize i{0}; i < body.size(); ++i) {
+        if (mod().tag_of(body[i]) != tag::field_call) { continue; }
+        auto rec{record(body[i])};
+        rec.skip_ref().skip_str().skip_u32().skip_ref().skip_refs();
+        DISCARD(rec.words_field());
+        const auto args{arguments_of(body.first(i), rec.inst_field())};
+        if (may_change(args)) { receiver_reads_.insert_or_assign(args.front(), body[i]); }
+    }
+}
+
+auto analyzer::read_receiver_first(inst_id call, inst_id first) -> void {
+    early_receivers_.erase(call);
+    auto        rec{record(call)};
+    const auto  object_ref{*rec.ref_field()};
+    const auto  name{rec.str_field()};
+    const auto& src{src_of(call)};
+    const auto  object_inst{as_inst(object_ref)};
+    if (!object_inst || !values_.contains(*object_inst)) { return; }
+
+    const auto object{resolve(object_ref, src)};
+    // Compile time can't read what only the running program has
+    if (!object || (is_comptime() && (object->is<place>() || object->is<global_ref>()))) { return; }
+    const auto owner{receiver_type(*object)};
+    // One that is handed on is taken by the call itself
+    if (!owner || types::is_move_only(comp_.ctx().move_only_types, *owner)) { return; }
+
+    // Whatever this can't tell is reported by the call
+    const auto before{comp_.speculate()};
+    const auto how{[&] -> result<stdx::option<modifier>> {
+        const auto member{TRY([&] -> result<operand> {
+            comp::impls impls{comp_};
+            if (TRY(impls.has_own(u_, *owner, name))) { return member_of(*owner, name, src); }
+            for (const auto applied : TRY(impls.impls_seen_from(u_, *owner, name))) {
+                if (!applied->interface) { continue; }
+                return interface_member_of(*owner, *applied->interface, name, src);
+            }
+            return stdx::err{stop::POISON};
+        }())};
+        if (const auto fn{member.as_opt<function_ref>()}) { return fn->fn->self_modifier; }
+        const auto generic{member.as_opt<generic_ref>()};
+        return generic ? self_modifier_of(*generic->fn->owner, generic->fn->func)
+                       : stdx::option<modifier>{};
+    }()};
+    if (!how) { return comp_.abandon(before); }
+    if (*how != modifier::VALUE) { return; }
+
+    const auto value{[&] -> result<operand> {
+        return read_through_reference(TRY(receiver_value(*owner, object_ref, src)), src);
+    }()};
+    if (!value || !types::is_same_unqualified(type_of(*value), *owner)) {
+        return comp_.abandon(before);
+    }
+    early_receivers_.insert_or_assign(
+        call, early_receiver{.value = *value, .first = first, .at_comptime = is_comptime()});
+}
+
 auto analyzer::receiver(modifier how, types::type& self_type, ref object_ref, const source& src)
     -> result<receiver_arg> {
     if (calling_) { receiver_uses_.insert_or_assign(*calling_, how); }
@@ -284,29 +392,12 @@ auto analyzer::receiver(modifier how, types::type& self_type, ref object_ref, co
         note_moved(object_ref);
         const auto restore{gsl::finally([&] { moving_ = outer; })};
 
-        // A receiver named as a place or a mutable global is read from where it lives
-        const auto object{TRY(resolve(object_ref, src))};
-        const auto global{object.as_opt<global_ref>()};
-        if (is_comptime() && (object.is<place>() || global)) {
-            return comp_.needs_runtime(u_, src);
+        const auto early{calling_ ? early_receivers_.find(*calling_) : early_receivers_.end()};
+        if (early != early_receivers_.end() && early->second.at_comptime == is_comptime()) {
+            return receiver_arg{.value = early->second.value, .mut = types::mut::CONSTANT};
         }
-
-        auto value{TRY([&] -> result<operand> {
-            if (const auto p{object.as_opt<place>()}) { return operand{TRY(read(*p, src))}; }
-            if (global) {
-                TRY(require_runtime(src));
-                const auto at{global_place(global->symbol, *global->type, true)};
-                return operand{TRY(read(at, src))};
-            }
-            return resolve_value(object_ref, src);
-        }())};
-
-        // A pointer to the receiver is read through, as a field of it is
-        while (!types::is_same_unqualified(type_of(value), self_type) &&
-               type_of(value).get_data().is<types::pointer>()) {
-            value = TRY(read_through_pointer(value, src));
-        }
-        return receiver_arg{.value = value, .mut = types::mut::CONSTANT};
+        return receiver_arg{.value = TRY(receiver_value(self_type, object_ref, src)),
+                            .mut   = types::mut::CONSTANT};
     }
 
     // A pointer to a pointer to the receiver is read through to the one that points at it

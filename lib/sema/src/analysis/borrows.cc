@@ -449,6 +449,11 @@ class borrow_check {
     auto run(gsl::span<const inst_id> body) -> void {
         path_state in;
         receive(in);
+        {
+            ankerl::unordered_dense::map<inst_id, std::pair<usize, usize>> made;
+            std::vector<std::pair<inst_id, usize>>                         open;
+            note_uses(body, made, open);
+        }
         if (auto end{walk(body, std::move(in)).state}) {
             state_ = std::move(*end);
             if (!body.empty()) { note_verdict(body.back(), {}); }
@@ -2069,10 +2074,8 @@ class borrow_check {
         state_ = std::move(*in);
         open_.emplace_back(body);
         const auto close{gsl::finally([&] { open_.pop_back(); })};
-        for (const auto inst : body) {
-            if (mod_.tag_of(inst) != tag::store) { continue; }
-            if (const auto item{item_stored_to(inst)}) { stored_to_.insert(*item); }
-        }
+        const auto waiting{waiting_.size()};
+        const auto forget{gsl::finally([&] { waiting_.resize(waiting); })};
         for (usize i{0}; i < body.size(); ++i) {
             const auto inst{body[i]};
             const auto t{mod_.tag_of(inst)};
@@ -2092,8 +2095,14 @@ class borrow_check {
             // Sema stops at what nothing reaches, such as code after a call that never returns
             if (!a_.values_.contains(inst)) { return {}; }
             next_ = i + 1 < body.size() ? stdx::option<inst_id>{body[i + 1]} : stdx::none;
+            if (const auto call{a_.receiver_reads_.find(inst)}; call != a_.receiver_reads_.end()) {
+                read_receiver(call->second);
+            }
+            use_waiting(inst);
             if (!step(inst, t) || a_.path_ends_.contains(inst)) { return {}; }
             judge(inst, t);
+            use_waiting(inst, true);
+            wait_for_use(inst, t);
         }
         end_scope(body);
         return {.state = std::move(state_)};
@@ -2154,12 +2163,6 @@ class borrow_check {
             if (t == tag::elem_ptr) { run_view(inst, *a_.record(inst).ref_field()); }
             if (const auto p{place_of(inst_ref(inst))}) {
                 use_way(inst, *p);
-                // What is stored there is worked out next, and may move what it lies in
-                if (stored_to_.contains(inst)) {
-                    auto way{lend(*p, inst, 0)};
-                    for (const auto& borrow : p->via) { add_loans(way, borrow); }
-                    state_.held.insert_or_assign(inst, slot_loans{std::move(way)});
-                }
             }
             return true;
         case tag::move: {
@@ -2836,6 +2839,9 @@ class borrow_check {
         const auto to{std::ranges::find(targets_, target, &jump_target::inst)};
         const auto from{to == targets_.end() ? 0UZ : to->open};
         for (usize i{from}; i < open_.size(); ++i) { end_scope(open_[i]); }
+        for (const auto& [waits, depth] : waiting_) {
+            if (depth > from) { state_.held.erase(waits); }
+        }
         auto&      arrived{jumps[target]};
         flow_state from_here{std::move(state_)};
         settle(from_here, value);
@@ -3315,23 +3321,7 @@ class borrow_check {
         }
     }
 
-    // The item of a slice or a list that the store at `at` writes to, or to a part of
-    [[nodiscard]] auto item_stored_to(inst_id at) const -> stdx::option<inst_id> {
-        auto into{as_inst(mod_.data_of(at).bin.lhs)};
-        while (into && mod_.tag_of(*into) == tag::field_ptr) {
-            into = as_inst(*a_.record(*into).ref_field());
-        }
-        return into && mod_.tag_of(*into) == tag::elem_ptr ? into : stdx::none;
-    }
-
     auto store(inst_id at, ref lhs, ref rhs) -> void {
-        if (const auto item{item_stored_to(at)}) {
-            if (const auto held{state_.held.find(*item)}; held != state_.held.end()) {
-                const auto loans{held->second};
-                state_.held.erase(*item);
-                use(at, loans);
-            }
-        }
         auto p{place_of(lhs)};
         if (!p) {
             DISCARD(use_value(at, rhs));
@@ -3668,7 +3658,9 @@ class borrow_check {
                 const bool writes{!p->type->is_constant()};
                 if (const auto element{element_of(*p)}) { touch(call, *element, writes); }
             }
-            return {.loans = use_value(call, r), .at = p};
+            // What a view gives is copied from, and isn't what the copy holds
+            return {.loans = by_value && p ? use_place_value(call, *p) : use_value(call, r),
+                    .at    = p};
         }
         // `p.method()` lends what the pointer points to
         if (index == 0 && p->type->get_kind() == types::type_kind::POINTER) { deref(*p); }
@@ -3698,6 +3690,135 @@ class borrow_check {
                 filled.loans.assign(sig.params[args.size()].slots.size(), all);
             }
             args.emplace_back(std::move(filled));
+        }
+    }
+
+    // Whether the receiver of `call` was copied before its arguments ran
+    [[nodiscard]] auto is_copied(inst_id call) const -> bool {
+        const auto how{a_.receiver_uses_.find(call)};
+        return a_.early_receivers_.contains(call) && how != a_.receiver_uses_.end() &&
+               how->second == modifier::VALUE;
+    }
+
+    // Reads the receiver of `call` where it was copied, which its value waits from
+    auto read_receiver(inst_id call) -> void {
+        if (!is_copied(call)) { return; }
+        auto copy{argument_of(call, *a_.record(call).ref_field(), 0, false, true)};
+        state_.held.insert_or_assign(call, copy.loans);
+        waiting_.emplace_back(call, open_.size());
+        copied_.insert_or_assign(call, std::move(copy));
+    }
+
+    // Finds where each value made in `body` is used last, by what `open` lists of each body around
+    auto note_uses(gsl::span<const inst_id>                                        body,
+                   ankerl::unordered_dense::map<inst_id, std::pair<usize, usize>>& made,
+                   std::vector<std::pair<inst_id, usize>>&                         open) -> void {
+        const auto depth{open.size()};
+        open.emplace_back(inst_id{}, 0UZ);
+        // How many instructions so far may end a borrow
+        usize ran{0};
+        for (const auto inst : body) {
+            const auto t{mod_.tag_of(inst)};
+            open[depth] = {inst, ran};
+            if (is_nested(t)) { continue; }
+            const bool drops{t == tag::drops || t == tag::drop_temps || t == tag::discard};
+            bool       nests{false};
+            each_operand(
+                inst,
+                [&](ref r) {
+                    const auto from{as_inst(r)};
+                    const auto at{from && !drops ? made.find(*from) : made.end()};
+                    if (at == made.end()) { return; }
+                    const auto [in, before]{at->second};
+                    const auto [user, now]{open[in]};
+                    // One in a body around is used by whatever holds this one
+                    if (now == before && in == depth) { return; }
+                    last_uses_.insert_or_assign(*from, user);
+                    if (in == depth) {
+                        used_inside_.erase(*from);
+                    } else {
+                        used_inside_.insert(*from);
+                    }
+                },
+                [&](gsl::span<const inst_id> nested) {
+                    nests = true;
+                    note_uses(nested, made, open);
+                });
+            if (nests || may_end(t)) { ++ran; }
+            made.insert_or_assign(inst, std::pair{depth, ran});
+        }
+        open.pop_back();
+    }
+    [[nodiscard]] static constexpr auto may_end(tag t) noexcept -> bool {
+        switch (t) {
+        case tag::call:
+        case tag::field_call:
+        case tag::await_future:
+        case tag::store:
+        case tag::move:
+        case tag::builtin:
+        case tag::drops:
+        case tag::drop_temps:   return true;
+        default:                return false;
+        }
+    }
+
+    // What the address of the place `inst` names goes through, or none where it is only read
+    [[nodiscard]] auto way_to(inst_id inst, tag t, inst_id user) -> stdx::option<loan_set> {
+        const bool reads{t == tag::load || t == tag::field_val || t == tag::elem_val ||
+                         (t == tag::deref && !mod_.data_of(inst).un.aux)};
+        if (reads && !a_.borrowed_args_.contains(analyzer::borrowed_key(user, inst_ref(inst)))) {
+            return stdx::none;
+        }
+        if (!reads && t != tag::field_ptr && t != tag::elem_ptr && t != tag::deref) {
+            return stdx::none;
+        }
+        const auto p{place_of(inst_ref(inst))};
+        if (!p) { return stdx::none; }
+        auto way{lend(*p, inst, 0)};
+        for (const auto& borrow : p->via) { add_loans(way, borrow); }
+        return way;
+    }
+
+    // Has what `inst` made count as held until its last use, as what runs until then may end it
+    auto wait_for_use(inst_id inst, tag t) -> void {
+        const auto last{last_uses_.find(inst)};
+        if (last == last_uses_.end() || is_local(t) || is_copied(last->second)) { return; }
+        const auto way{way_to(inst, t, last->second)};
+        const auto made{made_.find(inst)};
+        auto       held{way ? slot_loans{*way} : made != made_.end() ? made->second : slot_loans{}};
+        if (all_of(held).empty()) { return; }
+        state_.held.insert_or_assign(inst, std::move(held));
+        waiting_.emplace_back(inst, open_.size());
+        if (way) { ways_.insert(inst); }
+        auto& ending{ends_waiting_[last->second]};
+        if (!std::ranges::contains(ending, inst)) { ending.emplace_back(inst); }
+    }
+
+    // Stops holding what `inst` is the last to use, and uses each place it goes to
+    auto use_waiting(inst_id inst, bool after = false) -> void {
+        const auto finish{[&](inst_id value) -> stdx::option<slot_loans> {
+            const auto held{state_.held.find(value)};
+            if (held == state_.held.end()) { return stdx::none; }
+            auto loans{std::move(held->second)};
+            state_.held.erase(value);
+            std::erase_if(waiting_, [&](const auto& one) { return one.first == value; });
+            return loans;
+        }};
+        if (!after && is_copied(inst)) {
+            if (const auto loans{finish(inst)}) { use(inst, *loans); }
+        }
+        const auto ending{ends_waiting_.find(inst)};
+        if (ending == ends_waiting_.end()) { return; }
+        for (const auto value : ending->second) {
+            if (used_inside_.contains(value) != after) { continue; }
+            auto loans{finish(value)};
+            if (!loans) { continue; }
+            if (ways_.contains(value)) {
+                use(inst, *loans);
+            } else {
+                made_.insert_or_assign(value, std::move(*loans));
+            }
         }
     }
 
@@ -3750,6 +3871,10 @@ class borrow_check {
         const auto            receiver{a_.receiver_uses_.find(inst)};
         const bool            has_receiver{method && receiver != a_.receiver_uses_.end()};
         const auto            add_receiver{[&](ref object) {
+            if (const auto copy{copied_.find(inst)}; copy != copied_.end()) {
+                args.emplace_back(copy->second);
+                return;
+            }
             const auto how{receiver->second};
             args.emplace_back(argument_of(
                 inst, object, 0, borrows(how), how == modifier::VALUE, how == modifier::REF));
@@ -6411,8 +6536,17 @@ class borrow_check {
     // The value that a `?` found to be a failure, and what it borrows
     stdx::option<ref> propagating_;
     slot_loans        propagated_;
-    // The items that a store writes to, which stay borrowed until it does
-    ankerl::unordered_dense::set<inst_id> stored_to_;
+    // The last instruction that uses each value in the body that makes it, where more runs between
+    ankerl::unordered_dense::map<inst_id, inst_id>              last_uses_;
+    ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> ends_waiting_;
+    // The values that wait for their use on the way here, and in how many bodies each was made
+    std::vector<std::pair<inst_id, usize>> waiting_;
+    // Those whose last use lies in a body that the instruction using them holds
+    ankerl::unordered_dense::set<inst_id> used_inside_;
+    // Those of them that are places, whose address is what is used
+    ankerl::unordered_dense::set<inst_id> ways_;
+    // The receivers that were copied before the arguments of their calls ran
+    ankerl::unordered_dense::map<inst_id, argument> copied_;
     // The local being dropped, whose drop is what uses a borrow then
     stdx::option<inst_id> dropping_;
     // What a `ret` gives that was read before the drops on the way there
