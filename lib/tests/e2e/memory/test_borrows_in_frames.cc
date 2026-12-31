@@ -1,0 +1,203 @@
+#include <string>
+#include <string_view>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
+#include <stdx/types.hh>
+
+#include "helpers/codegen.hh"
+#include "helpers/sema.hh"
+#include "module/sema/error.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+// What gives out of a buffer, or holds on to it, only as it is run
+constexpr std::string_view FRAMES{R"(
+    const Buf = struct {
+        p: ^mut i32,
+        n: i32,
+        @[invalidates] pub const grow = fn(&mut self): void { self.n += 1; self.items()[0] = self.n; };
+        pub const items = fn(&mut? self): []mut? i32 { return @sliceFromPtr(self.p, 2); };
+    };
+    const W = struct<'r> {
+        b: &'r mut Buf,
+        pub const grow = fn(&mut self): void { self.b.grow(); };
+    };
+    const Reader = struct<'r> {
+        b: &'r mut Buf,
+        cur: []'r i32,
+        pub const fill = async fn(&mut self): void { self.b.grow(); self.cur = self.b.items(); };
+        pub const grow = async fn(&mut self): void { self.b.grow(); };
+    };
+    const wake = fn(_: ^mut opaque, _: usize): void {};
+    const run = fn(f: auto): @TypeOf(f).Output {
+        let mut running = move f;
+        let mut cx: builtin.Context = .{ .waker = .{ .ctx = @ptrCast(^mut opaque, ^mut running), .wake_fn = wake } };
+        loop { match (running.poll(&mut cx)) { .ready(|out|) => return out, .pending => {} } }
+    };
+    const first = async fn(b: &Buf): &i32 { return &b.items()[0]; };
+    const held = async fn(w: &W): &i32 { return &w.b.items()[0]; };
+    const value = async fn(b: &Buf): i32 { return b.items()[0]; };
+    const outer = async fn(w: &W): &i32 { return held(w).await; };
+    const made = fn(w: &W): impl builtin.Future(Output = &i32) { return held(w); };
+    const refs = gen fn(b: &Buf): &i32 { yield &b.items()[0]; yield &b.items()[1]; };
+    const under = gen fn(w: &W): &i32 { yield &w.b.items()[0]; yield &w.b.items()[1]; };
+    // Holds what it walks from one item to the next, or only a borrow of the buffer
+    const walks = gen fn(b: &Buf): i32 { for (b.items()) |x| { yield x; } };
+    const walked = gen fn(w: &W): i32 { for (w.b.items()) |x| { yield x; } };
+    const reads = gen fn(b: &Buf): i32 { for (0..2) |i| { yield b.items()[i]; } };
+    const looks = gen fn(w: &W): i32 { for (0..2) |i| { yield w.b.items()[i]; } };
+    const grows = gen fn(@[invalidates] b: &mut Buf): i32 {
+        for (0..3) |_| { b.grow(); let s = b.items(); yield s[0]; b.n += s[1]; }
+    };
+)"};
+
+[[nodiscard]] auto program(std::string_view body) -> std::string {
+    return fmt::format(R"({}
+        pub const main = fn(): i32 {{
+            let mut xs = [_]i32{{ 1, 2 }};
+            let mut b: Buf = .{{ .p = ^mut xs[0], .n = 5 }};
+            let mut w: W = .{{ .b = &mut b }};
+            _ = &mut w;
+            {}
+        }};
+    )",
+                       FRAMES,
+                       body);
+}
+
+} // namespace
+
+TEST_CASE("What a frame gives ends with the memory it lies in (#1804)") {
+    const std::string_view taken{GENERATE("let kept = run(first(&b));",
+                                          "let kept = run(held(&w));",
+                                          "let kept = run(outer(&w));",
+                                          "let kept = run(made(&w));",
+                                          "let mut g = refs(&b); let kept = g.next()!;",
+                                          "let mut g = under(&w); let kept = g.next()!;")};
+    const std::string_view changed{
+        GENERATE("b.grow();", "w.grow();", "if (b.n == 5) { b.grow(); }")};
+    CAPTURE(taken, changed);
+    CHECK(helpers::raised(program(fmt::format("{} {} return *kept;", taken, changed)),
+                          sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(
+              program(fmt::format("{} let n = *kept; {} return n;", taken, changed))) == 1);
+}
+
+TEST_CASE("What a frame holds as it waits ends with the memory it lies in") {
+    const std::string_view given{GENERATE("walks(&b)", "walked(&w)")};
+    CAPTURE(given);
+    CHECK(helpers::raised(
+        program(fmt::format("let mut g = {}; _ = g.next(); b.grow(); return g.next()!;", given)),
+        sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::raised(
+        program(fmt::format("for ({}) |x| {{ b.grow(); _ = x; }} return 0;", given)),
+        sema::error::BORROW_OUTLIVED));
+    // Nothing is held before it is first run
+    CHECK(helpers::compile_and_run(program(fmt::format(
+              "let mut g = {}; b.grow(); return g.next()! * 10 + g.next()!;", given))) == 62);
+}
+
+TEST_CASE("A frame that holds nothing of a buffer asks nothing of it") {
+    const auto [body, wanted]{GENERATE(table<std::string_view, u32>({
+        {"let mut g = reads(&b); _ = g.next(); b.grow(); return g.next()!;", 2},
+        {"let mut g = looks(&w); _ = g.next(); w.grow(); return g.next()!;", 2},
+        {"let mut n: i32 = 0; for (reads(&b)) |x| { b.grow(); n += x; } return n;", 3},
+        {"let f = value(&b); b.grow(); return run(move f);", 6},
+        {"let f = first(&b); b.grow(); return *run(move f);", 6},
+        {"let n = run(value(&b)); b.grow(); return n;", 1},
+        // What it changes itself is its own to hold
+        {"let mut g = grows(&mut b); _ = g.next(); _ = g.next(); return g.next()!;", 12},
+        {"let mut n: i32 = 0; for (grows(&mut b)) |x| { n = x; } return n;", 12},
+        {"let mut g = refs(&b); let n = *g.next()!; b.grow(); return n + *g.next()!;", 3},
+    }))};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(program(body)) == wanted);
+}
+
+TEST_CASE("What an async method leaves in its struct is known once it ran") {
+    const auto             with{[](std::string_view body) {
+        return program(
+            fmt::format("let mut r: Reader = .{{ .b = &mut b, .cur = xs[0..0] }}; {}", body));
+    }};
+    const std::string_view bad{
+        GENERATE("run(r.fill()); b.grow(); return r.cur[0];",
+                 "run(r.fill()); run(r.grow()); return r.cur[0];",
+                 "run(r.fill()); let c = r.cur; run(r.fill()); return c[0];")};
+    CAPTURE(bad);
+    CHECK(helpers::raised(with(bad), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(with("run(r.fill()); run(r.fill()); return r.cur[0];")) == 7);
+    CHECK(helpers::compile_and_run(
+              with("let f = r.fill(); b.grow(); run(move f); return r.cur[0];")) == 7);
+}
+
+TEST_CASE("A borrow taken before an `.await` isn't read after what moved its memory") {
+    const auto with{[](std::string_view body) {
+        return fmt::format("{} const go = async fn(@[invalidates] b: &mut Buf): i32 {{ {} }};",
+                           program("return run(go(&mut b));"),
+                           body);
+    }};
+    CHECK(helpers::raised(with("let e = first(b).await; b.grow(); return *e;"),
+                          sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(with("let e = *first(b).await; b.grow(); return e + b.n;")) ==
+          7);
+}
+
+TEST_CASE("Frames that are run in turns each hold what they do while the others change it") {
+    // Each reads a slice it holds past where it is suspended, which the other may move
+    const std::string_view body{
+        GENERATE("for (walks(&b), grows(&mut b)) |x, y| { _ = x + y; } return 0;",
+                 "for (zip(walks(&b), grows(&mut b))) |x| { _ = x; } return 0;",
+                 "let mut g = walks(&b); let mut h = grows(&mut b); return both(&mut g, &mut h);",
+                 "return run(pair(late(&b), grown(&mut b)));")};
+    CAPTURE(body);
+    const std::string_view more{R"(
+        const both = fn(@[invalidates] a: auto, @[invalidates] c: auto): i32 {
+            _ = a.next(); _ = c.next(); return a.next()!; };
+        const zip = gen fn(a: auto, c: auto): i32 { let mut x = move a; let mut y = move c;
+            for (0..2) |_| { let n = x.next()!; _ = y.next(); yield n; } };
+        const Tick = struct { done: bool = false };
+        impl builtin.Future for Tick {
+            const Output = void;
+            pub const poll = fn(&mut self, cx: &mut builtin.Context): builtin.Poll(void) {
+                _ = cx; if (self.done) return .ready; self.done = true; return .pending; };
+            pub const poll_cancel = fn(&mut self, cx: &mut builtin.Context): builtin.Poll(builtin.Option(void)) {
+                _ = cx; return .ready(.none); };
+        }
+        const late = async fn(b: &Buf): i32 { let s = b.items(); Tick{}.await; return s[0]; };
+        const grown = async fn(@[invalidates] b: &mut Buf): i32 { b.grow(); return 1; };
+        const pair = async fn(a: auto, c: auto): i32 { let x = a.await; return x + c.await; };
+    )"};
+    CHECK(helpers::raised(program(body) + std::string{more}, sema::error::BORROW_OUTLIVED));
+}
+
+TEST_CASE("What runs a frame it only borrows has it hold what it does all the same") {
+    const std::string_view body{GENERATE(
+        "let mut g = walks(&b); let step = fn(): i32 |&mut g| { return g.next()!; }; _ = step();"
+        "b.grow(); return step();",
+        "let mut g = walks(&b); let step = fn(): i32 |&mut g| { return g.next()!; }; _ = step();"
+        "b.grow(); return g.next()!;",
+        "let mut g = walks(&b); let r = &mut g; _ = r.next(); b.grow(); return g.next()!;")};
+    CAPTURE(body);
+    CHECK(helpers::raised(program(body), sema::error::BORROW_OUTLIVED));
+}
+
+TEST_CASE(
+    "What a frame holds from one turn of a loop to the next is told from what it takes again") {
+    const auto with{[](std::string_view body) {
+        return fmt::format("{} const it = gen fn(b: &Buf): i32 {{ {} }};",
+                           program("let mut g = it(&b); _ = g.next(); b.grow(); return g.next()!;"),
+                           body);
+    }};
+    CHECK(helpers::raised(with("let mut s = b.items(); for (0..3) |i| { let t = b.items();"
+                               "let mut n: i32 = 5; if (i > 0) { n = s[0]; } s = t; yield n; }"),
+                          sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(with("let mut s = b.items();"
+                                        "for (0..3) |_| { yield s[0]; s = b.items(); }")) == 6);
+}
+
+} // namespace ghoti::tests

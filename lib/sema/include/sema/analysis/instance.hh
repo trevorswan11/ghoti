@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -185,6 +186,9 @@ struct body_borrows {
     std::vector<held> released;
     // Something inside what a borrow lends, that a slot of the result or of a parameter is given
     struct leading {
+        // The slot of what a frame holds past where it was suspended, not of what it gives
+        static constexpr u32 IN_FRAME{std::numeric_limits<u32>::max()};
+
         bool                of_capture;            // whether `from` is a capture, not a parameter
         std::pair<u32, u32> from;                  // which one, and the slot of its borrow
         stdx::option<std::pair<u32, u32>> into;    // the parameter and its slot, or the result
