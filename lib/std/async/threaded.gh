@@ -5,15 +5,11 @@ import std;
 import "combinators.gh" as combinators;
 import "loop.gh" as event_loop;
 
-const Allocator = std.mem.Allocator;
-const AllocError = std.mem.AllocError;
-const Context = std.async.Context;
+const .{ .|Allocator|, .|AllocError| } = std.mem;
+const .{ .|Context|, .|Poll|, .|Waker| } = std.async;
 const Option = std.Option;
-const Poll = std.async.Poll;
-const Waker = std.async.Waker;
 const OutputOf = combinators.Output;
-const Task = event_loop.Task;
-const TaskCore = event_loop.TaskCore;
+const .{ .|Task|, .|TaskCore| } = event_loop;
 const Workers = std.thread.Workers;
 
 /// Number of `Slot` entries allocated per block.
@@ -133,22 +129,15 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
                     cancelling: bool,
                 ): bool {
                     let task = @fieldParentPtr(@This(), "header", header);
-                    if (!cancelling) {
-                        return match (task.future.poll(@refFromPtr(cx))) {
-                            .ready(|out|) => {
-                                task.output = .some(move out);
-                                return true;
-                            },
-                            .pending => false,
-                        };
+                    if (cancelling) {
+                        let .ready(|out|) =
+                            task.future.poll_cancel(@refFromPtr(cx)) else return false;
+                        task.output = move out;
+                    } else {
+                        let .ready(|out|) = task.future.poll(@refFromPtr(cx)) else return false;
+                        task.output = .some(move out);
                     }
-                    return match (task.future.poll_cancel(@refFromPtr(cx))) {
-                        .ready(|out|) => {
-                            task.output = move out;
-                            return true;
-                        },
-                        .pending => false,
-                    };
+                    return true;
                 };
 
                 const destroy = fn(header: ^mut Header): void {
@@ -170,6 +159,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             let core = allocator.create(Self)?;
             errdefer allocator.destroy(core);
             let handles = allocator.alloc_uninit(Option(W.Handle), count)?;
+            errdefer allocator.free(@sliceFromPtr(handles, count));
             for (0..count) |i| {
                 handles[i] = .none;
             }
@@ -197,13 +187,9 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
                 }
                 let entry: std.thread.WorkerEntry =
                     .{ .at = @ptrCast(^mut opaque, core), .run = work_loop };
-                let worker = W.start(allocator, entry, name, core.stack_size);
-                let .some(|handle|) = move worker else {
+                let .some(|handle|) = W.start(allocator, entry, name, core.stack_size) else {
                     // Proceed with fewer workers as long as at least the first started.
-                    if (i == 0) {
-                        allocator.free(@sliceFromPtr(handles, count));
-                        return .err(.out_of_memory);
-                    }
+                    if (i == 0) return .err(.out_of_memory);
                     break;
                 }
                 core.handles[i] = .some(move handle);
@@ -220,7 +206,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             core.lock.unlock();
             core.work.notify_all();
             for (0..core.started) |i| {
-                if (std.mem.replace(&mut core.handles[i], .none)) |handle| W.join(move handle);
+                if (core.handles[i].take()) |handle| W.join(move handle);
             }
             if (@runtimeSafety() and core.tasks != 0) {
                 @panic("a threaded loop ended with tasks no handle finished");
@@ -257,8 +243,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             errdefer std.async.retire(move future);
             let task = self.allocator.create(Box(F))?;
             self.lock.lock();
-            let taken = self.take_slot();
-            let .ok(|slot|) = taken else {
+            let .ok(|slot|) = self.take_slot() else {
                 self.lock.unlock();
                 self.allocator.destroy(task);
                 return .err(.out_of_memory);
@@ -405,7 +390,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             if (finished) {
                 header.finished = true;
                 slot.state = .done;
-                joiner = std.mem.replace(&mut header.joiner, .none);
+                joiner = header.joiner.take();
                 // Detached tasks have no handle left, so the worker frees them here.
                 if (header.detached) {
                     self.give_back(slot);
@@ -1053,25 +1038,22 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
                     self.member.linked = false;
                 }
                 group.count -= 1;
-                let waiter =
-                    if (group.count == 0) std.mem.replace(&mut group.waiter, .none) else .none;
+                let waiter = if (group.count == 0) group.waiter.take() else .none;
                 group.lock.unlock();
                 if (waiter) |waker| waker.wake();
             };
 
-            pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
+            @[invalidates] pub const poll = fn(&mut self, cx: &mut Context): Poll(void) {
                 if (self.check_in(cx)) return self.stop(cx);
-                match (self.inner.poll(cx)) {
-                    .ready(|out|) => {
-                        std.drop(move out);
-                        self.check_out();
-                        return .ready;
-                    },
-                    .pending => return .pending,
-                }
+                let .ready(|out|) = self.inner.poll(cx) else return .pending;
+                std.drop(move out);
+                self.check_out();
+                return .ready;
             };
 
-            pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(void)) {
+            @[invalidates] pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(
+                void,
+            )) {
                 _ = self.check_in(cx);
                 return match (self.stop(cx)) {
                     .ready => .ready(.none),
@@ -1080,15 +1062,11 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             };
 
             /// Polls `inner.poll_cancel` and checks out once stopped.
-            const stop = fn(&mut self, cx: &mut Context): Poll(void) {
-                match (self.inner.poll_cancel(cx)) {
-                    .ready(|out|) => {
-                        std.drop(move out);
-                        self.check_out();
-                        return .ready;
-                    },
-                    .pending => return .pending,
-                }
+            @[invalidates] const stop = fn(&mut self, cx: &mut Context): Poll(void) {
+                let .ready(|out|) = self.inner.poll_cancel(cx) else return .pending;
+                std.drop(move out);
+                self.check_out();
+                return .ready;
             };
         };
     };
@@ -1237,8 +1215,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
             explorer.VirtualWorkers.attach(run);
             seen = .{};
             other = .{};
-            let made = Virtual.create(testing.allocator, .{ .threads = .some(2) });
-            let .ok(|core|) = made else {
+            let .ok(|core|) = Virtual.create(testing.allocator, .{ .threads = .some(2) }) else {
                 explorer.check(false, "no memory for the core");
                 return;
             }
@@ -1277,8 +1254,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
                 explorer.VirtualWorkers.attach(run);
                 seen = .{};
                 kept = .none;
-                let made = Virtual.create(testing.allocator, .{ .threads = .some(1) });
-                let .ok(|core|) = made else {
+                let .ok(|core|) = Virtual.create(testing.allocator, .{ .threads = .some(1) }) else {
                     explorer.check(false, "no memory for the core");
                     return;
                 }
@@ -1304,8 +1280,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         let body = fn(run: &mut explorer.Run): void |&mut seen| {
             explorer.VirtualWorkers.attach(run);
             seen = .{};
-            let made = Virtual.create(testing.allocator, .{ .threads = .some(2) });
-            let .ok(|core|) = made else {
+            let .ok(|core|) = Virtual.create(testing.allocator, .{ .threads = .some(2) }) else {
                 explorer.check(false, "no memory for the core");
                 return;
             }
@@ -1443,7 +1418,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
 
         const is = fn(&self, want: []u32): bool {
             let mut guard = self.entries.lock();
-            return std.mem.eql(u32, guard.get()[..self.len.load(.seq_cst)], want);
+            return guard.get()[..self.len.load(.seq_cst)] == want;
         };
     };
 
@@ -1556,6 +1531,47 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         return .ok(stopped.load(.seq_cst));
     };
 
+    /// A hand-written future that gives a list, which has something to drop, on its second poll.
+    const Later = struct {
+        list: Option(std.ArrayList(u32)),
+        polled: bool = false,
+    };
+
+    impl std.async.Future for Later {
+        const Output = std.ArrayList(u32);
+
+        @[invalidates] pub const poll = fn(&mut self, cx: &mut Context): Poll(std.ArrayList(u32)) {
+            if (self.polled) return .ready(self.list.take().unwrap());
+            self.polled = true;
+            cx.waker.wake();
+            return .pending;
+        };
+
+        @[invalidates] pub const poll_cancel = fn(
+            &mut self,
+            _: &mut Context,
+        ): Poll(Option(std.ArrayList(u32))) {
+            return .ready(self.list.take());
+        };
+    }
+
+    const group_of_lists = async fn(ev: &ThreadedLoop): std.Result(void, AllocError) {
+        let mut tasks = ev.group();
+        defer tasks.cancel().await;
+        for (0u32..4) |i| {
+            let mut list: std.ArrayList(u32) = .new(testing.allocator);
+            list.push(i)?;
+            tasks.spawn(Later{ .list = .some(move list) })?;
+        }
+        tasks.wait().await;
+        return .ok;
+    };
+
+    test ThreadedLoop "drops what a hand-written future in a group gives" {
+        let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
+        ev.run(group_of_lists(&ev))??;
+    }
+
     test ThreadedLoop "waits for a group's tasks, and stops the ones still running on a cancel" {
         let mut ev: ThreadedLoop = .init(testing.allocator, Small)?;
         let done: std.Atomic(u32) = .new(0);
@@ -1616,7 +1632,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         const complete = fn(&self): void {
             self.done.store(true, .seq_cst);
             let mut guard = self.waker.lock();
-            let left = std.mem.replace(guard.get(), .none);
+            let left = guard.get().take();
             guard.unlock();
             if (left) |waker| waker.wake();
         };
@@ -1747,8 +1763,8 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         count: u32,
     ): std.Result(void, std.io.Error) {
         for (0..count) |i| {
-            let line: [4]u8 = .{ 'a' + @intCast(u8, i % 26), 'b', 'c', '\n' };
-            std.async.io.Writer.write_all(&mut end, line[..]).await?;
+            let line: [4]u8 = .{ 'a' + @intCast(i % 26), 'b', 'c', '\n' };
+            end.write_all(line[..]).await?;
         }
         return .ok;
     };
@@ -1764,24 +1780,15 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         return .ok(total);
     };
 
-    const through_pipe = async fn(ev: &ThreadedLoop, count: u32): std.Result(usize, std.io.Error) {
+    const through_pipe = async fn(ev: &ThreadedLoop, count: u32): std.Result(usize, InitError) {
         let mut pipe = std.async.fd.pipe(ev)?;
         // Concurrent writer and reader tasks may run on different workers.
-        let writing = ev.spawn(pipe_writer(
-            move pipe.writer,
-            count,
-        )).map_err(fn(_: AllocError): std.io.Error {
-            return .no_space;
-        })?;
+        let writing = ev.spawn(pipe_writer(move pipe.writer, count))?;
         errdefer _ = writing.cancel().await;
-        let reading = ev.spawn(pipe_reader(
-            &mut pipe.reader,
-        )).map_err(fn(_: AllocError): std.io.Error {
-            return .no_space;
-        })?;
+        let reading = ev.spawn(pipe_reader(&mut pipe.reader))?;
         errdefer _ = reading.cancel().await;
         writing.await?;
-        return reading.await;
+        return .ok(reading.await?);
     };
 
     test ThreadedLoop "carries bytes through a pipe between tasks on its workers" {
@@ -1798,7 +1805,7 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         let mut total: usize = 0;
         let mut buf: [128]u8 = @splat(0);
         while (stream.read(buf[..]).await?) |n| {
-            std.async.io.Writer.write_all(&mut stream, buf[..n]).await?;
+            stream.write_all(buf[..n]).await?;
             total += n;
         }
         return .ok(total);
@@ -1808,14 +1815,12 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
         ev: &ThreadedLoop,
         listener: &mut Listener,
         clients: usize,
-    ): std.Result(usize, std.io.Error) {
+    ): std.Result(usize, InitError) {
         let mut total: usize = 0;
         for (0..clients) |_| {
             let conn = listener.accept().await?;
             // Spawn each accepted connection as its own task on the worker pool.
-            let serving = ev.spawn(echo(move conn)).map_err(fn(_: AllocError): std.io.Error {
-                return .no_space;
-            })?;
+            let serving = ev.spawn(echo(move conn))?;
             total += serving.await?;
         }
         return .ok(total);
@@ -1828,40 +1833,24 @@ pub const ThreadedCore = fn<'r>(comptime W: type): type where W: Workers {
     ): std.Result(bool, std.io.Error) {
         let mut stream = Stream.connect(ev, to).await?;
         let sent: [5]u8 = .{ 'h', 'e', 'y', ' ', tag };
-        std.async.io.Writer.write_all(&mut stream, sent[..]).await?;
+        stream.write_all(sent[..]).await?;
         stream.shutdown_write()?;
         let mut back: [5]u8 = @splat(0);
-        let mut got: usize = 0;
-        while (got < back.len) {
-            let .some(|n|) = stream.read(back[got..]).await? else break;
-            got += n;
-        }
-        return .ok(got == sent.len and std.mem.eql(u8, back[..], sent[..]));
+        let got = stream.read_all(back[..]).await?;
+        return .ok(back[..got] == sent[..]);
     };
 
     const echo_round = async fn(
         ev: &ThreadedLoop,
         clients: usize,
-    ): std.Result(usize, std.io.Error) {
+    ): std.Result(usize, InitError) {
         let mut listener = Listener.bind(ev, net.Address.localhost(0))?;
         let at = listener.local_address()?;
-        let server = ev.spawn(serve(
-            ev,
-            &mut listener,
-            clients,
-        )).map_err(fn(_: AllocError): std.io.Error {
-            return .no_space;
-        })?;
+        let server = ev.spawn(serve(ev, &mut listener, clients))?;
         errdefer _ = server.cancel().await;
         let mut matched: usize = 0;
         for (0..clients) |i| {
-            let calling = ev.spawn(call(
-                ev,
-                at,
-                'a' + @intCast(u8, i % 26),
-            )).map_err(fn(_: AllocError): std.io.Error {
-                return .no_space;
-            })?;
+            let calling = ev.spawn(call(ev, at, 'a' + @intCast(i % 26)))?;
             if (calling.await?) matched += 1;
         }
         let echoed = server.await?;

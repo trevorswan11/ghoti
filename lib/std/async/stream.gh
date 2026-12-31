@@ -8,8 +8,7 @@ pub const next = builtin.next;
 pub const CancelStream = builtin.CancelStream;
 pub const cancel_stream = builtin.cancel_stream;
 
-const Allocator = std.mem.Allocator;
-const AllocError = std.mem.AllocError;
+const .{ .|Allocator|, .|AllocError| } = std.mem;
 const ArrayList = std.ArrayList;
 
 /// Yields `f(x)` for each item `x` of `stream`. Takes ownership of `stream`, moves each item into
@@ -61,11 +60,9 @@ pub const collect = async fn(
 
 /// Yields `0` through `n - 1`, waiting once before each item
 @[testing] const counting = async gen fn(n: u32): u32 {
-    let mut i: u32 = 0;
-    while (i < n) {
+    for (0..n) |i| {
         std.async.yield_now().await;
         yield i;
-        i += 1;
     }
 };
 
@@ -105,8 +102,7 @@ test next "runs an `async gen fn` at compile time too" {
 @[testing] const first_of = async fn(c: &mut std.testing.Cleanups): u32 {
     let mut items = guarded(c);
     defer cancel_stream(&mut items).await;
-    let none: u32 = 0;
-    return next(&mut items).await.unwrap_or(&none);
+    return next(&mut items).await.unwrap_or(0);
 };
 
 test Next "cancelling a stream runs its pending `defer`s" {
@@ -131,10 +127,8 @@ test Next "a `for` loop over a stream it made cancels it wherever the loop is ca
 
 /// Yields `100` through `100 + n - 1` without waiting
 @[testing] const quick = async gen fn(n: u32): u32 {
-    let mut i: u32 = 0;
-    while (i < n) {
-        yield 100 + i;
-        i += 1;
+    for (100..100 + n) |i| {
+        yield i;
     }
 };
 
@@ -178,7 +172,7 @@ test Item "a `dyn Stream` is walked like the stream it erases" {
 @[testing] const zipped = async fn(c: &mut std.testing.Cleanups): u32 {
     let mut total: u32 = 0;
     for (guarded(c), counting(5), 0..) |a, b, i| .await {
-        total += a * 10 + b + @intCast(u32, i);
+        total += a * 10 + b + @intCast(i);
     }
     return total;
 };
@@ -221,9 +215,9 @@ test map "maps, filters and takes the items of a stream, at runtime and at compi
     let mut list = collect(from_iter(words()), alloc).await?;
     let mut total: u32 = 0;
     for (list.items) |part| {
-        total += @intCast(u32, part.len);
+        total += @intCast(part.len);
     }
-    return .ok(total * 10 + @intCast(u32, list.items.len));
+    return .ok(total * 10 + @intCast(list.items.len));
 };
 
 test collect "gathers a stream made from an iterator into a list" {

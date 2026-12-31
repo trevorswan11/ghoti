@@ -146,11 +146,8 @@ test block_on "runs futures at compile time too" {
 @[testing] const depth = async fn(alloc: std.mem.Allocator, n: u32): u32 {
     if (n == 0) return 0;
     yield_now().await;
-    let slot = alloc.create(@TypeOf(depth(alloc, n - 1))).unwrap();
-    defer alloc.destroy(slot);
-    *slot = depth(alloc, n - 1);
-    let inner: &mut dyn Future(Output = u32) = @refFromPtr(slot);
-    return 1 + inner.await;
+    let mut inner = std.Box(dyn Future(Output = u32)).new(alloc, depth(alloc, n - 1)).unwrap();
+    return 1 + inner.get().await;
 };
 
 @[testing] const DEPTH: u32 = block_on(depth(std.heap.comptime_allocator, 4));

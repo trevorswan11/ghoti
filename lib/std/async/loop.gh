@@ -3,14 +3,10 @@ import std;
 @[testing] const testing = std.testing;
 import "combinators.gh" as combinators;
 
-const Context = std.async.Context;
-const Poll = std.async.Poll;
+const .{ .|Context|, .|Poll|, .|Waker| } = std.async;
 const Option = std.Option;
-const Waker = std.async.Waker;
-const Duration = std.time.Duration;
-const Instant = std.time.Instant;
-const Allocator = std.mem.Allocator;
-const AllocError = std.mem.AllocError;
+const .{ .|Duration|, .|Instant| } = std.time;
+const .{ .|Allocator|, .|AllocError| } = std.mem;
 const OutputOf = combinators.Output;
 
 @cfg (std.os.HAS_BACKEND and os == .linux) {
@@ -65,8 +61,7 @@ pub(mod) const TimerList = struct {
 
     /// Returns the earliest deadline, or `.none` if the list is empty.
     pub const next_deadline = fn(&self): Option(Instant) {
-        let .some(|first|) = self.head else return .none;
-        return .some(first.deadline);
+        return .some(self.head?.deadline);
     };
 
     /// Inserts `timer` in deadline order (FIFO among timers with equal deadlines).
@@ -102,7 +97,7 @@ pub(mod) const TimerList = struct {
 
     /// Removes and returns the earliest timer's waker if its deadline is at or before `now`.
     pub const pop_due = fn(&mut self, now: Instant): Option(Waker) {
-        let .some(|timer|) = self.head else return .none;
+        let timer = self.head?;
         if (now < timer.deadline) return .none;
         self.remove(timer);
         return .some(timer.waker);
@@ -111,7 +106,7 @@ pub(mod) const TimerList = struct {
     /// Milliseconds from `now` until the earliest deadline (rounded up, clamped to `0x7fffffff`),
     /// or `.none` if empty.
     pub const timeout_ms = fn(&self, now: Instant): Option(u32) {
-        let .some(|next|) = self.head else return .none;
+        let next = self.head?;
         let left = next.deadline.since(now);
         let ms = (left.nanos + Duration.from_millis(1).nanos - 1) / Duration.from_millis(1).nanos;
         return .some(@intCast(u32, @min(ms, 0x7fffffff)));
@@ -190,22 +185,14 @@ const TaskBox = fn<'ev>(comptime F: type): type {
             cancelling: bool,
         ): bool {
             let task = @fieldParentPtr(Self, "header", header);
-            if (!cancelling) {
-                return match (task.future.poll(@refFromPtr(cx))) {
-                    .ready(|out|) => {
-                        task.output = .some(move out);
-                        return true;
-                    },
-                    .pending => false,
-                };
+            if (cancelling) {
+                let .ready(|out|) = task.future.poll_cancel(@refFromPtr(cx)) else return false;
+                task.output = move out;
+            } else {
+                let .ready(|out|) = task.future.poll(@refFromPtr(cx)) else return false;
+                task.output = .some(move out);
             }
-            return match (task.future.poll_cancel(@refFromPtr(cx))) {
-                .ready(|out|) => {
-                    task.output = move out;
-                    return true;
-                },
-                .pending => false,
-            };
+            return true;
         };
 
         const destroy = fn(header: ^mut TaskHeader): void {
@@ -319,7 +306,7 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
                 }
                 shared.done = true;
                 // Take `waker` before unlocking; the future may destroy `shared` immediately after.
-                let waiting = std.mem.replace(&mut shared.waker, .none);
+                let waiting = shared.waker.take();
                 shared.lock.unlock();
                 if (waiting) |waker| waker.wake();
             };
@@ -361,14 +348,9 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
                 }
                 self.shared.lock.unlock();
                 let shared = self.settle();
-                if comptime (R == void) {
-                    BlockingShared(R).destroy(shared);
-                    return .ready;
-                } else {
-                    let out = std.mem.read(&shared.result);
-                    BlockingShared(R).destroy(shared);
-                    return .ready(out);
-                }
+                let out = std.mem.read(&shared.result);
+                BlockingShared(R).destroy(shared);
+                return .ready(out);
             };
 
             /// Lets the job run to its end on its thread, where its result is dropped.
@@ -401,14 +383,9 @@ const wake_main = fn(ctx: ^mut opaque, _: usize): void {
                 }
                 self.shared.lock.unlock();
                 let shared = self.settle();
-                if comptime (R == void) {
-                    BlockingShared(R).destroy(shared);
-                    return .ready(.some);
-                } else {
-                    let out = std.mem.read(&shared.result);
-                    BlockingShared(R).destroy(shared);
-                    return .ready(.some(out));
-                }
+                let out = std.mem.read(&shared.result);
+                BlockingShared(R).destroy(shared);
+                return .ready(.some(out));
             };
         };
     };
@@ -593,10 +570,10 @@ pub const Executor = interface {
             }
             // Virtual clock advances directly to the next timer deadline without blocking.
             if (self.clock == .virtual) {
-                match (self.timers.next_deadline()) {
-                    .some(|deadline|) => self.wait_until(deadline),
-                    .none => @panic("a loop with a virtual clock can't wait for another thread"),
+                let .some(|deadline|) = self.timers.next_deadline() else {
+                    @panic("a loop with a virtual clock can't wait for another thread");
                 }
+                self.wait_until(deadline);
                 continue;
             }
             // Re-check after setting `sleeping` so wakes just before the store are not missed;
@@ -665,13 +642,8 @@ pub const Executor = interface {
     ): std.Result(^mut TaskBox(F), AllocError) {
         errdefer std.async.retire(move future);
         let slot = self.take_slot()?;
-        let task = match (self.alloc.create(TaskBox(F))) {
-            .ok(|made|) => made,
-            .err(|e|) => {
-                self.give_back(slot);
-                return .err(e);
-            },
-        };
+        errdefer self.give_back(slot);
+        let task = self.alloc.create(TaskBox(F))?;
         *task = .{
             .header = .{
                 .core = .{
@@ -785,7 +757,7 @@ pub const Executor = interface {
         // Lock because another thread may call `join` or `detach` concurrently.
         self.inbox.lock();
         header.finished = true;
-        let joiner = std.mem.replace(&mut header.joiner, .none);
+        let joiner = header.joiner.take();
         let detached = header.detached;
         self.inbox.unlock();
         if (header.group) |owner| {
@@ -911,7 +883,7 @@ impl !std.Sync for Loop {}
     };
 
     const is = fn(&self, want: []u32): bool {
-        return std.mem.eql(u32, self.entries[..self.len], want);
+        return self.entries[..self.len] == want;
     };
 };
 
@@ -1018,9 +990,9 @@ test Loop "one over the OS can't be made at compile time" {
 
     pub const poll = fn(&mut self, cx: &mut Context): Poll(std.Result(void, std.io.Error)) {
         if (!self.armed) {
-            if (self.ev.poller.arm(self.fd, self.interest, cx.waker).err_value()) |e| return .ready(
-                .err(e),
-            );
+            if (self.ev.poller.arm(self.fd, self.interest, cx.waker).err_value()) |e| {
+                return .ready(.err(e));
+            }
             self.armed = true;
             return .pending;
         }
@@ -1071,12 +1043,9 @@ impl std.async.Future for ReadyFor {
         pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
             let join = self.core.join;
             if (!join(self.core, ^cx.waker)) return .pending;
-            let out = std.mem.replace(@refFromPtr(self.output), .none);
+            let out = self.output.take();
             self.release();
-            return match (out) {
-                .some(|v|) => .ready(move v),
-                .none => @panic("a task was awaited after it was cancelled"),
-            };
+            return .ready(out.expect("a task was awaited after it was cancelled"));
         };
 
         /// Frees the finished task, whose output has been taken, and leaves the handle empty.
@@ -1094,7 +1063,7 @@ impl std.async.Future for ReadyFor {
                 ask(self.core);
                 return .pending;
             }
-            let out = std.mem.replace(@refFromPtr(self.output), .none);
+            let out = self.output.take();
             self.release();
             return .ready(out);
         };
@@ -1661,13 +1630,13 @@ pub const Timeout = fn(comptime S: type, comptime F: type): type {
         };
 
         /// Cancels the timer and inner future; returns `.some(.some(v))` if it finished anyway
-        @[invalidates] pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Option(OutputOf(F)))) {
+        @[invalidates] pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(
+            Option(Option(OutputOf(F)))
+        ) {
             _ = self.timer.poll_cancel(cx);
             return match (self.future.poll_cancel(cx)) {
-                .ready(|out|) => match (move out) {
-                    .some(|v|) => .ready(.some(.some(move v))),
-                    .none => .ready(.none),
-                },
+                .ready(.some(|v|)) => .ready(.some(.some(move v))),
+                .ready(.none) => .ready(.none),
                 .pending => .pending,
             };
         };
@@ -1781,7 +1750,7 @@ test Executor "is what code is written against, and `Loop` is one" {
         const complete = fn(&self): void {
             self.done.store(true, .seq_cst);
             let mut guard = self.waker.lock();
-            let left = std.mem.replace(guard.get(), .none);
+            let left = guard.get().take();
             guard.unlock();
             if (left) |waker| waker.wake();
         };

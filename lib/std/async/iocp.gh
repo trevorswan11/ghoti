@@ -4,14 +4,11 @@
 import std;
 
 const win32 = std.os.backend;
-const Waker = std.async.Waker;
+const .{ .|Waker|, .|Context|, .|Poll|, .|Loop| } = std.async;
 const Option = std.Option;
-const Context = std.async.Context;
-const Poll = std.async.Poll;
 const Allocator = std.mem.Allocator;
 const Handle = win32.Handle;
 const Error = std.io.Error;
-const Loop = std.async.Loop;
 
 /// Unused on Windows; IOCP waits for operation completion rather than readiness
 pub const Interest = enum { read, write };
@@ -51,7 +48,7 @@ pub const Completion = struct {
 
     /// Returns the completed byte count or error
     pub const result = fn(&self): std.Result(usize, Error) {
-        if (self.status == 0) return .ok(@as(usize, self.bytes));
+        if (self.status == 0) return .ok(self.bytes);
         return .err(.from(win32.status_errno(self.status)));
     };
 };

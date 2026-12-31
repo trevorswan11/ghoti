@@ -168,9 +168,8 @@ pub(mod) const Poller = struct {
             match (linux.epoll_ctl(self.instance(), linux.EPOLL_CTL_MOD, fd, events, data)) {
                 .ok => return .ok,
                 // The descriptor was closed and its number reused; re-add it below
-                .err(|e|) => {
-                    if (e != .ENOENT) return .err(.from(e));
-                },
+                .err(.ENOENT) => {},
+                .err(|e|) => return .err(.from(e)),
             }
         }
         linux.epoll_ctl(self.instance(), linux.EPOLL_CTL_ADD, fd, events, data)?;
