@@ -43,9 +43,9 @@ class left_out {
     [[nodiscard]] auto
     fill(generic_fn& g, std::vector<call_arg>& args, bool has_self, const source& callee_src)
         -> result<void>;
-    // Makes the call `cast` is, or is the unwrapped value of, for the type `target` it is used as
     // Keeps what `inst` gave once its type was settled, to be dropped as what any call gives is
     [[nodiscard]] auto keep_made(inst_id inst, operand result) -> analysis::result<operand>;
+    // Makes the call `cast` is, or is the unwrapped value of, for the type `target` it is used as
     [[nodiscard]] auto call_as(const cast_ref&            cast,
                                stdx::option<types::type&> target,
                                const source&              src) -> result<operand>;
