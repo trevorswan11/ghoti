@@ -1,4 +1,5 @@
 #include "generics.hh"
+#include "arguments.hh"
 
 #include <algorithm>
 #include <bit>
@@ -1653,13 +1654,14 @@ auto analyzer::call_generic(generic_fn&                     g,
     }
 
     if (has_pack ? args.size() + 1 < param_count : args.size() != param_count) {
+        // One called through its type without its receiver needs that as well
+        auto       count{counted_arguments(m, g.func)};
+        const bool listed{!has_self || args.empty()};
+        if (has_self && listed) { ++count.least, ++count.most; }
         return comp_.report(u_,
                             callee_src,
                             sema::error::ARITY_MISMATCH,
-                            fmt::format("Expected {}{} arguments, found {}",
-                                        has_pack ? "at least " : "",
-                                        (has_pack ? param_count - 1 : param_count) - receiver,
-                                        args.size() - receiver));
+                            wrong_count(count, args.size() - (listed ? 0 : 1)));
     }
 
     auto binding{TRY(bind_generic(g, args, src))};

@@ -1,4 +1,5 @@
 #include "calls.hh"
+#include "arguments.hh"
 
 #include <algorithm>
 #include <functional>
@@ -859,11 +860,14 @@ auto calls::call_function(instance&            target,
     if (!variadic && args.size() != target.params.size()) {
         lsp_index{a_}.note_expected_arguments(target.type->get_data().as<types::function>().params,
                                               args);
-        return a_.comp_.report(
-            a_.u_,
-            callee_src,
-            sema::error::ARITY_MISMATCH,
-            fmt::format("Expected {} arguments, found {}", target.params.size(), args.size()));
+        // One called through its type lists its receiver, which isn't counted
+        auto        count{counted_arguments(*target.owner->uir, target.func)};
+        const usize receiver{target.self_modifier && !args.empty() ? 1UZ : 0UZ};
+        if (target.self_modifier && receiver == 0) { ++count.least, ++count.most; }
+        return a_.comp_.report(a_.u_,
+                               callee_src,
+                               sema::error::ARITY_MISMATCH,
+                               wrong_count(count, args.size() - receiver));
     }
 
     std::vector<operand> values;

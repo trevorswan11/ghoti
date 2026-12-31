@@ -1,9 +1,15 @@
+#include <string>
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
+#include <stdx/types.hh>
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
+#include "module/sema/error.hh"
+#include "support/test.hh"
 
 namespace ghoti::tests {
 
@@ -275,6 +281,89 @@ TEST_CASE("A default of the wrong type is an error even with no call leaving it 
         const add = fn(a: i32, b: i32 = true): i32 { return a + b; };
         pub const main = fn(): i32 { return add(1, 2); };
     )");
+}
+
+TEST_CASE("A wrong number of arguments says how many may be written") {
+    constexpr std::string_view DECLS{R"(
+        const f = fn(a: i32, b: i32 = 2): i32 { return a + b; };
+        const g = fn(a: i32, b: i32 = 2, c: i32 = 3): i32 { return a + b + c; };
+        const pick = fn(comptime T: type, x: T, y: T = 7): T { return x + y; };
+        const all = fn(a: i32, b: i32 = 1, rest...): i32 { return a + b; };
+        const one = fn(a: i32): i32 { return a; };
+        const S = struct { k: i32, pub const m = fn(&self, a: i32, b: i32 = 1): i32 { return a + b; }; };
+        const I = interface { pub const n = fn(&self, a: i32): i32; };
+        impl I for S { pub const n = fn(&self, a: i32): i32 { return a; }; }
+    )"};
+    const auto [call, message]{GENERATE(table<std::string_view, std::string_view>({
+        {"f()", "Expected 1 or 2 arguments, found 0"},
+        {"f(1, 2, 3)", "Expected 1 or 2 arguments, found 3"},
+        {"g()", "Expected 1 to 3 arguments, found 0"},
+        {"pick(i32)", "Expected 2 or 3 arguments, found 1"},
+        {"all()", "Expected at least 1 argument, found 0"},
+        {"one()", "Expected 1 argument, found 0"},
+        {"s.m()", "Expected 1 or 2 arguments, found 0"},
+        {"S.m(&s)", "Expected 1 or 2 arguments, found 0"},
+        {"d.n()", "Expected 1 argument, found 0"},
+    }))};
+    CAPTURE(call);
+    const auto found{helpers::analysis_diagnostics(fmt::format(
+        "{}\npub const main = fn(): i32 {{ let s: S = .{{ .k = 1 }}; let d: &dyn I = &s;"
+        " _ = d; return {}; }};",
+        DECLS,
+        call))};
+    REQUIRE(found.errors.size() == 1);
+    CHECK(UNWRAP(found.errors[0].get_message()) == message);
+}
+
+TEST_CASE("A default that runs code does so for each kind of function") {
+    constexpr std::string_view TWICE{R"(
+        const twice = fn(n: i32): i32 { return n * 2; };
+        const f = fn(a: i32, b: i32 = twice(a)): i32 { return a + b; };
+        const each = gen fn(a: i32, b: i32 = twice(a)): i32 { yield a; yield b; };
+        const I = interface { pub const m = fn(&self, a: i32, b: i32 = twice(a)): i32; };
+        const S = struct {
+            k: i32,
+            pub const own = fn(&self, a: i32, b: i32 = twice(a) + self.k): i32 { return a + b; };
+        };
+        impl I for S { pub const m = fn(&self, a: i32, b: i32): i32 { return self.k + a + b; }; }
+        const bound = fn(s: &impl I): i32 { return s.m(2); };
+        const F = f;
+    )"};
+    const auto [body, gives]{GENERATE(table<std::string_view, u32>({
+        {"return f(2);", 6},
+        {"return F(2);", 6},
+        {"const N: i32 = f(2); return N;", 6},
+        {"let mut it = each(2); return it.next()! + it.next()!;", 6},
+        {"let s: S = .{ .k = 3 }; return s.own(2);", 9},
+        {"let s: S = .{ .k = 3 }; return s.m(2);", 9},
+        {"let s: S = .{ .k = 3 }; return bound(&s);", 9},
+        {"let s: S = .{ .k = 3 }; let d: &dyn I = &s; return d.m(2);", 9},
+        {"const g = fn(a: i32, b: i32 = twice(a)): i32 { return a + b; }; return g(2);", 6},
+    }))};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(
+              fmt::format("{}\npub const main = fn(): i32 {{ {} }};", TWICE, body)) == gives);
+}
+
+TEST_CASE("A result may borrow from an argument by way of a default") {
+    constexpr std::string_view PICK{R"(
+        const pick = fn(a: &i32, b: &i32 = a): &i32 { _ = a; return b; };
+        const rest = fn(xs: []i32, ys: []i32 = xs[1..]): []i32 { return ys; };
+    )"};
+    CHECK(helpers::compile_and_run(std::string{PICK} + R"(
+        pub const main = fn(): i32 {
+            let x: i32 = 7;
+            let xs = [_]i32{ 1, 2 };
+            return pick(&x) * 10 + rest(xs[..])[0];
+        };
+    )") == 72);
+    const std::string_view out{
+        GENERATE("const out = fn(): &i32 { let x: i32 = 7; return pick(&x); };",
+                 "const out = fn(): []i32 { let xs = [_]i32{ 1, 2 }; return rest(xs[..]); };")};
+    CAPTURE(out);
+    CHECK(helpers::raised(
+        fmt::format("{}\n{}\npub const main = fn(): i32 {{ _ = out(); return 0; }};", PICK, out),
+        sema::error::BORROW_OUTLIVED));
 }
 
 } // namespace ghoti::tests

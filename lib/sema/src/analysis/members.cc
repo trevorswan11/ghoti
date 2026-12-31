@@ -1,4 +1,5 @@
 #include "members.hh"
+#include "arguments.hh"
 
 #include <algorithm>
 #include <string>
@@ -904,7 +905,7 @@ auto analyzer::call_dispatched(generic_fn& g, std::vector<call_arg> args, const 
             u_,
             src,
             sema::error::ARITY_MISMATCH,
-            fmt::format("Expected {} arguments, found {}", method.params.size(), args.size()));
+            wrong_count(counted_arguments(*method.owner->uir, method.func), args.size() - 1));
     }
     std::vector<operand> values;
     for (usize i{0}; i < args.size(); ++i) {
@@ -1023,11 +1024,10 @@ auto analyzer::call_found_method(types::type&               owner,
 
     auto& method{*chosen};
     if (count + 1 != method.params.size()) {
-        return comp_.report(
-            u_,
-            src,
-            sema::error::ARITY_MISMATCH,
-            fmt::format("Expected {} arguments, found {}", method.params.size() - 1, count));
+        return comp_.report(u_,
+                            src,
+                            sema::error::ARITY_MISMATCH,
+                            wrong_count(counted_arguments(*method.owner->uir, method.func), count));
     }
 
     const auto self{TRY(receiver(*method.self_modifier, *method.params.front(), object_ref, src))};

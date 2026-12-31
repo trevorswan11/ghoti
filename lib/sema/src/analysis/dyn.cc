@@ -1,4 +1,5 @@
 #include "dyn.hh"
+#include "arguments.hh"
 
 #include <algorithm>
 #include <ranges>
@@ -1053,11 +1054,10 @@ auto dyn_objects::call_dyn(inst_id              call,
     }
 
     if (params.size() != args.size() + 1) {
-        return a_.comp_.report(
-            a_.u_,
-            src,
-            sema::error::ARITY_MISMATCH,
-            fmt::format("Expected {} arguments, found {}", params.size() - 1, args.size()));
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::ARITY_MISMATCH,
+                               wrong_count(counted_arguments(m, slot->func), args.size()));
     }
 
     TRY(a_.require_runtime(src));
