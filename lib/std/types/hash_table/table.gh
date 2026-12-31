@@ -15,16 +15,13 @@ pub const comptime_seed = fn(): u64 {
     return std.random.comptime_value(0x4861_7368_5461_626c) | 1;
 };
 
-const Option = std.Option;
-const Result = std.Result;
-const Allocator = std.mem.Allocator;
-const AllocError = std.mem.AllocError;
+const .{ .|Option|, .|Result| } = std;
+const .{ .|Allocator|, .|AllocError| } = std.mem;
 @[testing] const testing = std.testing;
 
 const Tag = control.Tag;
 const Bucket = bucket_.Bucket;
-const RawTable = raw.RawTable;
-const RawIter = raw.RawIter;
+const .{ .|RawTable|, .|RawIter| } = raw;
 pub const FrozenTable = raw.FrozenTable;
 pub const FrozenIter = raw.FrozenIter;
 
@@ -343,8 +340,7 @@ impl(T: type) std.Clone for HashTable(T) where T: std.Clone, (clone_.is_item(T))
 /// Inserts `0..n`.
 @[testing]
 const fill = fn(@[invalidates] table: &mut HashTable(u64), n: usize): Result(void, AllocError) {
-    for (0..n) |k| {
-        let key = @intCast(u64, k);
+    for (0..@intCast(u64, n)) |key| {
         _ = table.insert_unique(hash_of(key), key, hash_u64)?;
     }
     return .ok;
@@ -576,13 +572,9 @@ test HashTable "iter" {
     testing.expect(none.next().is_none())?;
     fill(&mut table, 50)?;
 
-    let mut sum: u64 = 0;
     let mut it = table.iter();
     testing.expect_equal(it.len(), 50)?;
-    for (&mut it) |key| {
-        sum += key;
-    }
-    testing.expect(sum == 49 * 50 / 2 and it.len() == 0)?;
+    testing.expect(it.by_ref().sum() == 49 * 50 / 2 and it.len() == 0)?;
 
     // Through a mutable table, elements change in place but stay at their old hash
     for (table.iter()) |key| {
@@ -591,19 +583,13 @@ test HashTable "iter" {
 
     // Through a `&` to the table, they're read-only
     let view: &HashTable(u64) = &table;
-    let mut reading = view.iter();
-    sum = 0;
-    for (&mut reading) |key| {
-        let read: &u64 = key;
-        sum += read;
-    }
-    testing.expect_equal(sum, 49 * 50)?;
+    comptime testing.expect(@TypeOf(view.iter()).Item == &u64)?;
+    testing.expect_equal(view.iter().sum(), 49 * 50)?;
 }
 
 test HashTable "retain" {
     let mut table: HashTable(KeyValue) = .new(testing.allocator);
-    for (0..100) |k| {
-        let key = @intCast(u64, k);
+    for (0u64..100) |key| {
         _ = table.insert_unique(hash_of(key), .{ key, 0 }, hash_kv)?;
     }
 
@@ -613,8 +599,7 @@ test HashTable "retain" {
         return kv.0 % 2 == 0;
     });
     testing.expect_equal(table.len(), 50)?;
-    for (0..100) |k| {
-        let key = @intCast(u64, k);
+    for (0u64..100) |key| {
         let value = value_of(table, key);
         if (key % 2 == 0) {
             testing.expect_equal(value.unwrap(), 1)?;
@@ -632,11 +617,7 @@ test HashTable "drain" {
 
     let mut drain = table.drain();
     testing.expect_equal(drain.len(), 40)?;
-    let mut sum: u64 = 0;
-    for (&mut drain) |key| {
-        sum += key;
-    }
-    testing.expect_equal(sum, 39 * 40 / 2)?;
+    testing.expect_equal(drain.sum(), 39 * 40 / 2)?;
     testing.expect(table.is_empty() and table.capacity() == cap)?;
     table.raw.verify(hash_u64)?;
 
@@ -665,8 +646,7 @@ test HashTable "extract_if" {
         count += 1;
     }
     testing.expect(count == 10 and table.len() == 20)?;
-    for (0..30) |k| {
-        let key = @intCast(u64, k);
+    for (0u64..30) |key| {
         testing.expect_equal(contains(table, key), (key % 3 != 0))?;
     }
     table.raw.verify(hash_u64)?;
@@ -690,8 +670,8 @@ test HashTable "reserve, shrink_to, shrink_to_fit and clear" {
     testing.expect(table.capacity() >= 50 and table.capacity() < cap)?;
     table.shrink_to_fit(hash_u64)?;
     testing.expect(table.capacity() >= 10 and table.capacity() < 50)?;
-    for (0..10) |k| {
-        testing.expect(contains(table, @intCast(u64, k)))?;
+    for (0u64..10) |k| {
+        testing.expect(contains(table, k))?;
     }
     table.raw.verify(hash_u64)?;
 
@@ -785,7 +765,7 @@ test HashTable "indexes a side list" {
     testing.expect(ids[0] == ids[3] and ids[3] == ids[7])?;
     testing.expect(ids[1] == ids[6] and ids[2] == ids[5])?;
     for (words, 0..) |word, i| {
-        testing.expect(std.mem.eql(u8, strings.items[ids[i]], word))?;
+        testing.expect_equal(strings.items[ids[i]], word)?;
     }
 }
 

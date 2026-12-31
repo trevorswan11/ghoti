@@ -9,8 +9,7 @@ import std;
 @[testing] const testing = std.testing;
 
 const mem = std.mem;
-const Allocator = mem.Allocator;
-const Alignment = mem.Alignment;
+const .{ .|Allocator|, .|Alignment| } = mem;
 
 /// Header stored at the start of each block allocated from `backing`,
 /// followed by usable bytes.
@@ -103,15 +102,10 @@ pub const ArenaAllocator = struct {
     /// match the target capacity; in that case, the arena remains usable and
     /// retains its existing block.
     @[invalidates] pub const reset = fn(&mut self, mode: ResetMode): bool {
-        let limit: std.Option(usize) = match (mode) {
-            .free_all => .some(0uz),
-            .retain_capacity => .none,
-            .retain_with_limit(|l|) => .some(l),
-        };
-        let capacity = self.query_capacity();
-        let new_capacity = match (limit) {
-            .some(|l|) => @min(l, capacity),
-            .none => capacity,
+        let new_capacity = match (mode) {
+            .free_all => 0uz,
+            .retain_capacity => self.query_capacity(),
+            .retain_with_limit(|limit|) => @min(limit, self.query_capacity()),
         };
         if (new_capacity == 0uz) {
             self.release_from(self.blocks);
@@ -132,23 +126,20 @@ pub const ArenaAllocator = struct {
         let node = node_at(last);
         node.end_index = 0uz;
 
-        // `new_capacity <= capacity`, so adding `NODE_HEADER` cannot overflow.
+        // `new_capacity` is at most what the blocks held, so adding `NODE_HEADER` cannot overflow.
         let new_size = NODE_HEADER + new_capacity;
         if (node.size == new_size) return true;
         if (self.backing.raw_resize(node_slice(last), NODE_ALIGNMENT, new_size, @returnAddress())) {
             node.size = new_size;
             return true;
         }
-        match (self.backing.raw_alloc(new_size, NODE_ALIGNMENT, @returnAddress())) {
-            .some(|p|) => {
-                self.backing.raw_free(node_slice(last), NODE_ALIGNMENT, @returnAddress());
-                let addr = @intFromPtr(p);
-                *node_at(addr) = .{ .size = new_size, .end_index = 0uz, .next = 0uz };
-                self.blocks = addr;
-                return true;
-            },
-            .none => return false,
-        }
+        let .some(|p|) =
+            self.backing.raw_alloc(new_size, NODE_ALIGNMENT, @returnAddress()) else return false;
+        self.backing.raw_free(node_slice(last), NODE_ALIGNMENT, @returnAddress());
+        let addr = @intFromPtr(p);
+        *node_at(addr) = .{ .size = new_size, .end_index = 0uz, .next = 0uz };
+        self.blocks = addr;
+        return true;
     };
 
     /// Frees `first` and every block after it.
@@ -273,20 +264,17 @@ impl mem.AllocatorVTable for ArenaAllocator {
 test ArenaAllocator "allocator test framework happy paths" {
     let mut arena: ArenaAllocator = .new(std.testing.allocator);
     std.heap.test_allocator(arena.allocator())?;
-    std.drop(move arena);
 }
 
 test ArenaAllocator "allocator test framework sad paths" {
     let mut arena: ArenaAllocator = .new(std.testing.allocator);
     std.heap.test_allocator_errors(arena.allocator())?;
-    std.drop(move arena);
 }
 
 test ArenaAllocator "over the page allocator" {
     let mut arena: ArenaAllocator = .new(std.heap.page_allocator);
     std.heap.test_allocator(arena.allocator())?;
     std.heap.test_allocator_errors(arena.allocator())?;
-    std.drop(move arena);
 }
 
 test ArenaAllocator "individual frees are no-ops, dropping the arena releases everything" {
@@ -296,9 +284,7 @@ test ArenaAllocator "individual frees are no-ops, dropping the arena releases ev
     let mut total = 0uz;
     for (0uz..200uz) |i| {
         let buf = a.alloc(u64, i + 1uz)?;
-        for (buf) |&mut v| {
-            v = @intCast(u64, i);
-        }
+        @memset(buf, i);
         total += buf.len;
     }
     testing.expect(arena.query_capacity() >= total * 8uz)?;
@@ -312,12 +298,7 @@ test ArenaAllocator "every alignment" {
     for (0uz..13uz) |log2| {
         let alignment = Alignment.from_byte_units(1uz << log2);
         for (1uz..4uz) |len| {
-            let p = match (a.raw_alloc(len, alignment, 0uz)) {
-                .some(|p|) => p,
-                .none => {
-                    @fail("aligned allocation should succeed");
-                },
-            };
+            let p = testing.expect_some(a.raw_alloc(len, alignment, 0))?;
             testing.expect(alignment.check(@intFromPtr(p)), "result is aligned")?;
             *p = 0xAAu8;
         }
@@ -326,7 +307,6 @@ test ArenaAllocator "every alignment" {
     // An alignment no block can satisfy fails instead of overflowing.
     let huge = Alignment.from_byte_units(1uz << 62);
     testing.expect_equal(a.raw_alloc(1uz, huge, 0uz), .none)?;
-    std.drop(move arena);
 }
 
 test ArenaAllocator "ends what it gave when it is reset or dropped, and leaves its handle good" {
@@ -382,7 +362,6 @@ test ArenaAllocator "only the last allocation is resized or reclaimed" {
 
     let third = a.alloc(u8, 4uz)?;
     testing.expect(third.ptr == second.ptr, "the reclaimed bytes are handed out again")?;
-    std.drop(move arena);
 }
 
 test ArenaAllocator "realloc of the last allocation stays in place" {
@@ -390,8 +369,8 @@ test ArenaAllocator "realloc of the last allocation stays in place" {
     let a = arena.allocator();
 
     let buf = a.alloc(u32, 4uz)?;
-    for (buf, 0..) |&mut v, i| {
-        v = @intCast(u32, i);
+    for (buf, 0u32..) |&mut v, i| {
+        v = i;
     }
     let grown = a.realloc(buf, 8uz)?;
     testing.expect_equal(grown.ptr, buf.ptr)?;
@@ -401,7 +380,6 @@ test ArenaAllocator "realloc of the last allocation stays in place" {
     let huge = a.realloc(grown, 100000uz)?;
     testing.expect_not_equal(huge.ptr, grown.ptr)?;
     testing.expect(huge[0] == 0u32 and huge[3] == 3u32)?;
-    std.drop(move arena);
 }
 
 test ArenaAllocator "an allocation from an older block is never the last one" {
@@ -419,7 +397,6 @@ test ArenaAllocator "an allocation from an older block is never the last one" {
     a.free(old);
     testing.expect(node_at(arena.blocks).end_index == 0uz, "no underflow")?;
     testing.expect(a.resize(gone, 2uz) == .none)?;
-    std.drop(move arena);
 }
 
 test ArenaAllocator "reset free_all" {
@@ -434,7 +411,6 @@ test ArenaAllocator "reset free_all" {
     // Still usable afterwards.
     let x = a.create(u64)?;
     *x = 7u64;
-    std.drop(move arena);
 }
 
 test ArenaAllocator "reset with preheating" {
@@ -449,17 +425,11 @@ test ArenaAllocator "reset with preheating" {
         while (allocated < total) {
             let size = 16uz + rng.below(usize, 241uz);
             let alignment = Alignment.from_byte_units(32uz);
-            let p = match (a.raw_alloc(size, alignment, 0uz)) {
-                .some(|p|) => p,
-                .none => {
-                    @fail("allocation failed");
-                },
-            };
+            let p = testing.expect_some(a.raw_alloc(size, alignment, 0))?;
             testing.expect(alignment.check(@intFromPtr(p)))?;
             allocated += size;
         }
     }
-    std.drop(move arena);
 }
 
 test ArenaAllocator "reset retain_capacity stops calling backing" {
@@ -496,13 +466,12 @@ test ArenaAllocator "reset while retaining a buffer" {
     }
 
     // This retains the first allocated block
-    testing.expect(arena.reset(.{ .retain_with_limit = 2uz }))?;
+    testing.expect(arena.reset(.retain_with_limit(2)))?;
     testing.expect_equal(node_at(arena.blocks).next, 0uz)?;
     testing.expect_equal(arena.query_capacity(), 2uz)?;
 
-    testing.expect(arena.reset(.{ .retain_with_limit = 0uz }))?;
+    testing.expect(arena.reset(.retain_with_limit(0)))?;
     testing.expect_equal(arena.query_capacity(), 0uz)?;
-    std.drop(move arena);
 }
 
 /// Runs allocations while failing every backing allocation from `index` onward.

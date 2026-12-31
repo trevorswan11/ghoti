@@ -87,17 +87,14 @@ test find "at compile time" {
     const punctuation = find(u8, .any, "hello, world", "!?.,;:-");
     testing.expect_equal(punctuation, .some(5))?;
     const trimmed = trim(u8, .any, "  roygbv\n", " \n");
-    testing.expect(eql(u8, trimmed, "roygbv"))?;
+    testing.expect_equal(trimmed, "roygbv")?;
 }
 
 /// Tests search, count, and trim operations at every index of a haystack spanning
 /// multiple SIMD blocks to cover vector loops, tails, and overlapping final loads.
 @[testing] const check_against_loops = fn(comptime T: type): testing.Check {
     const len = 4 * lanes(T) + 3;
-    let mut hay: [len]T = undefined;
-    for (0..len) |k| {
-        hay[k] = @as(T, 1);
-    }
+    let mut hay: [len]T = @splat(1);
     for (0uz..len) |size| {
         let s = hay[..size];
         testing.expect_equal(find(T, .scalar, s, 2), .none)?;
@@ -218,17 +215,11 @@ test find "with sets of bytes on both sides of 0x80" {
         set[16 + k] = @truncate(u8, 0x80 + 7 * k);
     }
     const extra = [_]u8{ 0x7f, 0xff, 0x41, 0xc1, 0x3a, 0xba, 0x90, 0x10 };
-    for (0uz..8) |k| {
-        set[32 + k] = extra[k];
-    }
+    @memcpy(set[32..], extra[..]);
 
-    let mut hay: [70]u8 = undefined;
-    for (0uz..256) |v| {
-        let b = @truncate(u8, v);
+    for (0u8..=255) |b| {
         let filler: u8 = if (b == 0x20) 0x21 else 0x20;
-        for (0uz..70) |k| {
-            hay[k] = filler;
-        }
+        let mut hay: [70]u8 = @splat(filler);
         hay[37] = b;
         let in_big = set_has(u8, &set, b);
         let in_small = set_has(u8, set[..4], b);
@@ -407,23 +398,23 @@ pub const trim = fn(
 };
 
 test trim "with each pattern" {
-    testing.expect(eql(u8, trim_start(u8, .any, " foo\n ", " \n"), "foo\n "))?;
-    testing.expect(eql(u8, trim_end(u8, .any, " foo\n ", " \n"), " foo"))?;
-    testing.expect(eql(u8, trim(u8, .any, " foo\n ", " \n"), "foo"))?;
-    testing.expect(eql(u8, trim(u8, .any, " \t\r\n", " \t\r\n"), ""))?;
-    testing.expect(eql(u8, trim(u8, .any, "xxaxx", ""), "xxaxx"))?;
-    testing.expect(eql(u8, trim(u8, .any, "", " "), ""))?;
+    testing.expect_equal(trim_start(u8, .any, " foo\n ", " \n"), "foo\n ")?;
+    testing.expect_equal(trim_end(u8, .any, " foo\n ", " \n"), " foo")?;
+    testing.expect_equal(trim(u8, .any, " foo\n ", " \n"), "foo")?;
+    testing.expect_equal(trim(u8, .any, " \t\r\n", " \t\r\n"), "")?;
+    testing.expect_equal(trim(u8, .any, "xxaxx", ""), "xxaxx")?;
+    testing.expect_equal(trim(u8, .any, "", " "), "")?;
 
-    testing.expect(eql(u8, trim(u8, .scalar, "0012300", '0'), "123"))?;
-    testing.expect(eql(u8, trim_start(u8, .scalar, "000", '0'), ""))?;
-    testing.expect(eql(u8, trim_end(u8, .scalar, "000", '0'), ""))?;
+    testing.expect_equal(trim(u8, .scalar, "0012300", '0'), "123")?;
+    testing.expect_equal(trim_start(u8, .scalar, "000", '0'), "")?;
+    testing.expect_equal(trim_end(u8, .scalar, "000", '0'), "")?;
 
-    testing.expect(eql(u8, trim(u8, .not_any, "--[x]--", "[]x"), "[x]"))?;
+    testing.expect_equal(trim(u8, .not_any, "--[x]--", "[]x"), "[x]")?;
 
-    testing.expect(eql(u8, trim_start(u8, .sequence, "ababc", "ab"), "c"))?;
-    testing.expect(eql(u8, trim_end(u8, .sequence, "cabab", "ab"), "c"))?;
-    testing.expect(eql(u8, trim(u8, .sequence, "<><>x<>", "<>"), "x"))?;
-    testing.expect(eql(u8, trim(u8, .sequence, "abc", ""), "abc"))?;
+    testing.expect_equal(trim_start(u8, .sequence, "ababc", "ab"), "c")?;
+    testing.expect_equal(trim_end(u8, .sequence, "cabab", "ab"), "c")?;
+    testing.expect_equal(trim(u8, .sequence, "<><>x<>", "<>"), "x")?;
+    testing.expect_equal(trim(u8, .sequence, "abc", ""), "abc")?;
 }
 
 /// Returns true if slices of `T` can be scanned with SIMD vectors (requires

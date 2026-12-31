@@ -17,9 +17,7 @@ const MALLOC_ALIGNMENT: Alignment =
 const MAX_LEN = std.math.max_int(isize);
 
 const to_option = fn(p: ^mut u8): std.Option(^mut u8) {
-    // TODO(tcs): Inline if once if forwards type context
-    if (p == nullptr) return .none;
-    return .some(p);
+    return if (p == nullptr) .none else .some(p);
 };
 
 @cfg (os == .macos) {
@@ -177,10 +175,9 @@ test CAllocator "allocator test framework sad paths" {
 
 /// Allocates via the raw interface so tests can specify alignment at runtime.
 @[testing] const raw_alloc = fn(len: usize, alignment: Alignment): ^mut u8 {
-    return match (std.heap.c_allocator.raw_alloc(len, alignment, 0uz)) {
-        .some(|p|) => p,
-        .none => @panic("CAllocator test: allocation failed"),
-    };
+    return std.heap.c_allocator.raw_alloc(len, alignment, 0).expect(
+        "CAllocator test: allocation failed",
+    );
 };
 
 test CAllocator "every alignment up to 64 KiB" {
@@ -215,17 +212,13 @@ test CAllocator "growing in place stays within the usable size" {
 test CAllocator "remap moves and keeps contents" {
     let a = std.heap.c_allocator;
     let buf = a.alloc(u32, 4uz)?;
-    for (buf, 0..) |&mut v, i| {
-        v = @intCast(u32, i) + 1u32;
+    for (buf, 1u32..) |&mut v, i| {
+        v = i;
     }
-    let grown = match (a.remap(buf, 1uz << 16)) {
-        .some(|g|) => g,
-        .none => @panic("remap of a malloc block failed"),
-    };
-    testing.expect(grown.len == 1uz << 16)?;
-    for (0..4uz) |i| {
-        testing.expect(grown[i] == @intCast(u32, i) + 1u32, "contents survive the move")?;
-    }
+    let .some(|grown|) = a.remap(buf, 1uz << 16) else @fail("remap of a malloc block failed");
+    testing.expect_equal(grown.len, 1uz << 16)?;
+    // Contents survive the move
+    testing.expect_equal(grown[..4], &.{ 1, 2, 3, 4 })?;
     a.free(grown);
 }
 
@@ -261,7 +254,7 @@ test CAllocator "backs an arena" {
     let a = arena.allocator();
     for (0uz..64uz) |i| {
         let buf = a.alloc(u64, i + 1uz)?;
-        buf[i] = @intCast(u64, i);
-        testing.expect_equal(buf[i], @intCast(u64, i))?;
+        buf[i] = i;
+        testing.expect_equal(buf[i], i)?;
     }
 }

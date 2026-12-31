@@ -3,10 +3,7 @@ import std;
 @[testing] const testing = std.testing;
 @[testing] const eql = std.mem.eql;
 
-const DelimiterType = std.mem.DelimiterType;
-const Pattern = std.mem.Pattern;
-const find = std.mem.find;
-const rfind = std.mem.rfind;
+const .{ .|DelimiterType|, .|Pattern|, .|find|, .|rfind| } = std.mem;
 
 /// The first `mid` elements of `xs` and the rest, as mutable as `xs`. They never overlap. Asserts
 /// that `mid` is at most the length of `xs`.

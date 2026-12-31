@@ -5,8 +5,7 @@ pub const AllocError = enum : u8 {
     out_of_memory = 1,
 };
 
-const Alignment = std.mem.Alignment;
-const Layout = std.mem.Layout;
+const .{ .|Alignment|, .|Layout| } = std.mem;
 
 /// Sentinel address returned for zero-byte allocations: properly aligned for
 /// `T`, non-null, and never dereferenced. Zero-byte requests bypass the vtable.
@@ -462,10 +461,7 @@ const is_allocation = fn(comptime T: type): bool {
         if comptime (@sizeOf(T) == 0) {
             return .ok(@sliceFromPtr(mem.ptr, new_len));
         }
-        match (self.remap_with_ret_addr(mem, new_len, ret_addr)) {
-            .some(|remapped|) => return .ok(remapped),
-            .none => {},
-        }
+        if (self.remap_with_ret_addr(mem, new_len, ret_addr)) |remapped| return .ok(remapped);
         let new_mem = self.alloc_with_ret_addr(T, new_len, ret_addr)?;
         let copy_len = @min(new_len, mem.len);
         @memcpy(new_mem[..copy_len], mem[..copy_len]);
@@ -562,13 +558,9 @@ test Allocator "crosses threads as a handle" {
             sites.alloc = self.last_alloc;
             let .some(|resized|) = a.resize(buf, 8uz) else @fail("shrinking should succeed");
             sites.resize = self.last_resize;
-            let shrunk = match (a.remap(resized, 4uz)) {
-                .some(|s|) => s,
-                .none => {
-                    a.free(resized);
-                    @fail("shrinking remap should succeed");
-                },
-            };
+            let .some(|shrunk|) = a.remap(resized, 4uz) else @fail(
+                "shrinking remap should succeed",
+            );
             sites.remap = self.last_remap;
 
             // Growing remap is refused, so realloc allocates, copies and frees.
@@ -579,12 +571,10 @@ test Allocator "crosses threads as a handle" {
             a.free(grown);
             sites.free = self.last_free;
 
-            let mut d = a.dupe(u8, "ghoti")?;
+            _ = a.dupe(u8, "ghoti")?;
             sites.dupe = self.last_alloc;
-            std.drop(move d);
-            let mut z = a.dupeZ(u8, "ghoti")?;
+            _ = a.dupeZ(u8, "ghoti")?;
             sites.dupeZ = self.last_alloc;
-            std.drop(move z);
 
             let layout: Layout = .from_size_align(24uz + variant, 16);
             let l = a.alloc_layout(layout)?;
@@ -646,20 +636,12 @@ test Allocator "crosses threads as a handle" {
         let x = rec.exercise(0uz)?;
         let y = rec.exercise(1uz)?;
 
-        testing.expect(x.create != 0uz and x.create != y.create, "create")?;
-        testing.expect(x.destroy != 0uz and x.destroy != y.destroy, "destroy")?;
-        testing.expect(x.alloc != 0uz and x.alloc != y.alloc, "alloc")?;
-        testing.expect(x.resize != 0uz and x.resize != y.resize, "resize")?;
-        testing.expect(x.remap != 0uz and x.remap != y.remap, "remap")?;
-        testing.expect(
-            x.realloc_remap != 0uz and x.realloc_remap != y.realloc_remap,
-            "realloc remap",
-        )?;
-        testing.expect(x.free != 0uz and x.free != y.free, "free")?;
-        testing.expect(x.dupe != 0uz and x.dupe != y.dupe, "dupe")?;
-        testing.expect(x.dupeZ != 0uz and x.dupeZ != y.dupeZ, "dupeZ")?;
-        testing.expect(x.alloc_layout != 0uz and x.alloc_layout != y.alloc_layout, "alloc_layout")?;
-        testing.expect(x.free_layout != 0uz and x.free_layout != y.free_layout, "free_layout")?;
+        unroll for (std.meta.fields(Sites)) |site| {
+            testing.expect(
+                *site.get(&x) != 0 and *site.get(&x) != *site.get(&y),
+                site.name,
+            )?;
+        }
 
         // realloc's remap, fallback alloc, and free all come from one call site.
         testing.expect(x.realloc_alloc == x.realloc_remap, "realloc alloc")?;
@@ -773,8 +755,8 @@ test Allocator "crosses threads as a handle" {
     test Allocator "alloc_uninit gives memory that is written through its pointer" {
         let a = std.testing.allocator;
         let raw = a.alloc_uninit(u32, 3)?;
-        for (0..3) |i| {
-            raw[i] = @intCast(u32, i) * 2;
+        for (0u32..3) |i| {
+            raw[i] = i * 2;
         }
         let items = @sliceFromPtr(raw, 3);
         defer a.free(items);

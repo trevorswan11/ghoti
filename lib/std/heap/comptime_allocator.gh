@@ -63,12 +63,7 @@ const sum_of_squares = fn(allocator: std.mem.Allocator, n: usize): std.Result(us
         list.push(i * i)?;
     }
 
-    let mut total: usize = 0;
-    for (list.items) |item| {
-        total += item;
-    }
-    std.drop(move list);
-    return .ok(total);
+    return .ok(list.iter().sum());
 };
 
 test ComptimeAllocator "is an error to use at runtime" {
@@ -130,10 +125,9 @@ test ComptimeAllocator "std's allocating functions run at compile time" {
     const path = joined(std.heap.comptime_allocator)?;
     const text = duped(std.heap.comptime_allocator)?;
     const sum = printed(std.heap.comptime_allocator)?;
-    testing.expect(std.mem.eql(u8, path, "a/bc/def"))?;
-    testing.expect(std.mem.eql(u8, text, "hey"))?;
-    testing.expect_equal(text.len, 3uz)?;
-    testing.expect(std.mem.eql(u8, sum, "2 + 40 = 42"))?;
+    testing.expect_equal(path, "a/bc/def")?;
+    testing.expect_equal(text, "hey")?;
+    testing.expect_equal(sum, "2 + 40 = 42")?;
 }
 
 @[testing]
@@ -149,14 +143,7 @@ const squares_kept = fn(allocator: std.mem.Allocator, n: u32): std.Result(u64, s
         }
     }
 
-    let mut total: u64 = 0;
-    for (map.iter()) |pair| {
-        total += pair.1;
-    }
-    let seven: u32 = 7;
-    total += *map.get(&seven).unwrap() * 1000;
-    std.drop(move map);
-    return .ok(total);
+    return .ok(map.values().sum() + *map.get(&7u32).unwrap() * 1000);
 };
 
 @[testing]
@@ -165,9 +152,7 @@ const distinct = fn(allocator: std.mem.Allocator, values: []u32): std.Result(usi
     for (values) |v| {
         _ = set.insert(v)?;
     }
-    let n = set.len();
-    std.drop(move set);
-    return .ok(n);
+    return .ok(set.len());
 };
 
 test ComptimeAllocator "a HashMap and a HashSet grow, are read and freed at compile time" {
@@ -202,11 +187,7 @@ test ComptimeAllocator "a value in a HashMap's table is kept in a const" {
 
 @[testing] const count_empty = fn(): usize {
     let mut map: std.HashMap(u32, u64) = .new(testing.allocator);
-    let mut n: usize = 0;
-    for (map.iter()) |_| {
-        n += 1;
-    }
-    return n;
+    return map.iter().count();
 };
 
 test ComptimeAllocator "an empty HashMap's shared table is read at compile time" {
@@ -231,8 +212,7 @@ test ComptimeAllocator "an empty HashMap's shared table is read at compile time"
 @[testing] const KEYWORDS = keywords_of(std.heap.comptime_allocator).unwrap();
 
 @[testing] const classify = fn(word: []u8): std.Option(Keyword) {
-    if (KEYWORDS.get(&word)) |found| return .some(*found);
-    return .none;
+    return .some(*KEYWORDS.get(&word)?);
 };
 
 test ComptimeAllocator "a HashMap built at compile time is a const searched at runtime" {
@@ -249,28 +229,19 @@ test ComptimeAllocator "a HashMap built at compile time is a const searched at r
 ): std.Result(std.HashSet(u32).Frozen, std.AnyError) {
     @setEvalUnrollLimit(10000);
     let mut set: std.HashSet(u32) = .new(allocator);
-    for (2u32..100u32) |n| {
-        let mut prime = true;
+    candidates: for (2u32..100u32) |n| {
         for (2u32..n) |d| {
-            if (d * d > n) break;
-            if (n % d == 0) {
-                prime = false;
-                break;
-            }
+            if (n % d == 0) continue :candidates;
         }
-        if (prime) {
-            _ = set.insert(n)?;
-        }
+        _ = set.insert(n)?;
     }
     return .ok((move set).into_frozen());
 };
 
 test ComptimeAllocator "a HashSet built at compile time is a const searched at runtime" {
     const small_primes = primes_of(std.heap.comptime_allocator)?;
-    let seven: u32 = 7;
-    let nine: u32 = 9;
-    testing.expect(small_primes.contains(&seven))?;
-    testing.expect(!small_primes.contains(&nine))?;
+    testing.expect(small_primes.contains(&7u32))?;
+    testing.expect(!small_primes.contains(&9u32))?;
     testing.expect_equal(small_primes.len(), 25uz)?;
 }
 

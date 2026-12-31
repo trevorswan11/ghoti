@@ -100,7 +100,7 @@ test TagSliceExt {
     let mut backing: [10]Tag = undefined;
     let mut tags: []mut Tag = backing[..];
     tags.fill_tag(.EMPTY);
-    testing.expect(std.mem.eql(Tag, tags, @splat([10]Tag, Tag.EMPTY)[..]))?;
+    testing.expect_equal(backing, @splat(Tag.EMPTY))?;
 }
 
 test TagSliceExt "fills a temporary slice" {
@@ -615,8 +615,6 @@ test ProbeSeq "visits every group exactly once" {
             testing.expect(!seen[group])?;
             seen[group] = true;
         }
-        for (seen) |s| {
-            testing.expect(s)?;
-        }
+        testing.expect_equal(seen, @splat(true))?;
     }
 }

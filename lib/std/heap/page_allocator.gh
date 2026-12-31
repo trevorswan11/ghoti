@@ -14,10 +14,7 @@ impl std.mem.AllocatorVTable for PageAllocator {
         _: usize,
     ): std.Option(^mut u8) {
         @assert(len > 0uz, "len must be greater than zero");
-        return match (std.os.alloc_aligned(len, alignment.to_byte_units())) {
-            .ok(|p|) => .some(p),
-            .err => .none,
-        };
+        return std.os.alloc_aligned(len, alignment.to_byte_units()).ok_value();
     };
 
     pub const resize = fn(
@@ -80,10 +77,9 @@ test PageAllocator "allocator test framework sad paths" {
 
 /// Allocates via the raw interface so tests can specify alignment at runtime.
 @[testing] const raw_alloc = fn(len: usize, alignment: Alignment): ^mut u8 {
-    return match (std.heap.page_allocator.raw_alloc(len, alignment, 0uz)) {
-        .some(|p|) => p,
-        .none => @panic("PageAllocator test: allocation failed"),
-    };
+    return std.heap.page_allocator.raw_alloc(len, alignment, 0).expect(
+        "PageAllocator test: allocation failed",
+    );
 };
 
 test PageAllocator "every alignment up to 1 MiB" {

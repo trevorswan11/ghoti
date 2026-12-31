@@ -399,12 +399,12 @@ pub const swap_nonoverlapping = fn(comptime T: type, a: ^mut T, b: ^mut T, n: us
 test swap_nonoverlapping {
     let mut buf: [6]u32 = .{ 1, 2, 3, 4, 5, 6 };
     swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[3], 3);
-    testing.expect(eql(u32, buf[..], &.{ 4, 5, 6, 1, 2, 3 }))?;
+    testing.expect_equal(buf, .{ 4, 5, 6, 1, 2, 3 })?;
 
     swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[1], 1);
-    testing.expect(eql(u32, buf[..], &.{ 5, 4, 6, 1, 2, 3 }))?;
+    testing.expect_equal(buf, .{ 5, 4, 6, 1, 2, 3 })?;
     swap_nonoverlapping(u32, ^mut buf[0], ^mut buf[0], 0);
-    testing.expect(eql(u32, buf[..], &.{ 5, 4, 6, 1, 2, 3 }))?;
+    testing.expect_equal(buf, .{ 5, 4, 6, 1, 2, 3 })?;
 
     let mut words: [2][]u8 = .{ "one", "two" };
     swap_nonoverlapping([]u8, ^mut words[0], ^mut words[1], 1);
@@ -537,18 +537,9 @@ pub const join = fn(
     separator: []T,
     slices: [][]T,
 ): std.Result(std.Box([]T), AllocError) where T: std.Copy {
-    let mut len = 0uz;
+    let mut len = separator.len.checked_mul(slices.len -| 1).ok_or(AllocError.out_of_memory)?;
     for (slices) |slice| {
-        let .{ |sum|, |overflowed| } = @addWithOverflow(len, slice.len);
-        if (overflowed) return .err(.out_of_memory);
-        len = sum;
-    }
-    if (slices.len > 1uz) {
-        let .{ |seps|, |seps_overflowed| } = @mulWithOverflow(separator.len, slices.len - 1uz);
-        if (seps_overflowed) return .err(.out_of_memory);
-        let .{ |sum|, |overflowed| } = @addWithOverflow(len, seps);
-        if (overflowed) return .err(.out_of_memory);
-        len = sum;
+        len = len.checked_add(slice.len).ok_or(AllocError.out_of_memory)?;
     }
 
     let out = alloc.alloc(T, len)?;
@@ -567,15 +558,15 @@ pub const join = fn(
 test join "puts the separator between each two" {
     let alloc = std.testing.allocator;
     let parts: [3][]u8 = .{ "/nix/store", "raylib", "include" };
-    let mut path = join(u8, alloc, "/", parts[..])?;
-    testing.expect(eql(u8, path.items, "/nix/store/raylib/include"))?;
+    let path = join(u8, alloc, "/", parts[..])?;
+    testing.expect_equal(path.items, "/nix/store/raylib/include")?;
 }
 
 test join "with no separator, concatenates" {
     let alloc = std.testing.allocator;
     let parts: [2][]u8 = .{ "abc", "def" };
-    let mut both = join(u8, alloc, "", parts[..])?;
-    testing.expect(eql(u8, both.items, "abcdef"))?;
+    let both = join(u8, alloc, "", parts[..])?;
+    testing.expect_equal(both.items, "abcdef")?;
 }
 
 test join "any element type, empty slices included" {
@@ -585,20 +576,19 @@ test join "any element type, empty slices included" {
     let c: [1]i32 = .{ 3 };
     let sep: [1]i32 = .{ 0 };
     let parts: [3][]i32 = .{ a[..], b[..], c[..] };
-    let mut joined = join(i32, alloc, sep[..], parts[..])?;
-    let want: [5]i32 = .{ 1, 2, 0, 0, 3 };
-    testing.expect(eql(i32, joined.items, want[..]))?;
+    let joined = join(i32, alloc, sep[..], parts[..])?;
+    testing.expect_equal(joined.items, &.{ 1, 2, 0, 0, 3 })?;
 }
 
 test join "nothing to join, or one slice" {
     let alloc = std.testing.allocator;
     let none: [0][]u8 = .{};
-    let mut empty = join(u8, alloc, ", ", none[..])?;
+    let empty = join(u8, alloc, ", ", none[..])?;
     testing.expect_equal(empty.items.len, 0uz)?;
 
     let one: [1][]u8 = .{ "solo" };
-    let mut solo = join(u8, alloc, ", ", one[..])?;
-    testing.expect(eql(u8, solo.items, "solo"))?;
+    let solo = join(u8, alloc, ", ", one[..])?;
+    testing.expect_equal(solo.items, "solo")?;
 }
 
 /// Reverses the order of `xs` in place.
