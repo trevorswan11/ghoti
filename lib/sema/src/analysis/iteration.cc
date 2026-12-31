@@ -281,7 +281,12 @@ auto iteration::comptime_slice(ref               object_ref,
     const bool raw{a_.type_of(held).get_kind() == types::type_kind::POINTER};
     if (const auto view{raw ? stdx::none : TRY(a_.view_of(viewed, src))}) {
         const auto [lo, hi]{TRY(range(static_cast<usize>(view->len)))};
-        return operand{a_.memory_slice(*view, lo, hi)};
+        const auto made{a_.memory_slice(*view, lo, hi)};
+        if (view->is_mutable || !TRY(through_poly(object_ref, src))) { return operand{made}; }
+        // One reached through a `mut?` parameter is as writable as that is
+        auto data{pool.value_at(made).data};
+        return operand{
+            pool.intern(std::move(data), ctx.get_slice(types::mut::POLY, false, *view->elem))};
     }
 
     // A slice of a global array or nested array is its first element address and length
@@ -388,7 +393,27 @@ auto iteration::through_poly(ref r, const source& src) -> result<bool> {
         case tag::elem_val:  at = as_inst(m.data_of(*at).bin.lhs); break;
         case tag::field_val:
         case tag::field_ptr:
-        case tag::elem_ptr:  at = as_inst(*a_.record(*at).ref_field()); break;
+        case tag::elem_ptr:
+        case tag::slice:     at = as_inst(*a_.record(*at).ref_field()); break;
+        case tag::let_value: {
+            auto rec{a_.record(*at)};
+            rec.skip_str().skip_ref();
+            at = as_inst(*rec.ref_field());
+            break;
+        }
+        case tag::ref_of: {
+            auto       rec{a_.record(*at)};
+            const auto of{*rec.ref_field()};
+            if ((rec.u32_field() & flags::POLY) == 0) { return false; }
+            at = as_inst(of);
+            break;
+        }
+        // What a `mut?` method gives stays as its receiver is while its caller's body runs
+        case tag::call:
+        case tag::field_call: {
+            const auto given{a_.type_held(inst_ref(*at))};
+            return given && given->is_poly();
+        }
         case tag::param:     {
             auto rec{a_.record(*at)};
             rec.skip_str();
@@ -497,6 +522,14 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
     }
     if (const auto tuple{tuples{a_}.indexed_tuple(object)}) {
         return tuples{a_}.tuple_slice(*tuple, object_ref, {lo_ref, hi_ref, inclusive}, src);
+    }
+    if (const auto at{object.as_opt<place>()};
+        at && at->packed && at->pointee->get_kind() == types::type_kind::ARRAY) {
+        return a_.comp_.report(a_.u_,
+                               src,
+                               sema::error::ILLEGAL_PACKED_FIELD_ADDRESS,
+                               "cannot slice a field of a 'packed struct', whose items are bits of "
+                               "it; copy it into a local first");
     }
     if (const auto view{TRY(indexables{a_}.view_of(object_ref, inst, object, src))}) {
         return indexables{a_}.as_view(object_ref, *view, [&] { return analyze_slice(inst); });
@@ -1036,7 +1069,8 @@ auto iteration::run_for(inst_id                  inst,
                     ? a_.comp_.ctx().default_concrete(a_.builtin(types::type_kind::COMPTIME_INT))
                     : counter_type(r)};
             if (aliased(at)) {
-                DISCARD(TRY(for_capture_type(src, at, captures.modifiers[at], elem, true, false)));
+                DISCARD(TRY(for_capture_type(
+                    src, at, iterable_ref, captures.modifiers[at], elem, true, false)));
             }
 
             const auto    start{r.lo ? TRY(known_int(*r.lo)) : big_int{i128{0}}};
@@ -1121,6 +1155,7 @@ auto iteration::run_for(inst_id                  inst,
             const bool empty{listed && listed->elements.empty() && !a_.type_of(held).is_constant()};
             auto&      alias{*TRY(for_capture_type(src,
                                                    at,
+                                                   iterable_ref,
                                                    captures.modifiers[at],
                                                    *elem,
                                                    !empty && (!view || !view->is_mutable),
@@ -1349,6 +1384,7 @@ auto iteration::run_for(inst_id                  inst,
 
 auto iteration::for_capture_type(const source&      src,
                                  usize              at,
+                                 ref                walked,
                                  ast::type_modifier modifier,
                                  types::type&       elem,
                                  bool               is_const,
@@ -1356,16 +1392,20 @@ auto iteration::for_capture_type(const source&      src,
     const auto node{src.as_opt<ast::node_id>()};
     ASSERT(node, "a `for` capture is written in the source");
 
-    // Only a named place, field, element or pointee has storage to alias
+    // Only a named place, field, element or pointee has storage to alias, or what is borrowed
+    const auto  held{a_.type_held(walked)};
+    const bool  borrows{held && (held->get_kind() == types::type_kind::REFERENCE ||
+                                 held->get_kind() == types::type_kind::SLICE)};
     const auto& loop{a_.u_.source->ast.get_as<ast::for_loop_expr>(*node)};
     const auto  iterable{loop.iterables[at]};
     const bool  named{iterable.is<ast::identifier_expr>() || iterable.is<ast::dot_expr>() ||
                       iterable.is<ast::index_expr>() || iterable.is<ast::dereference_expr>()};
-    return match{a_}.alias_type(modifier,
-                                *a_.comp_.ctx().pool.with_const(elem, false),
-                                {.is_const = is_const, .is_addressable = named, .is_poly = is_poly},
-                                "array or slice",
-                                loop.captures[at].payload);
+    return match{a_}.alias_type(
+        modifier,
+        *a_.comp_.ctx().pool.with_const(elem, false),
+        {.is_const = is_const, .is_addressable = named || borrows, .is_poly = is_poly},
+        "array or slice",
+        loop.captures[at].payload);
 }
 
 auto iteration::index_unrolled(gsl::span<const ref>     iterables,
@@ -1389,7 +1429,7 @@ auto iteration::index_unrolled(gsl::span<const ref>     iterables,
 
         const auto modifier{captures.modifiers[i]};
         const auto alias{modifier.is_ref() || modifier.is_ptr()
-                             ? for_capture_type(src, i, modifier, *elem, false, false)
+                             ? for_capture_type(src, i, iterables[i], modifier, *elem, false, false)
                              : result<gsl::not_null<types::type*>>{elem.get()}};
         if (!alias) { return; }
         auto value{a_.unjudged_value(std::array{stdx::option<types::type&>{**alias}})};
@@ -1453,7 +1493,7 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
             const auto modifier{modifiers[at]};
             if (!binds[at] || (!modifier.is_ref() && !modifier.is_ptr())) { return {}; }
             alias_types[at].emplace(
-                *TRY(for_capture_type(src, at, modifier, elem, is_const, is_poly)));
+                *TRY(for_capture_type(src, at, iterables[at], modifier, elem, is_const, is_poly)));
             return {};
         }};
 

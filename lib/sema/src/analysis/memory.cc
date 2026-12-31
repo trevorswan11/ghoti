@@ -1779,6 +1779,8 @@ auto analyzer::analyze_let_value(inst_id inst) -> result<operand> {
     }
 
     if (const auto index{comptime_value(init)}; index && comp_.constants().is_type(*index)) {
+        // A type a pattern takes apart is bound by no name of the program's
+        if (!type_ref && name.starts_with(ast::DESTRUCTURED_PREFIX)) { return init; }
         return comp_.report(u_,
                             src,
                             sema::error::MUTABLE_TYPE_BINDING,
@@ -2825,9 +2827,25 @@ auto analyzer::declaration_use(const operand& value, bool as_place, const source
     return gir::value{builder_.emit_load(address, type), type};
 }
 
+auto analyzer::reject_waiting_in(inst_id literal) -> result<void> {
+    std::vector<ref> parts;
+    uir::each_operand(mod(), literal, [&](ref r) { parts.emplace_back(r); }, [](auto) {});
+    for (const auto part : parts) {
+        const auto inst{as_inst(part)};
+        if (!inst || !values_.contains(*inst)) { continue; }
+        const auto& at{src_of(*inst)};
+        const auto  held{TRY(resolve(part, at))};
+        if (waits_for_type(held)) { return report_waiting(held, at); }
+        if (const auto inner{held.as_opt<anon_init>()}) { TRY(reject_waiting_in(inner->inst)); }
+    }
+    return {};
+}
+
 auto analyzer::analyze_discard(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
     const auto  value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
+    if (waits_for_type(value)) { return report_waiting(value, src); }
+    if (const auto literal{value.as_opt<anon_init>()}) { TRY(reject_waiting_in(literal->inst)); }
     if (value.is<merge_ref>() || value.is<cast_ref>()) { DISCARD(TRY(concrete(value, src))); }
     TRY(drops{*this}.drop_discarded(inst));
     return void_value();

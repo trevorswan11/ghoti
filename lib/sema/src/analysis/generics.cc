@@ -1226,7 +1226,14 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                 fmt::format("'{}' requires {}", g.name, failed->item),
                                 comp_.located_note(*g.owner, failed->at, std::move(note)));
         }
-        if (!comp_.has_instance(binding.key)) { hold(TRY(where{sig}.held_bounds(wheres))); }
+        // What the return type names by a bounded parameter comes from its bound, as in the body
+        const bool made{comp_.has_instance(binding.key)};
+        if (!made || ret.size() > 1) {
+            auto held{TRY(where{sig}.held_bounds(wheres))};
+            // A type written in the signature keeps them
+            sig.enter_bounds(comp_.bounds_within(sig.bounds_, held));
+            if (!made) { hold(std::move(held)); }
+        }
     }
 
     if (written_type(m, ret) == well_known::auto_type) {

@@ -5,6 +5,8 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 #include <stdx/memory.hh>
 #include <stdx/types.hh>
 #include <stdx/utility.hh>
@@ -217,7 +219,7 @@ TEST_CASE("hover shows a tuple by its element types") {
     CHECK(hover_code(source, {3, 13}) == "struct { i32, bool, [2:0]u8 }");
     CHECK(hover_code(source, {4, 8}) == "let p: struct { i32, bool }");
     CHECK(hover_code(source, {4, 19}) == "struct { i32, bool }");
-    CHECK(hover_code(source, {5, 12}) == "q: u32");
+    CHECK(hover_code(source, {5, 12}) == "let q: u32");
     CHECK(hover_code(source, {0, 6}) == "const Pair = struct { i32, bool }");
     CHECK(hover_code(source, {1, 6}) == "const divmod = fn(a: u32, b: u32): struct { u32, u32 }");
     INFO(hover_text(source, {7, 13}));
@@ -783,6 +785,26 @@ TEST_CASE("hover shows an array's unknown length as its parameter, and a compute
         "};\n"};
     CHECK(hover_code(source, {2, 8}) == "let copy: [n]T");
     CHECK(hover_code(source, {4, 8}) == "let last: [_]T");
+}
+
+TEST_CASE("hover on a name a pattern takes out of a type shows what it was declared as") {
+    const std::string_view main{
+        GENERATE("const .{ .|next| } = L;\npub const main = fn(): i32 { return next(1); };\n",
+                 "pub const main = fn(): i32 { const .{ .|next| } = L;\n                  return "
+                 "next(1); };\n")};
+    const auto source{fmt::format("const L = struct {{\n"
+                                  "    /// Adds one\n"
+                                  "    pub const next = fn(n: i32): i32 {{ return n + 1; }};\n"
+                                  "}};\n{}",
+                                  main)};
+    CAPTURE(source);
+    const auto last{source.rfind("next(")};
+    const auto line{source.rfind('\n', last)};
+    const auto shown{hover_text(source, {5, last - line - 1})};
+    INFO(shown);
+    CHECK(shown.contains("fn(i32): i32"));
+    CHECK(shown.contains("Adds one"));
+    CHECK_FALSE(shown.contains("__ghoti"));
 }
 
 } // namespace ghoti::tests

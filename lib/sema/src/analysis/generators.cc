@@ -750,13 +750,25 @@ auto generators::analyze_await_iterables(inst_id inst) -> result<operand> {
         }
         if (walked.get_kind() == types::type_kind::ARRAY ||
             walked.get_kind() == types::type_kind::SLICE) {
+            // An array handed over gives its items away, and anything else keeps them
+            const bool  given_away{&walked == &given &&
+                                   walked.get_kind() == types::type_kind::ARRAY};
+            const auto  list{walked.get_data().as_opt<types::array>()};
+            const auto& item{list ? list->underlying
+                                  : walked.get_data().as<types::slice>().underlying};
+            if (!given_away && refuses_copy(item, at)) { failed = true; }
             continue;
         }
 
         // An iterator's items come one call at a time, which a plain loop takes, indexed or not
         auto&      iterator{*TRY(a_.comp_.prelude_type("Iterator", a_.u_, at))};
         const bool iterates{TRY(comp::conformance{a_.comp_}.implements(walked, iterator))};
-        if (!iterates && TRY(indexables{a_}.owner_of(walked, at))) { continue; }
+        if (const auto owner{iterates ? stdx::none : TRY(indexables{a_}.owner_of(walked, at))}) {
+            auto&      iface{*TRY(a_.comp_.prelude_type("Indexable", a_.u_, at))};
+            const auto item{TRY(a_.interface_member_of(*owner, iface, "Item", at))};
+            if (refuses_copy(*TRY(a_.denoted_type(item, at)), at)) { failed = true; }
+            continue;
+        }
         DISCARD(a_.comp_.report(
             a_.u_,
             at,
@@ -776,6 +788,19 @@ auto generators::analyze_await_iterables(inst_id inst) -> result<operand> {
                                "walks is one; drop `.await` for a plain `for`");
     }
     return a_.void_value();
+}
+
+auto generators::refuses_copy(const types::type& item, const source& src) -> bool {
+    const auto& ctx{a_.comp_.ctx()};
+    if (!types::is_move_only(ctx.move_only_types, item)) { return false; }
+    DISCARD(a_.comp_.report(
+        a_.u_,
+        src,
+        sema::error::MOVE_ONLY_COPY,
+        fmt::format("A `for` with `.await` copies each item out of what holds it, and '{}' is "
+                    "move-only; walk it in a plain `for`, by reference",
+                    ctx.type_display_name(item))));
+    return true;
 }
 
 auto generators::for_await_fixes(const source& src) -> std::vector<diagnostic_fix> {

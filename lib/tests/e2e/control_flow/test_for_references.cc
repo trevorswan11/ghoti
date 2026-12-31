@@ -182,4 +182,27 @@ TEST_CASE("A `mut?` method hands on a pointer it holds") {
         sema::error::ASSIGNMENT_TO_CONST));
 }
 
+TEST_CASE("A loop captures by reference what a borrow written in place leads to") {
+    const std::string_view given{GENERATE("&mut xs", "id(&mut xs)", "xs[..]", "all(&mut xs)")};
+    const std::string_view when{GENERATE("run", "comptime run")};
+    CAPTURE(given, when);
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const id = fn(xs: &mut [2]i32): &mut [2]i32 {{ return xs; }};
+        const all = fn(xs: &mut [2]i32): []mut i32 {{ return xs[..]; }};
+        const run = fn(): i32 {{
+            let mut xs = [_]i32{{ 1, 2 }};
+            for ({}) |&mut x| {{ x += 1; }}
+            let mut n: i32 = 0;
+            for (&xs) |&x| {{ n = n * 10 + x; }}
+            return n;
+        }};
+        pub const main = fn(): i32 {{ return {}(); }};
+    )",
+                                               given,
+                                               when)) == 23);
+    CHECK(helpers::raised(
+        "pub const main = fn(): i32 { for ([_]i32{ 1 }) |&x| { _ = x; } return 0; };",
+        sema::error::ILLEGAL_RVALUE_CAPTURE));
+}
+
 } // namespace ghoti::tests

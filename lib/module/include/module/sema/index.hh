@@ -135,6 +135,11 @@ class module_index {
   public:
     // Records a name, replacing what an earlier record said of the same text
     auto add(occurrence found) -> void { occurrences_.emplace_back(std::move(found)); }
+    // Records what the step `member` of a pattern names, which is written nowhere of its own
+    auto add_step(ast::node_id member, symbol_ref symbol) -> void {
+        steps_.insert_or_assign(member.get_index(),
+                                occurrence{.written = member, .span = {}, .symbol = symbol});
+    }
 
     // Orders the names by position, each kept once, and reads the module's declarations
     auto finish(const mod::module_t& m) -> void;
@@ -201,6 +206,7 @@ class module_index {
 
   private:
     std::vector<occurrence> occurrences_;
+    ankerl::unordered_dense::map<usize, occurrence> steps_;
     symbol_table            symbols_;
     std::vector<u32>        typed_by_; // per node, the pass that typed it, none when zero
     // Per constant's name node, the value it evaluated to

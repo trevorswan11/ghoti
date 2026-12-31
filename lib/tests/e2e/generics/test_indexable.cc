@@ -379,4 +379,27 @@ TEST_CASE("The `view` of a slice that only reads does too, however it is called"
     CHECK(helpers::compile_and_run(program("[]mut i32")) == 5);
 }
 
+TEST_CASE("A field behind a `&mut` is walked as writable as it is") {
+    CHECK(run(R"(
+        const Node = struct {
+            kids: List,
+            const bump = fn(&mut self): void { for (self.kids) |&mut k| { k += 1; } };
+            const sum = fn(&self): i32 { let mut n: i32 = 0; for (self.kids) |&k| { n += k; } return n; };
+        };
+        const each = fn(n: &mut Node): void { for (n.kids) |&mut k| { k *= 2; } };
+        pub const main = fn(): i32 {
+            let mut n: Node = .{ .kids = list() };
+            n.bump();
+            each(&mut n);
+            return n.sum();
+        };
+    )") == 18);
+    CHECK(raises(
+        "const Node = struct { kids: List, const bump = fn(&self): void { for (self.kids) |&mut k| "
+        "{ k "
+        "+= 1; } }; }; pub const main = fn(): i32 { let n: Node = .{ .kids = list() }; n.bump(); "
+        "return 0; };",
+        sema::error::ASSIGNMENT_TO_CONST));
+}
+
 } // namespace ghoti::tests

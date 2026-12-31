@@ -588,6 +588,7 @@ auto unwrap::capture_shape(const operand&                      op,
                            std::string_view                    construct,
                            const source&                       cond_src,
                            const source&                       src) -> result<unwrap_shape> {
+    if (analyzer::waits_for_type(op)) { return a_.report_waiting(op, cond_src); }
     auto& operand_type{a_.type_of(op)};
     if (operand_type.is_poison()) { return stdx::err{stop::POISON}; }
 
@@ -729,7 +730,13 @@ auto unwrap::analyze_residual(inst_id inst) -> result<operand> {
                        residual_type};
     }
 
-    auto&      from{*p.from};
+    auto& from{*p.from};
+    if (p.converts) {
+        // What the converted failure borrows goes by the signature of what converts it
+        const auto by{TRY(comp::impls{a_.comp_}.impl_member(*p.converts, "from", src))};
+        const auto fn{by ? by->as_opt<function_ref>() : stdx::none};
+        if (fn) { a_.converted_by_.insert_or_assign(inst, fn->fn); }
+    }
     const auto given{p.converts ? TRY(call_impl_method(*p.converts, "from", {residual}, src))
                                 : residual};
     const auto converted{TRY(a_.coerce_to(given, from, src, {.what = use_site::kind::RETURN}))};

@@ -515,4 +515,62 @@ TEST_CASE("`for (...) |x| .await` takes no items of an iterator that is indexed 
                           sema::error::TYPE_MISMATCH));
 }
 
+TEST_CASE("`for (...) |x| .await` copies no move-only item out of what keeps it") {
+    const auto [given, fine]{GENERATE(table<std::string_view, bool>({
+        {"move row", false},
+        {"&row", false},
+        {"&pair", false},
+        {"pair[..]", false},
+        {"move pair", true},
+    }))};
+    CAPTURE(given);
+    const auto source{fmt::format(R"({}
+        let mut dropped: i32 = 0;
+        const Held = struct {{ v: i32 }};
+        impl builtin.Drop for Held {{ pub const drop = fn(&mut self): void {{ dropped += self.v; }}; }}
+        const Row = struct {{ xs: [2]Held }};
+        impl builtin.Indexable for Row {{
+            const Item = Held;
+            pub const view = fn(&mut? self): []mut? Held {{ return self.xs[..]; }};
+        }}
+        const go = async fn(): void {{
+            let row: Row = .{{ .xs = .{{ .{{ .v = 1 }}, .{{ .v = 2 }} }} }};
+            let pair: [2]Held = .{{ .{{ .v = 10 }}, .{{ .v = 20 }} }};
+            for ({}, squares(9)) |x, y| .await {{ walked += x.v; _ = y; }}
+        }};
+        let mut walked: i32 = 0;
+        pub const main = fn(): i32 {{ run(go()); return dropped + walked; }};
+    )",
+                                  RUNTIME,
+                                  given)};
+    if (fine) {
+        CHECK(helpers::compile_and_run(source) == 33 + 30);
+    } else {
+        CHECK(helpers::raised(source, sema::error::MOVE_ONLY_COPY));
+    }
+}
+
+TEST_CASE("A list lent to a call that is over is walked like any other") {
+    CHECK(helpers::compile_and_run(fmt::format(R"({}
+        const List = struct {{
+            xs: [4]i32, n: usize,
+            @[invalidates] const push = fn(&mut self, x: i32): void {{ self.xs[self.n] = x; self.n += 1; }};
+            @[invalidates] const add = async fn(&mut self, x: i32): i32 {{ Once{{}}.await; self.push(x); return x; }};
+            @[invalidates] const all = async fn(&mut self): i32 {{
+                let mut sum = self.add(1).await + self.add(2).await;
+                for (self.xs[0..self.n]) |x| {{ sum += x; }}
+                return sum;
+            }};
+        }};
+        const nums = gen fn(@[invalidates] l: &mut List): i32 {{ l.push(3); yield 5; l.push(4); yield 6; }};
+        pub const main = fn(): i32 {{
+            let mut l: List = .{{ .xs = .{{ 0, 0, 0, 0 }}, .n = 0 }};
+            let mut sum = run(l.all());
+            for (nums(&mut l)) |x| {{ sum += x; }}
+            return sum * 10 + @intCast(i32, l.n);
+        }};
+    )",
+                                               RUNTIME)) == 174);
+}
+
 } // namespace ghoti::tests

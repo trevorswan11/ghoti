@@ -2,6 +2,7 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 #include <stdx/types.hh>
 
@@ -404,6 +405,30 @@ TEST_CASE("an `Option(&mut? T)` gives its payload back inside a `mut?` function"
         pub const main = fn(): void { let t = T{ .x = 1 }; first(&t).x = 4; };
     )",
                           sema::error::ASSIGNMENT_TO_CONST));
+}
+
+TEST_CASE("A `mut?` slice may come through a call, a slice or a name at compile time too") {
+    const std::string_view body{GENERATE("return self.get()[..];",
+                                         "let r = &mut? self.p; return r[..];",
+                                         "return self.p[..][0..2];")};
+    const std::string_view when{GENERATE("go", "comptime go")};
+    CAPTURE(body, when);
+    CHECK(helpers::compile_and_run(fmt::format(R"(
+        const V = struct {{
+            p: [2]i32,
+            pub const get = fn(&mut? self): &mut? [2]i32 {{ return &mut? self.p; }};
+            pub const view = fn(&mut? self): []mut? i32 {{ {} }};
+        }};
+        const go = fn(): i32 {{
+            let mut v: V = .{{ .p = .{{ 1, 2 }} }};
+            v.view()[0] = 5;
+            let r = &v;
+            return v.p[0] + r.view()[1];
+        }};
+        pub const main = fn(): i32 {{ return {}(); }};
+    )",
+                                               body,
+                                               when)) == 7);
 }
 
 } // namespace ghoti::tests

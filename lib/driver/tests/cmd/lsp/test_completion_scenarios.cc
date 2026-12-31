@@ -135,6 +135,10 @@ TEST_CASE("completion answers each scenario of the plan with what's wanted first
          .wanted   = {"green"},
          .unwanted = {"grow"}},
         {.typed = "const .{ .Point = .{ .|zero$here| } } = util;", .wanted = {"zero"}},
+        // and a type taken that way has its own, as one named by a `const` does
+        {.typed = "const .{ .|Point| } = util;\n    _ = Point.$here;", .wanted = {"zero"}},
+        {.typed = "const .{ .Color = |C| } = util;\n    _ = C.$here;", .wanted = {"red", "green"}},
+        {.typed = "import \"util.gh\" as .{ .|Point| };\n    _ = Point.$here;", .wanted = {"zero"}},
         {.typed    = "import std as .{ .math = |maths|, .|m$here| };",
          .wanted   = {"mem", "meta"},
          .unwanted = {"math"}},

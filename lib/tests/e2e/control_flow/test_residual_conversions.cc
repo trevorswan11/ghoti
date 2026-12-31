@@ -279,4 +279,63 @@ TEST_CASE("An error with no way to convert names the impl to write") {
     CHECK(found.has_code(sema::error::UNWRAP_RETURN_TYPE_MISMATCH));
 }
 
+TEST_CASE("`?` gives back no error that borrows from the function it leaves") {
+    const auto [error, convert]{GENERATE(table<std::string_view, std::string_view>({
+        {"Low", ""},
+        {"High",
+         "impl<'a> builtin.From(Low<'a>) for High<'a> { pub const from = fn(l: Low<'a>): High<'a> "
+         "{ return .{ .s = l.s }; }; }"},
+    }))};
+    CAPTURE(error);
+    const auto program{[&](std::string_view given) {
+        return fmt::format(R"(
+            const Low = struct<'r> {{ s: []'r u8 }};
+            const High = struct<'r> {{ s: []'r u8 }};
+            {}
+            const low = fn<'a>(s: []'a u8): builtin.Result(i32, Low<'a>) {{ return .err(.{{ .s = s }}); }};
+            const go = fn<'b>(x: []'b u8): builtin.Result(i32, {}<'b>) {{
+                let mut own: [2]u8 = .{{ 1, 2 }};
+                own[0] = x[0];
+                return .ok(low({})?);
+            }};
+            pub const main = fn(): i32 {{ return match (go("a")) {{ .ok(|n|) => n, .err(|e|) => e.s[0] }}; }};
+        )",
+                           convert,
+                           error,
+                           given);
+    }};
+    CHECK(helpers::raised(program("own[0..]"), sema::error::BORROW_OUTLIVED));
+    CHECK(helpers::compile_and_run(program("x")) == 'a');
+}
+
+TEST_CASE("`?` lets an error leave that copied what it was made from") {
+    CHECK(helpers::compile_and_run(R"(
+        const Low = struct<'r> { s: []'r u8 };
+        const Own = struct<'m> { first: u8, note: []'m u8 };
+        impl<'a, 'b> builtin.From(Low<'a>) for Own<'b> {
+            pub const from = fn(l: Low<'a>): Own<'b> { return .{ .first = l.s[0], .note = "copied" }; };
+        }
+        const low = fn<'a>(s: []'a u8): builtin.Result(i32, Low<'a>) { return .err(.{ .s = s }); };
+        const go = fn(): builtin.Result(i32, Own) { let b = [_]u8{ 7, 2 }; return .ok(low(b[..])?); };
+        pub const main = fn(): i32 {
+            return match (go()) { .ok(|_|) => 0, .err(|e|) => e.first + @intCast(i32, e.note.len) };
+        };
+    )") == 13);
+}
+
+TEST_CASE("`?` keeps what a success borrows apart from what the failure does") {
+    CHECK(helpers::compile_and_run(R"(
+        const pick = fn<'s, 'e>(s: []'s u8, e: []'e u8): builtin.Result([]'s u8, []'e u8) {
+            _ = e;
+            return .ok(s);
+        };
+        const go = fn<'e>(e: []'e u8): builtin.Result(i32, []'e u8) {
+            let own = [_]u8{ 7, 8 };
+            let got = pick(own[..], e)?;
+            return .ok(got[0]);
+        };
+        pub const main = fn(): i32 { return match (go("a")) { .ok(|n|) => n, .err(|_|) => 0 }; };
+    )") == 7);
+}
+
 } // namespace ghoti::tests

@@ -640,6 +640,10 @@ class compilation {
     }
     // Whether `value` holds an address in an allocation made from `base` on, which won't last
     [[nodiscard]] auto holds_memory_from(ip::index value, u32 base) -> bool;
+    // Whether `call` is given something, or something made of it, that a check doesn't know
+    [[nodiscard]] auto over_unknown(const memo_key& call) -> bool;
+    // Whether the compile-time call being run was given nothing that a check doesn't know
+    [[nodiscard]] auto in_known_call() -> bool;
     // Whether `value` holds an address in a `@comptimeAlloc` block
     [[nodiscard]] auto holds_heap_memory(ip::index value) -> bool;
     // The byte-addressed heap block a global was frozen from, by the global's symbol

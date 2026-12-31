@@ -108,4 +108,20 @@ TEST_CASE("packed struct pointer field sizing uses the real 64-bit target pointe
     helpers::expect_accepted(TWO_POINTERS, {}, "x86_64-unknown-linux-gnu");
 }
 
+TEST_CASE("An array in a packed struct is copied out before it is sliced") {
+    constexpr std::string_view packed{"const P = packed struct { k: u3, b: [2]u8 };"};
+    CHECK(helpers::raised(
+        fmt::format("{} pub const main = fn(): i32 {{ let p: P = .{{ .k = 1, .b = .{{ 2, 3 }} }};"
+                    "let s = p.b[..]; return s[1]; }};",
+                    packed),
+        sema::error::ILLEGAL_PACKED_FIELD_ADDRESS));
+}
+
+TEST_CASE("What a packed struct's pointer leads to is sliced as ever") {
+    CHECK(helpers::type_check_diags("const P = packed struct { p: ^u8, k: u8 };"
+                                    "pub const main = fn(): i32 { let bs = [_]u8{ 4, 5 };"
+                                    "let s: P = .{ .p = ^bs[0], .k = 1 }; return s.p[0..2][1]; };")
+              .codes.empty());
+}
+
 } // namespace ghoti::tests

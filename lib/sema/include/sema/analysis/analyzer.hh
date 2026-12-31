@@ -1119,8 +1119,14 @@ class analyzer {
     // `op` as a `target` whose value has to be known, so a call waiting for its type runs now
     [[nodiscard]] auto coerce_known(const operand& op, types::type& target, const source& src)
         -> result<operand>;
+    // Whether `op` is a call made only once something gives it a type
+    [[nodiscard]] static auto waits_for_type(const operand& op) -> bool;
+    // Reports that nothing gives the call `op` the type it waits for
+    auto report_waiting(const operand& op, const source& src) -> stdx::err<stop>;
+    // The same for each call in a literal that is thrown away
+    [[nodiscard]] auto reject_waiting_in(inst_id literal) -> result<void>;
     // `op` where a `bool` belongs, which a call that left its type out then gives
-    [[nodiscard]] auto as_condition(const operand& op) -> result<operand>;
+    [[nodiscard]] auto as_condition(const operand& op, const source& src) -> result<operand>;
 
     [[nodiscard]] auto analyze_alloc_mut(inst_id inst, bool is_comptime_alloc) -> result<operand>;
     // Leaves a `let mut` its failed first store never typed holding no value, as a failed one does
@@ -1938,6 +1944,8 @@ class analyzer {
     ankerl::unordered_dense::set<inst_id> residuals_taken_;
     // Each index, slice and loop that goes through a `view`, and the type of the slice it gives
     ankerl::unordered_dense::map<inst_id, gsl::not_null<const types::type*>> viewed_;
+    // Per `?`, what turned the failure into the error its function gives
+    ankerl::unordered_dense::map<inst_id, gsl::not_null<instance*>> converted_by_;
     // The call whose use compile time looks ahead for, and the type it is used as
     struct asked_type {
         inst_id                    inst;

@@ -275,6 +275,12 @@ symbol_table::symbol_table(const mod::module_t& m) {
     for (auto& s : found.symbols()) {
         // Wrappers a default makes repeat a parameter where it's written
         if (!symbols_.empty() && at(symbols_.back()) == at(s)) {
+            // and a name a pattern declares is captured there too, which says less of it
+            if (auto& kept{symbols_.back()}; s.decl && !kept.decl) {
+                kept.kind       = s.kind;
+                kept.decl       = s.decl;
+                kept.annotation = s.annotation;
+            }
             by_name_.emplace(s.name.get_index(), static_cast<u32>(symbols_.size() - 1));
             continue;
         }
@@ -522,6 +528,10 @@ auto module_index::adopt_values(const module_index&                             
         const auto moved{now_at.find(node)};
         if (moved != now_at.end()) { left_out_.try_emplace(moved->second, count); }
     }
+    for (const auto& [node, step] : older.steps_) {
+        const auto moved{now_at.find(node)};
+        if (moved != now_at.end()) { steps_.try_emplace(moved->second, step); }
+    }
     for (const auto& [node, sometimes] : older.dropped_) {
         const auto moved{now_at.find(node)};
         if (moved != now_at.end()) { dropped_.try_emplace(moved->second, sometimes); }
@@ -541,6 +551,7 @@ auto module_index::at(source_location target) const -> stdx::option<const occurr
 
 auto module_index::of(ast::node_id id, const mod::module_t& m) const
     -> stdx::option<const occurrence&> {
+    if (const auto step{steps_.find(id.get_index())}; step != steps_.end()) { return step->second; }
     const auto span{name_span(m, written_name{id})};
     return span ? at(span->start) : stdx::none;
 }
