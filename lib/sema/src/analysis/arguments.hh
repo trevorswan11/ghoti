@@ -1,8 +1,10 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include <gsl/span>
+#include <stdx/option.hh>
 #include <stdx/types.hh>
 
 #include "sema/uir/uir.hh"
@@ -23,6 +25,19 @@ struct argument_count {
 
 // What the function `func` of `m` takes, where one with a default may be left off
 [[nodiscard]] auto counted_arguments(const uir::module_t& m, uir::inst_id func) -> argument_count;
+
+// The `comptime` parameters before all others, and what the ones after them take
+struct leading_params {
+    std::vector<uir::inst_id> params{};
+    // Whether each has a default
+    std::vector<bool> defaulted{};
+    argument_count    rest{};
+
+    [[nodiscard]] auto any_defaulted() const -> bool;
+    // How many of them a call that writes `given` arguments does, the rest leaving off first
+    [[nodiscard]] auto written_by(usize given) const -> stdx::option<usize>;
+};
+[[nodiscard]] auto leading_of(const uir::module_t& m, uir::inst_id func) -> leading_params;
 
 // Whether the default `body` is a literal, which is its value with nothing run to find it
 [[nodiscard]] auto is_literal_default(const uir::module_t& m, gsl::span<const uir::inst_id> body)

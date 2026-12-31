@@ -93,6 +93,9 @@ TEST_CASE("Default parameter values must be trailing") {
     helpers::test_parser_fail(
         "fn(a: i32 = 1, b: i32): i32 { return a + b; };",
         syntax::diagnostic{syntax::error::FN_PARAMETER_DEFAULT_NOT_TRAILING, std::pair{0UZ, 18UZ}});
+    helpers::test_parser_fail(
+        "fn(comptime T: type, a: i32 = 1, b: T): T { return b; };",
+        syntax::diagnostic{syntax::error::FN_PARAMETER_DEFAULT_NOT_TRAILING, std::pair{0UZ, 36UZ}});
 }
 
 TEST_CASE("Noreturn function types") {

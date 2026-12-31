@@ -1024,7 +1024,7 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         }
 
         // One left off is its default, read where the parameters before it are bound
-        const bool defaulted{i >= args.size()};
+        const bool defaulted{i >= args.size() || args[i].left_off};
         bool       runs{defaulted && (param_flags & flags::PARAM_COMPTIME) == 0 &&
                         !is_literal_default(m, fallback)};
         const auto shown{runs ? stdx::option<types::type&>{*TRY(
@@ -1041,6 +1041,12 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                                            is_impl_fn(m, type_body)};
         stdx::option<types::type&> declared;
         if (!is_auto) { declared.emplace(*TRY(sig.pattern_type(type_body, param_src))); }
+
+        // An `auto` says nothing of a call that waits for its type, which its defaults then give
+        if (const auto cast{arg.as_opt<cast_ref>()}; cast && cast->waiting && is_auto) {
+            arg = TRY(cast_target_inferred(*cast, stdx::none));
+            binding.picked.emplace_back(i, arg);
+        }
 
         // Several impls' methods are the one with the signature the parameter asks for
         const auto pick_for{[&](const types::type& pattern) -> result<void> {
@@ -1677,6 +1683,7 @@ auto analyzer::call_generic(generic_fn&                     g,
                                                    env))}) {
         return operand{*waits};
     }
+    TRY(left_out{*this}.fill(g, args, has_self, callee_src));
     for (const auto place : params_marked(m, g.func, flags::PARAM_RELEASES)) {
         if (place < args.size() && args[place].written) {
             note_released_argument(*args[place].written);

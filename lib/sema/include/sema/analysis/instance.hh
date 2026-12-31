@@ -574,6 +574,8 @@ struct instance_key_hash {
 struct call_arg {
     operand           value;
     stdx::option<ref> written{};
+    // Whether the call leaves it off, so that it is its parameter's default
+    bool left_off{false};
 };
 
 // A call of a generic that left out the leading arguments its result type gives
@@ -582,8 +584,10 @@ struct waiting_call {
     inst_id                    inst;
     std::vector<call_arg>      args;
     // How many it left out, and how many of `args` come before them
-    usize                    leading;
-    usize                    self{0};
+    usize leading;
+    usize self{0};
+    // How many of those are the leading arguments it does write
+    usize                    first{0};
     source                   src;
     source                   callee_src;
     stdx::option<gir::value> env{};
@@ -609,6 +613,8 @@ struct result_shape {
     stdx::option<types::type&> type{};
     // The stand-in or unknown value of each leading `comptime` parameter that `type` gives
     std::vector<ip::index> params{};
+    // How many of `params` the type gives, where the ones it doesn't have defaults
+    usize given{0};
 };
 
 // An `impl` bound on one of a function's parameters

@@ -2004,7 +2004,7 @@ class analyzer {
     // The empty segment left where each call that waits for its type was written
     ankerl::unordered_dense::map<inst_id, gir::segment_id> kept_places_;
     // How many leading arguments each such call left out, once it was made
-    ankerl::unordered_dense::map<inst_id, usize> left_out_;
+    ankerl::unordered_dense::map<inst_id, std::pair<usize, usize>> left_out_;
     // Binds a generic's runtime parameters to their declared types, without arguments
     bool placeholder_args_{false};
     // Whether the generic call binding its arguments has a receiver first

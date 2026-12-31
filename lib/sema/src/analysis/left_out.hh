@@ -39,16 +39,33 @@ class left_out {
                              const source&                   src,
                              const source&                   callee_src,
                              const stdx::option<gir::value>& env) -> result<stdx::option<cast_ref>>;
+    // Marks the leading arguments that `args` leaves off, when every one of them has a default
+    [[nodiscard]] auto
+    fill(generic_fn& g, std::vector<call_arg>& args, bool has_self, const source& callee_src)
+        -> result<void>;
     // Makes the call `cast` is, or is the unwrapped value of, for the type `target` it is used as
     [[nodiscard]] auto call_as(const cast_ref&            cast,
                                stdx::option<types::type&> target,
                                const source&              src) -> result<operand>;
 
   private:
+    // Notes the call to be made once what it is used as is known
+    [[nodiscard]] auto wait(generic_fn&                     g,
+                            gsl::span<const call_arg>       args,
+                            usize                           self,
+                            usize                           first,
+                            usize                           leading,
+                            const call_shape&               shape,
+                            const source&                   src,
+                            const source&                   callee_src,
+                            const stdx::option<gir::value>& env) -> stdx::option<cast_ref>;
     // The `?` and `!` between the call `call` and the value `outer` is, the innermost first
     [[nodiscard]] auto unwraps_between(inst_id outer, inst_id call) const -> std::vector<inst_id>;
     // How the call is written with what it leaves out
     [[nodiscard]] auto written_out(const waiting_call& w) const -> std::string;
+    // Reports a call that writes some of the leading arguments and leaves off one with no default
+    [[nodiscard]] auto too_few(generic_fn& g, usize written, usize lacking, const source& src)
+        -> stdx::err<stop>;
     // The names of the parameters `w` leaves out, for a message
     [[nodiscard]] auto names_left_out(const waiting_call& w) const -> std::string;
 
@@ -64,12 +81,13 @@ class left_out {
 
     // What `g` returns for parameters that stand for any type or value, worked out once
     [[nodiscard]] auto shape_of(generic_fn& g) -> const result_shape&;
-    // What the parameters of `shape` are for a result that is a `wanted` after so many unwraps
+    // What the parameters of `shape` are for a result that is a `wanted` after so many unwraps,
+    // each none where the result doesn't say, and all where it can't be one
     [[nodiscard]] auto solve(const unit&         user,
                              const result_shape& shape,
                              usize               unwraps,
                              types::type&        wanted,
-                             const source&       src) -> stdx::option<std::vector<ip::index>>;
+                             const source&       src) -> std::vector<stdx::option<ip::index>>;
     // Whether `type` mentions the parameter `param`, somewhere it can be read off a result
     [[nodiscard]] auto mentions(types::type& type, ip::index param) -> bool;
 

@@ -1318,6 +1318,8 @@ auto parse_function_header(ast::parser& parser)
         // The loop starts either on an LPAREN or COMMA
         bool                      first{true};
         stdx::option<expr_handle> first_default;
+        // Leading `comptime` parameters may each have a default, whatever comes after them
+        bool leading{true};
         while (!parser.peek_token_is(syntax::token_type_t::RPAREN) &&
                !parser.peek_token_is(syntax::token_type_t::END)) {
             // Skip only for the first param with no self: current already sits on its name
@@ -1377,7 +1379,8 @@ auto parse_function_header(ast::parser& parser)
                     default_value.emplace(TRY(parser.parse_expression()));
                 } else if (first_default && !parser.peek_token_is(syntax::token_type_t::ELLIPSIS)) {
                     return make_syntax_err(
-                        "A parameter after one with a default value needs a default value too",
+                        "A parameter after one with a default value needs a default value too, as "
+                        "only `comptime` parameters before all others may have one there",
                         syntax::error::FN_PARAMETER_DEFAULT_NOT_TRAILING,
                         parser.get_span_of(*param_type));
                 }
@@ -1412,7 +1415,10 @@ auto parse_function_header(ast::parser& parser)
                                        syntax::error::FN_PARAMETER_HAS_DEFAULT_VALUE,
                                        parser.get_span_of(**default_value));
             }
-            if (default_value && !first_default) { first_default.emplace(*default_value); }
+            leading = leading && is_comptime;
+            if (default_value && !first_default && !leading) {
+                first_default.emplace(*default_value);
+            }
             const bool type_param{
                 // A pack of types binds its values like any `comptime` pack
                 !is_pack && param_explicit_type && param_explicit_type->get_modifier().is_value() &&
