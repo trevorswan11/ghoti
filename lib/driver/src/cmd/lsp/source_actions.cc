@@ -34,6 +34,7 @@ struct import_line {
     usize       first; // The line it starts on
     usize       last;  // The line it ends on
     bool        from_file;
+    bool        taken; // Takes names out of its module: `import std as .{ .|Option| }`
     std::string key;
     std::string text;
 };
@@ -76,6 +77,7 @@ struct import_line {
             .first     = first,
             .last      = last,
             .from_file = file.has_value(),
+            .taken     = import_node->taken.has_value(),
             .key       = lowered(file      ? file->value
                                  : library ? library->name
                                            : std::string_view{}),
@@ -105,7 +107,9 @@ auto organize_imports_action(const mod::module_t& module,
         for (auto i{start}; i < end; ++i) {
             before += imports[i].text;
             const bool repeated{std::ranges::contains(kept, imports[i].text, &import_line::text)};
-            if (!repeated && !unused.contains(imports[i].first)) { kept.emplace_back(imports[i]); }
+            // An unused name of several an import takes doesn't leave the others unused
+            const bool dropped{!imports[i].taken && unused.contains(imports[i].first)};
+            if (!repeated && !dropped) { kept.emplace_back(imports[i]); }
         }
         std::ranges::stable_sort(
             kept, {}, [](const import_line& line) { return std::tuple{line.from_file, line.key}; });

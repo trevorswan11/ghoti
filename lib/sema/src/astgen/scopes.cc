@@ -155,7 +155,7 @@ auto generator::announce_later(const std::vector<ast::stmt_handle>& statements) 
             current.later.try_emplace(name_of(decl->name),
                                       later_declaration{location_of(decl->name), is_type});
         } else if (const auto import{ast_.get_as_opt<ast::import_stmt>(stmt)}) {
-            if (const auto named{import->get_name(ast_)}) {
+            if (const auto named{import->get_binding(ast_)}) {
                 current.later.try_emplace(named->second,
                                           later_declaration{import_location(stmt, *import)});
             }

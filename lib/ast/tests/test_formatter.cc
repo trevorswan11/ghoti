@@ -2693,4 +2693,15 @@ TEST_CASE("`pub(mod)` and `pub(package)` go wherever `pub` does") {
           "const I = interface { pub(mod) const f = fn(&self): void; };\n");
 }
 
+TEST_CASE("formatter keeps the names an import takes") {
+    CHECK(format_source("import std   as .{.|Option|,.mem=.{.|Allocator|}};") ==
+          "import std as .{ .|Option|, .mem = .{ .|Allocator| } };\n");
+    CHECK(format_source("@[testing] pub import \"a.gh\" as .{ .one = |uno| };") ==
+          "@[testing] pub import \"a.gh\" as .{ .one = |uno| };\n");
+    // A list with a trailing comma stays one name to a line, and a comment stays by its name
+    const std::string_view spread{
+        "import std as .{\n    .|Option|, // held or not\n    .|mem|,\n};\n"};
+    CHECK(format_source(spread) == spread);
+}
+
 } // namespace ghoti::tests

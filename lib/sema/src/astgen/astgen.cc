@@ -163,7 +163,7 @@ auto generator::declare_module_item(ast::stmt_handle item, std::vector<pending_d
         const auto& import{ast_.get_as<ast::import_stmt>(id)};
         const auto  index{add_import_decl(id, import, stdx::none)};
         out_.root_namespace_mut().decls.emplace_back(index);
-        if (const auto named{import.get_name(ast_)}) {
+        if (const auto named{import.get_binding(ast_)}) {
             note_declared(ast::node_id{named->first});
             declare_member(named->second,
                            import_location(id, import),
@@ -505,7 +505,7 @@ auto generator::add_import_decl(ast::node_id            node,
                                 const ast::import_stmt& import,
                                 stdx::option<inst_id>   owner) -> decl_id {
     check_access(ast::import_stmt::access(node), node);
-    const auto      named{import.get_name(ast_)};
+    const auto      named{import.get_binding(ast_)};
     const decl_info d{
         .kind   = decl_kind::IMPORT,
         .name   = out_.intern(named ? named->second : std::string_view{}),
@@ -1016,7 +1016,7 @@ auto generator::note_test_only(ast::node_id id) -> void {
     if (const auto decl{ast_.get_as_opt<ast::decl_stmt>(id)}; decl && !decl->destructure) {
         test_only_names_.insert(name_of(decl->name));
     } else if (const auto import{ast_.get_as_opt<ast::import_stmt>(id)}) {
-        if (const auto named{import->get_name(ast_)}) { test_only_names_.insert(named->second); }
+        if (const auto named{import->get_binding(ast_)}) { test_only_names_.insert(named->second); }
     }
 }
 

@@ -12,6 +12,13 @@ templ SyntaxImportsPage() {
 		</li>
 		<li>The standard file extension for ghoti files is <code>.gh</code></li>
 		<li>Both file and library imports allow an identifier alias using the <code>as</code> keyword, with this being required for user imports</li>
+		<li>
+			<code>{ "import std as .{ .|Option|, .mem = .{ .|Allocator| } };" }</code> takes names out of the module in place of naming it, as <a href="/doc/syntax/declarations">destructuring</a> it would
+			<ul>
+				<li><code>pub import</code> makes each name public, and an <code>{ "@[cfg(...)]" }</code> or <code>{ "@[testing]" }</code> on the import covers them all</li>
+				<li>The names are constants, so a capture takes neither <code>mut</code> nor a reference. An import among a type's members takes a name only</li>
+			</ul>
+		</li>
 		<li>An import can be marked public in order to expose it to the outside world when the enclosing file is imported</li>
 		<li><code>{ "@[cfg(os == .windows)] import \"windows.gh\" as sys;" }</code> imports the file only in builds the predicate holds for, and <code>{ "@[testing] import \"fixtures.gh\" as fixtures;" }</code> only in test builds</li>
 		<li>

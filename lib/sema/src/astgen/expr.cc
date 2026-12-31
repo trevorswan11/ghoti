@@ -249,7 +249,7 @@ auto generator::note_name(const source& use, const binding& b) -> void {
         if (const auto stmt{ast_.get_as_opt<ast::decl_stmt>(*node)}) {
             names_.emplace_back(name_use{.use = use, .name = ast::node_id{stmt->name}});
         } else if (const auto import{ast_.get_as_opt<ast::import_stmt>(*node)}) {
-            if (const auto named{import->get_name(ast_)}) {
+            if (const auto named{import->get_binding(ast_)}) {
                 names_.emplace_back(name_use{.use = use, .name = ast::node_id{named->first}});
             }
         }

@@ -257,7 +257,7 @@ auto parser::read_all(AST& ast, ghoti::arena& arena) -> syntax::diagnostics {
         if (const auto decl{ast.get_as_opt<decl_stmt>(node)}) {
             name.emplace(decl->name);
         } else if (const auto import_node{ast.get_as_opt<import_stmt>(node)}) {
-            if (import_node->alias) { name.emplace(*import_node->alias); }
+            if (import_node->alias && !import_node->taken) { name.emplace(*import_node->alias); }
         }
         if (name) {
             ast.attach_doc({ast.location_of(*name), ast.end_location_of(*name)},

@@ -3085,8 +3085,9 @@ auto formatter::visit(node_id id, const import_stmt& node) -> syntax::doc_id {
             doc_manager_.text(access_prefix(import_stmt::access(id))),
             doc_manager_.text(node.is_c_header ? "import c " : "import "),
             format(node.payload),
-            node.alias ? doc_manager_.concat({doc_manager_.text(" as "), format(*node.alias)})
-                       : doc_manager_.nil(),
+            node.taken   ? doc_manager_.concat({doc_manager_.text(" as "), format(**node.taken)})
+            : node.alias ? doc_manager_.concat({doc_manager_.text(" as "), format(*node.alias)})
+                         : doc_manager_.nil(),
             doc_manager_.text(";"),
         }));
 }

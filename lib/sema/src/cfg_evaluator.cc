@@ -263,7 +263,7 @@ auto cfg_evaluator::find_import_in(const std::vector<ast::stmt_handle>& items,
         }
         const auto import_node{module_.ast.get_as_opt<ast::import_stmt>(id)};
         if (!import_node) { continue; }
-        const auto named{import_node->get_name(module_.ast)};
+        const auto named{import_node->get_binding(module_.ast)};
         if (!named || named->second != name) { continue; }
         if (from && !cx_.modules.reaches(ast::import_stmt::access(id), module_, *from)) {
             return stdx::none;

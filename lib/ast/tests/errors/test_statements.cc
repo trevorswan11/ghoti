@@ -231,4 +231,18 @@ const g = 1 +;)",
         syntax::diagnostic{syntax::error::MISSING_PREFIX_PARSER, 1, 13});
 }
 
+TEST_CASE("Names an import can't take (#1749)") {
+    using syntax::error;
+    constexpr usize PATTERN{14};
+    helpers::test_parser_fail("import std as .{};",
+                              syntax::diagnostic{error::ILLEGAL_MATCH_PATTERN, 0, PATTERN});
+    helpers::test_parser_fail("import std as Std{ .|mem| };",
+                              syntax::diagnostic{error::ILLEGAL_MATCH_PATTERN, 0, PATTERN});
+    for (const std::string_view source : {"import std as .{ .|mut mem| };",
+                                          "import std as .{ .|&mem| };",
+                                          "import std as .{ .mem = .{ .a = |^b| } };"}) {
+        helpers::test_parser_fail(source, syntax::diagnostic{error::ILLEGAL_CAPTURE, 0, PATTERN});
+    }
+}
+
 } // namespace ghoti::tests

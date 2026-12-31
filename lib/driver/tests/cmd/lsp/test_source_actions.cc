@@ -102,6 +102,12 @@ TEST_CASE("organize imports sorts each run, libraries first, and drops repeats a
                         "import \"alpha.gh\" as alpha;\n"
                         "pub const total = alpha.a + beta.b;\n"};
     CHECK(tidy.organize.is_null());
+
+    // One unused name of an import doesn't take the rest of it along
+    const analyzed taken{"import \"beta.gh\" as beta;\n"
+                         "import \"alpha.gh\" as .{ .|a|, .a = |again| };\n"
+                         "pub const total = a + beta.b;\n"};
+    CHECK(applied(taken.source, taken.organize, URI).contains("as .{ .|a|, .a = |again| };"));
 }
 
 TEST_CASE("fix all applies every preferred fix of a file at once") {

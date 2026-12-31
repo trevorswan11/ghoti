@@ -149,6 +149,8 @@ struct errdefer_stmt {
 
 struct discard_stmt {
     expr_handle discarded;
+    // Those of the import whose names it checks, which say when it is there at all
+    stdx::option<attribute_list> attributes{};
 
     [[nodiscard]] static auto parse(ast::parser& parser)
         -> stdx::result<stmt_handle, syntax::diagnostic>;
@@ -163,6 +165,16 @@ struct expr_stmt {
 };
 
 // `let .{ .x = |x| } = v;`, with the current token on the last modifier
+// The `.{ .|A| }` of `import X as .{ .|A| }`, whose first token comes next
+[[nodiscard]] auto parse_taken_names(ast::parser& parser)
+    -> stdx::result<match_pattern_handle, syntax::diagnostic>;
+// Declares each name `taken` binds as that of the module `imported` is bound to
+auto               declare_taken_names(ast::parser&                        parser,
+                                       const syntax::token_t&              start,
+                                       match_pattern_handle                taken,
+                                       identifier_handle                   imported,
+                                       decl_modifiers                      access,
+                                       const stdx::option<attribute_list>& attributes) -> void;
 [[nodiscard]] auto parse_destructure(ast::parser&           parser,
                                      const syntax::token_t& start_token,
                                      source_location        span_start,
@@ -177,6 +189,8 @@ struct import_stmt {
     // `import c "header.h" as name;`: the file is a C header, to be read through translate-c
     bool                         is_c_header{false};
     stdx::option<attribute_list> attributes{};
+    // `import X as .{ .|A| }`: the names taken out of it, as written. The module itself has none
+    stdx::option<match_pattern_handle> taken{};
 
     [[nodiscard]] static constexpr auto access(ast::node_id id) noexcept -> access_level {
         return access_of(id.get_token_type());
@@ -191,7 +205,11 @@ struct import_stmt {
     // The library `@[link("name")]` says a C header's declarations are linked from, else empty
     [[nodiscard]] auto library(const AST& tree) const noexcept -> std::string_view;
 
+    // The name the program gave the module, none where it only took names out of it
     [[nodiscard]] auto get_name(const AST& tree) const noexcept
+        -> stdx::option<std::pair<ast::identifier_handle, std::string_view>>;
+    // The name the module is bound to, which no source can spell where it was given none
+    [[nodiscard]] auto get_binding(const AST& tree) const noexcept
         -> stdx::option<std::pair<ast::identifier_handle, std::string_view>>;
 };
 

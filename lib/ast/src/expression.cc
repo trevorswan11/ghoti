@@ -580,6 +580,11 @@ namespace {
             }
             return stdx::none;
         },
+        [](const import_stmt& import) -> stdx::option<std::string_view> {
+            if (!import.taken) { return stdx::none; }
+            return "An import among a type's members can't take names out of its module; give it "
+                   "a name";
+        },
         [](const auto&) -> stdx::option<std::string_view> { return stdx::none; });
 }
 
@@ -1956,6 +1961,77 @@ auto starts_destructure_pattern(ast::parser& parser) -> bool {
     return parser.peek_token_is(syntax::token_type_t::DOT) ||
            parser.peek_token_is(syntax::token_type_t::BW_OR) ||
            parser.peek_token_is(syntax::token_type_t::UNDERSCORE);
+}
+
+auto parse_taken_names(ast::parser& parser)
+    -> stdx::result<match_pattern_handle, syntax::diagnostic> {
+    parser.advance();
+    const auto at{parser.get_current_token()};
+    const auto parsed{[&] {
+        const ast::parser::pattern_scope pattern_scope{parser, true};
+        return parser.parse_expression(syntax::bind_precedence::ASSIGNMENT);
+    }()};
+    if (!parsed) { return stdx::err{parsed.error()}; }
+    const auto& ast{parser.get_ast()};
+    const auto  list{ast.get_as_opt<initializer_expr>(**parsed)};
+    if (!list || list->object_type || list->initializers.empty()) {
+        return make_syntax_err("An import's names are listed as `.{ .|A|, .|B| }`",
+                               syntax::error::ILLEGAL_MATCH_PATTERN,
+                               at);
+    }
+    const auto names{bound_names_of(ast, **parsed)};
+    if (std::ranges::any_of(names, [](const bound_name& n) {
+            const auto& how{n.capture.modifier};
+            return n.capture.is_mut || how.is_ref() || how.is_ptr();
+        })) {
+        return make_syntax_err(
+            "An import binds constants, so its captures can't be `mut` or take a "
+            "reference or pointer",
+            syntax::error::ILLEGAL_CAPTURE,
+            at);
+    }
+    return match_pattern_handle{**parsed};
+}
+
+auto declare_taken_names(ast::parser&                        parser,
+                         const syntax::token_t&              start,
+                         match_pattern_handle                taken,
+                         identifier_handle                   imported,
+                         decl_modifiers                      access,
+                         const stdx::option<attribute_list>& attributes) -> void {
+    // What says when the import is there says it of its names too
+    stdx::option<attribute_list> gates;
+    for (const auto& item : attributes ? attributes->items : std::vector<attribute>{}) {
+        if (item.kind != attribute_kind::CFG && item.kind != attribute_kind::TESTING) { continue; }
+        if (!gates) { gates.emplace(); }
+        gates->items.emplace_back(item);
+    }
+
+    auto&      ast{parser.get_ast()};
+    const auto body{parser.add_stmt<block_stmt>(start, block_stmt::statements_t{}, false)};
+    const auto check{
+        make_binding_match(parser, *imported, taken, body, stdx::none, stdx::none, true, false)};
+    if (parser.in_function_body()) {
+        parser.queue_synthesized(parser.add_stmt<expr_stmt>(start, check, true));
+    } else {
+        parser.queue_synthesized(parser.add_stmt<discard_stmt>(start, check, gates));
+    }
+    for (const auto& name : bound_names_of(ast, *taken)) {
+        const auto              loc{parser.get_location_of(*name.capture.payload)};
+        const auto              written{ast.get_as<identifier_expr>(*name.capture.payload).name};
+        const identifier_handle bound{parser.add_written_identifier(loc, written, written)};
+        const auto              value{make_path_access(parser, *imported, name)};
+        parser.queue_synthesized(
+            parser.add_node<stmt_handle, decl_stmt>(loc,
+                                                    start,
+                                                    bound,
+                                                    stdx::option<explicit_type_id>{},
+                                                    stdx::option<expr_handle>{value},
+                                                    decl_modifiers::COMPTIME | access,
+                                                    stdx::none,
+                                                    stdx::none,
+                                                    gates));
+    }
 }
 
 auto parse_destructure(ast::parser&           parser,
