@@ -2,8 +2,7 @@
 import std;
 @[testing] const testing = std.testing;
 
-const Backend = std.sync.Backend;
-const Lock = std.sync.Lock;
+const .{ .|Backend|, .|Lock| } = std.sync;
 
 /// Extension of `Lock` supporting shared (read) access alongside exclusive (write) access.
 /// Multiple threads may hold the lock shared concurrently, but never while a writer holds it.
@@ -81,15 +80,13 @@ pub const RawRwLockOver = fn(comptime B: type): type where B: Backend {
         pub const try_lock = fn(&self): bool {
             let mut state = self.state.load(.relaxed);
             while (is_unlocked(state)) {
-                match (self.state.compare_exchange_weak(
+                let .err(|seen|) = self.state.compare_exchange_weak(
                     state,
                     state + WRITE_LOCKED,
                     .acquire,
                     .relaxed,
-                )) {
-                    .ok => return true,
-                    .err(|seen|) => state = seen,
-                }
+                ) else return true;
+                state = seen;
             }
             return false;
         };
@@ -116,15 +113,13 @@ pub const RawRwLockOver = fn(comptime B: type): type where B: Backend {
         pub const try_lock_shared = fn(&self): bool {
             let mut state = self.state.load(.relaxed);
             while (is_read_lockable(state)) {
-                match (self.state.compare_exchange_weak(
+                let .err(|seen|) = self.state.compare_exchange_weak(
                     state,
                     state + ONE_READER,
                     .acquire,
                     .relaxed,
-                )) {
-                    .ok => return true,
-                    .err(|seen|) => state = seen,
-                }
+                ) else return true;
+                state = seen;
             }
             return false;
         };
@@ -165,34 +160,28 @@ pub const RawRwLockOver = fn(comptime B: type): type where B: Backend {
             let mut state = self.spin(reader_spins);
             loop {
                 if (is_read_lockable(state)) {
-                    match (self.state.compare_exchange_weak(
+                    let .err(|seen|) = self.state.compare_exchange_weak(
                         state,
                         state + ONE_READER,
                         .acquire,
                         .relaxed,
-                    )) {
-                        .ok => return,
-                        .err(|seen|) => {
-                            state = seen;
-                            continue;
-                        },
-                    }
+                    ) else return;
+                    state = seen;
+                    continue;
                 }
                 if (state & MASK == MAX_READERS) @panic("too many threads hold a lock shared");
 
                 // Set READERS_WAITING so the unlocking thread wakes blocked readers.
                 if (state & READERS_WAITING == 0) {
-                    match (self.state.compare_exchange(
+                    let flagged = self.state.compare_exchange(
                         state,
                         state | READERS_WAITING,
                         .relaxed,
                         .relaxed,
-                    )) {
-                        .ok => {},
-                        .err(|seen|) => {
-                            state = seen;
-                            continue;
-                        },
+                    );
+                    if (flagged.err_value()) |seen| {
+                        state = seen;
+                        continue;
                     }
                 }
                 B.wait(&self.state, state | READERS_WAITING);
@@ -208,32 +197,26 @@ pub const RawRwLockOver = fn(comptime B: type): type where B: Backend {
             let mut others: u32 = 0;
             loop {
                 if (is_unlocked(state)) {
-                    match (self.state.compare_exchange_weak(
+                    let .err(|seen|) = self.state.compare_exchange_weak(
                         state,
                         state | WRITE_LOCKED | others,
                         .acquire,
                         .relaxed,
-                    )) {
-                        .ok => return,
-                        .err(|seen|) => {
-                            state = seen;
-                            continue;
-                        },
-                    }
+                    ) else return;
+                    state = seen;
+                    continue;
                 }
 
                 if (state & WRITERS_WAITING == 0) {
-                    match (self.state.compare_exchange(
+                    let flagged = self.state.compare_exchange(
                         state,
                         state | WRITERS_WAITING,
                         .relaxed,
                         .relaxed,
-                    )) {
-                        .ok => {},
-                        .err(|seen|) => {
-                            state = seen;
-                            continue;
-                        },
+                    );
+                    if (flagged.err_value()) |seen| {
+                        state = seen;
+                        continue;
                     }
                 }
                 others = WRITERS_WAITING;

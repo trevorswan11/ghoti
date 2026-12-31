@@ -238,7 +238,7 @@ const Shared = struct<'r> {
         } else if (self.options.mode == .random) {
             taken = self.random.below(usize, count);
         }
-        self.path.items[self.at] = .{ .taken = @intCast(u8, taken), .count = @intCast(u8, count) };
+        self.path.items[self.at] = .{ .taken = @intCast(taken), .count = @intCast(count) };
         self.at += 1;
         return taken;
     };
@@ -256,10 +256,9 @@ const Shared = struct<'r> {
     };
 
     const all_finished = fn(&self): bool {
-        for (0..self.count) |i| {
-            if (self.threads[i].status != .finished) return false;
-        }
-        return true;
+        return self.threads[..self.count].iter().all(fn(thread: &Virtual): bool {
+            return thread.status == .finished;
+        });
     };
 
     /// Selects the next runnable thread (or timed waiter to expire). Returns `.none` when all
@@ -373,8 +372,8 @@ const Shared = struct<'r> {
         let chosen = if (self.draining) self.drain_next(id) else self.pick(id);
         let .some(|next|) = chosen else @panic("a thread that hasn't finished found none left");
         if (next == id) return;
-        pass(&self.baton, @intCast(u32, next));
-        take(&self.baton, @intCast(u32, id));
+        pass(&self.baton, @intCast(next));
+        take(&self.baton, @intCast(id));
     };
 
     /// Records `op` and gives the scheduler a chance to switch threads before executing it.
@@ -385,7 +384,7 @@ const Shared = struct<'r> {
 
     const record = fn(&mut self, id: usize, op: Op): void {
         if (self.steps < self.trace.items.len) {
-            self.trace.items[self.steps] = .{ .thread = @intCast(u8, id), .op = op };
+            self.trace.items[self.steps] = .{ .thread = @intCast(id), .op = op };
         }
     };
 
@@ -429,16 +428,16 @@ const Shared = struct<'r> {
     const wake = fn(&mut self, address: usize, every: bool): void {
         let mut waiters: [MAX_THREADS]usize = @splat(0);
         let mut n: usize = 0;
-        for (0..self.count) |i| {
-            if (self.threads[i].status == .waiting and self.threads[i].word == address) {
+        for (self.threads[..self.count], 0..) |&thread, i| {
+            if (thread.status == .waiting and thread.word == address) {
                 waiters[n] = i;
                 n += 1;
             }
         }
         if (n == 0) return;
         if (every) {
-            for (0..n) |i| {
-                self.threads[waiters[i]].status = .runnable;
+            for (waiters[..n]) |i| {
+                self.threads[i].status = .runnable;
             }
         } else {
             self.threads[waiters[self.choose(n)]].status = .runnable;
@@ -459,14 +458,12 @@ const Shared = struct<'r> {
         self.record(id, .finish);
         self.steps += 1;
         self.threads[id].status = .finished;
-        for (0..self.count) |i| {
-            if (self.threads[i].status == .joining and self.threads[i].target == id) {
-                self.threads[i].status = .runnable;
-            }
+        for (self.threads[..self.count]) |&mut thread| {
+            if (thread.status == .joining and thread.target == id) thread.status = .runnable;
         }
         let chosen = if (self.draining) self.drain_next(id) else self.pick(id);
         match (chosen) {
-            .some(|next|) => pass(&self.baton, @intCast(u32, next)),
+            .some(|next|) => pass(&self.baton, @intCast(next)),
             .none => pass(&self.baton, CONTROLLER),
         }
     };
@@ -484,7 +481,7 @@ const Shared = struct<'r> {
                 let shared = place.value;
                 active = shared;
                 me = id;
-                take(&shared.baton, @intCast(u32, id));
+                take(&shared.baton, @intCast(id));
                 if (carried.value) |&run| (*run)();
                 // What `f` holds is let go while this thread still has its turn
                 carried.value = .none;
@@ -540,12 +537,11 @@ const Shared = struct<'r> {
         self.known = 0;
         let mut rest = schedule;
         while (rest.len > 0) {
-            let end = std.mem.find(u8, .scalar, rest, ',').unwrap_or(rest.len);
-            let entry = rest[..end];
-            rest = if (end == rest.len) rest[end..] else rest[end + 1..];
-            let .some(|dot|) = std.mem.find(u8, .scalar, entry, '.') else return false;
-            let .ok(|index|) = std.fmt.parse_int(usize, entry[..dot], 10) else return false;
-            let .ok(|taken|) = std.fmt.parse_int(u8, entry[dot + 1..], 10) else return false;
+            let .{ |entry|, |after| } = std.mem.split_once(rest, ',').unwrap_or(.{ rest, "" });
+            rest = after;
+            let .some(.{ |at|, |way| }) = std.mem.split_once(entry, '.') else return false;
+            let .ok(|index|) = std.fmt.parse_int(usize, at) else return false;
+            let .ok(|taken|) = std.fmt.parse_int(u8, way) else return false;
             if (index >= self.path.items.len or index < self.known) return false;
             for (self.known..index) |i| {
                 self.path.items[i] = .{ .taken = 0, .count = 0 };
@@ -579,15 +575,10 @@ const Shared = struct<'r> {
                 failure.abandoned,
             );
         }
-        let end = @min(self.steps, self.trace.items.len);
-        let start = if (end > SHOWN_STEPS) end - SHOWN_STEPS else 0;
+        let ran = self.trace.items[..@min(self.steps, self.trace.items.len)];
         _ = std.io.eprint("  the last steps, as thread:step:");
-        for (start..end) |i| {
-            _ = std.io.eprint(
-                " {}:{}",
-                self.trace.items[i].thread,
-                @tagName(self.trace.items[i].op),
-            );
+        for (ran[ran.len -| SHOWN_STEPS..]) |last| {
+            _ = std.io.eprint(" {}:{}", last.thread, @tagName(last.op));
         }
         _ = std.io.eprintln("");
     };
@@ -820,8 +811,7 @@ impl std.thread.Workers for VirtualWorkers {
         _: usize,
     ): std.Option(Handle) {
         return .some((*^mut workers_run).spawn(fn(): void |entry| {
-            let run = entry.run;
-            run(entry.at);
+            entry.run(entry.at);
         }));
     };
 
@@ -926,8 +916,8 @@ pub const explore = fn<'env>(
             take(&shared.baton, CONTROLLER);
         }
         if (shared.abandoned) break;
-        for (0..shared.count) |i| {
-            (std.mem.replace(&mut shared.threads[i].real, .none).unwrap()).join();
+        for (shared.threads[..shared.count]) |&mut thread| {
+            thread.real.take().unwrap().join();
         }
         if (shared.failed) |kind| {
             outcome = .some(kind);
@@ -950,9 +940,9 @@ pub const explore = fn<'env>(
     if (shared.abandoned) {
         outcome = shared.failed;
         message = shared.message;
-        for (0..shared.count) |i| {
-            if (shared.threads[i].status != .finished) abandoned += 1;
-            (std.mem.replace(&mut shared.threads[i].real, .none).unwrap()).detach();
+        for (shared.threads[..shared.count]) |&mut thread| {
+            if (thread.status != .finished) abandoned += 1;
+            thread.real.take().unwrap().detach();
         }
     }
     let .some(|kind|) = outcome else {
@@ -1073,14 +1063,14 @@ test explore "finds the order in which a lock that looks, then takes, lets two t
     testing.expect_equal(failure.message, "two threads hold the lock at once")?;
     testing.expect_equal(failure.abandoned, 0)?;
     testing.expect(
-        failure.schedule().unwrap().len > 0,
+        testing.expect_some(failure.schedule())?.len > 0,
         "the first schedule runs one thread after the other",
     )?;
 
     // Replaying the reported schedule reproduces the failure in one run.
     let again = testing.expect_err(explore(
         testing.allocator,
-        .{ .mode = .replay(failure.schedule().unwrap()), .report = false },
+        .{ .mode = .replay(testing.expect_some(failure.schedule())?), .report = false },
         body,
     ))?;
     testing.expect_equal(again.kind, FailureKind.check)?;

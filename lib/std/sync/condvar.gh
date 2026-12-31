@@ -2,10 +2,8 @@
 import std;
 @[testing] const testing = std.testing;
 
-const Backend = std.sync.Backend;
+const .{ .|Backend|, .|Lock|, .|MutexGuard| } = std.sync;
 const Duration = std.time.Duration;
-const Lock = std.sync.Lock;
-const MutexGuard = std.sync.MutexGuard;
 
 /// Interface for lock guards that can be temporarily released and re-acquired by a `CondVar`.
 /// Implemented by `MutexGuard`.
@@ -183,10 +181,7 @@ test CondVarOver "has nothing to do with no thread waiting, at compile time too"
             },
         )?;
         std.time.sleep(.from_millis(5));
-        {
-            let mut guard = stock.lock();
-            guard.get() = 9;
-        }
+        put(&stock, 9);
         restocked.notify_one();
         testing.expect_equal(buyer.join(), 9)?;
     }

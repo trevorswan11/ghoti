@@ -4,10 +4,8 @@ import std;
 import "../types/erased.gh" as erased_;
 @[testing] const testing = std.testing;
 
-const Allocator = std.mem.Allocator;
-const AllocError = std.mem.AllocError;
+const .{ .|Allocator|, .|AllocError|, .|Alignment| } = std.mem;
 const Atomic = std.Atomic;
-const Alignment = std.mem.Alignment;
 const Erased = erased_.Erased;
 
 /// Maximum strong or weak reference count; exceeding it risks counter overflow.
@@ -445,7 +443,7 @@ test Arc "gives its value back to the last handle" {
     let second = first.clone();
     testing.expect(first.into_inner().is_none())?;
     // The last handle extracts the owned value so the caller owns it.
-    let mut back = second.into_inner().unwrap();
+    let mut back = testing.expect_some(second.into_inner())?;
     testing.expect_equal(back.items, &.{ 3 })?;
 }
 
@@ -453,7 +451,7 @@ test Arc "unwraps only while it is the one owner" {
     let first: Arc(u32) = .new(testing.allocator, 9)?;
     let mut second = first.clone();
 
-    let mut still = first.try_unwrap().err_value().unwrap();
+    let mut still = testing.expect_err(first.try_unwrap())?;
     testing.expect_equal(still.strong_count(), 2)?;
     std.drop(move second);
     // Weak handles do not prevent `try_unwrap`.
@@ -468,7 +466,7 @@ test Weak "upgrades while an owner is left, and not after" {
     let mut second = watcher.clone();
     testing.expect_equal(watcher.strong_count(), 1)?;
 
-    let mut again = watcher.upgrade().unwrap();
+    let mut again = testing.expect_some(watcher.upgrade())?;
     testing.expect_equal(*again.get(), 5)?;
     testing.expect_equal(owner.strong_count(), 2)?;
     std.drop(move again);
@@ -512,7 +510,7 @@ test Arc "shares a value known as a `dyn`, and drops it as its own type" {
     testing.expect_equal(second.get().name(), "tag")?;
     testing.expect(@dynCast(Tag, second.get()) != .none)?;
     {
-        let again = watcher.upgrade().unwrap();
+        let again = testing.expect_some(watcher.upgrade())?;
         testing.expect_equal(again.get().name(), "tag")?;
         testing.expect_equal(watcher.strong_count(), 3)?;
     }
@@ -547,9 +545,9 @@ test Arc "of a `dyn` is shared between threads as far as its interface allows" {
 
 /// Helper that clones a value via the `std.Clone` interface.
 @[testing] const duplicate = fn(value: &auto): std.Result(
-    @typeInfo(@TypeOf(value)).reference.child,
+    std.meta.Child(@TypeOf(value)),
     AllocError,
-) where @typeInfo(@TypeOf(value)).reference.child: std.Clone {
+) where std.meta.Child(@TypeOf(value)): std.Clone {
     return value.clone();
 };
 

@@ -309,8 +309,8 @@ test Atomic "loads, stores and swaps" {
 
 test Atomic "compare_exchange writes only over the value it expects" {
     let a: Atomic(u32) = .new(8);
-    testing.expect_equal(testing.expect_ok(a.compare_exchange(8, 100, .seq_cst, .seq_cst))?, 8)?;
-    testing.expect_equal(testing.expect_err(a.compare_exchange(8, 7, .seq_cst, .relaxed))?, 100)?;
+    testing.expect_equal(a.compare_exchange(8, 100, .seq_cst, .seq_cst), .ok(8))?;
+    testing.expect_equal(a.compare_exchange(8, 7, .seq_cst, .relaxed), .err(100))?;
     testing.expect_equal(a.load(.seq_cst), 100)?;
 }
 
@@ -358,7 +358,7 @@ test Atomic "holds an enum as its backing integer" {
     let light: Atomic(Light) = .new(.red);
     testing.expect_equal(light.swap(.green, .seq_cst), Light.red)?;
     let seen = light.compare_exchange(.red, .amber, .seq_cst, .seq_cst);
-    testing.expect_equal(testing.expect_err(seen)?, Light.green)?;
+    testing.expect_equal(seen, .err(.green))?;
     light.store(.amber, .release);
     testing.expect_equal(light.load(.acquire), Light.amber)?;
 }
@@ -449,18 +449,12 @@ test Atomic "runs at compile time too" {
 test Atomic "formats as the value it holds, alone and as a field" {
     let mut backing: [64]u8 = undefined;
     let count: Atomic(u32) = .new(26);
-    testing.expect_equal(
-        testing.expect_ok(std.fmt.buf_print(backing[..], "{:?}", &count))?,
-        "26",
-    )?;
-    testing.expect_equal(
-        testing.expect_ok(std.fmt.buf_print(backing[..], "{:x?}", &count))?,
-        "1a",
-    )?;
+    testing.expect_equal(std.fmt.buf_print(backing[..], "{:?}", &count)?, "26")?;
+    testing.expect_equal(std.fmt.buf_print(backing[..], "{:x?}", &count)?, "1a")?;
 
     let gauge: Gauge = .{ .level = .new(255), .on = .new(true), .light = .new(.amber) };
     testing.expect_equal(
-        testing.expect_ok(std.fmt.buf_print(backing[..], "{:?}", &gauge))?,
+        std.fmt.buf_print(backing[..], "{:?}", &gauge)?,
         ".{ .level = 255, .on = true, .light = amber }",
     )?;
 }

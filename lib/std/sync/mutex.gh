@@ -184,12 +184,11 @@ test MutexOver "crosses threads when its value does, and its guard never" {
 }
 
 test MutexOver "releases what its value owns" {
-    let mut names: MutexOver(std.ArrayList(u32), std.sync.SpinLock) = .new(.new(testing.allocator));
+    let names: MutexOver(std.ArrayList(u32), std.sync.SpinLock) = .new(.new(testing.allocator));
     {
         let mut guard = names.lock();
         guard.get().push(7)?;
     }
-    std.drop(move names);
 }
 
 @cfg (std.os.HAS_BACKEND) {

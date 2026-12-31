@@ -5,11 +5,9 @@
 import std;
 @[testing] const testing = std.testing;
 
-const Allocator = std.mem.Allocator;
-const AllocError = std.mem.AllocError;
+const .{ .|Allocator|, .|AllocError| } = std.mem;
 const Backend = std.sync.Backend;
-const Duration = std.time.Duration;
-const Instant = std.time.Instant;
+const .{ .|Duration|, .|Instant| } = std.time;
 
 /// Reason a send operation failed.
 pub const SendFailure = enum {
@@ -503,7 +501,7 @@ test bounded_over "hands values over in the order they were sent, up to its capa
     let mut ends = bounded_over(u32, Spin, testing.allocator, 3)?;
     testing.expect_equal(ends.sender.capacity(), .some(3))?;
     for (1..4) |i| {
-        testing.expect(ends.sender.send(@intCast(u32, i)).is_ok())?;
+        ends.sender.send(@intCast(i))?;
     }
     testing.expect_equal(ends.receiver.len(), 3)?;
     let refused = testing.expect_err(ends.sender.try_send(9))?;
@@ -512,7 +510,7 @@ test bounded_over "hands values over in the order they were sent, up to its capa
 
     testing.expect_equal(ends.receiver.recv(), .some(1))?;
     // Ring buffer wraps around so slot 0 is reused.
-    testing.expect(ends.sender.try_send(4).is_ok())?;
+    ends.sender.try_send(4)?;
     testing.expect_equal(ends.receiver.try_recv(), .ok(2))?;
     testing.expect_equal(ends.receiver.try_recv(), .ok(3))?;
     testing.expect_equal(ends.receiver.try_recv(), .ok(4))?;
@@ -525,7 +523,7 @@ test unbounded_over "holds as much as is sent, across many blocks" {
     testing.expect(ends.receiver.capacity().is_none())?;
     const MANY = BLOCK_ITEMS * 3 + 5;
     for (0..MANY) |i| {
-        testing.expect(ends.sender.try_send(i).is_ok())?;
+        ends.sender.try_send(i)?;
     }
     testing.expect_equal(ends.sender.len(), MANY)?;
     for (0..MANY) |i| {
@@ -533,8 +531,8 @@ test unbounded_over "holds as much as is sent, across many blocks" {
     }
     // Interleaved send/recv crosses block boundaries while keeping the queue short.
     for (0..BLOCK_ITEMS * 2) |i| {
-        testing.expect(ends.sender.send(i).is_ok())?;
-        testing.expect(ends.sender.send(i + 1).is_ok())?;
+        ends.sender.send(i)?;
+        ends.sender.send(i + 1)?;
         testing.expect_equal(ends.receiver.recv(), .some(i))?;
         testing.expect_equal(ends.receiver.recv(), .some(i + 1))?;
     }
@@ -546,7 +544,7 @@ test SenderOver "finds the channel closed once every receiver is gone, and gets 
     let mut second = ends.receiver.clone();
     std.drop(move ends.receiver);
     testing.expect(!ends.sender.is_closed(), "one receiver is left")?;
-    testing.expect(ends.sender.send(1).is_ok())?;
+    ends.sender.send(1)?;
     std.drop(move second);
     testing.expect(ends.sender.is_closed())?;
     let refused = testing.expect_err(ends.sender.send(7))?;
@@ -558,8 +556,8 @@ test SenderOver "finds the channel closed once every receiver is gone, and gets 
 test ReceiverOver "takes what was sent before the channel closed, and then finds it closed" {
     let mut ends = unbounded_over(u32, Spin, testing.allocator)?;
     let mut other = ends.sender.clone();
-    testing.expect(other.send(1).is_ok())?;
-    testing.expect(ends.sender.send(2).is_ok())?;
+    other.send(1)?;
+    ends.sender.send(2)?;
     std.drop(move other);
     testing.expect(!ends.receiver.is_closed(), "one sender is left")?;
     std.drop(move ends.sender);
@@ -573,7 +571,7 @@ test ReceiverOver "takes what was sent before the channel closed, and then finds
 test ReceiverOver "is an iterator over what is sent until the channel closes" {
     let mut ends = bounded_over(u32, Spin, testing.allocator, 4)?;
     for (1..4) |i| {
-        testing.expect(ends.sender.send(@intCast(u32, i)).is_ok())?;
+        ends.sender.send(@intCast(i))?;
     }
     // Either endpoint may close the channel while both sides still hold handles.
     ends.receiver.close();
@@ -589,27 +587,23 @@ test EndsOver "releases what was sent and never taken, with the channel" {
     let mut ends = unbounded_over(std.ArrayList(u32), Spin, testing.allocator)?;
     for (0..BLOCK_ITEMS + 2) |i| {
         let mut list: std.ArrayList(u32) = .new(testing.allocator);
-        list.push(@intCast(u32, i))?;
-        testing.expect(ends.sender.send(move list).is_ok())?;
+        list.push(@intCast(i))?;
+        ends.sender.send(move list)?;
     }
-    let mut first = ends.receiver.recv().unwrap();
+    let first = testing.expect_some(ends.receiver.recv())?;
     testing.expect_equal(first.items[0], 0)?;
-    std.drop(move first);
 
     std.drop(move ends.receiver);
-    // Failed sends return the value so the caller can release it.
+    // Failed sends return the value, which is released with the error here.
     let mut late: std.ArrayList(u32) = .new(testing.allocator);
     late.push(99)?;
-    let mut refused = testing.expect_err(ends.sender.send(move late))?;
-    std.drop(move refused.value);
+    _ = testing.expect_err(ends.sender.send(move late))?;
     std.drop(move ends.sender);
 
     let mut ring = bounded_over(std.ArrayList(u32), Spin, testing.allocator, 2)?;
     let mut kept: std.ArrayList(u32) = .new(testing.allocator);
     kept.push(1)?;
-    testing.expect(ring.sender.send(move kept).is_ok())?;
-    std.drop(move ring.sender);
-    std.drop(move ring.receiver);
+    ring.sender.send(move kept)?;
 }
 
 test SenderOver "crosses threads when its values do, and is cloned as any handle is" {
@@ -628,11 +622,8 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
 
     let mut ends = bounded_over(u32, Spin, testing.allocator, 1)?;
     let mut again = std.Clone.clone(&ends.sender)?;
-    testing.expect(again.send(5).is_ok())?;
-    std.drop(move again);
+    again.send(5)?;
     testing.expect_equal(ends.receiver.recv(), .some(5))?;
-    std.drop(move ends.sender);
-    std.drop(move ends.receiver);
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -688,21 +679,17 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
             testing.allocator,
             RECEIVERS,
         ).unwrap();
-        for (0..RECEIVERS) |i| {
+        for (0..RECEIVERS) |_| {
             let receiver = ends.receiver.clone();
             taking.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
                 fn(): u64 |move mut receiver| {
-                    let mut sum: u64 = 0;
-                    for (&mut receiver) |value| {
-                        sum += value;
-                    }
-                    return sum;
+                    return receiver.by_ref().sum();
                 },
                 .{ .stack_size = 64 * 1024 },
             ).unwrap());
         }
-        for (0..SENDERS) |i| {
+        for (0..SENDERS) |_| {
             let sender = ends.sender.clone();
             sending.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
@@ -738,7 +725,7 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
             fn(): void |move mut sender| {
                 std.time.sleep(.from_millis(5));
                 for (0..500) |i| {
-                    _ = sender.send(@intCast(u32, i));
+                    _ = sender.send(@intCast(i));
                 }
             },
         )?;
@@ -759,7 +746,7 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
         testing.expect_equal(ends.receiver.recv_timeout(.from_millis(20)), .err(.timed_out))?;
         testing.expect(start.elapsed() >= Duration.from_millis(20))?;
 
-        testing.expect(ends.sender.send_timeout(1, .from_secs(60)).is_ok())?;
+        ends.sender.send_timeout(1, .from_secs(60))?;
         let refused = testing.expect_err(ends.sender.send_timeout(2, .from_millis(10)))?;
         testing.expect_equal(refused.reason, SendFailure.timed_out)?;
         testing.expect_equal(refused.value, 2)?;
@@ -777,8 +764,7 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
             testing.allocator,
             .{ .preemptions = testing.scaled(2, 3) },
             fn(run: &mut explorer.Run): void |&mut taken, &mut count| {
-                let made = bounded_over(u32, Explored, testing.allocator, 1);
-                let .ok(|mut ends|) = move made else {
+                let .ok(|mut ends|) = bounded_over(u32, Explored, testing.allocator, 1) else {
                     explorer.check(false, "no memory for the channel");
                     return;
                 }
@@ -786,7 +772,7 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
                 let sender = ends.sender.clone();
                 let feeder = run.spawn(fn(): void |move mut sender| {
                     for (1..4) |i| {
-                        explorer.check(sender.send(@intCast(u32, i)).is_ok(), "a send was refused");
+                        explorer.check(sender.send(@intCast(i)).is_ok(), "a send was refused");
                     }
                 });
                 std.drop(move ends.sender);
@@ -813,8 +799,7 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
             testing.allocator,
             .{ .preemptions = testing.scaled(2, 3) },
             fn(run: &mut explorer.Run): void |&mut sum, &mut got| {
-                let made = unbounded_over(u32, Explored, testing.allocator);
-                let .ok(|mut ends|) = move made else {
+                let .ok(|mut ends|) = unbounded_over(u32, Explored, testing.allocator) else {
                     explorer.check(false, "no memory for the channel");
                     return;
                 }
@@ -865,8 +850,7 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
             testing.allocator,
             .{},
             fn(run: &mut explorer.Run): void |&mut refused, &mut sent| {
-                let made = bounded_over(u32, Explored, testing.allocator, 1);
-                let .ok(|mut ends|) = move made else {
+                let .ok(|mut ends|) = bounded_over(u32, Explored, testing.allocator, 1) else {
                     explorer.check(false, "no memory for the channel");
                     return;
                 }
@@ -903,8 +887,7 @@ test SenderOver "crosses threads when its values do, and is cloned as any handle
             testing.allocator,
             .{},
             fn(run: &mut explorer.Run): void |&mut outcomes| {
-                let made = bounded_over(u32, Explored, testing.allocator, 1);
-                let .ok(|mut ends|) = move made else {
+                let .ok(|mut ends|) = bounded_over(u32, Explored, testing.allocator, 1) else {
                     explorer.check(false, "no memory for the channel");
                     return;
                 }

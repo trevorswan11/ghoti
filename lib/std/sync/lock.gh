@@ -164,10 +164,9 @@ pub const RawMutexOver = fn(comptime B: type): type where B: Backend {
         const lock_contended = fn(&self): void {
             let mut state = self.spin();
             if (state == UNLOCKED) {
-                match (self.word.compare_exchange(UNLOCKED, LOCKED, .acquire, .relaxed)) {
-                    .ok => return,
-                    .err(|seen|) => state = seen,
-                }
+                let .err(|seen|) =
+                    self.word.compare_exchange(UNLOCKED, LOCKED, .acquire, .relaxed) else return;
+                state = seen;
             }
             loop {
                 // Acquire with CONTENDED even if no waiters remain; the extra wake on unlock is
@@ -474,7 +473,7 @@ test SpinBackend "makes of the mutex a lock that spins" {
         tally = 0;
         let mut running: std.ArrayList(std.Thread(void)) =
             .with_capacity(testing.allocator, THREADS)?;
-        for (0..THREADS) |i| {
+        for (0..THREADS) |_| {
             running.push_assume_capacity(std.thread.spawn(
                 testing.allocator,
                 fn(): void {

@@ -59,15 +59,13 @@ pub const OnceOver = fn(comptime B: type): type where B: Backend {
                 match (state) {
                     COMPLETE => return,
                     INCOMPLETE => {
-                        match (self.state.compare_exchange(
+                        let .err(|seen|) = self.state.compare_exchange(
                             INCOMPLETE,
                             RUNNING,
                             .acquire,
                             .acquire,
-                        )) {
-                            .ok => break,
-                            .err(|seen|) => state = seen,
-                        }
+                        ) else break;
+                        state = seen;
                     },
                     RUNNING => {
                         self.refuse_reentry();
@@ -203,12 +201,9 @@ pub const OnceCellOver = fn(comptime T: type, comptime B: type): type where B: B
         pub const set = fn(&self, value: T): std.Result(void, T) {
             let mut offered: std.Option(T) = .some(move value);
             self.once.call(fn(): void |self, &mut offered| {
-                self.value = std.mem.replace(&mut offered, .none);
+                self.value = offered.take();
             });
-            return match (move offered) {
-                .some(|back|) => .err(move back),
-                .none => .ok,
-            };
+            return if (move offered) |back| .err(move back) else .ok;
         };
 
         /// Returns a mutable reference to the value if initialized (safe via `&mut self`).
@@ -219,7 +214,7 @@ pub const OnceCellOver = fn(comptime T: type, comptime B: type): type where B: B
         /// Removes and returns the value, resetting the cell to empty.
         @[invalidates] pub const take = fn(&mut self): std.Option(T) {
             self.once = .new();
-            return std.mem.replace(&mut self.value, .none);
+            return self.value.take();
         };
 
         /// Consumes the cell and returns its value if initialized.
@@ -255,7 +250,7 @@ test OnceCellOver "keeps the first value it is given" {
     testing.expect_equal(ANSWER.set(9).err_value(), .some(9))?;
 
     let cell: Cell = .new();
-    testing.expect(cell.set(3).is_ok())?;
+    cell.set(3)?;
     testing.expect_equal(cell.set(4).err_value(), .some(4))?;
     testing.expect_equal(*testing.expect_some(cell.get())?, 3)?;
 }
@@ -264,7 +259,7 @@ test OnceCellOver "is opened and emptied by whoever owns it" {
     let mut cell: Cell = .new();
     testing.expect(cell.get_mut().is_none())?;
     testing.expect(cell.take().is_none())?;
-    testing.expect(cell.set(1).is_ok())?;
+    cell.set(1)?;
     if (cell.get_mut()) |value| value += 1;
     testing.expect_equal(cell.take(), .some(2))?;
     testing.expect(cell.get().is_none())?;
@@ -295,7 +290,7 @@ test OnceCellOver "is shared between threads when its value can be, and releases
     let names: OnceCellOver(std.ArrayList(u32), std.sync.SpinBackend) = .new();
     let mut list: std.ArrayList(u32) = .new(testing.allocator);
     list.push(1)?;
-    testing.expect(names.set(move list).is_ok())?;
+    names.set(move list)?;
 }
 
 @cfg (std.os.HAS_BACKEND) {
@@ -413,6 +408,6 @@ test OnceCellOver "is shared between threads when its value can be, and releases
             },
         )?;
         testing.expect_equal(made, 1)?;
-        testing.expect_equal(*cell.get().unwrap(), kept)?;
+        testing.expect_equal(*testing.expect_some(cell.get())?, kept)?;
     }
 }
