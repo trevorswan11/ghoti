@@ -89,6 +89,11 @@ class dyn_objects {
                                       types::type&  from,
                                       types::type&  required,
                                       const source& src) -> result<gsl::not_null<types::type*>>;
+    // Reports an impl of what `dyn` requires that gives an associated type other than `dyn` has it
+    [[nodiscard]] auto check_inherited(types::type&  object_type,
+                                       types::type&  dyn,
+                                       types::type&  concrete,
+                                       const source& src) -> result<void>;
     // The interface and bindings of a `dyn_type` or `bound_type`, `what` naming it in errors
     [[nodiscard]] auto assoc_bindings(inst_id inst, std::string_view what)
         -> result<bound_interface>;

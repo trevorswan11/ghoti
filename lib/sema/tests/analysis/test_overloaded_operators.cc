@@ -157,9 +157,9 @@ impl builtin.Sub(Point) for Point {
 pub const main = fn(): i32 {
     let mut p = Point.at(50);
     p -= .long(8);
-    return p.n * 2 + (p - .at(40)).n;
+    return p.n * 2 + (p - .at(40)).n + p.sub(.long(2)).n + p.sub(.at(41)).n;
 };
-)") == 86);
+)") == 127);
 }
 
 TEST_CASE("A generic type takes its scalar on either side") {
@@ -387,6 +387,80 @@ pub const main = fn(): i32 {
         yes(!@implements(f32, builtin.BitOr(f32))) + yes(!@implements(bool, builtin.BitAnd(bool)));
 };
 )") == 9);
+}
+
+TEST_CASE("A literal on the left finds an impl however its interface is named") {
+    CHECK(helpers::compile_and_run(R"(
+const V = struct { x: i32 };
+const I = builtin.Mul(V);
+impl I for i32 {
+    const Output = i32;
+    pub const mul = fn(&self, rhs: &V): i32 { return *self * rhs.x; };
+}
+pub const main = fn(): i32 { let v: V = .{ .x = 3 }; return 2 * v * 10 + 2i32 * v; };
+)") == 66);
+    // One that can't be for this type is passed over, not reported
+    CHECK(helpers::compile_and_run(R"(
+const Show = interface { pub const s = fn(&self): i32; };
+const Box = fn(comptime T: type): type where T: Show { return struct { v: T }; };
+impl(T: type) builtin.Mul(T) for Box(T) where T: Show + builtin.Copy {
+    pub const mul = fn(&self, rhs: &T): Box(T) { _ = rhs; return .{ .v = self.v }; };
+}
+const V = struct { x: i32 };
+impl builtin.Mul(V) for i32 {
+    const Output = i32;
+    pub const mul = fn(&self, rhs: &V): i32 { return *self * rhs.x; };
+}
+pub const main = fn(): i32 { let v: V = .{ .x = 3 }; return 2 * v; };
+)") == 6);
+}
+
+TEST_CASE("A by-value receiver is what it was before an operator among the arguments ran") {
+    CHECK(helpers::compile_and_run(R"(
+const X = struct { v: i32, pub const f = fn(self, k: i32): i32 { return self.v + k; }; };
+let mut x: X = .{ .v = 1 };
+const A = struct { a: i32 };
+impl builtin.Add(A) for A {
+    const Output = i32;
+    pub const add = fn(&self, rhs: &A): i32 { x.v = 9; return self.a + rhs.a; };
+}
+pub const main = fn(): i32 { let a: A = .{ .a = 0 }; return x.f(a + a) * 10 + x.v; };
+)") == 19);
+}
+
+TEST_CASE("Each side's own type and its bound's `Output` decide in a bounded body") {
+    const auto source{[](std::string_view rhs) {
+        return fmt::format(R"(
+const f = fn(comptime T: type, a: T): bool
+    where T: builtin.Add(i32)(Output = T) + builtin.Add(f32)(Output = i32) {{
+    return a + {} == 1;
+}};
+pub const main = fn(): i32 {{ return 0; }};
+)",
+                           rhs);
+    }};
+    helpers::expect_accepted(source("1f32"));
+    CHECK(helpers::raised(source("1i32"), sema::error::BODY_EXCEEDS_BOUNDS));
+}
+
+TEST_CASE("A bound on a type of its own gives a body that type's operator") {
+    CHECK(helpers::compile_and_run(R"(
+const f = fn(comptime T: type, x: T): T where T: builtin.Copy, i32: builtin.Mul(T)(Output = T) {
+    return 2i32 * x;
+};
+pub const main = fn(): i32 { return f(i32, 3); };
+)") == 6);
+}
+
+TEST_CASE("A unary operator reads through a reference, as a binary one does") {
+    CHECK(helpers::compile_and_run(R"(
+const f = fn(comptime T: type, a: &T): T where T: builtin.Neg(Output = T) { return -a; };
+pub const main = fn(): i32 {
+    let x: i32 = -5;
+    let p = &x;
+    return f(i32, &x) * 10 + -p + ~p;
+};
+)") == 59);
 }
 
 } // namespace ghoti::tests

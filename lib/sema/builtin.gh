@@ -154,8 +154,12 @@ pub const Add = fn(comptime Rhs: type): type {
             } else {
                 let mut out: T = undefined;
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(T, field.name, field.type, Add(field.type), "add");
-                    @field(out, field.name) = @field(self, field.name) + @field(rhs, field.name);
+                    if comptime (!@implements(field.type, Add(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "add"));
+                    } else {
+                        @field(out, field.name) =
+                            @field(self, field.name) + @field(rhs, field.name);
+                    }
                 }
                 return out;
             }
@@ -176,8 +180,12 @@ pub const Sub = fn(comptime Rhs: type): type {
             } else {
                 let mut out: T = undefined;
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(T, field.name, field.type, Sub(field.type), "sub");
-                    @field(out, field.name) = @field(self, field.name) - @field(rhs, field.name);
+                    if comptime (!@implements(field.type, Sub(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "sub"));
+                    } else {
+                        @field(out, field.name) =
+                            @field(self, field.name) - @field(rhs, field.name);
+                    }
                 }
                 return out;
             }
@@ -198,8 +206,12 @@ pub const Mul = fn(comptime Rhs: type): type {
             } else {
                 let mut out: T = undefined;
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(T, field.name, field.type, Mul(field.type), "mul");
-                    @field(out, field.name) = @field(self, field.name) * @field(rhs, field.name);
+                    if comptime (!@implements(field.type, Mul(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "mul"));
+                    } else {
+                        @field(out, field.name) =
+                            @field(self, field.name) * @field(rhs, field.name);
+                    }
                 }
                 return out;
             }
@@ -220,8 +232,12 @@ pub const Div = fn(comptime Rhs: type): type {
             } else {
                 let mut out: T = undefined;
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(T, field.name, field.type, Div(field.type), "div");
-                    @field(out, field.name) = @field(self, field.name) / @field(rhs, field.name);
+                    if comptime (!@implements(field.type, Div(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "div"));
+                    } else {
+                        @field(out, field.name) =
+                            @field(self, field.name) / @field(rhs, field.name);
+                    }
                 }
                 return out;
             }
@@ -242,8 +258,12 @@ pub const Rem = fn(comptime Rhs: type): type {
             } else {
                 let mut out: T = undefined;
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(T, field.name, field.type, Rem(field.type), "rem");
-                    @field(out, field.name) = @field(self, field.name) % @field(rhs, field.name);
+                    if comptime (!@implements(field.type, Rem(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "rem"));
+                    } else {
+                        @field(out, field.name) =
+                            @field(self, field.name) % @field(rhs, field.name);
+                    }
                 }
                 return out;
             }
@@ -264,8 +284,12 @@ pub const BitAnd = fn(comptime Rhs: type): type {
             } else {
                 let mut out: T = undefined;
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(T, field.name, field.type, BitAnd(field.type), "bit_and");
-                    @field(out, field.name) = @field(self, field.name) & @field(rhs, field.name);
+                    if comptime (!@implements(field.type, BitAnd(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "bit_and"));
+                    } else {
+                        @field(out, field.name) =
+                            @field(self, field.name) & @field(rhs, field.name);
+                    }
                 }
                 return out;
             }
@@ -286,8 +310,12 @@ pub const BitOr = fn(comptime Rhs: type): type {
             } else {
                 let mut out: T = undefined;
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(T, field.name, field.type, BitOr(field.type), "bit_or");
-                    @field(out, field.name) = @field(self, field.name) | @field(rhs, field.name);
+                    if comptime (!@implements(field.type, BitOr(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "bit_or"));
+                    } else {
+                        @field(out, field.name) =
+                            @field(self, field.name) | @field(rhs, field.name);
+                    }
                 }
                 return out;
             }
@@ -308,8 +336,12 @@ pub const BitXor = fn(comptime Rhs: type): type {
             } else {
                 let mut out: T = undefined;
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(T, field.name, field.type, BitXor(field.type), "bit_xor");
-                    @field(out, field.name) = @field(self, field.name) ^ @field(rhs, field.name);
+                    if comptime (!@implements(field.type, BitXor(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "bit_xor"));
+                    } else {
+                        @field(out, field.name) =
+                            @field(self, field.name) ^ @field(rhs, field.name);
+                    }
                 }
                 return out;
             }
@@ -330,8 +362,12 @@ pub const Shl = fn(comptime Rhs: type): type {
             } else {
                 let mut out: T = undefined;
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(T, field.name, field.type, Shl(field.type), "shl");
-                    @field(out, field.name) = @field(self, field.name) << @field(rhs, field.name);
+                    if comptime (!@implements(field.type, Shl(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "shl"));
+                    } else {
+                        @field(out, field.name) =
+                            @field(self, field.name) << @field(rhs, field.name);
+                    }
                 }
                 return out;
             }
@@ -352,8 +388,12 @@ pub const Shr = fn(comptime Rhs: type): type {
             } else {
                 let mut out: T = undefined;
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(T, field.name, field.type, Shr(field.type), "shr");
-                    @field(out, field.name) = @field(self, field.name) >> @field(rhs, field.name);
+                    if comptime (!@implements(field.type, Shr(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "shr"));
+                    } else {
+                        @field(out, field.name) =
+                            @field(self, field.name) >> @field(rhs, field.name);
+                    }
                 }
                 return out;
             }
@@ -373,14 +413,11 @@ pub const AddAssign = fn(comptime Rhs: type): type {
                 @compileError(not_fieldwise(T, Rhs, T, "add_assign"));
             } else {
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(
-                        T,
-                        field.name,
-                        field.type,
-                        AddAssign(field.type),
-                        "add_assign",
-                    );
-                    @field(self, field.name) += @field(rhs, field.name);
+                    if comptime (!@implements(field.type, AddAssign(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "add_assign"));
+                    } else {
+                        @field(self, field.name) += @field(rhs, field.name);
+                    }
                 }
             }
         };
@@ -397,14 +434,11 @@ pub const SubAssign = fn(comptime Rhs: type): type {
                 @compileError(not_fieldwise(T, Rhs, T, "sub_assign"));
             } else {
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(
-                        T,
-                        field.name,
-                        field.type,
-                        SubAssign(field.type),
-                        "sub_assign",
-                    );
-                    @field(self, field.name) -= @field(rhs, field.name);
+                    if comptime (!@implements(field.type, SubAssign(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "sub_assign"));
+                    } else {
+                        @field(self, field.name) -= @field(rhs, field.name);
+                    }
                 }
             }
         };
@@ -421,14 +455,11 @@ pub const MulAssign = fn(comptime Rhs: type): type {
                 @compileError(not_fieldwise(T, Rhs, T, "mul_assign"));
             } else {
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(
-                        T,
-                        field.name,
-                        field.type,
-                        MulAssign(field.type),
-                        "mul_assign",
-                    );
-                    @field(self, field.name) *= @field(rhs, field.name);
+                    if comptime (!@implements(field.type, MulAssign(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "mul_assign"));
+                    } else {
+                        @field(self, field.name) *= @field(rhs, field.name);
+                    }
                 }
             }
         };
@@ -445,14 +476,11 @@ pub const DivAssign = fn(comptime Rhs: type): type {
                 @compileError(not_fieldwise(T, Rhs, T, "div_assign"));
             } else {
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(
-                        T,
-                        field.name,
-                        field.type,
-                        DivAssign(field.type),
-                        "div_assign",
-                    );
-                    @field(self, field.name) /= @field(rhs, field.name);
+                    if comptime (!@implements(field.type, DivAssign(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "div_assign"));
+                    } else {
+                        @field(self, field.name) /= @field(rhs, field.name);
+                    }
                 }
             }
         };
@@ -469,14 +497,11 @@ pub const RemAssign = fn(comptime Rhs: type): type {
                 @compileError(not_fieldwise(T, Rhs, T, "rem_assign"));
             } else {
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(
-                        T,
-                        field.name,
-                        field.type,
-                        RemAssign(field.type),
-                        "rem_assign",
-                    );
-                    @field(self, field.name) %= @field(rhs, field.name);
+                    if comptime (!@implements(field.type, RemAssign(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "rem_assign"));
+                    } else {
+                        @field(self, field.name) %= @field(rhs, field.name);
+                    }
                 }
             }
         };
@@ -493,14 +518,11 @@ pub const BitAndAssign = fn(comptime Rhs: type): type {
                 @compileError(not_fieldwise(T, Rhs, T, "bit_and_assign"));
             } else {
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(
-                        T,
-                        field.name,
-                        field.type,
-                        BitAndAssign(field.type),
-                        "bit_and_assign",
-                    );
-                    @field(self, field.name) &= @field(rhs, field.name);
+                    if comptime (!@implements(field.type, BitAndAssign(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "bit_and_assign"));
+                    } else {
+                        @field(self, field.name) &= @field(rhs, field.name);
+                    }
                 }
             }
         };
@@ -517,14 +539,11 @@ pub const BitOrAssign = fn(comptime Rhs: type): type {
                 @compileError(not_fieldwise(T, Rhs, T, "bit_or_assign"));
             } else {
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(
-                        T,
-                        field.name,
-                        field.type,
-                        BitOrAssign(field.type),
-                        "bit_or_assign",
-                    );
-                    @field(self, field.name) |= @field(rhs, field.name);
+                    if comptime (!@implements(field.type, BitOrAssign(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "bit_or_assign"));
+                    } else {
+                        @field(self, field.name) |= @field(rhs, field.name);
+                    }
                 }
             }
         };
@@ -541,14 +560,11 @@ pub const BitXorAssign = fn(comptime Rhs: type): type {
                 @compileError(not_fieldwise(T, Rhs, T, "bit_xor_assign"));
             } else {
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(
-                        T,
-                        field.name,
-                        field.type,
-                        BitXorAssign(field.type),
-                        "bit_xor_assign",
-                    );
-                    @field(self, field.name) ^= @field(rhs, field.name);
+                    if comptime (!@implements(field.type, BitXorAssign(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "bit_xor_assign"));
+                    } else {
+                        @field(self, field.name) ^= @field(rhs, field.name);
+                    }
                 }
             }
         };
@@ -565,14 +581,11 @@ pub const ShlAssign = fn(comptime Rhs: type): type {
                 @compileError(not_fieldwise(T, Rhs, T, "shl_assign"));
             } else {
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(
-                        T,
-                        field.name,
-                        field.type,
-                        ShlAssign(field.type),
-                        "shl_assign",
-                    );
-                    @field(self, field.name) <<= @field(rhs, field.name);
+                    if comptime (!@implements(field.type, ShlAssign(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "shl_assign"));
+                    } else {
+                        @field(self, field.name) <<= @field(rhs, field.name);
+                    }
                 }
             }
         };
@@ -589,14 +602,11 @@ pub const ShrAssign = fn(comptime Rhs: type): type {
                 @compileError(not_fieldwise(T, Rhs, T, "shr_assign"));
             } else {
                 unroll for (@typeInfo(T).struct.fields) |field| {
-                    require_operator(
-                        T,
-                        field.name,
-                        field.type,
-                        ShrAssign(field.type),
-                        "shr_assign",
-                    );
-                    @field(self, field.name) >>= @field(rhs, field.name);
+                    if comptime (!@implements(field.type, ShrAssign(field.type))) {
+                        @compileError(no_operator(T, field.name, field.type, "shr_assign"));
+                    } else {
+                        @field(self, field.name) >>= @field(rhs, field.name);
+                    }
                 }
             }
         };
@@ -615,8 +625,11 @@ pub const Neg = interface {
         } else {
             let mut out: T = undefined;
             unroll for (@typeInfo(T).struct.fields) |field| {
-                require_operator(T, field.name, field.type, Neg, "neg");
-                @field(out, field.name) = -@field(self, field.name);
+                if comptime (!@implements(field.type, Neg)) {
+                    @compileError(no_operator(T, field.name, field.type, "neg"));
+                } else {
+                    @field(out, field.name) = -@field(self, field.name);
+                }
             }
             return out;
         }
@@ -635,8 +648,11 @@ pub const BitNot = interface {
         } else {
             let mut out: T = undefined;
             unroll for (@typeInfo(T).struct.fields) |field| {
-                require_operator(T, field.name, field.type, BitNot, "bit_not");
-                @field(out, field.name) = ~@field(self, field.name);
+                if comptime (!@implements(field.type, BitNot)) {
+                    @compileError(no_operator(T, field.name, field.type, "bit_not"));
+                } else {
+                    @field(out, field.name) = ~@field(self, field.name);
+                }
             }
             return out;
         }
@@ -662,17 +678,14 @@ const not_fieldwise = fn(
         "'; write one for '" ++ @typeName(Rhs) ++ "' giving '" ++ @typeName(Output) ++ "'";
 };
 
-const require_operator = fn(
+const no_operator = fn(
     comptime T: type,
     comptime name: []u8,
     comptime F: type,
-    comptime Iface: type,
     comptime method: []u8,
-): void {
-    if comptime (!@implements(F, Iface)) {
-        @compileError(@typeName(T) ++ "." ++ name ++ " is a '" ++ @typeName(F) ++
-            "', which has no `" ++ method ++ "`; write `" ++ method ++ "` yourself");
-    }
+): []u8 {
+    return @typeName(T) ++ "." ++ name ++ " is a '" ++ @typeName(F) ++ "', which has no `" ++
+        method ++ "`; write `" ++ method ++ "` yourself";
 };
 
 /// Returns the type each lane of a vector `T` has, and any other `T` as it is.

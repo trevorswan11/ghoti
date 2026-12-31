@@ -1,8 +1,12 @@
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "helpers/codegen.hh"
+#include "helpers/sema.hh"
+#include "module/sema/error.hh"
 
 namespace ghoti::tests {
 
@@ -87,6 +91,27 @@ TEST_CASE("A method calls a method on a `&T` field via `self.field.m()`") {
             return o.go();
         };
     )") == 42);
+}
+
+TEST_CASE("A method that writes its receiver needs a view that may write") {
+    const std::string_view call{
+        GENERATE("const f = fn(a: &C): void { a.inc(); };",
+                 "const f = fn(a: &C): void { a.up(); };",
+                 "const f = fn(a: &C): void { Up.up(a); };",
+                 "const f = fn(a: &impl Up): void { a.up(); };",
+                 "const f = fn(a: &C): void { let p = a; p.inc(); };",
+                 "const f = fn(a: &C): void { let p: ^C = ^*a; p.inc(); };")};
+    CAPTURE(call);
+    constexpr std::string_view DECLS{R"(
+const C = struct { x: i32, pub const inc = fn(&mut self): void { self.x += 1; }; };
+const Up = interface { pub const up = fn(&mut self): void; };
+impl Up for C { pub const up = fn(&mut self): void { self.x += 1; }; }
+)"};
+    CHECK(helpers::raised(fmt::format("{}{}\npub const main = fn(): i32 {{ let c: C = .{{ .x = 1 "
+                                      "}}; f(&c); return c.x; }};\n",
+                                      DECLS,
+                                      call),
+                          sema::error::ASSIGNMENT_TO_CONST));
 }
 
 } // namespace ghoti::tests

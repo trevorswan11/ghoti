@@ -5,11 +5,13 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
 #include "module/sema/error.hh"
+#include "support/test.hh"
 
 // What an interface with an argument and a result needs of impls, bounds and `dyn`
 namespace ghoti::tests {
@@ -93,15 +95,57 @@ TEST_CASE("A requirement naming `@This()` is reported where the type lacks it") 
     const auto main{main_of("return i32.zero();")};
     CHECK(helpers::raised(program({NUMBER, main}), sema::error::MISSING_REQUIRED_IMPL));
     // The right interface with another `Output` isn't what was asked for
-    CHECK(helpers::raised(program({NUMBER,
-                                   R"(
+    const auto other{helpers::analysis_diagnostics(program({NUMBER,
+                                                            R"(
 impl Mul(i32) for i32 {
     const Output = i64;
     pub const mul = fn(&self, rhs: &i32): i64 { return @as(i64, *self * *rhs); };
 }
 )",
-                                   main}),
+                                                            main}))};
+    REQUIRE(!other.errors.empty());
+    CHECK(other.errors[0].get_error() == sema::error::MISSING_REQUIRED_IMPL);
+    CHECK(UNWRAP(other.errors[0].get_message()).ends_with("but its `Output` is 'i64', not 'i32'"));
+}
+
+TEST_CASE("`@This()` in a requirement may be in an arm, or have to meet a bound") {
+    const std::string_view required{
+        GENERATE("Mul(if (true) @This() else i64)", "Bounded(@This())")};
+    CAPTURE(required);
+    CHECK(helpers::compile_and_run(fmt::format(
+              R"({}
+const Bounded = fn(comptime R: type): type where R: builtin.Equatable {{ return Mul(R); }};
+const Own = interface : {}(Output = @This()) {{}};
+{}
+impl Own for i32 {{}}
+const sq = fn(x: impl Own): @TypeOf(x) {{ return x.mul(x); }};
+pub const main = fn(): i32 {{ let x: i32 = 5; return sq(x); }};
+)",
+              MUL,
+              required,
+              MUL_I32)) == 25);
+}
+
+TEST_CASE("An impl or a derive binds what an interface it brings along was asked to bind") {
+    constexpr std::string_view SOURCE{R"(
+const Source = interface { Out: type = i32; pub const get = fn(&self): Out; };
+impl Source for i32 { const Out = i64; pub const get = fn(&self): i64 { return 1; }; }
+)"};
+    CHECK(helpers::raised(std::string{SOURCE} + R"(
+const Count = interface : Source(Out = i64) { pub const c = fn(&self): i32 { return 1; }; };
+impl Count for i32 {}
+@[derive(Count)] const S = struct { a: i32 };
+impl Source for S { const Out = i32; pub const get = fn(&self): i32 { return self.a; }; }
+pub const main = fn(): i32 { let s: S = .{ .a = 7 }; return s.c(); };
+)",
                           sema::error::MISSING_REQUIRED_IMPL));
+    // A `dyn` calls it as its default says, which this impl doesn't have
+    CHECK(helpers::raised(std::string{SOURCE} + R"(
+const Count = interface : Source { pub const c = fn(&self): i32 { return 1; }; };
+impl Count for i32 {}
+pub const main = fn(): i32 { let s: i32 = 7; let d: &dyn Count = &s; return d.get(); };
+)",
+                          sema::error::TYPE_MISMATCH));
 }
 
 TEST_CASE("An interface whose requirement names `@This()` has no `dyn`") {
@@ -195,6 +239,29 @@ pub const main = fn(): i32 {{
     const auto found{helpers::analysis_diagnostics(scalar_by("Mine"), declares_mul)};
     CHECK(std::ranges::any_of(
         found.errors, [](const auto& d) { return d.get_error() == sema::error::ORPHAN_IMPL; }));
+
+    // Nor does another module's constructor around it, which that module could write too
+    auto declares_both{declares_mul};
+    declares_both.emplace_back<helpers::mock_file>(
+        {.path   = "wrap.gh",
+         .source = "pub const Wrap = fn(comptime T: type): type { return struct { x: T }; };\n"});
+    const auto wrapped{helpers::analysis_diagnostics(R"(
+import "mul.gh" as mul;
+import "wrap.gh" as wrap;
+const Vec = fn(comptime T: type): type { return struct { x: T }; };
+impl(T: type) mul.Mul(wrap.Wrap(Vec(T))) for T {
+    const Output = i32;
+    pub const mul = fn(&self, rhs: &wrap.Wrap(Vec(T))): i32 { _ = self; _ = rhs; return 4; };
+}
+pub const main = fn(): i32 {
+    let v: wrap.Wrap(Vec(i32)) = .{ .x = .{ .x = 1 } };
+    let k: i32 = 5;
+    return k.mul(v);
+};
+)",
+                                                     declares_both)};
+    CHECK(std::ranges::any_of(
+        wrapped.errors, [](const auto& d) { return d.get_error() == sema::error::ORPHAN_IMPL; }));
 }
 
 TEST_CASE("A method called through a `dyn` borrows a literal for a reference") {

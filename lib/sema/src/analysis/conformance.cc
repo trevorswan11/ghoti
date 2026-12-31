@@ -162,9 +162,17 @@ namespace {
 // Whether what a type is read from spells `@This()`
 [[nodiscard]] auto names_this(const module_t& m, gsl::span<const inst_id> body) -> bool {
     return std::ranges::any_of(body, [&](inst_id i) {
-        if (m.tag_of(i) != tag::builtin) { return false; }
-        record_reader call{m, m.data_of(i).pl.extra};
-        return static_cast<syntax::builtin_t>(call.u32_field()) == syntax::builtin_t::THIS;
+        if (m.tag_of(i) == tag::builtin) {
+            record_reader call{m, m.data_of(i).pl.extra};
+            if (static_cast<syntax::builtin_t>(call.u32_field()) == syntax::builtin_t::THIS) {
+                return true;
+            }
+        }
+        // It may be in an arm of an `if`
+        bool nested{false};
+        uir::each_operand(
+            m, i, [](ref) {}, [&](auto arm) { nested = nested || names_this(m, arm); });
+        return nested;
     });
 }
 
@@ -482,6 +490,8 @@ auto comp::conformance::check_interface(nominal& iface) -> void {
     std::vector<gsl::not_null<nominal*>> seen;
     const auto                           follow{[&](nominal& from) {
         for (const auto& required : interface_requirements(from)) {
+            // One that only an implementing type can tell stands for itself here
+            if (required.type.get() == from.type.get() && !required.per_type.empty()) { continue; }
             if (const auto n{c_.nominal_of(types::bound_interface(*required.type))}) {
                 pending.emplace_back(n.get());
             }
@@ -566,7 +576,21 @@ auto comp::conformance::interface_requirements(nominal& iface)
         const auto& at{m.src_of(body.back())};
         analyzer    a{c_, *iface.owner};
         a.enter(iface);
+        // With no type to stand for `@This()` yet, what it lacks is asked of each implementing type
+        const bool per_type{names_this(m, body)};
+        const auto before{c_.speculate()};
         const auto type{a.eval_type(body, at)};
+        if (!type && per_type) {
+            bool unmet{true};
+            for (usize i{before.diagnostics}; i < c_.diagnostics_.size(); ++i) {
+                unmet = unmet && c_.diagnostics_[i].get_error() == sema::error::UNMET_BOUND;
+            }
+            if (!unmet) { continue; }
+            c_.abandon(before);
+            types.emplace_back<interface_requirement>(
+                {.type = iface.type, .at = at, .per_type = body});
+            continue;
+        }
         if (!type) { continue; }
         // `!J` requires that an implementer never implement `J`
         const bool names_interface{types::is_bound_kind((*type)->get_kind()) ||
@@ -581,9 +605,7 @@ auto comp::conformance::interface_requirements(nominal& iface)
             continue;
         }
         types.emplace_back<interface_requirement>(
-            {.type     = *type,
-             .at       = at,
-             .per_type = names_this(m, body) ? body : gsl::span<const inst_id>{}});
+            {.type = *type, .at = at, .per_type = per_type ? body : gsl::span<const inst_id>{}});
     }
 
     // Evaluating may have added other interfaces, so the entry is found again
@@ -598,6 +620,8 @@ auto comp::conformance::requirements_for(nominal& iface, types::type& target)
     std::vector<interface_requirement> found{known.begin(), known.end()};
     auto                               context{comp::members::member_context_of(iface)};
     context.self_type = comp::impls{c_}.subject_of(target);
+    // Whatever a requirement asks of the implementing type, one that implements the interface has
+    const auto taken{c_.requirement_scope()};
     std::erase_if(found, [&](interface_requirement& required) {
         if (required.per_type.empty()) { return false; }
         analyzer a{c_, *iface.owner};
@@ -1141,10 +1165,11 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
     const auto  written{
         [&](std::string_view name) { return comp::impls::written_in(*applied.entry, name); }};
 
-    // A requirement's own requirements are reported at the impl that has them
+    // A derive brings the impls its interface requires along, but not what they bind
     const bool derived{is_derived(*applied.entry)};
-    if (!derived) {
+    if (applied.interface) {
         for (const auto& required : requirements_for(*iface, *applied.target)) {
+            if (derived && required.type->get_kind() != types::type_kind::BOUND) { continue; }
             // `J(Name = T)` asks for an impl of `J`, and then for what it binds
             auto&      wanted{types::bound_interface(*required.type)};
             const auto impls{c_.impls_of(*applied.target, wanted)};
@@ -1155,6 +1180,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
                                 fmt::format("`{}` requires `{}` here",
                                             iface_name,
                                             c_.ctx_.type_display_name(*required.type)))};
+            if (impls->empty() && derived) { continue; }
             if (!impls->empty()) {
                 const auto unmet{unmet_binding(*applied.target, *required.type)};
                 if (!unmet || !*unmet) { continue; }

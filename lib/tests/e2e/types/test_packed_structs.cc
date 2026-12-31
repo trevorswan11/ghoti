@@ -313,6 +313,16 @@ TEST_CASE("extern packed struct reports C's packed size and alignment (#567)") {
     )") == 0);
 }
 
+TEST_CASE("What a method lends of a packed field ends with the function that read it") {
+    CHECK(helpers::raised(R"(
+const B = packed struct { v: u4, pub const me = fn(&self): &B { return self; }; };
+const S = packed struct { a: u4, b: B };
+const f = fn(s: &S): &B { return s.b.me(); };
+pub const main = fn(): i32 { let s: S = .{ .a = 1, .b = .{ .v = 2 } }; return f(&s).v; };
+)",
+                          sema::error::BORROW_OUTLIVED));
+}
+
 TEST_CASE("A method called on a packed field works on a copy of it, and may not write it") {
     constexpr std::string_view DECLS{R"(
 const B = packed struct {

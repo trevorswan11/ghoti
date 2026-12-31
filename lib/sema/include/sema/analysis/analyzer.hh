@@ -724,6 +724,10 @@ class analyzer {
                                        types::mut::mutability_modifiers mut,
                                        const source&                    src,
                                        u32 depth = 0) -> result<gsl::not_null<types::type*>>;
+    // Reports a method that writes its receiver where that is reached by a view that only reads
+    [[nodiscard]] auto check_receiver_writes(ast::type_modifier::modifier how,
+                                             const types::type&           through,
+                                             const source&                src) -> result<void>;
     // Reports the stale captures lowering found for the call being analyzed, if it writes
     auto report_receiver_writes(const receiver_arg& self) -> void;
     // Records that the call being analyzed borrows `arg` for a `&T` parameter, copying nothing
@@ -2044,6 +2048,8 @@ class analyzer {
     ankerl::unordered_dense::set<u64> borrowed_args_;
     // The operators that call an impl, whose left side is the receiver
     ankerl::unordered_dense::set<inst_id> operator_calls_;
+    // The calls that lend a copy of their receiver, which has no address of its own
+    ankerl::unordered_dense::set<inst_id> copied_receivers_;
     // The ones of `a += b` that changed `a` where it is, which its store has nothing to do for
     ankerl::unordered_dense::set<inst_id> assigned_in_place_;
     // How each method call takes the object it is called on

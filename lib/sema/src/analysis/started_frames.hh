@@ -25,42 +25,62 @@ class started_frames {
         analyzer::part_path path{};
 
         [[nodiscard]] auto operator==(const held_at&) const noexcept -> bool = default;
-        // Whether one of the two is the other or holds it
+        // Whether one of the two may be the other or hold it
         [[nodiscard]] auto meets(const held_at& other) const -> bool;
+        // Whether this is sure to be `other` or to hold it
+        [[nodiscard]] auto covers(const held_at& other) const -> bool;
+    };
+
+    // What each local that is a mutable borrow may lead to
+    using aims = std::vector<std::pair<inst_id, held_at>>;
+
+    // What an instruction starts, and what it may start once the frame it makes runs
+    struct starting {
+        std::vector<held_at> now{};
+        std::vector<held_at> later{};
     };
 
     started_frames(analyzer& a, gsl::span<const inst_id> body);
 
-    // The places whose frame `inst` may start
-    [[nodiscard]] auto started_by(inst_id inst) -> std::vector<held_at>;
-    // The place `named` is, through a local that borrows it
+    [[nodiscard]] auto started_by(inst_id inst, const aims& known) -> starting;
+    // The place `named` is written as
     [[nodiscard]] auto place_of(ref named) const -> stdx::option<held_at>;
+    // The places `at` may be, through the locals that borrow them
+    [[nodiscard]] static auto resolve(const held_at& at, const aims& known) -> std::vector<held_at>;
+    // The places `arg` lets what it is given to change, when they hold a frame
+    [[nodiscard]] auto lent(ref arg, const aims& known) const -> std::vector<held_at>;
     // Whether the `move` at `inst` gives a frame only to what lets go of it, without running it
     [[nodiscard]] auto lets_go(inst_id inst) -> bool;
-    // The parameters holding frames that the body only gives to what lets go of them, by a bit each
-    [[nodiscard]] auto ended_params(gsl::span<const inst_id> body) -> u64;
+    // Whether `made` goes straight into a local, by its declaration or a store
+    [[nodiscard]] auto is_bound(inst_id made) const -> bool { return bound_.contains(made); }
+    // Whether the call `inst` makes a frame, whose body runs later
+    [[nodiscard]] auto makes_frame(inst_id inst) const -> bool;
     // The parameters whose frames the body may start, by a bit for each
     [[nodiscard]] auto started_params(gsl::span<const inst_id> body) -> u64;
+    // The parameters holding frames that the body only gives to what lets go of them, by a bit each
+    [[nodiscard]] auto ended_params(gsl::span<const inst_id> body) -> u64;
     // What the frame a `type` holds by value belongs to, empty when it holds none
     [[nodiscard]] auto held_in(const types::type& type) const -> std::string_view;
 
   private:
-    // Follows each local that is a mutable borrow of another place
-    auto note_borrows(gsl::span<const inst_id> body) -> void;
-    // The place `arg` lets what it is given to change, when that holds a frame
-    [[nodiscard]] auto lent(ref arg) const -> stdx::option<held_at>;
+    // Notes each local that borrows, and what is given to a call or a local
+    auto note_uses(gsl::span<const inst_id> body) -> void;
+    // How far the parameters are from what the call `inst` writes, past an implicit receiver
+    [[nodiscard]] auto receivers_of(inst_id inst) const -> usize;
     // Whether the function `call` calls lets go of its parameter `index`, running nothing of it
     [[nodiscard]] auto ends(inst_id call, usize index) -> bool;
-    [[nodiscard]] auto params() const -> std::vector<inst_id>;
-    // Whether `callee` may start the frame its parameter `index` leads to
+    // Whether the function `call` calls may start the frame its parameter `index` leads to
     [[nodiscard]] auto starts(inst_id call, usize index) -> bool;
+    [[nodiscard]] auto params() const -> std::vector<inst_id>;
 
   private:
-    analyzer&                                      a_;
-    const module_t&                                mod_;
-    ankerl::unordered_dense::map<inst_id, held_at> borrows_;
+    analyzer&       a_;
+    const module_t& mod_;
+    // Every borrow each local is ever given
+    aims all_;
     // Each `move` that is an argument, by the call and the place among its parameters
     ankerl::unordered_dense::map<inst_id, std::pair<inst_id, usize>> given_;
+    ankerl::unordered_dense::set<inst_id>                            bound_;
 };
 
 } // namespace ghoti::sema::analysis

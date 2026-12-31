@@ -127,7 +127,7 @@ impl Greeter for Dog {}` }
 			<ul>
 				<li>Gives <code>I</code> to every type its <code>where</code> clause admits, the language's own types included: <code>{ "impl(K: type) Equivalent(K) for K where K: Equatable" }</code></li>
 				<li>It implements an interface; an inherent <code>{ "impl(T: type) T" }</code> would give every type its members and is rejected</li>
-				<li>Like any impl with an interface it belongs in the module that declares the interface</li>
+				<li>It belongs in the module that declares the interface, or in that of a type constructor its interface is made with; see <strong>Coherence</strong></li>
 			</ul>
 		</li>
 		<li>

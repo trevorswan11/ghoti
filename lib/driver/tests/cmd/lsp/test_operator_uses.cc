@@ -29,12 +29,14 @@ constexpr std::string_view SOURCE{
     "    let t = (s) // +\n"
     "        ${plus}+ s;\n"
     "    let u = ${minus}-t;\n"
-    "    return u.a ${plain}+ s.${named}add(&t).a;\n"
+    "    let mut w = t;\n"
+    "    w ${assigned}+= u;\n"
+    "    return u.a ${plain}+ s.${named}add(&t).a + w.a;\n"
     "};\n"};
 
 } // namespace
 
-TEST_CASE("An operator leads to the method it calls, and a rename leaves it alone") {
+TEST_CASE("An operator leads to the method it calls, and is one of its uses") {
     lsp_session session;
     session.open(URI, SOURCE);
     REQUIRE(session.diagnostics(URI).empty());
@@ -44,16 +46,24 @@ TEST_CASE("An operator leads to the method it calls, and a rename leaves it alon
         return found["result"].dump();
     }};
     CHECK(definition("plus").contains(session.position("given").dump()));
+    CHECK(definition("assigned").contains(session.position("given").dump()));
     CHECK(definition("minus").contains(session.position("neg").dump()));
     CHECK(definition("plain") == "null");
 
     const auto hover = session.request("textDocument/hover", session.at(URI, "plus"));
     CHECK(hover["result"].dump().contains("Adds the two."));
 
+    // An operator is a use of the method, whose name is `builtin`'s to change
+    const auto uses =
+        session.request("textDocument/references",
+                        session.at(URI, "given", {{"context", {{"includeDeclaration", false}}}}));
+    for (const auto marker : {"plus", "assigned", "named"}) {
+        CAPTURE(marker);
+        CHECK(uses["result"].dump().contains(session.position(marker).dump()));
+    }
     const auto edits =
         session.request("textDocument/rename", session.at(URI, "named", {{"newName", "sum"}}));
-    const auto touched = edits["result"].dump();
-    CHECK_FALSE(touched.contains(session.position("plus").dump()));
+    CHECK(edits.contains("error"));
 }
 
 } // namespace ghoti::tests

@@ -495,13 +495,16 @@ auto bounded_bodies::check_bounded_body(generic_fn& g, bool judged) -> result<vo
     // Facts about types built from stand-ins, as `[]T: I`
     for (const auto& item : wheres) {
         if (item.subject.empty()) { continue; }
-        const auto& at{m.src_of(item.bound.back())};
-        auto&       subject{*TRY(sig.eval_type(item.subject, at))};
-        if (comp::bounded_bodies{a_.comp_}.stand_in_of(subject) ||
-            !comp::bounded_bodies{a_.comp_}.stand_in_within(subject)) {
+        const auto&          at{m.src_of(item.bound.back())};
+        auto&                subject{*TRY(sig.eval_type(item.subject, at))};
+        comp::bounded_bodies known{a_.comp_};
+        if (known.stand_in_of(subject)) { continue; }
+        auto& iface{*TRY(sig.eval_type(item.bound, at))};
+        // A type of its own can be asked for something made from a stand-in, as `i32: Mul(T)`
+        if (!known.stand_in_within(subject) &&
+            !known.stand_in_within(types::bound_interface(iface))) {
             continue;
         }
-        auto& iface{*TRY(sig.eval_type(item.bound, at))};
         if (!is_bound_kind(iface.get_kind())) { return {}; }
         comp::bounded_bodies{a_.comp_}.add_stand_in_fact(subject, iface);
     }
@@ -826,7 +829,8 @@ auto bounded_bodies::stand_in_binary(inst_id        inst,
 
     operators ops{a_};
     if (const auto by_bounds{TRY(ops.promised(inst, t, lhs, rhs, src))}) { return by_bounds; }
-    auto&      given{types::pointee_of(rhs_type) ? *types::pointee_of(rhs_type) : rhs_type};
+    const bool borrowed{rhs_type.get_kind() == types::type_kind::REFERENCE};
+    auto&      given{borrowed ? *types::pointee_of(rhs_type) : rhs_type};
     const bool typed{!a_.awaits_type(rhs) && !types::is_comptime_numeric(given.get_kind())};
     if (!typed) {
         return exceeds_bounds(*side,

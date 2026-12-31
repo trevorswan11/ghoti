@@ -203,4 +203,61 @@ pub const main = fn(): i32 { let mut q: Q = .{ .x = 2 }; q *= q; return q.x; };
 )") == "Operator '*=' can't store what `*` gives: 'Q' * 'Q' is a 'i32', not a 'Q'");
 }
 
+TEST_CASE("Each turn of an `unroll` decides for its own type") {
+    CHECK(helpers::compile_and_run(R"(
+const A = struct { x: i32 };
+const B = struct { x: i32 };
+impl builtin.AddAssign(A) for A { pub const add_assign = fn(&mut self, r: &A): void { self.x += r.x; }; }
+impl builtin.Add(B) for B { pub const add = fn(&self, r: &B): B { return .{ .x = self.x + r.x }; }; }
+pub const main = fn(): i32 {
+    let mut s: i32 = 0;
+    unroll for ([_]type{ A, B, A }) |T| { let mut v: T = .{ .x = 1 }; v += v; s += v.x; }
+    return s;
+};
+)") == 6);
+}
+
+TEST_CASE("Nothing is changed in place through a view that only reads") {
+    CHECK(
+        helpers::raised(program(std::string{BOTH} + "const f = fn(a: &C, b: &C): void { a += b; };",
+                                "let a = C.of(1); f(&a, &a); return a.x;"),
+                        sema::error::ASSIGNMENT_TO_CONST));
+}
+
+TEST_CASE("A union behind a reference is copied for `a += a`, not the reference") {
+    CHECK(helpers::compile_and_run(R"(
+const U = union(enum) { a: i32, b: i32 };
+impl builtin.AddAssign(U) for U {
+    pub const add_assign = fn(&mut self, r: &U): void {
+        self = .{ .b = 9 };
+        match (*r) { .a(|v|) => { self = .{ .b = v * 2 }; }, .b(_) => {} }
+    };
+}
+const f = fn(a: &mut U): void { a += a; };
+pub const main = fn(): i32 {
+    let mut u: U = .{ .a = 3 };
+    f(&mut u);
+    return match (u) { .a(_) => 0, .b(|v|) => v };
+};
+)") == 6);
+    CHECK(helpers::compile_and_run(
+              program(std::string{BOTH} + "const f = fn(a: &mut C): void { a += a; };",
+                      "let mut a = C.of(1); f(&mut a); return a.x;")) == 3);
+}
+
+TEST_CASE("A packed field uses `Add` before several `AddAssign`s are told apart") {
+    CHECK(helpers::compile_and_run(R"(
+const B = packed struct { v: u8 };
+impl builtin.Add(u8) for B { pub const add = fn(&self, r: &u8): B { return .{ .v = self.v + *r }; }; }
+impl builtin.AddAssign(u16) for B { pub const add_assign = fn(&mut self, r: &u16): void { _ = r; self.v = 1; }; }
+impl builtin.AddAssign(u32) for B { pub const add_assign = fn(&mut self, r: &u32): void { _ = r; self.v = 1; }; }
+const S = packed struct { a: u4, b: B };
+pub const main = fn(): i32 {
+    let mut s: S = .{ .a = 1, .b = .{ .v = 4 } };
+    s.b += 1;
+    return s.b.v;
+};
+)") == 5);
+}
+
 } // namespace ghoti::tests

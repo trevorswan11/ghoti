@@ -46,8 +46,10 @@ namespace {
 
     // Only its sides are placed, so it is looked for between them
     const auto binary{m.ast.get_as_opt<ast::binary_expr>(node)};
-    if (!binary) { return stdx::none; }
-    const auto    from{m.source.offset_of(m.ast.end_location_of(ast::node_id{binary->lhs}))};
+    const auto assigns{m.ast.get_as_opt<ast::assignment_expr>(node)};
+    if (!binary && !assigns) { return stdx::none; }
+    const auto    lhs{binary ? binary->lhs : assigns->lhs};
+    const auto    from{m.source.offset_of(m.ast.end_location_of(ast::node_id{lhs}))};
     syntax::lexer lexer{std::string_view{m.source}.substr(from)};
     for (const auto& token : lexer) {
         if (token.type != op) { continue; }

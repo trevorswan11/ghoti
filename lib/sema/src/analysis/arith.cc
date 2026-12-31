@@ -306,7 +306,10 @@ auto arith::read_reference(const operand& op, const source& src) -> result<opera
 auto arith::analyze_binary(inst_id inst, tag t) -> result<operand> {
     const auto& d{a_.mod().data_of(inst)};
     const auto& src{a_.src_of(inst)};
-    auto        lhs{TRY(a_.resolve_value(d.bin.lhs, src))};
+    // Another turn of an `unroll` may give the operator other types
+    a_.operator_calls_.erase(inst);
+    a_.assigned_in_place_.erase(inst);
+    auto lhs{TRY(a_.resolve_value(d.bin.lhs, src))};
 
     // A compound assignment stores through the reference its left side was read through. A
     // union's tag is compared through the reference
@@ -1348,6 +1351,13 @@ auto arith::unary_of(inst_id inst, tag t, const operand& operand_value) -> resul
         return *called;
     }
     const bool negates{t == tag::neg || t == tag::neg_wrap || t == tag::bit_not};
+    // A reference is read for what it refers to, as a side of a binary operator is
+    if (negates && type.get_kind() == types::type_kind::REFERENCE && !a_.comp_.checking_bounds()) {
+        const auto read{TRY(read_reference(operand_value, src))};
+        if (a_.type_of(read).get_kind() != types::type_kind::REFERENCE) {
+            return unary_of(inst, t, read);
+        }
+    }
     if (negates && a_.comp_.checking_bounds()) {
         bounded_bodies checked{a_};
         if (const auto standing{TRY(checked.stand_in_unary(inst, t, operand_value, src))}) {

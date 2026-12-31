@@ -404,6 +404,14 @@ class compilation {
 
     // Whether a bounded-body check is running
     [[nodiscard]] auto checking_bounds() const noexcept -> bool { return checking_bounds_ > 0; }
+    // Takes what a stand-in is asked for as given until the guard ends
+    [[nodiscard]] auto requirement_scope() {
+        ++reading_requirements_;
+        return gsl::finally([this] { --reading_requirements_; });
+    }
+    [[nodiscard]] auto reading_requirements() const noexcept -> bool {
+        return reading_requirements_ > 0;
+    }
     // The prelude's generic function that drops a value of any type, noted by the first drop
     [[nodiscard]] auto is_drop_function(const generic_fn& g) const noexcept -> bool {
         return drop_function_.raw() == &g;
@@ -1191,6 +1199,7 @@ class compilation {
     // Each stand-in's knowledge by its id
     std::vector<gsl::not_null<stand_in_info*>> stand_ins_;
     u32                                        checking_bounds_{0};
+    u32                                        reading_requirements_{0};
     // How many compile-time calls deep a check still indexes branches, one inside a constructor
     usize                      checked_calls_{0};
     stdx::option<check_site>   check_site_;

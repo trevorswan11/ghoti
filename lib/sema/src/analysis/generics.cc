@@ -1198,7 +1198,10 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
     // A `where` clause holds for these arguments, or the call is reported where it's made
     if (const auto wheres{func_where(m, g.func)}; !wheres.empty() && !placeholder_args_) {
-        if (const auto failed{TRY(where{sig}.failed_where_item(wheres))}) {
+        const auto failed{TRY(where{sig}.failed_where_item(wheres))};
+        const bool given{failed && failed->subject && comp_.reading_requirements() &&
+                         comp::bounded_bodies{comp_}.stand_in_within(*failed->subject)};
+        if (failed && !given) {
             // Inside a check, a stand-in falling short is the checked body's to answer for
             const auto stand_in{failed->subject && comp_.checking_bounds()
                                     ? comp::bounded_bodies{comp_}.stand_in_within(*failed->subject)
