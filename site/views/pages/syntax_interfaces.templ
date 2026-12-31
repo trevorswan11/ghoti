@@ -220,6 +220,29 @@ const area = fn(side: impl std.Into(Meters)): f32 { ... };` }
 		<li>A value made from a borrow borrows the same thing: a <code>View</code> from <code>s.into()</code> can't outlive what <code>s</code> does. Neither the impl nor a function with <code>{ "where T: std.From([]u8)" }</code> says so anywhere. A bound that names a region, <code>{ "std.From([]'a u8)" }</code>, picks the arguments that count</li>
 		<li>A conversion that needs an allocator, or a unit, keeps a name of its own</li>
 	</ul>
+	<h2>Indexing</h2>
+	<p>A type that holds a run of items implements <code>std.ops.Indexable</code>, and is then indexed, sliced and walked as an array is:</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `impl std.ops.Indexable for Row {
+    const Item = u32;
+    pub const view = fn(&mut? self): []mut? u32 { return self.cells[0..self.used]; };
+}
+
+row[0] += row[1];
+const rest = row[1..];
+for (row, 0..) |&mut cell, i| { ... }
+const sum = fn(comptime T: type, items: &T): u32 where T: std.ops.Indexable(Item = u32) { ... };` }
+		</code>
+	</pre>
+	<ul>
+		<li><code>std.ArrayList(T)</code>, <code>{ "std.Box([]T)" }</code>, <code>{ "std.Box([N]T)" }</code>, arrays and slices all implement it</li>
+		<li>Each index, slice and whole loop calls <code>view</code> once, then works on the slice it returns, with that slice's bounds checks</li>
+		<li>Writing an item needs a value that may be written, and what an index gives borrows the value, as a method's result does. So <code>list.push(x)</code> ends <code>{ "&list[0]" }</code></li>
+		<li>An item that is move-only stays where it is: <code>{ "for (row) |&cell|" }</code> borrows each one</li>
+		<li>A type that is a <code>std.Iterator</code> too is walked as one</li>
+		<li>There is no <code>map[key]</code>. An index is always a position in contiguous memory</li>
+	</ul>
 	<h2>where clauses</h2>
 	<ul>
 		<li>

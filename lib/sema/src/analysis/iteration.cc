@@ -28,6 +28,7 @@
 #include "gir/instruction.hh"
 #include "heap_bytes.hh"
 #include "index.hh"
+#include "indexables.hh"
 #include "match.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -368,12 +369,42 @@ auto iteration::comptime_slice(ref               object_ref,
     const auto length{text ? text->size() : elements.size()};
     const auto [lo, hi]{TRY(range(length))};
 
-    auto& slice_type{ctx.get_slice(types::mut::CONSTANT, false, *elem)};
+    // What a `mut?` parameter lends is as writable as the parameter, known or not
+    const bool poly{TRY(through_poly(object_ref, src))};
+    auto& slice_type{ctx.get_slice(poly ? types::mut::POLY : types::mut::CONSTANT, false, *elem)};
     if (text) { return operand{pool.intern(text->substr(lo, hi - lo), slice_type)}; }
     return operand{pool.intern(
         ip::aggregate_value{std::vector<stdx::option<ip::index>>{
             elements.begin() + static_cast<idiff>(lo), elements.begin() + static_cast<idiff>(hi)}},
         slice_type)};
+}
+
+auto iteration::through_poly(ref r, const source& src) -> result<bool> {
+    const auto& m{a_.mod()};
+    for (auto at{as_inst(r)}; at;) {
+        switch (m.tag_of(*at)) {
+        case tag::load:
+        case tag::deref:     at = as_inst(m.data_of(*at).un.operand); break;
+        case tag::elem_val:  at = as_inst(m.data_of(*at).bin.lhs); break;
+        case tag::field_val:
+        case tag::field_ptr:
+        case tag::elem_ptr:  at = as_inst(*a_.record(*at).ref_field()); break;
+        case tag::param:     {
+            auto rec{a_.record(*at)};
+            rec.skip_str();
+            const auto type_body{rec.body_field()};
+            rec.skip_body();
+            const bool self{(rec.u32_field() & flags::PARAM_SELF) != 0};
+            if (self) {
+                const auto how{static_cast<ast::type_modifier::modifier>(rec.u32_field())};
+                return ast::type_modifier{how}.is_poly();
+            }
+            return !type_body.empty() && TRY(a_.eval_type(type_body, src))->is_poly();
+        }
+        default: return false;
+        }
+    }
+    return false;
 }
 
 auto iteration::indexed_pack_name(const source& src) const -> std::string_view {
@@ -443,11 +474,12 @@ auto iteration::unsliceable(types::type& type, const source& src) -> result<oper
             fmt::format("A vector can't be sliced; convert '{}' to an array first", name));
     }
 
-    return a_.comp_.report(
-        a_.u_,
-        src,
-        sema::error::TYPE_MISMATCH,
-        fmt::format("Can only index slices, arrays, and pointers; found '{}'", name));
+    return a_.comp_.report(a_.u_,
+                           src,
+                           sema::error::TYPE_MISMATCH,
+                           fmt::format("Can only index slices, arrays, and pointers; found '{}'{}",
+                                       name,
+                                       indexables{a_}.hint_for(type)));
 }
 
 auto iteration::analyze_slice(inst_id inst) -> result<operand> {
@@ -465,6 +497,9 @@ auto iteration::analyze_slice(inst_id inst) -> result<operand> {
     }
     if (const auto tuple{tuples{a_}.indexed_tuple(object)}) {
         return tuples{a_}.tuple_slice(*tuple, object_ref, {lo_ref, hi_ref, inclusive}, src);
+    }
+    if (const auto view{TRY(indexables{a_}.view_of(object_ref, inst, object, src))}) {
+        return indexables{a_}.as_view(object_ref, *view, [&] { return analyze_slice(inst); });
     }
 
     // Only a loop or a range value counts down, a subscript never does
@@ -821,11 +856,34 @@ auto iteration::bind_item(inst_id inst, usize at, inst_id bind, const walked_ite
     return {};
 }
 
-auto iteration::container_of(ref iterable, const source& src) -> result<walked_container> {
+auto iteration::item_at(inst_id loop, usize at) const -> inst_id {
+    auto rec{a_.record(loop)};
+    rec.skip_str().skip_u32();
+    const auto iterables{rec.refs_field()};
+    rec.skip_body().skip_body();
+    const auto cursors{rec.body_field()};
+    usize      slot{0};
+    for (usize i{0}; i < at; ++i) {
+        const auto before{as_inst(iterables[i])};
+        if (!before || a_.mod().tag_of(*before) != tag::range) { ++slot; }
+    }
+    return cursors[(2 * slot) + 1];
+}
+
+auto iteration::container_of(ref iterable, inst_id item, const source& src)
+    -> result<walked_container> {
     const auto stored{TRY(calls{a_}.read_place(iterable, src, true))};
     auto       container{stored ? *stored : TRY(a_.address_of(iterable, src))};
     auto&      written{a_.binding_view(iterable, *container.pointee)};
     container.address = gir::value{container.address.data, written};
+    // One that can be indexed is walked as the slice its `view` gives, unless it is an iterator
+    if (!TRY(iterator_in(written, src))) {
+        if (const auto view{TRY(indexables{a_}.view_of(iterable, item, operand{container}, src))}) {
+            return walked_container{.items    = TRY(indexables{a_}.place_of(*view, src)),
+                                    .borrowed = true};
+        }
+    }
+
     // A reference to an array or a slice is walked as what it refers to
     const bool borrowed{leads_to_items(written)};
     if (borrowed) {
@@ -836,7 +894,17 @@ auto iteration::container_of(ref iterable, const source& src) -> result<walked_c
     return walked_container{.items = container, .borrowed = borrowed};
 }
 
-auto iteration::items_behind(const operand& held, const source& src) -> result<operand> {
+auto iteration::items_behind(ref iterable, inst_id item, const operand& held, const source& src)
+    -> result<operand> {
+    // Its items have to be known, so its `view` runs at compile time in an `unroll` as well
+    const auto view{[&] {
+        const auto scope{a_.comptime_scope()};
+        return indexables{a_}.view_of(iterable, item, held, src);
+    }()};
+    if (view && *view) { return **view; }
+    const bool unknown{!view && view.error() == stop::RUNTIME && !a_.is_comptime()};
+    if (!view && !unknown) { return stdx::err{view.error()}; }
+    if (unknown || held.is<pack_ref>()) { return held; }
     // An array in compile-time memory is walked through the reference, which may write it
     if (!leads_to_items(a_.type_of(held)) || TRY(a_.view_of(held, src))) { return held; }
     const auto referent{TRY(a_.comptime_referent(held, src))};
@@ -1037,7 +1105,7 @@ auto iteration::run_for(inst_id                  inst,
                           : TRY(a_.resolve(reads ? a_.mod().data_of(*iterable_inst).un.operand
                                                  : iterable_ref,
                                            src))};
-            const auto held{TRY(items_behind(named, src))};
+            const auto held{TRY(items_behind(iterable_ref, item_at(inst, at), named, src))};
             const auto view{TRY(a_.view_of(held, src))};
             const auto elem{view ? stdx::option<types::type&>{*view->elem}
                                  : element_type_of(a_.type_of(held))};
@@ -1100,7 +1168,8 @@ auto iteration::run_for(inst_id                  inst,
             continue;
         }
 
-        const auto given{TRY(items_behind(TRY(a_.resolve_value(iterable_ref, src)), src))};
+        const auto given{TRY(items_behind(
+            iterable_ref, item_at(inst, at), TRY(a_.resolve_value(iterable_ref, src)), src))};
 
         // A pack lists the values it was bound to, which may be runtime ones
         if (const auto pack{given.as_opt<pack_ref>()}) {
@@ -1467,7 +1536,8 @@ auto iteration::analyze_for(inst_id inst) -> result<operand> {
         }
 
         // An element or field is iterated where it's stored, so a reference capture writes it
-        const auto [container, borrowed]{TRY(container_of(iterable_ref, src))};
+        const auto [container,
+                    borrowed]{TRY(container_of(iterable_ref, item_at(inst, infos.size()), src))};
         auto& container_type{*container.address.type};
         auto& ctx{a_.comp_.ctx()};
 

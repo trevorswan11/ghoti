@@ -106,6 +106,7 @@ class definedness;
 class dyn_objects;
 class entry;
 class generators;
+class indexables;
 class heap_bytes;
 class impls;
 class initializers;
@@ -1919,6 +1920,8 @@ class analyzer {
     std::vector<waiting_call> waiting_calls_;
     // Each `?` that hands on an error with something to drop, which takes what it unwraps apart
     ankerl::unordered_dense::set<inst_id> residuals_taken_;
+    // Each index, slice and loop that goes through a `view`, and the type of the slice it gives
+    ankerl::unordered_dense::map<inst_id, gsl::not_null<const types::type*>> viewed_;
     // The call whose use compile time looks ahead for, and the type it is used as
     struct asked_type {
         inst_id                    inst;
@@ -2034,6 +2037,7 @@ class analyzer {
     friend class dyn_objects;
     friend class entry;
     friend class generators;
+    friend class indexables;
     friend class heap_bytes;
     friend class impls;
     friend class initializers;

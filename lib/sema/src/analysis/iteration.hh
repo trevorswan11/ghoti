@@ -22,6 +22,8 @@ class iteration {
   public:
     explicit iteration(analyzer& a) noexcept : a_{a} {}
 
+    // Whether `r` is reached through a `mut?` parameter
+    [[nodiscard]] auto through_poly(ref r, const source& src) -> result<bool>;
     // The name of the pack an `x[...]` source indexes, or "pack"
     [[nodiscard]] auto indexed_pack_name(const source& src) const -> std::string_view;
     [[nodiscard]] auto analyze_range(inst_id inst) -> result<operand>;
@@ -33,6 +35,8 @@ class iteration {
     // A range used as a value: the array of the values it takes, of `elem` if given
     [[nodiscard]] auto range_value(inst_id inst, stdx::option<types::type&> elem, const source& src)
         -> result<operand>;
+    // The instruction for what the iterable at `at` of a loop, which is no range, gives each turn
+    [[nodiscard]] auto item_at(inst_id loop, usize at) const -> inst_id;
 
   private:
     using for_captures   = analyzer::for_captures;
@@ -115,9 +119,12 @@ class iteration {
         // Whether it was reached through a reference, which keeps its items
         bool borrowed;
     };
-    [[nodiscard]] auto container_of(ref iterable, const source& src) -> result<walked_container>;
-    // The array or slice a compile-time reference leads to, unless it is walked where it is
-    [[nodiscard]] auto items_behind(const operand& held, const source& src) -> result<operand>;
+    [[nodiscard]] auto container_of(ref iterable, inst_id item, const source& src)
+        -> result<walked_container>;
+    // The slice that `iterable`, which is `held`, is walked as at compile time, or `held` itself
+    [[nodiscard]] auto
+    items_behind(ref iterable, inst_id item, const operand& held, const source& src)
+        -> result<operand>;
     // A `for` at compile time, binding each iteration's values as constants
     [[nodiscard]] auto run_for(inst_id                  inst,
                                gsl::span<const ref>     iterables,

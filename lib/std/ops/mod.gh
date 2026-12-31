@@ -1,5 +1,6 @@
-//! Interfaces backing postfix `?` and `!` unwrapping and result wrapping.
+//! Interfaces backing postfix `?` and `!` unwrapping, result wrapping, and indexing.
 pub const Flow = builtin.Flow;
 pub const Unwrappable = builtin.Unwrappable;
 pub const Rewrappable = builtin.Rewrappable;
 pub const Wrappable = builtin.Wrappable;
+pub const Indexable = builtin.Indexable;

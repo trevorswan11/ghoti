@@ -32,6 +32,7 @@
 #include "gir/layout.hh"
 #include "gir/place.hh"
 #include "gir/split.hh"
+#include "indexables.hh"
 #include "init.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -748,7 +749,8 @@ auto generators::analyze_await_iterables(inst_id inst) -> result<operand> {
             continue;
         }
         if (walked.get_kind() == types::type_kind::ARRAY ||
-            walked.get_kind() == types::type_kind::SLICE) {
+            walked.get_kind() == types::type_kind::SLICE ||
+            TRY(indexables{a_}.owner_of(walked, at))) {
             continue;
         }
 
