@@ -13,7 +13,7 @@ templ SyntaxAsyncPage() {
 		<code class="language-ghoti">
 			{ `const fetch = async fn(id: u32): std.Result(u32, Error) {
     let raw = read_record(id).await?;
-    return .{ .ok = raw * 2 };
+    return .ok(raw * 2);
 };
 
 pub const main = fn(): void {
@@ -65,7 +65,7 @@ pub const main = fn(): void {
 			{ `const countdown = async gen fn(ev: &Loop, from: u32): u32 {
     let mut n = from;
     while (n > 0) {
-        std.async.sleep(ev, .millis(100)).await;
+        std.async.sleep(ev, .from_millis(100)).await;
         yield n;
         n -= 1;
     }
@@ -74,7 +74,7 @@ pub const main = fn(): void {
 const launch = async fn(ev: &Loop): u32 {
     let mut ticks: u32 = 0;
     for (countdown(ev, 3)) |n| .await {
-        _ = std.io.print("{}\n", n);
+        _ = std.io.println("{}", n);
         ticks += 1;
     }
     return ticks;
@@ -100,7 +100,7 @@ const launch = async fn(ev: &Loop): u32 {
 		<code class="language-ghoti">
 			{ `const both = async fn(): i32 {
     let pair = std.async.join(fetch_a(), fetch_b()).await;
-    let first = std.async.race(slow(), std.async.ready(@as(i32, 1))).await;
+    let first = std.async.race(slow(), std.async.ready(1i32)).await;
     return pair.0 + pair.1 + first.1.unwrap();
 };` }
 		</code>

@@ -47,7 +47,7 @@ pub import "node.gh" as node; // Public file import with alias` }
 	<h2>Library Import Declaration</h2>
 	<ul>
 		<li>Libraries are declared by indicating that a file is a root of an import tree</li>
-		<li>A library's root file path must be provided to the compiler through the command line</li>
+		<li>A library's root file path must be provided to the compiler through the command line, or as a dependency in the package's <code>ghoti.gh</code></li>
 		<li>These imports can be aliased to avoid name collisions, though this is not required</li>
 	</ul>
 	<h2>Directory Modules</h2>
@@ -78,7 +78,7 @@ pub import "node.gh" as node; // Public file import with alias` }
 	<h2>File Import Declaration</h2>
 	<ul>
 		<li>A file in ghoti is importable through its path (relative or absolute) to the importing file</li>
-		<li>These imports must be aliased to an identifier as the string path cannot be used implicitly as a namespace</li>
+		<li>These imports must be given a name, or a pattern of names to take, as the string path cannot be used implicitly as a namespace</li>
 	</ul>
 	<h3>Example</h3>
 	<ul>
@@ -106,8 +106,8 @@ pub const Option = option.Option;
 	</ul>
 	<pre>
 		<code class="language-ghoti">
-			{ `let mut a: std.Option(i32) = .{ .none = {} };     // Allowed due to the public alias
-let mut b: std.option.Option(i32) = .{ .none = {} }; // Illegal, 'option' is not a public import` }
+			{ `let mut a: std.Option(i32) = .none;        // Allowed due to the public alias
+let mut b: std.option.Option(i32) = .none; // Illegal, 'option' is not a public import` }
 		</code>
 	</pre>
 }

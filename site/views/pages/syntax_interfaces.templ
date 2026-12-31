@@ -52,7 +52,7 @@ templ SyntaxInterfacesPage() {
 
     pub const writeAll = fn(&mut self, bytes: []u8): usize {   // default method
         let mut off: usize = 0;
-        while (off < bytes.len) { off = off + self.write(bytes[off..]); }
+        while (off < bytes.len) { off += self.write(bytes[off..]); }
         return off;
     };
 };
@@ -227,7 +227,7 @@ const area = fn(side: impl std.Into(Meters)): f32 { ... };` }
 		<code class="language-ghoti">
 			{ `impl std.ops.Indexable for Row {
     const Item = u32;
-    pub const view = fn(&mut? self): []mut? u32 { return self.cells[0..self.used]; };
+    pub const view = fn(&mut? self): []mut? u32 { return self.cells[..self.used]; };
 }
 
 row[0] += row[1];
@@ -369,7 +369,7 @@ impl(T: type) std.cmp.PartialEquatable for Box(T) where T: std.cmp.PartialEquata
 
 pub const main = fn(): i32 {
     let mut f = File{ .fd = 1 };
-    return @intCast(i32, dump(&mut f, "hi"));
+    return @intCast(dump(&mut f, "hi"));
 };` }
 		</code>
 	</pre>
@@ -382,10 +382,10 @@ pub const main = fn(): i32 {
 			A <code>&amp;dyn I</code> / <code>^dyn I</code> is a <strong>two-word fat pointer</strong>: <code>{ "{ data: ^opaque, vtable: ^const <vtable-of-I> }" }</code>. The compiler emits one lazily-materialized private <code>const</code> vtable per <code>(I, T)</code> impl; a <code>dyn</code>-callable method loads its slot from the vtable and calls it indirectly with <code>data</code> in place of <code>self</code>. Non-overridden default methods occupy a slot too, monomorphized for <code>T</code>
 		</li>
 		<li>
-			<strong>Coercion</strong> is implicit: a <code>&amp;T</code> / <code>^T</code> (where <code>T</code> implements <code>I</code>) becomes a <code>&amp;dyn I</code> / <code>^dyn I</code> at call arguments, assignments, returns, and field initializers. <code>{ "@as(&mut dyn Writer, &mut file)" }</code> is the explicit form. A <code>&amp;dyn B</code> coerces to a <code>&amp;dyn A</code> of any interface <code>B</code> requires, and calls <code>A</code>'s methods directly, as its vtable holds the vtables of the interfaces <code>B</code> requires
+			<strong>Coercion</strong> is implicit: a <code>&amp;T</code> / <code>^T</code> (where <code>T</code> implements <code>I</code>) becomes a <code>&amp;dyn I</code> / <code>^dyn I</code> at call arguments, assignments, returns, and field initializers. <code>{ "@as(&mut dyn Writer(Error = i32), &mut file)" }</code> is the explicit form. A <code>&amp;dyn B</code> coerces to a <code>&amp;dyn A</code> of any interface <code>B</code> requires, and calls <code>A</code>'s methods directly, as its vtable holds the vtables of the interfaces <code>B</code> requires
 		</li>
 		<li>
-			<strong>Associated-type binding</strong>: an interface with an unbound, undefaulted associated type must have it pinned at the use site with the call-like form: <code>&amp;dyn Iterator(Item = u8)</code>, <code>&amp;dyn Map(Key = []u8, Value = i32)</code>. The binding is substituted into the method signatures, so <code>it.next()</code> through <code>&amp;dyn Iterator(Item = u8)</code> is typed <code>u8</code>. An unbound associated type is an error. An interface a constructor makes takes its arguments first and its bindings after, <code>&amp;dyn Conv(i32)(Out = u8)</code>, and <code>impl</code> and <code>where</code> bounds are written the same way
+			<strong>Associated-type binding</strong>: an interface with an unbound, undefaulted associated type must have it pinned at the use site with the call-like form: <code>&amp;dyn Iterator(Item = u8)</code>, <code>&amp;dyn Map(Key = []u8, Value = i32)</code>. The binding is substituted into the method signatures, so <code>it.next()</code> through <code>&amp;dyn Iterator(Item = u8)</code> is typed <code>Option(u8)</code>. An unbound associated type is an error. An interface a constructor makes takes its arguments first and its bindings after, <code>&amp;dyn Conv(i32)(Out = u8)</code>, and <code>impl</code> and <code>where</code> bounds are written the same way
 		</li>
 		<li>
 			An interface is <strong><code>dyn</code>-safe</strong> only if every method, its required interfaces' included, takes <code>self</code> by <code>&amp;</code> / <code>^</code> and names <code>{ "@This()" }</code> only behind <code>&amp;</code> / <code>^</code>. A by-value <code>self</code> (or a bare <code>{ "@This()" }</code> parameter / return), or a requirement made from <code>{ "@This()" }</code>, makes the interface not <code>dyn</code>-safe; it is still usable for static dispatch
@@ -403,17 +403,17 @@ pub const main = fn(): i32 {
 	</ul>
 	<pre>
 		<code class="language-ghoti">
-			{ `const write_all = fn(w: &mut dyn Writer, bytes: []u8): usize {
+			{ `const write_all = fn(w: &mut dyn Writer(Error = i32), bytes: []u8): usize {
     return w.writeAll(bytes);   // vtable dispatch
 };
 
 pub const main = fn(): i32 {
     let mut f = File{ .fd = 1 };
-    let mut n = write_all(&mut f, "hi");   // &mut File -> &mut dyn Writer
+    let n = write_all(&mut f, "hi");   // &mut File -> &mut dyn Writer(Error = i32)
 
-    let w: &dyn Writer = &f;
+    let w: &dyn Writer(Error = i32) = &f;
     let again = @dynCast(File, w).unwrap();   // a File is behind w
-    return @as(i32, n + again.fd);
+    return @intCast(n) + again.fd;
 };` }
 		</code>
 	</pre>

@@ -70,8 +70,7 @@ let out = ev.run(serve(&ev))?;` }
 	<p>A whole echo server, with a task per connection, sending back each line it reads:</p>
 	<pre>
 		<code class="language-ghoti">
-			{ `const echo_lines = async fn(conn: net.TcpStream): Result(void, Error) {
-    let mut stream = conn;
+			{ `const echo_lines = async fn(stream: net.TcpStream): Result(void, Error) {
     let mut space: [256]u8 = undefined;
     let mut reader = std.async.io.BufferedReader(net.TcpStream).init(&mut stream, space[..]);
     let mut line: [256]u8 = undefined;
@@ -86,7 +85,7 @@ const serve = async fn(ev: &Loop, listener: &mut net.TcpListener): Result(void, 
     defer connections.cancel().await;
     loop {
         let conn = listener.accept().await?;
-        connections.spawn(echo_lines(conn))!;
+        connections.spawn(echo_lines(move conn))!;
     }
 };` }
 		</code>

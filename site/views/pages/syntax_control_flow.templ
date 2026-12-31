@@ -63,7 +63,7 @@ pub const main = fn(args: [][:0]u8): std.Result(void, std.io.Error) {
 			</ul>
 		</li>
 		<li>
-			The <code>return</code> keyword is the only jump statement that allows an associated value
+			The <code>return</code> keyword allows an associated value
 			<ul>
 				<li>This value can be any expression, including a type alias or declaration (new union, struct, or enum)</li>
 			</ul>
@@ -135,13 +135,13 @@ pub const main = fn(args: [][:0]u8): std.Result(void, std.io.Error) {
 			{ `if (find(name)) |user| {
     greet(user);
 } else {
-    signUp(name);
+    sign_up(name);
 }
 
-const port = if (parsePort(text)) |p| p else |err| fallback(err);
+const port = if (parse_port(text)) |p| p else |err| fallback(err);
 
 let mut cached: Option(i32) = .some(1);
-if (cached) |&mut v| { v += 1; } // cached is now .some = 2` }
+if (cached) |&mut v| { v += 1; } // cached is now .some(2)` }
 		</code>
 	</pre>
 	<ul>
@@ -249,7 +249,7 @@ const load = fn(ok: bool, log: &mut u32): std.Result(u32, u8) {
 			<code>A || B</code> merges two enums into one holding every variant of both
 			<ul>
 				<li>A value of <code>A</code> or <code>B</code> converts to the merge implicitly, keeping its variant by name, so <code>?</code> passes either error up through a function returning the merge</li>
-				<li><code>{ "@typeInfo(A || B).@\"enum\".merged_from" }</code> lists the enums a merge was built from</li>
+				<li><code>{ "@typeInfo(A || B).enum.merged_from" }</code> lists the enums a merge was built from</li>
 			</ul>
 		</li>
 		<li>
@@ -285,9 +285,8 @@ const load = fn(path: [:0]u8): std.Result(u32, std.AnyError) {
 };
 
 const report = fn(path: [:0]u8): void {
-    if (load(path)) |_| {} else |e| {
-        if (e.downcast(ParseError)) |p| { ... } else { _ = std.io.println("{}", e); }
-    }
+    let .err(|e|) = load(path) else return;
+    if (e.downcast(ParseError)) |p| { ... } else { _ = std.io.println("{}", e); }
 };` }
 		</code>
 	</pre>

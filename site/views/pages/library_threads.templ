@@ -168,8 +168,8 @@ let ready: std.CondVar = .new();
 
 // The thread that takes
 let mut guard = queue.lock();
-ready.wait_while(&mut guard, fn(items: &mut std.ArrayList(u32)): bool {
-    return items.len == 0;
+ready.wait_while(&mut guard, fn(list: &mut std.ArrayList(u32)): bool {
+    return list.items.len == 0;
 });
 
 // The thread that gives, after it pushed under the lock and let go
@@ -218,8 +218,7 @@ defer slots.release();` }
 	<p>A channel hands values from thread to thread, in the order they were sent. <code>{ "std.sync.channel.bounded(T, allocator, n)" }</code> holds at most <code>n</code>, and <code>{ "unbounded(T, allocator)" }</code> as many as there is memory for. Each gives a <code>{ "Sender(T)" }</code> and a <code>{ "Receiver(T)" }</code>, and there may be many of both.</p>
 	<pre>
 		<code class="language-ghoti">
-			{ `let ends = std.sync.channel.bounded(Job, allocator, 16)?;
-let .{ .sender = |mut jobs|, .receiver = |mut todo| } = move ends;
+			{ `let .{ .sender = |mut jobs|, .receiver = |todo| } = std.sync.channel.bounded(Job, allocator, 16)?;
 
 let worker = std.thread.spawn(allocator, fn(): void |mut mine = move todo| {
     while (mine.recv()) |job| {
