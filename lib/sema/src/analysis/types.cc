@@ -551,7 +551,7 @@ auto type_checks::array_length(ref len_ref, const source& src) -> result<types::
         !a_.comp_.constants().type_at(*written).get_data().is<types::ctor_pattern>()) {
         return types::element_count::any();
     }
-    auto&      usize_type{a_.builtin(types::type_kind::USIZE)};
+    auto& usize_type{a_.builtin(types::type_kind::USIZE)};
     // A length no one knows yet is the parameter's, whatever integer that is
     if (const auto given{a_.comptime_value(len)}) {
         const auto open{length_of(*given)};

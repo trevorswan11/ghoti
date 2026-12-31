@@ -17,8 +17,6 @@
 #include "ghoti/config.h"
 #include "support/subprocess.hh"
 #include "support/tempfile.hh"
-#include "support/test.hh"
-#include "target/triple.hh"
 
 namespace ghoti::tests {
 
@@ -58,12 +56,12 @@ struct outcome {
     return {result ? 0 : static_cast<u64>(result.error()), said.str()};
 }
 
-constexpr std::string_view LIB{".{ .name = \"lib\", .kind = .static_lib, .root = \"lib.gh\" }"};
-constexpr std::string_view APP{".{ .name = \"app\", .kind = .exe, .root = \"main.gh\" }"};
-constexpr std::string_view OTHER{".{ .name = \"other\", .kind = .exe, .root = \"other.gh\" }"};
+constexpr std::string_view LIB{R"(.{ .name = "lib", .kind = .static_lib, .root = "lib.gh" })"};
+constexpr std::string_view APP{R"(.{ .name = "app", .kind = .exe, .root = "main.gh" })"};
+constexpr std::string_view OTHER{R"(.{ .name = "other", .kind = .exe, .root = "other.gh" })"};
 constexpr std::string_view AGAIN{".{ .name = \"again\", .kind = .exe, .root = \"main.gh\", "
                                  ".required_features = &.{\"wide\"} }"};
-constexpr std::string_view CHECKS{".{ .name = \"checks\", .kind = .tests, .root = \"checks.gh\" }"};
+constexpr std::string_view CHECKS{R"(.{ .name = "checks", .kind = .tests, .root = "checks.gh" })"};
 
 } // namespace
 
@@ -142,7 +140,6 @@ TEST_CASE("Two programs whose roots are one file by a link are one root") {
 TEST_CASE("A generated file outside of the script's folder leaves the files beside it be") {
     const codegen::llvm_scope scope;
     const tempdir             dir{"import_package_beside"};
-    // In a folder of another package, and in one of none
     // or by another name for either, where a link can be made without rights
     const auto [where, wanted]{GENERATE(table<std::string, u64>(
         {{"app/nested", 5}, {"out", 25}, {"alias", 5}, {"linked file", 25}, {"linked root", 5}}))};

@@ -24,8 +24,9 @@ auto add_settings(build::raw_options&                    raw,
                                  codegen::output_type      type,
                                  std::ostream& error_stream) -> stdx::result<void, clap::error>;
 
-// `raw`, for a `type`, with all that the package its one source file is in gives it, unchanged
-// outside of any. No script runs before the request itself is known to be a valid one
+// `raw` for `type`, retaining everything its source file's package exposes without modification.
+//
+// No script runs until the request itself is validated.
 [[nodiscard]] auto
 in_package(build::raw_options raw, codegen::output_type type, std::ostream& error_stream)
     -> stdx::result<build::raw_options, clap::error>;

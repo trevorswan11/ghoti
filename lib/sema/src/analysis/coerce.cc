@@ -1410,7 +1410,7 @@ auto analyzer::coerce_to(const operand&  op,
                                       "you mean `^` instead of `&`?)"
                                     : "A reference does not implicitly convert to a pointer");
     }
-    auto fixes{TRY(generators{*this}.await_fixes(type_of(op), target, site, src))};
+    auto       fixes{TRY(generators{*this}.await_fixes(type_of(op), target, site, src))};
     const auto converts{TRY(conversion_hint(from, target, site, src, fixes))};
     if (auto through{index_through_fix(from, target, site)}) {
         fixes.emplace_back(std::move(*through));

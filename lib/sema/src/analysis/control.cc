@@ -73,7 +73,7 @@ auto analyzer::void_value() -> operand {
 
 auto analyzer::condition(const operand& given, const source& src) -> result<gir::value> {
     const auto op{TRY(as_condition(given, src))};
-    auto& type{type_of(op)};
+    auto&      type{type_of(op)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
     // A pointer holds when it isn't null
     if (type.get_kind() == types::type_kind::POINTER) {

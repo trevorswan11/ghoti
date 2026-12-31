@@ -342,8 +342,8 @@ struct path_state {
     // The changes by each parameter's borrow since something inside another was borrowed, in order
     std::vector<std::pair<u32, body_borrows::lent_part>> outpaced;
     // The fields refilled since each change, where a parameter's body may have made one
-    change_map                                        changed;
-    ankerl::unordered_dense::map<u32, ending>         ended;
+    change_map                                changed;
+    ankerl::unordered_dense::map<u32, ending> ended;
     // The loans that another thread may be using
     ankerl::unordered_dense::map<u32, lending> lent;
     // The loans a call gave away for as long as another one lasts
@@ -2206,8 +2206,8 @@ class borrow_check {
 
     // Made again in a loop's next turn, a loan is a new one, and what still holds it an older one
     auto renew(u32 id) -> void {
-        const auto ended{state_.ended.find(id)};
-        const bool crossed{std::erase(state_.crossed, id) != 0};
+        const auto                           ended{state_.ended.find(id)};
+        const bool                           crossed{std::erase(state_.crossed, id) != 0};
         auto                                 passed{std::ranges::equal_range(
             state_.outpaced, id, {}, [](const auto& one) { return one.first; })};
         std::vector<body_borrows::lent_part> outpaced;
@@ -2679,7 +2679,7 @@ class borrow_check {
             }
             const auto param{lent_by(base)};
             if (!param) { continue; }
-            const auto field{past(base.path, 1)};
+            const auto      field{past(base.path, 1)};
             const std::pair written{*param, field};
             const auto      place{std::ranges::lower_bound(state_.rewritten, written)};
             if (place == state_.rewritten.end() || *place != written) {
@@ -3135,9 +3135,7 @@ class borrow_check {
         case tag::elem_ptr:
             if (t == tag::field_ptr) { read_length(inst); }
             if (t == tag::elem_ptr) { run_view(inst, *a_.record(inst).ref_field()); }
-            if (const auto p{place_of(inst_ref(inst))}) {
-                use_way(inst, *p);
-            }
+            if (const auto p{place_of(inst_ref(inst))}) { use_way(inst, *p); }
             return true;
         case tag::move: {
             auto p{place_of(d.un.operand)};
@@ -3428,7 +3426,7 @@ class borrow_check {
                     cancelling_  = outer_cancel;
                 })};
                 auto       failed{std::move(state_)};
-                auto ended{walk(nested, std::move(failed)).state};
+                auto       ended{walk(nested, std::move(failed)).state};
                 if (!leaves) { out = merge(std::move(out), std::move(ended)); }
                 state_ = before;
             });
@@ -5641,8 +5639,8 @@ class borrow_check {
             }
             return set_verdict(inst, says);
         }
-        case tag::bool_not:     return set_verdict(inst, verdict_of(d.un.operand).reversed());
-        case tag::ref_of:       {
+        case tag::bool_not: return set_verdict(inst, verdict_of(d.un.operand).reversed());
+        case tag::ref_of:   {
             // What a `let mut` is borrowed as may be given another value before it is read
             const auto of{*a_.record(inst).ref_field()};
             const auto local{as_inst(of)};
@@ -6291,8 +6289,8 @@ class borrow_check {
 
     // What a call is lent by one parameter, and the loans known to be in fields of it
     struct lent_fields {
-        usize                                        param;
-        lent_place                                   at;
+        usize      param;
+        lent_place at;
         // One of them, by the local that holds it and the field of what is lent
         struct held_loan {
             inst_id     root;
@@ -6800,14 +6798,14 @@ class borrow_check {
         const auto fields{later ? std::vector<lent_fields>{} : fields_given(*sig, args, known)};
         const auto changes{state_.changed};
         const auto before{state_.ended};
-        const auto         slot_of{[&](const body_borrows::held& one) {
+        const auto slot_of{[&](const body_borrows::held& one) {
             if (one.param >= args.size() || one.param >= sig->params.size()) { return loan_set{}; }
             const auto laid{
                 lay_argument(args[one.param].loans, sig->params[one.param].regions.size())};
             return one.slot < laid.size() ? laid[one.slot] : loan_set{};
         }};
-        const auto         name{called.source_name.empty() ? called.symbol : called.source_name};
-        const auto         tell{[&](const body_borrows::held& one, std::string_view does) {
+        const auto name{called.source_name.empty() ? called.symbol : called.source_name};
+        const auto tell{[&](const body_borrows::held& one, std::string_view does) {
             told_.try_emplace(inst,
                               a_.comp_.located_note(*called.owner,
                                                     called.owner->uir->src_of(one.at),
@@ -8018,8 +8016,8 @@ class borrow_check {
 
     // Lends, at `at`, what lies inside what each of `borrows` lends
     [[nodiscard]] auto behind(inst_id at, const loan_set& borrows, u32 apart = 0) -> loan_set {
-        const u32     BEHIND_PART{(1U << 15U) | apart};
-        loan_set      out;
+        const u32 BEHIND_PART{(1U << 15U) | apart};
+        loan_set  out;
         for (const auto id : borrows) {
             const auto lent{loans_[id]};
             if (lent.contents) {
@@ -8683,6 +8681,15 @@ class borrow_check {
     }
 
   private:
+    // The same for memory that a parameter's value owns, by the field it was read from
+    struct owned_twin {
+        u32        of;
+        bool       stale;
+        place_path field;
+        u32        twin;
+    };
+
+  private:
     // Parts of a loan's key: of memory the value owns, and of what a value holds
     static constexpr u32 OWN_PARTS{1U << 31U};
     static constexpr u32 CONTENTS{1U << 30U};
@@ -8724,13 +8731,6 @@ class borrow_check {
     ankerl::unordered_dense::map<u32, u32> old_twins_;
     ankerl::unordered_dense::set<u32>      old_;
     ankerl::unordered_dense::map<u32, u32> first_twins_;
-    // The same for memory that a parameter's value owns, by the field it was read from
-    struct owned_twin {
-        u32        of;
-        bool       stale;
-        place_path field;
-        u32        twin;
-    };
     std::vector<owned_twin>                owned_twins_;
     ankerl::unordered_dense::set<u32>      first_;
     // Tells apart what lies behind each borrow that one call leads on to
