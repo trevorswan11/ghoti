@@ -36,7 +36,7 @@ pub const BitNot = builtin.BitNot;
     for (items) |x| {
         sum += x;
     }
-    return sum + @intCast(u32, items[1..].len);
+    return sum + @intCast(items[1..].len);
 };
 
 test Indexable "bounds whatever holds a run of items" {

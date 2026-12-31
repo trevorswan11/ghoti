@@ -54,7 +54,7 @@ const ErrorTable = fn(comptime E: type): type {
 
         pub let table: ErrorInfo = .{
             .type_name = @typeName(E),
-            .sources = if comptime (merged) sources[0..] else &.{},
+            .sources = if comptime (merged) sources[..] else &.{},
             .tag_name = tag_name,
         };
     };
@@ -74,10 +74,7 @@ const ErrorTable = fn(comptime E: type): type {
 
     /// Returns the error variant's name, or `"_"` for an unnamed value in a non-exhaustive enum.
     pub const name = fn(self): []u8 {
-        return match (self.info.name_of(self.value)) {
-            .some(|tag|) => tag,
-            .none => "_",
-        };
+        return self.info.name_of(self.value).unwrap_or("_");
     };
 
     /// Attempts to convert the error back to enum `E`.
@@ -89,13 +86,12 @@ const ErrorTable = fn(comptime E: type): type {
             return .none;
         }
 
-        let tag = self.info.name_of(self.value);
-        if (tag.is_none()) {
+        let .some(|tag|) = self.info.name_of(self.value) else {
             if (self.info != target) return .none;
             return .some(@fromBackingInt(E, @truncate(self.value)));
         }
         unroll for (@typeInfo(E).enum.fields) |field| {
-            if (tag.unwrap() == field.name) return .some(@fromBackingInt(E, field.value));
+            if (tag == field.name) return .some(@fromBackingInt(E, field.value));
         }
         return .none;
     };
@@ -116,9 +112,8 @@ impl(E: type) std.From(E) for AnyError where (@typeInfo(E) == .enum) {
             );
         }
 
-        const signed = @typeInfo(tag).int.signedness == .signed;
-        let bits: u64 =
-            if comptime (signed) @bitCast(@as(i64, @backingInt(e))) else @as(@backingInt(e));
+        let bits: u64 = if comptime (std.meta.is_signed(tag)) @bitCast(@as(i64, @backingInt(e)))
+            else @as(@backingInt(e));
         return .{ .info = ^ErrorTable(E).table, .value = bits };
     };
 }
@@ -158,15 +153,15 @@ impl std.Sync for AnyError {}
 };
 
 test AnyError "? passes errors of different enums up" {
-    testing.expect_equal(load(3).unwrap(), 6)?;
+    testing.expect_equal(load(3), .ok(6))?;
 
     let io = load(0).unwrap_err();
     testing.expect(io.is(IoError) and !io.is(ParseError))?;
-    testing.expect_equal(io.downcast(IoError).unwrap(), .denied)?;
+    testing.expect_equal(io.downcast(IoError), .some(.denied))?;
 
     let parse_error = load(1).unwrap_err();
-    testing.expect_equal(parse_error.downcast(ParseError).unwrap(), .bad_digit)?;
-    testing.expect(parse_error.downcast(IoError).is_none())?;
+    testing.expect_equal(parse_error.downcast(ParseError), .some(.bad_digit))?;
+    testing.expect_equal(parse_error.downcast(IoError), .none)?;
 }
 
 test AnyError "names its variant and enum" {
@@ -180,10 +175,10 @@ test AnyError "names its variant and enum" {
 
 test AnyError "downcasts through a merge by variant name" {
     let leaf: AnyError = .from(ParseError.empty);
-    testing.expect_equal(leaf.downcast(ConfigError).unwrap(), ConfigError.empty)?;
+    testing.expect_equal(leaf.downcast(ConfigError), .some(ConfigError.empty))?;
 
     let merged: AnyError = .from(ConfigError.bad_digit);
-    testing.expect_equal(merged.downcast(ParseError).unwrap(), .bad_digit)?;
+    testing.expect_equal(merged.downcast(ParseError), .some(.bad_digit))?;
 
     let missing: AnyError = .from(ConfigError.missing);
     testing.expect(!missing.is(ParseError) and missing.is(ConfigError))?;
@@ -224,7 +219,7 @@ test AnyError "a name a merge shares goes back to either side" {
     let e: AnyError = .from(IoError.denied);
     testing.expect(!e.is(Nested))?;
     let low: AnyError = .from(Nested.low);
-    testing.expect_equal(low.downcast(Signed).unwrap(), .low)?;
+    testing.expect_equal(low.downcast(Signed), .some(.low))?;
     testing.expect_equal(low.downcast(ConfigError), .none)?;
 }
 
@@ -235,8 +230,21 @@ test AnyError "exits with its tag value" {
 
 test AnyError "made only from an enum whose tag fits, and only where asked" {
     const Wide = enum : u128 { a, b };
-    testing.expect(@compiles({ let e: AnyError = .from(IoError.denied); _ = e; }))?;
-    testing.expect(!@compiles({ let e: AnyError = .from(Wide.b); _ = e; }))?;
-    testing.expect(!@compiles({ let e: AnyError = .from(5); _ = e; }))?;
-    testing.expect(!@compiles({ let e: AnyError = IoError.denied; _ = e; }))?;
+
+    testing.expect(@compiles({
+        let e: AnyError = .from(IoError.denied);
+        _ = e;
+    }))?;
+    testing.expect(!@compiles({
+        let e: AnyError = .from(Wide.b);
+        _ = e;
+    }))?;
+    testing.expect(!@compiles({
+        let e: AnyError = .from(5);
+        _ = e;
+    }))?;
+    testing.expect(!@compiles({
+        let e: AnyError = IoError.denied;
+        _ = e;
+    }))?;
 }

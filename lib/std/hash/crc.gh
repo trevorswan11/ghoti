@@ -32,14 +32,12 @@ const Crc = fn(comptime W: type, comptime algorithm: Algorithm(W)): type {
             for (table, 0..) |&mut e, i| {
                 let mut state: W = i;
                 if comptime (algorithm.reflect_input) {
-                    let mut j: usize = 0;
-                    while (j < 8) : (j += 1) {
+                    for (0..8) |_| {
                         state = (state >> 1) ^ ((state & 1) * POLY);
                     }
                 } else {
                     state <<= @bitSizeOf(W) - 8;
-                    let mut j: usize = 0;
-                    while (j < 8) : (j += 1) {
+                    for (0..8) |_| {
                         state = (state << 1) ^ (((state >> (@bitSizeOf(W) - 1)) & 1) * POLY);
                     }
                 }
@@ -68,15 +66,14 @@ impl(W: type, algorithm: Algorithm(W)) std.hash.Hasher for Crc(W, algorithm) {
 
     pub const write = fn(&mut self, bytes: []u8): void {
         const Self = @This();
-        let mut i: usize = 0;
         if comptime (algorithm.reflect_input) {
-            while (i < bytes.len) : (i += 1) {
-                let table_index = self.state ^ bytes[i];
+            for (bytes) |b| {
+                let table_index = self.state ^ b;
                 self.state = Self.table_entry(table_index) ^ (self.state >> 8);
             }
         } else {
-            while (i < bytes.len) : (i += 1) {
-                let table_index = (self.state >> (@bitSizeOf(W) - 8)) ^ bytes[i];
+            for (bytes) |b| {
+                let table_index = (self.state >> (@bitSizeOf(W) - 8)) ^ b;
                 self.state = Self.table_entry(table_index) ^ (self.state << 8);
             }
         }

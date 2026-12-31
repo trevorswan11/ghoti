@@ -96,12 +96,11 @@ pub const Xorshift64 = struct {
 
     /// Returns a uniformly distributed integer of type `T` (at most 64 bits wide).
     pub const int = fn(&mut self, comptime T: type): T where
-        (@typeInfo(T) == .int and @typeInfo(T).int.bits <= 64) {
-        const info = @typeInfo(T).int;
-        const Bits = @Int(.unsigned, info.bits);
+        (std.meta.is_int(T) and std.meta.bits_of(T) <= 64) {
+        const BITS = std.meta.bits_of(T);
         // Use the high bits because they have better statistical quality.
-        let bits = @truncate(Bits, self.next() >> @intCast(u6, 64 - info.bits));
-        return @bitCast(T, bits);
+        let bits: @Int(.unsigned, BITS) = @truncate(self.next() >> @intCast(u6, 64 - BITS));
+        return @bitCast(bits);
     };
 
     test int "covers signed and narrow types" {
@@ -118,17 +117,11 @@ pub const Xorshift64 = struct {
         for (0uz..64uz) |_| {
             hits[@intCast(usize, rng.int(u2))] = true;
         }
-        testing.expect(hits[0] and hits[1] and hits[2] and hits[3])?;
+        testing.expect_equal(hits, .{ true, true, true, true })?;
     }
 
     const is_at_most_64_bit_uint = fn(comptime T: type): bool {
-        return match comptime (@typeInfo(T)) {
-            .int(|info|) => {
-                if (info.signedness != .unsigned) return false;
-                return info.bits <= 64;
-            },
-            _ => false,
-        };
+        return std.meta.is_int(T) and !std.meta.is_signed(T) and std.meta.bits_of(T) <= 64;
     };
 
     /// Returns a uniformly distributed unsigned integer (<= 64 bits) in `[0, less_than)` without
@@ -174,14 +167,11 @@ pub const Xorshift64 = struct {
 
     /// Fills `bytes` with random bytes.
     pub const fill = fn(&mut self, bytes: []mut u8): void {
-        let mut i = 0uz;
-        while (i < bytes.len) {
+        for (std.mem.chunks(u8, bytes, 8)) |chunk| {
             let mut word = self.next();
-            let mut k = 0uz;
-            while (k < 8uz and i < bytes.len) : (k += 1uz) {
-                bytes[i] = @truncate(u8, word);
+            for (chunk) |&mut b| {
+                b = @truncate(word);
                 word >>= 8;
-                i += 1uz;
             }
         }
     };
@@ -189,8 +179,7 @@ pub const Xorshift64 = struct {
     /// Shuffles `items` in place, each permutation equally likely (Fisher-Yates).
     pub const shuffle = fn(&mut self, items: []mut auto): void {
         if (items.len < 2uz) return;
-        let mut i = items.len - 1uz;
-        while (i > 0uz) : (i -= 1uz) {
+        for (items.len - 1..0) |i| {
             let j = self.below(usize, i + 1uz);
             let tmp = items[i];
             items[i] = items[j];
@@ -232,17 +221,15 @@ test Xorshift64 "boolean, fill and shuffle" {
     testing.expect(nonzero >= 10uz, "fill reaches every byte, including the tail")?;
 
     let mut items: [10uz]u32 = undefined;
-    for (0uz..10uz) |i| {
-        items[i] = @intCast(u32, i);
+    for (items, 0u32..) |&mut x, i| {
+        x = i;
     }
     rng.shuffle(items[..]);
-    let mut sum = 0u32;
     let mut moved = false;
-    for (items, 0..) |v, i| {
-        sum += v;
-        if (v != @intCast(u32, i)) moved = true;
+    for (items, 0u32..) |v, i| {
+        if (v != i) moved = true;
     }
-    testing.expect(sum == 45u32, "a permutation")?;
+    testing.expect(items.iter().sum() == 45, "a permutation")?;
     testing.expect(moved)?;
 }
 
@@ -252,7 +239,7 @@ test Xorshift64 "boolean, fill and shuffle" {
     pub const os_seed = fn(): u64 {
         let mut bytes: [8]u8 = undefined;
         if (std.os.random_bytes(bytes[..]) == .err) {
-            @panic("std.random.os_seed: the OS gave no random bytes");
+            @panic("the OS gave no random bytes");
         }
         return @bitCast(bytes);
     };

@@ -2,8 +2,7 @@
 import std;
 @[testing] const testing = std.testing;
 
-const Allocator = std.mem.Allocator;
-const AllocError = std.mem.AllocError;
+const .{ .|Allocator|, .|AllocError| } = std.mem;
 const Result = std.Result;
 
 /// Interface for types that support explicit duplication (how move-only values are copied).
@@ -119,10 +118,8 @@ pub const is_item = fn(comptime T: type): bool {
             if comptime (!is_item(field.type)) return false;
         }
         return true;
-    } else if comptime (@implements(T, std.Copy)) {
-        return true;
     } else {
-        return false;
+        return @implements(T, std.Copy);
     }
 };
 
@@ -347,8 +344,7 @@ test Clone "goes through a container's items, a pair's halves each their own way
 
 test Clone "releases what it made when an allocation fails, whichever it is" {
     let mut counting: testing.FailingAllocator(.{}) = .new(testing.allocator);
-    let mut counted = nested(counting.allocator())?;
-    std.drop(move counted);
+    _ = nested(counting.allocator())?;
     testing.expect_equal(counting.allocations, BUILT)?;
 
     // 1 allocation for the table, plus 3 per entry (outer list and 2 inner lists).
@@ -357,14 +353,8 @@ test Clone "releases what it made when an allocation fails, whichever it is" {
         let mut failing: testing.FailingAllocator(.{ .fail_index = .some(BUILT + n) }) =
             .new(testing.allocator);
         let mut map = nested(failing.allocator())?;
-        match (map.clone()) {
-            .ok(|copy|) => {
-                let mut made = move copy;
-                std.drop(move made);
-                testing.expect_equal(n, ALLOCATIONS)?;
-            },
-            .err => testing.expect(n < ALLOCATIONS)?,
-        }
+        let copy = map.clone();
+        testing.expect_equal(copy.is_ok(), n == ALLOCATIONS)?;
     }
 }
 
@@ -417,8 +407,8 @@ test Clone "derived clones each field, and shares a borrowed one" {
 
     let mut users: std.ArrayList(User) = .new(alloc);
     users.push(user(alloc)?)?;
-    let mut copies = users.clone()?;
-    std.drop(move copies);
+    let copies = users.clone()?;
+    testing.expect_equal(copies[0].name.items, "abc")?;
 }
 
 test Clone "derived releases the fields it made when one fails" {
@@ -428,13 +418,8 @@ test Clone "derived releases the fields it made when one fails" {
         let mut failing: testing.FailingAllocator(.{ .fail_index = .some(ALLOCATIONS + n) }) =
             .new(testing.allocator);
         let mut first = user(failing.allocator())?;
-        match (first.clone()) {
-            .ok(|mut copy|) => {
-                std.drop(move copy);
-                testing.expect_equal(n, ALLOCATIONS)?;
-            },
-            .err => testing.expect(n < ALLOCATIONS)?,
-        }
+        let copy = first.clone();
+        testing.expect_equal(copy.is_ok(), n == ALLOCATIONS)?;
     }
 }
 
