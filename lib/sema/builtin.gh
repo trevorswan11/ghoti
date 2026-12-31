@@ -693,6 +693,7 @@ const lane_of = fn(comptime T: type): type {
     return if (@typeInfo(T) == .vector) @typeInfo(T).vector.child else T;
 };
 
+// These three hold for numbers and vectors of them alone, so the compiler asks no other type.
 const has_bits = fn(comptime T: type): bool {
     return @typeInfo(lane_of(T)) == .int;
 };
