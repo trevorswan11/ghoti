@@ -34,7 +34,7 @@ test IntExt "checked_mul" {
     testing.expect_equal((-1i32).checked_mul(2), .some(-2))?;
 }
 
-impl(T: type) IntExt(T) for T where (@typeInfo(@TypeOf(T)) == .int) {
+impl(T: type) IntExt(T) for T where (std.meta.is_int(T)) {
     pub const checked_add = fn(self, b: T): std.Option(T) {
         return math.checked_add(self, b);
     };

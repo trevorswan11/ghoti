@@ -9,9 +9,7 @@ pub const write_fill_n = spec_.write_fill_n;
 pub const pad_number = spec_.pad_number;
 pub const write_literal = spec_.write_literal;
 
-const validate = spec_.validate;
-const next_placeholder = spec_.next_placeholder;
-const Placeholder = spec_.Placeholder;
+const .{ .|validate|, .|next_placeholder|, .|Placeholder| } = spec_;
 
 test {
     import "spec.gh";
@@ -79,19 +77,7 @@ test Formatter "keeps a comptime_int's full range" {
 /// Calls `format` into a scratch buffer and asserts the output equals `expected`.
 @[testing] const check = fn(expected: []u8, comptime fmt: []u8, args...): testing.Check {
     let mut backing: [256]u8 = undefined;
-    match (buf_print(backing[..], fmt, args...)) {
-        .ok(|written|) => {
-            if (expected != written) {
-                _ = std.io.eprintln("expected '{}' but got '{}'", expected, written);
-                testing.expect(false)?;
-            }
-        },
-        .err(|e|) => {
-            _ = std.io.eprintln("expected '{}' but formatting failed with {}", expected, e);
-            testing.fail("format failed")?;
-        },
-    }
-    return .ok;
+    return testing.expect_equal(testing.expect_ok(buf_print(backing[..], fmt, args...))?, expected);
 };
 
 /// Tests nested format strings and padding applied to their entire output.
@@ -576,15 +562,7 @@ pub const format = fn(w: &mut impl Writer, comptime fmt: []u8, args...): Result(
 /// Calls `format` into a scratch buffer and asserts it fails with `expected`.
 @[testing] const check_err = fn(expected: Error, comptime fmt: []u8, args...): testing.Check {
     let mut backing: [256]u8 = undefined;
-    match (buf_print(backing[..], fmt, args...)) {
-        .ok => {
-            testing.fail("format succeeded")?;
-        },
-        .err(|e|) => {
-            testing.expect_equal(e, expected)?;
-        },
-    }
-    return .ok;
+    return testing.expect_equal(buf_print(backing[..], fmt, args...), .err(expected));
 };
 
 test format "literals and escapes" {
@@ -674,15 +652,9 @@ test format "a reference's address with {:p}" {
     let n: u32 = 9;
     let r: &u32 = &n;
     let mut backing: [32]u8 = undefined;
-    match (buf_print(backing[..], "{:p} {}", r, r)) {
-        .ok(|written|) => {
-            testing.expect_equal(written[..2], "0x")?;
-            testing.expect(written[written.len - 2] == ' ' and written[written.len - 1] == '9')?;
-        },
-        .err => {
-            testing.fail("format failed")?;
-        },
-    }
+    let written = testing.expect_ok(buf_print(backing[..], "{:p} {}", r, r))?;
+    testing.expect(std.mem.starts_with(u8, written, "0x"))?;
+    testing.expect(std.mem.ends_with(u8, written, " 9"))?;
 }
 
 test format "vectors, as lists of their lanes" {
@@ -705,14 +677,8 @@ test format "arrays, slices, and references" {
 
     let mut backing: [32]u8 = undefined;
     let p = ^n;
-    match (buf_print(backing[..], "{:p}", p)) {
-        .ok(|written|) => {
-            testing.expect(written.len > 2 and "0x" == written[..2])?;
-        },
-        .err => {
-            testing.fail("format failed")?;
-        },
-    }
+    let written = testing.expect_ok(buf_print(backing[..], "{:p}", p))?;
+    testing.expect(written.len > 2 and std.mem.starts_with(u8, written, "0x"))?;
 }
 
 test format "explicit and reused argument indices" {
@@ -774,14 +740,8 @@ pub const alloc_print = fn(
 
 test alloc_print "allocates exactly the formatted output" {
     let allocator = std.heap.page_allocator;
-    match (alloc_print(allocator, "{} + {} = {}", 2, 40, 42)) {
-        .ok(|mut text|) => {
-            testing.expect_equal(text.items, "2 + 40 = 42")?;
-        },
-        .err => {
-            testing.fail("alloc_print failed")?;
-        },
-    }
+    let text = testing.expect_ok(alloc_print(allocator, "{} + {} = {}", 2, 40, 42))?;
+    testing.expect_equal(text.items, "2 + 40 = 42")?;
     // An allocation failure and a formatting failure are both `AllocPrintError`s
     let failure: AllocPrintError = .out_of_memory;
     let bad: AllocPrintError = Error.bad_spec;

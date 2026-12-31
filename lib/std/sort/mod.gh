@@ -207,8 +207,8 @@ pub const desc = fn(
 
         @memcpy(items, input);
         run(i32, algorithm, items, desc(i32));
-        for (items, 0..) |item, i| {
-            testing.expect_equal(item, expected[expected.len - 1 - i])?;
+        for (items, expected.iter().rev()) |item, &want| {
+            testing.expect_equal(item, want)?;
         }
     }
     return .ok;
@@ -286,15 +286,10 @@ test "sort large inputs" {
 @[testing] const ByField = enum { name, age };
 
 @[testing] const person_less_than = fn(field: ByField, lhs: Person, rhs: Person): bool {
-    match (field) {
-        .age => return lhs.age < rhs.age,
-        .name => {
-            for (0..@min(lhs.name.len, rhs.name.len)) |i| {
-                if (lhs.name[i] != rhs.name[i]) return lhs.name[i] < rhs.name[i];
-            }
-            return lhs.name.len < rhs.name.len;
-        },
-    }
+    return match (field) {
+        .age => lhs.age < rhs.age,
+        .name => lhs.name < rhs.name,
+    };
 };
 
 test "sort a struct by a field" {
@@ -415,12 +410,9 @@ test "sorts stay in bounds with an inconsistent comparator" {
 
 test "sort optionals with empty ones last" {
     let none_last = fn(lhs: &std.Option(u32), rhs: &std.Option(u32)): bool {
-        return match (*lhs) {
-            .some(|l|) => match (*rhs) {
-                .some(|r|) => l < r,
-                .none => true,
-            },
-            .none => false,
+        return match (.{ *lhs, *rhs }) {
+            .{ .some(|l|), .some(|r|) } => l < r,
+            .{ |l|, _ } => l.is_some(),
         };
     };
 
@@ -458,14 +450,14 @@ test "stable sorts keep equal items in order" {
 
     let mut items: [7]IdAndValue = input;
     stable(IdAndValue, items[..], IdAndValue.less_than);
-    for (items, 0..) |item, i| {
-        testing.expect_equal(item.id, expected_ids[i])?;
+    for (items, expected_ids) |item, id| {
+        testing.expect_equal(item.id, id)?;
     }
 
     items = input;
     insertion(IdAndValue, items[..], IdAndValue.less_than);
-    for (items, 0..) |item, i| {
-        testing.expect_equal(item.id, expected_ids[i])?;
+    for (items, expected_ids) |item, id| {
+        testing.expect_equal(item.id, id)?;
     }
 }
 
@@ -474,14 +466,12 @@ test "stable sort keeps equal items in order across merges" {
     let mut values: [n]i32 = undefined;
     fill_random(values[..], 42, 10);
     let mut items: [n]IdAndValue = undefined;
-    for (items, 0..) |&mut item, i| {
-        item = .{ .id = i, .value = values[i] };
+    for (items, values, 0..) |&mut item, value, id| {
+        item = .{ .id = id, .value = value };
     }
 
     stable(IdAndValue, items[..], IdAndValue.less_than);
-    for (1..n) |i| {
-        let prev = items[i - 1];
-        let cur = items[i];
+    for (items[..n - 1], items[1..]) |prev, cur| {
         testing.expect(prev.value < cur.value or (prev.value == cur.value and prev.id < cur.id))?;
     }
 }
@@ -498,12 +488,8 @@ test "stable sort keeps equal items in order across merges" {
     };
 
     pub const swap = fn(&self, a: usize, b: usize): void {
-        let k = self.keys[a];
-        self.keys[a] = self.keys[b];
-        self.keys[b] = k;
-        let v = self.values[a];
-        self.values[a] = self.values[b];
-        self.values[b] = v;
+        std.mem.swap(&mut self.keys[a], &mut self.keys[b]);
+        std.mem.swap(&mut self.values[a], &mut self.values[b]);
     };
 }
 
@@ -540,9 +526,7 @@ test "context sorts move parallel arrays within a range" {
     };
 
     pub const swap = fn(&self, a: usize, b: usize): void {
-        let k = self.keys[a];
-        self.keys[a] = self.keys[b];
-        self.keys[b] = k;
+        std.mem.swap(&mut self.keys[a], &mut self.keys[b]);
     };
 }
 

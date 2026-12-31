@@ -17,7 +17,7 @@ pub const sqrt1_2 = constants_.sqrt1_2;
 pub const rad_per_deg = constants_.rad_per_deg;
 pub const deg_per_rad = constants_.deg_per_rad;
 
-const float = core.math.float;
+const .{ .|float|, .|isinf|, .|iszero| } = core.math;
 pub const is_nan = float.is_nan;
 pub const reconstruct_float = float.reconstruct_float;
 pub const mantissa_one = float.mantissa_one;
@@ -126,15 +126,11 @@ test shl {
     testing.expect_equal(shl(u32, 1, -32), 0)?;
 }
 
-const isinf = core.math.isinf;
-
 pub const is_inf = isinf.is_inf;
 
 pub const is_positive_inf = isinf.is_positive_inf;
 
 pub const is_negative_inf = isinf.is_negative_inf;
-
-const iszero = core.math.iszero;
 
 pub const is_positive_zero = iszero.is_positive_zero;
 
@@ -162,7 +158,7 @@ test is_power_of_two {
 pub const checked_add = fn(
     a: auto,
     b: auto,
-): std.Option(@TypeOf(a, b)) where (@typeInfo(@TypeOf(a, b)) == .int) {
+): std.Option(@TypeOf(a, b)) where (std.meta.is_int(@TypeOf(a, b))) {
     let .{ |sum|, |sum_overflowed| } = @addWithOverflow(a, b);
     if (sum_overflowed) return .none;
     return .some(sum);
@@ -178,7 +174,7 @@ test checked_add {
 pub const checked_sub = fn(
     a: auto,
     b: auto,
-): std.Option(@TypeOf(a, b)) where (@typeInfo(@TypeOf(a, b)) == .int) {
+): std.Option(@TypeOf(a, b)) where (std.meta.is_int(@TypeOf(a, b))) {
     return match (@subWithOverflow(a, b)) {
         .{ |difference|, false } => .some(difference),
         _ => .none,
@@ -195,7 +191,7 @@ test checked_sub {
 pub const checked_mul = fn(
     a: auto,
     b: auto,
-): std.Option(@TypeOf(a, b)) where (@typeInfo(@TypeOf(a, b)) == .int) {
+): std.Option(@TypeOf(a, b)) where (std.meta.is_int(@TypeOf(a, b))) {
     return match (@mulWithOverflow(a, b)) {
         .{ |product|, false } => .some(product),
         _ => .none,
@@ -321,8 +317,8 @@ test total_order "sorts floats with NaNs" {
 
 /// Maps a float's bits to a signed integer whose order matches `total_cmp`.
 /// Negative floats invert all non-sign bits so their values order consistently.
-const total_key = fn(x: auto): @Int(.signed, @typeInfo(@TypeOf(x)).float.bits) {
-    const bits = @typeInfo(@TypeOf(x)).float.bits;
+const total_key = fn(x: auto): @Int(.signed, std.meta.bits_of(@TypeOf(x))) {
+    const bits = std.meta.bits_of(@TypeOf(x));
     const S = @Int(.signed, bits);
     const U = @Int(.unsigned, bits);
     let key = @bitCast(S, x);
@@ -401,16 +397,15 @@ test compare {
 
 /// Returns whether type `V` can be compared numerically against type `T` by value.
 pub const compares_numerically = fn(comptime T: type, comptime V: type): bool {
-    return (is_integer(V) and (@typeInfo(T) == .int or @typeInfo(T) == .float)) or
-        (is_float(V) and @typeInfo(T) == .float);
+    return (is_integer(V) and std.meta.is_number(T)) or (is_float(V) and std.meta.is_float(T));
 };
 
 const is_integer = fn(comptime V: type): bool {
-    return @typeInfo(V) == .int or @typeInfo(V) == .comptime_int;
+    return std.meta.is_int(V) or V == comptime_int;
 };
 
 const is_float = fn(comptime V: type): bool {
-    return @typeInfo(V) == .float or @typeInfo(V) == .comptime_float;
+    return std.meta.is_float(V) or V == comptime_float;
 };
 
 /// Compares `payload` with `val` by value.
@@ -419,13 +414,13 @@ const is_float = fn(comptime V: type): bool {
 /// For float `payload`, `val` is converted (and possibly rounded) to `payload`'s type first.
 pub const numeric_eq = fn(payload: auto, val: auto): bool {
     const P = @TypeOf(payload);
-    if comptime (@typeInfo(P) == .float) {
+    if comptime (std.meta.is_float(P)) {
         if comptime (is_float(@TypeOf(val))) return payload == @floatCast(P, val);
         return payload == @floatFromInt(P, val);
     }
     return match (P.try_from(val)) {
         .ok(|v|) => payload == v,
-        .err(|_|) => false,
+        .err => false,
     };
 };
 
@@ -492,8 +487,8 @@ test IntFittingRange {
 
 /// Returns the nearest power of two less than or equal to `value`, or
 /// zero if `value` is less than or equal to zero.
-pub const floor_power_of_two = fn(comptime T: type, value: T): T where (@typeInfo(T) == .int) {
-    const uT = @Int(.unsigned, @typeInfo(T).int.bits);
+pub const floor_power_of_two = fn(comptime T: type, value: T): T where (std.meta.is_int(T)) {
+    const uT = @Int(.unsigned, std.meta.bits_of(T));
     if (value <= 0) return 0;
     return @as(T, 1) << log2_int(uT, @intCast(value));
 };
@@ -525,13 +520,11 @@ test floor_power_of_two {
 pub const ceil_power_of_two_promote = fn(
     comptime T: type,
     value: T,
-): @Int(.unsigned, @typeInfo(T).int.bits + 1) {
-    const info = @typeInfo(T);
-    comptime @assert(info.int.signedness == .unsigned);
+): @Int(.unsigned, std.meta.bits_of(T) + 1) {
+    comptime @assert(!std.meta.is_signed(T));
     @assert(value != 0);
-    const PromotedType = std.meta.return_type(@TypeOf(ceil_power_of_two_promote));
-    const ShiftType = Log2Int(PromotedType);
-    return @as(PromotedType, 1) << @intCast(ShiftType, info.int.bits - @clz(value - 1));
+    const bits = std.meta.bits_of(T);
+    return @as(@Int(.unsigned, bits + 1), 1) << @intCast(bits - @clz(value - 1));
 };
 
 @[testing] const test_ceil_power_of_two_promote = fn(): testing.Check {
@@ -558,13 +551,8 @@ test ceil_power_of_two_promote {
 pub const ceil_power_of_two = fn(
     comptime T: type,
     value: T,
-): std.Option(T) where (@typeInfo(T) == .int and @typeInfo(T).int.signedness == .unsigned) {
-    const info = @typeInfo(T);
-    const PromotedType = @Int(.unsigned, info.int.bits + 1);
-    const overflow_bit = @as(PromotedType, 1) << info.int.bits;
-    let x = ceil_power_of_two_promote(T, value);
-    if (overflow_bit & x != 0) return .none;
-    return .some(@intCast(x));
+): std.Option(T) where (std.meta.is_int(T) and !std.meta.is_signed(T)) {
+    return T.try_from(ceil_power_of_two_promote(T, value)).ok_value();
 };
 
 @[testing] const test_ceil_power_of_two = fn(): testing.Check {

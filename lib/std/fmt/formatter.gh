@@ -4,13 +4,10 @@
 //! structs, lists, and tuples consistently with derived `Debug` implementations.
 import std;
 
-const fmt = std.fmt;
-const int = std.fmt.int;
-const float = std.fmt.float;
+const .{ .|fmt|, .|Result| } = std;
+const .{ .|int|, .|float| } = std.fmt;
 const Writer = std.io.Writer;
-const Result = std.Result;
-const Spec = fmt.Spec;
-const Error = fmt.Error;
+const .{ .|Spec|, .|Error| } = fmt;
 
 /// Holds the destination writer and format spec for a single formatted value.
 pub const Formatter = struct<'w> {
@@ -77,10 +74,7 @@ pub const Formatter = struct<'w> {
     /// Writes `text` using the spec's fill, alignment, width, and precision.
     /// Precision limits the maximum number of bytes written from `text`.
     pub const pad = fn(&mut self, text: []u8): Result(void, Error) {
-        let len = match (self.spec.precision) {
-            .some(|max|) => @min(max, text.len),
-            .none => text.len,
-        };
+        let len = @min(self.spec.precision.unwrap_or(text.len), text.len);
         return fmt.pad(self.w, self.spec, text[..len], .left);
     };
 
@@ -99,7 +93,7 @@ pub const Formatter = struct<'w> {
         let mut measure: Formatter = .{ .spec = inner, .w = &mut counter, .depth = self.depth };
         body(v, &mut measure)?;
 
-        let padding = if (width > counter.count) width - counter.count else 0;
+        let padding = width -| counter.count;
         let left = match (self.spec.align.unwrap_or(.left)) {
             .left => 0uz,
             .right => padding,
@@ -162,19 +156,14 @@ pub const DebugStruct = struct<'f, 'w> {
     /// Appends a `.name = v` field. A `v` that is a reference is formatted where it is, which
     /// is how a field that can't be copied is passed: `s.field("lock", &self.lock)`.
     @[discardable] pub const field = fn(&mut self, name: []u8, v: auto): &mut DebugStruct {
-        if (self.failed == .none) {
-            if (self.write_field(name, v, false).err_value()) |e| self.failed = .some(e);
-        }
+        if (self.failed == .none) self.failed = self.write_field(name, v, false).err_value();
         self.fields += 1;
         return self;
     };
 
     /// Finishes the struct output, returning the first recorded error if any write failed.
     pub const finish = fn(&mut self): Result(void, Error) {
-        match (self.failed) {
-            .some(|e|) => return .err(e),
-            .none => {},
-        }
+        if (self.failed) |e| return .err(e);
         if (self.fields == 0) return self.f.write_all(".{ }");
         if (self.f.spec.pretty()) {
             self.f.depth -= 1;
@@ -213,9 +202,7 @@ pub const DebugStruct = struct<'f, 'w> {
 /// Appends the field at `v` to `s`, formatted where it is. This is how a derived `Debug`
 /// passes each field, so one that can't be copied never is.
 pub const field_at = fn(s: &mut DebugStruct, name: []u8, v: &auto): void {
-    if (s.failed == .none) {
-        if (s.write_field(name, v, true).err_value()) |e| s.failed = .some(e);
-    }
+    if (s.failed == .none) s.failed = s.write_field(name, v, true).err_value();
     s.fields += 1;
 };
 
@@ -228,19 +215,14 @@ pub const DebugList = struct<'f, 'w> {
 
     /// Writes one element. A `v` that is a reference is formatted where it is.
     @[discardable] pub const entry = fn(&mut self, v: auto): &mut DebugList {
-        if (self.failed == .none) {
-            if (self.write_entry(v, false).err_value()) |e| self.failed = .some(e);
-        }
+        if (self.failed == .none) self.failed = self.write_entry(v, false).err_value();
         self.entries += 1;
         return self;
     };
 
     /// Finishes the list output, returning the first recorded error if any write failed.
     pub const finish = fn(&mut self): Result(void, Error) {
-        match (self.failed) {
-            .some(|e|) => return .err(e),
-            .none => {},
-        }
+        if (self.failed) |e| return .err(e);
         if (self.entries == 0) return self.f.write_all("[]");
         if (self.f.spec.pretty()) {
             self.f.depth -= 1;
@@ -274,19 +256,14 @@ pub const DebugTuple = struct<'f, 'w> {
 
     /// Writes one element. A `v` that is a reference is formatted where it is.
     @[discardable] pub const entry = fn(&mut self, v: auto): &mut DebugTuple {
-        if (self.failed == .none) {
-            if (self.write_entry(v, false).err_value()) |e| self.failed = .some(e);
-        }
+        if (self.failed == .none) self.failed = self.write_entry(v, false).err_value();
         self.entries += 1;
         return self;
     };
 
     /// Finishes the tuple output, returning the first recorded error if any write failed.
     pub const finish = fn(&mut self): Result(void, Error) {
-        match (self.failed) {
-            .some(|e|) => return .err(e),
-            .none => {},
-        }
+        if (self.failed) |e| return .err(e);
         if (self.entries == 0) return self.f.write_all(".{}");
         if (self.f.spec.pretty()) {
             self.f.depth -= 1;
@@ -316,9 +293,7 @@ pub const DebugTuple = struct<'f, 'w> {
 
 /// Appends the element at `v` to `list`, a `DebugList` or a `DebugTuple`, formatted where it is.
 pub const entry_at = fn(list: &mut auto, v: &auto): void {
-    if (list.failed == .none) {
-        if (list.write_entry(v, true).err_value()) |e| list.failed = .some(e);
-    }
+    if (list.failed == .none) list.failed = list.write_entry(v, true).err_value();
     list.entries += 1;
 };
 
@@ -328,10 +303,8 @@ const Mode = enum { display, debug };
 /// Returns whether `T` supports formatting in `mode`.
 pub const supports = fn(comptime T: type, comptime mode: Mode): bool {
     return match comptime (@typeInfo(T)) {
-        .array(|info|) => supports(info.child, mode),
-        .vector(|info|) => supports(info.child, mode),
-        .slice(|info|) => supports(info.child, mode),
-        .reference(|info|) => supports(info.child, mode),
+        .array, .vector, .slice => supports(std.meta.Elem(T), mode),
+        .reference => supports(std.meta.Child(T), mode),
         .struct, .union => if comptime (mode == .debug) @implements(T, fmt.Debug)
             else @implements(T, fmt.Display),
         _ => true,
@@ -401,22 +374,15 @@ const format_text = fn(f: &mut Formatter, text: []u8, comptime mode: Mode): Resu
     let spec = f.spec;
     if comptime (mode == .display) return format_str(f, text);
     // Omitting the format kind defaults to `s` for text.
-    match (spec.kind.unwrap_or(.s)) {
-        .s => {},
-        _ => return .err(.bad_spec),
-    }
+    if (spec.kind.unwrap_or(.s) != .s) return .err(.bad_spec);
 
-    let len = match (spec.precision) {
-        .some(|max|) => @min(max, text.len),
-        .none => text.len,
-    };
-    let body = text[..len];
+    let body = text[..@min(spec.precision.unwrap_or(text.len), text.len)];
     let mut quoted_len: usize = 2;
     for (body) |c| {
         quoted_len += escaped_len(c);
     }
     let width = spec.width.unwrap_or(0);
-    let padding = if (width > quoted_len) width - quoted_len else 0;
+    let padding = width -| quoted_len;
     let left = match (spec.align.unwrap_or(.left)) {
         .left => 0uz,
         .right => padding,
@@ -462,10 +428,7 @@ const write_escaped = fn(f: &mut Formatter, c: u8): Result(void, Error) {
 
 /// Formats text with an optional precision byte limit.
 const format_str = fn(f: &mut Formatter, text: []u8): Result(void, Error) {
-    match (f.spec.kind.unwrap_or(.s)) {
-        .s => {},
-        _ => return .err(.bad_spec),
-    }
+    if (f.spec.kind.unwrap_or(.s) != .s) return .err(.bad_spec);
     return f.pad(text);
 };
 
