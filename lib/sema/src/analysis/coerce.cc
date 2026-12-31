@@ -33,6 +33,7 @@
 #include "index.hh"
 #include "init.hh"
 #include "iteration.hh"
+#include "left_out.hh"
 #include "method_sets.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -1415,6 +1416,7 @@ auto analyzer::coerce_to(const operand&  op,
     if (auto through{index_through_fix(from, target, site)}) {
         fixes.emplace_back(std::move(*through));
     }
+    const auto by_default{left_out{*this}.explain_default(from, target, fixes)};
     switch (site.what) {
     case use_site::kind::STORE:
         return comp_.report(u_,
@@ -1422,7 +1424,7 @@ auto analyzer::coerce_to(const operand&  op,
                             sema::error::TYPE_MISMATCH,
                             messages::store_mismatch(ctx, from, target, comp_.ptr_bits()) +
                                 (converts.empty() ? TRY(wrap_hint(from, target, src)) : converts),
-                            stdx::none,
+                            by_default,
                             std::move(fixes));
     case use_site::kind::RETURN:
         return comp_.report(u_,
@@ -1430,7 +1432,7 @@ auto analyzer::coerce_to(const operand&  op,
                             sema::error::RETURN_TYPE_MISMATCH,
                             messages::return_mismatch(ctx, from, target, comp_.ptr_bits()) +
                                 (converts.empty() ? TRY(wrap_hint(from, target, src)) : converts),
-                            stdx::none,
+                            by_default,
                             std::move(fixes));
     case use_site::kind::ARGUMENT:
         return comp_.report(u_,
@@ -1439,7 +1441,7 @@ auto analyzer::coerce_to(const operand&  op,
                             messages::argument_mismatch(
                                 ctx, site.arg_index, from, target, site.callee, comp_.ptr_bits()) +
                                 (converts.empty() ? TRY(wrap_hint(from, target, src)) : converts),
-                            stdx::none,
+                            by_default,
                             std::move(fixes));
     }
 

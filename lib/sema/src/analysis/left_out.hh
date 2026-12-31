@@ -48,7 +48,27 @@ class left_out {
                                stdx::option<types::type&> target,
                                const source&              src) -> result<operand>;
 
+    // Says that `from` is what a default gave, where it doesn't fit `target`, and how to say more
+    [[nodiscard]] auto explain_default(const types::type&           from,
+                                       const types::type&           target,
+                                       std::vector<diagnostic_fix>& fixes) const
+        -> stdx::option<diagnostic_note>;
+    // Reports a call that writes the first of the leading arguments alone, where none has a default
+    [[nodiscard]] auto check_partly_written(generic_fn&               g,
+                                            gsl::span<const call_arg> args,
+                                            bool                      has_self,
+                                            const source&             callee_src) -> result<void>;
+
+    // Says which leading parameter the argument in the place `at` was for, where it doesn't fit it
+    auto explain_landing(generic_fn&               g,
+                         gsl::span<const call_arg> args,
+                         usize                     at,
+                         const source&             src,
+                         usize                     errors) const -> void;
+
   private:
+    // Notes how many leading arguments `call` leaves out, after the `first` ones it writes
+    auto note(inst_id call, usize count, usize first) -> void;
     // Notes the call to be made once what it is used as is known
     [[nodiscard]] auto wait(generic_fn&                     g,
                             gsl::span<const call_arg>       args,
@@ -81,8 +101,7 @@ class left_out {
 
     // What `g` returns for parameters that stand for any type or value, worked out once
     [[nodiscard]] auto shape_of(generic_fn& g) -> const result_shape&;
-    // What the parameters of `shape` are for a result that is a `wanted` after so many unwraps,
-    // each none where the result doesn't say, and all where it can't be one
+    // What a result unwrapped so many times to be a `wanted` says of each parameter of `shape`
     [[nodiscard]] auto solve(const unit&         user,
                              const result_shape& shape,
                              usize               unwraps,

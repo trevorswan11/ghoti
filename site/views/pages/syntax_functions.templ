@@ -327,10 +327,14 @@ let c: u16 = parse(s, 16)?;` }
 	<ul>
 		<li>The return type is read as a pattern: <code>T</code>, <code>[]T</code>, <code>[N]T</code>, <code>^T</code>, <code>{ "Result(T, E)" }</code> and any other type constructor. One that names no such parameter, as <code>usize</code>, gives nothing, so nothing can be left out</li>
 		<li>The type comes from where the call is used: a binding, an argument, a return, a field, a branch, arithmetic or a condition. <code>?</code> and <code>!</code> give the type they unwrap to</li>
-		<li>Leave out all of them or none, after <code>self</code> in a method: <code>{ "let p: ^mut Node = alloc.create()?;" }</code></li>
+		<li>Without defaults, leave out all of them or none, after <code>self</code> in a method: <code>{ "let p: ^mut Node = alloc.create()?;" }</code></li>
 		<li><code>T</code> is exactly the type the call is used as, with no widening. Types never come from the other arguments, which <code>auto</code> is for</li>
 		<li>A first argument that is a type means they were written. A parameter with a default still uses it</li>
 		<li><code>{ "let a = zeros();" }</code> is an error that shows the call to write</li>
+		<li>A leading <code>comptime</code> parameter may have a default, for when nothing says it: with <code>{ "comptime BASE: u8 = 10" }</code>, <code>{ "parse(s)" }</code> uses 10. What the call writes comes first, then what its result is used as, then the default. A later default may read an earlier parameter</li>
+		<li>With defaults, a call may write only the first of them. <code>{ "parse(u32, s)" }</code> writes <code>T</code> and leaves <code>BASE</code> to its default. None can be skipped to write a later one</li>
+		<li>How many a call writes follows from how many arguments it has. Run-time parameters at the end that have defaults are left off first</li>
+		<li>A method called on the result hides what it is used as, so <code>{ "gather(n).unwrap()" }</code> takes the default. <code>{ "gather(n)!" }</code> doesn't hide it</li>
 	</ul>
 	<h2>Generic Closures</h2>
 	<ul>

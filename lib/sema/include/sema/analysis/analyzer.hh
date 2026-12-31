@@ -1481,6 +1481,11 @@ class analyzer {
                                     const source&                   callee_src,
                                     const stdx::option<gir::value>& env = stdx::none)
         -> result<operand>;
+    // Remembers that a default gave the parameter `param` the type `type`
+    auto note_default(types::type&             type,
+                      const unit&              owner,
+                      std::string_view         param,
+                      gsl::span<const inst_id> fallback) -> void;
     // The type a parameter left off has, from its declaration or else from its default
     [[nodiscard]] auto default_type(gsl::span<const inst_id> type_body,
                                     gsl::span<const inst_id> fallback,
@@ -1906,6 +1911,16 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, gsl::not_null<instance*>> dyn_helpers_;
     // What the closure being analyzed captured, as its body is given it
     stdx::option<gir::value> own_env_{};
+    // A type that a parameter's default gave a call, for an error about the type to say so
+    struct defaulted_type {
+        gsl::not_null<const types::type*> type;
+        std::string_view                  param;
+        diagnostic_note                   note;
+        // The call, and the method called on its result, which hides where that goes
+        stdx::option<inst_id> call{};
+        stdx::option<inst_id> hidden_by{};
+    };
+    std::vector<defaulted_type> defaulted_types_;
     // Where the call being bound is, which `@src()` as a `comptime` default gives
     stdx::option<operand> default_place_{};
     // A `@[track_caller]` body's caller location, which `@src()` and the test builtins report

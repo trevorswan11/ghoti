@@ -516,20 +516,23 @@ auto to_json(const signature& sig, signature_format format) -> json {
     return std::min(argument, sig.parameters.size() - 1);
 }
 
-// How many leading arguments the call of what is named at `callee` left out
-[[nodiscard]] auto left_out_at(const mod::module_t& module, source_location callee) -> usize {
+// The parameter that the argument `at` of the call of what is named at `callee` is for
+[[nodiscard]] auto parameter_of(const mod::module_t& module, source_location callee, usize at)
+    -> usize {
     for (const auto id : module.ast.nodes_of<ast::call_expr>()) {
-        const auto count{module.index.left_out(id.get_index())};
-        if (count == 0) { continue; }
+        const auto left{module.index.left_out(id.get_index())};
+        if (left.count == 0) { continue; }
         const auto& call{module.ast.get_as<ast::call_expr>(id)};
         const auto  dot{module.ast.get_as_opt<ast::dot_expr>(call.function)};
         const auto  implicit{module.ast.get_as_opt<ast::implicit_access_expr>(call.function)};
         const ast::node_id name{dot        ? ast::node_id{dot->member}
                                 : implicit ? ast::node_id{implicit->member}
                                            : ast::node_id{call.function}};
-        if (module.ast.location_of(name) == callee) { return count; }
+        if (module.ast.location_of(name) == callee) {
+            return at < left.first ? at : at + left.count;
+        }
     }
-    return 0;
+    return at;
 }
 
 } // namespace
@@ -648,7 +651,7 @@ auto signature_help(const mod::module_manager&  manager,
                                                          sig.parameters.front().first)};
             const bool  on_self{first.ends_with("self") && call->active_parameter == 0};
             active = active_in(
-                sig, call->active_parameter + (on_self ? 0 : left_out_at(module, call->callee_at)));
+                sig, on_self ? 0 : parameter_of(module, call->callee_at, call->active_parameter));
         }
     } else if (const auto init{initializer_context_at(source, target)}) {
         if (auto fields{initializer_signature(manager, type_names, module, *init)}) {

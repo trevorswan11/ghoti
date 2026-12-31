@@ -1,6 +1,7 @@
 #include "left_out.hh"
 
 #include <algorithm>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,6 +34,7 @@
 #include "support/big_int.hh"
 #include "types.hh"
 #include "types/aggregates.hh"
+#include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
@@ -41,6 +43,17 @@
 #include "unwrap.hh"
 
 namespace ghoti::sema::analysis {
+
+namespace {
+
+// The name of `g` as a call writes it, without the type that has it
+[[nodiscard]] auto bare_name(const generic_fn& g) -> std::string {
+    const auto name{generic_source_name(g)};
+    const auto dot{name.rfind('.')};
+    return dot == std::string::npos ? name : name.substr(dot + 1);
+}
+
+} // namespace
 
 auto left_out::waits(generic_fn&                     g,
                      gsl::span<const call_arg>       args,
@@ -145,7 +158,15 @@ auto left_out::fill(generic_fn&            g,
     args.insert(args.begin() + static_cast<idiff>(self + *first),
                 listed.params.size() - *first,
                 call_arg{.value = a_.void_value(), .left_off = true});
+    if (a_.calling_) { note(*a_.calling_, listed.params.size() - *first, *first); }
     return {};
+}
+
+auto left_out::note(inst_id call, usize count, usize first) -> void {
+    a_.left_out_.insert_or_assign(call, std::pair{count, first});
+    if (const auto node{a_.src_of(call).as_opt<ast::node_id>()}; node && a_.comp_.indexing(a_.u_)) {
+        a_.u_.source->index.note_left_out(node->get_index(), {.count = count, .first = first});
+    }
 }
 
 auto left_out::too_few(generic_fn& g, usize written, usize lacking, const source& src)
@@ -157,7 +178,7 @@ auto left_out::too_few(generic_fn& g, usize written, usize lacking, const source
         record_reader p{m, m.data_of(param).pl.extra};
         names.emplace_back(fmt::format("`{}`", p.str_field()));
     }
-    const auto name{generic_source_name(g)};
+    const auto name{bare_name(g)};
     if (written == 0) {
         return a_.comp_.report(
             a_.u_,
@@ -201,9 +222,10 @@ auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, 
             a_.u_,
             w.src,
             sema::error::TYPE_MISMATCH,
-            fmt::format("cannot infer {} of `{}` here; write `{}`, or give what takes it a type",
+            fmt::format("cannot infer {} of `{}` here; write it first, as in `{}`, or give the "
+                        "result a type",
                         names_left_out(w),
-                        generic_source_name(*w.g),
+                        bare_name(*w.g),
                         written_out(w)));
     }
     if (target && target->is_poison()) { return stdx::err{stop::POISON}; }
@@ -240,12 +262,16 @@ auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, 
     }
     w.args.insert(
         w.args.begin() + static_cast<isize>(w.self + w.first), leading.begin(), leading.end());
-    a_.left_out_.insert_or_assign(w.inst, std::pair{leading.size(), w.first});
-    if (const auto node{a_.src_of(w.inst).as_opt<ast::node_id>()};
-        node && a_.comp_.indexing(a_.u_)) {
-        a_.u_.source->index.note_left_out(node->get_index(), leading.size());
-    }
+    note(w.inst, leading.size(), w.first);
 
+    // A method called on what waits hides where its result goes
+    const auto                  around{a_.calling_};
+    const auto                  defaulted{a_.defaulted_types_.size()};
+    const stdx::option<inst_id> hidden_by{
+        untyped && around && a_.mod().tag_of(*around) == tag::field_call &&
+                as_inst(*a_.record(*around).ref_field()) == cast.inst
+            ? around
+            : stdx::none};
     auto result{TRY([&] -> analysis::result<operand> {
         const auto outer{std::exchange(a_.calling_, w.inst)};
         const auto restore{gsl::finally([&] { a_.calling_ = outer; })};
@@ -261,6 +287,9 @@ auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, 
         const auto scope{a_.comptime_scope()};
         return made();
     }())};
+    for (auto& given : a_.defaulted_types_ | std::views::drop(defaulted)) {
+        if (given.call == w.inst) { given.hidden_by = hidden_by; }
+    }
     drops{a_}.note_released(w.inst);
     if (w.receiver_mut) { result = TRY(a_.resolve_poly_result(result, *w.receiver_mut, w.src)); }
 
@@ -290,6 +319,104 @@ auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, 
     return result;
 }
 
+auto left_out::explain_default(const types::type&           from,
+                               const types::type&           target,
+                               std::vector<diagnostic_fix>& fixes) const
+    -> stdx::option<diagnostic_note> {
+    const auto given{
+        std::ranges::find_if(a_.defaulted_types_ | std::views::reverse, [&](const auto& one) {
+            return types::is_same_unqualified(*one.type, from);
+        })};
+    if (given == a_.defaulted_types_.rend() || !given->call) { return stdx::none; }
+    auto       note{given->note};
+    const auto call{a_.comp_.span_of(a_.u_, a_.src_of(*given->call))};
+    if (given->hidden_by) {
+        auto rec{a_.record(*given->hidden_by)};
+        rec.skip_ref();
+        const auto method{rec.str_field()};
+        note.text += fmt::format(", as `.{}()` hides where the result goes", method);
+        // `.unwrap()` is `!` for all that has both
+        const auto around{a_.comp_.span_of(a_.u_, a_.src_of(*given->hidden_by))};
+        if (method == "unwrap") {
+            fixes.emplace_back(diagnostic_fix{
+                .title = "Unwrap with `!`, which lets the result's type show",
+                .edits = {fix_edit{.span = {call.end, around.end}, .replacement = "!"}},
+            });
+        }
+    }
+    const auto first{a_.arg_src(a_.src_of(*given->call), 0)};
+    if (first) {
+        const auto name{a_.comp_.ctx().type_display_name(target)};
+        const auto at{a_.comp_.span_of(a_.u_, *first).start};
+        fixes.emplace_back(diagnostic_fix{
+            .title = fmt::format("Write `{}` as the first argument", name),
+            .edits = {fix_edit{.span = {at, at}, .replacement = name + ", "}},
+        });
+    }
+    return note;
+}
+
+auto left_out::explain_landing(generic_fn&               g,
+                               gsl::span<const call_arg> args,
+                               usize                     at,
+                               const source&             src,
+                               usize                     errors) const -> void {
+    const auto&   m{*g.owner->uir};
+    record_reader rec{m, m.data_of(g.func).pl.extra};
+    const auto    params{params_of(m, rec.body_field())};
+    const auto    written{static_cast<usize>(
+        std::ranges::count_if(args, [](const auto& arg) { return !arg.left_off; }))};
+    const auto    listed{leading_of(m, g.func)};
+    const auto    leading{std::ranges::find(listed.params, params[at])};
+    // Only a call that leaves something off may have meant it for a later one
+    if (!listed.any_defaulted() || leading == listed.params.end() || written >= params.size()) {
+        return;
+    }
+    const auto name_of{[&](inst_id param) {
+        record_reader p{m, m.data_of(param).pl.extra};
+        return std::string{p.str_field()};
+    }};
+    // What the call writes, with the names of the parameters it skipped where they go
+    const auto               self{params.size() - listed.params.size() - listed.rest.most -
+                                  (listed.rest.open ? 1UZ : 0UZ)};
+    const auto               receiver{a_.binding_receiver_ ? 1UZ : 0UZ};
+    std::vector<std::string> shown;
+    for (usize i{receiver}; i < written; ++i) {
+        if (i == at) {
+            for (usize k{0}; k < params.size() - written; ++k) {
+                shown.emplace_back(name_of(params[at + k]));
+            }
+        }
+        const auto arg{a_.arg_src(src, i - receiver)};
+        if (!arg) { return; }
+        const auto span{a_.comp_.span_of(a_.u_, *arg)};
+        shown.emplace_back(a_.u_.source->source_between(span.start, span.end));
+    }
+    if (at < self) { return; }
+    a_.comp_.note_last_error(errors,
+                             fmt::format("this argument is for `{}`; written in full, the call is "
+                                         "`{}({})`",
+                                         name_of(params[at]),
+                                         bare_name(g),
+                                         fmt::join(shown, ", ")));
+}
+
+auto left_out::check_partly_written(generic_fn&               g,
+                                    gsl::span<const call_arg> args,
+                                    bool                      has_self,
+                                    const source&             callee_src) -> result<void> {
+    const auto  listed{leading_of(*g.owner->uir, g.func)};
+    const usize self{has_self ? 1UZ : 0UZ};
+    if (listed.params.size() < 2 || args.size() < self) { return {}; }
+    const auto written{listed.written_by(args.size() - self)};
+    const auto first{args.size() > self ? a_.comptime_value(args[self].value) : stdx::none};
+    if (!written || *written == 0 || *written == listed.params.size() || !first ||
+        !a_.comp_.constants().is_type(*first)) {
+        return {};
+    }
+    return too_few(g, *written, *written, callee_src);
+}
+
 auto left_out::unwraps_between(inst_id outer, inst_id call) const -> std::vector<inst_id> {
     std::vector<inst_id> between;
     for (auto at{outer}; at != call;) {
@@ -306,12 +433,22 @@ auto left_out::written_out(const waiting_call& w) const -> std::string {
     std::vector<std::string> listed;
     record_reader            rec{m, m.data_of(w.g->func).pl.extra};
     const auto               params{params_of(m, rec.body_field())};
+    const auto               leading{leading_of(m, w.g->func)};
+    // Those after the last that needs one are its defaults
+    usize needed{0};
     for (usize i{0}; i < w.leading; ++i) {
-        record_reader p{m, m.data_of(params[i + w.self + w.first]).pl.extra};
+        const auto place{w.first + i};
+        if (place >= leading.defaulted.size() || !leading.defaulted[place]) { needed = i + 1; }
+    }
+    for (usize i{0}; i < params.size(); ++i) {
+        const bool left{i >= w.self + w.first + needed && i < w.self + w.first + w.leading};
+        if (i < w.self || left || listed.size() == w.first + needed + w.args.size() - w.self) {
+            continue;
+        }
+        record_reader p{m, m.data_of(params[i]).pl.extra};
         listed.emplace_back(p.str_field());
     }
-    if (w.args.size() > w.self) { listed.emplace_back("..."); }
-    return fmt::format("{}({})", generic_source_name(*w.g), fmt::join(listed, ", "));
+    return fmt::format("{}({})", bare_name(*w.g), fmt::join(listed, ", "));
 }
 
 auto left_out::names_left_out(const waiting_call& w) const -> std::string {
@@ -319,8 +456,11 @@ auto left_out::names_left_out(const waiting_call& w) const -> std::string {
     std::vector<std::string> names;
     record_reader            rec{m, m.data_of(w.g->func).pl.extra};
     const auto               params{params_of(m, rec.body_field())};
+    const auto               leading{leading_of(m, w.g->func)};
     for (usize i{0}; i < w.leading; ++i) {
-        record_reader p{m, m.data_of(params[i + w.self + w.first]).pl.extra};
+        const auto place{w.first + i};
+        if (place < leading.defaulted.size() && leading.defaulted[place]) { continue; }
+        record_reader p{m, m.data_of(params[place + w.self]).pl.extra};
         names.emplace_back(fmt::format("`{}`", p.str_field()));
     }
     return fmt::format("{}", fmt::join(names, " and "));
