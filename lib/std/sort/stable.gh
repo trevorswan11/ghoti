@@ -10,11 +10,13 @@ const sort = std.sort;
 /// Stable in-place sort. O(n log n) comparisons, O(n log^2 n) swaps, O(log n) stack memory.
 /// Items that compare equal keep their relative order.
 pub const stable = fn(
-    comptime T: type,
-    items: []mut T,
-    less_than: impl Fn(lhs: &T, rhs: &T): bool = sort.asc(T),
+    items: []mut auto,
+    less_than: impl Fn(
+        lhs: &std.meta.Elem(@TypeOf(items)),
+        rhs: &std.meta.Elem(@TypeOf(items)),
+    ): bool = sort.asc(std.meta.Elem(@TypeOf(items))),
 ): void {
-    stable_context(0, items.len, sort.slice_context(T, items, less_than));
+    stable_context(0, items.len, sort.slice_context(items, less_than));
 };
 
 /// Sorts the index range `[a, b)` of `context` stably using only `less_than` and `swap`.

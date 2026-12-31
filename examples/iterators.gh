@@ -9,7 +9,7 @@ const count_words = fn<'t>(
     text: []'t u8,
 ): std.Result(std.HashMap([]'t u8, usize), AllocError) {
     let mut counts: std.HashMap([]'t u8, usize) = .new(alloc);
-    for (std.mem.tokenize(u8, .any, text, " .,\n")) |word| {
+    for (std.mem.tokenize(.any, text, " .,\n")) |word| {
         counts.entry(word)?.or_insert(0) += 1;
     }
     return .ok(move counts);

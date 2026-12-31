@@ -220,7 +220,7 @@ TEST_CASE("A program analyzed over a frozen std layer matches a flat analysis") 
             import std;
             const Opaque = struct { inner: fn(): void };
             pub const run = fn(a: []Opaque, b: []Opaque): bool {
-                return std.mem.eql(Opaque, a, b);
+                return std.mem.eql(a, b);
             };
             pub const least = fn(): i32 { return std.math.min(1i32, "two"); };
         )"},

@@ -102,28 +102,27 @@ pub const ArrayList = fn(comptime T: type): type {
             };
         };
 
-        /// Transfers ownership of the elements to the caller as a slice and resets the list.
-        /// The caller must free the returned slice with the list's allocator.
-        /// May invalidate existing element pointers if reallocation is required.
-        @[invalidates] pub const into_owned_slice = fn(&mut self): Result([]mut T) {
-            let old_memory = self.allocated();
-            if (self.items.len == self.capacity) {
-                self.forget_all();
-                return .ok(old_memory);
+        /// Gives up ownership of the elements, as a slice the caller must free with the list's
+        /// allocator. Fails only if giving back the unused capacity takes new memory and there is
+        /// none, and then the list is released.
+        pub const into_owned_slice = fn(self): Result([]mut T) {
+            let mut list = move self;
+            let len = list.items.len;
+            // Through the pointer, as what is given up no longer borrows from the list
+            let all = @sliceFromPtr(list.items.ptr, list.capacity);
+            if (len == list.capacity) {
+                list.forget_all();
+                return .ok(all);
             }
-            let moved =
-                self.allocator.remap_with_ret_addr(old_memory, self.items.len, @returnAddress());
-            if (moved) |new_items| {
-                self.forget_all();
-                return .ok(new_items);
+            if (list.allocator.remap_with_ret_addr(all, len, @returnAddress())) |kept| {
+                list.forget_all();
+                return .ok(kept);
             }
-
-            let len = self.items.len;
-            let new_memory = @sliceFromPtr(self.allocator.alloc_uninit(T, len)?, len);
-            @memcpy(new_memory, self.items);
-            self.allocator.free(old_memory);
-            self.forget_all();
-            return .ok(new_memory);
+            let kept = @sliceFromPtr(list.allocator.alloc_uninit(T, len)?, len);
+            @memcpy(kept, list.items);
+            list.allocator.free(all);
+            list.forget_all();
+            return .ok(kept);
         };
 
         /// Frees the memory of a list whose items were all taken out, which panics if any is left.
@@ -138,11 +137,10 @@ pub const ArrayList = fn(comptime T: type): type {
             self.capacity = 0;
         };
 
-        /// Transfers ownership of the elements to a `std.Box` and resets the list.
-        /// May invalidate existing element pointers if reallocation is required.
-        @[invalidates] pub const into_box = fn(&mut self): Result(std.Box([]T)) {
+        /// Turns the list into a `std.Box` of its elements. Fails as `into_owned_slice` does.
+        pub const into_box = fn(self): Result(std.Box([]T)) {
             let allocator = self.allocator;
-            return .ok(.from_owned_slice(allocator, self.into_owned_slice()?));
+            return .ok(.from_owned_slice(allocator, (move self).into_owned_slice()?));
         };
 
         /// Appends `item` to the end of the list in amortized O(1) time.
@@ -478,6 +476,22 @@ test ArrayList "owned slice conversions" {
     allocator.free(into_buf);
 }
 
+/// The squares below `n`, for the caller to free
+@[testing] const squares = fn(allocator: Allocator, n: u32): std.Result([]mut u32, AllocError) {
+    let mut list: ArrayList(u32) = .new(allocator);
+    for (0u32..n) |i| {
+        list.push(i * i)?;
+    }
+    return list.into_owned_slice();
+};
+
+test ArrayList "gives up a slice that outlives it" {
+    let allocator = std.testing.allocator;
+    let owned = squares(allocator, 4)?;
+    defer allocator.free(owned);
+    testing.expect_equal(owned, &.{ 0, 1, 4, 9 })?;
+}
+
 test ArrayList "push and pop" {
     let allocator = std.testing.allocator;
     let mut a: ArrayList(u32) = .new(allocator);
@@ -731,8 +745,6 @@ test ArrayList "into owned slice after growth" {
     let owned = a.into_owned_slice()?;
     defer allocator.free(owned);
     testing.expect_equal(owned, &.{ -1, -2 })?;
-    testing.expect_equal(a.capacity, 0)?;
-    testing.expect_equal(a.items.len, 0)?;
 }
 
 test ArrayList "nested lists" {

@@ -66,7 +66,7 @@ pub const TokenIterator = fn<'b, 'd>(
 
         const is_delimiter = fn(&self, idx: usize): bool {
             match comptime (delimiter_type) {
-                .sequence => return starts_with(T, self.buffer[idx..], self.delimiter),
+                .sequence => return starts_with(self.buffer[idx..], self.delimiter),
                 .any => {
                     let item = self.buffer[idx];
                     return blk: for (self.delimiter) |delimiter_item| {
@@ -100,9 +100,9 @@ impl(T: type, D: DelimiterType) std.Iterator for TokenIterator(T, D) {
 
 test TokenIterator "reset" {
     let want = [_][]u8{ "abc", "def", "ghi" };
-    gives_twice(tokenize(u8, .any, "   abc def   ghi  ", " "), want[..])?;
-    gives_twice(tokenize(u8, .sequence, "<><>abc<>def<><>ghi<>", "<>"), want[..])?;
-    gives_twice(tokenize(u8, .scalar, "   abc def   ghi  ", ' '), want[..])?;
+    gives_twice(tokenize(.any, "   abc def   ghi  ", " "), want[..])?;
+    gives_twice(tokenize(.sequence, "<><>abc<>def<><>ghi<>", "<>"), want[..])?;
+    gives_twice(tokenize("   abc def   ghi  ", ' '), want[..])?;
 }
 
 /// Returns an iterator over the slices of `buffer` that are separated by
@@ -110,27 +110,26 @@ test TokenIterator "reset" {
 /// is matched:
 ///
 /// - `.scalar`: `delimiter` is a single `T`.
-///   `tokenize(u8, .scalar, "   abc def     ghi  ", ' ')` returns
+///   `tokenize("   abc def     ghi  ", ' ')` returns
 ///   "abc", "def", "ghi", `.none`, in that order.
 /// - `.any`: `delimiter` is a `[]T`, and any one of its items separates tokens.
-///   `tokenize(u8, .any, "   abc|def ||  ghi  ", " |")` returns
+///   `tokenize(.any, "   abc|def ||  ghi  ", " |")` returns
 ///   "abc", "def", "ghi", `.none`, in that order.
 /// - `.sequence`: `delimiter` is a `[]T` that separates tokens only as a whole.
-///   `tokenize(u8, .sequence, "<>abc><def<><>ghi", "<>")` returns
+///   `tokenize(.sequence, "<>abc><def<><>ghi", "<>")` returns
 ///   "abc><def", "ghi", `.none`, in that order. The delimiter length must not
 ///   be zero.
 ///
 /// If `buffer` is empty, the iterator returns `.none`. If `delimiter` never
 /// occurs in `buffer`, the iterator returns `buffer`, then `.none`.
 pub const tokenize = fn<'b, 'd>(
-    comptime T: type,
-    comptime delimiter_type: DelimiterType,
-    buffer: []'b T,
+    comptime delimiter_type: DelimiterType = .scalar,
+    buffer: []'b auto,
     delimiter: match comptime (delimiter_type) {
-        .scalar => T,
-        .any, .sequence => []'d T,
+        .scalar => std.meta.Elem(@TypeOf(buffer)),
+        .any, .sequence => []'d std.meta.Elem(@TypeOf(buffer)),
     },
-): TokenIterator<'b, 'd>(T, delimiter_type) {
+): TokenIterator<'b, 'd>(std.meta.Elem(@TypeOf(buffer)), delimiter_type) {
     if comptime (delimiter_type == .sequence) @assert(delimiter.len != 0);
     return .{
         .index = 0,
@@ -140,54 +139,54 @@ pub const tokenize = fn<'b, 'd>(
 };
 
 test tokenize "with scalar" {
-    let mut it = tokenize(u8, .scalar, "   abc def   ghi  ", ' ');
+    let mut it = tokenize("   abc def   ghi  ", ' ');
     testing.expect_equal(it.next()?, "abc")?;
     testing.expect_equal(it.peek()?, "def")?;
     gives(&mut it, &.{ "def", "ghi" })?;
 
-    it = tokenize(u8, .scalar, "..\\bob", '\\');
+    it = tokenize("..\\bob", '\\');
     testing.expect_equal(it.next()?, "..")?;
     testing.expect_equal("..\\bob"[..it.index], "..")?;
     gives(&mut it, &.{ "bob" })?;
 
-    it = tokenize(u8, .scalar, "//a/b", '/');
+    it = tokenize("//a/b", '/');
     gives(&mut it, &.{ "a", "b" })?;
     testing.expect_equal("//a/b"[..it.index], "//a/b")?;
 
-    it = tokenize(u8, .scalar, "|", '|');
+    it = tokenize("|", '|');
     gives(&mut it, &.{})?;
-    it = tokenize(u8, .scalar, "", '|');
+    it = tokenize("", '|');
     gives(&mut it, &.{})?;
-    it = tokenize(u8, .scalar, "hello", ' ');
+    it = tokenize("hello", ' ');
     gives(&mut it, &.{ "hello" })?;
 }
 
 test tokenize "with any" {
-    let mut it = tokenize(u8, .any, "a|b,c/d e", " /,|");
+    let mut it = tokenize(.any, "a|b,c/d e", " /,|");
     testing.expect_equal(it.next()?, "a")?;
     testing.expect_equal(it.peek()?, "b")?;
     gives(&mut it, &.{ "b", "c", "d", "e" })?;
 
-    it = tokenize(u8, .any, "hello", "");
+    it = tokenize(.any, "hello", "");
     gives(&mut it, &.{ "hello" })?;
 }
 
 test tokenize "with sequence" {
-    let mut it = tokenize(u8, .sequence, "a<>b<><>c><>d><", "<>");
+    let mut it = tokenize(.sequence, "a<>b<><>c><>d><", "<>");
     testing.expect_equal(it.next()?, "a")?;
     testing.expect_equal(it.peek()?, "b")?;
     gives(&mut it, &.{ "b", "c>", "d><" })?;
 }
 
 test tokenize "at compile time" {
-    const count = tokenize(u8, .any, "  abc def ghi ", " ").count();
+    const count = tokenize(.any, "  abc def ghi ", " ").count();
     testing.expect_equal(count, 3)?;
 }
 
 test tokenize "gives tokens that outlive the delimiters" {
     const first = fn(text: []u8): []u8 {
         let between: [2]u8 = .{ ' ', ',' };
-        let mut words = tokenize(u8, .any, text, between[..]);
+        let mut words = tokenize(.any, text, between[..]);
         return words.next().unwrap_or("");
     };
 

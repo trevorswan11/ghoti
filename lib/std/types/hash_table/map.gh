@@ -991,7 +991,7 @@ test HashMap "a failed insert leaves the map unchanged" {
 
 /// Duplicates `s` with the test allocator for ownership tests.
 @[testing] const own = fn(s: []u8): Result(std.Box([]u8), AllocError) {
-    return testing.allocator.dupe(u8, s);
+    return testing.allocator.dupe(s);
 };
 
 /// A map whose keys and values are allocated, so the leak check catches any it drops.
@@ -1521,7 +1521,7 @@ test HashMap "releases the key when only the value is asked for" {
 
 @[testing] impl std.cmp.PartialEquatable for Name {
     pub const eq = fn(&self, other: &Name): bool {
-        return std.mem.eql(u8, self.bytes.items, other.bytes.items);
+        return std.mem.eql(self.bytes.items, other.bytes.items);
     };
 }
 

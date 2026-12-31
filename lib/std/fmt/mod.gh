@@ -653,8 +653,8 @@ test format "a reference's address with {:p}" {
     let r: &u32 = &n;
     let mut backing: [32]u8 = undefined;
     let written = testing.expect_ok(buf_print(backing[..], "{:p} {}", r, r))?;
-    testing.expect(std.mem.starts_with(u8, written, "0x"))?;
-    testing.expect(std.mem.ends_with(u8, written, " 9"))?;
+    testing.expect(std.mem.starts_with(written, "0x"))?;
+    testing.expect(std.mem.ends_with(written, " 9"))?;
 }
 
 test format "vectors, as lists of their lanes" {
@@ -678,7 +678,7 @@ test format "arrays, slices, and references" {
     let mut backing: [32]u8 = undefined;
     let p = ^n;
     let written = testing.expect_ok(buf_print(backing[..], "{:p}", p))?;
-    testing.expect(written.len > 2 and std.mem.starts_with(u8, written, "0x"))?;
+    testing.expect(written.len > 2 and std.mem.starts_with(written, "0x"))?;
 }
 
 test format "explicit and reused argument indices" {

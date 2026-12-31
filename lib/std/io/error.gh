@@ -26,6 +26,12 @@ pub const Error = enum : i32 {
     _,
 };
 
+impl std.From(std.mem.AllocError) for Error {
+    pub const from = fn(_: std.mem.AllocError): Error {
+        return .no_space;
+    };
+}
+
 @cfg (std.os.HAS_BACKEND) {
     impl std.From(std.os.Errno) for Error {
         pub const from = fn(errno: std.os.Errno): Error {

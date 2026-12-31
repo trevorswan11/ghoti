@@ -740,7 +740,7 @@ test HashTable "indexes a side list" {
 
     let intern = fn(s: []u8): Result(usize, AllocError) {
         let eq = fn(index: &usize): bool |&strings| {
-            return std.mem.eql(u8, strings.items[*index], s);
+            return std.mem.eql(strings.items[*index], s);
         };
 
         let entry = table.entry(hash_str(s), eq, hasher)?;

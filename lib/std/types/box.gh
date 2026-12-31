@@ -224,8 +224,8 @@ const SliceBox = fn(comptime T: type, comptime Terminated: bool): type {
         /// fails, the items already cloned are released.
         pub const clone = fn(&self): std.Result(Self, AllocError) where (clone_.is_item(T)) {
             if comptime (clone_.copies_item(T)) {
-                return if comptime (Terminated) self.allocator.dupeZ(T, self.items)
-                    else self.allocator.dupe(T, self.items);
+                return if comptime (Terminated) self.allocator.dupeZ(self.items)
+                    else self.allocator.dupe(self.items);
             } else {
                 let made = self.allocator.alloc_uninit(T, self.items.len)?;
                 let mut done = 0uz;
@@ -292,7 +292,7 @@ impl(T: type, Z: bool) Equatable for SliceBox(T, Z) where T: Equatable {}
 
 impl(T: type, Z: bool) PartialEquatable for SliceBox(T, Z) where T: Equatable {
     pub const eq = fn(&self, other: &SliceBox(T, Z)): bool {
-        return std.mem.eql(T, self.items, other.items);
+        return std.mem.eql(self.items, other.items);
     };
 }
 
@@ -304,7 +304,7 @@ impl(T: type, Z: bool) Hashable for SliceBox(T, Z) where T: Hashable {
 
 impl(T: type, Z: bool) Equivalent(SliceBox(T, Z)) for []T where T: Equatable {
     pub const equivalent = fn(&self, key: &SliceBox(T, Z)): bool {
-        return std.mem.eql(T, self, key.items);
+        return std.mem.eql(self, key.items);
     };
 }
 
@@ -345,20 +345,20 @@ test Box "gives what it holds through `get`, whatever that is" {
     };
 
     let alloc = testing.allocator;
-    let mut items: Box([]u8) = alloc.dupe(u8, "abc")?;
+    let mut items: Box([]u8) = alloc.dupe("abc")?;
     items.get()[0] = 1;
     let fixed: Box([2]u32) = .new(alloc, .{ 4, 5 })?;
     testing.expect_equal(total(&items), 1 + 'b' + 'c')?;
     testing.expect_equal(total(&fixed), 9)?;
 
-    let text: Box([:0]u8) = alloc.dupeZ(u8, "hi")?;
+    let text: Box([:0]u8) = alloc.dupeZ("hi")?;
     testing.expect(@TypeOf(text.get()) == [:0]u8)?;
     testing.expect_equal(text.get(), "hi")?;
 }
 
 test Box "of a slice or an array is indexed and walked as what it holds" {
     let alloc = testing.allocator;
-    let mut text: Box([:0]u8) = alloc.dupeZ(u8, "abc")?;
+    let mut text: Box([:0]u8) = alloc.dupeZ("abc")?;
     text[0] = 'z';
     testing.expect_equal(text[..], "zbc")?;
     testing.expect(@TypeOf(text[..]) == []mut u8)?;
@@ -372,7 +372,7 @@ test Box "of a slice or an array is indexed and walked as what it holds" {
         }
     }
     testing.expect_equal(total, 16)?;
-    let fixed: Box([]u8) = alloc.dupe(u8, "hi")?;
+    let fixed: Box([]u8) = alloc.dupe("hi")?;
     testing.expect_equal(
         @compileErrors({
             fixed[0] = 1;
@@ -660,7 +660,7 @@ test Box "releases what it holds" {
 
 test Box "nests, and is moved whole" {
     let alloc = testing.allocator;
-    let inner: Box([]u8) = alloc.dupe(u8, "abc")?;
+    let inner: Box([]u8) = alloc.dupe("abc")?;
     let mut outer: Box(Box([]u8)) = .new(alloc, move inner)?;
     let mut copy = outer.clone()?;
     copy.get().items[0] = 'z';
@@ -669,7 +669,7 @@ test Box "nests, and is moved whole" {
 }
 
 test Box "of a slice turns into a list and back" {
-    let text = testing.allocator.dupe(u8, "abc")?;
+    let text = testing.allocator.dupe("abc")?;
     let at = text.items.ptr;
     let mut list = text.into_list();
     testing.expect(list.items.ptr == at)?;
@@ -680,7 +680,7 @@ test Box "of a slice turns into a list and back" {
 
 test Box "of a terminated slice frees the terminator with it" {
     let mut state: testing.FailingAllocator(.{}) = .new(testing.allocator);
-    let mut name: Box([:0]u8) = state.allocator().dupeZ(u8, "abc")?;
+    let mut name: Box([:0]u8) = state.allocator().dupeZ("abc")?;
     let mut copy = name.clone()?;
     testing.expect_equal(copy.items.ptr[3], 0)?;
     std.drop(move copy);
@@ -697,7 +697,7 @@ test Box "clones item by item, releasing what it made when one fails" {
         let alloc = failing.allocator();
         let mut parts: std.ArrayList(Box([]u8)) = .with_capacity(alloc, 2)?;
         for (0..2) |_| {
-            parts.push_assume_capacity(alloc.dupe(u8, "ab")?);
+            parts.push_assume_capacity(alloc.dupe("ab")?);
         }
         let mut whole: Box(std.ArrayList(Box([]u8))) = .new(alloc, move parts)?;
         let copy = whole.get().clone();

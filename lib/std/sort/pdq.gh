@@ -8,11 +8,13 @@ const sort = std.sort;
 
 /// Unstable in-place sort. O(n) best case, O(n log n) average and worst case, O(log n) stack memory.
 pub const pdq = fn(
-    comptime T: type,
-    items: []mut T,
-    less_than: impl Fn(lhs: &T, rhs: &T): bool = sort.asc(T),
+    items: []mut auto,
+    less_than: impl Fn(
+        lhs: &std.meta.Elem(@TypeOf(items)),
+        rhs: &std.meta.Elem(@TypeOf(items)),
+    ): bool = sort.asc(std.meta.Elem(@TypeOf(items))),
 ): void {
-    pdq_context(0, items.len, sort.slice_context(T, items, less_than));
+    pdq_context(0, items.len, sort.slice_context(items, less_than));
 };
 
 const Hint = enum { increasing, decreasing, unknown };

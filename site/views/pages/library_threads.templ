@@ -71,7 +71,7 @@ n += 1;         // LENT_TO_THREAD
 first.join();
 n += 1;         // ok, as the thread has ended
 
-let .{ |left|, |right| } = std.mem.split_at(u32, all[..], all.len / 2);
+let .{ |left|, |right| } = std.mem.split_at(all[..], all.len / 2);
 _ = s.spawn(fn(): void |left| { fill(left); })?;
 _ = s.spawn(fn(): void |right| { fill(right); })?;` }
 		</code>

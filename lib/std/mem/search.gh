@@ -5,6 +5,7 @@ import std;
 @[testing] const testing = std.testing;
 
 const eql = std.mem.eql;
+const Elem = std.meta.Elem;
 
 /// Specifies how a needle is matched against a haystack in search, count, and trim functions.
 pub const Pattern = enum {
@@ -35,58 +36,58 @@ pub const Needle = fn(comptime T: type, comptime pattern: Pattern): type {
 ///
 /// To start searching at offset `i`, search `haystack[i..]` and add `i` to the result.
 pub const find = fn(
-    comptime T: type,
-    comptime pattern: Pattern,
-    haystack: []T,
-    needle: Needle(T, pattern),
-): std.Option(usize) where T: std.cmp.PartialEquatable {
+    comptime pattern: Pattern = .scalar,
+    haystack: []auto,
+    needle: Needle(Elem(@TypeOf(haystack)), pattern),
+): std.Option(usize) where Elem(@TypeOf(haystack)): std.cmp.PartialEquatable {
+    const T = Elem(@TypeOf(haystack));
     return if comptime (pattern == .sequence) find_sequence(T, haystack, needle)
         else find_item(T, pattern, false, haystack, needle);
 };
 
 test find "with each pattern" {
-    testing.expect_equal(find(u8, .scalar, "abcabc", 'b'), .some(1))?;
-    testing.expect_equal(find(u8, .scalar, "abcabc", 'z'), .none)?;
-    testing.expect_equal(find(u8, .scalar, "", 'a'), .none)?;
+    testing.expect_equal(find("abcabc", 'b'), .some(1))?;
+    testing.expect_equal(find("abcabc", 'z'), .none)?;
+    testing.expect_equal(find("", 'a'), .none)?;
 
-    testing.expect_equal(find(u8, .any, "hello, world", ", "), .some(5))?;
-    testing.expect_equal(find(u8, .any, "hello", "xyz"), .none)?;
-    testing.expect_equal(find(u8, .any, "hello", ""), .none)?;
+    testing.expect_equal(find(.any, "hello, world", ", "), .some(5))?;
+    testing.expect_equal(find(.any, "hello", "xyz"), .none)?;
+    testing.expect_equal(find(.any, "hello", ""), .none)?;
 
-    testing.expect_equal(find(u8, .not_any, "abc123", "123"), .some(0))?;
-    testing.expect_equal(find(u8, .not_any, "123abc", "123"), .some(3))?;
-    testing.expect_equal(find(u8, .not_any, "123123", "123"), .none)?;
-    testing.expect_equal(find(u8, .not_any, "abc", ""), .some(0))?;
+    testing.expect_equal(find(.not_any, "abc123", "123"), .some(0))?;
+    testing.expect_equal(find(.not_any, "123abc", "123"), .some(3))?;
+    testing.expect_equal(find(.not_any, "123123", "123"), .none)?;
+    testing.expect_equal(find(.not_any, "abc", ""), .some(0))?;
 
-    testing.expect_equal(find(u8, .sequence, "one two three four five six", "four"), .some(14))?;
-    testing.expect_equal(find(u8, .sequence, "one two three four", "gour"), .none)?;
-    testing.expect_equal(find(u8, .sequence, "foo", "foo"), .some(0))?;
-    testing.expect_equal(find(u8, .sequence, "foo", "fool"), .none)?;
-    testing.expect_equal(find(u8, .sequence, "foo", ""), .some(0))?;
-    testing.expect_equal(find(u8, .sequence, "abcabc", "c"), .some(2))?;
+    testing.expect_equal(find(.sequence, "one two three four five six", "four"), .some(14))?;
+    testing.expect_equal(find(.sequence, "one two three four", "gour"), .none)?;
+    testing.expect_equal(find(.sequence, "foo", "foo"), .some(0))?;
+    testing.expect_equal(find(.sequence, "foo", "fool"), .none)?;
+    testing.expect_equal(find(.sequence, "foo", ""), .some(0))?;
+    testing.expect_equal(find(.sequence, "abcabc", "c"), .some(2))?;
 
     const values = [_]i32{ 3, -1, 7, -1 };
-    testing.expect_equal(find(i32, .scalar, &values, -1), .some(1))?;
+    testing.expect_equal(find(&values, -1), .some(1))?;
 }
 
 test find "from an offset by slicing" {
     const s = "a,b,c";
-    let at = find(u8, .scalar, s[2..], ',').map(fn(j: usize): usize {
+    let at = find(s[2..], ',').map(fn(j: usize): usize {
         return j + 2;
     });
     testing.expect_equal(at, .some(3))?;
 }
 
 test find "at compile time" {
-    const at = find(u8, .sequence, "roygbv", "gb");
+    const at = find(.sequence, "roygbv", "gb");
     testing.expect_equal(at, .some(3))?;
-    const last = rfind(u8, .scalar, "a,b,,c", ',');
+    const last = rfind("a,b,,c", ',');
     testing.expect_equal(last, .some(4))?;
-    const n = count(u8, .scalar, "a,b,,c", ',');
+    const n = count("a,b,,c", ',');
     testing.expect_equal(n, 3)?;
-    const punctuation = find(u8, .any, "hello, world", "!?.,;:-");
+    const punctuation = find(.any, "hello, world", "!?.,;:-");
     testing.expect_equal(punctuation, .some(5))?;
-    const trimmed = trim(u8, .any, "  roygbv\n", " \n");
+    const trimmed = trim(.any, "  roygbv\n", " \n");
     testing.expect_equal(trimmed, "roygbv")?;
 }
 
@@ -97,64 +98,64 @@ test find "at compile time" {
     let mut hay: [len]T = @splat(1);
     for (0uz..len) |size| {
         let s = hay[..size];
-        testing.expect_equal(find(T, .scalar, s, 2), .none)?;
-        testing.expect_equal(rfind(T, .scalar, s, 2), .none)?;
-        testing.expect_equal(find(T, .not_any, s, &.{ 1 }), .none)?;
-        testing.expect_equal(count(T, .scalar, s, 1), size)?;
-        testing.expect_equal(count(T, .any, s, &.{ 0, 1 }), size)?;
-        testing.expect_equal(count(T, .not_any, s, &.{ 1 }), 0)?;
-        testing.expect_equal(trim(T, .scalar, s, 1).len, 0)?;
+        testing.expect_equal(find(s, 2), .none)?;
+        testing.expect_equal(rfind(s, 2), .none)?;
+        testing.expect_equal(find(.not_any, s, &.{ 1 }), .none)?;
+        testing.expect_equal(count(s, 1), size)?;
+        testing.expect_equal(count(.any, s, &.{ 0, 1 }), size)?;
+        testing.expect_equal(count(.not_any, s, &.{ 1 }), 0)?;
+        testing.expect_equal(trim(s, 1).len, 0)?;
 
         for (0uz..size) |at| {
             hay[at] = 2;
-            testing.expect_equal(find(T, .scalar, s, 2), .some(at))?;
-            testing.expect_equal(rfind(T, .scalar, s, 2), .some(at))?;
-            testing.expect_equal(find(T, .any, s, &.{ 5, 2 }), .some(at))?;
-            testing.expect_equal(rfind(T, .any, s, &.{ 5, 2 }), .some(at))?;
-            testing.expect_equal(find(T, .not_any, s, &.{ 1 }), .some(at))?;
-            testing.expect_equal(rfind(T, .not_any, s, &.{ 1 }), .some(at))?;
+            testing.expect_equal(find(s, 2), .some(at))?;
+            testing.expect_equal(rfind(s, 2), .some(at))?;
+            testing.expect_equal(find(.any, s, &.{ 5, 2 }), .some(at))?;
+            testing.expect_equal(rfind(.any, s, &.{ 5, 2 }), .some(at))?;
+            testing.expect_equal(find(.not_any, s, &.{ 1 }), .some(at))?;
+            testing.expect_equal(rfind(.not_any, s, &.{ 1 }), .some(at))?;
             // Sets large enough for a byte table
             testing.expect_equal(
-                find(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 2 }),
+                find(.any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 2 }),
                 .some(at),
             )?;
             testing.expect_equal(
-                rfind(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 2 }),
+                rfind(.any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 2 }),
                 .some(at),
             )?;
             testing.expect_equal(
-                find(T, .not_any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }),
+                find(.not_any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }),
                 .some(at),
             )?;
             testing.expect_equal(
-                rfind(T, .not_any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }),
+                rfind(.not_any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }),
                 .some(at),
             )?;
             testing.expect_equal(
-                count(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }),
+                count(.any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }),
                 size - 1uz,
             )?;
-            testing.expect_equal(trim(T, .any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }).len, 1)?;
-            testing.expect_equal(count(T, .scalar, s, 2), 1)?;
-            testing.expect_equal(count(T, .not_any, s, &.{ 1 }), 1)?;
-            testing.expect(contains_at_least(T, .scalar, s, 1, size - 1uz))?;
-            testing.expect(!contains_at_least(T, .scalar, s, 1, size))?;
-            let t = trim(T, .scalar, s, 1);
+            testing.expect_equal(trim(.any, s, &.{ 5, 6, 7, 8, 9, 10, 11, 12, 13, 1 }).len, 1)?;
+            testing.expect_equal(count(s, 2), 1)?;
+            testing.expect_equal(count(.not_any, s, &.{ 1 }), 1)?;
+            testing.expect(contains_at_least(s, 1, size - 1uz))?;
+            testing.expect(!contains_at_least(s, 1, size))?;
+            let t = trim(s, 1);
             testing.expect(t.len == 1 and t[0] == 2)?;
 
             if (at + 1 < size) {
                 hay[at + 1] = 3;
-                testing.expect_equal(find(T, .sequence, s, &.{ 2, 3 }), .some(at))?;
-                testing.expect_equal(rfind(T, .sequence, s, &.{ 2, 3 }), .some(at))?;
-                testing.expect_equal(find(T, .sequence, s, &.{ 3, 2 }), .none)?;
-                testing.expect_equal(count(T, .sequence, s, &.{ 2, 3 }), 1)?;
+                testing.expect_equal(find(.sequence, s, &.{ 2, 3 }), .some(at))?;
+                testing.expect_equal(rfind(.sequence, s, &.{ 2, 3 }), .some(at))?;
+                testing.expect_equal(find(.sequence, s, &.{ 3, 2 }), .none)?;
+                testing.expect_equal(count(.sequence, s, &.{ 2, 3 }), 1)?;
                 hay[at + 1] = 1;
             }
             if (at + 2 < size) {
                 hay[at + 2] = 3;
-                testing.expect_equal(find(T, .sequence, s, &.{ 2, 1, 3 }), .some(at))?;
-                testing.expect_equal(rfind(T, .sequence, s, &.{ 2, 1, 3 }), .some(at))?;
-                testing.expect_equal(find(T, .sequence, s, &.{ 2, 2, 3 }), .none)?;
+                testing.expect_equal(find(.sequence, s, &.{ 2, 1, 3 }), .some(at))?;
+                testing.expect_equal(rfind(.sequence, s, &.{ 2, 1, 3 }), .some(at))?;
+                testing.expect_equal(find(.sequence, s, &.{ 2, 2, 3 }), .none)?;
                 hay[at + 2] = 1;
             }
             hay[at] = 1;
@@ -184,26 +185,26 @@ test find "agrees with a plain loop across block boundaries" {
 test find "over a slice that isn't vectorized" {
     const P = Point;
     const ps = [_]P{ .{ .x = 1 }, .{ .x = 2 }, .{ .x = 3 }, .{ .x = 2 } };
-    testing.expect_equal(find(P, .scalar, &ps, .{ .x = 2 }), .some(1))?;
-    testing.expect_equal(rfind(P, .scalar, &ps, .{ .x = 2 }), .some(3))?;
-    testing.expect_equal(find(P, .sequence, &ps, &.{ .{ .x = 2 }, .{ .x = 3 } }), .some(1))?;
-    testing.expect_equal(count(P, .scalar, &ps, .{ .x = 2 }), 2)?;
+    testing.expect_equal(find(&ps, .{ .x = 2 }), .some(1))?;
+    testing.expect_equal(rfind(&ps, .{ .x = 2 }), .some(3))?;
+    testing.expect_equal(find(.sequence, &ps, &.{ .{ .x = 2 }, .{ .x = 3 } }), .some(1))?;
+    testing.expect_equal(count(&ps, .{ .x = 2 }), 2)?;
 }
 
 test find "skips lanes that can't start a whole match" {
     // Test candidates whose first and last bytes match while the middle differs, across block
     // boundaries.
     const hay = "axxb ayyb azzb axyb";
-    testing.expect_equal(find(u8, .sequence, hay, "axyb"), .some(15))?;
-    testing.expect_equal(rfind(u8, .sequence, hay, "axxb"), .some(0))?;
-    testing.expect_equal(count(u8, .sequence, hay, "a"), 4)?;
+    testing.expect_equal(find(.sequence, hay, "axyb"), .some(15))?;
+    testing.expect_equal(rfind(.sequence, hay, "axxb"), .some(0))?;
+    testing.expect_equal(count(.sequence, hay, "a"), 4)?;
 }
 
 test find "finds floats by ==" {
     const nan = std.math.nan(f32);
     const xs = [_]f32{ 1.0, nan, -0.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0 };
-    testing.expect_equal(find(f32, .scalar, &xs, nan), .none)?;
-    testing.expect_equal(find(f32, .scalar, &xs, 0.0), .some(2))?;
+    testing.expect_equal(find(&xs, nan), .none)?;
+    testing.expect_equal(find(&xs, 0.0), .some(2))?;
 }
 
 test find "with sets of bytes on both sides of 0x80" {
@@ -223,139 +224,138 @@ test find "with sets of bytes on both sides of 0x80" {
         hay[37] = b;
         let in_big = set_has(u8, &set, b);
         let in_small = set_has(u8, set[..4], b);
-        testing.expect_equal((find(u8, .any, &hay, &set) == .some(37)), in_big)?;
-        testing.expect_equal((rfind(u8, .any, &hay, &set) == .some(37)), in_big)?;
-        testing.expect_equal(count(u8, .any, &hay, &set), @intFromBool(usize, in_big))?;
-        testing.expect_equal((find(u8, .any, &hay, set[..4]) == .some(37)), in_small)?;
-        testing.expect_equal(find(u8, .not_any, &hay, &.{ filler }), .some(37))?;
+        testing.expect_equal((find(.any, &hay, &set) == .some(37)), in_big)?;
+        testing.expect_equal((rfind(.any, &hay, &set) == .some(37)), in_big)?;
+        testing.expect_equal(count(.any, &hay, &set), @intFromBool(usize, in_big))?;
+        testing.expect_equal((find(.any, &hay, set[..4]) == .some(37)), in_small)?;
+        testing.expect_equal(find(.not_any, &hay, &.{ filler }), .some(37))?;
         // The filler is never in the set
-        testing.expect_equal(find(u8, .not_any, &hay, &set), .some(0))?;
-        testing.expect_equal(rfind(u8, .not_any, &hay, &set), .some(69))?;
+        testing.expect_equal(find(.not_any, &hay, &set), .some(0))?;
+        testing.expect_equal(rfind(.not_any, &hay, &set), .some(69))?;
     }
 }
 
 /// Returns the index of the last match of `needle` in `haystack`, or `none`.
 /// An empty `.sequence` matches at `haystack.len`.
 pub const rfind = fn(
-    comptime T: type,
-    comptime pattern: Pattern,
-    haystack: []T,
-    needle: Needle(T, pattern),
-): std.Option(usize) where T: std.cmp.PartialEquatable {
+    comptime pattern: Pattern = .scalar,
+    haystack: []auto,
+    needle: Needle(Elem(@TypeOf(haystack)), pattern),
+): std.Option(usize) where Elem(@TypeOf(haystack)): std.cmp.PartialEquatable {
+    const T = Elem(@TypeOf(haystack));
     return if comptime (pattern == .sequence) rfind_sequence(T, haystack, needle)
         else rfind_item(T, pattern, false, haystack, needle);
 };
 
 test rfind "with each pattern" {
-    testing.expect_equal(rfind(u8, .scalar, "abcabc", 'b'), .some(4))?;
-    testing.expect_equal(rfind(u8, .scalar, "abcabc", 'z'), .none)?;
-    testing.expect_equal(rfind(u8, .scalar, "", 'a'), .none)?;
+    testing.expect_equal(rfind("abcabc", 'b'), .some(4))?;
+    testing.expect_equal(rfind("abcabc", 'z'), .none)?;
+    testing.expect_equal(rfind("", 'a'), .none)?;
 
-    testing.expect_equal(rfind(u8, .any, "a,b c", ", "), .some(3))?;
-    testing.expect_equal(rfind(u8, .any, "abc", "xyz"), .none)?;
+    testing.expect_equal(rfind(.any, "a,b c", ", "), .some(3))?;
+    testing.expect_equal(rfind(.any, "abc", "xyz"), .none)?;
 
-    testing.expect_equal(rfind(u8, .not_any, "abc123", "123"), .some(2))?;
-    testing.expect_equal(rfind(u8, .not_any, "123abc", "123"), .some(5))?;
-    testing.expect_equal(rfind(u8, .not_any, "", "123"), .none)?;
+    testing.expect_equal(rfind(.not_any, "abc123", "123"), .some(2))?;
+    testing.expect_equal(rfind(.not_any, "123abc", "123"), .some(5))?;
+    testing.expect_equal(rfind(.not_any, "", "123"), .none)?;
 
-    testing.expect_equal(rfind(u8, .sequence, "one two three four five six", "six"), .some(24))?;
-    testing.expect_equal(rfind(u8, .sequence, "abcabc", "abc"), .some(3))?;
-    testing.expect_equal(rfind(u8, .sequence, "abc", "abc"), .some(0))?;
-    testing.expect_equal(rfind(u8, .sequence, "abc", "abcd"), .none)?;
-    testing.expect_equal(rfind(u8, .sequence, "abc", "x"), .none)?;
-    testing.expect_equal(rfind(u8, .sequence, "abc", ""), .some(3))?;
+    testing.expect_equal(rfind(.sequence, "one two three four five six", "six"), .some(24))?;
+    testing.expect_equal(rfind(.sequence, "abcabc", "abc"), .some(3))?;
+    testing.expect_equal(rfind(.sequence, "abc", "abc"), .some(0))?;
+    testing.expect_equal(rfind(.sequence, "abc", "abcd"), .none)?;
+    testing.expect_equal(rfind(.sequence, "abc", "x"), .none)?;
+    testing.expect_equal(rfind(.sequence, "abc", ""), .some(3))?;
 
     const values = [_]i32{ 3, -1, 7, -1 };
-    testing.expect_equal(rfind(i32, .scalar, &values, -1), .some(3))?;
+    testing.expect_equal(rfind(&values, -1), .some(3))?;
 }
 
 /// Returns true if `needle` matches anywhere in `haystack`.
 pub const contains = fn(
-    comptime T: type,
-    comptime pattern: Pattern,
-    haystack: []T,
-    needle: Needle(T, pattern),
-): bool where T: std.cmp.PartialEquatable {
-    return find(T, pattern, haystack, needle) != .none;
+    comptime pattern: Pattern = .scalar,
+    haystack: []auto,
+    needle: Needle(Elem(@TypeOf(haystack)), pattern),
+): bool where Elem(@TypeOf(haystack)): std.cmp.PartialEquatable {
+    return find(pattern, haystack, needle) != .none;
 };
 
 test contains {
-    testing.expect(contains(u8, .scalar, "abc", 'c'))?;
-    testing.expect(!contains(u8, .scalar, "abc", 'd'))?;
-    testing.expect(contains(u8, .sequence, "haystack", "st"))?;
-    testing.expect(!contains(u8, .sequence, "haystack", "ts"))?;
-    testing.expect(contains(u8, .any, "a b", " \t"))?;
+    testing.expect(contains("abc", 'c'))?;
+    testing.expect(!contains("abc", 'd'))?;
+    testing.expect(contains(.sequence, "haystack", "st"))?;
+    testing.expect(!contains(.sequence, "haystack", "ts"))?;
+    testing.expect(contains(.any, "a b", " \t"))?;
 }
 
 /// Counts matches of `needle` in `haystack`.
 /// For `.sequence`, matches are non-overlapping and `needle` must not be empty.
 pub const count = fn(
-    comptime T: type,
-    comptime pattern: Pattern,
-    haystack: []T,
-    needle: Needle(T, pattern),
-): usize where T: std.cmp.PartialEquatable {
+    comptime pattern: Pattern = .scalar,
+    haystack: []auto,
+    needle: Needle(Elem(@TypeOf(haystack)), pattern),
+): usize where Elem(@TypeOf(haystack)): std.cmp.PartialEquatable {
+    const T = Elem(@TypeOf(haystack));
     return count_up_to(T, pattern, haystack, needle, std.math.max_int(usize));
 };
 
 test count {
-    testing.expect_equal(count(u8, .sequence, "", "h"), 0)?;
-    testing.expect_equal(count(u8, .sequence, "h", "h"), 1)?;
-    testing.expect_equal(count(u8, .sequence, "hh", "h"), 2)?;
-    testing.expect_equal(count(u8, .sequence, "world!", "hello"), 0)?;
-    testing.expect_equal(count(u8, .sequence, "hello world!", "hello"), 1)?;
-    testing.expect_equal(count(u8, .sequence, "   abcabc   abc", "abc"), 3)?;
-    testing.expect_equal(count(u8, .sequence, "foo bar", "o bar"), 1)?;
-    testing.expect_equal(count(u8, .sequence, "foofoofoo", "foo"), 3)?;
-    testing.expect_equal(count(u8, .sequence, "fffffff", "ff"), 3)?;
-    testing.expect_equal(count(u8, .sequence, "owowowu", "owowu"), 1)?;
+    testing.expect_equal(count(.sequence, "", "h"), 0)?;
+    testing.expect_equal(count(.sequence, "h", "h"), 1)?;
+    testing.expect_equal(count(.sequence, "hh", "h"), 2)?;
+    testing.expect_equal(count(.sequence, "world!", "hello"), 0)?;
+    testing.expect_equal(count(.sequence, "hello world!", "hello"), 1)?;
+    testing.expect_equal(count(.sequence, "   abcabc   abc", "abc"), 3)?;
+    testing.expect_equal(count(.sequence, "foo bar", "o bar"), 1)?;
+    testing.expect_equal(count(.sequence, "foofoofoo", "foo"), 3)?;
+    testing.expect_equal(count(.sequence, "fffffff", "ff"), 3)?;
+    testing.expect_equal(count(.sequence, "owowowu", "owowu"), 1)?;
 
-    testing.expect_equal(count(u8, .scalar, "", 'h'), 0)?;
-    testing.expect_equal(count(u8, .scalar, "ahhb", 'h'), 2)?;
-    testing.expect_equal(count(u8, .scalar, "   abcabc   abc", 'b'), 3)?;
-    testing.expect_equal(count(u8, .any, "a,b;c", ",;"), 2)?;
-    testing.expect_equal(count(u8, .not_any, "a,b;c", ",;"), 3)?;
+    testing.expect_equal(count("", 'h'), 0)?;
+    testing.expect_equal(count("ahhb", 'h'), 2)?;
+    testing.expect_equal(count("   abcabc   abc", 'b'), 3)?;
+    testing.expect_equal(count(.any, "a,b;c", ",;"), 2)?;
+    testing.expect_equal(count(.not_any, "a,b;c", ",;"), 3)?;
 }
 
 /// Returns true if `needle` matches at least `minimum` times in `haystack`,
 /// using the same matching rules as `count`. Stops scanning once `minimum` is reached.
 pub const contains_at_least = fn(
-    comptime T: type,
-    comptime pattern: Pattern,
-    haystack: []T,
-    needle: Needle(T, pattern),
+    comptime pattern: Pattern = .scalar,
+    haystack: []auto,
+    needle: Needle(Elem(@TypeOf(haystack)), pattern),
     minimum: usize,
-): bool where T: std.cmp.PartialEquatable {
+): bool where Elem(@TypeOf(haystack)): std.cmp.PartialEquatable {
+    const T = Elem(@TypeOf(haystack));
     return minimum == 0 or count_up_to(T, pattern, haystack, needle, minimum) >= minimum;
 };
 
 test contains_at_least {
-    testing.expect(contains_at_least(u8, .sequence, "aa", "a", 0))?;
-    testing.expect(contains_at_least(u8, .sequence, "aa", "a", 2))?;
-    testing.expect(!contains_at_least(u8, .sequence, "aa", "a", 3))?;
-    testing.expect(contains_at_least(u8, .sequence, "radaradar", "radar", 1))?;
-    testing.expect(!contains_at_least(u8, .sequence, "radaradar", "radar", 2))?;
-    testing.expect(contains_at_least(u8, .sequence, "radarradaradarradar", "radar", 3))?;
-    testing.expect(!contains_at_least(u8, .sequence, "radarradaradarradar", "radar", 4))?;
+    testing.expect(contains_at_least(.sequence, "aa", "a", 0))?;
+    testing.expect(contains_at_least(.sequence, "aa", "a", 2))?;
+    testing.expect(!contains_at_least(.sequence, "aa", "a", 3))?;
+    testing.expect(contains_at_least(.sequence, "radaradar", "radar", 1))?;
+    testing.expect(!contains_at_least(.sequence, "radaradar", "radar", 2))?;
+    testing.expect(contains_at_least(.sequence, "radarradaradarradar", "radar", 3))?;
+    testing.expect(!contains_at_least(.sequence, "radarradaradarradar", "radar", 4))?;
 
-    testing.expect(contains_at_least(u8, .scalar, "adadda", 'd', 3))?;
-    testing.expect(!contains_at_least(u8, .scalar, "adadda", 'd', 4))?;
-    testing.expect(!contains_at_least(u8, .scalar, "", 'a', 1))?;
+    testing.expect(contains_at_least("adadda", 'd', 3))?;
+    testing.expect(!contains_at_least("adadda", 'd', 4))?;
+    testing.expect(!contains_at_least("", 'a', 1))?;
 }
 
 /// Returns `slice` with leading matches of `needle` removed.
-/// A `.sequence` is removed repeatedly as a whole: `trim_start(u8, .sequence, "ababc", "ab")` is
+/// A `.sequence` is removed repeatedly as a whole: `trim_start(.sequence, "ababc", "ab")` is
 /// `"c"`.
-pub const trim_start = fn(
-    comptime T: type,
-    comptime pattern: Pattern,
-    slice: []T,
-    needle: Needle(T, pattern),
-): []T where T: std.cmp.PartialEquatable {
+pub const trim_start = fn<'b>(
+    comptime pattern: Pattern = .scalar,
+    slice: []'b auto,
+    needle: Needle(Elem(@TypeOf(slice)), pattern),
+): []'b Elem(@TypeOf(slice)) where Elem(@TypeOf(slice)): std.cmp.PartialEquatable {
+    const T = Elem(@TypeOf(slice));
     if comptime (pattern == .sequence) {
         if (needle.len == 0) return slice;
         let mut rest = slice;
-        while (std.mem.starts_with(T, rest, needle)) {
+        while (std.mem.starts_with(rest, needle)) {
             rest = rest[needle.len..];
         }
         return rest;
@@ -366,16 +366,16 @@ pub const trim_start = fn(
 
 /// Returns `slice` with trailing matches of `needle` removed, using the same rules as
 /// `trim_start`.
-pub const trim_end = fn(
-    comptime T: type,
-    comptime pattern: Pattern,
-    slice: []T,
-    needle: Needle(T, pattern),
-): []T where T: std.cmp.PartialEquatable {
+pub const trim_end = fn<'b>(
+    comptime pattern: Pattern = .scalar,
+    slice: []'b auto,
+    needle: Needle(Elem(@TypeOf(slice)), pattern),
+): []'b Elem(@TypeOf(slice)) where Elem(@TypeOf(slice)): std.cmp.PartialEquatable {
+    const T = Elem(@TypeOf(slice));
     if comptime (pattern == .sequence) {
         if (needle.len == 0) return slice;
         let mut rest = slice;
-        while (std.mem.ends_with(T, rest, needle)) {
+        while (std.mem.ends_with(rest, needle)) {
             rest = rest[..rest.len - needle.len];
         }
         return rest;
@@ -388,33 +388,32 @@ pub const trim_end = fn(
 };
 
 /// Returns `slice` with both leading and trailing matches of `needle` removed.
-pub const trim = fn(
-    comptime T: type,
-    comptime pattern: Pattern,
-    slice: []T,
-    needle: Needle(T, pattern),
-): []T where T: std.cmp.PartialEquatable {
-    return trim_end(T, pattern, trim_start(T, pattern, slice, needle), needle);
+pub const trim = fn<'b>(
+    comptime pattern: Pattern = .scalar,
+    slice: []'b auto,
+    needle: Needle(Elem(@TypeOf(slice)), pattern),
+): []'b Elem(@TypeOf(slice)) where Elem(@TypeOf(slice)): std.cmp.PartialEquatable {
+    return trim_end(pattern, trim_start(pattern, slice, needle), needle);
 };
 
 test trim "with each pattern" {
-    testing.expect_equal(trim_start(u8, .any, " foo\n ", " \n"), "foo\n ")?;
-    testing.expect_equal(trim_end(u8, .any, " foo\n ", " \n"), " foo")?;
-    testing.expect_equal(trim(u8, .any, " foo\n ", " \n"), "foo")?;
-    testing.expect_equal(trim(u8, .any, " \t\r\n", " \t\r\n"), "")?;
-    testing.expect_equal(trim(u8, .any, "xxaxx", ""), "xxaxx")?;
-    testing.expect_equal(trim(u8, .any, "", " "), "")?;
+    testing.expect_equal(trim_start(.any, " foo\n ", " \n"), "foo\n ")?;
+    testing.expect_equal(trim_end(.any, " foo\n ", " \n"), " foo")?;
+    testing.expect_equal(trim(.any, " foo\n ", " \n"), "foo")?;
+    testing.expect_equal(trim(.any, " \t\r\n", " \t\r\n"), "")?;
+    testing.expect_equal(trim(.any, "xxaxx", ""), "xxaxx")?;
+    testing.expect_equal(trim(.any, "", " "), "")?;
 
-    testing.expect_equal(trim(u8, .scalar, "0012300", '0'), "123")?;
-    testing.expect_equal(trim_start(u8, .scalar, "000", '0'), "")?;
-    testing.expect_equal(trim_end(u8, .scalar, "000", '0'), "")?;
+    testing.expect_equal(trim("0012300", '0'), "123")?;
+    testing.expect_equal(trim_start("000", '0'), "")?;
+    testing.expect_equal(trim_end("000", '0'), "")?;
 
-    testing.expect_equal(trim(u8, .not_any, "--[x]--", "[]x"), "[x]")?;
+    testing.expect_equal(trim(.not_any, "--[x]--", "[]x"), "[x]")?;
 
-    testing.expect_equal(trim_start(u8, .sequence, "ababc", "ab"), "c")?;
-    testing.expect_equal(trim_end(u8, .sequence, "cabab", "ab"), "c")?;
-    testing.expect_equal(trim(u8, .sequence, "<><>x<>", "<>"), "x")?;
-    testing.expect_equal(trim(u8, .sequence, "abc", ""), "abc")?;
+    testing.expect_equal(trim_start(.sequence, "ababc", "ab"), "c")?;
+    testing.expect_equal(trim_end(.sequence, "cabab", "ab"), "c")?;
+    testing.expect_equal(trim(.sequence, "<><>x<>", "<>"), "x")?;
+    testing.expect_equal(trim(.sequence, "abc", ""), "abc")?;
 }
 
 /// Returns true if slices of `T` can be scanned with SIMD vectors (requires
@@ -792,7 +791,7 @@ const count_by = fn(
     at: usize,
     needle: []T,
 ): bool {
-    return eql(T, haystack[at + 1..][..needle.len - 2], needle[1..needle.len - 1]);
+    return eql(haystack[at + 1..][..needle.len - 2], needle[1..needle.len - 1]);
 };
 
 const find_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Option(usize) {
@@ -837,7 +836,7 @@ const find_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Opti
     }
 
     while (i < starts) : (i += 1) {
-        if (eql(T, haystack[i..][..needle.len], needle)) return .some(i);
+        if (eql(haystack[i..][..needle.len], needle)) return .some(i);
     }
     return .none;
 };
@@ -886,7 +885,7 @@ const rfind_sequence = fn(comptime T: type, haystack: []T, needle: []T): std.Opt
 
     while (end != 0) {
         end -= 1;
-        if (eql(T, haystack[end..][..needle.len], needle)) return .some(end);
+        if (eql(haystack[end..][..needle.len], needle)) return .some(end);
     }
     return .none;
 };

@@ -298,7 +298,7 @@ test total_cmp "orders every float, NaNs included" {
 }
 
 /// Returns a less-than comparator for sorting floats by IEEE 754 total order,
-/// e.g. `std.sort.pdq(f64, items, std.math.total_order(f64))`.
+/// e.g. `std.sort.pdq(items, std.math.total_order(f64))`.
 pub const total_order = fn(comptime T: type): fn(lhs: &T, rhs: &T): bool {
     return fn(lhs: &T, rhs: &T): bool {
         return total_cmp(*lhs, *rhs) == .lt;
@@ -309,7 +309,7 @@ test total_order "sorts floats with NaNs" {
     let zero: f32 = 0.0;
     let not_a_number = zero / zero;
     let mut items = [_]f32{ 3.0, not_a_number, -1.0, 0.0, -0.0 };
-    std.sort.pdq(f32, items[..], total_order(f32));
+    std.sort.pdq(items[..], total_order(f32));
     testing.expect(items[0] == -1.0 and items[3] == 3.0)?;
     testing.expect(total_cmp(items[1], -0.0) == .eq and total_cmp(items[2], 0.0) == .eq)?;
     testing.expect_not_equal(items[4], items[4])?;
@@ -487,25 +487,28 @@ test IntFittingRange {
 
 /// Returns the nearest power of two less than or equal to `value`, or
 /// zero if `value` is less than or equal to zero.
-pub const floor_power_of_two = fn(comptime T: type, value: T): T where (std.meta.is_int(T)) {
+pub const floor_power_of_two = fn(
+    value: auto,
+): @TypeOf(value) where (std.meta.is_int(@TypeOf(value))) {
+    const T = @TypeOf(value);
     const uT = @Int(.unsigned, std.meta.bits_of(T));
     if (value <= 0) return 0;
     return @as(T, 1) << log2_int(uT, @intCast(value));
 };
 
 @[testing] const test_floor_power_of_two = fn(): testing.Check {
-    testing.expect_equal(floor_power_of_two(u32, 63), 32)?;
-    testing.expect_equal(floor_power_of_two(u32, 64), 64)?;
-    testing.expect_equal(floor_power_of_two(u32, 65), 64)?;
-    testing.expect_equal(floor_power_of_two(u32, 0), 0)?;
-    testing.expect_equal(floor_power_of_two(u4, 7), 4)?;
-    testing.expect_equal(floor_power_of_two(u4, 8), 8)?;
-    testing.expect_equal(floor_power_of_two(u4, 9), 8)?;
-    testing.expect_equal(floor_power_of_two(u4, 0), 0)?;
-    testing.expect_equal(floor_power_of_two(i4, 7), 4)?;
-    testing.expect_equal(floor_power_of_two(i4, -8), 0)?;
-    testing.expect_equal(floor_power_of_two(i4, -1), 0)?;
-    testing.expect_equal(floor_power_of_two(i4, 0), 0)?;
+    testing.expect_equal(floor_power_of_two(63u32), 32)?;
+    testing.expect_equal(floor_power_of_two(64u32), 64)?;
+    testing.expect_equal(floor_power_of_two(65u32), 64)?;
+    testing.expect_equal(floor_power_of_two(0u32), 0)?;
+    testing.expect_equal(floor_power_of_two(7u4), 4)?;
+    testing.expect_equal(floor_power_of_two(8u4), 8)?;
+    testing.expect_equal(floor_power_of_two(9u4), 8)?;
+    testing.expect_equal(floor_power_of_two(0u4), 0)?;
+    testing.expect_equal(floor_power_of_two(7i4), 4)?;
+    testing.expect_equal(floor_power_of_two(-8i4), 0)?;
+    testing.expect_equal(floor_power_of_two(-1i4), 0)?;
+    testing.expect_equal(floor_power_of_two(0i4), 0)?;
     return .ok;
 };
 
@@ -518,9 +521,9 @@ test floor_power_of_two {
 /// Only unsigned integers can be used. Zero is not an allowed input.
 /// Result is a type with 1 more bit than the input type.
 pub const ceil_power_of_two_promote = fn(
-    comptime T: type,
-    value: T,
-): @Int(.unsigned, std.meta.bits_of(T) + 1) {
+    value: auto,
+): @Int(.unsigned, std.meta.bits_of(@TypeOf(value)) + 1) {
+    const T = @TypeOf(value);
     comptime @assert(!std.meta.is_signed(T));
     @assert(value != 0);
     const bits = std.meta.bits_of(T);
@@ -528,15 +531,15 @@ pub const ceil_power_of_two_promote = fn(
 };
 
 @[testing] const test_ceil_power_of_two_promote = fn(): testing.Check {
-    testing.expect_equal(ceil_power_of_two_promote(u32, 1), 1u33)?;
-    testing.expect_equal(ceil_power_of_two_promote(u32, 2), 2u33)?;
-    testing.expect_equal(ceil_power_of_two_promote(u32, 63), 64u33)?;
-    testing.expect_equal(ceil_power_of_two_promote(u32, 64), 64u33)?;
-    testing.expect_equal(ceil_power_of_two_promote(u32, 65), 128u33)?;
-    testing.expect_equal(ceil_power_of_two_promote(u5, 7), 8u6)?;
-    testing.expect_equal(ceil_power_of_two_promote(u5, 8), 8u6)?;
-    testing.expect_equal(ceil_power_of_two_promote(u5, 9), 16u6)?;
-    testing.expect_equal(ceil_power_of_two_promote(u4, 9), 16u5)?;
+    testing.expect_equal(ceil_power_of_two_promote(1u32), 1u33)?;
+    testing.expect_equal(ceil_power_of_two_promote(2u32), 2u33)?;
+    testing.expect_equal(ceil_power_of_two_promote(63u32), 64u33)?;
+    testing.expect_equal(ceil_power_of_two_promote(64u32), 64u33)?;
+    testing.expect_equal(ceil_power_of_two_promote(65u32), 128u33)?;
+    testing.expect_equal(ceil_power_of_two_promote(7u5), 8u6)?;
+    testing.expect_equal(ceil_power_of_two_promote(8u5), 8u6)?;
+    testing.expect_equal(ceil_power_of_two_promote(9u5), 16u6)?;
+    testing.expect_equal(ceil_power_of_two_promote(9u4), 16u5)?;
     return .ok;
 };
 
@@ -549,22 +552,23 @@ test ceil_power_of_two_promote {
 /// Only unsigned integers can be used. Zero is not an allowed input.
 /// Returns `.none` if the result does not fit in `T`.
 pub const ceil_power_of_two = fn(
-    comptime T: type,
-    value: T,
-): std.Option(T) where (std.meta.is_int(T) and !std.meta.is_signed(T)) {
-    return T.try_from(ceil_power_of_two_promote(T, value)).ok_value();
+    value: auto,
+): std.Option(@TypeOf(
+    value,
+)) where (std.meta.is_int(@TypeOf(value)) and !std.meta.is_signed(@TypeOf(value))) {
+    return @TypeOf(value).try_from(ceil_power_of_two_promote(value)).ok_value();
 };
 
 @[testing] const test_ceil_power_of_two = fn(): testing.Check {
-    testing.expect_equal(ceil_power_of_two(u32, 1), .some(1u32))?;
-    testing.expect_equal(ceil_power_of_two(u32, 2), .some(2u32))?;
-    testing.expect_equal(ceil_power_of_two(u32, 63), .some(64u32))?;
-    testing.expect_equal(ceil_power_of_two(u32, 64), .some(64u32))?;
-    testing.expect_equal(ceil_power_of_two(u32, 65), .some(128u32))?;
-    testing.expect_equal(ceil_power_of_two(u5, 7), .some(8u5))?;
-    testing.expect_equal(ceil_power_of_two(u5, 8), .some(8u5))?;
-    testing.expect_equal(ceil_power_of_two(u5, 9), .some(16u5))?;
-    testing.expect_equal(ceil_power_of_two(u4, 9), .none)?;
+    testing.expect_equal(ceil_power_of_two(1u32), .some(1u32))?;
+    testing.expect_equal(ceil_power_of_two(2u32), .some(2u32))?;
+    testing.expect_equal(ceil_power_of_two(63u32), .some(64u32))?;
+    testing.expect_equal(ceil_power_of_two(64u32), .some(64u32))?;
+    testing.expect_equal(ceil_power_of_two(65u32), .some(128u32))?;
+    testing.expect_equal(ceil_power_of_two(7u5), .some(8u5))?;
+    testing.expect_equal(ceil_power_of_two(8u5), .some(8u5))?;
+    testing.expect_equal(ceil_power_of_two(9u5), .some(16u5))?;
+    testing.expect_equal(ceil_power_of_two(9u4), .none)?;
     return .ok;
 };
 

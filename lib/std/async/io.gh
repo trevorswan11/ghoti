@@ -233,7 +233,7 @@ pub const BufferedReader = fn<'io>(comptime R: type): type where R: Reader {
             while (len < out.len and self.fill().await?) {
                 let held = self.buffered();
                 let room = @min(held.len, out.len - len);
-                let found = std.mem.find(u8, .scalar, held[..room], delimiter);
+                let found = std.mem.find(held[..room], delimiter);
                 let taken = if (found) |at| at + 1 else room;
                 @memcpy(out[len..len + taken], held[..taken]);
                 self.start += taken;

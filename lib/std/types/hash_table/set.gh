@@ -507,7 +507,7 @@ pub const HashSet = fn(
 @[testing] const expect_yields = fn(it: &mut auto, expected: []i32): testing.Check {
     let mut seen: usize = 0;
     for (it) |value| {
-        testing.expect(std.mem.contains(i32, .scalar, expected, value))?;
+        testing.expect(std.mem.contains(expected, value))?;
         seen += 1;
     }
     testing.expect_equal(seen, expected.len)?;
@@ -774,7 +774,7 @@ test HashSet "releases a value it was given and doesn't keep" {
 
 @[testing] impl std.cmp.PartialEquatable for Text {
     pub const eq = fn(&self, other: &Text): bool {
-        return std.mem.eql(u8, self.bytes.items, other.bytes.items);
+        return std.mem.eql(self.bytes.items, other.bytes.items);
     };
 }
 
@@ -829,7 +829,7 @@ test HashSet "void makes at most one value" {
 @[testing] const Owned = HashSet(std.Box([]u8));
 
 @[testing] const own = fn(s: []u8): Result(std.Box([]u8), AllocError) {
-    return testing.allocator.dupe(u8, s);
+    return testing.allocator.dupe(s);
 };
 
 test HashSet "owned values: insert, replace and take" {

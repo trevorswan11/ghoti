@@ -15,7 +15,7 @@ templ SyntaxComptimeAllocationPage() {
             if (i % p == 0) break;
         } else list.push(i)!;
     }
-    return list.into_box()!.into_owned_slice();
+    return list.into_owned_slice()!;
 };
 
 const primes: []u32 = primes_below(std.heap.comptime_allocator, 1000);

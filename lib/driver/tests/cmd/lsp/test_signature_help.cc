@@ -103,12 +103,12 @@ TEST_CASE("signature help shows a generic function as written, marking the argum
 TEST_CASE("signature help follows a path through std") {
     const auto help = help_at("import std;\n"
                               "pub const main = fn(): i32 {\n"
-                              "    return if (std.mem.eql(u8, \"a\", \n",
-                              {2, 35});
+                              "    return if (std.mem.eql(\"a\", \n",
+                              {2, 31});
     INFO(help.dump());
     REQUIRE(help.is_object());
-    CHECK(help["signatures"][0]["label"] == "eql(comptime T: type, a: []T, b: []T): bool");
-    CHECK(active_parameter(help) == "b: []T");
+    CHECK(help["signatures"][0]["label"] == "eql(a: []auto, b: []std.meta.Elem(@TypeOf(a))): bool");
+    CHECK(active_parameter(help) == "b: []std.meta.Elem(@TypeOf(a))");
 }
 
 TEST_CASE("signature help reads an analyzed callable's type when the path names no declaration") {

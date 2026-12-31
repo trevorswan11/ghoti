@@ -82,13 +82,13 @@
 
     // 8. Dupe slice
     let original = [_]i32{ 10, 20, 30, 40, 50 };
-    let dup = testing.expect_ok(allocator.dupe(i32, original[..]))?;
+    let dup = testing.expect_ok(allocator.dupe(original[..]))?;
     testing.expect_not_equal(@intFromPtr(dup.items.ptr), @intFromPtr(^original))?;
     testing.expect_equal(dup.items, original[..])?;
 
     // 9. DupeZ null-terminated slice
     let text: []u8 = "ghoti-allocator";
-    let z = testing.expect_ok(allocator.dupeZ(u8, text))?;
+    let z = testing.expect_ok(allocator.dupeZ(text))?;
     testing.expect_equal(z.items, text)?;
     testing.expect_equal(z.items.ptr[text.len], 0)?;
 
@@ -160,7 +160,7 @@
     // 9. dupeZ with slice of max_int(usize) length overflows len + 1
     let fake_huge_slice: []u8 = @sliceFromPtr(@ptrFromInt(^u8, 1), max_int(usize));
     testing.expect_equal(
-        allocator.dupeZ(u8, fake_huge_slice).err_value(),
+        allocator.dupeZ(fake_huge_slice).err_value(),
         .some(.out_of_memory),
     )?;
     return .ok;
