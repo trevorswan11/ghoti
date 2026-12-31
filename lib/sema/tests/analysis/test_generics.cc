@@ -567,4 +567,22 @@ TEST_CASE("A bound that starts with a string literal is read like any other") {
                           sema::error::TYPE_USED_AS_VALUE));
 }
 
+TEST_CASE("A `where` clause that calls its own function without end says so") {
+    const auto item{GENERATE(as<std::string_view>{}, "u(T, n)", "u(T, n + 1)", "u([n]T, n)")};
+    CAPTURE(item);
+    CHECK(helpers::raised(
+        fmt::format("const u = fn(comptime T: type, comptime n: usize): bool where ({}) {{ "
+                    "return true; }};\npub const main = fn(): i32 {{ return if (u(i32, 1)) 1 else "
+                    "0; }};\n",
+                    item),
+        sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED));
+}
+
+TEST_CASE("A type passed on through a run-time pack isn't known") {
+    CHECK(helpers::raised("const outer = fn(rest...): i32 { return fn(xs...): i32 { _ = "
+                          "xs.len; return 1; }(rest...); };\n"
+                          "pub const main = fn(): i32 { return outer(i32); };\n",
+                          sema::error::COMPILE_TIME_ONLY_VALUE));
+}
+
 } // namespace ghoti::tests

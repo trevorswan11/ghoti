@@ -160,4 +160,14 @@ TEST_CASE("Lanes with no bits take no bitwise operator") {
                           sema::error::OPERATOR_TYPE_MISMATCH));
 }
 
+TEST_CASE("A `@splat` too long to write out is filled where it runs") {
+    CHECK(helpers::raised("let mut all: [4294967296]u8 = @splat(0);\n"
+                          "pub const f = fn(): u8 { return all[0]; };\n",
+                          sema::error::COMPTIME_EVALUATION_FAILED));
+    CHECK(helpers::analyze_accepted("pub const f = fn(): u8 { let all: [4294967296]u8 = @splat(0); "
+                                    "return all[0]; };\n")
+              .warnings()
+              .empty());
+}
+
 } // namespace ghoti::tests

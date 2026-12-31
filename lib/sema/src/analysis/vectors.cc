@@ -61,6 +61,13 @@ auto vectors::lanes_of(const operand& op, const types::element_count& len)
     return lanes;
 }
 
+namespace {
+
+// The longest array whose `@splat` is written out element by element at compile time
+constexpr u64 MAX_KNOWN_SPLAT{u64{1} << 24};
+
+} // namespace
+
 auto vectors::splat(const operand& scalar, types::type& vector, const source& src)
     -> result<operand> {
     const auto& vec{*types::vector_of(vector)};
@@ -83,9 +90,22 @@ auto vectors::splat_array(const operand& scalar, types::type& array, const sourc
     const auto& arr{array.get_data().as<types::array>()};
     auto&       elem{arr.underlying};
     const auto  value{TRY(a_.coerce_to(scalar, elem, src, {.what = use_site::kind::STORE}))};
-    if (const auto known{a_.comptime_value(value)}) {
-        const auto len{arr.len.known()};
+    const auto  len{arr.len.known()};
+    // A large one is filled where it runs, as with a value only known there
+    const bool large{len && *len > MAX_KNOWN_SPLAT};
+    const bool runs{a_.gir_fn_ && !a_.is_comptime()};
+    if (const auto known{a_.comptime_value(value)}; known && !(large && runs)) {
         if (!len) { return operand{a_.comp_.constants().intern(ip::undefined_value{}, array)}; }
+        if (large) {
+            return a_.comp_.report(
+                a_.u_,
+                src,
+                sema::error::COMPTIME_EVALUATION_FAILED,
+                fmt::format("`@splat` of {} elements is too many to know at compile time, where "
+                            "{} is the most; fill it when the program runs",
+                            *len,
+                            MAX_KNOWN_SPLAT));
+        }
         return operand{a_.comp_.constants().intern(
             ip::aggregate_value{std::vector<stdx::option<ip::index>>(*len, *known)}, array)};
     }

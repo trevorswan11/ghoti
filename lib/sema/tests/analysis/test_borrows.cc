@@ -323,4 +323,17 @@ TEST_CASE("What a copy writes through a slice of a slice is in the first one too
                                 copy)));
 }
 
+TEST_CASE("A generic that calls itself with a longer type each time is stopped early") {
+    const auto grow{GENERATE(as<std::string_view>{},
+                             "step(&mut g);",
+                             "let mut h = .{ g }; step(&mut h);",
+                             "let mut h = [_]@TypeOf(g){ g }; step(&mut h);")};
+    CAPTURE(grow);
+    CHECK(helpers::raised(fmt::format("const step = fn(g: &mut auto): void {{ {} }};\n"
+                                      "pub const main = fn(): i32 {{ let mut g = 1i32; "
+                                      "step(&mut g); return g; }};\n",
+                                      grow),
+                          sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED));
+}
+
 } // namespace ghoti::tests

@@ -457,6 +457,8 @@ struct crossing_call {
     gsl::not_null<const unit*>     u;
     source                         src;
     std::vector<place>             given;
+    // How many of the crossings found in `called` the caller already has
+    usize seen{0};
 };
 
 // One `@[...]` entry with the operands of its arguments

@@ -2884,3 +2884,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A generic method written in an impl takes the defaults that its interface gives the parameters, and an `auto` parameter with a default leaves the ones after it to the result
 - Fixed: shifts and bitwise operators on vectors of floats crashed the compiler or were accepted. They are errors
 - Fixed: `ghoti analyze` crashed on some files that don't parse, on a parameter type that calls its own function without end, and on a bound that starts with a string literal
+- A tuple or a pack can be spread into a closure, as in `c(args...)`, and a generic closure can be held in a field
+- Fixed: the compiler ran without end on a `where` clause that calls its own function, on a generic that calls itself with a longer type each time, and on `@splat` into a global array of billions of elements
+- Fixed: the language server crashed on an `async fn` whose frame holds a struct that failed to resolve

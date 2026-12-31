@@ -688,10 +688,13 @@ auto settle_crossings(compilation& c) -> void {
     }};
     for (bool grew{true}; grew;) {
         grew = false;
-        for (const auto& call : calls) {
+        for (auto& call : calls) {
             const auto found{c.borrows_of(*call.called)};
-            if (!found) { continue; }
-            const auto crossings{found->crossings};
+            if (!found || call.seen >= found->crossings.size()) { continue; }
+            const std::vector<body_borrows::crossing> crossings{
+                found->crossings.begin() + static_cast<isize>(call.seen), found->crossings.end()};
+            // A caller still being read takes them once it is done
+            if (!call.caller || c.borrows_of(*call.caller)) { call.seen += crossings.size(); }
             for (const auto& [read, changed] : crossings) {
                 const auto theirs{places(call, changed)};
                 for (const auto& x : places(call, read)) {
@@ -751,7 +754,12 @@ class borrow_check {
             note_lent();
         }
         own_borrows_.apart = apart_.has_value();
-        if (a_.fn_) { a_.comp_.set_borrows(*a_.fn_, std::move(own_borrows_)); }
+        if (a_.fn_) {
+            a_.comp_.set_borrows(*a_.fn_, std::move(own_borrows_));
+            for (auto& call : a_.comp_.crossing_calls()) {
+                if (call.called.get() == a_.fn_.get()) { call.seen = 0; }
+            }
+        }
         if (!apart_) { settle_crossings(a_.comp_); }
     }
 

@@ -382,6 +382,8 @@ auto instance_key_hash::operator()(const instance_key& key) const noexcept -> u6
 
 auto comp::generics::holds_auto(const types::type& t) -> bool {
     if (t.get_kind() == types::type_kind::AUTO) { return true; }
+    // A generic function's own type is one type, whatever its calls make of its parameters
+    if (t.is_generic_value()) { return false; }
     const auto& data{t.get_data()};
     if (const auto arr{data.as_opt<types::array>()}) {
         return arr->len.is_any() || holds_auto(arr->underlying);
@@ -653,6 +655,28 @@ auto analyzer::settle_inferred(const operand& value, const source& src) -> resul
     return comp_.infer_return(*item->fn, u_, src);
 }
 
+namespace {
+
+// How deep the types a generic calls itself with may nest, where each call makes a longer one
+constexpr usize MAX_GROWN_TYPE{64};
+
+// Whether `type` nests references, tuples and lists more than `depth` deep
+[[nodiscard]] auto nests_past(const types::type& type, usize depth) -> bool {
+    if (depth == 0) { return true; }
+    const auto& data{type.get_data()};
+    if (const auto pointee{types::pointee_of(type)}) { return nests_past(*pointee, depth - 1); }
+    if (const auto s{data.as_opt<types::slice>()}) { return nests_past(s->underlying, depth - 1); }
+    if (const auto a{data.as_opt<types::array>()}) { return nests_past(a->underlying, depth - 1); }
+    if (const auto tuple{types::tuple_of(type)}) {
+        return std::ranges::any_of(tuple->fields, [&](const auto& field) {
+            return field && nests_past(*field, depth - 1);
+        });
+    }
+    return false;
+}
+
+} // namespace
+
 auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) -> result<void> {
     if (!made.made_at) {
         made.made_at.emplace(instance_use{
@@ -683,7 +707,11 @@ auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) ->
     }
 
     // Unbounded instantiation (like `f(n)` calling `f(n + 1)`) never halts if reused at limit
-    if (made.made_depth > comp_.limits().recursion) {
+    const bool grown{made.made_depth > MAX_GROWN_TYPE &&
+                     std::ranges::any_of(made.params, [](const auto param) {
+                         return nests_past(*param, MAX_GROWN_TYPE);
+                     })};
+    if (grown || made.made_depth > comp_.limits().recursion) {
         if (made.depth_reported) { return stdx::err{stop::POISON}; }
         const bool reporting{!comp_.speculating()};
         if (!made.sealed) { made.depth_reported = reporting; }
@@ -695,7 +723,7 @@ auto analyzer::note_made_at(generic_fn& g, instance& made, const source& src) ->
                                         "instances, each made by the last; give the recursion "
                                         "an end that doesn't make a new instance",
                                         made.source_name,
-                                        comp_.limits().recursion));
+                                        grown ? MAX_GROWN_TYPE : comp_.limits().recursion));
     }
     return {};
 }
@@ -917,16 +945,21 @@ auto analyzer::default_type(gsl::span<const inst_id> type_body,
 
 auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const source& src)
     -> result<generic_binding> {
-    if (comp_.binding_depth() >= MAX_BINDING_DEPTH) {
-        return comp_.report(u_,
-                            src,
-                            sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
-                            fmt::format("The type of a parameter of '{}' makes calls that need "
-                                        "their own parameters' types, without end",
-                                        generic_source_name(g)));
+    // Once too deep, each call on the way back gives up as well, where it would try again
+    comp_.binding_overflowed() |= comp_.binding_depth() >= MAX_BINDING_DEPTH;
+    if (comp_.binding_overflowed()) {
+        return comp_.report(
+            u_,
+            src,
+            sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
+            fmt::format("Calling '{}' needs calls that its parameters' types or its "
+                        "`where` clause make, without end",
+                        generic_source_name(g)));
     }
     ++comp_.binding_depth();
-    const auto unbound{gsl::finally([&] { --comp_.binding_depth(); })};
+    const auto unbound{gsl::finally([&] {
+        if (--comp_.binding_depth() == 0) { comp_.binding_overflowed() = false; }
+    })};
 
     const auto&   m{*g.owner->uir};
     record_reader rec{m, m.data_of(g.func).pl.extra};

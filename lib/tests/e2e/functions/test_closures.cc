@@ -617,4 +617,51 @@ TEST_CASE("A call through a reference changes what the closure captured, at comp
     )") == 70);
 }
 
+TEST_CASE("A tuple or a pack is spread into a closure, however that is reached") {
+    CHECK(helpers::compile_and_run(R"(
+        const Holds = fn(comptime F: type): type { return struct { f: F }; };
+        const via = fn(f: auto, args: auto...): i32 { return f(args...); };
+        const sums = fn(k: i32): i32 {
+            let t = .{ 3i32, 4i32 };
+            let one = .{2i32};
+            let plain = fn(a: i32, b: i32): i32 |k| { return a + b + k; };
+            let any = fn(a: auto, b: auto): i32 |k| { return a + b + k; };
+            let g = &plain;
+            let ga = &any;
+            let h: Holds(@TypeOf(plain)) = .{ .f = plain };
+            return plain(t...) + any(t...) + ga(t...) - 8 + g(t...) + h.f(t...) + h.f(1, one...);
+        };
+        pub const main = fn(): i32 {
+            let k = 1i32;
+            let plain = fn(a: i32, b: i32): i32 |k| { return a + b + k; };
+            let mut n = 0i32;
+            let add = fn(a: i32, b: i32): void |&mut n| { n += a * b; };
+            let pair = .{ 2i32, 5i32 };
+            add(pair...);
+            add(1, 1);
+            if (n != 11) { return 1; }
+            return sums(1) + via(plain, 3i32, 4i32) + via(&plain, 3i32, 4i32);
+        };
+    )") == 52);
+}
+
+TEST_CASE("A generic closure is held in a field, and called from there") {
+    CHECK(helpers::compile_and_run(R"(
+        const Holds = fn(comptime F: type): type { return struct { f: F, n: i32 }; };
+        pub const main = fn(): i32 {
+            let k = 1i32;
+            let mut total = 0i32;
+            let plus = fn(a: auto): i32 |k| { return @as(i32, @intCast(a)) + k; };
+            let add = fn(a: auto): void |&mut total| { total += @as(i32, @intCast(a)); };
+            let twice = fn(a: auto): i32 { return @as(i32, @intCast(a)) * 2; };
+            let p: Holds(@TypeOf(plus)) = .{ .f = plus, .n = 1 };
+            let a: Holds(@TypeOf(add)) = .{ .f = add, .n = 2 };
+            let t: Holds(@TypeOf(twice)) = .{ .f = twice, .n = 3 };
+            a.f(4u8);
+            a.f(5i64);
+            return p.f(5i32) + p.f(6u8) + t.f(7u16) + total + p.n + a.n + t.n;
+        };
+    )") == 42);
+}
+
 } // namespace ghoti::tests

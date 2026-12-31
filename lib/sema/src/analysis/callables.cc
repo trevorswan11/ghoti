@@ -1173,19 +1173,36 @@ auto callables::call_closure(const operand&       callee,
                              instance&            body,
                              gsl::span<const ref> args,
                              const source&        src) -> result<operand> {
+    return call_environment(callee, body, args.size(), src, [&](usize i, const auto& site) {
+        return calls{a_}.argument_for(*body.params[i], args[i], site, src);
+    });
+}
+
+auto callables::call_closure(const operand&            callee,
+                             instance&                 body,
+                             gsl::span<const call_arg> args,
+                             const source&             src) -> result<operand> {
+    return call_environment(callee, body, args.size(), src, [&](usize i, const auto&) {
+        return result<operand>{args[i].value};
+    });
+}
+
+template <typename Give>
+auto callables::call_environment(
+    const operand& callee, instance& body, usize count, const source& src, const Give& give)
+    -> result<operand> {
     TRY(a_.require_runtime(src));
     const bool hidden{std::exchange(a_.defaults_hidden_, false)};
-    if (!hidden && args.size() < body.params.size()) {
+    if (!hidden && count < body.params.size()) {
         if (const auto helper{
-                TRY(comp::default_args{a_.comp_}.helper_for(body, args.size(), a_.u_, src))}) {
-            return call_closure(callee, *helper, args, src);
+                TRY(comp::default_args{a_.comp_}.helper_for(body, count, a_.u_, src))}) {
+            return call_environment(callee, *helper, count, src, give);
         }
     }
-    if (args.size() != body.params.size()) {
-        auto count{counted_arguments(*body.owner->uir, body.func)};
-        if (hidden) { count.least = count.most; }
-        return a_.comp_.report(
-            a_.u_, src, sema::error::ARITY_MISMATCH, wrong_count(count, args.size()));
+    if (count != body.params.size()) {
+        auto takes{counted_arguments(*body.owner->uir, body.func)};
+        if (hidden) { takes.least = takes.most; }
+        return a_.comp_.report(a_.u_, src, sema::error::ARITY_MISMATCH, wrong_count(takes, count));
     }
 
     if (a_.calling_) { a_.callees_.insert_or_assign(*a_.calling_, &body); }
@@ -1195,11 +1212,11 @@ auto callables::call_closure(const operand&       callee,
     auto        env{TRY(closure_address(callee, src))};
     env.type.emplace(*impl.params[0]);
     std::vector<gir::value> values{env};
-    for (usize i{0}; i < args.size(); ++i) {
+    for (usize i{0}; i < count; ++i) {
         const use_site site{.what      = use_site::kind::ARGUMENT,
                             .arg_index = i + 1,
                             .callee    = a_.comp_.callee_name(body)};
-        const auto     given{TRY(calls{a_}.argument_for(*body.params[i], args[i], site, src))};
+        const auto     given{TRY(give(i, site))};
         const auto     coerced{TRY(a_.coerce_to(given, *body.params[i], src, site))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
