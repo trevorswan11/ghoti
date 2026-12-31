@@ -127,16 +127,17 @@ TEST_CASE("Two module-level types that use one blanket impl get methods of their
 }
 
 TEST_CASE("A move-only value isn't copied out of a reference given in its place (#1809)") {
-    const std::string_view use{GENERATE("let x: Own = r; _ = x;",
-                                        "l = r;",
-                                        "let q = &mut l; q = r;",
-                                        "let q = &mut l; *q = r;",
-                                        "eat(r);",
-                                        "_ = give(r);",
-                                        "let h: Hold = .{ .own = r }; _ = h;",
-                                        "let mut h: Hold = .{ .own = .{ .n = 1 } }; h.own = r;",
-                                        "let xs = [_]Own{ r }; _ = xs;",
-                                        "let mut f: Far = .{ .own = &mut l }; f.set(r);")};
+    const std::string_view use{
+        GENERATE("let x: Own = r; _ = x;",
+                 "l = r;",
+                 "let q = &mut l; q = r;",
+                 "let q = &mut l; *q = r;",
+                 "eat(r);",
+                 "const give = fn(x: &mut Own): Own { return x; }; _ = give(r);",
+                 "let h: Hold = .{ .own = r }; _ = h;",
+                 "let mut h: Hold = .{ .own = .{ .n = 1 } }; h.own = r;",
+                 "let xs = [_]Own{ r }; _ = xs;",
+                 "let mut f: Far = .{ .own = &mut l }; f.set(r);")};
     CAPTURE(use);
     const auto program{[&](std::string_view mark) {
         return fmt::format(R"(
@@ -145,7 +146,6 @@ TEST_CASE("A move-only value isn't copied out of a reference given in its place 
             const Far = struct<'r> {{ own: &'r mut Own,
                 const set = fn(&mut self, to: &mut Own): void {{ self.own = to; }}; }};
             const eat = fn(x: Own): void {{ _ = x; }};
-            const give = fn(x: &mut Own): Own {{ return x; }};
             pub const main = fn(): i32 {{
                 let mut l: Own = .{{ .n = 1 }}; let mut m: Own = .{{ .n = 2 }}; let r = &mut m;
                 _ = &mut l; {} return 7;
@@ -155,8 +155,43 @@ TEST_CASE("A move-only value isn't copied out of a reference given in its place 
                            use);
     }};
     CHECK(helpers::raised(program("@[move_only]"), sema::error::MOVE_ONLY_COPY));
+    // Nor in what is only asked about, though what never runs copies nothing
+    const auto asked{[&](std::string_view what) {
+        return helpers::compile_and_run(fmt::format(R"(
+            @[move_only] const Own = struct {{ n: i32 }};
+            const eat = fn(x: Own): i32 {{ return x.n; }};
+            pub const main = fn(): i32 {{
+                let mut m: Own = .{{ .n = 2 }}; let r = &mut m; _ = r.n;
+                return if ({}) 1 else 0;
+            }};
+        )",
+                                                    what));
+    }};
+    CHECK(asked("@compiles({ let x: Own = r; _ = x; })") == 0);
+    CHECK(asked("@compiles({ let x = &r.n; _ = x; })") == 1);
+    CHECK(asked("@TypeOf(eat(r)) == i32") == 1);
     // Any other is copied as ever
     CHECK(helpers::compile_and_run(program("")) == 7);
+}
+
+TEST_CASE("A copy out of a reference is found whatever another turn of an `unroll` copied") {
+    const auto with{[](std::string_view given) {
+        return fmt::format(R"(
+            @[move_only] const Own = struct {{ n: i32 }};
+            const each = fn(rest...): void {{
+                unroll for (rest) |r| {{ let x: std_child(@TypeOf(r)) = r; _ = x; }}
+            }};
+            const std_child = fn(comptime T: type): type {{ return @typeInfo(T).reference.child; }};
+            pub const main = fn(): i32 {{
+                let mut n: i32 = 1; let mut o: Own = .{{ .n = 2 }}; _ = &mut n; _ = &mut o;
+                each({}); return 7;
+            }};
+        )",
+                           given);
+    }};
+    CHECK(helpers::raised(with("&mut n, &mut o"), sema::error::MOVE_ONLY_COPY));
+    CHECK(helpers::raised(with("&mut o, &mut n"), sema::error::MOVE_ONLY_COPY));
+    CHECK(helpers::compile_and_run(with("&mut n, &mut n")) == 7);
 }
 
 } // namespace ghoti::tests

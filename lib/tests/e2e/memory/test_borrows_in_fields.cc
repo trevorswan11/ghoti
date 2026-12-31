@@ -177,6 +177,8 @@ constexpr std::string_view MORE{R"(
         pub const grow = fn(&mut self): void { self.of.buf.grow(); };
     };
     const Pair = struct<'r> { a: Two<'r>, b: Two<'r> };
+    // Gives back what it is given with the fields the other way around
+    const flip = fn(o: builtin.Option(Two)): Two { let v = o!; return .{ .buf = v.buf, .cur = v.tok, .tok = v.cur }; };
     const from = fn(_: &mut Two, b: &mut Two): void { b.buf.grow(); };
 )"};
 
@@ -204,6 +206,7 @@ TEST_CASE("A slice is followed into whatever its struct is made of, copied to or
         "t.whole(); t.grow(); return t.cur[0];",
         "let mut o: Over = .{ .of = &mut t }; o.of.fill(); o.grow(); return o.of.cur[0];",
         "let mut o: Over = .{ .of = &mut t }; _ = o.twice(); o.grow(); return t.cur[0];",
+        "t.fill(); let q = flip(.some(t)); b.grow(); return q.tok[0];",
         // By way of another argument
         "let mut u: Two = .{ .buf = &mut b }; t.fill(); from(&mut t, &mut u); return t.cur[0];",
         "for (0..2) |_| { t.fill(); let c = t.cur; for (0..2) |_| { t.fill(); } _ = c[0]; } return "

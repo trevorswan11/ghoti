@@ -1344,7 +1344,9 @@ auto analyzer::coerce_to(const operand&  op,
         target.get_kind() != types::type_kind::REFERENCE &&
         target.get_kind() != types::type_kind::POINTER) {
         const auto read{TRY(read_through_reference(op, src))};
-        if (const auto whole{types::pointee_of(from)}; whole && !comp_.speculating()) {
+        // One that may be abandoned, or whose value is never made, copies nothing
+        const bool made{!unevaluated_ && comp_.speculations() == checked_within_};
+        if (const auto whole{types::pointee_of(from)}; whole && made) {
             implicit_reads_.emplace_back<implicit_read>({.at = src, .type = whole.raw()});
         }
         return coerce_to(read, target, src, site);

@@ -29,6 +29,22 @@ namespace {
         }};
         const Far = struct<'r> {{ b: &'r mut Buf }};
         const Pair = struct {{ a: Buf, b: Buf }};
+        const apart = fn(a: &Pair, @[invalidates] b: &mut Pair): i32 {{
+            let s = a.a.items(); b.b.grow(); return s[0]; }};
+        const alike = fn(a: &Pair, @[invalidates] b: &mut Pair): i32 {{
+            let s = a.b.items(); b.b.grow(); return s[0]; }};
+        const looped = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{
+            let mut saved: []i32 = a.items();
+            for (0..2) |i| {{
+                let fresh = a.items();
+                if (i == 0) {{ saved = fresh; b.grow(); }} else {{ return saved[0]; }}
+            }}
+            return 0;
+        }};
+        const recur = fn(a: &Buf, @[invalidates] b: &mut Buf, @[invalidates] c: &mut Buf, n: i32): i32 {{
+            if (n > 0) {{ return recur(a, c, b, n - 1); }}
+            let s = a.items(); b.grow(); return s[0];
+        }};
         const late = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{ let s = a.items(); b.grow(); return s[0]; }};
         const some = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{
             let s = a.items(); if (b.n == 0) {{ b.grow(); }} return s[0]; }};
@@ -62,7 +78,14 @@ TEST_CASE(
         "let r = &mut b; return late(r, r);",
         "let mut f: Far = .{ .b = &mut b }; return far(&b, &mut f);",
         "let mut p: Pair = .{ .a = b, .b = c }; return late(&p.a, &mut p.a);",
+        "let mut p: Pair = .{ .a = b, .b = c }; return alike(&p, &mut p);",
+        "return looped(&b, &mut b);",
+        // By way of a call of itself that gives them in another order
+        "return recur(&b, &mut c, &mut b, 1);",
         // Nor what a closure stores of one capture in another
+        "let mut s: []i32 = c.items(); let f = fn(): void |&mut s, &mut b| { s = b.items(); "
+        "b.grow(); };"
+        "f(); return s[0];",
         "let mut s: []i32 = c.items(); let f = fn(): void |&mut s, &b| { s = b.items(); }; f();"
         "b.grow(); return s[0];")};
     CAPTURE(body);
@@ -77,6 +100,13 @@ TEST_CASE("One thing is given twice to what reads it before the change, or anew"
         {"return c.add(&b);", 1},
         {"let mut f: Far = .{ .b = &mut c }; return far(&b, &mut f);", 1},
         {"let mut p: Pair = .{ .a = b, .b = c }; return late(&p.a, &mut p.b);", 1},
+        {"let mut p: Pair = .{ .a = b, .b = c }; return apart(&p, &mut p);", 1},
+        {"let mut d: Buf = .{ .p = b.p, .n = 0 }; _ = &mut d; return recur(&b, &mut c, &mut c, 1);",
+         1},
+        {"let mut s: []i32 = c.items(); let f = fn(): void |&mut s, &mut b| { b.grow(); s = "
+         "b.items(); };"
+         "f(); return s[0];",
+         6},
         {"let mut s: []i32 = c.items(); let f = fn(): void |&mut s, &b| { s = b.items(); }; "
          "b.grow(); f();"
          "return s[0];",

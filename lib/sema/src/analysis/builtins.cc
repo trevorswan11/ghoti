@@ -437,7 +437,11 @@ auto analyzer::probe_errors(gsl::span<const inst_id> body, std::vector<sema::err
     auto       outer_sites{std::exchange(drop_sites_, {})};
     auto       outer_temps{std::exchange(temps_, {})};
     auto       outer_scopes{std::exchange(temp_scopes_, {})};
+    auto       outer_reads{std::exchange(implicit_reads_, {})};
+    const auto outer_within{std::exchange(checked_within_, comp_.speculations())};
     const auto restore{gsl::finally([&] {
+        implicit_reads_ = std::move(outer_reads);
+        checked_within_ = outer_within;
         drop_sites_  = std::move(outer_sites);
         temps_       = std::move(outer_temps);
         temp_scopes_ = std::move(outer_scopes);

@@ -1910,7 +1910,9 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> dyn_receivers_;
     ankerl::unordered_dense::map<inst_id, dyn_entry>            dyn_entries_;
     ankerl::unordered_dense::map<inst_id, early_receiver> early_receivers_;
-    std::vector<implicit_read>                                  implicit_reads_;
+    // Those of the body being checked, and how many speculations it is checked within
+    std::vector<implicit_read> implicit_reads_;
+    u32                        checked_within_{0};
     // The calls whose receiver is read before their first argument, by that argument's start
     ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> receiver_reads_;
     ankerl::unordered_dense::set<inst_id>          read_bodies_;
