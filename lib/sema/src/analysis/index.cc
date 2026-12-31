@@ -166,15 +166,11 @@ auto lsp_index::is_typed(const operand& value) -> bool {
              value.is<slice_literal>() || value.is<pack_ref>());
 }
 
-auto lsp_index::in_instance() const noexcept -> bool {
-    return !a_.captures_.empty() || (a_.fn_ && (a_.fn_->from_generic || !a_.fn_->bindings.empty()));
-}
-
 auto lsp_index::index_type(ast::node_id name, types::type& type) -> void {
     auto& m{*a_.u_.source};
     // A name another body typed differently reads as whichever came first
     const auto typed{m.get_sema_type_opt(name)};
-    if (in_instance() || (typed && &*typed != &type)) {
+    if (a_.is_made_for_types() || (typed && typed.raw() != &type)) {
         m.index.note_per_instance(name.get_index());
     }
     // The first instance of a generic body stands for the others until its bounds are read
@@ -301,7 +297,7 @@ auto lsp_index::note_resolved_member(const source& src, const operand& member) -
     // As in `index_type`, a member another body resolved to a different type is per instance
     auto&      type{a_.type_of(member)};
     const auto typed{m.get_sema_type_opt(*name)};
-    if (in_instance() || (typed && &*typed != &type)) {
+    if (a_.is_made_for_types() || (typed && typed.raw() != &type)) {
         m.index.note_per_instance(name->get_index());
     }
     m.set_sema_type(*name, type);

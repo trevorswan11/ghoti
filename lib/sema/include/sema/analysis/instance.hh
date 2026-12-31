@@ -284,6 +284,8 @@ struct body_borrows {
     // The parameters that lend one of their borrows to where another of them was
     std::vector<u32>     mixed;
     std::vector<telling> told;
+    // Those whose contents it may move or release with no mark, as an impl for many types may
+    std::vector<u32> unmarked;
 };
 
 // What a body calls and which globals it names, for what another thread may reach through it
@@ -332,6 +334,21 @@ struct default_fill {
     std::vector<bool> borrows_own{};
     // The method called through a `dyn`
     std::string_view method{};
+};
+
+// The first item of a `where` clause an analysis doesn't satisfy
+struct where_failure {
+    usize index;
+    // As a message names it: `'f32: builtin.Comparable'`, or "its `where` condition"
+    std::string item;
+    // Where the clause writes the item
+    uir::source at;
+    // What the subject implements of what the item requires, when it has part of it
+    stdx::option<std::string> close{};
+    // The type that didn't implement the bound, for a `Type: Interface` item
+    stdx::option<types::type&> subject{};
+    // What a condition's own `@compileError` says instead
+    std::string says{};
 };
 
 // A function's signature, and the GIR function its body is analyzed into
@@ -403,6 +420,8 @@ struct instance {
     stdx::option<instance&> wraps{};
     // What it runs defaults for, when it is made for the calls that leave some off
     stdx::option<default_fill> fills{};
+    // What of its `where` clause its type doesn't meet, which every use of the method reports
+    stdx::option<where_failure> unmet{};
     // Written in a body, so its own body can say what its signature leaves out
     bool is_literal{false};
     // What its body reaches, once it is checked

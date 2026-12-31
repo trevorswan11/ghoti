@@ -2564,6 +2564,15 @@ pub const Order = enum {
     };
 };
 
+// Whether the language's own operators compare a `T` as `I` asks. `a < b` on one stays the
+// language's, and never comes to `I`'s methods, which are for code that calls them.
+const compares = fn(comptime T: type, comptime I: type): bool {
+    return match (@typeInfo(T)) {
+        .int, .float, .bool, .slice, .array => @implements(T, I),
+        _ => false,
+    };
+};
+
 /// `==` and `!=`, which must be symmetric and transitive.
 /// Floats implement this because `NaN` is not equal to itself.
 pub const PartialEquatable = interface {
@@ -2594,7 +2603,7 @@ pub const PartialEquatable = interface {
                 }
             }
             unreachable;
-        } else if comptime (info == .enum) {
+        } else if comptime (info == .enum or compares(T, PartialEquatable)) {
             return *self == *other;
         } else @compileError(@typeName(T) ++ " can't take the default `eq`; write it");
     };
@@ -2642,8 +2651,8 @@ pub const PartialComparable = interface : PartialEquatable {
                 }
             }
             unreachable;
-        } else if comptime (info == .enum) {
-            return .some(field_order(self, other));
+        } else if comptime (info == .enum or compares(T, PartialComparable)) {
+            return field_partial_order(self, other);
         } else @compileError(@typeName(T) ++ " can't take the default `partial_cmp`; write it");
     };
 };
@@ -2679,7 +2688,7 @@ pub const Comparable = interface : PartialComparable + Equatable {
                 }
             }
             unreachable;
-        } else if comptime (info == .enum) {
+        } else if comptime (info == .enum or compares(T, Comparable)) {
             return field_order(self, other);
         } else @compileError(@typeName(T) ++ " can't take the default `cmp`; write it");
     };
@@ -2720,13 +2729,15 @@ impl(Ts: type...) PartialComparable for extern struct { Ts... } where Ts...: Par
 impl(Ts: type...) Comparable for extern struct { Ts... } where Ts...: Comparable {}
 
 // Anonymous structs (the type of an untyped `.{ .a = x }`) compare field by field in order.
-impl(T: type) PartialEquatable for T where (anonymous_with(T, PartialEquatable)) {}
+impl(T: type) PartialEquatable for T where
+    (anonymous_with(T, PartialEquatable) or compares(T, PartialEquatable)) {}
 
-impl(T: type) Equatable for T where (anonymous_with(T, Equatable)) {}
+impl(T: type) Equatable for T where (anonymous_with(T, Equatable) or compares(T, Equatable)) {}
 
-impl(T: type) PartialComparable for T where (anonymous_with(T, PartialComparable)) {}
+impl(T: type) PartialComparable for T where
+    (anonymous_with(T, PartialComparable) or compares(T, PartialComparable)) {}
 
-impl(T: type) Comparable for T where (anonymous_with(T, Comparable)) {}
+impl(T: type) Comparable for T where (anonymous_with(T, Comparable) or compares(T, Comparable)) {}
 
 /// Returns `true` if `T` is an anonymous struct (from `.{ .a = x }`) whose fields implement `I`.
 pub const anonymous_with = fn(comptime T: type, comptime I: type): bool {

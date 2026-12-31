@@ -1239,6 +1239,34 @@ auto comp::impls::impls_seen_from(const unit& user, types::type& target, std::st
     return found;
 }
 
+auto comp::impls::given_by_bounds(const unit&                                  user,
+                                  types::type&                                 subject,
+                                  gsl::span<const gsl::not_null<types::type*>> bounds,
+                                  std::string_view                             name)
+    -> result<std::vector<gsl::not_null<types::type*>>> {
+    std::vector<gsl::not_null<types::type*>> given;
+    if (bounds.empty()) { return given; }
+    for (const auto applied : TRY(impls_seen_from(user, subject, name))) {
+        if (!applied->interface || !is_blanket(*applied->entry)) { continue; }
+        // What a condition asks isn't something the bounds say
+        const auto wheres{impl_where(*applied->entry->owner->uir, applied->entry->inst)};
+        if (wheres.empty() || std::ranges::any_of(wheres, [](const where_check& item) {
+                return item.subject.empty();
+            })) {
+            continue;
+        }
+        const auto asked{TRY(bounds_of(*applied))};
+        if (asked && std::ranges::all_of(asked->bounds, [&](const held_bound& held) {
+                return &subject_of(*held.subject) == &subject &&
+                       std::ranges::contains(bounds,
+                                             gsl::not_null{&types::bound_interface(*held.iface)});
+            })) {
+            given.emplace_back(&types::bound_interface(*applied->interface));
+        }
+    }
+    return given;
+}
+
 auto comp::impls::has_open_impls(const unit& user, types::type& target) -> result<bool> {
     auto& subject{impl_subject(c_, target)};
     DISCARD(TRY(match_impls(subject)));

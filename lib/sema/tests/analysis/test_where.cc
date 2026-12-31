@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <array>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -109,6 +111,58 @@ const Held = fn(comptime T: type): type where (small(T)) { return struct { x: T 
     CHECK(d.get_message() == "'u64' is too big");
     REQUIRE(d.get_span());
     CHECK(d.get_span()->start.line + 1 == 9);
+}
+
+TEST_CASE("a method whose clause its type doesn't meet is reported only where it's used") {
+    constexpr std::string_view SHAPES{R"(
+const Named = interface { K: type; pub const k = fn(&self): i32; };
+const Extra = interface : Named {
+    pub const one = fn(&self): i32 { return self.k() + 1; };
+    pub const twice = fn(&self): i32 where @This().K: builtin.Copy { return self.k() * 2; };
+};
+impl(I: type) Extra for I where I: Named {}
+const Held = fn(comptime T: type): type { return struct { v: T,
+    pub const get = fn(&self): &T { return &self.v; };
+    pub const dup = fn(&self): T where T: builtin.Copy { return self.v; };
+}; };
+const Owner = struct { x: i32 };
+impl builtin.Drop for Owner { pub const drop = fn(&mut self): void { _ = self; }; }
+const A = struct {}; impl Named for A { const K = i32; pub const k = fn(&self): i32 { return 4; }; }
+const B = struct {}; impl Named for B { const K = Owner; pub const k = fn(&self): i32 { return 5; }; }
+const both = fn(comptime T: type, t: &T): i32 where T: Named { return t.one(); };
+)"};
+    CHECK(helpers::compile_and_run(std::string{SHAPES} + R"(
+pub const main = fn(): i32 {
+    let a: A = .{};
+    let b: B = .{};
+    let held: Held(Owner) = .{ .v = .{ .x = 1 } };
+    return a.twice() * 1 + b.one() * 2 + both(B, &b) * 2 + held.get().x;
+};
+)") == 33);
+
+    // Every use is reported, where it is
+    const auto found{
+        helpers::analysis_diagnostics(std::string{SHAPES} + R"(pub const main = fn(): i32 {
+    let b: B = .{};
+    let held: Held(Owner) = .{ .v = .{ .x = 1 } };
+    _ = held.dup();
+    return b.twice() + b.twice();
+};
+)")};
+    REQUIRE(found.errors.size() == 3);
+    constexpr std::array<std::pair<usize, std::string_view>, 3> WANTED{{
+        {20, "'dup' requires 'Owner: Copy'"},
+        {21, "'twice' requires 'Owner: Copy'"},
+        {21, "'twice' requires 'Owner: Copy'"},
+    }};
+    for (usize i{0}; i < WANTED.size(); ++i) {
+        const auto& d{found.errors[i]};
+        CHECK(d.get_error() == sema::error::UNMET_BOUND);
+        CHECK(d.get_message() == WANTED[i].second);
+        REQUIRE(d.get_span());
+        CHECK(d.get_span()->start.line + 1 == WANTED[i].first);
+        CHECK(d.get_notes().size() == 1);
+    }
 }
 
 TEST_CASE("a where clause naming nothing generic is checked once, where the function is") {

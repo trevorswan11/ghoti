@@ -62,8 +62,6 @@ class lsp_index {
                      stdx::option<types::type&> type) -> void;
     // Types a name, which the pass over a generic's declared bounds takes from an instance
     auto index_type(ast::node_id name, types::type& type) -> void;
-    // Whether this body is one of a generic function's or type constructor's instances
-    [[nodiscard]] auto in_instance() const noexcept -> bool;
 
   private:
     analyzer& a_;

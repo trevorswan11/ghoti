@@ -230,6 +230,11 @@ auto bounds::interfaces_naming(types::type& owner, std::string_view name, const 
         }
     }
 
+    // Every type with these bounds has what an impl for all of them gives
+    if (naming.empty()) {
+        naming = TRY(comp::impls{comp}.given_by_bounds(a_.u_, subject, pending, name));
+    }
+
     std::vector<gsl::not_null<types::type*>> found;
     std::vector<operand>                     members;
     for (const auto iface : naming) {

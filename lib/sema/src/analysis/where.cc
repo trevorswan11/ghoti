@@ -1,7 +1,9 @@
 #include "where.hh"
 
 #include <algorithm>
+#include <iterator>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -12,7 +14,9 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "bounded_bodies.hh"
 #include "conformance.hh"
+#include "default_args.hh"
 #include "markers.hh"
 #include "module/sema/error.hh"
 #include "sema/analysis/analyzer.hh"
@@ -22,6 +26,7 @@
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/result.hh"
 #include "sema/uir/uir.hh"
+#include "support/diagnostic.hh"
 #include "types/conversions.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
@@ -197,6 +202,60 @@ auto where::unmet_bound(usize index, types::type& subject, types::type& iface, c
                                     ctx.type_display_name(*lacks));
     }
     return stdx::option<where_failure>{std::move(failure)};
+}
+
+auto where::is_given(const where_failure& failed) const -> bool {
+    return failed.subject && a_.comp_.reading_requirements() &&
+           comp::bounded_bodies{a_.comp_}.stand_in_within(*failed.subject);
+}
+
+auto where::report_unmet(const where_failure&         failed,
+                         std::string_view             name,
+                         const unit&                  owner,
+                         const source&                src,
+                         std::vector<diagnostic_note> more) -> stdx::err<stop> {
+    auto& comp{a_.comp_};
+    // Inside a check, a stand-in falling short is the checked body's to answer for
+    const auto stand_in{failed.subject && comp.checking_bounds()
+                            ? comp::bounded_bodies{comp}.stand_in_within(*failed.subject)
+                            : stdx::none};
+    if (stand_in) {
+        const auto info{comp::bounded_bodies{comp}.stand_in_of(*stand_in)};
+        if (!info || info->dependent) { return stdx::err{stop::POISON}; }
+        return bounded_bodies{a_}.exceeds_bounds(
+            *stand_in,
+            fmt::format("'{}' passes '{}' to '{}', which requires {}",
+                        info->generic,
+                        comp.ctx().type_display_name(*failed.subject),
+                        name,
+                        failed.item),
+            src);
+    }
+
+    std::string note{"required by this bound"};
+    if (failed.close) { note = fmt::format("{}; {}", note, *failed.close); }
+    std::vector<diagnostic_note> notes;
+    notes.emplace_back(comp.located_note(owner, failed.at, std::move(note)));
+    std::ranges::move(more, std::back_inserter(notes));
+    // A default helper calls for whoever left the defaults off, where the call is written
+    const bool stands_in{a_.fn_ && a_.fn_->made_at && is_default_helper(*a_.fn_)};
+    return comp.report_noted(
+        stands_in ? *a_.fn_->made_at->u : a_.u_,
+        stands_in ? a_.fn_->made_at->src : src,
+        sema::error::UNMET_BOUND,
+        failed.says.empty() ? fmt::format("'{}' requires {}", name, failed.item) : failed.says,
+        std::move(notes),
+        {});
+}
+
+auto where::require_met(const instance& fn, const source& src) -> result<void> {
+    if (!fn.unmet || is_given(*fn.unmet)) { return {}; }
+    const auto& m{*fn.owner->uir};
+    return report_unmet(*fn.unmet,
+                        fn.source_name.empty() ? m.string(m.decl_at(fn.decl).name)
+                                               : std::string_view{fn.source_name},
+                        *fn.owner,
+                        src);
 }
 
 } // namespace ghoti::sema::analysis

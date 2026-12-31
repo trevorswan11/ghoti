@@ -42,6 +42,7 @@
 #include "types/ip/pool.hh"
 #include "types/kinds.hh"
 #include "types/type.hh"
+#include "where.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -1219,6 +1220,7 @@ auto callables::comptime_callable(const operand& op, types::type& target, const 
     auto&      signature{pointer ? pointer->underlying : target};
     if (!signature.get_data().is<types::function>()) { return stdx::none; }
     const auto index{a_.comptime_value(op)};
+    if (const auto fn{op.as_opt<function_ref>()}) { TRY(where{a_}.require_met(*fn->fn, src)); }
     if (index && a_.comp_.const_function(*index)) { return operand{*index}; }
     TRY(reject_thin_closure(a_.type_of(op), target, src));
 
@@ -1329,6 +1331,7 @@ auto callables::as_thin_callable(const operand& op, types::type& target, const s
         auto& type{*named->type};
         if (!types::is_same_unqualified(type, signature)) { return stdx::none; }
         TRY(comp::entry{a_.comp_}.reject_tracked_value(*named, a_.u_, src));
+        TRY(where{a_}.require_met(*named, src));
         TRY(a_.require_runtime(src));
         a_.comp_.request_body(*named);
         const auto code{a_.constant(a_.comp_.constants().intern(named->symbol, type), type)};
@@ -1374,6 +1377,7 @@ auto callables::as_erased_callable(const operand& op, types::type& target, const
         auto& thin{*fn->fn->type};
         if (!erases_to(ctx, thin, signature)) { return stdx::none; }
         TRY(comp::entry{a_.comp_}.reject_tracked_value(*fn->fn, a_.u_, src));
+        TRY(where{a_}.require_met(*fn->fn, src));
         TRY(a_.require_runtime(src));
         a_.comp_.request_body(*fn->fn);
         const auto code{a_.constant(a_.comp_.constants().intern(fn->fn->symbol, thin), thin)};

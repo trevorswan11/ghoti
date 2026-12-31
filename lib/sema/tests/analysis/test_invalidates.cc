@@ -652,4 +652,58 @@ TEST_CASE("Reading a temporary's memory ends with the function, or as a later tu
              "fs[i] = fn(): i32 { return n; }; } _ = fs[0]();");
 }
 
+TEST_CASE("An impl for many types ends what the one it is made for does, with no mark") {
+    constexpr std::string_view WRAPS{R"(
+const Step = interface { pub const step = fn(&mut self): i32; };
+const Grows = struct {
+    all: Ints, n: i32,
+    pub const at = fn(&self): &i32 { return &self.all.items[0]; };
+};
+impl Step for Grows { @[invalidates] pub const step = fn(&mut self): i32 { self.all.push(1); return 1; }; }
+const Counts = struct { all: Ints, n: i32, pub const at = fn(&self): &i32 { return &self.all.items[0]; }; };
+impl Step for Counts { pub const step = fn(&mut self): i32 { self.n += 1; return self.n; }; }
+const Wrap = fn(comptime I: type): type { return struct { inner: I }; };
+impl(I: type) Step for Wrap(I) where I: Step {
+    pub const step = fn(&mut self): i32 { return self.inner.step(); };
+}
+)"};
+    constexpr std::string_view HELD{
+        "let mut w: Wrap({}) = .{{ .inner = .{{ .all = .new(), .n = 0 }} }}; "
+        "let p = w.inner.at(); _ = w.step(); _ = *p;"};
+    CHECK(raised(WRAPS, fmt::format(fmt::runtime(HELD), "Counts")).empty());
+    CHECK(raised(WRAPS, fmt::format(fmt::runtime(HELD), "Grows")) ==
+          std::vector{error::BORROW_OUTLIVED});
+    // So does one of those around another
+    constexpr std::string_view TWICE{
+        "let mut w: Wrap(Wrap(Grows)) = .{ .inner = .{ .inner = .{ .all = .new(), .n = 0 } } }; "
+        "let p = w.inner.inner.at(); _ = w.step(); _ = *p;"};
+    CHECK(raised(WRAPS, TWICE) == std::vector{error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("Writing through a borrow of a payload leaves the borrow good") {
+    constexpr std::string_view HOLDS{"const S = struct { now: builtin.Option(i32) };"};
+    CHECK(raised(HOLDS,
+                 "let mut s: S = .{ .now = .some(1) }; "
+                 "if (s.now) |&mut x| { x += 1; _ = *x; }")
+              .empty());
+    CHECK(raised(HOLDS,
+                 "let mut s: S = .{ .now = .some(1) }; "
+                 "if (s.now) |&mut x| { s.now = .none; _ = *x; }") ==
+          std::vector{error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("What a function in a field gives borrows nothing its type can't hold") {
+    constexpr std::string_view CALLS{R"(
+const Calls = fn<'r>(comptime F: type): type { return struct {
+    from: &'r i32, f: F,
+    pub const go = fn(&mut self): builtin.Option([]i32) { return .some((self.f)(1)); };
+}; };
+const pair = fn(n: i32): []i32 { const xs = [_]i32{ 1, 2 }; _ = n; return xs[..]; };
+)"};
+    CHECK(raised(CALLS,
+                 "let n: i32 = 1; let mut c: Calls(@TypeOf(pair)) = .{ .from = &n, .f = pair }; "
+                 "_ = c.go();")
+              .empty());
+}
+
 } // namespace ghoti::tests

@@ -319,21 +319,6 @@ class analyzer {
     [[nodiscard]] auto value_table_of(types::type& of, const source& src) -> result<ip::index>;
 
   private:
-    // The first item of a `where` clause an analysis doesn't satisfy
-    struct where_failure {
-        usize index;
-        // As a message names it: `'f32: builtin.Comparable'`, or "its `where` condition"
-        std::string item;
-        // Where the clause writes the item
-        source at;
-        // What the subject implements of what the item requires, when it has part of it
-        stdx::option<std::string> close{};
-        // The type that didn't implement the bound, for a `Type: Interface` item
-        stdx::option<types::type&> subject{};
-        // What a condition's own `@compileError` says instead
-        std::string says{};
-    };
-
     // A break or repeat destination, and what reaches its merge
     struct target {
         inst_id                       inst;
@@ -915,6 +900,9 @@ class analyzer {
     // Whether `&mut` of what `operand_ref` names may write through, for a lenient `ref_of`
     [[nodiscard]] auto writable_place(ref operand_ref, const operand& target, const source& src)
         -> result<bool>;
+    // Where the local `const` that `r` names is kept, if it is a value a global can hold
+    [[nodiscard]] auto local_constant_place(ref r, const operand& op, const source& src)
+        -> result<stdx::option<place>>;
     // The module-level declaration a `decl_val` names, when it has a GIR global
     [[nodiscard]] auto declared_global(ref r) const -> stdx::option<decl_id>;
     // The instance type in scope, or one enclosing it, whose member `decl` is
@@ -1155,6 +1143,8 @@ class analyzer {
     // `op` as a `target` whose value has to be known, so a call waiting for its type runs now
     [[nodiscard]] auto coerce_known(const operand& op, types::type& target, const source& src)
         -> result<operand>;
+    // Whether this body is one of those a generic has, each for types or values of its own
+    [[nodiscard]] auto is_made_for_types() const noexcept -> bool;
     // Whether `op` is a call made only once something gives it a type
     [[nodiscard]] static auto waits_for_type(const operand& op) -> bool;
     // `op` itself, or what a call that waits for its type gives when nothing says the type

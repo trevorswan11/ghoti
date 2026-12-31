@@ -64,6 +64,7 @@
 #include "types/vectors.hh"
 #include "unwrap.hh"
 #include "vectors.hh"
+#include "where.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -515,6 +516,16 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     if (comp_.checking_bounds() && !types::is_same_unqualified(from, target) &&
         TRY(comp::conversions{comp_}.promised(from, target))) {
         return bounded_bodies{*this}.opaque_value(target);
+    }
+
+    // A reference to a reference is read where a plain one is wanted
+    if (const auto held{types::pointee_of(from)};
+        held && from.get_kind() == types::type_kind::REFERENCE &&
+        held->get_kind() == types::type_kind::REFERENCE &&
+        target.get_kind() == types::type_kind::REFERENCE &&
+        types::pointee_of(target)->get_kind() != types::type_kind::REFERENCE &&
+        (target.is_constant() || !from.is_constant())) {
+        return coerce(TRY(read_through_reference(op, src)), target, src);
     }
 
     // A compile-time reference used as a value is what it refers to
@@ -1532,6 +1543,13 @@ auto analyzer::coerce_known(const operand& op, types::type& target, const source
     return coerce_to(op, target, src, {.what = use_site::kind::STORE});
 }
 
+auto analyzer::is_made_for_types() const noexcept -> bool {
+    if (!captures_.empty()) { return true; }
+    return fn_ &&
+           (fn_->from_generic || !fn_->bindings.empty() || (fn_->scope && fn_->scope->in_call) ||
+            (fn_->impl && !fn_->impl->params.empty()));
+}
+
 auto analyzer::waits_for_type(const operand& op) -> bool {
     const auto cast{op.as_opt<cast_ref>()};
     return (cast && cast->waiting) || op.is<implicit_call>() || op.is<implicit_unwrap>();
@@ -1795,6 +1813,7 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
     // A function item's value is its code address, named by its symbol
     if (const auto fn{typed.as_opt<function_ref>()}; fn && !fn->fn->env) {
         TRY(comp::entry{comp_}.reject_tracked_value(*fn->fn, u_, src));
+        TRY(where{*this}.require_met(*fn->fn, src));
         TRY(require_runtime(src));
         comp_.request_body(*fn->fn);
         auto& type{*fn->fn->type};
