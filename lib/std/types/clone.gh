@@ -215,7 +215,7 @@ pub const clone_item = fn(comptime T: type, item: &T): Result(T, AllocError) {
 @[testing] impl Clone for Label {
     pub const clone = fn(&self): Result(Label, AllocError) {
         return .ok(.{
-            .name = self.allocator.dupe(u8, self.name)?.into_owned_slice(),
+            .name = self.allocator.dupe(self.name)?.into_owned_slice(),
             .allocator = self.allocator,
         });
     };

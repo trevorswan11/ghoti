@@ -971,7 +971,7 @@ test GeneralPurposeAllocator "takes no lock, and holds none, with `thread_safe` 
         let slot = round % held.len;
         let mark = @truncate(u8, slot + 1);
         if (held[slot].len != 0) {
-            intact = intact and !std.mem.contains(u8, .not_any, held[slot], &.{ mark });
+            intact = intact and !std.mem.contains(.not_any, held[slot], &.{ mark });
             a.free(held[slot]);
         }
         // Mix mostly small slab classes with occasional large allocations.

@@ -75,7 +75,7 @@ pub(mod) const Poller = struct {
     ): std.Result(void, Error) {
         let at = @intCast(usize, fd);
         if (at >= self.table.items.len) {
-            if (self.table.resize(at + 1, .{}) == .err) return .err(.no_space);
+            self.table.resize(at + 1, .{})?;
         }
         let slot = &mut self.table.items[at];
         let held = if (interest == .read) &mut slot.reader else &mut slot.writer;

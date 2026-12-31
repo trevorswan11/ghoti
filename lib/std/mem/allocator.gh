@@ -470,20 +470,22 @@ const is_allocation = fn(comptime T: type): bool {
     };
 
     /// Copies `slice` to newly allocated memory.
-    pub const dupe = fn(self, comptime T: type, slice: []T): std.Result(
-        std.Box([]T),
+    pub const dupe = fn(self, slice: []auto): std.Result(
+        std.Box([]std.meta.Elem(@TypeOf(slice))),
         AllocError,
-    ) where T: std.Copy {
+    ) where std.meta.Elem(@TypeOf(slice)): std.Copy {
+        const T = std.meta.Elem(@TypeOf(slice));
         let new_buf = self.alloc_with_ret_addr(T, slice.len, @returnAddress())?;
         @memcpy(new_buf, slice);
         return .ok(.from_owned_slice(self, new_buf));
     };
 
     /// Copies `slice` to newly allocated memory and appends a null terminator.
-    pub const dupeZ = fn(self, comptime T: type, slice: []T): std.Result(
-        std.Box([:0]T),
+    pub const dupeZ = fn(self, slice: []auto): std.Result(
+        std.Box([:0]std.meta.Elem(@TypeOf(slice))),
         AllocError,
-    ) where T: std.Copy {
+    ) where std.meta.Elem(@TypeOf(slice)): std.Copy {
+        const T = std.meta.Elem(@TypeOf(slice));
         let .{ |len_with_null|, |len_with_null_overflowed| } = @addWithOverflow(slice.len, 1uz);
         if (len_with_null_overflowed) {
             return .err(.out_of_memory);
@@ -571,9 +573,9 @@ test Allocator "crosses threads as a handle" {
             a.free(grown);
             sites.free = self.last_free;
 
-            _ = a.dupe(u8, "ghoti")?;
+            _ = a.dupe("ghoti")?;
             sites.dupe = self.last_alloc;
-            _ = a.dupeZ(u8, "ghoti")?;
+            _ = a.dupeZ("ghoti")?;
             sites.dupeZ = self.last_alloc;
 
             let layout: Layout = .from_size_align(24uz + variant, 16);
@@ -729,21 +731,21 @@ test Allocator "crosses threads as a handle" {
     test Allocator "shrinking a sentinel slice to nothing releases the terminator" {
         // The testing allocator reports a free of any other size
         const a = testing.allocator;
-        testing.expect(a.resize(a.dupeZ(u8, "abc")?.into_owned_slice(), 0) != .none)?;
-        testing.expect(a.resize(a.dupeZ(u8, "")?.into_owned_slice(), 0) != .none)?;
-        testing.expect_equal(a.remap(a.dupeZ(u8, "abc")?.into_owned_slice(), 0)?.len, 0uz)?;
-        testing.expect_equal(a.realloc(a.dupeZ(u8, "abc")?.into_owned_slice(), 0)?.len, 0uz)?;
+        testing.expect(a.resize(a.dupeZ("abc")?.into_owned_slice(), 0) != .none)?;
+        testing.expect(a.resize(a.dupeZ("")?.into_owned_slice(), 0) != .none)?;
+        testing.expect_equal(a.remap(a.dupeZ("abc")?.into_owned_slice(), 0)?.len, 0uz)?;
+        testing.expect_equal(a.realloc(a.dupeZ("abc")?.into_owned_slice(), 0)?.len, 0uz)?;
     }
 
     test Allocator "free of a sentinel slice releases the terminator" {
         let mut state: FailingAllocator(.{}) = .new(std.heap.page_allocator);
         let a = state.allocator();
-        let mut z = a.dupeZ(u8, "abc")?;
+        let mut z = a.dupeZ("abc")?;
         testing.expect_equal(state.allocated_bytes, 4uz)?;
         std.drop(move z);
         testing.expect_equal(state.freed_bytes, 4uz)?;
 
-        let mut empty = a.dupeZ(u8, "")?;
+        let mut empty = a.dupeZ("")?;
         testing.expect_equal(empty.items.len, 0uz)?;
         std.drop(move empty);
         testing.expect(
@@ -846,7 +848,7 @@ test Allocator "crosses threads as a handle" {
         a.destroy(e);
 
         let empty: []u8 = "";
-        let mut d = a.dupe(u8, empty)?;
+        let mut d = a.dupe(empty)?;
         testing.expect_equal(d.items.len, 0uz)?;
 
         let r = a.realloc(d.into_owned_slice(), 0uz)?;

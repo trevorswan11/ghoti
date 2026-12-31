@@ -458,7 +458,7 @@ TEST_CASE("ghoti lsp shows progress while it analyzes the workspace after the op
     for (usize i{0}; i < CLOSED_FILES; ++i) {
         dir.write(fmt::format("closed{}.gh", i),
                   "import std;\n"
-                  "pub const same = std.mem.eql(u8, \"a\", \"b\");\n"
+                  "pub const same = std.mem.eql(\"a\", \"b\");\n"
                   "pub const bad: i32 = true;\n");
     }
     lsp_session session{

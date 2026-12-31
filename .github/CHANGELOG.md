@@ -2862,3 +2862,10 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a statement inside `unroll for` that made a temporary dropped it in one turn only
 - Fixed: `std.async.retire` dropped what a hand-written future holds twice
 - Fixed: what a constructor alias such as `const Res = fn(comptime T: type): type { return std.Result(T, Error); }` gives was taken to borrow from the function's other arguments
+- **Breaking:** the functions of `std.mem`, `std.sort` and `std.math` that took the element type first take it from their arguments: `std.mem.eql(a, b)` for `std.mem.eql(u8, a, b)`
+    - So do `order`, `starts_with`, `ends_with`, `join`, `split_at`, `chunks`, `swap_nonoverlapping`, `align_forward`, `align_backward`, `Allocator.dupe` and `dupeZ`, the slice sorts, `is_sorted`, and `floor_power_of_two` and `ceil_power_of_two`
+    - A literal gives no type of its own, so it says one: `std.mem.eql(&[_]u32{ 1, 2 }, xs)`
+- **Breaking:** `std.mem.find`, `rfind`, `contains`, `contains_at_least`, `count`, `trim`, `trim_start`, `trim_end` and `tokenize` look for one value unless told otherwise, as `split` does: `find(text, ',')` and `find(.sequence, text, ", ")`
+- **Breaking:** `std.mem.is_aligned` and `is_valid_align` take any integer, so `is_aligned_generic` and `is_valid_align_generic` are gone
+- **Breaking:** `ArrayList.into_owned_slice` and `into_box` take the list itself, as `Box`'s do, where they emptied it before. The slice can be returned from the function that made the list
+- `?` turns a `std.mem.AllocError` into a `std.io.Error` or a `std.process.EnvVarError`

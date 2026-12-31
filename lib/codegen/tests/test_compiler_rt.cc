@@ -310,7 +310,7 @@ TEST_CASE("compiler_rt can use the standard library") {
         export const __addtf3 = fn(a: f128, b: f128): f128 {
             let x: [2]u8 = .{ 1, 2 };
             let y: [2]u8 = .{ 1, 2 };
-            if (std.mem.eql(u8, x[..], y[..])) { return b; }
+            if (std.mem.eql(x[..], y[..])) { return b; }
             return a;
         };
     )"};

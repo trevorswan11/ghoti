@@ -8,10 +8,9 @@ const .{ .|DelimiterType|, .|Pattern|, .|find|, .|rfind| } = std.mem;
 /// The first `mid` elements of `xs` and the rest, as mutable as `xs`. They never overlap. Asserts
 /// that `mid` is at most the length of `xs`.
 @[disjoint] pub const split_at = fn(
-    comptime T: type,
-    xs: []mut? T,
+    xs: []mut? auto,
     mid: usize,
-): struct { []mut? T, []mut? T } {
+): struct { @TypeOf(xs), @TypeOf(xs) } {
     @assert(mid <= xs.len, "split past the end of a slice");
     return .{ xs[..mid], xs[mid..] };
 };
@@ -58,7 +57,7 @@ impl(S: type) std.BackIterator for Chunks(S) {}
 
 /// Iterates over `xs` in slices of `size` elements, as mutable as `xs`. The last is shorter when
 /// `size` doesn't divide the length. They never overlap. Asserts that `size` isn't zero.
-pub const chunks = fn(comptime T: type, xs: []mut? T, size: usize): Chunks([]mut? T) {
+pub const chunks = fn(xs: []mut? auto, size: usize): Chunks(@TypeOf(xs)) {
     @assert(size != 0, "chunks of no elements");
     return .{ .rest = xs, .size = size };
 };
@@ -128,7 +127,7 @@ pub const split_once = fn<'b, 'd>(
     struct { @TypeOf(xs), @TypeOf(xs) }
 ) where std.meta.Elem(@TypeOf(xs)): std.cmp.PartialEquatable {
     const T = std.meta.Elem(@TypeOf(xs));
-    let at = find(T, comptime pattern_of(kind), xs, delimiter)?;
+    let at = find(comptime pattern_of(kind), xs, delimiter)?;
     return .some(.{ xs[..at], xs[at + width(kind, delimiter)..] });
 };
 
@@ -163,7 +162,7 @@ pub const Split = fn<'b, 'd>(comptime T: type, comptime kind: DelimiterType): ty
         /// Returns the last part left, which may be empty.
         pub const next_back = fn(&mut self): std.Option([]'b T) where (kind != .sequence) {
             let rest = self.rest?;
-            if (rfind(T, comptime pattern_of(kind), rest, self.delimiter)) |at| {
+            if (rfind(comptime pattern_of(kind), rest, self.delimiter)) |at| {
                 self.rest = .some(rest[..at]);
                 return .some(rest[at + width(kind, self.delimiter)..]);
             }
@@ -223,7 +222,7 @@ pub const Lines = struct<'t> {
         if (rest.len == 0) return .none;
         let is_ended = rest[rest.len - 1] == '\n';
         let line = if (is_ended) without_return(rest[..rest.len - 1]) else rest;
-        let start = rfind(u8, .scalar, line, '\n').map_or(
+        let start = rfind(line, '\n').map_or(
             0uz,
             fn(at: usize): usize {
                 return at + 1;
@@ -235,7 +234,7 @@ pub const Lines = struct<'t> {
 };
 
 const without_return = fn(line: []u8): []u8 {
-    return if (std.mem.ends_with(u8, line, "\r")) line[..line.len - 1] else line;
+    return if (std.mem.ends_with(line, "\r")) line[..line.len - 1] else line;
 };
 
 impl std.Iterator for Lines {
@@ -256,42 +255,42 @@ pub const lines = fn<'t>(text: []'t u8): Lines<'t> {
 
 test split_at {
     let xs: [4]i32 = .{ 1, 2, 3, 4 };
-    let .{ |a|, |b| } = split_at(i32, xs[..], 1);
-    testing.expect(eql(i32, a, &.{ 1 }))?;
-    testing.expect(eql(i32, b, &.{ 2, 3, 4 }))?;
+    let .{ |a|, |b| } = split_at(xs[..], 1);
+    testing.expect(eql(a, &.{ 1 }))?;
+    testing.expect(eql(b, &.{ 2, 3, 4 }))?;
 
-    let ends = split_at(i32, xs[..], 4);
+    let ends = split_at(xs[..], 4);
     testing.expect_equal(ends.0.len, 4)?;
     testing.expect_equal(ends.1.len, 0)?;
 }
 
 test split_at "both halves can be written" {
     let mut xs: [4]i32 = .{ 1, 2, 3, 4 };
-    let halves = split_at(i32, xs[..], 2);
+    let halves = split_at(xs[..], 2);
     halves.0[0] = 10;
     halves.1[0] = 30;
-    testing.expect(eql(i32, xs[..], &.{ 10, 2, 30, 4 }))?;
+    testing.expect(eql(xs[..], &.{ 10, 2, 30, 4 }))?;
 }
 
 test chunks {
     let xs: [5]i32 = .{ 1, 2, 3, 4, 5 };
-    let mut it = chunks(i32, xs[..], 2);
+    let mut it = chunks(xs[..], 2);
     testing.expect_equal(it.len(), 3)?;
-    testing.expect(eql(i32, it.next()?, &.{ 1, 2 }))?;
-    testing.expect(eql(i32, it.next()?, &.{ 3, 4 }))?;
+    testing.expect(eql(it.next()?, &.{ 1, 2 }))?;
+    testing.expect(eql(it.next()?, &.{ 3, 4 }))?;
     testing.expect_equal(it.len(), 1)?;
-    testing.expect(eql(i32, it.next()?, &.{ 5 }))?;
+    testing.expect(eql(it.next()?, &.{ 5 }))?;
     testing.expect(it.next().is_none())?;
 }
 
 test chunks "each chunk can be written" {
     let mut xs: [4]u8 = .{ 0, 0, 0, 0 };
     let mut n: u8 = 0;
-    for (chunks(u8, xs[..], 3)) |chunk| {
+    for (chunks(xs[..], 3)) |chunk| {
         n += 1;
         @memset(chunk, n);
     }
-    testing.expect(eql(u8, xs[..], &.{ 1, 1, 1, 2 }))?;
+    testing.expect(eql(xs[..], &.{ 1, 1, 1, 2 }))?;
 }
 
 @[testing] const both_ways = fn(it: auto, want: [][]u8): testing.Check {
@@ -346,6 +345,6 @@ test windows "overlap, from either end" {
     both_ways(windows("abc", 4), &.{})?;
     testing.expect_equal(windows("abcd", 3).len(), 2)?;
     testing.expect_equal(windows("ab", 3).len(), 0)?;
-    both_ways(chunks(u8, "abcde", 2), &.{ "ab", "cd", "e" })?;
-    both_ways(chunks(u8, "abcd", 2), &.{ "ab", "cd" })?;
+    both_ways(chunks("abcde", 2), &.{ "ab", "cd", "e" })?;
+    both_ways(chunks("abcd", 2), &.{ "ab", "cd" })?;
 }

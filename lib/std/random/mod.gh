@@ -167,7 +167,7 @@ pub const Xorshift64 = struct {
 
     /// Fills `bytes` with random bytes.
     pub const fill = fn(&mut self, bytes: []mut u8): void {
-        for (std.mem.chunks(u8, bytes, 8)) |chunk| {
+        for (std.mem.chunks(bytes, 8)) |chunk| {
             let mut word = self.next();
             for (chunk) |&mut b| {
                 b = @truncate(word);

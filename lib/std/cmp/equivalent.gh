@@ -35,13 +35,13 @@ impl(K: type) Equivalent(K) for K where K: Equatable, (!is_mut_slice(K)) {
 // Immutable slices match mutable slices with equal contents.
 impl(T: type) Equivalent([]mut T) for []T where T: Equatable {
     pub const equivalent = fn(&self, key: &[]mut T): bool {
-        return std.mem.eql(T, self, key);
+        return std.mem.eql(self, key);
     };
 }
 
 // Mutable slices match immutable slices with equal contents.
 impl(T: type) Equivalent([]T) for []mut T where T: Equatable {
     pub const equivalent = fn(&self, key: &[]T): bool {
-        return std.mem.eql(T, self, key);
+        return std.mem.eql(self, key);
     };
 }

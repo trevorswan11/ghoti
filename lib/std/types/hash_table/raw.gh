@@ -2151,7 +2151,7 @@ const RawTableInner = struct {
                 // If the target slot is occupied, swap the two elements and then continue
                 // processing the element that we just swapped into the old slot.
                 @assert(prev_ctrl == Tag.DELETED);
-                mem.swap_nonoverlapping(u8, i_p, new_i_p, size_of);
+                mem.swap_nonoverlapping(i_p, new_i_p, size_of);
             }
         }
 

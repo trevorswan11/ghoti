@@ -62,21 +62,21 @@ pub const spawn = fn(comptime Body: type, arg: ^mut opaque, stack_size: usize): 
     let wanted = @max(stack_size, MIN_STACK_SIZE);
     let fits = std.math.max_int(usize) / 2;
     if (wanted > fits) return .err(.out_of_memory);
-    let stack_len = std.mem.align_forward(usize, wanted, page);
+    let stack_len = std.mem.align_forward(wanted, page);
 
     // Reserve padding for aligning the TLS area and `Record` once `base` is known.
     let tls_len = __ghoti_tls_area_len();
     let tls_align = @max(__ghoti_tls_area_align(), 16);
     let above = tls_align + tls_len + @alignOf(Record) + @sizeOf(Record);
-    let len = page + stack_len + std.mem.align_forward(usize, above, page);
+    let len = page + stack_len + std.mem.align_forward(above, page);
     let .ok(|base|) = linux.alloc(len) else return .err(.out_of_memory);
     errdefer _ = linux.free(base, len);
     if (linux.protect(base, page, linux.PROT_NONE) == .err) return .err(.out_of_memory);
 
     let stack_top = @intFromPtr(base) + page + stack_len;
-    let tls_base = std.mem.align_forward(usize, stack_top, tls_align);
+    let tls_base = std.mem.align_forward(stack_top, tls_align);
     let thread_pointer = __ghoti_tls_init_area(tls_base);
-    let record_at = std.mem.align_forward(usize, tls_base + tls_len, @alignOf(Record));
+    let record_at = std.mem.align_forward(tls_base + tls_len, @alignOf(Record));
     let record = @ptrFromInt(^mut Record, record_at);
     *record = .{
         .tid = .new(0),
@@ -207,7 +207,7 @@ test spawn "puts an unmapped page under the stack" {
     loop {
         let n = maps.read(buf[..])?;
         if (n == 0) break;
-        lines += std.mem.count(u8, .scalar, buf[..n], '\n');
+        lines += std.mem.count(buf[..n], '\n');
     }
     return .ok(lines);
 };

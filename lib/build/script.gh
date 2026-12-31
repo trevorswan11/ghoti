@@ -54,7 +54,7 @@ pub const Run = struct<'r> {
     /// Whether the feature `name` is on
     pub const has_feature = fn(&self, name: []u8): bool {
         for (self.features) |feature| {
-            if (std.mem.eql(u8, feature, name)) return true;
+            if (feature == name) return true;
         }
         return false;
     };

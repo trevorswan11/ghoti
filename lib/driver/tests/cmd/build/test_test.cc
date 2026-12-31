@@ -540,7 +540,7 @@ TEST_CASE("test command execution") {
                 const math = std.math;
 
                 const Significand = fn(comptime T: type): type {{
-                    const bits = math.ceil_power_of_two(u16, math.float_fractional_bits(T) + 1)!;
+                    const bits = math.ceil_power_of_two(@as(u16, math.float_fractional_bits(T) + 1))!;
                     return @Int(.unsigned, bits);
                 }};
 

@@ -109,12 +109,12 @@ test ComptimeAllocator "create and destroy" {
 
 @[testing] const joined = fn(allocator: std.mem.Allocator): std.Result([]u8, std.AnyError) {
     let parts: [3][]u8 = .{ "a", "bc", "def" };
-    return .ok(std.mem.join(u8, allocator, "/", parts[..])?.into_owned_slice());
+    return .ok(std.mem.join(allocator, "/", parts[..])?.into_owned_slice());
 };
 
 @[testing] const duped = fn(allocator: std.mem.Allocator): std.Result([:0]u8, std.AnyError) {
-    let mut plain = allocator.dupe(u8, "hey")?;
-    return .ok(allocator.dupeZ(u8, plain.items)?.into_owned_slice());
+    let mut plain = allocator.dupe("hey")?;
+    return .ok(allocator.dupeZ(plain.items)?.into_owned_slice());
 };
 
 @[testing] const printed = fn(allocator: std.mem.Allocator): std.Result([]u8, std.AnyError) {

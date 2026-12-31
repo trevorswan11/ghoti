@@ -45,7 +45,7 @@ test Indexable "bounds whatever holds a run of items" {
     let write: []mut u32 = array[..];
     let mut list: std.ArrayList(u32) = .new(testing.allocator);
     list.extend_from_slice(read)?;
-    let boxed: std.Box([]u32) = testing.allocator.dupe(u32, read)?;
+    let boxed: std.Box([]u32) = testing.allocator.dupe(read)?;
     let fixed: std.Box([3]u32) = .new(testing.allocator, array)?;
     testing.expect_equal(total([3]u32, &array), 108)?;
     testing.expect_equal(total([]u32, &read), 108)?;

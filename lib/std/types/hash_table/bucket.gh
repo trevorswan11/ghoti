@@ -77,7 +77,7 @@ pub const capacity_to_buckets = fn(cap: usize, table_layout: TableLayout): Optio
     // Any overflows will have been caught by the checked_mul. Also, any
     // rounding errors from the division above will be cleaned up by
     // next_power_of_two (which can't overflow because of the previous division).
-    let buckets = math.ceil_power_of_two(usize, adjusted_cap)?;
+    let buckets = math.ceil_power_of_two(adjusted_cap)?;
     ensure_bucket_bytes_at_least_ctrl_align(table_layout, buckets);
     return .some(buckets);
 };
@@ -291,7 +291,7 @@ pub const maximum_buckets_in = fn(
     // It may be helpful to understand this if you remember that:
     //   ctrl_offset = align(x * y, ctrl_align)
     let x = (allocation_size - group_width) / (table_layout.size + 1);
-    return math.floor_power_of_two(usize, x);
+    return math.floor_power_of_two(x);
 };
 
 /// A reference to a hash table bucket containing a `T`.

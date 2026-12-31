@@ -20,7 +20,7 @@ const Data = struct {
     const count_stuff = fn(self): f64 {
         let mut accumulator: f64 = 0;
         unroll for (@typeInfo(@This()).struct.fields) |field| {
-            if (std.mem.starts_with(u8, field.name, "count_")) {
+            if (std.mem.starts_with(field.name, "count_")) {
                 accumulator += match comptime (field.type) {
                     f32 => @field(self, field.name),
                     u32 => @field(self, field.name),

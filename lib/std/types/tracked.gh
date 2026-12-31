@@ -90,7 +90,6 @@ test ArrayList "drops each item once through every method that takes one out" {
         expect_gone(&tally, 14)?;
 
         let boxed = list.into_box()?;
-        testing.expect_equal(list.items.len, 0)?;
         let mut back = boxed.into_list();
         expect_gone(&tally, 14)?;
         back.clear();

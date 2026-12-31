@@ -30,9 +30,15 @@ pub const EnvVarError = enum : u8 {
     not_unicode,
 };
 
+impl std.From(std.mem.AllocError) for EnvVarError {
+    pub const from = fn(_: std.mem.AllocError): EnvVarError {
+        return .out_of_memory;
+    };
+}
+
 /// Returns whether `name` is a valid environment variable name
 const is_valid_name = fn(name: []u8): bool {
-    return name.len > 0 and !std.mem.contains(u8, .any, name, "=\0");
+    return name.len > 0 and !std.mem.contains(.any, name, "=\0");
 };
 
 @cfg (std.os.HAS_BACKEND) {
@@ -91,7 +97,7 @@ const is_valid_name = fn(name: []u8): bool {
             let start = at + 1uz;
             let mut end = start;
             while (entry[end] != 0) : (end += 1) {}
-            let .ok(|out|) = allocator.alloc(u8, end - start) else return .err(.out_of_memory);
+            let out = allocator.alloc(u8, end - start)?;
             for (0uz..out.len) |k| {
                 out[k] = entry[start + k];
             }
@@ -145,9 +151,7 @@ const is_valid_name = fn(name: []u8): bool {
         let wide_len =
             MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name.ptr, name_len, nullptr, 0);
         if (wide_len <= 0) return .err(.invalid_name);
-        let .ok(|wide_name|) = allocator.alloc(u16, @intCast(usize, wide_len) + 1uz) else {
-            return .err(.out_of_memory);
-        }
+        let wide_name = allocator.alloc(u16, @intCast(usize, wide_len) + 1uz)?;
         defer allocator.free(wide_name);
         _ = MultiByteToWideChar(
             CP_UTF8,
@@ -163,9 +167,7 @@ const is_valid_name = fn(name: []u8): bool {
         let mut cap = GetEnvironmentVariableW(wide_name.ptr, nullptr, 0u32);
         loop {
             if (cap == 0u32) return .err(.not_present);
-            let .ok(|wide_value|) = allocator.alloc(u16, cap) else {
-                return .err(.out_of_memory);
-            }
+            let wide_value = allocator.alloc(u16, cap)?;
             defer allocator.free(wide_value);
             SetLastError(0u32);
             let got = GetEnvironmentVariableW(wide_name.ptr, wide_value.ptr, cap);
@@ -184,10 +186,7 @@ const is_valid_name = fn(name: []u8): bool {
         allocator: std.mem.Allocator,
         wide: []u16,
     ): std.Result([]mut u8, EnvVarError) {
-        if (wide.len == 0uz) {
-            let .ok(|empty|) = allocator.alloc(u8, 0uz) else return .err(.out_of_memory);
-            return .ok(empty);
-        }
+        if (wide.len == 0) return .ok(allocator.alloc(u8, 0)?);
         let wide_len = @intCast(i32, wide.len);
         let len = WideCharToMultiByte(
             CP_UTF8,
@@ -200,7 +199,7 @@ const is_valid_name = fn(name: []u8): bool {
             nullptr,
         );
         if (len <= 0) return .err(.not_unicode);
-        let .ok(|out|) = allocator.alloc(u8, @intCast(usize, len)) else return .err(.out_of_memory);
+        let out = allocator.alloc(u8, @intCast(usize, len))?;
         _ = WideCharToMultiByte(
             CP_UTF8,
             WC_ERR_INVALID_CHARS,

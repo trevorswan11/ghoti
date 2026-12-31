@@ -467,6 +467,6 @@ const normalize = fn(comptime T: type, significand: &mut PowerOfTwoSignificandZ(
 };
 
 const PowerOfTwoSignificandZ = fn(comptime T: type): type {
-    const bits = math.ceil_power_of_two(u16, math.float_fractional_bits(T) + 1)!;
+    const bits = math.ceil_power_of_two(@as(u16, math.float_fractional_bits(T) + 1))!;
     return @Int(.unsigned, bits);
 };

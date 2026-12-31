@@ -428,7 +428,7 @@ pub const alloc_aligned = fn(len: usize, alignment: usize): R(^mut u8) {
     for (0..ALIGNED_ALLOC_ATTEMPTS) |_| {
         let probe = VirtualAlloc(nullptr, probe_len, MEM_RESERVE, PAGE_NOACCESS);
         if (!probe) return .err(last_errno());
-        let addr = std.mem.align_forward(usize, @intFromPtr(probe), alignment);
+        let addr = std.mem.align_forward(@intFromPtr(probe), alignment);
         _ = VirtualFree(probe, 0uz, MEM_RELEASE);
         let p = VirtualAlloc(
             @ptrFromInt(^mut opaque, addr),

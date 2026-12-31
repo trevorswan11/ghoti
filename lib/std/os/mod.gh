@@ -53,9 +53,9 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
         let mut big: [4096]u8 = @splat(0);
         testing.expect_equal(random_bytes(big[..]), .ok)?;
         // Every byte of a 512-byte window staying zero would be a 2^-4096 event
-        for (std.mem.chunks(u8, big[..], 512)) |window| {
+        for (std.mem.chunks(big[..], 512)) |window| {
             testing.expect(
-                std.mem.contains(u8, .not_any, window, "\0"),
+                std.mem.contains(.not_any, window, "\0"),
                 "a window was left unwritten",
             )?;
         }
@@ -125,7 +125,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
         );
         let ps = page_size();
         if (len > std.math.max_int(usize) - ps) return .err(.ENOMEM);
-        let page_len = std.mem.align_forward(usize, len, ps);
+        let page_len = std.mem.align_forward(len, ps);
         if (alignment <= ps) return backend.alloc(page_len);
 
         // mmap results are page-aligned, so aligning skips at most this much.
@@ -134,7 +134,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
         let base = backend.alloc(map_len)?;
 
         let base_addr = @intFromPtr(base);
-        let addr = std.mem.align_forward(usize, base_addr, alignment);
+        let addr = std.mem.align_forward(base_addr, alignment);
         let head = addr - base_addr;
 
         const unmap_slack = fn(ptr: ^mut u8, length: usize): void {

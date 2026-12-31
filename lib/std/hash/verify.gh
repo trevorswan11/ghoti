@@ -75,7 +75,7 @@ pub const int_distribution = fn(comptime T: type): testing.Check where T: std.ha
         buckets[h & 1023] = true;
     }
     // Uniform hashing hits all 128 tags; 1024 keys over 1024 buckets fill ~647 on average.
-    testing.expect_equal(std.mem.count(bool, .scalar, tags[..], true), 128)?;
-    testing.expect(std.mem.count(bool, .scalar, buckets[..], true) > 600)?;
+    testing.expect_equal(std.mem.count(tags[..], true), 128)?;
+    testing.expect(std.mem.count(buckets[..], true) > 600)?;
     return .ok;
 };

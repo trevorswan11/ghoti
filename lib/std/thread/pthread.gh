@@ -95,7 +95,7 @@ pub const spawn = fn(comptime Body: type, arg: ^mut opaque, stack_size: usize): 
     let mut attr: pthread_attr_t = undefined;
     if (pthread_attr_init(^mut attr) != 0) return .err(.out_of_memory);
     defer _ = pthread_attr_destroy(^mut attr);
-    if (pthread_attr_setstacksize(^mut attr, std.mem.align_forward(usize, wanted, page)) != 0) {
+    if (pthread_attr_setstacksize(^mut attr, std.mem.align_forward(wanted, page)) != 0) {
         return .err(.out_of_memory);
     }
 

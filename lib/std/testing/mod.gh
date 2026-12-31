@@ -249,7 +249,7 @@ test expect_err "takes a result whose value is move-only, as `expect_ok` and `ex
 /// Asserts that slice `haystack` contains `needle`.
 @[track_caller, testing]
 pub const expect_contains = fn(haystack: auto, needle: @TypeOf(haystack)): Check {
-    if (std.mem.contains(std.meta.Elem(@TypeOf(haystack)), .sequence, haystack, needle)) {
+    if (std.mem.contains(.sequence, haystack, needle)) {
         return .ok;
     }
     if (opens_report("expect_contains failed")) {
@@ -640,7 +640,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     /// Prints `    at file:line:column`, omitting compiler-generated test function names.
     const print_location = fn(loc: std.SourceLocation): void {
         match (loc.function) {
-            .some(|name|) if !std.mem.starts_with(u8, name, "__ghoti_test_fn") => report_line(
+            .some(|name|) if !std.mem.starts_with(name, "__ghoti_test_fn") => report_line(
                 "    at {}:{}:{} in {}",
                 loc.file,
                 loc.line,
