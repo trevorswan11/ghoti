@@ -104,17 +104,19 @@ TEST_CASE("`@field` on a type rejects an instance-only data field") {
     )");
 }
 
-TEST_CASE("`@field` on a type rejects a method (bound access is not supported)") {
-    helpers::expect_compile_error(R"(
+TEST_CASE("`@field` on a type gives its functions, as naming them does") {
+    CHECK(helpers::compile_and_run(R"(
         const Point = struct {
             x: i32,
             const make = fn(): i32 { return 5; };
+            const at = fn(&self, by: i32): i32 { return self.x * by; };
         };
         pub const main = fn(): i32 {
             let f = @field(Point, "make");
-            return 0;
+            let p: Point = .{ .x = 3 };
+            return f() + @field(Point, "at")(&p, 2);
         };
-    )");
+    )") == 11);
 }
 
 TEST_CASE("`&@field(x, name)` with a computed name borrows the field itself, not a copy of it") {

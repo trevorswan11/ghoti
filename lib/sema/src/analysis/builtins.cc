@@ -347,7 +347,10 @@ auto analyzer::analyze_type_of(inst_id inst) -> result<operand> {
     std::vector<source>             sources;
     for (u32 i{0}; i < count; ++i) {
         const auto body{rec.body_field()};
-        const auto value{TRY(unevaluated(body))};
+        auto       value{TRY(unevaluated(body))};
+        if (waits_within(value)) {
+            value = TRY(in_scratch([&] { return settled(value, src); }));
+        }
         TRY(settle_inferred(value, src));
 
         // A list of values is a tuple of them, as is a pack named as a value
@@ -717,8 +720,11 @@ auto analyzer::builtin_compile_error(gsl::span<const ref> args, const source& sr
     -> result<operand> {
     // Inside a function the message names it
     const auto reached{[&](std::string message) {
+        comp_.compile_error_prefix() = 0;
         if (fn_ && !u_.source->is_start) {
-            message = fmt::format("{}: {}", comp_.qualified_name(*fn_), message);
+            const auto name{fmt::format("{}: ", comp_.qualified_name(*fn_))};
+            comp_.compile_error_prefix() = name.size();
+            message.insert(0, name);
         }
         return comp_.report(u_, src, sema::error::COMPILE_ERROR_REACHED, std::move(message));
     }};

@@ -267,7 +267,8 @@ pub const Address = union(enum) {
                         // Connect completes once writable; `SO_ERROR` reports the result.
                         ev.ready_for(fd, .write).await?;
                         let failed = sys.getsockopt(fd, sys.SOL_SOCKET, sys.SO_ERROR)?;
-                        if (failed != 0) return .err(.from(@fromBackingInt(@intCast(failed))));
+                        if (failed != 0)
+                            return .err(.from(@fromBackingInt(std.os.Errno, @intCast(failed))));
                     },
                     .err(|e|) => return .err(.from(e)),
                 }

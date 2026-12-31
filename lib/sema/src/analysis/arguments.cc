@@ -106,8 +106,8 @@ auto is_literal_default(const module_t& m, gsl::span<const inst_id> body) -> boo
         case tag::int_lit:
         case tag::float_lit:
         case tag::str:
-        case tag::implicit_access:
-        case tag::neg:             return true;
+        case tag::implicit_access: return true;
+        case tag::neg:
         case tag::yield:           {
             // One that gives an earlier parameter on isn't known before the call
             const auto given{as_inst(m.data_of(inst).un.operand)};
@@ -120,8 +120,9 @@ auto is_literal_default(const module_t& m, gsl::span<const inst_id> body) -> boo
 
 auto settles_defaults(const module_t& m, inst_id func, usize given) -> bool {
     return every_left_off(m, func, given, [&](gsl::span<const inst_id> fallback, bool known) {
-        return !fallback.empty() && !reads_its_place(m, fallback) &&
-               (known || is_literal_default(m, fallback));
+        // One known at compile time is evaluated where the call is
+        return !fallback.empty() &&
+               (known || (!reads_its_place(m, fallback) && is_literal_default(m, fallback)));
     });
 }
 
@@ -130,9 +131,9 @@ auto fills_defaults(const module_t& m, inst_id func, usize given) -> bool {
         m, func, given, [](gsl::span<const inst_id> fallback, bool) { return !fallback.empty(); });
 }
 
-auto asks_its_place(const module_t& m, inst_id func, usize given) -> bool {
-    return !every_left_off(m, func, given, [&](gsl::span<const inst_id> fallback, bool) {
-        return !reads_its_place(m, fallback);
+auto asks_its_place(const module_t& m, inst_id func, usize given, bool at_comptime) -> bool {
+    return !every_left_off(m, func, given, [&](gsl::span<const inst_id> fallback, bool known) {
+        return known != at_comptime || !reads_its_place(m, fallback);
     });
 }
 

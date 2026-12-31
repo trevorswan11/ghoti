@@ -231,7 +231,7 @@ const area = fn(side: impl std.Into(Meters)): f32 { ... };` }
 }
 
 row[0] += row[1];
-const rest = row[1..];
+let rest = row[1..];
 for (row, 0..) |&mut cell, i| { ... }
 const sum = fn(comptime T: type, items: &T): u32 where T: std.ops.Indexable(Item = u32) { ... };` }
 		</code>

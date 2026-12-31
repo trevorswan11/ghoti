@@ -95,7 +95,8 @@ class dyn_objects {
                                        types::type&  concrete,
                                        const source& src) -> result<void>;
     // Which interface that `iface` requires has the associated type `name`, as a message says it
-    [[nodiscard]] auto from_required(types::type& iface, std::string_view name) -> std::string;
+    [[nodiscard]] auto from_required(types::type& iface, std::string_view name, bool alone)
+        -> std::string;
     // The interface and bindings of a `dyn_type` or `bound_type`, `what` naming it in errors
     [[nodiscard]] auto assoc_bindings(inst_id inst, std::string_view what)
         -> result<bound_interface>;

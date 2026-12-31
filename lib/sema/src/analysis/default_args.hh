@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include <gsl/span>
@@ -69,6 +71,11 @@ class default_args {
     [[nodiscard]] static auto reads(const instance& helper) -> std::vector<std::vector<usize>>;
 
   private:
+    // The helper made for `target` already, called as one of `like`
+    [[nodiscard]] auto        known_helper(const instance&  target,
+                                           std::string_view like,
+                                           usize            given) const -> stdx::option<instance&>;
+    [[nodiscard]] static auto symbol_of(std::string_view like, usize given) -> std::string;
     // Makes the function of `like` that takes the first `slots` parameters and fills in the rest
     [[nodiscard]] auto make(instance like, usize given, usize slots, types::type& ret) -> instance&;
 

@@ -181,6 +181,68 @@ TEST_CASE("ghoti lsp hints what a parameter left to its default is, when asked t
     for (const auto& hint : hints_of(plain, URI)) { CHECK(!hint.contains("N: 4")); }
 }
 
+TEST_CASE("ghoti lsp names the parameters of a method around those it left to their defaults") {
+    lsp_session session{{.initialization_options = {{"inlayHints",
+                                                     {{"variableTypes", false},
+                                                      {"parameterNames", true},
+                                                      {"captureTypes", false},
+                                                      {"defaultedTypes", true}}}}}};
+    session.open(URI, R"(const Pool = struct {
+    n: i32,
+    pub const take = fn(&self, comptime Out: type, comptime BASE: i32 = 10, value: i32): Out {
+        return @intCast(self.n * value * BASE);
+    };
+    pub const size = fn(&self, comptime Unit: type = u8, count: i32): i32 {
+        return @intCast(@sizeOf(Unit)) * count * self.n;
+    };
+};
+const width = fn(comptime Item: type, comptime EXTRA: i32 = 4): i32 {
+    return @intCast(@sizeOf(Item)) + EXTRA;
+};
+
+pub const main = fn(): i32 {
+    let p: Pool = .{ .n = 2 };
+    let a = p.take(i32, 4);
+    let b = Pool.take(&p, i32, 4);
+    let c = Pool.size(&p, 1);
+    return a + b + c + width(u8);
+};
+)");
+    CHECK(hints_of(session, URI) == std::vector<std::string>{
+                                        "15:19 Out:",
+                                        "15:24 BASE: 10,",
+                                        "15:24 value:",
+                                        "16:26 Out:",
+                                        "16:31 BASE: 10,",
+                                        "16:31 value:",
+                                        "17:26 Unit: u8,",
+                                        "17:26 count:",
+                                        "18:29 Item:",
+                                        "18:31 , EXTRA: 4",
+                                    });
+}
+
+TEST_CASE("ghoti lsp says nothing of a default where each instance has its own") {
+    lsp_session session{{.initialization_options = {{"inlayHints",
+                                                     {{"variableTypes", false},
+                                                      {"parameterNames", false},
+                                                      {"captureTypes", false},
+                                                      {"defaultedTypes", true}}}}}};
+    session.open(
+        URI,
+        R"(const pick = fn(comptime T: type, comptime N: usize = @sizeOf(T)): usize { return N; };
+const Box = fn(comptime T: type): type {
+    return struct { v: T, pub const size = fn(&self): usize { _ = self; return pick(T); }; };
+};
+pub const main = fn(): i32 {
+    let a: Box(u8) = .{ .v = 1 };
+    let b: Box(u32) = .{ .v = 1 };
+    return @intCast(a.size() + b.size());
+};
+)");
+    CHECK(hints_of(session, URI).empty());
+}
+
 TEST_CASE("ghoti lsp hints what the end of a scope drops, when asked to") {
     constexpr std::string_view source{
         "const File = struct { fd: i32 };\n"

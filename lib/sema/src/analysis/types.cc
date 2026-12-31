@@ -557,7 +557,11 @@ auto type_checks::array_length(ref len_ref, const source& src) -> result<types::
         const auto open{length_of(*given)};
         if (open && !open->known()) { return *open; }
     }
-    const auto coerced{TRY(a_.coerce_known(len, usize_type, src))};
+    // A cast that waits for its type is run now, not left to the running program
+    const auto coerced{TRY([&] {
+        const auto scope{a_.comptime_scope()};
+        return a_.coerce_known(len, usize_type, src);
+    }())};
     const auto length{length_of(TRY(a_.require_comptime(coerced, src)))};
     // A length an earlier error left without a value has none to give
     if (!length) {

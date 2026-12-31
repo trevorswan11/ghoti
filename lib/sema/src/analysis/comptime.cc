@@ -64,6 +64,11 @@ template <typename Match>
         return std::ranges::any_of(un->payload, holds);
     }
 
+    // A constant that is borrowed may itself hold an address
+    if (const auto address{data.as_opt<ip::address_value>()}) {
+        return std::ranges::any_of(address->pointee, holds);
+    }
+
     if (const auto dyn{data.as_opt<ip::dyn_value>()}) { return dyn->object && holds(*dyn->object); }
     return false;
 }
@@ -313,7 +318,7 @@ auto compilation::take_compile_error(const speculation& s) -> stdx::option<std::
     }
     // It starts with the name of the function it is in, which isn't one the caller called
     std::string text{*diagnostics_[s.diagnostics].get_message()};
-    if (const auto named{text.find(": ")}; named != std::string::npos) { text.erase(0, named + 2); }
+    text.erase(0, compile_error_prefix_);
     abandon(s);
     --compile_errors_reached_;
     return text;

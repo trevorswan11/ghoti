@@ -15,6 +15,7 @@
 #include <stdx/result.hh>
 #include <stdx/types.hh>
 
+#include "arguments.hh"
 #include "ast/attributes.hh"
 #include "ast/id.hh"
 #include "bounds.hh"
@@ -1117,6 +1118,7 @@ auto callables::names_function(const function_ref& fn, types::type& declared) ->
 }
 
 auto callables::require_runtime_body(const instance& body, const source& src) -> result<void> {
+    TRY(where{a_}.require_met(body, src));
     // A return type that only exists at compile time is out of reach of a runtime environment
     if (!body.comptime_only) { return {}; }
     return a_.comp_.report(
@@ -1180,11 +1182,10 @@ auto callables::call_closure(const operand&       callee,
         }
     }
     if (args.size() != body.params.size()) {
+        auto count{counted_arguments(*body.owner->uir, body.func)};
+        if (hidden) { count.least = count.most; }
         return a_.comp_.report(
-            a_.u_,
-            src,
-            sema::error::ARITY_MISMATCH,
-            fmt::format("Expected {} arguments, found {}", body.params.size(), args.size()));
+            a_.u_, src, sema::error::ARITY_MISMATCH, wrong_count(count, args.size()));
     }
 
     if (a_.calling_) { a_.callees_.insert_or_assign(*a_.calling_, &body); }
@@ -1227,6 +1228,7 @@ auto callables::comptime_callable(const operand& op, types::type& target, const 
     // A known closure is its body's copy over the environment
     if (const auto body{a_.comp_.closure_body(a_.type_of(op))}; index && body) {
         const auto& closure{a_.type_of(op).get_data().as<types::closure_t>()};
+        TRY(where{a_}.require_met(*body, src));
         if (!erases_to(a_.comp_.ctx(), closure.signature, signature) &&
             &closure.signature != &signature) {
             return stdx::none;
@@ -1329,9 +1331,9 @@ auto callables::as_thin_callable(const operand& op, types::type& target, const s
     }
     if (named) {
         auto& type{*named->type};
+        TRY(where{a_}.require_met(*named, src));
         if (!types::is_same_unqualified(type, signature)) { return stdx::none; }
         TRY(comp::entry{a_.comp_}.reject_tracked_value(*named, a_.u_, src));
-        TRY(where{a_}.require_met(*named, src));
         TRY(a_.require_runtime(src));
         a_.comp_.request_body(*named);
         const auto code{a_.constant(a_.comp_.constants().intern(named->symbol, type), type)};
@@ -1375,9 +1377,9 @@ auto callables::as_erased_callable(const operand& op, types::type& target, const
     // A function item is its code address, called through a trampoline
     if (const auto fn{op.as_opt<function_ref>()}) {
         auto& thin{*fn->fn->type};
+        TRY(where{a_}.require_met(*fn->fn, src));
         if (!erases_to(ctx, thin, signature)) { return stdx::none; }
         TRY(comp::entry{a_.comp_}.reject_tracked_value(*fn->fn, a_.u_, src));
-        TRY(where{a_}.require_met(*fn->fn, src));
         TRY(a_.require_runtime(src));
         a_.comp_.request_body(*fn->fn);
         const auto code{a_.constant(a_.comp_.constants().intern(fn->fn->symbol, thin), thin)};
@@ -1409,6 +1411,7 @@ auto callables::as_erased_callable(const operand& op, types::type& target, const
     }};
     if (const auto body{a_.comp_.closure_body(from)}) {
         const auto& closure{from.get_data().as<types::closure_t>()};
+        TRY(where{a_}.require_met(*body, src));
         // Its body is called as the erased code itself, so it must be ghoti's own
         const auto conv{closure.signature.get_data().as<types::function>().conv};
         if (conv != ast::calling_convention::AUTO ||

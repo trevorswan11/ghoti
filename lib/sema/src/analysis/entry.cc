@@ -45,6 +45,7 @@
 #include "types/ip/pool.hh"
 #include "types/type.hh"
 #include "unwrap.hh"
+#include "where.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -109,6 +110,7 @@ auto entry::export_target(ref arg, const source& src) -> result<stdx::option<ins
     const auto value{TRY(a_.resolve_value(arg, src))};
     if (const auto fn{value.as_opt<function_ref>()}) {
         if (fn->fn->env) { return stdx::none; }
+        TRY(where{a_}.require_met(*fn->fn, src));
         return *fn->fn;
     }
 
@@ -623,6 +625,8 @@ auto comp::entry::reject_tracked_value(const instance& fn, const unit& u, const 
 }
 
 auto comp::entry::is_discardable(instance& fn) -> bool {
+    // A call that leaves defaults off gives what the function itself does
+    if (fn.fills && fn.fills->target) { return is_discardable(*fn.fills->target); }
     // A generic's instance folds its attributes with its body, which may depend on its parameters
     if (!fn.attributes && !fn.sealed && !fn.analyzed && !fn.comptime_only && !fn.bindings.empty()) {
         DISCARD(c_.analyze_body(fn));

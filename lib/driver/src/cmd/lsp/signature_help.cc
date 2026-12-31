@@ -517,8 +517,9 @@ auto to_json(const signature& sig, signature_format format) -> json {
 }
 
 // The parameter that the argument `at` of the call of what is named at `callee` is for
-[[nodiscard]] auto parameter_of(const mod::module_t& module, source_location callee, usize at)
-    -> usize {
+// `listed` says that the call writes `self` itself, which comes before what it leaves out
+[[nodiscard]] auto
+parameter_of(const mod::module_t& module, source_location callee, usize at, bool listed) -> usize {
     for (const auto id : module.ast.nodes_of<ast::call_expr>()) {
         const auto left{module.index.left_out(id.get_index())};
         if (left.count == 0) { continue; }
@@ -529,7 +530,7 @@ auto to_json(const signature& sig, signature_format format) -> json {
                                 : implicit ? ast::node_id{implicit->member}
                                            : ast::node_id{call.function}};
         if (module.ast.location_of(name) == callee) {
-            return at < left.first ? at : at + left.count;
+            return at < left.first + (listed ? 1 : 0) ? at : at + left.count;
         }
     }
     return at;
@@ -649,9 +650,12 @@ auto signature_help(const mod::module_manager&  manager,
                                   : sig.label.substr(sig.parameters.front().first,
                                                      sig.parameters.front().second -
                                                          sig.parameters.front().first)};
-            const bool  on_self{first.ends_with("self") && call->active_parameter == 0};
+            const bool  listed{first.ends_with("self")};
+            const bool  on_self{listed && call->active_parameter == 0};
             active = active_in(
-                sig, on_self ? 0 : parameter_of(module, call->callee_at, call->active_parameter));
+                sig,
+                on_self ? 0
+                        : parameter_of(module, call->callee_at, call->active_parameter, listed));
         }
     } else if (const auto init{initializer_context_at(source, target)}) {
         if (auto fields{initializer_signature(manager, type_names, module, *init)}) {

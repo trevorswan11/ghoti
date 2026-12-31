@@ -257,7 +257,9 @@ class hint_writer {
             if (!declaration) { continue; }
             const bool receiver{dot && passes_receiver(*dot)};
 
-            if (kinds_.defaulted_types) { defaulted_types(id, call, callee); }
+            if (kinds_.defaulted_types) {
+                defaulted_types(id, call, callee, *declaration, receiver);
+            }
             if (receiver && kinds_.self_reference) { self_reference(*dot, *declaration); }
             if (kinds_.parameter_names) {
                 parameter_names(call,
@@ -407,8 +409,15 @@ class hint_writer {
     }
 
     // `gather(n)` reads `gather(C: List(u8), n)`, where nothing but a default says what `C` is
-    auto defaulted_types(ast::node_id id, const ast::call_expr& call, ast::node_id callee) -> void {
-        const auto first{module_.index.left_out(id.get_index()).first};
+    auto defaulted_types(ast::node_id                 id,
+                         const ast::call_expr&        call,
+                         ast::node_id                 callee,
+                         const sema::declaration_ref& declaration,
+                         bool                         receiver) -> void {
+        // A call that lists `self` itself leaves out what comes after it
+        const auto names{sema::callable_params(declaration)};
+        const bool listed{!receiver && names && !names->empty() && names->front().name == "self"};
+        const auto first{module_.index.left_out(id.get_index()).first + (listed ? 1 : 0)};
         auto       at{span_of(id).end};
         if (first < call.arguments.size()) {
             at = call.arguments[first].visit([&](auto arg) {
@@ -422,12 +431,18 @@ class hint_writer {
             --at.column;
         }
         if (!in_range(at)) { return; }
+        // After the last argument the comma comes first
+        const bool last{first >= call.arguments.size()};
+        bool       follows{!call.arguments.empty()};
         for (const auto& [param, value, by_default] : module_.index.settled(callee.get_index())) {
             if (!by_default) { continue; }
-            hints_.emplace_back<hint>({.at        = at,
-                                       .label     = fmt::format("{}: {},", param, value),
-                                       .kind      = KIND_PARAMETER,
-                                       .pad_right = true});
+            hints_.emplace_back<hint>(
+                {.at        = at,
+                 .label     = last ? fmt::format("{}{}: {}", follows ? ", " : "", param, value)
+                                   : fmt::format("{}: {},", param, value),
+                 .kind      = KIND_PARAMETER,
+                 .pad_right = !last});
+            follows = true;
         }
     }
 

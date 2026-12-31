@@ -706,4 +706,45 @@ const pair = fn(n: i32): []i32 { const xs = [_]i32{ 1, 2 }; _ = n; return xs[..]
               .empty());
 }
 
+TEST_CASE("An impl for many types still says what it moves of a parameter that isn't its own") {
+    constexpr std::string_view FILLS{R"(
+const Fill = interface { pub const fill = fn(&self, into: &mut Ints): void; };
+const Wrap = fn(comptime T: type): type { return struct { v: T }; };
+impl(T: type) Fill for Wrap(T) {
+    pub const fill = fn(&self, into: &mut Ints): void { into.push(1); };
+}
+)"};
+    CHECK(raised(FILLS,
+                 "let mut l: Ints = .new(); let w: Wrap(i32) = .{ .v = 1 }; w.fill(&mut l);") ==
+          std::vector{error::UNMARKED_INVALIDATES});
+}
+
+TEST_CASE("A method that calls itself may change what its receiver holds") {
+    constexpr std::string_view RECURSES{R"(
+const Go = interface { pub const go = fn(&mut self): i32; };
+const Wrap = fn(comptime T: type): type { return struct { all: Ints, n: T }; };
+impl(T: type) Go for Wrap(T) {
+    pub const go = fn(&mut self): i32 {
+        let held = self.all.items;
+        if (self.n > 0) { self.n -= 1; _ = self.go(); return sum(held); }
+        self.all.push(1);
+        return 0;
+    };
+}
+)"};
+    outlived("let mut w: Wrap(i32) = .{ .all = .new(), .n = 1 }; _ = w.go();", RECURSES);
+}
+
+TEST_CASE(
+    "A payload is gone once the one around it is written over, though not once it is itself") {
+    constexpr std::string_view NESTED{
+        "const O = builtin.Option; const S = struct { now: O(O(i32)) };"};
+    outlived("let mut s: S = .{ .now = .some(.some(1)) }; if (s.now) |&mut outer| { "
+             "if (outer) |&mut inner| { outer = .none; _ = inner + 1; } }",
+             NESTED);
+    accepted("let mut s: S = .{ .now = .some(.some(1)) }; if (s.now) |&mut outer| { "
+             "if (outer) |&mut inner| { inner = 5; _ = inner + 1; } }",
+             NESTED);
+}
+
 } // namespace ghoti::tests

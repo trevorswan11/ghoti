@@ -365,7 +365,6 @@ auto analyzer::analyze_function() -> result<void> {
     }
     if (attributes.naked) { TRY(check_naked_body()); }
     if (fn_->fills) { return default_args{*this}.run_helper(); }
-    default_args{*this}.check_unused();
 
     const auto reported{comp_.report_count()};
     whole_body_ = body;
@@ -379,6 +378,8 @@ auto analyzer::analyze_function() -> result<void> {
             finish_borrows();
         }
     }
+    // After the body, as a default may call the function, whose result is known then
+    default_args{*this}.check_unused();
     if (terminated()) { return {}; }
 
     // An inferred return type with no `return` to fix it is `void`, unless the body failed first

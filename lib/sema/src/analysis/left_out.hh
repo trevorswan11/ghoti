@@ -44,6 +44,8 @@ class left_out {
     fill(generic_fn& g, std::vector<call_arg>& args, bool has_self, const source& callee_src)
         -> result<void>;
     // Makes the call `cast` is, or is the unwrapped value of, for the type `target` it is used as
+    // Keeps what `inst` gave once its type was settled, to be dropped as what any call gives is
+    [[nodiscard]] auto keep_made(inst_id inst, operand result) -> analysis::result<operand>;
     [[nodiscard]] auto call_as(const cast_ref&            cast,
                                stdx::option<types::type&> target,
                                const source&              src) -> result<operand>;
@@ -53,9 +55,12 @@ class left_out {
                       const generic_fn&         g,
                       const instance&           made,
                       gsl::span<const call_arg> args) const -> void;
+    // What `value` was worked out from, itself first
+    [[nodiscard]] auto made_from(ref value) const -> std::vector<inst_id>;
     // Says that `from` is what a default gave, where it doesn't fit `target`, and how to say more
     [[nodiscard]] auto explain_default(const types::type&           from,
                                        const types::type&           target,
+                                       stdx::option<ref>            value,
                                        std::vector<diagnostic_fix>& fixes) const
         -> stdx::option<diagnostic_note>;
     // Reports a call that writes the first of the leading arguments alone, where none has a default

@@ -155,6 +155,31 @@ auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<types::type&> ta
             cast.inst, target, [&] { return left_out{*this}.call_as(cast, target, src); });
     }
     if (mod().tag_of(cast.inst) != tag::builtin) {
+        // An operand left without a type by its call has one by its defaults, which the rest takes
+        if (!target) {
+            stdx::option<std::pair<inst_id, operand>> waits;
+            uir::each_operand(
+                mod(),
+                cast.inst,
+                [&](ref r) {
+                    const auto from{as_inst(r)};
+                    const auto held{from ? values_.find(*from) : values_.end()};
+                    if (!waits && held != values_.end() && waits_within(held->second)) {
+                        waits.emplace(*from, held->second);
+                    }
+                },
+                [](auto) {});
+            if (waits) {
+                const auto made{TRY(settled(waits->second, src, waits->first))};
+                values_.insert_or_assign(waits->first, made);
+                auto&      type{type_of(made)};
+                const auto t{mod().tag_of(cast.inst)};
+                const bool unary{t == tag::neg || t == tag::neg_wrap || t == tag::bit_not ||
+                                 t == tag::pos};
+                return unary ? arith{*this}.unary_as(cast.inst, type, src)
+                             : arith{*this}.binary_as(cast.inst, type, src);
+            }
+        }
         // A shifted untyped value with no type to take is an `i32`
         const auto t{mod().tag_of(cast.inst)};
         if (!target &&
@@ -163,20 +188,6 @@ auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<types::type&> ta
         }
 
         if (!target) {
-            // Two calls that left their types out have none to give each other
-            stdx::option<cast_ref> waiting;
-            uir::each_operand(
-                mod(),
-                cast.inst,
-                [&](ref r) {
-                    const auto from{as_inst(r)};
-                    const auto held{from ? values_.find(*from) : values_.end()};
-                    const auto given{held == values_.end() ? stdx::none
-                                                           : held->second.as_opt<cast_ref>()};
-                    if (!waiting && given && given->waiting) { waiting.emplace(*given); }
-                },
-                [](auto) {});
-            if (waiting) { return cast_target_inferred(*waiting, stdx::none); }
             return comp_.report(
                 u_,
                 src,

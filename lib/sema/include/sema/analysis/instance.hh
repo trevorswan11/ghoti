@@ -258,6 +258,8 @@ struct body_borrows {
 
     // For each slot of the result, the regions of the signature it was given
     std::vector<std::vector<u32>> returned;
+    // The slots of the result that borrow what a closure captured by value
+    std::vector<u32> of_captures;
     // The captures it writes to, and the region of what each may keep
     std::vector<std::pair<u32, u32>> kept;
     std::vector<moving>              moved;
@@ -348,7 +350,7 @@ struct where_failure {
     // The type that didn't implement the bound, for a `Type: Interface` item
     stdx::option<types::type&> subject{};
     // What a condition's own `@compileError` says instead
-    std::string says{};
+    stdx::option<std::string> says{};
 };
 
 // A function's signature, and the GIR function its body is analyzed into

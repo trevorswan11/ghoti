@@ -734,10 +734,9 @@ auto compilation::declare_function(const unit&           u,
             return report(u,
                           unmet->at,
                           sema::error::UNMET_BOUND,
-                          unmet->says.empty() ? fmt::format("'{}' requires {}, which doesn't hold",
-                                                            m.string(d.name),
-                                                            unmet->item)
-                                              : unmet->says);
+                          unmet->says.value_or(fmt::format("'{}' requires {}, which doesn't hold",
+                                                           m.string(d.name),
+                                                           unmet->item)));
         }
         if (!unmet) { bounds = bounds_within(bounds, TRY(where{sig}.held_bounds(wheres))); }
     }
@@ -827,8 +826,9 @@ auto compilation::declare_function(const unit&           u,
     auto folded{TRY(attributes{sig}.fold_attributes(
         attrs,
         {
-            .target       = ast::attribute_target::FN,
-            .returns_void = return_type.get_kind() == types::type_kind::VOID_,
+            .target = ast::attribute_target::FN,
+            // One with no use here has no type for its result
+            .returns_void = !unmet && return_type.get_kind() == types::type_kind::VOID_,
             .declared_by =
                 declares_literal(m, d, func) ? stdx::option<const uir::decl&>{d} : stdx::none,
         }))};

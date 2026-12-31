@@ -340,6 +340,39 @@ class definedness {
         if (!evaluated_ && a_.comp_.report_count() == reported) { settle_drops(body); }
     }
 
+    // Whether each of `params` still holds its value once `defaults` ran one after another
+    [[nodiscard]] auto run_defaults(gsl::span<const gsl::span<const inst_id>> defaults,
+                                    gsl::span<const inst_id>                  params) -> bool {
+        const auto reported{a_.comp_.report_count()};
+        for (const auto body : defaults) { collect(body); }
+        for (const auto temp : a_.temps_) { track(temp); }
+        for (const auto body : defaults) {
+            const bool releases{!evaluated_ && !a_.comp_.ctx().must_release_types.empty()};
+            if (releases) { note_released_items(body); }
+        }
+        if (tracked_.empty() && !copies_matter_) { return a_.comp_.report_count() == reported; }
+
+        flow_state state{at_entry()};
+        for (const auto body : defaults) {
+            if (!state) { return true; }
+            state = walk(body, std::move(*state));
+        }
+        for (usize i{0}; i < params.size() && state; ++i) {
+            const auto binding{tracked(inst_ref(params[i]))};
+            if (!binding) { continue; }
+            const auto& held{(*state)[*binding]};
+            if ((!held.moved && !held.holed) || !held.cause) { continue; }
+            DISCARD(a_.comp_.report(
+                a_.u_,
+                mod_.src_of(*held.cause),
+                sema::error::READ_OF_UNDEFINED,
+                fmt::format("This default moves '{}', which the function is given as well; borrow "
+                            "it, or clone it",
+                            name_of(*binding))));
+        }
+        return a_.comp_.report_count() == reported;
+    }
+
   private:
     // A field of a tracked binding, reached through a chain of field places
     struct field_place {
@@ -3101,6 +3134,11 @@ class definedness {
 
 auto analyzer::check_definedness(gsl::span<const inst_id> body, bool evaluated) -> void {
     definedness{*this, evaluated}.run(body);
+}
+
+auto analyzer::check_default_moves(gsl::span<const gsl::span<const inst_id>> defaults,
+                                   gsl::span<const inst_id>                  params) -> bool {
+    return definedness{*this, is_comptime()}.run_defaults(defaults, params);
 }
 
 auto analyzer::explain_failed_eval(gsl::span<const inst_id> body, stop why) -> stop {

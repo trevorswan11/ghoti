@@ -203,14 +203,15 @@ pub const Adapters = interface : Iterator {
         C: Collect(Accepts = @This().Item) {
         let mut it = move self;
         let mut into = C.begin(allocator, remaining(&it))?;
-        while (it.next()) |x| {
+        while (!C.is_full(&into)) {
+            let .some(|x|) = it.next() else break;
             C.accept(&mut into, move x)?;
-            if (C.is_full(&into)) break;
         }
         return C.finish(move into);
     };
 
-    /// Adds every value to a container that is there already. On failure, it keeps what it took.
+    /// Adds every value to a container that is there already, until it is full. On failure, it keeps
+    /// what it took.
     pub const extend = fn(self, @[invalidates] into: &mut auto): std.Result(void, AllocError) where
         std.meta.Child(@TypeOf(into)): Collect(
             Accepts = @This().Item,
@@ -218,7 +219,8 @@ pub const Adapters = interface : Iterator {
         ) {
         const C = std.meta.Child(@TypeOf(into));
         let mut it = move self;
-        while (it.next()) |x| {
+        while (!C.is_full(into)) {
+            let .some(|x|) = it.next() else break;
             C.accept(into, move x)?;
         }
         return .ok({});
@@ -308,8 +310,11 @@ pub const Adapters = interface : Iterator {
     /// Works out one value from all of them, as `fold` from the first does: `f(f(x, y), z)`.
     pub const reduce = fn(self, f: auto): Option(@This().Item) {
         let mut it = move self;
-        let first = it.next()?;
-        return .some((move it).fold(move first, move f));
+        let mut all: Held(@This().Item) = .{ it.next()? };
+        while (it.next()) |x| {
+            all = .{ f(move all.0, move x) };
+        }
+        return .some(move all.0);
     };
 
     /// Calls `f(x)` with every value.
@@ -337,16 +342,18 @@ pub const Adapters = interface : Iterator {
     pub const partition = fn(
         self,
         comptime C: type = std.ArrayList(@This().Item),
-        is_first: auto,
         allocator: Allocator,
+        is_first: auto,
     ): std.Result(struct { C, C }, AllocError) where
         (takes(C, @This().Item)),
         C: Collect(Accepts = @This().Item) {
         let mut it = move self;
         let mut first = C.begin(allocator, 0)?;
         let mut second = C.begin(allocator, 0)?;
-        while (it.next()) |x| {
-            C.accept(if (is_first(&x)) &mut first else &mut second, move x)?;
+        while (!C.is_full(&first) or !C.is_full(&second)) {
+            let .some(|x|) = it.next() else break;
+            let into = if (is_first(&x)) &mut first else &mut second;
+            if (!C.is_full(into)) C.accept(into, move x)?;
         }
         return .ok(.{ C.finish(move first)?, C.finish(move second)? });
     };
@@ -604,7 +611,7 @@ impl(C: type, E: type) Collect for std.Result(C, E) where C: Collect {
 
     pub const finish = fn(from: Builder): std.Result(@This(), AllocError) {
         let .{ .made = |made|, .failed = |failed| } = move from;
-        if (failed) |e| return .ok(.err(move e));
+        if (move failed) |e| return .ok(.err(move e));
         return .ok(.ok(C.finish(move made)?));
     };
 }
@@ -977,15 +984,16 @@ impl(I: type, S: type, F: type) Iterator for Scan(I, S, F) where I: Iterator {
 impl(I: type) ExactIterator for StepBy(I) where I: ExactIterator {
     pub const len = fn(&self): usize {
         let rest = self.inner.len();
-        return if (self.is_begun) rest / self.step else (rest +| (self.step - 1)) / self.step;
+        if (self.is_begun) return rest / self.step;
+        return rest / self.step + @as(usize, @intFromBool(rest % self.step != 0));
     };
 }
 
 impl(I: type) ExactIterator for Intersperse(I) where I: ExactIterator, I.Item: std.Copy {
     pub const len = fn(&self): usize {
-        let rest = self.inner.len() *| 2;
-        if (!self.is_begun) return rest -| 1;
-        return rest + @as(usize, @intFromBool(self.held.is_some()));
+        let rest = self.inner.len();
+        if (!self.is_begun) return rest +| (rest -| 1);
+        return rest *| 2 +| @as(usize, @intFromBool(self.held.is_some()));
     };
 }
 
@@ -1135,8 +1143,8 @@ impl(I: type) BackIterator for Enumerate(I) where I: BackIterator + ExactIterato
 
 impl(I: type) BackIterator for Take(I) where I: BackIterator + ExactIterator {
     pub const next_back = fn(&mut self): Option(I.Item) {
-        drop_back(&mut self.inner, self.inner.len() -| self.left);
         if (self.left == 0) return .none;
+        drop_back(&mut self.inner, self.inner.len() -| self.left);
         self.left -= 1;
         return self.inner.next_back();
     };
@@ -1152,8 +1160,9 @@ impl(I: type) BackIterator for Skip(I) where I: BackIterator + ExactIterator {
 impl(I: type) BackIterator for StepBy(I) where I: BackIterator + ExactIterator {
     pub const next_back = fn(&mut self): Option(I.Item) {
         if (self.len() == 0) return .none;
-        let before: usize = if (self.is_begun) 0 else self.step - 1;
-        drop_back(&mut self.inner, (self.inner.len() + before) % self.step);
+        // The first one given is the first there is, and each after it ends a whole step
+        let ahead = self.inner.len() - @as(usize, @intFromBool(!self.is_begun));
+        drop_back(&mut self.inner, ahead % self.step);
         return self.inner.next_back();
     };
 }
@@ -1792,13 +1801,13 @@ test Adapters "keep and release values that own memory" {
     testing.expect_equal(lists(a).nth(2).unwrap().items[0], 3)?;
     let mut ahead = lists(a).peekable();
     testing.expect_equal(ahead.peek().unwrap().items[0], 1)?;
-    let .{ |high|, |low| } = lists(a).partition(big, a)?;
+    let .{ |high|, |low| } = lists(a).partition(a, big)?;
     testing.expect_equal(high.items.len, 3)?;
     testing.expect_equal(low.items.len, 1)?;
 }
 
 test Adapters "partition into any two containers" {
-    let .{ |low|, |high| } = upto(5).partition(std.HashSet(i32), is_small, testing.allocator)?;
+    let .{ |low|, |high| } = upto(5).partition(std.HashSet(i32), testing.allocator, is_small)?;
     testing.expect_equal(low.len(), 3)?;
     testing.expect_equal(high.len(), 2)?;
 }
@@ -1881,4 +1890,122 @@ test Adapters "say that a generator only goes forwards" {
         }),
         &.{ .unmet_bound },
     )?;
+}
+
+// Counts down from `n` without holding anything, so that any length can be asked about.
+@[testing] const Falling = struct { n: usize };
+
+@[testing] impl Iterator for Falling {
+    const Item = usize;
+
+    pub const next = fn(&mut self): Option(usize) {
+        if (self.n == 0) return .none;
+        self.n -= 1;
+        return .some(self.n);
+    };
+}
+
+@[testing] impl ExactIterator for Falling {
+    pub const len = fn(&self): usize {
+        return self.n;
+    };
+}
+
+test ExactIterator "counts right up to the most there can be" {
+    const MOST = std.math.max_int(usize);
+    testing.expect_equal((Falling{ .n = MOST }).step_by(2).len(), MOST / 2 + 1)?;
+    testing.expect_equal((Falling{ .n = MOST / 2 + 1 }).intersperse(0).len(), MOST)?;
+    testing.expect_equal((Falling{ .n = 0 }).intersperse(0).len(), 0)?;
+    let xs = [_]i32{ 5, 6 };
+    let mut far = xs.iter().copied().step_by(MOST).rev();
+    testing.expect_equal(far.next(), .some(5))?;
+    testing.expect_equal(far.next(), .none)?;
+}
+
+test Adapters "that take nothing leave the iterator they were lent alone" {
+    let xs = [_]i32{ 1, 2, 3 };
+    let mut it = xs.iter().copied();
+    let mut none = it.by_ref().take(0).rev();
+    testing.expect_equal(none.next(), .none)?;
+    testing.expect_equal(it.len(), 3)?;
+}
+
+// Holds two values at most, and counts what it was asked to take.
+@[testing] const Two = struct { sum: i32 = 0, taken: usize = 0 };
+
+@[testing] impl Collect for Two {
+    const Accepts = i32;
+
+    pub const begin = fn(_: Allocator, _: usize): std.Result(Two, AllocError) {
+        return .ok(.{});
+    };
+
+    pub const accept = fn(into: &mut Two, x: i32): std.Result(void, AllocError) {
+        into.sum += x;
+        into.taken += 1;
+        return .ok;
+    };
+
+    pub const is_full = fn(into: &Two): bool {
+        return into.taken == 2;
+    };
+}
+
+test Collect "asks for no more once it is full" {
+    let a = testing.allocator;
+    let mut it = upto(9);
+    let two = it.by_ref().collect(Two, a)?;
+    testing.expect_equal(two.sum, 1)?;
+    testing.expect_equal(it.next(), .some(2))?;
+    let mut full = two;
+    it.by_ref().extend(&mut full)?;
+    testing.expect_equal(full.taken, 2)?;
+    testing.expect_equal(it.next(), .some(3))?;
+    let .{ |low|, |high| } = upto(9).partition(
+        Two,
+        a,
+        fn(x: &i32): bool {
+            return *x < 5;
+        },
+    )?;
+    testing.expect_equal(low.sum, 1)?;
+    testing.expect_equal(high.sum, 11)?;
+}
+
+test Collect "extends a list of what borrows, and collects an error that owns memory" {
+    let a = testing.allocator;
+    const names = [_][]u8{ "a", "b" };
+    let mut list: std.ArrayList([]u8) = .new(a);
+    names.iter().copied().extend(&mut list)?;
+    testing.expect_equal(list.items[1], "b")?;
+    // What it holds can't end before it does
+    testing.expect(!@compiles({
+        let gone = blk: {
+            let bytes = [_]u8{ 1, 2 };
+            let parts = [_][]u8{ bytes[..] };
+            break :blk parts.iter().copied().collect(a).unwrap();
+        };
+        _ = gone.items[0][0];
+    }))?;
+
+    const Failed = std.Result(i32, std.ArrayList(i32));
+    let made: std.Result(std.ArrayList(i32), std.ArrayList(i32)) = upto(3).map(fn(x: i32): Failed {
+        let mut why: std.ArrayList(i32) = .new(testing.allocator);
+        why.push(x).unwrap();
+        return if (x == 0) .ok(x) else .err(move why);
+    }).collect(a)?;
+    testing.expect_equal(testing.expect_err(move made)?.items, &.{ 1 })?;
+}
+
+test Adapters "with a closure that gives back what it was given" {
+    let xs = [_]i32{ 3, 7, 5 };
+    let least: i32 = 4;
+    let kept = xs.iter().filter_map(fn(x: &i32): Option(&i32) |least| {
+        return if (*x > least) .some(x) else .none;
+    }).last();
+    testing.expect_equal(*kept?, 5)?;
+    let most = xs.iter().reduce(fn(a: &i32, b: &i32): &i32 {
+        return if (*a >= *b) a else b;
+    });
+    testing.expect_equal(*most?, 7)?;
 }

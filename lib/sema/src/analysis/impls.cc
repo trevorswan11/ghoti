@@ -2606,9 +2606,9 @@ auto comp::impls::impl_holds(impl_instance& matched, stdx::option<types::type&> 
         enter_impl(matched, a);
         if (const auto failed{TRY(where{a}.failed_where_item(wheres))}) {
             // Which types an impl covers is no call's mistake
-            if (!failed->says.empty()) {
+            if (failed->says) {
                 return c_.report(
-                    *entry.owner, failed->at, sema::error::COMPILE_ERROR_REACHED, failed->says);
+                    *entry.owner, failed->at, sema::error::COMPILE_ERROR_REACHED, *failed->says);
             }
             return false;
         }
@@ -3041,7 +3041,10 @@ auto comp::impls::impl_symbol_prefix(const impl_entry& entry, types::type& targe
 }
 
 auto comp::impls::structural_symbol(const types::type& t) -> std::string {
-    if (const auto n{c_.nominal_of(t)}) { return n->symbol_prefix; }
+    // A module-level type has no prefix of its own
+    if (const auto n{c_.nominal_of(t)}) {
+        return n->symbol_prefix.empty() ? comp::generics{c_}.mangle_type(t) : n->symbol_prefix;
+    }
     // `mut?` is also constant, so it's spelled apart from a plain view of its own
     const auto  mut{t.is_poly()       ? "q"
                     : t.is_volatile() ? (t.is_constant() ? "v" : "mv")

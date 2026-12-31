@@ -349,4 +349,26 @@ TEST_CASE("signature help places what a method left out after its receiver") {
     CHECK(active_parameter(help_at(source, {9, 32})) == "more: i32");
 }
 
+TEST_CASE("signature help counts a partly written prefix, with its receiver written or not") {
+    const std::string_view source{"const Pool = struct {\n"
+                                  "    n: i32,\n"
+                                  "    pub const take = fn(&self, comptime Out: type, comptime "
+                                  "BASE: i32 = 10, value: i32): Out "
+                                  "{\n"
+                                  "        return @intCast(self.n * value * BASE);\n"
+                                  "    };\n"
+                                  "};\n"
+                                  "pub const main = fn(): i32 {\n"
+                                  "    let p: Pool = .{ .n = 2 };\n"
+                                  "    let a = Pool.take(&p, i32, 4);\n"
+                                  "    let b = p.take(i32, 4);\n"
+                                  "    return a + b;\n"
+                                  "};\n"};
+    CHECK(active_parameter(help_at(source, {8, 23})) == "&self");
+    CHECK(active_parameter(help_at(source, {8, 27})) == "comptime Out: type");
+    CHECK(active_parameter(help_at(source, {8, 32})) == "value: i32");
+    CHECK(active_parameter(help_at(source, {9, 20})) == "comptime Out: type");
+    CHECK(active_parameter(help_at(source, {9, 25})) == "value: i32");
+}
+
 } // namespace ghoti::tests

@@ -862,3 +862,9 @@ test Allocator "crosses threads as a handle" {
         testing.expect(state.has_induced_failure)?;
     }
 }
+
+test Allocator "copies a slice of what borrows, which the copy still does" {
+    let names = [_][]u8{ "a", "bc" };
+    let copied = testing.allocator.dupe(names[..])?;
+    testing.expect_equal(copied.items[1], "bc")?;
+}
