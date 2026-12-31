@@ -143,6 +143,25 @@ TEST_CASE("A literal is of the type the one impl that takes it has there") {
               program(V, fmt::format("let a = V.of(1, 2); return n({});", sum))) == 24);
 }
 
+TEST_CASE("A call on the type left out picks the impl whose type has that function") {
+    CHECK(helpers::compile_and_run(R"(
+const Span = struct { n: i32, pub const long = fn(n: i32): Span { return .{ .n = n }; }; };
+const Point = struct { n: i32, pub const at = fn(n: i32): Point { return .{ .n = n }; }; };
+impl builtin.Sub(Span) for Point {
+    pub const sub = fn(&self, rhs: &Span): Point { return .at(self.n - rhs.n); };
+}
+impl builtin.Sub(Point) for Point {
+    const Output = Span;
+    pub const sub = fn(&self, rhs: &Point): Span { return .long(self.n - rhs.n); };
+}
+pub const main = fn(): i32 {
+    let mut p = Point.at(50);
+    p -= .long(8);
+    return p.n * 2 + (p - .at(40)).n;
+};
+)") == 86);
+}
+
 TEST_CASE("A generic type takes its scalar on either side") {
     CHECK(helpers::compile_and_run(R"(
 const Vec = fn(comptime T: type): type { return struct { x: T, y: T }; };

@@ -1,0 +1,52 @@
+import std;
+
+@[derive(std.ops.Add, std.ops.Sub, std.ops.Neg, std.cmp.PartialEquatable)]
+const Vec = fn(comptime T: type): type {
+    return struct { x: T, y: T };
+};
+
+/// `v * k` scales both sides of a vector.
+const scale = fn(comptime T: type, v: &Vec(T), k: &T): Vec(T) where T: std.math.Number {
+    return .{ .x = v.x * k, .y = v.y * k };
+};
+
+impl(T: type) std.ops.Mul(T) for Vec(T) where T: std.math.Number {
+    pub const mul = fn(&self, rhs: &T): Vec(T) {
+        return scale(T, self, rhs);
+    };
+}
+
+// `Vec` is declared here, so a scalar on its left may be too.
+impl(T: type) std.ops.Mul(Vec(T)) for T where T: std.math.Number {
+    const Output = Vec(T);
+
+    pub const mul = fn(&self, rhs: &Vec(T)): Vec(T) {
+        return scale(T, rhs, self);
+    };
+}
+
+// `v * w` is the dot product.
+impl(T: type) std.ops.Mul(Vec(T)) for Vec(T) where T: std.math.Number {
+    const Output = T;
+
+    pub const mul = fn(&self, rhs: &Vec(T)): T {
+        return self.x * rhs.x + self.y * rhs.y;
+    };
+}
+
+const sum = fn(comptime T: type, items: []T): T where T: std.ops.Add(T)(Output = T) + std.Copy {
+    let mut total = items[0];
+    for (items[1..]) |item| {
+        total += item;
+    }
+    return total;
+};
+
+pub const main = fn(): i32 {
+    let a: Vec(i32) = .{ .x = 1, .y = 2 };
+    let b: Vec(i32) = .{ .x = 3, .y = 4 };
+    let mut c = 2 * a + b * 3 - -a;
+    c -= .{ .x = 2, .y = 2 };
+    let all = sum(Vec(i32), &.{ a, b, c });
+    return if (all == .{ .x = 14, .y = 22 }) a * b + sum(i32, &.{ 1, 2 }) else 1;
+};

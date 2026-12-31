@@ -33,7 +33,10 @@ pub const S_PER_DAY = S_PER_HOUR * 24;
 pub const S_PER_WEEK = S_PER_DAY * 7;
 
 /// Non-negative span of time stored in whole nanoseconds.
-/// All arithmetic saturates instead of wrapping.
+///
+/// Durations add, subtract and scale by a number, as `Duration.from_secs(1) + pause * 2` does.
+/// Unlike the operators of integers, which panic on overflow, all of it saturates: a sum too long
+/// is `FOREVER`, and a difference that would be negative is `ZERO`.
 @[derive(std.cmp.Comparable, std.hash.Hashable)] pub const Duration = struct {
     pub nanos: u64,
 
@@ -71,28 +74,43 @@ pub const S_PER_WEEK = S_PER_DAY * 7;
         return self.nanos / NS_PER_S;
     };
 
-    /// Adds two durations, saturating at `FOREVER` on overflow.
-    pub const plus = fn(self, other: Duration): Duration {
-        let .{ |ns|, |overflowed| } = @addWithOverflow(self.nanos, other.nanos);
-        return .{ .nanos = if (overflowed) std.math.max_int(u64) else ns };
-    };
-
-    /// Subtracts `other` from `self`, saturating at `ZERO` on underflow.
-    pub const minus = fn(self, other: Duration): Duration {
-        return .{ .nanos = if (other.nanos > self.nanos) 0 else self.nanos - other.nanos };
-    };
-
-    /// Multiplies the duration by `n`, saturating at `FOREVER` on overflow.
-    pub const times = fn(self, n: u64): Duration {
-        return scaled(self.nanos, n);
-    };
-
     const scaled = fn(n: u64, ns_per: u64): Duration {
         return .{
             .nanos = n.checked_mul(ns_per).unwrap_or(FOREVER.nanos),
         };
     };
 };
+
+impl std.ops.Add(Duration) for Duration {
+    /// Adds two durations, saturating at `FOREVER`.
+    pub const add = fn(&self, rhs: &Duration): Duration {
+        let .{ |ns|, |overflowed| } = @addWithOverflow(self.nanos, rhs.nanos);
+        return if (overflowed) .FOREVER else .from_nanos(ns);
+    };
+}
+
+impl std.ops.Sub(Duration) for Duration {
+    /// Subtracts one duration from another, saturating at `ZERO`.
+    pub const sub = fn(&self, rhs: &Duration): Duration {
+        return if (rhs > self) .ZERO else .from_nanos(self.nanos - rhs.nanos);
+    };
+}
+
+impl std.ops.Mul(u64) for Duration {
+    /// Multiplies a duration by a number, saturating at `FOREVER`.
+    pub const mul = fn(&self, rhs: &u64): Duration {
+        return Duration.scaled(self.nanos, *rhs);
+    };
+}
+
+impl std.ops.Mul(Duration) for u64 {
+    const Output = Duration;
+
+    /// `2 * d` is `d * 2`.
+    pub const mul = fn(&self, rhs: &Duration): Duration {
+        return rhs * *self;
+    };
+}
 
 test Duration "builds from each unit and reads back" {
     testing.expect_equal(Duration.from_millis(1500).as_secs(), 1)?;
@@ -104,10 +122,23 @@ test Duration "builds from each unit and reads back" {
 
 test Duration "saturates instead of wrapping" {
     testing.expect_equal(Duration.from_secs(std.math.max_int(u64)), Duration.FOREVER)?;
-    testing.expect_equal(Duration.FOREVER.plus(Duration.from_millis(1)), Duration.FOREVER)?;
-    testing.expect_equal(Duration.from_millis(1).minus(Duration.from_secs(1)), Duration.ZERO)?;
-    testing.expect_equal(Duration.FOREVER.times(2), Duration.FOREVER)?;
-    testing.expect_equal(Duration.from_millis(3).times(4), Duration.from_millis(12))?;
+    testing.expect_equal(Duration.FOREVER + Duration.from_millis(1), Duration.FOREVER)?;
+    testing.expect_equal(Duration.from_millis(1) - Duration.from_secs(1), Duration.ZERO)?;
+    testing.expect_equal(Duration.FOREVER * 2, Duration.FOREVER)?;
+    testing.expect_equal(2 * Duration.FOREVER, Duration.FOREVER)?;
+}
+
+test Duration "adds, subtracts and scales" {
+    let ms = Duration.from_millis(3);
+    testing.expect_equal(Duration.from_secs(1) + ms * 4, Duration.from_millis(1012))?;
+    testing.expect_equal(4 * ms - ms, Duration.from_millis(9))?;
+    let mut total = Duration.ZERO;
+    for (0..3) |_| {
+        total += ms;
+    }
+    total -= .from_millis(1);
+    total *= 2;
+    testing.expect_equal(total, Duration.from_millis(16))?;
 }
 
 test Duration "compares by length" {
@@ -120,6 +151,9 @@ test Duration "compares by length" {
 }
 
 /// Point on a monotonic clock. Meaningful only relative to another `Instant`.
+///
+/// `later - earlier` is the `Duration` between two, and `start + d` and `start - d` are the instants
+/// that far away. All of it saturates, as the arithmetic of `Duration` does.
 @[derive(std.cmp.Comparable, std.hash.Hashable)] pub const Instant = struct {
     pub nanos: u64,
 
@@ -137,14 +171,37 @@ test Duration "compares by length" {
 
     /// Returns the duration from `earlier` to `self`, or `Duration.ZERO` if `earlier` is later.
     pub const since = fn(self, earlier: Instant): Duration {
-        return .{ .nanos = if (earlier.nanos > self.nanos) 0 else self.nanos - earlier.nanos };
+        return Duration.from_nanos(self.nanos) - .from_nanos(earlier.nanos);
     };
 
     /// Returns the instant `d` after `self`, saturating at the maximum value on overflow.
     pub const after = fn(self, d: Duration): Instant {
-        return .{ .nanos = Duration.from_nanos(self.nanos).plus(d).nanos };
+        return .{ .nanos = (Duration.from_nanos(self.nanos) + d).nanos };
     };
 };
+
+impl std.ops.Add(Duration) for Instant {
+    /// The instant a duration later, saturating at the last one.
+    pub const add = fn(&self, rhs: &Duration): Instant {
+        return self.after(*rhs);
+    };
+}
+
+impl std.ops.Sub(Duration) for Instant {
+    /// The instant a duration earlier, saturating at the first one.
+    pub const sub = fn(&self, rhs: &Duration): Instant {
+        return .{ .nanos = (Duration.from_nanos(self.nanos) - rhs).nanos };
+    };
+}
+
+impl std.ops.Sub(Instant) for Instant {
+    const Output = Duration;
+
+    /// The duration from the right instant to the left one, or `Duration.ZERO` if that one is earlier.
+    pub const sub = fn(&self, rhs: &Instant): Duration {
+        return self.since(*rhs);
+    };
+}
 
 test Instant "measures spans and moves forward" {
     let start: Instant = .{ .nanos = 100 };
@@ -153,6 +210,15 @@ test Instant "measures spans and moves forward" {
     testing.expect_equal(later.since(start), Duration.from_nanos(50))?;
     testing.expect_equal(start.since(later), Duration.ZERO)?;
     testing.expect(start < later)?;
+
+    let mut at = start + .from_nanos(50);
+    testing.expect_equal(at, later)?;
+    testing.expect_equal(later - start, Duration.from_nanos(50))?;
+    testing.expect_equal(start - later, Duration.ZERO)?;
+    at -= .from_nanos(20);
+    at += Duration.FOREVER;
+    testing.expect_equal(at - Duration.FOREVER, Instant{ .nanos = 0 })?;
+    testing.expect_equal(at.nanos, std.math.max_int(u64))?;
 }
 
 @cfg (std.os.HAS_BACKEND) {

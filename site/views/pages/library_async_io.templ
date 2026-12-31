@@ -43,7 +43,7 @@ let out = ev.run(serve(&ev))?;` }
 	</ul>
 	<h2>Time</h2>
 	<ul>
-		<li><code>{ "std.time.Duration" }</code> is a span in nanoseconds: <code>{ "Duration.millis(250)" }</code>, <code>{ "Duration.secs(5)" }</code>, saturating <code>plus</code>, <code>minus</code> and <code>times</code>, compared with <code>{ "<" }</code>. <code>{ "std.time.Instant.now()" }</code> reads a monotonic clock</li>
+		<li><code>{ "std.time.Duration" }</code> is a span in nanoseconds: <code>{ "Duration.from_millis(250)" }</code>, <code>{ "Duration.from_secs(5)" }</code>, saturating <code>+</code>, <code>-</code> and <code>*</code> by a number, compared with <code>{ "<" }</code>. <code>{ "std.time.Instant.now()" }</code> reads a monotonic clock</li>
 		<li><code>{ "ev.sleep(d)" }</code> is ready once <code>d</code> has passed on the loop's clock. <code>{ "std.async.sleep(ev, d)" }</code> is the same</li>
 		<li><code>{ "ev.timeout(d, f)" }</code>, or <code>{ "std.async.timeout(ev, d, f)" }</code>, gives <code>f</code> at most <code>d</code> to finish. It gives <code>{ ".some(v)" }</code> when <code>f</code> finished in time, and <code>{ ".none" }</code> after cancelling it</li>
 		<li><code>{ "Loop.init_virtual(alloc)" }</code> makes a loop whose clock jumps to its next timer instead of sleeping, so tests of timeouts run at once</li>
