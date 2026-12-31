@@ -1,0 +1,55 @@
+#pragma once
+
+#include <vector>
+
+#include <gsl/span>
+#include <stdx/types.hh>
+
+#include "sema/analysis/analyzer.hh"
+#include "sema/analysis/instance.hh"
+#include "sema/analysis/result.hh"
+#include "sema/uir/uir.hh"
+
+namespace ghoti::sema::analysis {
+
+// Fills in the defaults that run code for a call that leaves them off
+class default_args {
+  public:
+    explicit default_args(analyzer& a) noexcept : a_{a} {}
+
+    // Runs the defaults the helper being analyzed fills in, and calls what it stands for
+    [[nodiscard]] auto run_helper() -> result<void>;
+
+  private:
+    // Binds each parameter left off to its default
+    [[nodiscard]] auto bind_defaults(gsl::span<const inst_id> params) -> result<void>;
+    // Whether what runs in `body` lends something that ends with the helper
+    [[nodiscard]] auto lends_own(gsl::span<const inst_id> body) const -> bool;
+    // Whether `value` is known at compile time, as a literal of what is all known is
+    [[nodiscard]] auto is_known(ref value) const -> bool;
+    // Whether the place `named` is in a value of the helper's own, which nothing else holds
+    [[nodiscard]] auto is_own(ref named) const -> bool;
+
+  private:
+    analyzer& a_;
+};
+
+namespace comp {
+
+class default_args {
+  public:
+    explicit default_args(compilation& c) noexcept : c_{c} {}
+
+    // What a call of `target` with its first `given` parameters goes to, none without the defaults
+    [[nodiscard]] auto helper_for(instance& target, usize given, const unit& u, const source& src)
+        -> result<stdx::option<instance&>>;
+    // The parameters that the default of each one `helper` fills in reads, by their places
+    [[nodiscard]] static auto reads(const instance& helper) -> std::vector<std::vector<usize>>;
+
+  private:
+    compilation& c_;
+};
+
+} // namespace comp
+
+} // namespace ghoti::sema::analysis

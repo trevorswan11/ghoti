@@ -32,6 +32,12 @@ struct argument_count {
 // while the call is resolved, being `comptime` or a literal
 [[nodiscard]] auto settles_defaults(const uir::module_t& m, uir::inst_id func, usize given) -> bool;
 
+// Whether every parameter a call of `func` leaves off after its first `given` has a default
+[[nodiscard]] auto fills_defaults(const uir::module_t& m, uir::inst_id func, usize given) -> bool;
+
+// Whether the default of a parameter after the first `given` is where the call is, by `@src()`
+[[nodiscard]] auto asks_its_place(const uir::module_t& m, uir::inst_id func, usize given) -> bool;
+
 // Says that a call wrote `given` arguments where `count` are taken
 [[nodiscard]] auto wrong_count(const argument_count& count, usize given) -> std::string;
 

@@ -50,6 +50,22 @@ namespace {
     });
 }
 
+// Whether each parameter after the first `given` meets `holds`, given its default
+template <typename Holds>
+[[nodiscard]] auto every_left_off(const module_t& m, inst_id func, usize given, Holds&& holds)
+    -> bool {
+    record_reader rec{m, m.data_of(func).pl.extra};
+    const auto    params{params_of(m, rec.body_field())};
+    return std::ranges::all_of(params | std::views::drop(given), [&](inst_id param) {
+        record_reader p{m, m.data_of(param).pl.extra};
+        p.skip_str().skip_body();
+        const auto fallback{p.body_field()};
+        const auto bits{p.u32_field()};
+        return (bits & flags::PARAM_PACK) != 0 ||
+               holds(fallback, (bits & flags::PARAM_COMPTIME) != 0);
+    });
+}
+
 } // namespace
 
 auto is_literal_default(const module_t& m, gsl::span<const inst_id> body) -> bool {
@@ -72,17 +88,20 @@ auto is_literal_default(const module_t& m, gsl::span<const inst_id> body) -> boo
 }
 
 auto settles_defaults(const module_t& m, inst_id func, usize given) -> bool {
-    record_reader rec{m, m.data_of(func).pl.extra};
-    const auto    params{params_of(m, rec.body_field())};
-    if (given >= params.size()) { return false; }
-    return std::ranges::all_of(params | std::views::drop(given), [&](inst_id param) {
-        record_reader p{m, m.data_of(param).pl.extra};
-        p.skip_str().skip_body();
-        const auto fallback{p.body_field()};
-        const auto bits{p.u32_field()};
-        if ((bits & flags::PARAM_PACK) != 0) { return true; }
-        if (fallback.empty() || reads_its_place(m, fallback)) { return false; }
-        return (bits & flags::PARAM_COMPTIME) != 0 || is_literal_default(m, fallback);
+    return every_left_off(m, func, given, [&](gsl::span<const inst_id> fallback, bool known) {
+        return !fallback.empty() && !reads_its_place(m, fallback) &&
+               (known || is_literal_default(m, fallback));
+    });
+}
+
+auto fills_defaults(const module_t& m, inst_id func, usize given) -> bool {
+    return every_left_off(
+        m, func, given, [](gsl::span<const inst_id> fallback, bool) { return !fallback.empty(); });
+}
+
+auto asks_its_place(const module_t& m, inst_id func, usize given) -> bool {
+    return !every_left_off(m, func, given, [&](gsl::span<const inst_id> fallback, bool) {
+        return !reads_its_place(m, fallback);
     });
 }
 

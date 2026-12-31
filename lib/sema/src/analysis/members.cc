@@ -23,6 +23,7 @@
 #include "callables.hh"
 #include "calls.hh"
 #include "decls.hh"
+#include "default_args.hh"
 #include "dyn.hh"
 #include "gir/instruction.hh"
 #include "impls.hh"
@@ -1009,8 +1010,11 @@ auto analyzer::call_found_method(types::type&               owner,
                        ? TRY(calls{*this}.literal_defaults(*chosen, count + 1))
                        : std::vector<operand>{}};
     if (count + 1 + defaults.size() < chosen->params.size()) {
-        if (const auto wrapper{TRY(decls{*this}.default_wrapper(
-                *chosen->owner, chosen->decl, count, chosen->scope, src))}) {
+        if (const auto helper{
+                TRY(comp::default_args{comp_}.helper_for(*chosen, count + 1, u_, src))}) {
+            chosen = helper.raw();
+        } else if (const auto wrapper{TRY(decls{*this}.default_wrapper(
+                       *chosen->owner, chosen->decl, count, chosen->scope, src))}) {
             if (const auto other{wrapper->as_opt<function_ref>()};
                 other && other->fn->self_modifier) {
                 chosen = other->fn.get();

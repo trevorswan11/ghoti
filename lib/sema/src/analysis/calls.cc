@@ -25,6 +25,7 @@
 #include "bounds.hh"
 #include "callables.hh"
 #include "decls.hh"
+#include "default_args.hh"
 #include "drops.hh"
 #include "dyn.hh"
 #include "entry.hh"
@@ -841,6 +842,10 @@ auto calls::call_function(instance&            target,
         defaults = TRY(literal_defaults(target, args.size()));
     }
     if (!variadic && !hidden && args.size() + defaults.size() < target.params.size()) {
+        if (const auto helper{
+                TRY(comp::default_args{a_.comp_}.helper_for(target, args.size(), a_.u_, src))}) {
+            return call_function(*helper, args, src, callee_src, through_member);
+        }
         const auto written{args.size() - (target.self_modifier && !args.empty() ? 1 : 0)};
         if (const auto wrapper{TRY(decls{a_}.default_wrapper(
                 *target.owner, target.decl, written, target.scope, src))}) {

@@ -26,6 +26,7 @@
 #include "callables.hh"
 #include "calls.hh"
 #include "concat.hh"
+#include "default_args.hh"
 #include "drops.hh"
 #include "dyn.hh"
 #include "entry.hh"
@@ -260,6 +261,8 @@ auto analyzer::analyze_function() -> result<void> {
     }
 
     for (usize i{0}, slot{0}; const auto param : params) {
+        // What it runs defaults for, its caller doesn't give
+        if (fn_->fills && i >= fn_->fills->given) { break; }
         const auto binding{fn_->bindings.empty() ? stdx::option<param_binding>{}
                                                  : stdx::option<param_binding>{fn_->bindings[i]}};
         ++i;
@@ -360,6 +363,7 @@ auto analyzer::analyze_function() -> result<void> {
         gir_fn_->set_attributes(marked);
     }
     if (attributes.naked) { TRY(check_naked_body()); }
+    if (fn_->fills) { return default_args{*this}.run_helper(); }
 
     const auto reported{comp_.report_count()};
     whole_body_ = body;

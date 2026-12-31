@@ -321,6 +321,16 @@ struct given_function {
     std::vector<lent_argument>     outside; // those among them that no result may borrow either
 };
 
+struct instance;
+
+// A call that leaves defaults off, by the function and how many of its parameters it gives
+struct default_fill {
+    gsl::not_null<instance*> target;
+    usize                    given;
+    // Whether the default of each one left off borrows what it made, once its body is analyzed
+    std::vector<bool> borrows_own{};
+};
+
 // A function's signature, and the GIR function its body is analyzed into
 struct instance {
     gsl::not_null<const unit*>  owner;
@@ -388,6 +398,8 @@ struct instance {
     stdx::option<generator_info&> generator{};
     // What the wrapper of a function with defaults calls
     stdx::option<instance&> wraps{};
+    // What it runs defaults for, when it is made for the calls that leave some off
+    stdx::option<default_fill> fills{};
     // Written in a body, so its own body can say what its signature leaves out
     bool is_literal{false};
     // What its body reaches, once it is checked

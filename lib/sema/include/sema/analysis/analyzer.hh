@@ -98,6 +98,7 @@ class bounded_bodies;
 class bounds;
 class callables;
 class calls;
+class default_args;
 class comparisons;
 class concat;
 class decls;
@@ -1480,6 +1481,10 @@ class analyzer {
                                     const source&                   callee_src,
                                     const stdx::option<gir::value>& env = stdx::none)
         -> result<operand>;
+    // The type a parameter left off has, from its declaration or else from its default
+    [[nodiscard]] auto default_type(gsl::span<const inst_id> type_body,
+                                    gsl::span<const inst_id> fallback,
+                                    const source& src) -> result<gsl::not_null<types::type*>>;
     [[nodiscard]] auto bind_generic(generic_fn&               g,
                                     gsl::span<const call_arg> args,
                                     const source&             src) -> result<generic_binding>;
@@ -1897,6 +1902,8 @@ class analyzer {
     bool hintless_body_{false};
     // The next call goes through a local binding, which takes no declaration's defaults
     bool defaults_hidden_{false};
+    // Where the call being bound is, which `@src()` as a `comptime` default gives
+    stdx::option<operand> default_place_{};
     // A `@[track_caller]` body's caller location, which `@src()` and the test builtins report
     stdx::option<operand> caller_location_{};
     // What `@setRuntimeSafety` set in each body being analyzed, innermost last
@@ -2101,6 +2108,7 @@ class analyzer {
     friend class decls;
     friend class borrow_check;
     friend class definedness;
+    friend class default_args;
     friend class drops;
     friend class dyn_objects;
     friend class entry;

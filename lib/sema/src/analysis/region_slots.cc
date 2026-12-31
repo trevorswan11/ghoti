@@ -1203,33 +1203,6 @@ auto mark_generic_self(signature_regions& out) -> void {
     }
 }
 
-// Which of `params` the instruction `root` reads, in the bodies it runs too
-[[nodiscard]] auto params_read(const module_t& m, inst_id root, gsl::span<const inst_id> params)
-    -> std::vector<usize> {
-    std::vector<usize>                    out;
-    std::vector<inst_id>                  pending{root};
-    ankerl::unordered_dense::set<inst_id> seen;
-    while (!pending.empty()) {
-        const auto at{pending.back()};
-        pending.pop_back();
-        if (!seen.insert(at).second) { continue; }
-        if (const auto param{std::ranges::find(params, at)}; param != params.end()) {
-            out.emplace_back(static_cast<usize>(param - params.begin()));
-            continue;
-        }
-        uir::each_operand(
-            m,
-            at,
-            [&](ref r) {
-                if (const auto inst{as_inst(r)}) { pending.emplace_back(*inst); }
-            },
-            [&](gsl::span<const inst_id> body) {
-                pending.insert(pending.end(), body.begin(), body.end());
-            });
-    }
-    return out;
-}
-
 // Numbers the regions of one signature as it meets them
 class region_numbering {
   public:

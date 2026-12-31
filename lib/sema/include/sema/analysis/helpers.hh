@@ -122,6 +122,10 @@ struct range_bounds {
 [[nodiscard]] auto fields_given(const module_t& m, inst_id init)
     -> std::vector<std::pair<std::string, ref>>;
 
+// Which of `params` the instruction `root` reads, in the bodies it runs too
+[[nodiscard]] auto params_read(const module_t& m, inst_id root, gsl::span<const inst_id> params)
+    -> std::vector<usize>;
+
 // The calling convention a `func` record settled on
 [[nodiscard]] auto conv_of(const module_t& m, inst_id func) -> ast::calling_convention;
 

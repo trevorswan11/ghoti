@@ -1,4 +1,5 @@
 #include "sema/analysis/comptime.hh"
+#include "default_args.hh"
 
 #include <algorithm>
 #include <bit>
@@ -553,6 +554,7 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
     const auto body{rec.body_field()};
     usize      arg{0};
     for (usize i{0}; const auto param : params) {
+        if (fn_->fills && i >= fn_->fills->given) { break; }
         const auto binding{fn_->bindings.empty() ? stdx::option<param_binding>{}
                                                  : stdx::option<param_binding>{fn_->bindings[i]}};
         ++i;
@@ -602,6 +604,10 @@ auto analyzer::eval_call(gsl::span<const ip::index> args) -> result<operand> {
     }
     if (comp::entry{comp_}.tracks_caller(*fn_) && arg < args.size()) {
         caller_location_.emplace(args[arg]);
+    }
+    if (fn_->fills) {
+        TRY(default_args{*this}.run_helper());
+        return *jump_->value;
     }
 
     // A call that ran at compile time followed one path, and the checks cover the rest

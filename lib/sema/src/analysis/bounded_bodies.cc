@@ -592,23 +592,22 @@ auto bounded_bodies::exceeds_bounds(const types::type&        stand_in,
                            std::move(fixes));
 }
 
-auto bounded_bodies::follow_default_wrapper(generic_fn&     g,
-                                            generic_binding binding,
-                                            const source&   src) -> result<operand> {
-    auto& returned{*binding.return_type};
-    auto& fn{*TRY(comp::generics{a_.comp_}.instance_for(g, std::move(binding)))};
+auto bounded_bodies::follow_defaults(instance&        fn,
+                                     std::string_view name,
+                                     types::type&     returned,
+                                     const source&    src) -> result<operand> {
     fn.queued   = true;
     fn.analyzed = true;
 
     // The wrapper only fills the defaults in, so its body is checked where the call was made
-    const auto    callee{ast::wrapped_name(g.name).value_or(g.name)};
+    const auto    callee{ast::wrapped_name(name).value_or(name)};
     const auto    outer{a_.comp_.enter_check_site(
         a_.comp_.check_site_here() ? a_.comp_.check_site_here()
                                    : stdx::option<check_site>{check_site{&a_.u_, src, callee}})};
-    gir::module_t scratch{*g.owner->source, a_.comp_.arena(), a_.comp_.constants()};
+    gir::module_t scratch{*fn.owner->source, a_.comp_.arena(), a_.comp_.constants()};
     auto&         gir_fn{scratch.add_function(fn.symbol, *fn.type)};
     {
-        analyzer body{a_.comp_, *g.owner, fn, gir_fn};
+        analyzer body{a_.comp_, *fn.owner, fn, gir_fn};
         DISCARD(body.analyze_function());
     }
     DISCARD(a_.comp_.enter_check_site(outer));

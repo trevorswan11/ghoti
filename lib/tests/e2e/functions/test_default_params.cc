@@ -366,4 +366,71 @@ TEST_CASE("A result may borrow from an argument by way of a default") {
         sema::error::BORROW_OUTLIVED));
 }
 
+TEST_CASE("What a default makes lasts until the call returns") {
+    constexpr std::string_view TRACKED{R"(
+        let mut log: i32 = 0;
+        const T = struct { d: i32 };
+        impl builtin.Drop for T {
+            pub const drop = fn(&mut self): void { log = log * 10 + self.d; self.d = 0; };
+        }
+        const make = fn(d: i32): T { return .{ .d = d }; };
+        const f = fn(a: i32, t: &T = &make(2)): i32 { log = log * 10 + a; return t.d; };
+        const own = fn(t: T, p: &T = &t): i32 { return p.d; };
+        const two = fn(a: &T = &make(3), b: &T = &make(4)): i32 { return a.d * 10 + b.d; };
+    )"};
+    const auto [body, gives]{GENERATE(table<std::string_view, u32>({
+        {"return f(1);", 2},
+        {"_ = f(1); return log;", 12},
+        {"_ = f(1, &make(2)); return log;", 12},
+        {"return own(make(5));", 5},
+        {"return two();", 34},
+        {"_ = two(); return log;", 43},
+    }))};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(
+              fmt::format("{}\npub const main = fn(): i32 {{ {} }};", TRACKED, body)) == gives);
+}
+
+TEST_CASE("A borrow of what a default made doesn't leave the call") {
+    constexpr std::string_view LENDS{R"(
+        const T = struct { d: i32, pub const at = fn(&self): &i32 { return &self.d; }; };
+        const make = fn(d: i32): T { return .{ .d = d }; };
+        const given = fn(t: &T = &make(4)): &T { return t; };
+        const own = fn(t: T, p: &T = &t): &T { return p; };
+        const inner = fn(n: &i32 = make(4).at()): &i32 { return n; };
+        const SIX: T = .{ .d = 6 };
+        const fixed = fn(t: &T = &SIX): &T { return t; };
+        const items = fn(xs: []i32 = &.{ 1, 7 }): []i32 { return xs; };
+        const literal = fn(t: &T = &T{ .d = 6 }): &T { return t; };
+        const reads = fn(t: &T = &make(4)): i32 { return t.d; };
+    )"};
+    const auto                 source{[&](std::string_view body) {
+        return fmt::format("{}\npub const main = fn(): i32 {{ {} }};", LENDS, body);
+    }};
+    const std::string_view     body{GENERATE("let r = given(); return r.d;",
+                                             "return given().d;",
+                                             "return own(make(5)).d;",
+                                             "let n = inner(); return *n;",
+                                             "let r = literal(); return r.d;")};
+    CAPTURE(body);
+    CHECK(helpers::raised(source(body), sema::error::BORROW_OUTLIVED));
+    // One written out lasts as long as its statement, and what is known at compile time for good
+    CHECK(helpers::compile_and_run(source("return given(&make(4)).d;")) == 4);
+    CHECK(helpers::compile_and_run(source("let r = fixed(); return r.d;")) == 6);
+    CHECK(helpers::compile_and_run(source("let r = items(); return r[1];")) == 7);
+    CHECK(helpers::compile_and_run(source("return reads();")) == 4);
+}
+
+TEST_CASE("A pattern's default settles before one that runs code reads it") {
+    constexpr std::string_view SOURCE{R"(
+        const id = fn(n: i32): i32 { return n; };
+        const or3 = fn(o: builtin.Option(auto) = .some(3)): i32 { return o.unwrap_or(9); };
+        const g = fn(a: builtin.Option(auto) = .none, b: i32 = id(5)): i32 {
+            return a.unwrap_or(1) * 10 + b;
+        };
+        pub const main = fn(): i32 { return g() + g(.some(2)) + or3(); };
+    )"};
+    CHECK(helpers::compile_and_run(SOURCE) == 43);
+}
+
 } // namespace ghoti::tests
