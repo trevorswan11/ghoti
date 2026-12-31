@@ -201,8 +201,10 @@ pub const HashSet = fn(
         /// Returns an iterator over every value in no particular order.
         ///
         /// The set must not change while the iterator is in use.
-        pub const iter = fn(&self): Iter(K) {
-            return .{ .inner = self.table.iter() };
+        pub const iter = fn(&mut? self): Iter(K) {
+            // Only read by it, even where the set could be written to
+            let table = &self.table;
+            return .{ .inner = table.iter() };
         };
 
         /// Returns an iterator that removes and returns every value.
@@ -1044,6 +1046,15 @@ pub const Iter = fn<'s>(comptime K: type): type {
 
 impl(K: type) std.Iterator for Iter(K) {
     const Item = &K;
+}
+
+impl(K: type, H: type) std.Iterable for HashSet(K, H) where K: Hashable, H: Hasher {
+    const Element = K;
+
+    // A value is never written to, as where it is goes by what it is
+    pub const Iter = fn(comptime _: type): type {
+        return Iter(K);
+    };
 }
 
 /// Iterator that removes and returns every value of a `HashSet`, from `HashSet.drain`.
