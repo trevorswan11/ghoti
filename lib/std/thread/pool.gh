@@ -2,8 +2,7 @@
 import std;
 @[testing] const testing = std.testing;
 
-const Allocator = std.mem.Allocator;
-const AllocError = std.mem.AllocError;
+const .{ .|Allocator|, .|AllocError| } = std.mem;
 const Atomic = std.Atomic;
 const Backend = std.sync.Backend;
 const Duration = std.time.Duration;
@@ -93,14 +92,12 @@ const Job = fn(comptime B: type): type where B: Backend {
         const release = fn(&self): void {
             if (self.holders.fetch_sub(1, .release) != 1) return;
             @fence(.acquire);
-            let free_whole = self.free_whole;
-            free_whole(self.whole);
+            self.free_whole(self.whole);
         };
 
         /// Executes the closure, publishes completion, and wakes waiters.
         const execute = fn(job: ^mut Self): void {
-            let run = job.run_whole;
-            run(job.whole);
+            job.run_whole(job.whole);
             let pending = job.pending;
             job.done.store(1, .release);
             B.wake_all(&job.done);
@@ -117,8 +114,7 @@ const Job = fn(comptime B: type): type where B: Backend {
         const wait = fn(&self): void {
             if (helper) |mine| {
                 while (self.done.load(.acquire) == 0) {
-                    let run_one = mine.run_one;
-                    if (!run_one(mine.pool)) break;
+                    if (!mine.run_one(mine.pool)) break;
                 }
             }
             while (self.done.load(.acquire) == 0) {
@@ -401,10 +397,9 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
                 let .ok(|worker|) = self.allocator.create(Worker) else return false;
                 *worker = .{ .next = nullptr, .core = ^*self, .handle = .none };
                 let mut buffer: [64]u8 = @splat(0);
-                let mut name: std.Option([]u8) = .none;
-                if (self.name) |base| {
-                    name = std.fmt.buf_print(buffer[..], "{}-{}", base, state.started).ok_value();
-                }
+                let name: std.Option([]u8) = if (self.name) |base|
+                    std.fmt.buf_print(buffer[..], "{}-{}", base, state.started).ok_value()
+                    else .none;
                 let entry: Entry = .{ .at = @ptrCast(^mut opaque, worker), .run = work_loop };
                 let started = W.start(self.allocator, entry, name, self.stack_size);
                 let .some(|handle|) = move started else {
@@ -423,7 +418,7 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
                 let mut at = list;
                 while (at != nullptr) {
                     let next = at.next;
-                    if (std.mem.replace(&mut at.handle, .none)) |handle| W.join(move handle);
+                    if (at.handle.take()) |handle| W.join(move handle);
                     self.allocator.destroy(at);
                     at = next;
                 }
@@ -437,11 +432,8 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
                 pending: ^B.Word,
             ): std.Result(TaskOver<'s, 'f>(std.meta.return_type(@TypeOf(f)), B), PoolError) {
                 const F = @TypeOf(f);
-                const R = std.meta.return_type(F);
-                let packet = match (self.allocator.create(Packet(F, R, B))) {
-                    .ok(|made|) => made,
-                    .err => return .err(.out_of_memory),
-                };
+                const P = Packet(F, std.meta.return_type(F), B);
+                let .ok(|packet|) = self.allocator.create(P) else return .err(.out_of_memory);
                 packet.shared.job = .{
                     .next = nullptr,
                     .holders = .new(2),
@@ -449,24 +441,21 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
                     .pending = pending,
                     .allocator = self.allocator,
                     .whole = @ptrCast(^mut opaque, packet),
-                    .run_whole = Packet(F, R, B).run,
-                    .free_whole = Packet(F, R, B).free,
+                    .run_whole = P.run,
+                    .free_whole = P.free,
                 };
                 packet.f = move f;
                 packet.shared.taken = false;
                 if (pending != nullptr) {
                     _ = pending.fetch_add(1, .acq_rel);
                 }
-                match (self.submit(^mut packet.shared.job)) {
-                    .ok => {},
-                    .err(|refused|) => {
-                        if (pending != nullptr) {
-                            _ = pending.fetch_sub(1, .acq_rel);
-                        }
-                        std.mem.drop_in_place(&mut packet.f);
-                        self.allocator.destroy(packet);
-                        return .err(refused);
-                    },
+                if (self.submit(^mut packet.shared.job).err_value()) |refused| {
+                    if (pending != nullptr) {
+                        _ = pending.fetch_sub(1, .acq_rel);
+                    }
+                    std.mem.drop_in_place(&mut packet.f);
+                    self.allocator.destroy(packet);
+                    return .err(refused);
                 }
                 return .ok(.{ .shared = ^mut packet.shared });
             };
@@ -499,8 +488,7 @@ impl(R: type, B: type) std.Sync for TaskOver(R, B) where R: std.Send, B: Backend
                     let left = self.pending.load(.acquire);
                     if (left == 0) return;
                     if (helper) |mine| {
-                        let run_one = mine.run_one;
-                        if (run_one(mine.pool)) continue;
+                        if (mine.run_one(mine.pool)) continue;
                     }
                     B.wait(&self.pending, left);
                 }
@@ -647,8 +635,7 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
             let started = std.thread.spawn(
                 allocator,
                 fn(): void |entry| {
-                    let run = entry.run;
-                    run(entry.at);
+                    entry.run(entry.at);
                 },
                 .{ .stack_size = stack_size, .name = name },
             );
@@ -743,10 +730,10 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
         ran.store(0, .relaxed);
         // Each task blocks its worker until released by the test.
         for (0..5) |_| {
-            (pool.spawn(fn(): void {
+            pool.spawn(fn(): void {
                 _ = ran.fetch_add(1, .seq_cst);
                 hold.acquire();
-            })?).detach();
+            })?.detach();
         }
         while (ran.load(.seq_cst) < 3) {
             std.thread.yield_now();
@@ -773,10 +760,10 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
         )?;
         ran.store(0, .relaxed);
         for (0..4) |_| {
-            (pool.spawn(fn(): void {
+            pool.spawn(fn(): void {
                 _ = ran.fetch_add(1, .seq_cst);
                 hold.acquire();
-            })?).detach();
+            })?.detach();
         }
         while (ran.load(.seq_cst) < 4) {
             std.thread.yield_now();
@@ -790,9 +777,9 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
         }
         // Retired workers are reaped on the next submission, leaving one active worker.
         testing.expect_equal(
-            (pool.spawn(fn(): u32 {
+            pool.spawn(fn(): u32 {
                 return 7;
-            })?).join(),
+            })?.join(),
             7,
         )?;
         testing.expect_equal(pool.workers(), 1)?;
@@ -803,9 +790,9 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
         let mut pool: Pool = .new(testing.allocator, .{ .max_threads = .some(2) })?;
         const TASKS = testing.scaled(200, 20000);
         for (0..TASKS) |_| {
-            (pool.spawn(fn(): void {
+            pool.spawn(fn(): void {
                 _ = ran.fetch_add(1, .relaxed);
-            })?).detach();
+            })?.detach();
         }
         let kept = pool.spawn(fn(): u32 {
             return 5;
@@ -847,12 +834,12 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
             s: &mut Pool.Scope,
         ): std.Result(u64, PoolError) |&mut sums, &total| {
             for (sums[..], 0..) |&mut slot, part| {
-                (s.spawn(fn(): void |mut slot, &total, part| {
+                s.spawn(fn(): void |mut slot, &total, part| {
                     for (0..EACH) |i| {
                         slot += i + part;
                     }
                     _ = total.fetch_add(1, .relaxed);
-                })?).detach();
+                })?.detach();
             }
             let extra = s.spawn(fn(): u64 {
                 return 21;
@@ -861,8 +848,8 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
         })?;
         testing.expect_equal(doubled, 42)?;
         testing.expect_equal(total.load(.relaxed), PARTS)?;
-        for (0..PARTS) |part| {
-            testing.expect_equal(sums[part], EACH * (EACH - 1) / 2 + part * EACH)?;
+        for (sums, 0..) |sum, part| {
+            testing.expect_equal(sum, EACH * (EACH - 1) / 2 + part * EACH)?;
         }
     }
 
@@ -898,8 +885,8 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
             fn(run: &mut explorer.Run): void |&mut runs, &mut most| {
                 VirtualWorkers.attach(run);
                 runs = .{ 0, 0 };
-                let made = Virtual.new(testing.allocator, .{ .max_threads = .some(2) });
-                let .ok(|mut pool|) = move made else {
+                let .ok(|mut pool|) =
+                    Virtual.new(testing.allocator, .{ .max_threads = .some(2) }) else {
                     explorer.check(false, "no memory for the pool");
                     return;
                 }
@@ -930,8 +917,8 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
             fn(run: &mut explorer.Run): void |&mut answer| {
                 VirtualWorkers.attach(run);
                 answer = 0;
-                let made = Virtual.new(testing.allocator, .{ .max_threads = .some(1) });
-                let .ok(|mut pool|) = move made else {
+                let .ok(|mut pool|) =
+                    Virtual.new(testing.allocator, .{ .max_threads = .some(1) }) else {
                     explorer.check(false, "no memory for the pool");
                     return;
                 }
@@ -961,11 +948,10 @@ impl(W: type) std.Drop for PoolOver(W) where W: Workers {
             fn(run: &mut explorer.Run): void |&mut left, &mut ended_early| {
                 VirtualWorkers.attach(run);
                 left = .{ 0, 0 };
-                let made = Virtual.new(
+                let .ok(|mut pool|) = Virtual.new(
                     testing.allocator,
                     .{ .max_threads = .some(2), .min_threads = .some(0) },
-                );
-                let .ok(|mut pool|) = move made else {
+                ) else {
                     explorer.check(false, "no memory for the pool");
                     return;
                 }

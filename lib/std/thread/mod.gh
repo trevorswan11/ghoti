@@ -100,8 +100,7 @@ pub const SpawnError = enum : u8 {
             // Synchronize with all prior releases before freeing the allocation.
             @fence(.acquire);
             if (self.allocator.is_none()) return;
-            let free_whole = self.free_whole;
-            free_whole(self.whole);
+            self.free_whole(self.whole);
         };
 
         /// Wakes the thread if parked, or stores a wake token for its next `park`.
@@ -282,10 +281,7 @@ pub const SpawnError = enum : u8 {
     ): std.Result(Thread(std.meta.return_type(@TypeOf(f))), SpawnError) {
         const F = @TypeOf(f);
         const R = std.meta.return_type(F);
-        let packet = match (allocator.create(Packet(F, R))) {
-            .ok(|made|) => made,
-            .err => return .err(.out_of_memory),
-        };
+        let .ok(|packet|) = allocator.create(Packet(F, R)) else return .err(.out_of_memory);
         errdefer allocator.destroy(packet);
 
         *packet = .{
@@ -333,37 +329,37 @@ pub const SpawnError = enum : u8 {
     @[testing] const Pair = struct { low: u32, high: u64 };
 
     test spawn "joins whatever type the closure returns" {
-        (spawn(testing.allocator, fn(): void {})?).join();
-        testing.expect((spawn(
+        spawn(testing.allocator, fn(): void {})?.join();
+        testing.expect(spawn(
             testing.allocator,
             fn(): bool {
                 return true;
             },
-        )?).join())?;
+        )?.join())?;
 
-        let pair = (spawn(
+        let pair = spawn(
             testing.allocator,
             fn(): Pair {
                 return .{ .low = 3, .high = 1 << 40 };
             },
-        )?).join();
+        )?.join();
         testing.expect_equal(pair.low, 3)?;
         testing.expect_equal(pair.high, 1 << 40)?;
 
-        let bytes = (spawn(
+        let bytes = spawn(
             testing.allocator,
             fn(): [4]u8 {
                 return .{ 1, 2, 3, 4 };
             },
-        )?).join();
+        )?.join();
         testing.expect_equal(bytes[3], 4)?;
 
-        let failed = (spawn(
+        let failed = spawn(
             testing.allocator,
             fn(): std.Result(u32, SpawnError) {
                 return .err(.limit_reached);
             },
-        )?).join();
+        )?.join();
         testing.expect_equal(failed.err_value(), .some(.limit_reached))?;
     }
 
@@ -501,12 +497,9 @@ pub const SpawnError = enum : u8 {
             fn(): void {},
             .{ .stack_size = std.math.max_int(usize) / 4 },
         );
-        match (move no_stack) {
-            .ok(|thread|) => {
-                thread.join();
-                testing.fail("a thread started on a stack nothing could map")?;
-            },
-            .err => {},
+        if (move no_stack) |thread| {
+            thread.join();
+            testing.fail("a thread started on a stack nothing could map")?;
         }
 
         let mut failing: testing.FailingAllocator(.{ .fail_index = .some(0) }) = .{
@@ -1187,8 +1180,6 @@ pub const SpawnError = enum : u8 {
         // Generic code bounded by `Clone` can duplicate the handle too.
         let mut bounded = std.Clone.clone(&copy)?;
         testing.expect(bounded.header == copy.header)?;
-        std.drop(move bounded);
-        std.drop(move copy);
         comptime testing.expect(@implements(Unparker, std.Clone))?;
         comptime testing.expect(@implements(Unparker, std.Send))?;
         comptime testing.expect(@implements(Unparker, std.Sync))?;
@@ -1225,12 +1216,12 @@ pub const SpawnError = enum : u8 {
     test current_id "differs between threads that run at once" {
         let mine = current_id();
         testing.expect_equal(current_id(), mine)?;
-        let theirs = (spawn(
+        let theirs = spawn(
             testing.allocator,
             fn(): Id {
                 return current_id();
             },
-        )?).join();
+        )?.join();
         testing.expect(theirs != mine)?;
         testing.expect(theirs != 0)?;
     }

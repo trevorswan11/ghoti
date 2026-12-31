@@ -69,10 +69,7 @@ pub const spawn = fn(comptime Body: type, arg: ^mut opaque, stack_size: usize): 
     let tls_align = @max(__ghoti_tls_area_align(), 16);
     let above = tls_align + tls_len + @alignOf(Record) + @sizeOf(Record);
     let len = page + stack_len + std.mem.align_forward(usize, above, page);
-    let base = match (linux.alloc(len)) {
-        .ok(|ptr|) => ptr,
-        .err => return .err(.out_of_memory),
-    };
+    let .ok(|base|) = linux.alloc(len) else return .err(.out_of_memory);
     errdefer _ = linux.free(base, len);
     if (linux.protect(base, page, linux.PROT_NONE) == .err) return .err(.out_of_memory);
 
@@ -210,9 +207,7 @@ test spawn "puts an unmapped page under the stack" {
     loop {
         let n = maps.read(buf[..])?;
         if (n == 0) break;
-        for (buf[..n]) |byte| {
-            if (byte == '\n') lines += 1;
-        }
+        lines += std.mem.count(u8, .scalar, buf[..n], '\n');
     }
     return .ok(lines);
 };
