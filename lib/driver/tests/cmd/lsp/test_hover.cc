@@ -143,6 +143,25 @@ pub const main = fn(): i32 {
     CHECK(text == "let p: V");
 }
 
+TEST_CASE("hover on a call says what each argument it left out is, and why (#1825)") {
+    const std::string source{
+        "const List = fn(comptime T: type): type { return struct { n: i32, pub const t = T; }; };\n"
+        "const gather = fn(comptime C: type = List(u8), comptime N: i32 = 4, n: i32): C {\n"
+        "    return .{ .n = n * N };\n"
+        "};\n"
+        "pub const main = fn(): i32 {\n"
+        "    let a = gather(1);\n"
+        "    let b: List(u32) = gather(1);\n"
+        "    return a.n + b.n;\n"
+        "};\n"};
+    const auto by_default{hover_text(source, {5, 14})};
+    CHECK(by_default.contains("`C` is `List(u8)`, its default"));
+    CHECK(by_default.contains("`N` is `4`, its default"));
+    const auto used{hover_text(source, {6, 25})};
+    CHECK(used.contains("`C` is `List(u32)`, from what the result is used as"));
+    CHECK(used.contains("`N` is `4`, its default"));
+}
+
 } // namespace ghoti::tests
 
 namespace ghoti::tests {

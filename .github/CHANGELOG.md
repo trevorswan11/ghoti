@@ -2834,3 +2834,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Each is what the call writes, else what the call's result is used as says, else its default. A call may write only the first of them, as `parse(u32, s)` does
     - An error about a type that came from a default says so, and offers to write the type or to unwrap with `!` where `.unwrap()` hides it
 - A call that writes some leading `comptime` arguments and leaves off one with no default names it, instead of only counting arguments
+- Hovering a call in the editor says what each `comptime` argument it left out is, and whether its default or the result's use says so. The inlay hint `defaultedTypes`, off by default, shows those that took their default
