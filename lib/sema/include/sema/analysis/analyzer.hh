@@ -1119,6 +1119,8 @@ class analyzer {
     // The runtime address of a compile-time address that names no global
     [[nodiscard]] auto stored_pointee(const ip::address_value& address, types::type& type)
         -> gir::value;
+    // What the call a branch of `m` first arrived with gives for its defaults
+    [[nodiscard]] auto settle_arrival(merge_ref m, const source& src) -> result<operand>;
     [[nodiscard]] auto materialize_merge(merge_ref m, types::type& type, const source& src)
         -> result<gir::value>;
     // A `.{...}` or `.name` that takes its type from where it is used
@@ -2044,8 +2046,10 @@ class analyzer {
     // The temporary arrays a `for` gives the items of away, and the slot counting those given
     ankerl::unordered_dense::map<inst_id, gir::value> given_items_;
     std::vector<temp_scope>                           temp_scopes_;
-    std::vector<subject_scope>                        subject_scopes_;
-    std::vector<copied_capture>                       copied_captures_;
+    // The bodies being analyzed, innermost last
+    std::vector<gsl::span<const inst_id>> running_;
+    std::vector<subject_scope>            subject_scopes_;
+    std::vector<copied_capture>           copied_captures_;
     // Every temporary kept where a drop can find it, and which of them each `drop_temps` drops
     ankerl::unordered_dense::set<inst_id>                       temps_;
     ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> dropped_temps_;

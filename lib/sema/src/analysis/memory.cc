@@ -2844,7 +2844,7 @@ auto analyzer::reject_waiting_in(inst_id literal) -> result<void> {
         if (!inst || !values_.contains(*inst)) { continue; }
         const auto& at{src_of(*inst)};
         const auto  held{TRY(resolve(part, at))};
-        if (waits_for_type(held)) { return report_waiting(held, at); }
+        if (waits_for_type(held)) { DISCARD(TRY(settled(held, at))); }
         if (const auto inner{held.as_opt<anon_init>()}) { TRY(reject_waiting_in(inner->inst)); }
     }
     return {};
@@ -2852,8 +2852,7 @@ auto analyzer::reject_waiting_in(inst_id literal) -> result<void> {
 
 auto analyzer::analyze_discard(inst_id inst) -> result<operand> {
     const auto& src{src_of(inst)};
-    const auto  value{TRY(resolve_value(mod().data_of(inst).un.operand, src))};
-    if (waits_for_type(value)) { return report_waiting(value, src); }
+    const auto  value{TRY(settled(TRY(resolve_value(mod().data_of(inst).un.operand, src)), src))};
     if (const auto literal{value.as_opt<anon_init>()}) { TRY(reject_waiting_in(literal->inst)); }
     if (value.is<merge_ref>() || value.is<cast_ref>()) { DISCARD(TRY(concrete(value, src))); }
     TRY(drops{*this}.drop_discarded(inst));

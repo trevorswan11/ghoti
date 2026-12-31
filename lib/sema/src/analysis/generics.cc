@@ -2185,6 +2185,13 @@ auto generic_source_name(const generic_fn& g) -> std::string {
     return std::string{name};
 }
 
+auto called_name(const generic_fn& g) -> std::string {
+    // A method of an impl for any type is named under the impl, which has no name of its own
+    const auto name{g.name.contains('#') ? std::string{g.name} : generic_source_name(g)};
+    const auto dot{name.rfind('.')};
+    return dot == std::string::npos ? name : name.substr(dot + 1);
+}
+
 auto takes_reference(const module_t& m, inst_id param) -> bool {
     record_reader p{m, m.data_of(param).pl.extra};
     p.skip_str();

@@ -107,6 +107,9 @@ struct range_bounds {
 // The name a generic's instances are written with, `Type.name` for a member of a type
 [[nodiscard]] auto generic_source_name(const generic_fn& g) -> std::string;
 
+// The name of `g` as a call writes it, without the type that has it
+[[nodiscard]] auto called_name(const generic_fn& g) -> std::string;
+
 // Whether a parameter's type is written as a reference, which borrows a value passed for it
 [[nodiscard]] auto takes_reference(const module_t& m, inst_id param) -> bool;
 

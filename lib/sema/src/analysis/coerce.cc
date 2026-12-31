@@ -1537,11 +1537,10 @@ auto analyzer::waits_for_type(const operand& op) -> bool {
     return (cast && cast->waiting) || op.is<implicit_call>() || op.is<implicit_unwrap>();
 }
 
-auto analyzer::report_waiting(const operand& op, const source& src) -> stdx::err<stop> {
-    if (op.is<cast_ref>()) {
-        const auto given{concrete(op, src)};
-        return stdx::err{given ? stop::POISON : given.error()};
-    }
+auto analyzer::settled(const operand& op, const source& src) -> result<operand> {
+    if (!waits_for_type(op)) { return op; }
+    // Its defaults may say what the use doesn't, and else this reports what is missing
+    if (op.is<cast_ref>()) { return concrete(op, src); }
     return comp_.report(u_,
                         src,
                         sema::error::TYPE_MISMATCH,
@@ -1582,6 +1581,11 @@ auto analyzer::concrete(const operand& op, const source& src) -> result<operand>
     if (const auto m{op.as_opt<merge_ref>()}) {
         // A lone untyped arrival, like a block breaking out a range, is that value
         const auto& arrivals{merges_[m->index].arrivals};
+        // Branches that all wait for a type take what the first one's defaults give
+        if (const auto cast{arrivals.front().value.as_opt<cast_ref>()}; cast && cast->waiting) {
+            const auto first{TRY(settle_arrival(*m, src))};
+            return operand{TRY(materialize_merge(*m, type_of(first), src))};
+        }
         if (arrivals.size() == 1 && is_untyped_literal(arrivals.front().value)) {
             return concrete(arrivals.front().value, src);
         }
@@ -1809,6 +1813,25 @@ auto analyzer::as_runtime(const operand& op, const source& src) -> result<gir::v
                         src,
                         sema::error::TYPE_MISMATCH,
                         "A module, a generic function or a type has no runtime value");
+}
+
+auto analyzer::settle_arrival(merge_ref m, const source& src) -> result<operand> {
+    TRY(require_runtime(src));
+    const auto arrival{merges_[m.index].arrivals.front()};
+    const auto here{builder_.get_segment()};
+    const bool was_splicing{builder_.is_splicing()};
+    const auto back{gsl::finally([&] {
+        builder_.set_segment(*here);
+        builder_.set_splice(was_splicing);
+    })};
+
+    // The call is made in its own branch, and only once
+    builder_.set_segment(*gir_fn_->get_segment(arrival.seg));
+    builder_.set_splice(true);
+    const auto made{TRY(concrete(arrival.value, arrival.src))};
+    shift_merge_jump(arrival.seg);
+    merges_[m.index].arrivals.front().value = made;
+    return made;
 }
 
 auto analyzer::materialize_merge(merge_ref m, types::type& type, const source& src)

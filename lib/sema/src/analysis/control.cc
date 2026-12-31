@@ -524,9 +524,10 @@ auto analyzer::analyze_loop(inst_id inst) -> result<operand> {
         if (unwrapping) {
             const auto cond_ref{mod().data_of(cond_body.back()).un.operand};
             const auto cond_src{as_inst(cond_ref).transform([&](inst_id i) { return src_of(i); })};
+            const auto tested{TRY(settled(*out.yielded, cond_src.value_or(src)))};
             shape.emplace(TRY(unwrap{*this}.capture_shape(
-                *out.yielded, unwrapping->else_capture, "while", cond_src.value_or(src), src)));
-            flow.emplace(TRY(unwrap{*this}.emit_flow(cond_ref, *out.yielded, *shape, src)));
+                tested, unwrapping->else_capture, "while", cond_src.value_or(src), src)));
+            flow.emplace(TRY(unwrap{*this}.emit_flow(cond_ref, tested, *shape, src)));
             normal_exit = builder_.get_segment()->get_id();
             builder_.emit_cond_goto(flow->is_break, else_seg.value_or(exit), body_seg);
             return {};
@@ -1166,9 +1167,10 @@ auto analyzer::run_loop(inst_id inst) -> result<operand> {
         // `while (x) |v|` holds while `x.branch()` continues
         const auto cond_ref{mod().data_of(cond_body.back()).un.operand};
         const auto cond_src{as_inst(cond_ref).transform([&](inst_id i) { return src_of(i); })};
+        const auto tested{TRY(settled(*out.yielded, cond_src.value_or(src)))};
         shape.emplace(TRY(unwrap{*this}.capture_shape(
-            *out.yielded, unwrapping->else_capture, "while", cond_src.value_or(src), src)));
-        flow.emplace(TRY(unwrap{*this}.emit_flow(cond_ref, *out.yielded, *shape, src)));
+            tested, unwrapping->else_capture, "while", cond_src.value_or(src), src)));
+        flow.emplace(TRY(unwrap{*this}.emit_flow(cond_ref, tested, *shape, src)));
         return !flow->known->is_break;
     }};
 
