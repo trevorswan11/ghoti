@@ -1948,7 +1948,7 @@ class borrow_check {
         case tag::init_struct: {
             located                                out;
             ankerl::unordered_dense::map<u32, u32> times;
-            for (const auto& [name, value] : fields_given(*inst)) {
+            for (const auto& [name, value] : analysis::fields_given(mod_, *inst)) {
                 for (const auto id : all_of(loans_of(value))) { ++times[id]; }
                 std::ranges::move(within(a_.comp_.lasting_name(name), value),
                                   std::back_inserter(out));
@@ -2192,7 +2192,7 @@ class borrow_check {
         case tag::init_struct:
         case tag::init_array:
         case tag::array_lit:
-            return std::ranges::all_of(fields_given(*inst),
+            return std::ranges::all_of(analysis::fields_given(mod_, *inst),
                                        [&](const auto& field) { return is_known(field.second); });
         default: return false;
         }
@@ -3240,8 +3240,7 @@ class borrow_check {
     auto forget_started(const started_frames::held_at& at) -> void {
         std::erase_if(state_.started, [&](const auto& one) { return at.covers(one.of); });
         std::erase_if(state_.owing, [&](const auto& one) { return at.covers(one.first); });
-        if (!at.path.empty()) { return; }
-        std::erase_if(state_.aims, [&](const auto& one) { return one.first == at.root; });
+        std::erase_if(state_.aims, [&](const auto& one) { return at.covers(one.first); });
     }
 
     // Notes what the frames in `given` were lent, now that they are at `to`, or what it borrows
@@ -3251,17 +3250,26 @@ class borrow_check {
             const auto from{starts_->place_of(mod_.data_of(*made).un.operand)};
             auto       owed{from ? owed_by(*from) : std::vector<started_frames::held_at>{}};
             for (auto& lent : owed) { state_.owing.emplace_back(to, std::move(lent)); }
-            return;
-        }
-        if (made && starts_->makes_frame(*made)) {
+        } else if (made && starts_->makes_frame(*made)) {
             for (auto& lent : starts_->started_by(*made, state_.aims).later) {
                 state_.owing.emplace_back(to, std::move(lent));
             }
             return;
         }
-        if (!to.path.empty()) { return; }
-        for (auto& at : starts_->lent(given, state_.aims)) {
-            if (at.root != to.root) { state_.aims.emplace_back(to.root, std::move(at)); }
+        // A borrow that was moved leads where it did
+        note_aims(to, starts_->led_by(given, state_.aims));
+    }
+
+    // Notes what the borrows in the value put at `to` lead to, by their place in it
+    auto note_aims(const started_frames::held_at&                                       to,
+                   std::vector<std::pair<analyzer::part_path, started_frames::held_at>> led)
+        -> void {
+        for (auto& [path, at] : led) {
+            if (at.root == to.root) { continue; }
+            auto from{to};
+            from.path.insert(from.path.end(), path.begin(), path.end());
+            const std::pair aim{std::move(from), std::move(at)};
+            if (!std::ranges::contains(state_.aims, aim)) { state_.aims.emplace_back(aim); }
         }
     }
 
@@ -3270,23 +3278,20 @@ class borrow_check {
         const auto  to{starts_->place_of(d.bin.lhs)};
         const auto  type{type_of(d.bin.rhs)};
         if (!to) { return; }
-        // A local given another borrow leads there from now on, and what it led to stays
+        // One given another borrow leads there from now on, and what it led to stays
         if (type && types::pointee_of(*type)) {
-            if (!to->path.empty()) { return; }
-            auto led{starts_->lent(d.bin.rhs, state_.aims)};
-            std::erase_if(state_.aims, [&](const auto& one) { return one.first == to->root; });
-            for (auto& at : led) {
-                if (at.root != to->root) { state_.aims.emplace_back(to->root, std::move(at)); }
-            }
-            return;
+            auto led{starts_->led_by(d.bin.rhs, state_.aims)};
+            std::erase_if(state_.aims, [&](const auto& one) { return to->covers(one.first); });
+            return note_aims(*to, std::move(led));
         }
         // Only a place that is sure to be the one is known to hold another now
         const auto places{starts_->resolve(*to, state_.aims)};
-        if (places.size() != 1) { return; }
-        const auto& at{places.front()};
-        std::erase_if(state_.started, [&](const auto& one) { return at.covers(one.of); });
-        std::erase_if(state_.owing, [&](const auto& one) { return at.covers(one.first); });
-        put_frame(at, d.bin.rhs);
+        const auto led{starts_->led_by(d.bin.rhs, state_.aims)};
+        if (places.size() == 1) { forget_started(places.front()); }
+        for (const auto& at : places) {
+            put_frame(at, d.bin.rhs);
+            note_aims(at, led);
+        }
     }
 
     [[nodiscard]] auto owed_by(const started_frames::held_at& at) const
@@ -4968,31 +4973,10 @@ class borrow_check {
         make(inst, std::move(out));
     }
 
-    // The fields a `T{ .a = x }`, a `.{ .a = x }` or a tuple's `.{ x, y }` gives, in order
-    [[nodiscard]] auto fields_given(inst_id init) const
-        -> std::vector<std::pair<std::string, ref>> {
-        std::vector<std::pair<std::string, ref>> out;
-        auto                                     rec{a_.record(init)};
-        rec.skip_ref();
-        const bool typed{mod_.tag_of(init) == tag::array_lit};
-        if (typed) { rec.skip_ref().skip_u32(); }
-        if (typed || mod_.tag_of(init) == tag::init_array) {
-            for (const auto value : rec.refs_field()) {
-                out.emplace_back(fmt::format("{}", out.size()), value);
-            }
-            return out;
-        }
-        for (u32 i{0}, count{rec.count()}; i < count; ++i) {
-            const auto name{rec.str_field()};
-            out.emplace_back(name, *rec.ref_field());
-        }
-        return out;
-    }
-
     // The parts of a literal, each used where it is written
     [[nodiscard]] auto parts_of(inst_id init) -> shape {
         shape out;
-        for (const auto& [name, value] : fields_given(init)) {
+        for (const auto& [name, value] : analysis::fields_given(mod_, init)) {
             DISCARD(use_value(init, value));
             out.fields.emplace_back(name, shape_of(value));
         }

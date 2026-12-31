@@ -1655,8 +1655,11 @@ auto comp::impls::targets_of(types::type& iface)
         const auto  pattern{yielded_inst(m, shape.interface)};
         // One with no parameters is for a type of its own, however its interface is named
         if (shape.params.empty()) {
-            const auto named{TRY(impl_interface(entry))};
-            if (!named || named.raw() != &iface) { continue; }
+            // One still being read, as by the constant that names it, isn't known to be the one
+            const auto before{c_.speculate()};
+            const auto named{impl_interface(entry)};
+            if (!named) { c_.abandon(before); }
+            if (!named || !*named || named->raw() != &iface) { continue; }
             analyzer            a{c_, *entry.owner};
             const gsl::not_null target{TRY(a.eval_type(shape.target, m.src_of(entry.inst))).get()};
             if (!std::ranges::contains(found, target)) { found.emplace_back(target); }

@@ -251,4 +251,92 @@ pub const main = fn(): i32 { _ = &go; return 0; };
                           sema::error::STARTED_FRAME_MOVED));
 }
 
+// Runs a block with a generator `g` of its own around it, then moves `g`
+constexpr std::string_view IN_BLOCK{R"({}
+const Lent = struct<'r> {{ p: &'r mut Walk, pub const go = fn(self): void {{ _ = self.p.next(); }}; }};
+const Aimed = struct {{ p: ^mut Walk }};
+const run = fn(s: &mut Lent): void {{ _ = s.p.next(); }};
+const take = fn(s: Lent): void {{ _ = s.p.next(); }};
+const keep = fn(s: Lent): void {{ _ = s; }};
+pub const main = fn(): i32 {{
+    let mut g = walks(1);
+    let mut h = walks(2);
+    _ = &mut h;
+    _ = &run; _ = &take; _ = &keep;
+    {{ {} }}
+    let mut x = move g;
+    return x.next()!;
+}};
+)"};
+
+TEST_CASE("A borrow that was moved or put in something still leads where it did") {
+    const std::string_view body{
+        GENERATE("let p = &mut g; let q = move p; _ = q.next();",
+                 "let p = &mut g; let mut r = move p; let q = move r; _ = q.next();",
+                 "let s: Lent = .{ .p = &mut g }; _ = s.p.next();",
+                 "let s: Lent = .{ .p = &mut g }; let t = move s; _ = t.p.next();",
+                 "let p = &mut g; let s: Lent = .{ .p = move p }; let q = move s.p; _ = q.next();",
+                 "let mut s: Aimed = .{ .p = ^mut h }; s.p = ^mut g; _ = s.p.next();",
+                 "let ps = [_]^mut Walk{ ^mut h, ^mut g }; _ = ps[1].next();",
+                 "let mut s: Lent = .{ .p = &mut g }; run(&mut s);",
+                 "let s: Lent = .{ .p = &mut g }; take(move s);",
+                 "let s: Lent = .{ .p = &mut g }; s.go();",
+                 "take(.{ .p = &mut g });")};
+    CAPTURE(body);
+    CHECK(helpers::raised(fmt::format(IN_BLOCK, WALKS, body), sema::error::STARTED_FRAME_MOVED));
+}
+
+TEST_CASE("A borrow that was put in something and not run starts nothing") {
+    const std::string_view body{
+        GENERATE("let s: Lent = .{ .p = &mut g }; keep(move s);",
+                 "let mut s: Aimed = .{ .p = ^mut g }; s.p = ^mut h; _ = s.p.next();",
+                 "let ps = [_]^mut Walk{ ^mut h, ^mut g }; _ = ps[0].next();",
+                 // What it leads to is new again
+                 "let s: Lent = .{ .p = &mut g }; _ = s.p.next(); s.p = walks(1);")};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(fmt::format(IN_BLOCK, WALKS, body)) == 1);
+}
+
+TEST_CASE("A store through a pointer that may be of two places is one in each") {
+    constexpr std::string_view STORE{R"(
+const walks = gen fn(n: i32): i32 {{ for (0..3) |x| {{ yield n + x; }} }};
+const later = gen fn(g: &mut auto): i32 {{ yield g.next()!; }};
+pub const main = fn(): i32 {{
+    let mut k: i32 = 1;
+    _ = &mut k;
+    let mut g = walks(1);
+    let mut y = walks(2);
+    let mut z = walks(3);
+    {{
+        let mut a = later(&mut y);
+        let mut b = later(&mut z);
+        let mut p = ^mut a;
+        if (k == 1) {{ p = ^mut b; }}
+        *p = later(&mut g);
+        {}
+    }}
+    let mut h = move g;
+    return h.next()!;
+}};
+)"};
+    CHECK(helpers::raised(fmt::format(STORE, "_ = p.next();"), sema::error::STARTED_FRAME_MOVED));
+    CHECK(helpers::compile_and_run(fmt::format(STORE, "")) == 1);
+}
+
+TEST_CASE("A pointer that may be of many items leads to each of them") {
+    const auto  last{GENERATE(0, 1, 2, 3, 4, 5, 6)};
+    std::string body{"let mut k: i32 = 1; _ = &mut k; let mut gs = [_]Walk{"};
+    for (i32 i{0}; i < 7; ++i) { body += fmt::format("walks({}),", i); }
+    body += "}; let mut p = ^mut gs[0];";
+    for (i32 i{1}; i < 7; ++i) { body += fmt::format("if (k == {0}) {{ p = ^mut gs[{0}]; }}", i); }
+    body += "_ = p.next();";
+    // All but one of them are new again
+    for (i32 i{0}; i < 7; ++i) {
+        if (i != last) { body += fmt::format("gs[{}] = walks(1);", i); }
+    }
+    CAPTURE(last);
+    CHECK(helpers::raised(program(body + "let hs = move gs; _ = hs; return 0;"),
+                          sema::error::STARTED_FRAME_MOVED));
+}
+
 } // namespace ghoti::tests

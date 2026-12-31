@@ -218,6 +218,13 @@ struct interface_requirement {
     gsl::span<const inst_id> per_type{};
 };
 
+// What an interface requires of one implementing type
+struct required_interfaces {
+    std::vector<interface_requirement> found{};
+    // Whether one can't even be made for the type, which so doesn't implement the interface
+    bool unmet{false};
+};
+
 // One method an interface declares, in vtable order
 struct interface_method {
     std::string_view name;

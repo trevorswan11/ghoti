@@ -415,6 +415,22 @@ pub const main = fn(): i32 { let v: V = .{ .x = 3 }; return 2 * v; };
 )") == 6);
 }
 
+TEST_CASE("A literal on the left doesn't need an interface that is still being made") {
+    CHECK(helpers::compile_and_run(R"(
+const V = struct { x: i32 };
+impl builtin.Mul(V) for i32 {
+    const Output = i32;
+    pub const mul = fn(&self, rhs: &V): i32 { return *self * rhs.x; };
+}
+const Mark = interface {};
+const make = fn(): type { const v: V = .{ .x = 2 }; return if (2 * v == 4) Mark else builtin.Neg; };
+const I = make();
+const S = struct { a: i32 };
+impl I for S {}
+pub const main = fn(): i32 { const J = I; if comptime (@implements(S, J)) { return 7; } return 8; };
+)") == 7);
+}
+
 TEST_CASE("A by-value receiver is what it was before an operator among the arguments ran") {
     CHECK(helpers::compile_and_run(R"(
 const X = struct { v: i32, pub const f = fn(self, k: i32): i32 { return self.v + k; }; };

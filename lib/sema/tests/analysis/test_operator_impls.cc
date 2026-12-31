@@ -126,6 +126,44 @@ pub const main = fn(): i32 {{ let x: i32 = 5; return sq(x); }};
               MUL_I32)) == 25);
 }
 
+TEST_CASE("A type that a requirement can't be made for doesn't implement the interface") {
+    constexpr std::string_view OWN{R"(
+const Bounded = fn(comptime R: type): type where R: builtin.Equatable { return interface {}; };
+const Own = interface : Bounded(@This()) {};
+)"};
+    CHECK(helpers::compile_and_run(std::string{OWN} + R"(
+pub const main = fn(): i32 { if comptime (@implements(f64, Own)) { return 1; } return 3; };
+)") == 3);
+    // A bound says which one is missing, and an impl what it asks for
+    const auto bound{helpers::analysis_diagnostics(std::string{OWN} + R"(
+const f = fn(comptime T: type): i32 where T: !Own { _ = T; return 3; };
+pub const main = fn(): i32 { return f(f64); };
+)")};
+    REQUIRE(bound.errors.size() == 1);
+    CHECK(UNWRAP(bound.errors[0].get_message()) == "'f' requires 'f64: !Own'");
+    const auto impl{helpers::analysis_diagnostics(std::string{OWN} + R"(
+const Q = struct { x: f64 };
+impl Own for Q {}
+pub const main = fn(): i32 { if comptime (@implements(Q, Own)) { return 1; } return 3; };
+)")};
+    REQUIRE(impl.errors.size() == 1);
+    CHECK(UNWRAP(impl.errors[0].get_message()) == "'Bounded' requires 'Q: Equatable'");
+}
+
+TEST_CASE("A requirement made for the implementing type has to be an interface too") {
+    const auto found{helpers::analysis_diagnostics(R"(
+const S = struct { a: i32 };
+const Made = fn(comptime R: type): type where R: builtin.Copy { return S; };
+const Own = interface : Made(@This()) {};
+impl Own for i32 {}
+pub const main = fn(): i32 { if comptime (@implements(i32, Own)) { return 1; } return 0; };
+)")};
+    REQUIRE(!found.errors.empty());
+    CHECK(found.errors[0].get_error() == sema::error::TYPE_MISMATCH);
+    CHECK(UNWRAP(found.errors[0].get_message()) ==
+          "`S` is not an interface; an interface can only require interfaces");
+}
+
 TEST_CASE("An impl or a derive binds what an interface it brings along was asked to bind") {
     constexpr std::string_view SOURCE{R"(
 const Source = interface { Out: type = i32; pub const get = fn(&self): Out; };

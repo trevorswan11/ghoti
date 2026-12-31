@@ -118,6 +118,10 @@ struct range_bounds {
 [[nodiscard]] auto params_of(const module_t& m, gsl::span<const inst_id> body)
     -> std::vector<inst_id>;
 
+// Each value the literal `init` lists, by its field or its place
+[[nodiscard]] auto fields_given(const module_t& m, inst_id init)
+    -> std::vector<std::pair<std::string, ref>>;
+
 // The calling convention a `func` record settled on
 [[nodiscard]] auto conv_of(const module_t& m, inst_id func) -> ast::calling_convention;
 

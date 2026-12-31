@@ -45,6 +45,9 @@ class conformance {
     // The same for one implementing type, which `@This()` in a requirement stands for
     [[nodiscard]] auto requirements_for(nominal& iface, types::type& target)
         -> std::vector<interface_requirement>;
+    // The same, and whether `target` lacks what making one of them asks of it, reported if `check`
+    [[nodiscard]] auto required_of(nominal& iface, types::type& target, bool check)
+        -> required_interfaces;
     // Whether `target` implements `iface` and every interface it requires
     [[nodiscard]] auto implements(types::type& target, types::type& iface) -> result<bool>;
     // The negative impl by which `target` never implements `iface`, its own or one it requires
@@ -58,6 +61,8 @@ class conformance {
         -> result<stdx::option<std::string>>;
 
   private:
+    // Reports `type`, which `iface` requires, unless it's an interface
+    [[nodiscard]] auto check_required(nominal& iface, types::type& type, const source& at) -> bool;
     // How a method differs from the one its interface declares
     struct misfit {
         sema::error code;

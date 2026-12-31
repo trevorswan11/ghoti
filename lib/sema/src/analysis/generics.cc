@@ -2111,6 +2111,25 @@ auto declared_func(const module_t& m, const decl& d) -> stdx::option<inst_id> {
     return yielded;
 }
 
+auto fields_given(const module_t& m, inst_id init) -> std::vector<std::pair<std::string, ref>> {
+    std::vector<std::pair<std::string, ref>> out;
+    record_reader                            rec{m, m.data_of(init).pl.extra};
+    rec.skip_ref();
+    const bool typed{m.tag_of(init) == tag::array_lit};
+    if (typed) { rec.skip_ref().skip_u32(); }
+    if (typed || m.tag_of(init) == tag::init_array) {
+        for (const auto value : rec.refs_field()) {
+            out.emplace_back(fmt::format("{}", out.size()), value);
+        }
+        return out;
+    }
+    for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+        const auto name{rec.str_field()};
+        out.emplace_back(name, *rec.ref_field());
+    }
+    return out;
+}
+
 auto params_of(const module_t& m, gsl::span<const inst_id> body) -> std::vector<inst_id> {
     std::vector<inst_id> params;
     for (const auto inst : body) {

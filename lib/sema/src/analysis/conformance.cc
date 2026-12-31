@@ -85,6 +85,11 @@ auto associated_items(const module_t& m, inst_id iface, bool types)
 
 namespace {
 
+// Whether all that went wrong is that a type lacks what a bound asks
+[[nodiscard]] auto only_unmet(gsl::span<const sema::error> errors) -> bool {
+    return std::ranges::all_of(errors, [](auto e) { return e == sema::error::UNMET_BOUND; });
+}
+
 [[nodiscard]] auto where_items(record_reader& rec) -> std::vector<where_check> {
     std::vector<where_check> items;
     for (u32 i{0}, count{rec.count()}; i < count; ++i) {
@@ -561,6 +566,19 @@ auto comp::conformance::check_interface(nominal& iface) -> void {
     }
 }
 
+auto comp::conformance::check_required(nominal& iface, types::type& type, const source& at)
+    -> bool {
+    // `!J` requires that an implementer never implement `J`
+    if (types::is_bound_kind(type.get_kind()) || types::negated_interface(type)) { return true; }
+    DISCARD(c_.report(*iface.owner,
+                      at,
+                      sema::error::TYPE_MISMATCH,
+                      fmt::format("`{}` is not an interface; an interface can only require "
+                                  "interfaces",
+                                  c_.ctx_.type_display_name(type))));
+    return false;
+}
+
 auto comp::conformance::interface_requirements(nominal& iface)
     -> gsl::span<const interface_requirement> {
     if (const auto known{c_.requirements_.find(&iface)}; known != c_.requirements_.end()) {
@@ -581,29 +599,14 @@ auto comp::conformance::interface_requirements(nominal& iface)
         const auto before{c_.speculate()};
         const auto type{a.eval_type(body, at)};
         if (!type && per_type) {
-            bool unmet{true};
-            for (usize i{before.diagnostics}; i < c_.diagnostics_.size(); ++i) {
-                unmet = unmet && c_.diagnostics_[i].get_error() == sema::error::UNMET_BOUND;
-            }
-            if (!unmet) { continue; }
+            if (!only_unmet(c_.errors_since(before))) { continue; }
             c_.abandon(before);
             types.emplace_back<interface_requirement>(
                 {.type = iface.type, .at = at, .per_type = body});
             continue;
         }
         if (!type) { continue; }
-        // `!J` requires that an implementer never implement `J`
-        const bool names_interface{types::is_bound_kind((*type)->get_kind()) ||
-                                   types::negated_interface(**type)};
-        if (!names_interface) {
-            DISCARD(c_.report(*iface.owner,
-                              at,
-                              sema::error::TYPE_MISMATCH,
-                              fmt::format("`{}` is not an interface; an interface can only require "
-                                          "interfaces",
-                                          c_.ctx_.type_display_name(**type))));
-            continue;
-        }
+        if (!check_required(iface, **type, at)) { continue; }
         types.emplace_back<interface_requirement>(
             {.type = *type, .at = at, .per_type = per_type ? body : gsl::span<const inst_id>{}});
     }
@@ -616,22 +619,35 @@ auto comp::conformance::interface_requirements(nominal& iface)
 
 auto comp::conformance::requirements_for(nominal& iface, types::type& target)
     -> std::vector<interface_requirement> {
-    const auto                         known{interface_requirements(iface)};
-    std::vector<interface_requirement> found{known.begin(), known.end()};
-    auto                               context{comp::members::member_context_of(iface)};
+    return required_of(iface, target, false).found;
+}
+
+auto comp::conformance::required_of(nominal& iface, types::type& target, bool check)
+    -> required_interfaces {
+    const auto          known{interface_requirements(iface)};
+    required_interfaces out{.found = {known.begin(), known.end()}};
+    auto                context{comp::members::member_context_of(iface)};
     context.self_type = comp::impls{c_}.subject_of(target);
     // Whatever a requirement asks of the implementing type, one that implements the interface has
     const auto taken{c_.requirement_scope()};
-    std::erase_if(found, [&](interface_requirement& required) {
+    std::erase_if(out.found, [&](interface_requirement& required) {
         if (required.per_type.empty()) { return false; }
         analyzer a{c_, *iface.owner};
         a.enter(context);
+        const auto before{c_.speculate()};
         const auto type{a.eval_type(required.per_type, required.at)};
-        if (!type) { return true; }
+        if (!type) {
+            const auto errors{c_.errors_since(before)};
+            const bool lacks{!errors.empty() && only_unmet(errors)};
+            out.unmet = out.unmet || lacks;
+            // Whether a type implements it may be asked of one that doesn't
+            if (lacks && !check) { c_.abandon(before); }
+            return true;
+        }
         required.type = *type;
-        return false;
+        return !check_required(iface, **type, required.at);
     });
-    return found;
+    return out;
 }
 
 auto comp::conformance::comparison_of(const types::type& iface) -> stdx::option<comparison> {
@@ -793,9 +809,9 @@ auto comp::conformance::implements(types::type& target, types::type& iface) -> r
             continue;
         }
         if (const auto n{c_.nominal_of(wanted)}) {
-            for (const auto& required : requirements_for(*n, target)) {
-                pending.emplace_back(required.type);
-            }
+            const auto wants{required_of(*n, target, false)};
+            if (wants.unmet) { return false; }
+            for (const auto& required : wants.found) { pending.emplace_back(required.type); }
         }
     }
     for (const auto bound : bindings) {
@@ -1168,7 +1184,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
     // A derive brings the impls its interface requires along, but not what they bind
     const bool derived{is_derived(*applied.entry)};
     if (applied.interface) {
-        for (const auto& required : requirements_for(*iface, *applied.target)) {
+        for (const auto& required : required_of(*iface, *applied.target, true).found) {
             if (derived && required.type->get_kind() != types::type_kind::BOUND) { continue; }
             // `J(Name = T)` asks for an impl of `J`, and then for what it binds
             auto&      wanted{types::bound_interface(*required.type)};

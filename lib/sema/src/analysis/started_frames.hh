@@ -31,8 +31,8 @@ class started_frames {
         [[nodiscard]] auto covers(const held_at& other) const -> bool;
     };
 
-    // What each local that is a mutable borrow may lead to
-    using aims = std::vector<std::pair<inst_id, held_at>>;
+    // What each place that is a mutable borrow may lead to
+    using aims = std::vector<std::pair<held_at, held_at>>;
 
     // What an instruction starts, and what it may start once the frame it makes runs
     struct starting {
@@ -47,7 +47,10 @@ class started_frames {
     [[nodiscard]] auto place_of(ref named) const -> stdx::option<held_at>;
     // The places `at` may be, through the locals that borrow them
     [[nodiscard]] static auto resolve(const held_at& at, const aims& known) -> std::vector<held_at>;
-    // The places `arg` lets what it is given to change, when they hold a frame
+    // The borrows in what `given` holds, by their place in it, and what each leads to
+    [[nodiscard]] auto led_by(ref given, const aims& known) const
+        -> std::vector<std::pair<analyzer::part_path, held_at>>;
+    // The places `arg` lets what it is given to change, when they hold or lead to a frame
     [[nodiscard]] auto lent(ref arg, const aims& known) const -> std::vector<held_at>;
     // Whether the `move` at `inst` gives a frame only to what lets go of it, without running it
     [[nodiscard]] auto lets_go(inst_id inst) -> bool;
@@ -63,6 +66,11 @@ class started_frames {
     [[nodiscard]] auto held_in(const types::type& type) const -> std::string_view;
 
   private:
+    // Whether a `type` holds a mutable borrow that leads to a frame
+    [[nodiscard]] auto leads_on(const types::type& type) const -> bool;
+    // The place `at` of a `type`, and what the borrows it holds lead to
+    [[nodiscard]] auto reached(const types::type& type, const held_at& at, const aims& known) const
+        -> std::vector<held_at>;
     // Notes each local that borrows, and what is given to a call or a local
     auto note_uses(gsl::span<const inst_id> body) -> void;
     // How far the parameters are from what the call `inst` writes, past an implicit receiver
@@ -78,6 +86,8 @@ class started_frames {
     const module_t& mod_;
     // Every borrow each local is ever given
     aims all_;
+    // Whether each type asked about holds a borrow that leads to a frame
+    mutable ankerl::unordered_dense::map<const types::type*, bool> leading_;
     // Each `move` that is an argument, by the call and the place among its parameters
     ankerl::unordered_dense::map<inst_id, std::pair<inst_id, usize>> given_;
     ankerl::unordered_dense::set<inst_id>                            bound_;

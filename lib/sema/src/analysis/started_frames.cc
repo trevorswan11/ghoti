@@ -65,20 +65,18 @@ started_frames::started_frames(analyzer& a, gsl::span<const inst_id> body) : a_{
     note_uses(body);
 }
 
-auto started_frames::held_in(const types::type& type) const -> std::string_view {
+namespace {
+
+// Calls `visit` with each type a `type` holds by value, itself first, until it returns false
+template <typename Visit> auto each_part(const types::type& type, Visit&& visit) -> void {
     std::vector<gsl::not_null<const types::type*>> pending{&type};
     std::vector<gsl::not_null<const types::type*>> seen;
-    std::string_view                               found;
     while (!pending.empty()) {
         const auto at{pending.back()};
         pending.pop_back();
-        if (!types::is_pinned(*at) || std::ranges::contains(seen, at)) { continue; }
+        if (std::ranges::contains(seen, at)) { continue; }
         seen.emplace_back(at);
-        if (const auto part{pinned_part(a_.comp_.ctx(), *at)}; !part.empty()) {
-            // A generator says more than the frame inside one
-            if (part != "frame") { return part; }
-            found = part;
-        }
+        if (!visit(*at)) { return; }
         const auto  add{[&](const auto& fields) {
             for (const auto field : fields) {
                 if (field) { pending.emplace_back(field.get()); }
@@ -94,7 +92,46 @@ auto started_frames::held_in(const types::type& type) const -> std::string_view 
             }
         }
     }
+}
+
+} // namespace
+
+auto started_frames::held_in(const types::type& type) const -> std::string_view {
+    if (!types::is_pinned(type)) { return {}; }
+    std::string_view found;
+    each_part(type, [&](const types::type& part) {
+        const auto name{pinned_part(a_.comp_.ctx(), part)};
+        if (!name.empty()) { found = name; }
+        // A generator says more than the frame inside one
+        return name.empty() || name == "frame";
+    });
     return found;
+}
+
+auto started_frames::leads_on(const types::type& type) const -> bool {
+    if (const auto known{leading_.find(&type)}; known != leading_.end()) { return known->second; }
+    bool leads{false};
+    each_part(type, [&](const types::type& part) {
+        const auto pointee{types::pointee_of(part)};
+        leads = pointee && !part.is_constant() && !held_in(*pointee).empty();
+        return !leads;
+    });
+    leading_.emplace(&type, leads);
+    return leads;
+}
+
+auto started_frames::reached(const types::type& type, const held_at& at, const aims& known) const
+    -> std::vector<held_at> {
+    std::vector<held_at> out;
+    if (!leads_on(type)) { return held_in(type).empty() ? out : resolve(at, known); }
+    for (auto& place : resolve(at, known)) {
+        for (const auto& [from, to] : known) {
+            if (!place.covers(from)) { continue; }
+            std::ranges::move(resolve(to, known), std::back_inserter(out));
+        }
+        out.emplace_back(std::move(place));
+    }
+    return out;
 }
 
 auto started_frames::receivers_of(inst_id inst) const -> usize {
@@ -137,15 +174,24 @@ auto started_frames::note_uses(gsl::span<const inst_id> body) -> void {
             local.emplace(inst);
             given = rec.ref_field();
         } else if (t == tag::store) {
-            local = as_inst(mod_.data_of(inst).bin.lhs);
             given.emplace(mod_.data_of(inst).bin.rhs);
         }
-        if (!local || !given) { return; }
+        if (!given) { return; }
         if (const auto made{as_inst(*given)}) { bound_.insert(*made); }
-        if (t == tag::store && mod_.tag_of(*local) != tag::alloc_mut) { return; }
-        for (auto& of : lent(*given, {})) {
-            if (of.root != *local) { all_.emplace_back(*local, std::move(of)); }
+        const auto to{local ? stdx::option<held_at>{{.root = *local}}
+                            : place_of(mod_.data_of(inst).bin.lhs)};
+        if (!to) { return; }
+        for (auto& [path, of] : led_by(*given, {})) {
+            if (of.root == to->root) { continue; }
+            auto from{*to};
+            from.path.insert(from.path.end(), path.begin(), path.end());
+            all_.emplace_back(std::move(from), std::move(of));
         }
+        // What was copied out of another place leads where that does
+        const auto type{a_.type_held(*given)};
+        const auto of{type && !types::pointee_of(*type) && leads_on(*type) ? place_of(*given)
+                                                                           : stdx::none};
+        if (of && of->root != to->root) { all_.emplace_back(*to, *of); }
     });
 }
 
@@ -180,27 +226,71 @@ auto started_frames::place_of(ref named) const -> stdx::option<held_at> {
 }
 
 auto started_frames::resolve(const held_at& at, const aims& known) -> std::vector<held_at> {
+    // A place still to follow, with the locals that led to it
+    struct step {
+        held_at              at;
+        std::vector<inst_id> through{};
+    };
     std::vector<held_at> out;
-    std::vector<held_at> pending{at};
+    std::vector<step>    pending;
     std::vector<held_at> seen;
+    pending.emplace_back<step>({.at = at});
     while (!pending.empty()) {
-        const auto next{std::move(pending.back())};
+        auto [next, through]{std::move(pending.back())};
         pending.pop_back();
-        // One that borrows from itself leads round, with a longer path each time
-        const auto same{[&](const held_at& one) { return one.root == next.root; }};
-        if (std::ranges::contains(seen, next) || std::ranges::count_if(seen, same) > 4) {
-            continue;
-        }
+        // One that leads round to itself may be anywhere in what it leads to, and surely nowhere
+        const bool round{std::ranges::contains(through, next.root)};
+        if (round) { next.path = {ANY_ITEM}; }
+        if (std::ranges::contains(seen, next)) { continue; }
         seen.emplace_back(next);
+        through.emplace_back(next.root);
         bool leads{false};
-        for (const auto& [local, of] : known) {
-            if (local != next.root) { continue; }
+        for (const auto& [from, of] : known) {
+            const auto taken{from.path.size()};
+            if (from.root != next.root ||
+                (!round && (taken > next.path.size() || !from.meets(next)))) {
+                continue;
+            }
             leads = true;
-            auto outer{of};
-            outer.path.insert(outer.path.end(), next.path.begin(), next.path.end());
-            pending.emplace_back(std::move(outer));
+            auto       outer{of};
+            const auto rest{gsl::span{next.path}.subspan(round ? 0 : taken)};
+            outer.path.insert(outer.path.end(), rest.begin(), rest.end());
+            pending.emplace_back<step>({.at = std::move(outer), .through = through});
         }
-        if (!leads) { out.emplace_back(next); }
+        if (!leads) { out.emplace_back(std::move(next)); }
+    }
+    return out;
+}
+
+auto started_frames::led_by(ref given, const aims& known) const
+    -> std::vector<std::pair<analyzer::part_path, held_at>> {
+    std::vector<std::pair<analyzer::part_path, held_at>> out;
+    const auto                                           inst{as_inst(given)};
+    const auto t{inst ? stdx::option<tag>{mod_.tag_of(*inst)} : stdx::none};
+    if (t == tag::init_struct || t == tag::init_array || t == tag::array_lit) {
+        for (const auto& [name, value] : fields_given(mod_, *inst)) {
+            for (auto& [path, to] : led_by(value, known)) {
+                path.insert(path.begin(), a_.comp_.lasting_name(name));
+                out.emplace_back(std::move(path), std::move(to));
+            }
+        }
+    }
+    const auto type{a_.type_held(given)};
+    if (!type) { return out; }
+    if (types::pointee_of(*type)) {
+        for (auto& to : lent(given, known)) {
+            out.emplace_back(analyzer::part_path{}, std::move(to));
+        }
+        return out;
+    }
+    const auto at{leads_on(*type) ? place_of(given) : stdx::none};
+    if (!at) { return out; }
+    for (const auto& place : resolve(*at, known)) {
+        for (const auto& [from, to] : known) {
+            if (!place.covers(from)) { continue; }
+            const auto rest{gsl::span{from.path}.subspan(place.path.size())};
+            out.emplace_back(analyzer::part_path{rest.begin(), rest.end()}, to);
+        }
     }
     return out;
 }
@@ -208,7 +298,8 @@ auto started_frames::resolve(const held_at& at, const aims& known) -> std::vecto
 auto started_frames::lent(ref arg, const aims& known) const -> std::vector<held_at> {
     const auto type{a_.type_held(arg)};
     const auto pointee{type ? types::pointee_of(*type) : stdx::none};
-    if (!pointee || type->is_constant() || held_in(*pointee).empty()) { return {}; }
+    if (!pointee || type->is_constant()) { return {}; }
+    if (held_in(*pointee).empty() && !leads_on(*pointee)) { return {}; }
     const auto inst{as_inst(arg)};
     const bool borrows{
         inst && (mod_.tag_of(*inst) == tag::ref_of || mod_.tag_of(*inst) == tag::address_of)};
@@ -273,12 +364,27 @@ auto started_frames::started_by(inst_id inst, const aims& known) -> starting {
             const auto               type{a_.type_held(object)};
             const auto               pointee{type ? types::pointee_of(*type) : stdx::none};
             const bool writes{self.is_mutable_ref() || self.is_mutable_ptr() || self.is_poly()};
-            const bool holds{type && !held_in(pointee ? *pointee : *type).empty()};
-            const auto at{writes && holds ? place_of(object) : stdx::none};
-            if (at && starts(inst, 0)) { add(into, resolve(*at, known)); }
+            const auto on{pointee ? pointee : type};
+            // One it takes a copy of may lead to another's frame as well
+            const auto at{on && (writes || leads_on(*on)) ? place_of(object) : stdx::none};
+            auto       places{at ? reached(*on, *at, known) : std::vector<held_at>{}};
+            if (!places.empty() && starts(inst, 0)) { add(into, std::move(places)); }
         }
         for (usize i{0}; i < args.size(); ++i) {
-            auto at{lent(args[i], known)};
+            auto       at{lent(args[i], known)};
+            const auto type{a_.type_held(args[i])};
+            const auto pointee{type ? types::pointee_of(*type) : stdx::none};
+            // What a borrow it holds leads to is lent with it
+            if (pointee && leads_on(*pointee)) {
+                std::vector<held_at> all;
+                for (const auto& place : at) { add(all, reached(*pointee, place, known)); }
+                at = std::move(all);
+            } else if (!pointee) {
+                // A literal given as it is has no type of its own yet
+                for (auto& [path, to] : led_by(args[i], known)) { at.emplace_back(std::move(to)); }
+                const auto place{type && leads_on(*type) ? place_of(args[i]) : stdx::none};
+                if (place) { add(at, resolve(*place, known)); }
+            }
             if (!at.empty() && starts(inst, i + skipped)) { add(into, std::move(at)); }
         }
         break;
@@ -318,7 +424,8 @@ auto started_frames::started_params(gsl::span<const inst_id> body) -> u64 {
     const bool holds{std::ranges::any_of(all, [&](inst_id param) {
         const auto type{a_.type_held(inst_ref(param))};
         const auto pointee{type ? types::pointee_of(*type) : stdx::none};
-        return type && !held_in(pointee ? *pointee : *type).empty();
+        const auto on{pointee ? pointee : type};
+        return on && (!held_in(*on).empty() || leads_on(*on));
     })};
     if (!holds) { return 0; }
 
