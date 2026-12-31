@@ -1296,8 +1296,19 @@ auto analyzer::analyze_condbr_comptime(inst_id inst) -> result<operand> {
     if (!cond) { return stdx::err{cond.error()}; }
     const bool taken{TRY(known_bool(*cond, cond_src.value_or(src)))};
     note_arm(inst, taken);
-    const auto out{TRY(analyze_body(taken ? then_body : else_body))};
+    const auto picked{taken ? then_body : else_body};
+    const auto out{TRY(analyze_body(picked))};
     if (jump_ || (!is_comptime() && terminated())) { return void_value(); }
+    if (const auto given{picked.empty() || mod().tag_of(picked.back()) != tag::yield
+                             ? stdx::none
+                             : as_inst(mod().data_of(picked.back()).un.operand)}) {
+        picked_values_.insert_or_assign(inst, *given);
+        // The arm kept what it made in a slot, and the statement around this is to own it now
+        if (!is_comptime() && out.yielded && out.yielded->is<slot_value>() &&
+            drops{*this}.makes_own(inst) && TRY(drops{*this}.needed(type_of(*out.yielded)))) {
+            return operand{TRY(as_runtime(*out.yielded, src))};
+        }
+    }
     return out.yielded.value_or(void_value());
 }
 

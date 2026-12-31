@@ -683,4 +683,15 @@ TEST_CASE("A pattern's own default settles tags in branches of branches") {
     )") == 5);
 }
 
+TEST_CASE("A default can't lend what its own block declares") {
+    CHECK(helpers::raised("const id = fn(x: i32): i32 { return x; };\n"
+                          "const f = fn(n: &i32 = blk: { let x = id(4); break :blk &x; }): i32 "
+                          "{ return *n; };\npub const main = fn(): i32 { return f(); };\n",
+                          sema::error::BORROW_OUTLIVED));
+    // What the whole default makes lasts as long as the call
+    CHECK(helpers::compile_and_run("const id = fn(x: i32): i32 { return x; };\n"
+                                   "const f = fn(n: &i32 = &id(4)): i32 { return *n; };\n"
+                                   "pub const main = fn(): i32 { return f(); };\n") == 4);
+}
+
 } // namespace ghoti::tests

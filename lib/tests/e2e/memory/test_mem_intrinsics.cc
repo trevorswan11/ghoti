@@ -120,4 +120,17 @@ TEST_CASE("@memcpy rejects an immutable destination") {
     )");
 }
 
+TEST_CASE("@memcpy copies from an array behind a reference, at compile time too") {
+    CHECK(helpers::compile_and_run(R"(
+        const filled = fn(): i32 {
+            let xs = [_]i32{ 1, 2 };
+            let mut buf: [4]i32 = undefined;
+            @memcpy(buf[..2], &xs);
+            @memcpy(buf[2..], &[_]i32{ 3, 4 });
+            return buf[0] * 1 + buf[1] * 2 + buf[2] * 3 + buf[3] * 4;
+        };
+        pub const main = fn(): i32 { comptime @assert(filled() == 30); return filled(); };
+    )") == 30);
+}
+
 } // namespace ghoti::tests

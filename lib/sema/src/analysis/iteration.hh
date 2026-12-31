@@ -101,8 +101,7 @@ class iteration {
     // The type a `for` range counts in
     [[nodiscard]] auto counter_type(const range_operands& r) -> types::type&;
     // Reports a `for` range bound that isn't an integer
-    [[nodiscard]] auto check_range_bounds(const range_operands& r, const source& src)
-        -> result<void>;
+    [[nodiscard]] auto check_range_bounds(range_operands& r, const source& src) -> result<void>;
     // Every value a range takes, when both its bounds are known
     [[nodiscard]] auto known_range(const range_operands& r, bool inclusive)
         -> stdx::option<value_range>;

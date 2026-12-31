@@ -2880,3 +2880,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a default that gave a reference to a local of its own block, as in `n: &i32 = blk: { let x = f(); break :blk &x; }`, left it dangling
 - `std.time.Duration` can be printed with `{:?}`
 - Fixed: calling a closure held in a field, as in `h.f()`, didn't end the borrows its body ends, so a reference into a list could be used after the closure freed it
+- Fixed: `@memmove` could leave a borrow of what is gone unreported, as `@memcpy` no longer does

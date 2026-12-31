@@ -742,8 +742,11 @@ class borrow_check {
             std::vector<std::pair<inst_id, usize>>                         open;
             note_uses(body, made, open);
         }
-        if (auto end{walk(body, std::move(in)).state}) {
+        auto walked_to{walk(body, std::move(in))};
+        if (auto& end{walked_to.state}) {
             state_ = std::move(*end);
+            // The function that is given a default uses it once the default's own locals are gone
+            if (a_.in_default_ && !body.empty()) { use(body.back(), walked_to.yielded); }
             if (!body.empty()) { note_verdict(body.back(), {}); }
             note_lent();
         }
@@ -2445,11 +2448,12 @@ class borrow_check {
         return known->second;
     }
 
-    // The names under which the item at `p` lies in something viewed, beside its first
-    [[nodiscard]] static auto other_names(const lent_place& p) -> std::vector<place_base> {
+    // The names under which `p` lies in something viewed or in a parameter, beside its first
+    [[nodiscard]] auto other_names(const lent_place& p) const -> std::vector<place_base> {
         std::vector<place_base> out;
         for (const auto& base : p.bases | std::views::drop(1)) {
-            if (std::ranges::contains(base.path, VIEWED)) { out.emplace_back(base); }
+            const bool given{params_.contains(base.root) && !base.within};
+            if (given || std::ranges::contains(base.path, VIEWED)) { out.emplace_back(base); }
         }
         return out;
     }
@@ -3605,8 +3609,8 @@ class borrow_check {
                 make(inst, {});
                 return true;
             }
-            if (static_cast<syntax::builtin_t>(a_.record(inst).u32_field()) ==
-                syntax::builtin_t::MEMCPY) {
+            if (const auto which{static_cast<syntax::builtin_t>(a_.record(inst).u32_field())};
+                which == syntax::builtin_t::MEMCPY || which == syntax::builtin_t::MEMMOVE) {
                 copy_items(inst);
                 return true;
             }

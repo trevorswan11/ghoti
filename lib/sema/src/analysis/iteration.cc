@@ -95,7 +95,33 @@ auto iteration::analyze_range(inst_id inst) -> result<operand> {
     return anon_init{inst};
 }
 
-auto iteration::check_range_bounds(const range_operands& r, const source& src) -> result<void> {
+auto iteration::check_range_bounds(range_operands& r, const source& src) -> result<void> {
+    // A cast that waits for its type takes the other bound's
+    const auto settle{
+        [&](stdx::option<operand>& bound, const stdx::option<operand>& other) -> result<void> {
+            const auto cast{bound ? bound->as_opt<cast_ref>() : stdx::none};
+            if (!cast || !other || other->is<cast_ref>()) { return {}; }
+            auto& type{a_.type_of(*other)};
+            if (is_int_like(type) && !types::is_comptime_numeric(type.get_kind())) {
+                // An unrolled loop has to know its bounds, so one that may be known is worked out
+                const auto known{[&]() -> result<operand> {
+                    const auto scope{a_.comptime_scope()};
+                    return a_.cast_target_inferred(*cast, type);
+                }};
+                if (r.unrolled) {
+                    const auto before{a_.comp_.speculate()};
+                    if (const auto made{known()}; made && a_.comptime_value(*made)) {
+                        bound = *made;
+                        return {};
+                    }
+                    a_.comp_.abandon(before);
+                }
+                bound = TRY(a_.cast_target_inferred(*cast, type));
+            }
+            return {};
+        }};
+    TRY(settle(r.lo, r.hi));
+    TRY(settle(r.hi, r.lo));
     for (const auto& bound : {r.lo, r.hi}) {
         if (!bound) { continue; }
         if (const auto known{a_.comptime_value(*bound)};
@@ -1052,6 +1078,7 @@ auto iteration::run_for(inst_id                  inst,
         if (iterable_inst && a_.mod().tag_of(*iterable_inst) == tag::range) {
             const auto     bounds{bounds_of(a_.mod(), *iterable_inst)};
             range_operands r{};
+            r.unrolled = unrolled;
             if (bounds.lo) {
                 r.lo.emplace(TRY(bound_value(*bounds.lo)));
                 const auto lo_inst{as_inst(*bounds.lo)};

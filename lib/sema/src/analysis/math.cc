@@ -41,6 +41,7 @@
 #include "types/conversions.hh"
 #include "types/ip/index.hh"
 #include "types/ip/pool.hh"
+#include "types/kinds.hh"
 #include "types/numbers.hh"
 #include "types/type.hh"
 #include "types/vectors.hh"
@@ -965,7 +966,12 @@ auto math::analyze_mem_view(inst_id inst) -> result<operand> {
     auto        given{TRY(a_.resolve_value(arg_ref, src))};
 
     // At compile time the buffer itself is copied through
-    if (a_.is_comptime()) { return given; }
+    if (a_.is_comptime()) {
+        const bool lent{role == MEM_VIEW_SOURCE &&
+                        a_.type_of(given).get_kind() == types::type_kind::REFERENCE};
+        const auto held{lent ? TRY(a_.comptime_deref(given, src)) : stdx::none};
+        return held ? *held : given;
+    }
     a_.mem_views_.insert_or_assign(inst, TRY(buffer_view(arg_ref, given, role, src)));
     return a_.void_value();
 }
@@ -977,7 +983,13 @@ auto math::buffer_view(ref arg_ref, const operand& given, u32 role, const source
     auto&      usize_type{a_.builtin(types::type_kind::USIZE)};
     auto&      byte_ptr{ctx.get_pointer(types::mut::MUTABLE, ctx.get_int(8, false))};
     const auto layout{ctx.target_info.layout};
-    auto&      type{a_.type_of(given)};
+    // What is copied from may be an array behind a reference
+    auto&      written{a_.type_of(given)};
+    const auto held{!is_dest && written.get_kind() == types::type_kind::REFERENCE
+                        ? types::pointee_of(written)
+                        : stdx::none};
+    const bool lent{held && held->get_data().is<types::array>()};
+    auto&      type{lent ? *held : written};
     const auto immutable{[&] {
         if (role == MEM_VIEW_RANGE) {
             return a_.comp_.report(
@@ -999,7 +1011,8 @@ auto math::buffer_view(ref arg_ref, const operand& given, u32 role, const source
     }};
     if (const auto arr{type.get_data().as_opt<types::array>()}) {
         // An array is reached where it lives
-        const auto base{TRY(a_.address_of(arg_ref, src))};
+        const auto base{lent ? TRY(a_.pointer_place(given, src))
+                             : TRY(a_.address_of(arg_ref, src))};
         if (is_dest && !base.is_mutable) { return immutable(); }
         // An element type that failed has no layout to size, and reported why
         if (is_dest) { TRY(a_.layout_ready(arr->underlying, src)); }
@@ -1018,13 +1031,17 @@ auto math::buffer_view(ref arg_ref, const operand& given, u32 role, const source
 
     const auto slice{type.get_data().as_opt<types::slice>()};
     if (!slice) {
-        return a_.comp_.report(a_.u_,
-                               src,
-                               sema::error::TYPE_MISMATCH,
-                               fmt::format("'{}' needs a slice or an array; found '{}'",
-                                           syntax::builtin_name(static_cast<syntax::builtin_t>(
-                                               role - MEM_VIEW_BUILTIN)),
-                                           a_.comp_.ctx().type_display_name(type)));
+        return a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::TYPE_MISMATCH,
+            fmt::format("{} needs a slice or an array; found '{}'",
+                        role < MEM_VIEW_BUILTIN
+                            ? std::string{"What is copied from"}
+                            : fmt::format("'{}'",
+                                          syntax::builtin_name(static_cast<syntax::builtin_t>(
+                                              role - MEM_VIEW_BUILTIN))),
+                        a_.comp_.ctx().type_display_name(type)));
     }
     if (is_dest && type.is_constant()) { return immutable(); }
     if (is_dest) { TRY(a_.layout_ready(slice->underlying, src)); }
