@@ -196,6 +196,22 @@ class module_index {
         usize count{0};
         usize first{0};
     };
+    // What a leading parameter that a call didn't write turned out to be, and what said so
+    struct settled_parameter {
+        std::string name;
+        std::string value;
+        bool        by_default{false};
+
+        auto operator==(const settled_parameter&) const noexcept -> bool = default;
+    };
+    // Records them for the call whose callee is named at `node`
+    auto note_settled(usize node, std::vector<settled_parameter> settled) -> void {
+        settled_.insert_or_assign(node, std::move(settled));
+    }
+    [[nodiscard]] auto settled(usize node) const -> gsl::span<const settled_parameter> {
+        const auto found{settled_.find(node)};
+        return found == settled_.end() ? gsl::span<const settled_parameter>{} : found->second;
+    }
     auto note_left_out(usize node, left_out_arguments left) -> void {
         left_out_.insert_or_assign(node, left);
     }
@@ -224,6 +240,8 @@ class module_index {
     ankerl::unordered_dense::map<usize, bool> dropped_;
     // Per call, how many leading arguments it left out
     ankerl::unordered_dense::map<usize, left_out_arguments> left_out_;
+    // What each such call left to be settled, by the name it calls
+    ankerl::unordered_dense::map<usize, std::vector<settled_parameter>> settled_;
     // Per type declaration's name node, its layout
     ankerl::unordered_dense::map<usize, shown_layout> layouts_;
     // Per `async fn` or `gen fn` declaration's name node, what a call gives

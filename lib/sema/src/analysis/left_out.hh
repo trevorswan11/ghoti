@@ -48,6 +48,11 @@ class left_out {
                                stdx::option<types::type&> target,
                                const source&              src) -> result<operand>;
 
+    // Records for the editor what each leading parameter that `call` leaves out turned out to be
+    auto note_settled(inst_id                   call,
+                      const generic_fn&         g,
+                      const instance&           made,
+                      gsl::span<const call_arg> args) const -> void;
     // Says that `from` is what a default gave, where it doesn't fit `target`, and how to say more
     [[nodiscard]] auto explain_default(const types::type&           from,
                                        const types::type&           target,

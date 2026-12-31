@@ -312,6 +312,24 @@ TEST_CASE("signature help counts the arguments a call left out (#1729)") {
     CHECK(active_parameter(help) == "base: u8");
 }
 
+TEST_CASE(
+    "signature help shows leading defaults, and counts around those a call left out (#1825)") {
+    const std::string_view source{
+        "const scaled = fn(comptime T: type, comptime BASE: i32 = 10, value: i32): T {\n"
+        "    return @intCast(value * BASE);\n"
+        "};\n"
+        "pub const main = fn(): i32 {\n"
+        "    let a = scaled(i32, 4);\n"
+        "    let b: i32 = scaled(4);\n"
+        "    return a + b;\n"
+        "};\n"};
+    CHECK(active_parameter(help_at(source, {4, 19})) == "comptime T: type");
+    CHECK(active_parameter(help_at(source, {4, 24})) == "value: i32");
+    CHECK(active_parameter(help_at(source, {5, 24})) == "value: i32");
+    const auto help = help_at(source, {4, 24});
+    CHECK(read<std::string>(help["signatures"][0]["label"]).contains("comptime BASE: i32 = 10"));
+}
+
 TEST_CASE("signature help places what a method left out after its receiver") {
     const std::string_view source{
         "const Pool = struct {\n"

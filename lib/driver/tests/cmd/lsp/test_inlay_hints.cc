@@ -154,6 +154,33 @@ TEST_CASE("ghoti lsp reads which inlay hints to show from initializationOptions"
                                     });
 }
 
+TEST_CASE("ghoti lsp hints what a parameter left to its default is, when asked to (#1825)") {
+    constexpr std::string_view source{
+        "const List = fn(comptime T: type): type { return struct { n: i32, pub const t = T; }; };\n"
+        "const gather = fn(comptime C: type = List(u8), comptime N: i32 = 4, n: i32): C {\n"
+        "    return .{ .n = n * N };\n"
+        "};\n"
+        "pub const main = fn(): i32 {\n"
+        "    let a = gather(1);\n"
+        "    let b: List(u32) = gather(1);\n"
+        "    let c = gather(List(u16), 1);\n"
+        "    return a.n + b.n + c.n;\n"
+        "};\n"};
+    lsp_session session{{.initialization_options = {{"inlayHints",
+                                                     {{"variableTypes", false},
+                                                      {"parameterNames", false},
+                                                      {"captureTypes", false},
+                                                      {"defaultedTypes", true}}}}}};
+    session.open(URI, source);
+    CHECK(hints_of(session, URI) ==
+          std::vector<std::string>{"5:19 C: List(u8),", "5:19 N: 4,", "6:30 N: 4,", "7:30 N: 4,"});
+
+    // Off unless asked for
+    lsp_session plain;
+    plain.open(URI, source);
+    for (const auto& hint : hints_of(plain, URI)) { CHECK(!hint.contains("N: 4")); }
+}
+
 TEST_CASE("ghoti lsp hints what the end of a scope drops, when asked to") {
     constexpr std::string_view source{
         "const File = struct { fd: i32 };\n"

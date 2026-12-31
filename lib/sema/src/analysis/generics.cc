@@ -1791,6 +1791,7 @@ auto analyzer::call_generic(generic_fn&                     g,
     }
     auto& made{*TRY(comp::generics{comp_}.instance_for(g, std::move(binding)))};
     TRY(note_made_at(g, made, src));
+    if (calling_) { left_out{*this}.note_settled(*calling_, g, made, args); }
     auto& target{runs ? *TRY(comp::default_args{comp_}.helper_for(made, listed_first, u_, src))
                       : made};
 

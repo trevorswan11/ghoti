@@ -335,6 +335,7 @@ let c: u16 = parse(s, 16)?;` }
 		<li>With defaults, a call may write only the first of them. <code>{ "parse(u32, s)" }</code> writes <code>T</code> and leaves <code>BASE</code> to its default. None can be skipped to write a later one</li>
 		<li>How many a call writes follows from how many arguments it has. Run-time parameters at the end that have defaults are left off first</li>
 		<li>A method called on the result hides what it is used as, so <code>{ "gather(n).unwrap()" }</code> takes the default. <code>{ "gather(n)!" }</code> doesn't hide it</li>
+		<li>In the editor, hovering the call says what each one it left out is and why. The inlay hint <code>defaultedTypes</code>, off until it is asked for, shows those that took their default</li>
 	</ul>
 	<h2>Generic Closures</h2>
 	<ul>

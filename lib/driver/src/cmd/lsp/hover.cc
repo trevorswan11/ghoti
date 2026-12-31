@@ -1080,6 +1080,18 @@ class name_card_builder {
                                          record_->container));
         }
 
+        // What a call left out, and what said it instead
+        if (const auto node{name_.node()}) {
+            for (const auto& [param, value, by_default] :
+                 module_.index.settled(node->get_index())) {
+                out.emplace_back(
+                    fmt::format("`{}` is `{}`, {}",
+                                param,
+                                value,
+                                by_default ? "its default" : "from what the result is used as"));
+            }
+        }
+
         // A name declared in another file says which
         if (symbol_ && symbol_->owner.get() != &module_) {
             out.emplace_back(

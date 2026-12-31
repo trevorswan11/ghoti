@@ -319,6 +319,46 @@ auto left_out::call_as(const cast_ref& cast, stdx::option<types::type&> target, 
     return result;
 }
 
+auto left_out::note_settled(inst_id                   call,
+                            const generic_fn&         g,
+                            const instance&           made,
+                            gsl::span<const call_arg> args) const -> void {
+    const auto left{a_.left_out_.find(call)};
+    const auto node{a_.src_of(call).as_opt<ast::node_id>()};
+    // What one instance of a generic settles isn't what the others do
+    const bool shared{a_.fn_ && !a_.fn_->bindings.empty()};
+    if (left == a_.left_out_.end() || !node || shared || !a_.comp_.indexing(a_.u_)) { return; }
+    auto&      source{*a_.u_.source};
+    const auto written{source.ast.get_as_opt<ast::call_expr>(*node)};
+    if (!written) { return; }
+    const auto dot{source.ast.get_as_opt<ast::dot_expr>(written->function)};
+    const auto named{dot ? ast::node_id{dot->member} : ast::node_id{written->function}};
+
+    const auto& m{*g.owner->uir};
+    const auto  listed{leading_of(m, g.func)};
+    const auto [count, first]{left->second};
+    std::vector<sema::index::module_index::settled_parameter> settled;
+    record_reader                                             rec{m, m.data_of(g.func).pl.extra};
+    const auto params{params_of(m, rec.body_field())};
+    for (usize i{first}; i < first + count && i < listed.params.size(); ++i) {
+        const auto place{
+            static_cast<usize>(std::ranges::find(params, listed.params[i]) - params.begin())};
+        if (place >= made.bindings.size() || !made.bindings[place].value) { continue; }
+        const auto    value{*made.bindings[place].value};
+        record_reader p{m, m.data_of(listed.params[i]).pl.extra};
+        const auto&   pool{a_.comp_.constants()};
+        const auto    number{pool.is_type(value) ? stdx::none : int_of(pool, value)};
+        settled.emplace_back(sema::index::module_index::settled_parameter{
+            .name  = std::string{p.str_field()},
+            .value = pool.is_type(value) ? a_.comp_.ctx().type_display_name(pool.type_at(value))
+                     : number            ? number->to_string()
+                                         : a_.comp_.mangle_value(value),
+            .by_default = place < args.size() && args[place].left_off,
+        });
+    }
+    source.index.note_settled(named.get_index(), std::move(settled));
+}
+
 auto left_out::explain_default(const types::type&           from,
                                const types::type&           target,
                                std::vector<diagnostic_fix>& fixes) const

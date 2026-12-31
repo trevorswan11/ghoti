@@ -81,7 +81,7 @@ class hint_writer {
 
     auto run() -> json {
         if (kinds_.variable_types || kinds_.capture_types) { declared_types(); }
-        if (kinds_.parameter_names || kinds_.self_reference) { calls(); }
+        if (kinds_.parameter_names || kinds_.self_reference || kinds_.defaulted_types) { calls(); }
         if (kinds_.implicit_types) { implicit_types(); }
         if (kinds_.drops) { drops(); }
 
@@ -257,6 +257,7 @@ class hint_writer {
             if (!declaration) { continue; }
             const bool receiver{dot && passes_receiver(*dot)};
 
+            if (kinds_.defaulted_types) { defaulted_types(id, call, callee); }
             if (receiver && kinds_.self_reference) { self_reference(*dot, *declaration); }
             if (kinds_.parameter_names) {
                 parameter_names(call,
@@ -405,6 +406,31 @@ class hint_writer {
         }
     }
 
+    // `gather(n)` reads `gather(C: List(u8), n)`, where nothing but a default says what `C` is
+    auto defaulted_types(ast::node_id id, const ast::call_expr& call, ast::node_id callee) -> void {
+        const auto first{module_.index.left_out(id.get_index()).first};
+        auto       at{span_of(id).end};
+        if (first < call.arguments.size()) {
+            at = call.arguments[first].visit([&](auto arg) {
+                if constexpr (std::same_as<decltype(arg), ast::explicit_type_id>) {
+                    return tree_.location_of(arg);
+                } else {
+                    return expression_span(tree_, ast::node_id{arg}).start;
+                }
+            });
+        } else if (at.column > 0) {
+            --at.column;
+        }
+        if (!in_range(at)) { return; }
+        for (const auto& [param, value, by_default] : module_.index.settled(callee.get_index())) {
+            if (!by_default) { continue; }
+            hints_.emplace_back<hint>({.at        = at,
+                                       .label     = fmt::format("{}: {},", param, value),
+                                       .kind      = KIND_PARAMETER,
+                                       .pad_right = true});
+        }
+    }
+
     // `.red` reads `Color.red`, `.{ ... }` reads `Point.{ ... }`
     auto implicit_types() -> void {
         ankerl::unordered_dense::set<usize> field_names;
@@ -452,6 +478,7 @@ auto inlay_hint_kinds::from(json_view options, inlay_hint_kinds base) -> inlay_h
     kinds.capture_types   = options.value("captureTypes", kinds.capture_types);
     kinds.self_reference  = options.value("selfReference", kinds.self_reference);
     kinds.implicit_types  = options.value("implicitTypes", kinds.implicit_types);
+    kinds.defaulted_types = options.value("defaultedTypes", kinds.defaulted_types);
     kinds.drops           = options.value("drops", kinds.drops);
     return kinds;
 }
