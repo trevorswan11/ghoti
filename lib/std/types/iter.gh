@@ -108,21 +108,237 @@ pub const Adapters = interface : Iterator {
         return .none;
     };
 
-    /// Puts every value in a list. On failure, those it took are released.
+    /// Puts every value in a container, which is what the call writes first, else what its result is
+    /// used as, else a list. On failure, what it took is released.
+    ///
+    /// ```ghoti
+    /// let list = it.collect(a)?;
+    /// let names: std.HashSet([]u8) = it.collect(a)?;
+    /// let names = it.collect(std.HashSet([]u8), a)?;
+    /// ```
     pub const collect = fn(
         self,
+        comptime C: type = std.ArrayList(@This().Item),
         allocator: Allocator,
-    ): std.Result(std.ArrayList(@This().Item), AllocError) {
+    ): std.Result(C, AllocError) where
+        (takes(C, @This().Item)),
+        C: Collect(Accepts = @This().Item) {
         let mut it = move self;
-        let mut list: std.ArrayList(@This().Item) = .new(allocator);
+        let mut into = C.begin(allocator, remaining(&it))?;
         while (it.next()) |x| {
-            list.push(move x)?;
+            C.accept(&mut into, move x)?;
+            if (C.is_full(&into)) break;
         }
-        return .ok(move list);
+        return C.finish(move into);
+    };
+
+    /// Adds every value to a container that is there already. On failure, it keeps what it took.
+    pub const extend = fn(self, @[invalidates] into: &mut auto): std.Result(void, AllocError) where
+        std.meta.Child(@TypeOf(into)): Collect(
+            Accepts = @This().Item,
+            Builder = std.meta.Child(@TypeOf(into))
+        ) {
+        const C = std.meta.Child(@TypeOf(into));
+        let mut it = move self;
+        while (it.next()) |x| {
+            C.accept(into, move x)?;
+        }
+        return .ok({});
     };
 };
 
 impl(I: type) Adapters for I where I: Iterator {}
+
+/// What `collect` can put values in: `ArrayList`, `HashMap`, `HashSet`, `Box([]T)`, a program's own
+/// containers, and a `Result` or an `Option` of any of them.
+///
+/// A container needs only `Accepts`, `begin` and `accept`. One that can't be added to bit by bit names
+/// another type as its `Builder`, and makes itself of that in `finish`.
+pub const Collect = interface {
+    /// The type of each value it takes.
+    Accepts: type;
+    /// What is added to until every value is in.
+    Builder: type = @This();
+
+    /// Makes an empty one, for about `expected` values.
+    pub const begin = fn(allocator: Allocator, expected: usize): std.Result(Builder, AllocError);
+
+    /// Puts `x` in, and drops it if that fails.
+    pub const accept = fn(@[invalidates] into: &mut Builder, x: Accepts): std.Result(
+        void,
+        AllocError
+    );
+
+    /// Whether it takes no more values, however many there are.
+    pub const is_full = fn(into: &Builder): bool {
+        _ = into;
+        return false;
+    };
+
+    /// Makes the container of what was added.
+    pub const finish = fn(from: Builder): std.Result(@This(), AllocError) {
+        return .ok(move from);
+    };
+};
+
+/// Interface for iterators that know how many values are left, which lets `collect` make room once.
+pub const ExactIterator = interface : Iterator {
+    /// Returns the number of values left.
+    pub const len = fn(&self): usize;
+};
+
+// Whether a `C` collects values of type `T`, saying what is wrong if not.
+const takes = fn(comptime C: type, comptime T: type): bool {
+    if (!@implements(C, Collect)) {
+        const is_number = match (@typeInfo(C)) {
+            .int, .float => true,
+            _ => false,
+        };
+        @compileError(
+            "'" ++ @typeName(C) ++ "' can't be collected into, as it doesn't implement " ++
+                "`std.Collect`; `ArrayList`, `HashMap`, `HashSet` and `Box([]T)` do" ++
+                if (is_number) ". `count`, `sum` and `fold` give a number" else "",
+        );
+    }
+    if (C.Accepts == T) return true;
+    const gives = "'" ++ @typeName(C) ++ "' collects '" ++ @typeName(C.Accepts) ++
+        "', and this gives '" ++ @typeName(T) ++ "'";
+    const is_ref = match (@typeInfo(T)) {
+        .reference(|r|) => r.child == C.Accepts,
+        _ => false,
+    };
+    if (is_ref) @compileError(gives ++ "; `.copied()` first gives what each refers to");
+    const wants_pair = match (@typeInfo(C.Accepts)) {
+        .struct(|info|) => info.is_tuple and info.fields.len == 2,
+        _ => false,
+    };
+    if (wants_pair) @compileError(gives ++ "; `zip`, `enumerate` and `map` make pairs");
+    @compileError(gives);
+};
+
+// How many values `it` says are left, or 0 where it can't.
+const remaining = fn(it: &auto): usize {
+    if comptime (@implements(std.meta.Child(@TypeOf(it)), ExactIterator)) return it.len();
+    return 0;
+};
+
+impl(T: type) Collect for std.ArrayList(T) {
+    const Accepts = T;
+
+    pub const begin = fn(allocator: Allocator, expected: usize): std.Result(@This(), AllocError) {
+        return std.ArrayList(T).with_capacity(allocator, expected);
+    };
+
+    pub const accept = fn(@[invalidates] into: &mut @This(), x: T): std.Result(void, AllocError) {
+        return into.push(move x);
+    };
+}
+
+// A pair for each key. Where a key comes twice, the last value stays.
+impl(
+    K: type,
+    V: type,
+    H: type
+) Collect for std.HashMap(K, V, H) where K: std.hash.Hashable, H: std.hash.Hasher {
+    const Accepts = struct { K, V };
+
+    pub const begin = fn(allocator: Allocator, expected: usize): std.Result(@This(), AllocError) {
+        return std.HashMap(K, V, H).with_capacity(allocator, expected);
+    };
+
+    pub const accept = fn(
+        @[invalidates] into: &mut @This(),
+        x: Accepts,
+    ): std.Result(void, AllocError) {
+        let .{ |key|, |value| } = move x;
+        _ = into.insert(move key, move value)?;
+        return .ok({});
+    };
+}
+
+impl(
+    K: type,
+    H: type
+) Collect for std.HashSet(K, H) where K: std.hash.Hashable, H: std.hash.Hasher {
+    const Accepts = K;
+
+    pub const begin = fn(allocator: Allocator, expected: usize): std.Result(@This(), AllocError) {
+        return std.HashSet(K, H).with_capacity(allocator, expected);
+    };
+
+    pub const accept = fn(@[invalidates] into: &mut @This(), x: K): std.Result(void, AllocError) {
+        _ = into.insert(move x)?;
+        return .ok({});
+    };
+}
+
+// Stops at the first `.err`, and gives that in place of the container.
+impl(C: type, E: type) Collect for std.Result(C, E) where C: Collect {
+    const Accepts = std.Result(C.Accepts, E);
+    const Builder = Until(C, E);
+
+    pub const begin = fn(allocator: Allocator, expected: usize): std.Result(Builder, AllocError) {
+        return .ok(.{ .made = C.begin(allocator, expected)?, .failed = .none });
+    };
+
+    pub const accept = fn(
+        @[invalidates] into: &mut Builder,
+        x: Accepts,
+    ): std.Result(void, AllocError) {
+        match (move x) {
+            .ok(|value|) => C.accept(&mut into.made, move value)?,
+            .err(|e|) => into.failed = .some(move e),
+        }
+        return .ok({});
+    };
+
+    pub const is_full = fn(into: &Builder): bool {
+        return into.failed.is_some() or C.is_full(&into.made);
+    };
+
+    pub const finish = fn(from: Builder): std.Result(@This(), AllocError) {
+        let .{ .made = |made|, .failed = |failed| } = move from;
+        if (failed) |e| return .ok(.err(move e));
+        return .ok(.ok(C.finish(move made)?));
+    };
+}
+
+// Stops at the first `.none`, and gives that in place of the container.
+impl(C: type) Collect for Option(C) where C: Collect {
+    const Accepts = Option(C.Accepts);
+    const Builder = Until(C, void);
+
+    pub const begin = fn(allocator: Allocator, expected: usize): std.Result(Builder, AllocError) {
+        return .ok(.{ .made = C.begin(allocator, expected)?, .failed = .none });
+    };
+
+    pub const accept = fn(
+        @[invalidates] into: &mut Builder,
+        x: Accepts,
+    ): std.Result(void, AllocError) {
+        if (move x) |value| {
+            C.accept(&mut into.made, move value)?;
+        } else {
+            into.failed = .some({});
+        }
+        return .ok({});
+    };
+
+    pub const is_full = fn(into: &Builder): bool {
+        return into.failed.is_some() or C.is_full(&into.made);
+    };
+
+    pub const finish = fn(from: Builder): std.Result(@This(), AllocError) {
+        let .{ .made = |made|, .failed = |failed| } = move from;
+        if (failed.is_some()) return .ok(.none);
+        return .ok(.some(C.finish(move made)?));
+    };
+}
+
+// A container being filled, and what stopped it.
+const Until = fn(comptime C: type, comptime E: type): type where C: Collect {
+    return struct { made: C.Builder, failed: Option(E) };
+};
 
 const Map = fn(comptime I: type, comptime F: type): type {
     return struct { inner: I, f: F };
@@ -239,6 +455,42 @@ impl(I: type) Iterator for Copied(I) where I: Iterator, std.meta.Child(I.Item): 
     };
 }
 
+impl(I: type, F: type) ExactIterator for Map(I, F) where I: ExactIterator {
+    pub const len = fn(&self): usize {
+        return self.inner.len();
+    };
+}
+
+impl(I: type) ExactIterator for Take(I) where I: ExactIterator {
+    pub const len = fn(&self): usize {
+        return @min(self.left, self.inner.len());
+    };
+}
+
+impl(I: type) ExactIterator for Skip(I) where I: ExactIterator {
+    pub const len = fn(&self): usize {
+        return self.inner.len() -| self.left;
+    };
+}
+
+impl(I: type) ExactIterator for Enumerate(I) where I: ExactIterator {
+    pub const len = fn(&self): usize {
+        return self.inner.len();
+    };
+}
+
+impl(A: type, B: type) ExactIterator for Zip(A, B) where A: ExactIterator, B: ExactIterator {
+    pub const len = fn(&self): usize {
+        return @min(self.first.len(), self.second.len());
+    };
+}
+
+impl(I: type) ExactIterator for Copied(I) where I: ExactIterator, std.meta.Child(I.Item): std.Copy {
+    pub const len = fn(&self): usize {
+        return self.inner.len();
+    };
+}
+
 /// What values can be walked one after another, as a list's, a map's or a set's can.
 ///
 /// `iter` gives references that are as writable as what it is called on. What it borrows must not
@@ -278,6 +530,8 @@ pub const Items = fn<'r>(comptime R: type): type where R: 'r {
 impl(R: type) Iterator for Items(R) {
     const Item = R;
 }
+
+impl(R: type) ExactIterator for Items(R) {}
 
 impl(C: type) Iterable for C where C: std.ops.Indexable {
     const Element = C.Item;
@@ -498,4 +752,81 @@ test Items "counts down as it is walked" {
     testing.expect_equal(it.len(), 2)?;
     _ = it.next();
     testing.expect_equal(it.len(), 1)?;
+}
+
+@[testing] const NotEven = enum { odd };
+
+@[testing] const even = fn(x: i32): std.Result(i32, NotEven) {
+    return if (x % 2 == 0) .ok(x) else .err(.odd);
+};
+
+test Collect "takes the container from the call, the result's use, or its default" {
+    let a = testing.allocator;
+    let set: std.HashSet(i32) = upto(3).chain(upto(2)).collect(a)?;
+    testing.expect_equal(set.len(), 3)?;
+    let boxed = upto(3).collect(std.Box([]i32), a)?;
+    testing.expect_equal(boxed.get(), &.{ 0, 1, 2 })?;
+    // The last value of a key stays
+    let map: std.HashMap(i32, i32) = upto(2).chain(upto(2)).zip(upto(4)).collect(a)?;
+    testing.expect_equal(map.len(), 2)?;
+    testing.expect_equal(*map.get(&1).unwrap(), 3)?;
+    let mut list = upto(2).collect(a)?;
+    upto(3).extend(&mut list)?;
+    testing.expect_equal(list.items, &.{ 0, 1, 0, 1, 2 })?;
+}
+
+test Collect "stops at the first failure among the values" {
+    let a = testing.allocator;
+    let mut asked: usize = 0;
+    let note = fn(x: i32): std.Result(i32, NotEven) |&mut asked| {
+        asked += 1;
+        return even(x);
+    };
+
+    let odd: std.Result(std.ArrayList(i32), NotEven) = upto(9).map(note).collect(a)?;
+    testing.expect_equal(odd.unwrap_err(), .odd)?;
+    testing.expect_equal(asked, 2)?;
+    let doubled = upto(3).map(fn(x: i32): i32 {
+        return x * 2;
+    });
+    let all: std.Result(std.HashSet(i32), NotEven) = doubled.map(even).collect(a)?;
+    testing.expect_equal(all.unwrap().len(), 3)?;
+    let some: Option(std.ArrayList(i32)) = upto(3).map(fn(x: i32): Option(i32) {
+        return if (x < 2) .some(x) else .none;
+    }).collect(a)?;
+    testing.expect(some.is_none())?;
+}
+
+test Collect "releases what it took wherever memory runs out" {
+    unroll for (0..12) |n| {
+        let mut failing: testing.FailingAllocator(.{ .fail_index = .some(n) }) =
+            .new(testing.allocator);
+        let a = failing.allocator();
+        _ = upto(20).collect(a);
+        _ = upto(20).collect(std.Box([]i32), a);
+        _ = upto(20).collect(std.HashSet(i32), a);
+        _ = upto(20).enumerate().collect(std.HashMap(usize, i32), a);
+        _ = upto(20).map(even).collect(std.Result(std.ArrayList(i32), NotEven), a);
+    }
+}
+
+test Collect "makes room once for an iterator that knows its length" {
+    let mut counting: testing.FailingAllocator(.{}) = .new(testing.allocator);
+    let xs: [100]i32 = @splat(1);
+    let it = xs.iter().copied().map(square).enumerate().skip(1).take(50);
+    testing.expect_equal(it.len(), 50)?;
+    let list = (move it).collect(counting.allocator())?;
+    testing.expect_equal(list.items.len, 50)?;
+    testing.expect_equal(counting.allocations, 1)?;
+    testing.expect_equal(xs.iter().zip(xs[..7].iter()).len(), 7)?;
+}
+
+@[testing] const distinct = fn(a: Allocator): std.Result(usize, AllocError) {
+    let set: std.HashSet(i32) = upto(4).chain(upto(3)).collect(a)?;
+    return .ok(set.len());
+};
+
+test Collect "at compile time" {
+    const COUNT = distinct(std.heap.comptime_allocator);
+    testing.expect_equal(COUNT.unwrap(), 4)?;
 }

@@ -1060,7 +1060,8 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
         if (!is_auto) { declared.emplace(*TRY(sig.pattern_type(type_body, param_src))); }
 
         // An `auto` says nothing of a call that waits for its type, which its defaults then give
-        if (const auto cast{arg.as_opt<cast_ref>()}; cast && cast->waiting && is_auto) {
+        if (const auto cast{arg.as_opt<cast_ref>()};
+            cast && cast->waiting && (is_auto || (declared && holds_auto(*declared)))) {
             arg = TRY(cast_target_inferred(*cast, stdx::none));
             binding.picked.emplace_back(i, arg);
         }
@@ -1306,12 +1307,17 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
             for (const auto& defaulted : defaulted_types_ | std::views::drop(defaulted_before)) {
                 notes.emplace_back(defaulted.note);
             }
-            return comp_.report_noted(written,
-                                      stands_in ? fn_->made_at->src : src,
-                                      sema::error::UNMET_BOUND,
-                                      fmt::format("'{}' requires {}", g.name, failed->item),
-                                      std::move(notes),
-                                      {});
+            return comp_.report_noted(
+                written,
+                stands_in ? fn_->made_at->src : src,
+                sema::error::UNMET_BOUND,
+                failed->says.empty()
+                    ? fmt::format("'{}' requires {}",
+                                  g.name.contains('#') ? called_name(g) : std::string{g.name},
+                                  failed->item)
+                    : failed->says,
+                std::move(notes),
+                {});
         }
         // What the return type names by a bounded parameter comes from its bound, as in the body
         const bool made{comp_.has_instance(binding.key)};

@@ -306,6 +306,19 @@ auto compilation::errors_since(const speculation& s) const -> std::vector<sema::
     return codes;
 }
 
+auto compilation::take_compile_error(const speculation& s) -> stdx::option<std::string> {
+    if (diagnostics_.size() != s.diagnostics + 1 ||
+        diagnostics_[s.diagnostics].get_error() != sema::error::COMPILE_ERROR_REACHED) {
+        return stdx::none;
+    }
+    // It starts with the name of the function it is in, which isn't one the caller called
+    std::string text{*diagnostics_[s.diagnostics].get_message()};
+    if (const auto named{text.find(": ")}; named != std::string::npos) { text.erase(0, named + 2); }
+    abandon(s);
+    --compile_errors_reached_;
+    return text;
+}
+
 auto compilation::note_probe_write(u32 alloc) -> void {
     for (auto& probe : probes_) {
         const bool kept{std::ranges::contains(

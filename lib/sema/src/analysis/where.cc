@@ -55,6 +55,18 @@ auto where::failed_where_item(gsl::span<const where_check> items)
 
         // `(condition)`: a compile-time `bool`
         if (item.subject.empty()) {
+            // A `@compileError` there says what the call does wrong
+            auto says{[&] -> stdx::option<std::string> {
+                const auto before{a_.comp_.speculate()};
+                if (a_.eval_comptime(item.bound)) { return stdx::none; }
+                auto text{a_.comp_.take_compile_error(before)};
+                if (!text) { a_.comp_.abandon(before); }
+                return text;
+            }()};
+            if (says) {
+                return stdx::option<where_failure>{
+                    where_failure{.index = i, .item = {}, .at = at, .says = std::move(*says)}};
+            }
             const auto value{TRY(a_.eval_comptime(item.bound))};
             const auto known{a_.comptime_value(value)};
             const auto holds{known ? known_as<bool>(a_.comp_.constants(), *known) : stdx::none};

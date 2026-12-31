@@ -2835,3 +2835,9 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - An error about a type that came from a default says so, and offers to write the type or to unwrap with `!` where `.unwrap()` hides it
 - A call that writes some leading `comptime` arguments and leaves off one with no default names it, instead of only counting arguments
 - Hovering a call in the editor says what each `comptime` argument it left out is, and whether its default or the result's use says so. The inlay hint `defaultedTypes`, off by default, shows those that took their default
+- `collect` fills any container that implements the new `std.Collect`: `ArrayList`, `HashMap`, `HashSet`, `Box([]T)`, a program's own, and a `Result` or an `Option` of one, which stops at the first `.err` or `.none` (#1824)
+    - It is what the call writes, else what its result is used as, else a list: `let set: std.HashSet(i32) = it.collect(a)?;`
+    - `it.extend(&mut list)` adds to a container that is there already
+- `std.ExactIterator` is an iterator that knows how many items are left, which lets `collect` make room once
+- A `where (...)` condition that reaches `@compileError` gives that message at the call
+- A result made of nothing but a type parameter is known to use the call's allocator, so it can't outlive it

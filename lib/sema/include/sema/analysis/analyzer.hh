@@ -330,6 +330,8 @@ class analyzer {
         stdx::option<std::string> close{};
         // The type that didn't implement the bound, for a `Type: Interface` item
         stdx::option<types::type&> subject{};
+        // What a condition's own `@compileError` says instead
+        std::string says{};
     };
 
     // A break or repeat destination, and what reaches its merge
@@ -1155,8 +1157,8 @@ class analyzer {
         -> result<operand>;
     // Whether `op` is a call made only once something gives it a type
     [[nodiscard]] static auto waits_for_type(const operand& op) -> bool;
-    // Reports that nothing gives the call `op` the type it waits for
-    auto report_waiting(const operand& op, const source& src) -> stdx::err<stop>;
+    // `op` itself, or what a call that waits for its type gives when nothing says the type
+    [[nodiscard]] auto settled(const operand& op, const source& src) -> result<operand>;
     // The same for each call in a literal that is thrown away
     [[nodiscard]] auto reject_waiting_in(inst_id literal) -> result<void>;
     // `op` where a `bool` belongs, which a call that left its type out then gives

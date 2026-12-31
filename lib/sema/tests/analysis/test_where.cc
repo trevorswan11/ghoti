@@ -3,6 +3,8 @@
 #include <utility>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 #include <stdx/option.hh>
 
 #include "helpers/ast.hh"
@@ -83,6 +85,30 @@ pub const main = fn(): i32 { let r: Ring(0) = .{ .x = .{} }; _ = r; return 0; };
                              sema::error::UNMET_BOUND)};
     REQUIRE(d);
     CHECK(d->get_error() == sema::error::UNMET_BOUND);
+}
+
+TEST_CASE("a @compileError in a where condition is the message at the call") {
+    constexpr std::string_view SMALL{R"(
+const small = fn(comptime T: type): bool {
+    if (@sizeOf(T) <= 4) return true;
+    @compileError("'" ++ @typeName(T) ++ "' is too big");
+};
+const f = fn(comptime T: type): i32 where (small(T)) { return 1; };
+const Held = fn(comptime T: type): type where (small(T)) { return struct { x: T }; };
+)"};
+    CHECK(helpers::compile_and_run(std::string{SMALL} +
+                                   "pub const main = fn(): i32 { return f(u8); };") == 1);
+
+    const auto call{GENERATE(as<std::string_view>{}, "f(u64)", "@sizeOf(Held(u64))")};
+    CAPTURE(call);
+    const auto found{helpers::analysis_diagnostics(fmt::format(
+        "{}pub const main = fn(): i32 {{\n    _ = {};\n    return 0;\n}};", SMALL, call))};
+    REQUIRE(found.errors.size() == 1);
+    const auto& d{found.errors[0]};
+    CHECK(d.get_error() == sema::error::UNMET_BOUND);
+    CHECK(d.get_message() == "'u64' is too big");
+    REQUIRE(d.get_span());
+    CHECK(d.get_span()->start.line + 1 == 9);
 }
 
 TEST_CASE("a where clause naming nothing generic is checked once, where the function is") {
