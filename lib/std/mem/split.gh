@@ -105,7 +105,7 @@ impl(T: type) std.BackIterator for Windows(T) {}
 
 /// Iterates over each run of `size` items of `xs` that are side by side, so that one starts an item
 /// after the one before it. There are none if `xs` is shorter. Asserts that `size` isn't zero.
-pub const windows = fn(comptime T: type, xs: []T, size: usize): Windows(T) {
+pub const windows = fn(xs: []auto, size: usize): Windows(std.meta.Elem(@TypeOf(xs))) {
     @assert(size != 0, "windows of no elements");
     return .{ .rest = xs, .size = size };
 };
@@ -121,14 +121,16 @@ const pattern_of = fn(comptime kind: DelimiterType): Pattern {
 /// Returns what comes before and after the first `delimiter` in `xs`, or `.none` without one. The
 /// delimiter is matched as `tokenize` matches it, and a `.sequence` can't be empty.
 pub const split_once = fn<'b, 'd>(
-    comptime T: type,
-    comptime kind: DelimiterType,
-    xs: []'b T,
+    comptime kind: DelimiterType = .scalar,
+    xs: []'b auto,
     delimiter: match comptime (kind) {
-        .scalar => T,
-        .any, .sequence => []'d T,
+        .scalar => std.meta.Elem(@TypeOf(xs)),
+        .any, .sequence => []'d std.meta.Elem(@TypeOf(xs)),
     },
-): std.Option(struct { []'b T, []'b T }) where T: std.cmp.PartialEquatable {
+): std.Option(
+    struct { @TypeOf(xs), @TypeOf(xs) }
+) where std.meta.Elem(@TypeOf(xs)): std.cmp.PartialEquatable {
+    const T = std.meta.Elem(@TypeOf(xs));
     let at = find(T, comptime pattern_of(kind), xs, delimiter)?;
     return .some(.{ xs[..at], xs[at + width(kind, delimiter)..] });
 };
@@ -153,7 +155,7 @@ pub const Split = fn<'b, 'd>(comptime T: type, comptime kind: DelimiterType): ty
         /// Returns the next part, which may be empty.
         pub const next = fn(&mut self): std.Option([]'b T) {
             let rest = self.rest?;
-            if (split_once(T, kind, rest, self.delimiter)) |.{ |part|, |after| }| {
+            if (split_once(kind, rest, self.delimiter)) |.{ |part|, |after| }| {
                 self.rest = .some(after);
                 return .some(part);
             }
@@ -186,17 +188,19 @@ impl(T: type, K: DelimiterType) std.BackIterator for Split(T, K) where (K != .se
 /// more part than there are delimiters. It can go backwards too, but for a `.sequence`.
 ///
 /// ```ghoti
-/// split(u8, .scalar, "a,,b", ',') // "a", "", "b"
+/// split("a,,b", ',') // "a", "", "b"
 /// ```
 pub const split = fn<'b, 'd>(
-    comptime T: type,
-    comptime kind: DelimiterType,
-    xs: []'b T,
+    comptime kind: DelimiterType = .scalar,
+    xs: []'b auto,
     delimiter: match comptime (kind) {
-        .scalar => T,
-        .any, .sequence => []'d T,
+        .scalar => std.meta.Elem(@TypeOf(xs)),
+        .any, .sequence => []'d std.meta.Elem(@TypeOf(xs)),
     },
-): Split<'b, 'd>(T, kind) where T: std.cmp.PartialEquatable {
+): Split<'b, 'd>(
+    std.meta.Elem(@TypeOf(xs)),
+    kind
+) where std.meta.Elem(@TypeOf(xs)): std.cmp.PartialEquatable {
     return .{ .rest = .some(xs), .delimiter = delimiter };
 };
 
@@ -208,7 +212,7 @@ pub const Lines = struct<'t> {
     pub const next = fn(&mut self): std.Option([]'t u8) {
         let rest = self.rest;
         if (rest.len == 0) return .none;
-        if (split_once(u8, .scalar, rest, '\n')) |.{ |line|, |after| }| {
+        if (split_once(rest, '\n')) |.{ |line|, |after| }| {
             self.rest = after;
             return .some(without_return(line));
         }
@@ -304,30 +308,30 @@ test chunks "each chunk can be written" {
 };
 
 test split "keeps the empty parts" {
-    both_ways(split(u8, .scalar, "a,,b,", ','), &.{ "a", "", "b", "" })?;
-    both_ways(split(u8, .scalar, "", ','), &.{ "" })?;
-    both_ways(split(u8, .scalar, ",", ','), &.{ "", "" })?;
-    both_ways(split(u8, .any, "a b,c", " ,"), &.{ "a", "b", "c" })?;
-    both_ways(split(u8, .any, "a b", ""), &.{ "a b" })?;
-    comptime both_ways(split(u8, .scalar, "a:b", ':'), &.{ "a", "b" })?;
-    let mut paths = split(u8, .sequence, "::a:::b", "::");
+    both_ways(split("a,,b,", ','), &.{ "a", "", "b", "" })?;
+    both_ways(split("", ','), &.{ "" })?;
+    both_ways(split(",", ','), &.{ "", "" })?;
+    both_ways(split(.any, "a b,c", " ,"), &.{ "a", "b", "c" })?;
+    both_ways(split(.any, "a b", ""), &.{ "a b" })?;
+    comptime both_ways(split("a:b", ':'), &.{ "a", "b" })?;
+    let mut paths = split(.sequence, "::a:::b", "::");
     testing.expect_equal(paths.next(), .some(""))?;
     testing.expect_equal(paths.next(), .some("a"))?;
     testing.expect_equal(paths.next(), .some(":b"))?;
     testing.expect_equal(paths.next(), .none)?;
     comptime testing.expect(!@implements(@TypeOf(paths), std.BackIterator))?;
     let numbers = [_]i32{ 1, 0, 2, 3 };
-    let mut parts = split(i32, .scalar, numbers[..], 0);
+    let mut parts = split(numbers[..], 0);
     testing.expect_equal(parts.next().unwrap(), &.{ 1 })?;
     testing.expect_equal(parts.next().unwrap(), &.{ 2, 3 })?;
 }
 
 test split_once {
-    let .{ |key|, |value| } = split_once(u8, .scalar, "key=a=b", '=')?;
+    let .{ |key|, |value| } = split_once("key=a=b", '=')?;
     testing.expect_equal(key, "key")?;
     testing.expect_equal(value, "a=b")?;
-    testing.expect_equal(split_once(u8, .sequence, "a->", "->")?.1, "")?;
-    testing.expect(split_once(u8, .any, "abc", "xyz").is_none())?;
+    testing.expect_equal(split_once(.sequence, "a->", "->")?.1, "")?;
+    testing.expect(split_once(.any, "abc", "xyz").is_none())?;
 }
 
 test lines "end in either way, and the last may have no end" {
@@ -340,11 +344,11 @@ test lines "end in either way, and the last may have no end" {
 }
 
 test windows "overlap, from either end" {
-    both_ways(windows(u8, "abcd", 2), &.{ "ab", "bc", "cd" })?;
-    both_ways(windows(u8, "abcd", 4), &.{ "abcd" })?;
-    both_ways(windows(u8, "abc", 4), &.{})?;
-    testing.expect_equal(windows(u8, "abcd", 3).len(), 2)?;
-    testing.expect_equal(windows(u8, "ab", 3).len(), 0)?;
+    both_ways(windows("abcd", 2), &.{ "ab", "bc", "cd" })?;
+    both_ways(windows("abcd", 4), &.{ "abcd" })?;
+    both_ways(windows("abc", 4), &.{})?;
+    testing.expect_equal(windows("abcd", 3).len(), 2)?;
+    testing.expect_equal(windows("ab", 3).len(), 0)?;
     both_ways(chunks(u8, "abcde", 2), &.{ "ab", "cd", "e" })?;
     both_ways(chunks(u8, "abcd", 2), &.{ "ab", "cd" })?;
 }
