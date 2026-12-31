@@ -7,10 +7,8 @@ import std;
 
 import "control.gh" as control;
 
-const Option = std.Option;
-const mem = std.mem;
+const .{ .|Option|, .|mem|, .|math| } = std;
 const Layout = mem.Layout;
-const math = std.math;
 
 const Group = control.Group;
 

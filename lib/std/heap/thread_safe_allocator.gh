@@ -4,8 +4,7 @@ import std;
 @[testing] const testing = std.testing;
 
 const mem = std.mem;
-const Allocator = mem.Allocator;
-const Alignment = mem.Alignment;
+const .{ .|Allocator|, .|Alignment| } = mem;
 
 /// Wraps `backing` with a mutex so multiple threads may safely allocate, resize, remap, and free
 /// concurrently.

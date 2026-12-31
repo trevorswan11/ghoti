@@ -6,10 +6,8 @@
 import std;
 @[testing] const testing = std.testing;
 
-const mem = std.mem;
-const Allocator = mem.Allocator;
-const Alignment = mem.Alignment;
-const math = std.math;
+const .{ .|mem|, .|math| } = std;
+const .{ .|Allocator|, .|Alignment| } = mem;
 
 /// Safety violation detected by the debug allocator.
 pub const SafetyError = enum : u8 {
@@ -973,9 +971,7 @@ test GeneralPurposeAllocator "takes no lock, and holds none, with `thread_safe` 
         let slot = round % held.len;
         let mark = @truncate(u8, slot + 1);
         if (held[slot].len != 0) {
-            for (held[slot]) |byte| {
-                if (byte != mark) intact = false;
-            }
+            intact = intact and !std.mem.contains(u8, .not_any, held[slot], &.{ mark });
             a.free(held[slot]);
         }
         // Mix mostly small slab classes with occasional large allocations.
@@ -984,8 +980,8 @@ test GeneralPurposeAllocator "takes no lock, and holds none, with `thread_safe` 
         @memset(block, mark);
         held[slot] = block;
     }
-    for (0..held.len) |slot| {
-        if (held[slot].len != 0) a.free(held[slot]);
+    for (held) |block| {
+        if (block.len != 0) a.free(block);
     }
     return intact;
 };
@@ -1107,18 +1103,15 @@ test GeneralPurposeAllocator "fills a slab of every class" {
         let size = 8uz << class;
         // Exceeds one slab's capacity for the 8-byte class.
         let n = @min(1100uz, 3uz * 4096uz / size);
-        for (0uz..n) |i| {
-            ptrs[i] = raw_alloc(a, size, .@"1");
-            @memset(ptrs[i], @intCast(u8, i % 251uz));
+        for (ptrs[..n], 0..) |&mut block, i| {
+            block = raw_alloc(a, size, .@"1");
+            @memset(block[..], @intCast(i % 251));
         }
-        for (0uz..n) |i| {
-            testing.expect(
-                ptrs[i][0] == @intCast(u8, i % 251uz) and
-                    ptrs[i][size - 1uz] == @intCast(u8, i % 251uz),
-            )?;
+        for (ptrs[..n], 0..) |block, i| {
+            testing.expect(block[0] == i % 251 and block[size - 1] == i % 251)?;
         }
-        for (0uz..n) |i| {
-            a.raw_free(ptrs[i], .@"1", 0uz);
+        for (ptrs[..n]) |block| {
+            a.raw_free(block, .@"1", 0);
         }
     }
     testing.expect(!gpa.finish())?;
@@ -1295,12 +1288,12 @@ test GeneralPurposeAllocator "empty slabs go back to backing" {
 
     // Fill more than one slab of the 64-byte class, then free everything
     let mut ptrs: [100uz]^mut [64uz]u8 = undefined;
-    for (0uz..100uz) |i| {
-        ptrs[i] = a.create([64uz]u8)?;
+    for (&mut ptrs) |&mut p| {
+        p = a.create([64]u8)?;
     }
     testing.expect(counting.allocations >= 2uz)?;
-    for (0uz..100uz) |i| {
-        a.destroy(ptrs[i]);
+    for (ptrs) |p| {
+        a.destroy(p);
     }
     // Only the active slab remains because it still has unused slots.
     testing.expect(counting.allocations - counting.deallocations <= 1uz)?;
@@ -1402,27 +1395,22 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
 
     // The list is newest first: c, b, a. Move each position in turn.
     let mut bufs: [3uz][]mut u8 = undefined;
-    for (0uz..3uz) |i| {
-        bufs[i] = a.alloc(u8, 50000uz)?;
-        @memset(bufs[i], @intCast(u8, i + 1uz));
+    for (&mut bufs, 1u8..) |&mut buf, mark| {
+        buf = a.alloc(u8, 50000uz)?;
+        @memset(buf[..], mark);
     }
     for ([3uz]usize{ 1uz, 2uz, 0uz }) |i| {
         let old = bufs[i];
-        let moved = match (a.remap(old, 90000uz)) {
-            .some(|m|) => m,
-            .none => @fail("remap should move"),
-        };
+        let .some(|moved|) = a.remap(old, 90000uz) else @fail("remap should move");
         testing.expect_not_equal(moved.ptr, old.ptr)?;
-        testing.expect(
-            moved[0] == @intCast(u8, i + 1uz) and moved[49999uz] == @intCast(u8, i + 1uz),
-        )?;
+        testing.expect(moved[0] == i + 1 and moved[49999] == i + 1)?;
         bufs[i] = moved;
     }
     testing.expect_equal(moving.moves, 3uz)?;
 
     // Confirm every header remains reachable in the list when validated on free.
-    for (0uz..3uz) |i| {
-        a.free(bufs[i]);
+    for (bufs) |buf| {
+        a.free(buf);
     }
     testing.expect_equal(safety_errors, 0uz)?;
     testing.expect(!gpa.finish())?;
@@ -1430,11 +1418,8 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
 
 @[testing] const stress = fn(a: Allocator, seed: u64): testing.Check {
     let mut rng: std.random.Xorshift64 = .new(seed);
-    let mut live: [64uz][]mut u8 = undefined;
-    let mut aligns: [64uz]Alignment = undefined;
-    for (0uz..64uz) |i| {
-        live[i] = @sliceFromPtr(@ptrFromInt(^mut u8, 1uz), 0uz);
-    }
+    let mut live: [64uz][]mut u8 = @splat(&.{});
+    let mut aligns: [64uz]Alignment = @splat(.@"1");
     for (0uz..4000uz) |_| {
         let i = rng.below(usize, 64uz);
         let tag = @intCast(u8, i + 1uz);
@@ -1465,18 +1450,15 @@ test GeneralPurposeAllocator "remap re-links a moved large allocation" {
             },
             _ => {
                 let new_len = 1uz + rng.below(usize, 2uz * buf.len);
-                match (a.raw_remap(buf, aligns[i], new_len, 0uz)) {
-                    .some(|p|) => {
-                        live[i] = @sliceFromPtr(p, new_len);
-                        @memset(live[i], tag);
-                    },
-                    .none => {},
+                if (a.raw_remap(buf, aligns[i], new_len, 0uz)) |p| {
+                    live[i] = @sliceFromPtr(p, new_len);
+                    @memset(live[i], tag);
                 }
             },
         }
     }
-    for (0uz..64uz) |i| {
-        if (live[i].len != 0uz) a.raw_free(live[i], aligns[i], 0uz);
+    for (live, aligns) |buf, alignment| {
+        if (buf.len != 0uz) a.raw_free(buf, alignment, 0uz);
     }
     return .ok;
 };
@@ -1552,11 +1534,10 @@ test GeneralPurposeAllocator "random stress" {
         let mut gpa: GeneralPurposeAllocator(.{ .safety = safety }) =
             .new(.{ .vtable = ^mut limited });
         let a = gpa.allocator();
-        let mut completed = true;
         let small = a.alloc(u8, 100uz);
         let big = a.alloc(u8, 100000uz);
         let other = a.alloc(u64, 3uz);
-        if (small == .err or big == .err or other == .err) completed = false;
+        let completed = small.is_ok() and big.is_ok() and other.is_ok();
         if (small) |s| a.free(s);
         if (big) |b| a.free(b);
         if (other) |o| a.free(o);
@@ -1580,9 +1561,6 @@ test GeneralPurposeAllocator "out of memory at every backing call" {
 @[testing] const FailingAllocator = std.testing.FailingAllocator;
 
 /// Allocates via the raw interface so tests can specify alignment at runtime.
-const raw_alloc = fn(a: Allocator, len: usize, alignment: Alignment): []mut u8 {
-    return match (a.raw_alloc(len, alignment, 0uz)) {
-        .some(|p|) => @sliceFromPtr(p, len),
-        .none => @panic("allocation failed"),
-    };
+@[testing] const raw_alloc = fn(a: Allocator, len: usize, alignment: Alignment): []mut u8 {
+    return @sliceFromPtr(a.raw_alloc(len, alignment, 0).expect("allocation failed"), len);
 };
