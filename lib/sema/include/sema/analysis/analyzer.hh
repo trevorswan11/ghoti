@@ -641,6 +641,12 @@ class analyzer {
         stdx::option<types::type&> elem{};
     };
 
+    // A value read out of a reference because one was wanted there, and where
+    struct implicit_read {
+        source                            at;
+        gsl::not_null<const types::type*> type;
+    };
+
     // Each receiver copied before the arguments of its call ran, and where the first of them is
     struct early_receiver {
         operand value;
@@ -1904,6 +1910,7 @@ class analyzer {
     ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> dyn_receivers_;
     ankerl::unordered_dense::map<inst_id, dyn_entry>            dyn_entries_;
     ankerl::unordered_dense::map<inst_id, early_receiver> early_receivers_;
+    std::vector<implicit_read>                                  implicit_reads_;
     // The calls whose receiver is read before their first argument, by that argument's start
     ankerl::unordered_dense::map<inst_id, std::vector<inst_id>> receiver_reads_;
     ankerl::unordered_dense::set<inst_id>          read_bodies_;

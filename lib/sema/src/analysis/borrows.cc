@@ -329,6 +329,8 @@ struct path_state {
     loan_set crossed;
     // What was read from a parameter before the memory it leads to changed
     loan_set aged;
+    // The changes by each parameter's borrow since something inside another was borrowed, in order
+    std::vector<std::pair<u32, change_key>> outpaced;
     // The fields refilled since each change, where a parameter's body may have made one
     change_map                                        changed;
     ankerl::unordered_dense::map<u32, ending>         ended;
@@ -476,6 +478,10 @@ auto join_changed(path_state& a, const path_state& b) -> void {
     add_loans(a->open, b->open);
     add_loans(a->dangling, b->dangling);
     add_loans(a->aged, b->aged);
+    for (const auto& one : b->outpaced) {
+        const auto at{std::ranges::lower_bound(a->outpaced, one)};
+        if (at == a->outpaced.end() || *at != one) { a->outpaced.insert(at, one); }
+    }
     a->crossed = still_crossed(*a);
     add_loans(a->crossed, still_crossed(*b));
     join_placed(*a, *b);
@@ -1290,6 +1296,13 @@ class borrow_check {
                     note_change(base.root, base.path.front());
                 }
             }
+            for (const auto& base : bases) {
+                const auto param{params_.find(base.root)};
+                const bool direct{param != params_.end() && !base.path.empty() &&
+                                  base.path.front() == THROUGH &&
+                                  std::ranges::count(base.path, THROUGH) == 1};
+                if (direct) { outpace({static_cast<u32>(param->second), 0}); }
+            }
             end_contents_of(at, bases, why, mine);
             end_behind_slot(at, bases, why, mine);
         }};
@@ -2065,6 +2078,7 @@ class borrow_check {
     auto renew(u32 id) -> void {
         const auto ended{state_.ended.find(id)};
         const bool crossed{std::erase(state_.crossed, id) != 0};
+        std::erase_if(state_.outpaced, [&](const auto& one) { return one.first == id; });
         if (ended == state_.ended.end() && !crossed) { return; }
         const auto how{ended == state_.ended.end() ? stdx::option<ending>{}
                                                    : stdx::option<ending>{ended->second}};
@@ -2551,6 +2565,7 @@ class borrow_check {
         if (param == params_.end() || !is_behind_slot(by)) { return; }
         const auto index{static_cast<u32>(param->second)};
         state_.changed[{index, slot_behind(by)}].clear();
+        outpace({index, slot_behind(by)});
         if (const auto since{state_.changed.find({index, ENTRY})}; since != state_.changed.end()) {
             since->second.clear();
         }
@@ -2634,6 +2649,7 @@ class borrow_check {
             if (std::ranges::binary_search(state_.crossed, id)) {
                 note_leading({id}, stdx::none, body_borrows::leading::IN_FRAME);
             }
+            note_crossings(id);
             const auto ended{state_.ended.find(id)};
             if (ended != state_.ended.end()) {
                 report(id, at, ended->second);
@@ -2644,6 +2660,56 @@ class borrow_check {
             }
         }
     }
+    // Notes that what `id` lies in may have been changed by another parameter's borrow by now
+    auto note_crossings(u32 id) -> void {
+        const auto changes{std::ranges::equal_range(
+            state_.outpaced, id, {}, [](const auto& one) { return one.first; })};
+        if (changes.empty()) { return; }
+        for (const auto& from : lent_from(id)) {
+            for (const auto& [of, by] : changes) {
+                if (from != by) {
+                    note_once(own_borrows_.crossings,
+                              body_borrows::crossing{.read = from, .changed = by});
+                }
+            }
+        }
+    }
+    // The parameters' borrows that lead to what `id` lies in, by the slot of each
+    [[nodiscard]] auto lent_from(u32 id) const -> std::vector<change_key> {
+        std::vector<change_key> out;
+        const auto              add{[&](const place_base& at) {
+            const auto param{params_.find(at.root)};
+            if (param == params_.end() || at.path.empty()) { return; }
+            const auto& step{at.path.front()};
+            if (step != THROUGH && !is_behind_slot(step)) { return; }
+            // What lies past another borrow is that one's
+            if (step == THROUGH && std::ranges::count(at.path, THROUGH) != 1) { return; }
+            const auto  slot{slot_behind(step)};
+            const auto& slots{sig_->params[param->second].slots};
+            if (slot >= slots.size() || slots[slot].allocates ||
+                slots[slot].what == comp::region_slot::kind::ORIGIN) {
+                return;
+            }
+            const change_key key{static_cast<u32>(param->second), slot};
+            if (!std::ranges::contains(out, key)) { out.emplace_back(key); }
+        }};
+        if (!loans_[id].contents || !sig_) { return out; }
+        for (const auto& place : loans_[id].places) { add(place); }
+        for (const auto by : loans_[id].reached_by) { add(loans_[by].of); }
+        return out;
+    }
+    // Notes that what the borrow `by` of a parameter leads to changed, for all still borrowed
+    auto outpace(const change_key& by) -> void {
+        for (const auto& [local, slots] : state_.held) {
+            for (const auto id : all_of(slots)) {
+                if (!loans_[id].contents) { continue; }
+                const std::pair one{id, by};
+                const auto      at{std::ranges::lower_bound(state_.outpaced, one)};
+                if (at == state_.outpaced.end() || *at != one) { state_.outpaced.insert(at, one); }
+            }
+        }
+    }
+
     // Memory that ended and that the allocator behind `id` was made of, as an arena on an arena is
     [[nodiscard]] auto ended_source(u32 id) -> stdx::option<u32> {
         std::vector<u32>                  pending{id};
@@ -3966,8 +4032,10 @@ class borrow_check {
                     report_undeclared(id, at, base.root, {});
                 } else if (const auto from{capture_of(lent)}; from && *from != slot) {
                     if (const auto by{captured_slot(lent.of)}) {
-                        note_once(own_borrows_.moved,
-                                  body_borrows::moving{.from = *from, .slot = *by, .into = slot});
+                        note_once(
+                            own_borrows_.moved,
+                            body_borrows::moving{
+                                .from = *from, .slot = *by, .into = slot, .behind = lent.contents});
                     }
                 }
             }
@@ -6056,6 +6124,64 @@ class borrow_check {
                                       ending{ending_kind::INVALIDATED, inst, outcome(inst, false)});
     }
 
+    // Refuses one thing for two arguments, where the body reads by one past a change by the other
+    auto check_crossings(inst_id                      inst,
+                         const instance&              called,
+                         const std::vector<argument>& args,
+                         const body_borrows&          known) -> void {
+        const auto lent{[&](const change_key& by) {
+            const auto [index, slot]{by};
+            return index < args.size() && slot < args[index].loans.size() ? args[index].loans[slot]
+                                                                          : loan_set{};
+        }};
+        const auto places{[&](u32 id) {
+            return loans_[id].contents ? loans_[id].places : std::vector{loans_[id].of};
+        }};
+        for (const auto& [read, changed] : known.crossings) {
+            for (const auto a : lent(read)) {
+                for (const auto b : lent(changed)) {
+                    if (loans_[a].type && !may_own(*loans_[a].type)) { continue; }
+                    for (const auto& x : places(a)) {
+                        for (const auto& y : places(b)) {
+                            if (x.root == y.root && !x.within && !y.within &&
+                                overlaps(x.path, y.path)) {
+                                return report_crossing(inst, called, x.root);
+                            }
+                        }
+                    }
+                    // Whoever called this may have been given one thing twice as well
+                    const auto from{first_from(a)};
+                    const auto by{first_from(b)};
+                    if (from && by && *from != *by) {
+                        note_once(own_borrows_.crossings,
+                                  body_borrows::crossing{.read = *from, .changed = *by});
+                    }
+                }
+            }
+        }
+    }
+    // The parameter's borrow that `id` is
+    [[nodiscard]] auto first_from(u32 id) const -> stdx::option<change_key> {
+        const auto& of{loans_[id].of};
+        const auto  param{params_.find(of.root)};
+        if (!loans_[id].region || param == params_.end() || of.path.empty()) { return stdx::none; }
+        return change_key{static_cast<u32>(param->second), slot_behind(of.path.front())};
+    }
+    auto report_crossing(inst_id at, const instance& called, inst_id root) -> void {
+        const auto shown{is_named(root) ? fmt::format("`{}`", name_at(root))
+                                        : std::string{"one value"}};
+        a_.comp_.report_borrow(
+            a_.u_,
+            mod_.src_of(at),
+            sema::error::BORROW_OUTLIVED,
+            fmt::format("`{}` is given {} twice, and by one it reads what the other let it change "
+                        "in the meantime; pass a clone for one of them",
+                        called.source_name.empty() ? called.symbol : called.source_name,
+                        shown),
+            {},
+            {});
+    }
+
     // Ends what a call changes through borrows that its arguments only hold, which its body tells
     auto change_held(inst_id                                      inst,
                      ref                                          callee,
@@ -6109,7 +6235,9 @@ class borrow_check {
         }
 
         // Settling another body may move what this one found
-        apply_changes(inst, *called, *sig, args, body_borrows{*found}, later);
+        const body_borrows known{*found};
+        check_crossings(inst, *called, args, known);
+        apply_changes(inst, *called, *sig, args, known, later);
     }
 
     // Those of `ids` that `given` may hold in `field` of what it lends
@@ -6553,10 +6681,12 @@ class borrow_check {
                 check_given(memory::STATIC, lent, stdx::none, a_.src_of(at));
             }
         }
-        for (const auto& [from, slot, into] : known.moved) {
+        for (const auto& [from, slot, into, inside] : known.moved) {
             const auto to{lent_by(into)};
             const auto lent{lent_by(from)};
-            if (!to.empty() && slot < lent.size()) { keep_in(at, to.front(), lent[slot]); }
+            if (!to.empty() && slot < lent.size()) {
+                keep_in(at, to.front(), inside ? behind(at, lent[slot]) : lent[slot]);
+            }
         }
     }
 

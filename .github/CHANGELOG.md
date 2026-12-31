@@ -2789,3 +2789,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - An import takes names out of its module where it is written: `import std as .{ .|Option|, .mem = .{ .|Allocator| } };`, and `pub import` gives them on. The module itself gets no name (#1749)
 - A module can be bound to a local `const`
 - A method taking `self` by value copies its receiver before the arguments run, as any other argument is, so `s.by(s.set(5))` gets what `s` was. It read `s` after them (#1805)
+- A move-only value is no longer copied out of a reference given where the value is wanted, as in `let x: List = r;`, which dropped it twice. It is `MOVE_ONLY_COPY`, as `*r` is (#1809)

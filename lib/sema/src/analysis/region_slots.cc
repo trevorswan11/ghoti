@@ -1489,8 +1489,15 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             }
             continue;
         }
+        // The object an owner holds came from an allocator with the owner, but doesn't borrow it
+        const bool owned{(slot.what == slot_kind::OBJECT || slot.what == slot_kind::ERASED) &&
+                         i > 0 && out.result_slots[i - 1].what == slot_kind::ORIGIN};
+        // One made here holds what it is made of, whose type nothing says any more
+        const bool made{owned && !has_self && result[i].what == term_kind::HELD &&
+                        !taken(result[i])};
         out.result.emplace_back(
             result[i].what == term_kind::LOST ? computed(result[i], i)
+            : made                            ? everything()
             : result[i].what == term_kind::HELD && !taken(result[i]) &&
                     (fn.required || fn.any_self || (has_self && result[i].outer))
                 ? slot.what == slot_kind::ORIGIN ? taken_from(i) : held_by_arguments()
@@ -1498,10 +1505,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             : result[i].what == term_kind::UNWRITTEN
                 ? slot.what == slot_kind::ERASED ? everything() : borrowed_from(slot.is_mutable)
                 : std::vector{numbering.number(result[i])});
-        // The object an owner holds came from an allocator with the owner, but doesn't borrow it
-        const bool owned{(slot.what == slot_kind::OBJECT || slot.what == slot_kind::ERASED) &&
-                         i > 0 && out.result_slots[i - 1].what == slot_kind::ORIGIN};
-        if (!owned || result[i].what != term_kind::UNWRITTEN) { continue; }
+        if (!made && (!owned || result[i].what != term_kind::UNWRITTEN)) { continue; }
         std::erase_if(out.result.back(), [&](u32 region) {
             return std::ranges::all_of(out.params, [&](const signature_regions::parameter& param) {
                 for (usize s{0}; s < param.slots.size(); ++s) {

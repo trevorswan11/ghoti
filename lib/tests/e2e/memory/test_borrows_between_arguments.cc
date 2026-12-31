@@ -1,0 +1,89 @@
+#include <string>
+#include <string_view>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
+#include <stdx/types.hh>
+
+#include "helpers/codegen.hh"
+#include "helpers/sema.hh"
+#include "module/sema/error.hh"
+
+namespace ghoti::tests {
+
+namespace {
+
+// Functions given a buffer to read and one to change, which may be the same
+[[nodiscard]] auto program(std::string_view body) -> std::string {
+    return fmt::format(R"(
+        const Buf = struct {{
+            p: ^mut i32,
+            n: i32,
+            @[invalidates] pub const grow = fn(&mut self): void {{ self.n += 1; self.items()[0] = self.n; }};
+            pub const items = fn(&mut? self): []mut? i32 {{ return @sliceFromPtr(self.p, 2); }};
+            // Reads the other after it changed itself
+            @[invalidates] pub const add = fn(&mut self, o: &Buf): i32 {{
+                let s = o.items(); self.grow(); return s[0]; }};
+        }};
+        const Far = struct<'r> {{ b: &'r mut Buf }};
+        const Pair = struct {{ a: Buf, b: Buf }};
+        const late = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{ let s = a.items(); b.grow(); return s[0]; }};
+        const some = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{
+            let s = a.items(); if (b.n == 0) {{ b.grow(); }} return s[0]; }};
+        const early = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{ let n = a.items()[0]; b.grow(); return n; }};
+        const again = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{ b.grow(); return a.items()[0]; }};
+        const passes = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{ return late(a, b); }};
+        const far = fn(a: &Buf, f: &mut Far): i32 {{ let s = a.items(); f.b.grow(); return s[0]; }};
+        const walk = gen fn(b: &Buf): i32 {{ for (b.items()) |x| {{ yield x; }} }};
+        const pull = fn(a: &Buf, @[invalidates] b: &mut Buf): i32 {{
+            let mut g = walk(a); _ = g.next(); b.grow(); return g.next()!; }};
+        pub const main = fn(): i32 {{
+            let mut xs = [_]i32{{ 1, 2 }}; let mut ys = [_]i32{{ 3, 4 }};
+            let mut b: Buf = .{{ .p = ^mut xs[0], .n = 5 }}; let mut c: Buf = .{{ .p = ^mut ys[0], .n = 8 }};
+            _ = &mut b; _ = &mut c;
+            {}
+        }};
+    )",
+                       body);
+}
+
+} // namespace
+
+TEST_CASE(
+    "What reads by one argument past a change by another isn't given one thing for both (#1811)") {
+    const std::string_view body{GENERATE(
+        "return late(&b, &mut b);",
+        "return some(&b, &mut b);",
+        "return passes(&b, &mut b);",
+        "return pull(&b, &mut b);",
+        "return b.add(&b);",
+        "let r = &mut b; return late(r, r);",
+        "let mut f: Far = .{ .b = &mut b }; return far(&b, &mut f);",
+        "let mut p: Pair = .{ .a = b, .b = c }; return late(&p.a, &mut p.a);",
+        // Nor what a closure stores of one capture in another
+        "let mut s: []i32 = c.items(); let f = fn(): void |&mut s, &b| { s = b.items(); }; f();"
+        "b.grow(); return s[0];")};
+    CAPTURE(body);
+    CHECK(helpers::raised(program(body), sema::error::BORROW_OUTLIVED));
+}
+
+TEST_CASE("One thing is given twice to what reads it before the change, or anew") {
+    const auto [body, wanted]{GENERATE(table<std::string_view, u32>({
+        {"return early(&b, &mut b);", 1},
+        {"return again(&b, &mut b);", 6},
+        {"return late(&b, &mut c);", 1},
+        {"return c.add(&b);", 1},
+        {"let mut f: Far = .{ .b = &mut c }; return far(&b, &mut f);", 1},
+        {"let mut p: Pair = .{ .a = b, .b = c }; return late(&p.a, &mut p.b);", 1},
+        {"let mut s: []i32 = c.items(); let f = fn(): void |&mut s, &b| { s = b.items(); }; "
+         "b.grow(); f();"
+         "return s[0];",
+         6},
+    }))};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(program(body)) == wanted);
+}
+
+} // namespace ghoti::tests
