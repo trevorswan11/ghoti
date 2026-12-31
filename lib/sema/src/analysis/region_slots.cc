@@ -1445,6 +1445,10 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         // A type made from others may still be told by the largest part they share
         const bool made{term.at && m.tag_of(*term.at) != tag::type_of};
         if (!read.empty() && !names_param(term) && !made && !owns) { return read; }
+        // A type of an impl's own, such as an iterator's item, can't name the borrow of `self`
+        if (fn.impl && fn.impl->interface && has_self && !owns && !fn.infers) {
+            return held_by_arguments();
+        }
         // The largest part they share says the most
         if (term.type) {
             for (const auto& [part, index] : parts_holding(*term.type, term.index)) {
@@ -1469,6 +1473,25 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         if (!fn.infers && slot.what != slot_kind::ERASED) { return borrowed_from(slot.is_mutable); }
         return everything();
     }};
+    // `@TypeOf(a)` is of any argument of that type, as what picks one of two gives
+    const auto written_as{yielded(m, written.ret)};
+    const auto read_by{written_as ? as_inst(*written_as) : stdx::none};
+    const auto of_types{read_by ? params_read(m, *read_by, written.params) : std::vector<usize>{}};
+    const auto add_alike{[&](usize result_slot, bool any) {
+        auto& from{out.result.back()};
+        for (const auto& [part, index] : parts_holding(ret, result_slot)) {
+            for (usize p{0}; p < out.params.size(); ++p) {
+                const auto& param{out.params[p]};
+                // Memory that the call frees isn't what it gives back
+                if (param.type && index < param.regions.size() && !frees(param) &&
+                    (any || std::ranges::contains(of_types, p)) &&
+                    types::is_same_unqualified(*param.type, *part) &&
+                    !std::ranges::contains(from, param.regions[index])) {
+                    from.emplace_back(param.regions[index]);
+                }
+            }
+        }
+    }};
     for (usize i{0}; i < result.size(); ++i) {
         const auto& slot{out.result_slots[i]};
         if (result[i].follows && i > 0) {
@@ -1476,17 +1499,8 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             continue;
         }
         if (result[i].param) {
-            auto& from{out.result.emplace_back(std::vector{numbering.number(result[i])})};
-            // `@TypeOf(a)` is of any argument of that type, as what picks one of two gives
-            const auto written_as{yielded(m, written.ret)};
-            const auto at{written_as ? as_inst(*written_as) : stdx::none};
-            if (!at || !names_param({.at = *at})) { continue; }
-            for (const auto& param : out.params) {
-                if (!param.type || !types::is_same_unqualified(*param.type, ret)) { continue; }
-                if (!std::ranges::contains(from, param.regions[i])) {
-                    from.emplace_back(param.regions[i]);
-                }
-            }
+            out.result.emplace_back(std::vector{numbering.number(result[i])});
+            add_alike(i, true);
             continue;
         }
         // The object an owner holds came from an allocator with the owner, but doesn't borrow it
@@ -1505,6 +1519,7 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             : result[i].what == term_kind::UNWRITTEN
                 ? slot.what == slot_kind::ERASED ? everything() : borrowed_from(slot.is_mutable)
                 : std::vector{numbering.number(result[i])});
+        add_alike(i, false);
         if (!made && (!owned || result[i].what != term_kind::UNWRITTEN)) { continue; }
         std::erase_if(out.result.back(), [&](u32 region) {
             return std::ranges::all_of(out.params, [&](const signature_regions::parameter& param) {
@@ -1831,6 +1846,27 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
             }
         }
     }
+    // `where T: 'a` on the constructor of a type is so of each one that an argument holds, too
+    for (const auto& param : out.params) {
+        for (usize s{0}; param.type && s < param.slots.size(); ++s) {
+            for (const auto& [part, index] : parts_holding(*param.type, s)) {
+                const auto n{c_.nominal_of(*part)};
+                if (!n || !n->creator || n.raw() == self.raw()) { continue; }
+                for (const auto& shorter : outlived_in(*n, index)) {
+                    for (usize to{0}; to < param.slots.size(); ++to) {
+                        const auto theirs{parts_holding(*param.type, to)};
+                        const bool same{std::ranges::any_of(theirs, [&](const auto& other) {
+                            return other.second == shorter &&
+                                   types::is_same_unqualified(*other.first, *part);
+                        })};
+                        if (same && to != s) {
+                            out.outlives[param.regions[s]].emplace_back(param.regions[to]);
+                        }
+                    }
+                }
+            }
+        }
+    }
     if (fn.impl) {
         const auto& entry{*fn.impl->entry};
         const auto& u{*entry.owner};
@@ -1861,6 +1897,46 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
                     grew = true;
                 }
             }
+        }
+    }
+    return out;
+}
+
+auto region_slots::outlived_in(const nominal& n, usize slot) -> std::vector<usize> {
+    std::vector<usize> out;
+    const auto&        made{*n.creator};
+    const auto&        m{*made.owner->uir};
+    const auto         needs{m.region_requirements_of(made.func)};
+    const auto         scope{scope_of(n)};
+    if (!needs || needs->types.empty() || !scope) { return out; }
+
+    // The type given to the constructor that `slot` is of, past the regions of its own
+    auto                             first{own_count(n)};
+    stdx::option<const types::type&> held;
+    for (const auto argument : type_arguments(n)) {
+        const auto count{slots_of(*argument).size()};
+        if (slot >= first && slot < first + count) { held.emplace(*argument); }
+        first += count;
+    }
+    if (!held) { return out; }
+
+    const auto params{func_of(m, made.func).params};
+    const auto own{own_terms(n)};
+    for (const auto& type : needs->types) {
+        if (type.outlives.kind != uir::region_kind::DECLARED || type.outlives.scope != *scope) {
+            continue;
+        }
+        const bool said{std::ranges::any_of(m.body(type.subject), [&](inst_id inst) {
+            return std::ranges::any_of(params_read(m, inst, params), [&](usize i) {
+                return i < made.bindings.size() && made.bindings[i].value &&
+                       c_.constants().is_type(*made.bindings[i].value) &&
+                       types::is_same_unqualified(c_.constants().type_at(*made.bindings[i].value),
+                                                  *held);
+            });
+        })};
+        const auto term{term_of(*made.owner, type.outlives)};
+        for (usize i{0}; said && i < own.size(); ++i) {
+            if (own[i].same_region(term)) { out.emplace_back(i); }
         }
     }
     return out;

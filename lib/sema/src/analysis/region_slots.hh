@@ -193,6 +193,8 @@ class region_slots {
     auto check_fields(const nominal& n) -> void;
     // How many slots of `n` come before those of its arguments
     [[nodiscard]] auto own_count(const nominal& n) -> usize;
+    // The slots of `n` whose regions the one at `slot` outlives, by a `where T: 'a` of its own
+    [[nodiscard]] auto outlived_in(const nominal& n, usize slot) -> std::vector<usize>;
     // The types that the constructor of `n` was given, whose slots come after `n`'s own
     [[nodiscard]] auto type_arguments(const nominal& n)
         -> std::vector<gsl::not_null<const types::type*>>;
