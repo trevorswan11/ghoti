@@ -240,6 +240,14 @@ class element_count {
         return out;
     }
 
+    // Any count, as the `auto` in `[auto]u8` takes from an argument
+    [[nodiscard]] static constexpr auto any() noexcept -> element_count {
+        return unknown("auto", ~u64{0});
+    }
+    [[nodiscard]] constexpr auto is_any() const noexcept -> bool {
+        return !known_ && id_ == ~u64{0};
+    }
+
     [[nodiscard]] constexpr auto known() const noexcept -> stdx::option<usize> { return known_; }
     // The count in a function that is emitted, whose lengths are all known
     [[nodiscard]] auto count() const noexcept -> usize {

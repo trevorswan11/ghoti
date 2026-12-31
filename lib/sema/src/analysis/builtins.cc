@@ -26,6 +26,7 @@
 #include "dyn.hh"
 #include "entry.hh"
 #include "generators.hh"
+#include "generics.hh"
 #include "gir/checks.hh"
 #include "gir/entry.hh"
 #include "gir/function.hh"
@@ -824,6 +825,15 @@ namespace {
 
 } // namespace
 
+auto analyzer::reject_unsized_pattern(const types::type& type, const source& src) -> result<void> {
+    if (!comp::generics::holds_auto(type)) { return {}; }
+    return comp_.report(u_,
+                        src,
+                        sema::error::ILLEGAL_AUTO_USAGE,
+                        fmt::format("'{}' has no size until it is given a value",
+                                    comp_.ctx().type_display_name(type)));
+}
+
 auto analyzer::is_measurable(types::type& type, const source& src) -> result<bool> {
     if (type.get_kind() == types::type_kind::OPAQUE || sized_unknown(type)) { return false; }
     TRY(layout_ready(type, src));
@@ -834,6 +844,7 @@ auto analyzer::builtin_layout(gsl::span<const ref> args, const source& src, bool
     -> result<operand> {
     TRY(expect_arity(args, 1, src));
     auto& type{*TRY(resolve_type(args.front(), src))};
+    TRY(reject_unsized_pattern(type, src));
     TRY(layout_ready(type, src));
     if (sized_unknown(type)) {
         return comp_.constants().intern(ip::undefined_value{},
@@ -849,6 +860,7 @@ auto analyzer::builtin_layout(gsl::span<const ref> args, const source& src, bool
 auto analyzer::builtin_bit_size(gsl::span<const ref> args, const source& src) -> result<operand> {
     TRY(expect_arity(args, 1, src));
     auto& type{*TRY(resolve_type(args.front(), src))};
+    TRY(reject_unsized_pattern(type, src));
     TRY(layout_ready(type, src));
     if (sized_unknown(type)) {
         return comp_.constants().intern(ip::undefined_value{},
@@ -2186,6 +2198,28 @@ auto analyzer::builtin_vector_type(gsl::span<const ref> args, const source& src)
                             sema::error::COMPTIME_EVALUATION_FAILED,
                             fmt::format("'@Vector' needs a compile-time-known {}", what));
     }};
+
+    // `@Vector(auto, auto)` takes the lanes of what it is given
+    if (reads_pattern_ && args.size() == 2) {
+        const auto lanes{TRY(resolve(args[0], src))};
+        const auto of{TRY(resolve(args[1], src))};
+        const auto is_auto{[&](const operand& op) {
+            const auto known{comptime_value(op)};
+            return known && pool.is_type(*known) &&
+                   comp::generics::holds_auto(pool.type_at(*known));
+        }};
+        // A count is a bare `auto`, where a lane may be any pattern
+        const auto lanes_type{comptime_value(lanes)};
+        const bool any_count{lanes_type && pool.is_type(*lanes_type) &&
+                             pool.type_at(*lanes_type).get_kind() == types::type_kind::AUTO &&
+                             !pool.type_at(*lanes_type).get_data().is<types::ctor_pattern>()};
+        if (any_count || is_auto(of)) {
+            const auto count{any_count ? types::element_count::any()
+                                       : TRY(type_checks{*this}.array_length(args[0], arg_src(0)))};
+            return interned_type(
+                ctx.get_vector(types::mut::CONSTANT, count, *TRY(denoted_type(of, arg_src(1)))));
+        }
+    }
 
     stdx::option<big_int>      len;
     stdx::option<types::type&> lane;

@@ -166,6 +166,13 @@ auto analyzer::eval_type(gsl::span<const inst_id> body, const source& src)
     return denoted_type(value, src);
 }
 
+auto analyzer::pattern_type(gsl::span<const inst_id> body, const source& src)
+    -> result<gsl::not_null<types::type*>> {
+    const bool outer{std::exchange(reads_pattern_, true)};
+    const auto done{gsl::finally([&] { reads_pattern_ = outer; })};
+    return signature_type(body, src);
+}
+
 auto analyzer::signature_type(gsl::span<const inst_id> body, const source& src)
     -> result<gsl::not_null<types::type*>> {
     auto type{eval_type(body, src)};

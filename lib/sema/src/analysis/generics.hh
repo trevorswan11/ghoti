@@ -34,6 +34,8 @@ class generics {
     [[nodiscard]] auto fits_ctor_pattern(const types::ctor_pattern& pattern, types::type& given)
         -> bool;
     [[nodiscard]] static auto is_generic(const unit& u, inst_id func) -> bool;
+    // Whether a type spells `auto` in any part of it, as a parameter's pattern does
+    [[nodiscard]] static auto holds_auto(const types::type& t) -> bool;
     [[nodiscard]] auto
     declare_generic(const unit& u, decl_id decl, inst_id func, const member_context& member)
         -> result<operand>;

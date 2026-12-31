@@ -20,6 +20,7 @@
 #include "ast/primitive.hh"
 #include "callables.hh"
 #include "decls.hh"
+#include "generics.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
 #include "gir/semantics.hh"
@@ -264,7 +265,8 @@ auto type_checks::analyze_elem_type(inst_id inst, tag t) -> result<operand> {
     }
 
     // A `Ctor(auto)` element is checked where the whole type is used
-    const bool pattern{elem.get_data().is<types::ctor_pattern>()};
+    const bool pattern{elem.get_data().is<types::ctor_pattern>() ||
+                       (a_.reads_pattern_ && comp::generics::holds_auto(elem))};
 
     // A slice's elements are stored by value, which a pointer or reference's pointee isn't
     if ((t == tag::slice_type && !pattern) || elem.get_kind() == types::type_kind::INTERFACE) {
@@ -350,13 +352,14 @@ auto type_checks::analyze_fn_type(inst_id inst) -> result<operand> {
     // Neither end of a function type may be inferred or have no size
     const auto check{
         [&](types::type& type, const source& at, std::string_view end) -> result<void> {
-            if (type.get_kind() == types::type_kind::AUTO && !is_pattern) {
+            if (type.get_kind() == types::type_kind::AUTO && !is_pattern && !a_.reads_pattern_) {
                 return a_.comp_.report(a_.u_,
                                        at,
                                        sema::error::ILLEGAL_AUTO_USAGE,
                                        fmt::format("Function types cannot have 'auto' {}", end));
             }
 
+            if (a_.reads_pattern_ && comp::generics::holds_auto(type)) { return {}; }
             return check_passable(type, at);
         }};
 
@@ -415,6 +418,7 @@ auto type_checks::structural_field(types::type&     type,
                                    const source&    src) -> result<gsl::not_null<types::type*>> {
     auto& field{*a_.comp_.ctx().pool.value_type(type)};
     if (field.is_poison()) { return stdx::err{stop::POISON}; }
+    if (a_.reads_pattern_ && comp::generics::holds_auto(field)) { return &field; }
     if (field.get_kind() == types::type_kind::AUTO) {
         return a_.comp_.report(a_.u_,
                                src,
@@ -502,7 +506,9 @@ auto type_checks::analyze_array_type(inst_id inst) -> result<operand> {
     }
     const auto len{TRY(array_length(*len_ref, src))};
     TRY(resolve_anonymous_element(elem, src));
-    if (!elem.get_data().is<types::ctor_pattern>()) {
+    const bool pattern{elem.get_data().is<types::ctor_pattern>() ||
+                       (a_.reads_pattern_ && comp::generics::holds_auto(elem))};
+    if (!pattern) {
         TRY(check_storable(elem, src));
         TRY(check_inhabited(elem, src));
     }
@@ -539,6 +545,12 @@ auto type_checks::array_length(ref len_ref, const source& src) -> result<types::
     }
 
     const auto len{TRY(known)};
+    if (const auto written{a_.comptime_value(len)};
+        a_.reads_pattern_ && written && a_.comp_.constants().is_type(*written) &&
+        a_.comp_.constants().type_at(*written).get_kind() == types::type_kind::AUTO &&
+        !a_.comp_.constants().type_at(*written).get_data().is<types::ctor_pattern>()) {
+        return types::element_count::any();
+    }
     auto&      usize_type{a_.builtin(types::type_kind::USIZE)};
     // A length no one knows yet is the parameter's, whatever integer that is
     if (const auto given{a_.comptime_value(len)}) {

@@ -683,8 +683,12 @@ auto generator::lower_param(const ast::function_expr::parameter& param,
                       param.explicit_type->get_kind() == ast::explicit_type_kind::CALL ||
                       param.explicit_type->get_kind() == ast::explicit_type_kind::DOT) &&
                      !primitive};
-    // What an alias or `@TypeOf(x)` is, and each value of a pack, shows only once it is evaluated
-    const bool computed{builtin_type || named || param.is_pack};
+    const bool inferred{
+        type_insts.empty() ||
+        (out_.tag_of(type_insts.back()) == tag::yield &&
+         as_well_known(out_.data_of(type_insts.back()).un.operand) == well_known::auto_type)};
+    // What an alias, `auto` or `@TypeOf(x)` is, and each value of a pack, shows only once evaluated
+    const bool computed{builtin_type || named || inferred || param.is_pack};
     const auto view{param.explicit_type &&
                             param.explicit_type->get_kind() == ast::explicit_type_kind::ARRAY
                         ? ast_.get_as_opt<ast::explicit_array_type>(*param.explicit_type)
