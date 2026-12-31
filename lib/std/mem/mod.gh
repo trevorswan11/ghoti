@@ -601,6 +601,127 @@ test join "nothing to join, or one slice" {
     testing.expect(eql(u8, solo.items, "solo"))?;
 }
 
+/// Reverses the order of `xs` in place.
+pub const reverse = fn(xs: []mut auto): void {
+    for (0..xs.len / 2) |i| {
+        swap(&mut xs[i], &mut xs[xs.len - 1 - i]);
+    }
+};
+
+/// Turns `xs` to the left in place, so that the item at `by` comes first and those before it last.
+/// `by` may be more than the length.
+pub const rotate = fn(xs: []mut auto, by: usize): void {
+    if (xs.len == 0) return;
+    let first = by % xs.len;
+    reverse(xs[..first]);
+    reverse(xs[first..]);
+    reverse(xs);
+};
+
+test rotate "turns any slice by any amount" {
+    let mut xs = [_]i32{ 1, 2, 3, 4, 5 };
+    reverse(xs[..]);
+    testing.expect_equal(xs, .{ 5, 4, 3, 2, 1 })?;
+    reverse(xs[1..3]);
+    testing.expect_equal(xs, .{ 5, 3, 4, 2, 1 })?;
+    unroll for (0..7uz) |len| {
+        unroll for (0..9uz) |by| {
+            let mut it: [len]usize = undefined;
+            for (&mut it, 0..) |&mut x, i| {
+                x = i;
+            }
+            rotate(it[..], by);
+            for (it, 0..) |x, i| {
+                testing.expect_equal(x, (i + by) % len)?;
+            }
+        }
+    }
+}
+
+/// Copies `parts`, one after another, into a new slice.
+pub const concat = fn(
+    alloc: Allocator,
+    parts: [][]auto,
+): std.Result(
+    std.Box([]std.meta.Elem(std.meta.Elem(@TypeOf(parts)))),
+    AllocError
+) where std.meta.Elem(std.meta.Elem(@TypeOf(parts))): std.Copy {
+    return join(std.meta.Elem(std.meta.Elem(@TypeOf(parts))), alloc, &.{}, parts);
+};
+
+test concat {
+    const words = [_][]u8{ "ab", "", "c" };
+    let both = concat(testing.allocator, words[..])?;
+    testing.expect_equal(both.get(), "abc")?;
+    let none = concat(testing.allocator, words[..0])?;
+    testing.expect_equal(none.get().len, 0)?;
+}
+
+/// Returns the index of the smallest item, and of the first of those that are equal.
+pub const index_of_min = fn(
+    xs: []auto,
+): std.Option(usize) where std.meta.Elem(@TypeOf(xs)): std.cmp.Comparable {
+    if (xs.len == 0) return .none;
+    let mut at: usize = 0;
+    for (1..xs.len) |i| {
+        if (xs[i] < xs[at]) at = i;
+    }
+    return .some(at);
+};
+
+/// Returns the index of the largest item, and of the last of those that are equal.
+pub const index_of_max = fn(
+    xs: []auto,
+): std.Option(usize) where std.meta.Elem(@TypeOf(xs)): std.cmp.Comparable {
+    if (xs.len == 0) return .none;
+    let mut at: usize = 0;
+    for (1..xs.len) |i| {
+        if (xs[i] >= xs[at]) at = i;
+    }
+    return .some(at);
+};
+
+test index_of_min "and index_of_max pick among equals" {
+    let xs = [_]i32{ 4, 1, 9, 1, 9 };
+    testing.expect_equal(index_of_min(xs[..]), .some(1))?;
+    testing.expect_equal(index_of_max(xs[..]), .some(4))?;
+    testing.expect_equal(index_of_min(xs[..0]), .none)?;
+    const words = [_][]u8{ "b", "ab", "abc" };
+    comptime testing.expect_equal(index_of_max(words[..]), .some(0))?;
+}
+
+/// Returns a `T` whose every number is 0, every `bool` is `false`, and every pointer is null, in its
+/// fields and elements too. A type with something that has no zero, such as a reference or an
+/// enum, is an error.
+pub const zeroes = fn(comptime T: type): T {
+    match comptime (@typeInfo(T)) {
+        .int, .float => return 0,
+        .bool => return false,
+        .void => return {},
+        .pointer => return nullptr,
+        .array, .vector => return @splat(zeroes(std.meta.Elem(T))),
+        .struct(|info|) => {
+            let mut out: T = undefined;
+            unroll for (info.fields) |field| {
+                @field(out, field.name) = zeroes(field.type);
+            }
+            return out;
+        },
+        _ => @compileError("'" ++ @typeName(T) ++ "' has no zero"),
+    }
+};
+
+test zeroes {
+    const Inner = struct { x: f32, on: bool, at: ^u8 };
+
+    const Outer = struct { n: u7, all: [3]Inner, lanes: @Vector(4, i16) };
+
+    let z = zeroes(Outer);
+    testing.expect(z.n == 0 and z.all[2].x == 0.0 and !z.all[1].on and z.all[0].at == nullptr)?;
+    testing.expect_equal(z.lanes[3], 0)?;
+    testing.expect_equal(comptime zeroes([2]struct { u8, i64 })[1].1, 0)?;
+}
+
 /// Reads an integer from the leading bytes of `bytes` in the given byte order.
 /// Asserts that `bytes` holds at least `(@bitSizeOf(T) + 7) / 8` bytes.
 pub const read_int = fn(comptime T: type, bytes: []u8, endian: std.target.Endian): T {
@@ -645,6 +766,50 @@ test read_int "folds at compile time" {
     const big = read_int(u12, "\x01\x23", .big);
     const signed = read_int(i16, "\xfe\xff", .little);
     testing.expect(little == 0x78563412 and big == 0x123 and signed == -2)?;
+}
+
+/// Writes `value` to the leading bytes of `bytes` in the given byte order, as `read_int` reads it.
+/// Asserts that `bytes` holds at least `(@bitSizeOf(T) + 7) / 8` bytes.
+pub const write_int = fn(
+    comptime T: type,
+    bytes: []mut u8,
+    value: T,
+    endian: std.target.Endian,
+): void {
+    const bits = @typeInfo(T).int.bits;
+    if comptime (bits > 0) {
+        const byte_count = (bits + 7) / 8;
+        @assert(bytes.len >= byte_count);
+        let raw: @Int(.unsigned, byte_count * 8) = @bitCast(@Int(.unsigned, bits), value);
+        let ordered =
+            @bitCast([byte_count]u8, if (endian == NATIVE_ENDIAN) raw else @byteSwap(raw));
+        @memcpy(bytes[..byte_count], ordered[..]);
+    }
+};
+
+@[testing] const round_trips = fn(comptime T: type, value: T): testing.Check {
+    let mut bytes: [20]u8 = @splat(0xaa);
+    unroll for ([_]std.target.Endian{ .little, .big }) |endian| {
+        write_int(T, bytes[..], value, endian);
+        testing.expect_equal(read_int(T, bytes[..], endian), value)?;
+    }
+    return testing.expect_equal(bytes[(@bitSizeOf(T) + 7) / 8], 0xaa);
+};
+
+test write_int "gives what read_int reads back, at every width" {
+    unroll for (1..137uz) |bits| {
+        const U = @Int(.unsigned, bits);
+        const S = @Int(.signed, bits);
+        round_trips(U, std.math.max_int(U))?;
+        round_trips(U, std.math.max_int(U) / 3)?;
+        round_trips(S, std.math.min_int(S))?;
+        comptime round_trips(S, -1)?;
+    }
+    let mut bytes: [4]u8 = undefined;
+    write_int(u32, bytes[..], 0x12345678, .big);
+    testing.expect_equal(bytes, "\x12\x34\x56\x78")?;
+    write_int(u24, bytes[..], 0x123456, .little);
+    testing.expect_equal(bytes, "\x56\x34\x12\x78")?;
 }
 
 const NATIVE_ENDIAN: std.target.Endian =

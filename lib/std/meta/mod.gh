@@ -35,9 +35,9 @@ pub const has_marker = builtin.has_marker;
 @[testing] const Reading = struct { @[mark(Units)] value: i32, plain: i32 };
 
 test has_marker "finds a field's markers" {
-    const fields = @typeInfo(Reading).struct.fields;
-    testing.expect(comptime has_marker(fields[0], Units))?;
-    testing.expect(comptime !has_marker(fields[1], Units))?;
+    const infos = @typeInfo(Reading).struct.fields;
+    testing.expect(comptime has_marker(infos[0], Units))?;
+    testing.expect(comptime !has_marker(infos[1], Units))?;
 }
 
 pub const callable = builtin.callable;
@@ -150,13 +150,13 @@ pub const marker = fn(comptime field: auto, comptime Ctor: auto): std.Option(typ
 };
 
 test marker "finds the first marker a type constructor made" {
-    const fields = @typeInfo(Timed).struct.fields;
-    if comptime (marker(fields[0], Timing)) |M| {
+    const infos = @typeInfo(Timed).struct.fields;
+    if comptime (marker(infos[0], Timing)) |M| {
         testing.expect_equal(M.unit, .ms)?;
     } else {
         @compileError("expected a Timing marker");
     }
-    testing.expect(marker(fields[1], Timing).is_none())?;
+    testing.expect(marker(infos[1], Timing).is_none())?;
 }
 
 /// Returns the element type of a slice, array, or vector type.
@@ -200,4 +200,192 @@ test Child "of pointers and references" {
     testing.expect(Child(^mut [4]i32) == [4]i32)?;
     testing.expect(Child(&mut u64) == u64)?;
     testing.expect(Child(&[]u8) == []u8)?;
+}
+
+/// Whether `T` is an integer type, `usize` and the like included.
+pub const is_int = fn(comptime T: type): bool {
+    return @typeInfo(T) == .int;
+};
+
+/// Whether `T` is a floating-point type.
+pub const is_float = fn(comptime T: type): bool {
+    return @typeInfo(T) == .float;
+};
+
+/// Whether `T` is an integer or a floating-point type.
+pub const is_number = fn(comptime T: type): bool {
+    return is_int(T) or is_float(T);
+};
+
+/// Whether a number of type `T` can be negative.
+pub const is_signed = fn(comptime T: type): bool where (is_number(T)) {
+    return is_float(T) or @typeInfo(T).int.signedness == .signed;
+};
+
+/// How many bits a number of type `T` has.
+pub const bits_of = fn(comptime T: type): u16 where (is_number(T)) {
+    return if (is_float(T)) @typeInfo(T).float.bits else @typeInfo(T).int.bits;
+};
+
+test is_number "and what it is made of tell numbers from the rest" {
+    comptime testing.expect(is_int(u7) and is_int(usize) and !is_int(f32) and !is_int(bool))?;
+    comptime testing.expect(is_float(f16) and is_number(i8) and !is_number(^u8))?;
+    comptime testing.expect(is_signed(i1) and is_signed(f64) and !is_signed(u64))?;
+    comptime testing.expect(bits_of(u24) == 24 and bits_of(f80) == 80)?;
+}
+
+/// Whether `T` declares a public function `name`.
+pub const has_method = fn(comptime T: type, comptime name: []u8): bool {
+    if comptime (!@compiles({
+        _ = @field(T, name);
+    })) return false;
+    return @typeInfo(@TypeOf(@field(T, name))) == .function;
+};
+
+const field_count = fn(comptime T: type): usize {
+    return match (@typeInfo(T)) {
+        .struct(|info|) => info.fields.len,
+        .union(|info|) => info.fields.len,
+        .enum(|info|) => info.fields.len,
+        _ => @compileError("'" ++ @typeName(T) ++ "' has no fields"),
+    };
+};
+
+/// Returns the names of the fields of a struct or a union, or of the variants of an enum.
+pub const field_names = fn(comptime T: type): [field_count(T)][]'static u8 {
+    let mut names: [field_count(T)][]'static u8 = @splat("");
+    match comptime (@typeInfo(T)) {
+        .struct(|info|) => unroll for (info.fields, 0..) |f, i| {
+            names[i] = f.name;
+        },
+        .union(|info|) => unroll for (info.fields, 0..) |f, i| {
+            names[i] = f.name;
+        },
+        .enum(|info|) => unroll for (info.fields, 0..) |f, i| {
+            names[i] = f.name;
+        },
+        _ => {},
+    }
+    return names;
+};
+
+/// The field of `T` that `fields` gives at `at`.
+///
+/// It has the field's `name` and `type`, its `index`, and `info` with the rest of what `@typeInfo`
+/// says of it.
+pub const Field = fn(comptime T: type, comptime at: usize): type {
+    const it = match (@typeInfo(T)) {
+        .struct(|all|) => all.fields[at],
+        .union(|all|) => all.fields[at],
+        _ => @compileError("'" ++ @typeName(T) ++ "' has no fields"),
+    };
+    return struct {
+        pub const name = it.name;
+        pub const @"type" = it.type;
+        pub const index = at;
+        pub const info = it;
+
+        /// Returns a reference to this field of `value`, as mutable as `value` is. A private field
+        /// can be reached only from the file that declares it, which `std.meta` isn't.
+        pub const get = fn(value: &mut? T): auto {
+            return &mut? @field(value, it.name);
+        };
+    };
+};
+
+/// Returns the fields of a struct, or the variants of a union, each as a `Field`.
+///
+/// ```ghoti
+/// unroll for (std.meta.fields(T)) |f| {
+///     std.io.println("{}: {?}", f.name, f.get(&value))?;
+/// }
+/// ```
+pub const fields = fn(comptime T: type): [field_count(T)]type {
+    let mut all: [field_count(T)]type = undefined;
+    unroll for (0..field_count(T)) |i| {
+        all[i] = Field(T, i);
+    }
+    return all;
+};
+
+/// Calls `f` with the variant that a tagged union holds, as a `Field`, and a reference to its value.
+/// Returns what `f` does.
+///
+/// ```ghoti
+/// std.meta.active(&shape, fn(comptime V: type, value: auto): f32 { ... })
+/// ```
+pub const active = fn(value: &mut? auto, f: auto): auto {
+    const T = Child(@TypeOf(value));
+    comptime require_tagged(T, "active");
+    let at = @backingInt(*value);
+    unroll for (fields(T)) |V| {
+        if (at == @intCast(V.index)) return f(V, V.get(value));
+    }
+    unreachable;
+};
+
+@[testing] const Shape = union(enum) {
+    square: f32,
+    named: struct { id: u8, sides: u8 },
+    nothing: void,
+
+    pub const sides = fn(&self): u8 {
+        return active(
+            self,
+            fn(comptime V: type, value: auto): u8 {
+                return if comptime (V.name == "square") 4
+                    else if comptime (V.type == void) 0
+                    else value.sides;
+            },
+        );
+    };
+};
+
+test fields "read and write each field of a value" {
+    const Mixed = struct { n: i32, @[mark(Units)] small: u8, wide: i64 };
+
+    let mut m: Mixed = .{ .n = 1, .small = 2, .wide = 3 };
+    let mut sum: i64 = 0;
+    unroll for (fields(Mixed)) |f| {
+        let x = f.get(&mut m);
+        x *= 2;
+        sum += *f.get(&m);
+        testing.expect_equal(has_marker(f.info, Units), f.index == 1)?;
+    }
+    testing.expect_equal(sum, 12)?;
+    testing.expect_equal(m.small, 4)?;
+    const parts = comptime blk: {
+        let mut n: i64 = 0;
+        const known: Mixed = .{ .n = 4, .small = 5, .wide = 6 };
+        unroll for (fields(Mixed)) |f| {
+            n = n * 10 + *f.get(&known);
+        }
+        break :blk n;
+    };
+    testing.expect_equal(parts, 456)?;
+}
+
+test active "visits the variant that is there" {
+    const triangle: Shape = .{ .named = .{ .id = 1, .sides = 3 } };
+    testing.expect_equal(triangle.sides(), 3)?;
+    testing.expect_equal(comptime triangle.sides(), 3)?;
+    let square: Shape = .{ .square = 1.5 };
+    testing.expect_equal(square.sides(), 4)?;
+    testing.expect_equal((Shape{ .nothing = {} }).sides(), 0)?;
+    let mut any: Shape = .{ .square = 2.0 };
+    active(
+        &mut any,
+        fn(comptime V: type, value: auto): void {
+            if comptime (V.type == f32) value *= 2.0;
+        },
+    );
+    testing.expect_equal(any.square, 4.0)?;
+}
+
+test field_names "and has_method ask about a type" {
+    const names = field_names(Shape);
+    testing.expect_equal(names[1], "named")?;
+    testing.expect_equal(field_names(enum { a, bc })[1], "bc")?;
+    testing.expect_equal(field_names(struct {}).len, 0)?;
+    comptime testing.expect(has_method(Shape, "sides") and !has_method(Shape, "area"))?;
 }
