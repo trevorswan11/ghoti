@@ -31,6 +31,8 @@ class vectors {
     // `@splat` into an array, every element a copy of `scalar`
     [[nodiscard]] auto splat_array(const operand& scalar, types::type& array, const source& src)
         -> result<operand>;
+    // Stores the zero that ends a `[n:0]T`, past the elements it counts
+    auto end_array(gir::local_id slot, types::type& array) -> void;
     // Stores `fill` into every element of the array at `slot` with a runtime loop
     auto fill_array(gir::local_id slot, types::type& array, const gir::value& fill) -> void;
     // `scalar` in every lane of `vector`

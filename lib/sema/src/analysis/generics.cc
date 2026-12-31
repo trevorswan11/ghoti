@@ -1848,19 +1848,25 @@ auto analyzer::call_generic(generic_fn&                     g,
     }
     const bool left_off{has_pack ? args.size() + 1 < param_count : args.size() < param_count};
     // What the impl leaves unsaid its interface may
-    const auto promised{left_off && !fills_defaults(m, g.func, args.size())
+    const auto omitted{std::ranges::find_if(args, &call_arg::left_off) - args.begin()};
+    const auto promised{left_off || std::cmp_less(omitted, args.size())
                             ? comp::left_out{comp_}.promised(g)
                             : stdx::none};
+    const auto by_interface{[&](const auto& holds) {
+        return promised && holds(*promised->iface->owner->uir, promised->method.func);
+    }};
     const bool known{left_off && (settles_defaults(m, g.func, args.size()) ||
-                                  (promised && settles_defaults(*promised->iface->owner->uir,
-                                                                promised->method.func,
-                                                                args.size())))};
+                                  by_interface([&](const auto& from, inst_id func) {
+                                      return settles_defaults(from, func, args.size());
+                                  }))};
     const bool runs{left_off && !known && fills_defaults(m, g.func, args.size())};
     const bool settled{known || runs};
     const auto listed_first{args.size()};
-    const auto omitted{std::ranges::find_if(args, &call_arg::left_off) - args.begin()};
+    const auto asks{[&](const auto& from, inst_id func) {
+        return asks_its_place(from, func, static_cast<usize>(omitted), true);
+    }};
     if ((settled || std::cmp_less(omitted, args.size())) &&
-        asks_its_place(m, g.func, static_cast<usize>(omitted), true)) {
+        (asks(m, g.func) || by_interface(asks))) {
         // One known at compile time is told the place as a value it can read then
         const auto known_place{[&]() -> result<operand> {
             const auto scope{comptime_scope()};

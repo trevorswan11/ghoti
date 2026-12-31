@@ -61,6 +61,11 @@ class calls {
     [[nodiscard]] auto borrow_side(const operand&    given,
                                    stdx::option<ref> written,
                                    const source&     src) -> result<operand>;
+    // An argument of a call that spreads another, borrowed as any is when it was written itself
+    [[nodiscard]] auto argument_beside(const types::type& param,
+                                       const call_arg&    arg,
+                                       const use_site&    site,
+                                       const source&      src) -> result<operand>;
     // The argument `arg`, borrowed when `param` is a `&T` that `borrow_argument` takes it for
     [[nodiscard]] auto
     argument_for(const types::type& param, ref arg, const use_site& site, const source& src)

@@ -9,6 +9,7 @@
 
 #include "helpers/analysis.hh"
 #include "helpers/analysis_run.hh"
+#include "helpers/gir.hh"
 #include "helpers/sema.hh"
 #include "module/memory_loader.hh"
 #include "module/sema/error.hh"
@@ -168,6 +169,23 @@ TEST_CASE("A `@splat` too long to write out is filled where it runs") {
                                     "return all[0]; };\n")
               .warnings()
               .empty());
+}
+
+TEST_CASE("A long `@splat` filled where it runs still ends in its sentinel") {
+    const auto stores{[](std::string_view type) {
+        auto       ctx{helpers::checked_program(
+            fmt::format("let mut space: {} = undefined;\n"
+                        "pub const fill = fn(): void {{ space = @splat(1); }};\n",
+                        type))};
+        const auto text{helpers::dump_named_fn(*ctx, "fill")};
+        usize      count{0};
+        for (auto at{text.find("store")}; at != std::string::npos;
+             at = text.find("store", at + 1)) {
+            ++count;
+        }
+        return count;
+    }};
+    CHECK(stores("[16777217:0]u8") == stores("[16777217]u8") + 1);
 }
 
 } // namespace ghoti::tests

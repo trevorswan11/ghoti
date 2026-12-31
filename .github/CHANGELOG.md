@@ -2886,4 +2886,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `ghoti analyze` crashed on some files that don't parse, on a parameter type that calls its own function without end, and on a bound that starts with a string literal
 - A tuple or a pack can be spread into a closure, as in `c(args...)`, and a generic closure can be held in a field
 - Fixed: the compiler ran without end on a `where` clause that calls its own function, on a generic that calls itself with a longer type each time, and on `@splat` into a global array of billions of elements
-- Fixed: the language server crashed on an `async fn` whose frame holds a struct that failed to resolve
+- Fixed: a call that spreads a tuple, as in `f(args...)`, left what a `@[releases]` parameter frees usable, and was refused where it left off defaults or gave a value for a `&T`

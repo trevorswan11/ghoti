@@ -314,6 +314,13 @@ auto calls::call_expanded(instance&             target,
                           std::vector<call_arg> values,
                           const source&         src,
                           const source&         callee_src) -> result<operand> {
+    if (!target.type->get_data().as<types::function>().is_variadic &&
+        values.size() < target.params.size()) {
+        if (const auto helper{
+                TRY(comp::default_args{a_.comp_}.helper_for(target, values.size(), a_.u_, src))}) {
+            return call_expanded(*helper, std::move(values), src, callee_src);
+        }
+    }
     // A plain function's fixed parameters take the expanded values in order
     if (values.size() != target.params.size() ||
         target.type->get_data().as<types::function>().is_variadic) {
@@ -326,7 +333,12 @@ auto calls::call_expanded(instance&             target,
 
     std::vector<operand> operands;
     operands.reserve(values.size());
-    for (auto& value : values) { operands.emplace_back(std::move(value.value)); }
+    for (usize i{0}; i < values.size(); ++i) {
+        const use_site site{.what      = use_site::kind::ARGUMENT,
+                            .arg_index = i + 1,
+                            .callee    = a_.comp_.callee_name(target)};
+        operands.emplace_back(TRY(argument_beside(*target.params[i], values[i], site, src)));
+    }
     return a_.call_following_poly(target, std::move(operands), src, false);
 }
 
@@ -820,6 +832,14 @@ auto calls::read_place(ref arg, const source& src, bool globals) -> result<stdx:
     }
 }
 
+auto calls::argument_beside(const types::type& param,
+                            const call_arg&    arg,
+                            const use_site&    site,
+                            const source&      src) -> result<operand> {
+    // One written beside a spread is lent as it is in any other call
+    return arg.written ? argument_for(param, *arg.written, site, src) : result<operand>{arg.value};
+}
+
 auto calls::argument_for(const types::type& param, ref arg, const use_site& site, const source& src)
     -> result<operand> {
     if (auto borrowed{TRY(borrow_argument(param, arg, site, src))}) {
@@ -842,7 +862,8 @@ auto calls::call_value(const gir::value&         callee,
     values.reserve(args.size());
     for (usize i{0}; i < args.size(); ++i) {
         const use_site site{.what = use_site::kind::ARGUMENT, .arg_index = i + 1};
-        const auto     coerced{TRY(a_.coerce_to(args[i].value, *fn.params[i], src, site))};
+        const auto     given{TRY(argument_beside(*fn.params[i], args[i], site, src))};
+        const auto     coerced{TRY(a_.coerce_to(given, *fn.params[i], src, site))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
     return indirect_call(callee, fn, std::move(values));

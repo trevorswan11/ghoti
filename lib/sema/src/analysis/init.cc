@@ -888,14 +888,7 @@ auto analyzer::materialize(ip::index index, const source& src) -> result<gir::va
             initializers{*this}.materialized_element(*agg->elements.front(), arr.underlying, src))};
         const auto  slot{builder_.emit_alloca(type)};
         vectors{*this}.fill_array(slot, type, fill);
-        if (arr.null_terminated) {
-            const auto at{builder_.emit_get_element_ptr(
-                gir::value{slot, type}, {length_constant(arr.len)}, arr.underlying)};
-            builder_
-                .emit_store(gir::value{at, arr.underlying},
-                            constant(pool.intern(ip::zero_value{}, arr.underlying), arr.underlying))
-                .is_initializer = true;
-        }
+        vectors{*this}.end_array(slot, type);
         return gir::value{builder_.emit_load(gir::value{slot, type}, type), type};
     }
 

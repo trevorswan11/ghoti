@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstring>
@@ -569,7 +570,6 @@ auto add_raw_string_seeds(std::vector<fuzz_case>&      programs,
     }
 }
 
-// Every token of a kind `matches` accepts, as indices
 // `source` with each `import "x.gh"` naming the file in `dir`
 [[nodiscard]] auto with_whole_imports(std::string source, const std::filesystem::path& dir)
     -> std::string {
@@ -582,6 +582,7 @@ auto add_raw_string_seeds(std::vector<fuzz_case>&      programs,
     return source;
 }
 
+// Every token of a kind `matches` accepts, as indices
 [[nodiscard]] auto token_indices(const std::vector<std::string>& tokens, auto&& matches)
     -> std::vector<usize> {
     std::vector<usize> found;
@@ -639,6 +640,46 @@ auto raw_strings(std::string_view cc_source) -> std::vector<std::string_view> {
     return bodies;
 }
 
+namespace {
+
+// Adds to `out` what the escape after a backslash at `at` stands for, giving where it ends
+[[nodiscard]] auto unescape(std::string_view text, usize at, std::string& out) -> usize {
+    constexpr std::string_view SIMPLE{"abfnrtv"};
+    constexpr std::string_view MEANT{"\a\b\f\n\r\t\v"};
+    if (const auto known{SIMPLE.find(text[at])}; known != std::string_view::npos) {
+        out += MEANT[known];
+        return at + 1;
+    }
+    const auto digits{[&](usize from, usize most, int base) {
+        u32         value{0};
+        const auto* first{text.data() + from};
+        const auto* last{first + std::min(most, text.size() - from)};
+        const auto  end{std::from_chars(first, last, value, base).ptr};
+        return std::pair{value, from + static_cast<usize>(end - first)};
+    }};
+    if (text[at] == 'x' || (text[at] >= '0' && text[at] <= '7')) {
+        const bool hex{text[at] == 'x'};
+        const auto [value, end]{digits(at + (hex ? 1 : 0), hex ? 2 : 3, hex ? 16 : 8)};
+        out += static_cast<char>(value);
+        return end;
+    }
+    if (text[at] == 'u' || text[at] == 'U') {
+        const auto [value, end]{digits(at + 1, text[at] == 'u' ? 4 : 8, 16)};
+        // Two bytes of UTF-8 or more, six bits of `value` in each but the first
+        const usize extra{value < 0x80 ? 0UZ : value < 0x800 ? 1UZ : value < 0x10000 ? 2UZ : 3UZ};
+        const u32   lead{extra == 0 ? 0U : (0xFF00U >> (extra + 1)) & 0xFFU};
+        out += static_cast<char>(lead | (value >> (6 * extra)));
+        for (usize i{extra}; i > 0; --i) {
+            out += static_cast<char>(0x80U | ((value >> (6 * (i - 1))) & 0x3FU));
+        }
+        return end;
+    }
+    out += text[at];
+    return at + 1;
+}
+
+} // namespace
+
 auto string_literals(std::string_view cc_source) -> std::vector<std::string> {
     std::vector<std::string>  literals;
     stdx::option<std::string> open;
@@ -672,8 +713,7 @@ auto string_literals(std::string_view cc_source) -> std::vector<std::string> {
                     *open += cc_source[at];
                     continue;
                 }
-                const char escaped{cc_source[++at]};
-                *open += escaped == 'n' ? '\n' : escaped == 't' ? '\t' : escaped;
+                at = unescape(cc_source, at + 1, *open) - 1;
             }
             ++at;
         } else {

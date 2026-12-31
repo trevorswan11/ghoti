@@ -602,6 +602,7 @@ auto comp::left_out::shape_of(generic_fn& g) -> const result_shape& {
                                  .impl          = g.impl,
                                  .bounds        = g.bounds});
         std::vector<ip::index> leading;
+        std::vector<operand>   bound;
         for (const auto param : params) {
             record_reader p{m, m.data_of(param).pl.extra};
             const auto    name{p.str_field()};
@@ -613,6 +614,7 @@ auto comp::left_out::shape_of(generic_fn& g) -> const result_shape& {
                 const auto self{members{c_}.self_param_type({.self_type = g.self_type}, how)};
                 if (!self) { return; }
                 sig.bind(param, operand{gir::value{gir::local_id{}, *self}});
+                bound.emplace_back(gir::value{gir::local_id{}, *self});
                 continue;
             }
             if ((bits & flags::PARAM_COMPTIME) == 0 || (bits & flags::PARAM_PACK) != 0) { break; }
@@ -623,10 +625,12 @@ auto comp::left_out::shape_of(generic_fn& g) -> const result_shape& {
             } else {
                 const bool untyped{type_body.empty() || takes == well_known::auto_type};
                 // An `auto` with a default is of the type of that, or could be anything
-                if (untyped && fallback.empty()) { break; }
+                const auto met{untyped && fallback.empty() ? promised(g) : stdx::none};
+                if (untyped && fallback.empty() && !met) { break; }
                 const auto before{c_.speculate()};
-                const auto given{untyped ? sig.eval_comptime(fallback)
-                                         : result<operand>{operand{ip::index{}}}};
+                const auto given{met ? sig.promised_default(*met, g, bound, source{m.src_of(param)})
+                                 : untyped ? sig.eval_comptime(fallback)
+                                           : result<operand>{operand{ip::index{}}}};
                 if (!given) {
                     c_.abandon(before);
                     break;
@@ -643,6 +647,7 @@ auto comp::left_out::shape_of(generic_fn& g) -> const result_shape& {
                 }
             }
             sig.bind(param, operand{leading.back()});
+            bound.emplace_back(leading.back());
         }
         if (leading.empty()) { return; }
         bounded_bodies{c_}.bound_by_clause(sig, m, func_where(m, g.func));

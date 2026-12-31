@@ -1182,8 +1182,8 @@ auto callables::call_closure(const operand&            callee,
                              instance&                 body,
                              gsl::span<const call_arg> args,
                              const source&             src) -> result<operand> {
-    return call_environment(callee, body, args.size(), src, [&](usize i, const auto&) {
-        return result<operand>{args[i].value};
+    return call_environment(callee, body, args.size(), src, [&](usize i, const auto& site) {
+        return calls{a_}.argument_beside(*body.params[i], args[i], site, src);
     });
 }
 

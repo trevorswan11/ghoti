@@ -664,4 +664,19 @@ TEST_CASE("A generic closure is held in a field, and called from there") {
     )") == 42);
 }
 
+TEST_CASE("A call that spreads some arguments lends and defaults the others like any call") {
+    CHECK(helpers::compile_and_run(R"(
+        const plain = fn(x: &i32, y: i32, z: i32 = 3): i32 { return *x + y * z; };
+        const calls = fn(): i32 {
+            let k = 2i32;
+            let held = fn(x: &i32, y: i32, z: i32 = 3): i32 |k| { return *x + y * z + k; };
+            let v = 5i32;
+            let one = .{ 1i32 };
+            let two = .{ 1i32, 2i32 };
+            return plain(v, one...) + plain(v, two...) + held(v, one...) + held(v, two...);
+        };
+        pub const main = fn(): i32 { comptime @assert(calls() == 34); return calls(); };
+    )") == 34);
+}
+
 } // namespace ghoti::tests

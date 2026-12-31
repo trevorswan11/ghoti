@@ -115,7 +115,18 @@ auto vectors::splat_array(const operand& scalar, types::type& array, const sourc
     const auto fill{TRY(a_.as_runtime(value, src))};
     const auto slot{a_.builder_.emit_alloca(array)};
     fill_array(slot, array, fill);
+    end_array(slot, array);
     return operand{gir::value{a_.builder_.emit_load(slot, array), array}};
+}
+
+auto vectors::end_array(gir::local_id slot, types::type& array) -> void {
+    const auto& arr{array.get_data().as<types::array>()};
+    if (!arr.null_terminated) { return; }
+    const auto at{a_.builder_.emit_get_element_ptr(
+        gir::value{slot, array}, {a_.length_constant(arr.len)}, arr.underlying)};
+    const auto zero{a_.comp_.constants().intern(ip::zero_value{}, arr.underlying)};
+    a_.builder_.emit_store(gir::value{at, arr.underlying}, a_.constant(zero, arr.underlying))
+        .is_initializer = true;
 }
 
 auto vectors::fill_array(gir::local_id slot, types::type& array, const gir::value& fill) -> void {
