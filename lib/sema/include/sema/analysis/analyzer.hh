@@ -843,6 +843,19 @@ class analyzer {
         -> result<operand>;
 
     [[nodiscard]] auto analyze_elem_val(inst_id inst) -> result<operand>;
+    // Runs `access`, quietly where it is a destructuring's step whose failure its check reports
+    template <typename Access>
+    [[nodiscard]] auto analyze_step(inst_id inst, const Access& access) -> result<operand> {
+        const auto before{comp_.diagnostic_count()};
+        auto       made{access()};
+        if (!made && comp_.diagnostic_count() == before + 1 && checked_step(inst)) {
+            DISCARD(comp_.reported().split_off(before));
+        }
+        return made;
+    }
+    // Whether a destructuring's check reports what went wrong last at `inst` itself
+    [[nodiscard]] auto checked_step(inst_id inst) -> bool;
+    [[nodiscard]] auto indexed_module(const module_ref& m, const source& src) -> result<operand>;
     [[nodiscard]] auto analyze_elem_ptr(inst_id inst) -> result<operand>;
     [[nodiscard]] auto analyze_ref_of(inst_id inst, bool is_pointer) -> result<operand>;
     // Checks that only `@refFromPtr` makes a reference out of a raw pointer

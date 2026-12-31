@@ -2064,6 +2064,9 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
         yielded = TRY(std::move(typed));
     }
 
+    // A module is known, though it is no value
+    if (yielded.is<module_ref>() && !type_ref) { return yielded; }
+
     const auto known{comptime_value(yielded)};
     if (!known) {
         return comp_.report(

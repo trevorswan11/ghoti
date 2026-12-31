@@ -214,7 +214,9 @@ struct module_t {
     template <ast::IndexableID ID>
     auto index_name(ID id, stdx::option<sema::index::symbol_ref> symbol = stdx::none) -> void {
         const sema::index::written_name written{id};
-        if (const auto span{sema::index::name_span(*this, written)}) {
+        // A generated name covers no source, and would hide the written one it sits on
+        const auto span{sema::index::name_span(*this, written)};
+        if (span && span->start != span->end) {
             index.add({.written = written, .span = *span, .symbol = symbol});
         }
     }

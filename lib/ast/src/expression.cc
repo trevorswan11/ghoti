@@ -1844,10 +1844,14 @@ auto collect_bound_names(const AST&                      ast,
     -> expr_handle {
     const auto loc{parser.get_location_of(*name.capture.payload)};
     const auto tag{parser.get_current_token()};
+    auto&      ast{parser.get_ast()};
     auto       access{clone_field_chain(parser, root, loc)};
+    // What goes wrong with a step is shown at the name it is taken for
+    const auto            written{ast.get_as<identifier_expr>(*name.capture.payload).name};
+    const syntax::token_t end{syntax::token_type_t::IDENT, written, loc.line, loc.column};
     for (const auto& step : name.path) {
         if (step.element) {
-            const auto digits{parser.get_ast().intern(fmt::to_string(*step.element))};
+            const auto digits{ast.intern(fmt::to_string(*step.element))};
             const auto index{
                 parser.add_expr<int_literal_expr>(loc,
                                                   tag,
@@ -1859,10 +1863,12 @@ auto collect_bound_names(const AST&                      ast,
                                                       .base      = syntax::numeric_base::DECIMAL,
                                                       .spelling  = digits,
                                                   })};
-            access = parser.add_expr<index_expr>(loc, tag, access, index, true);
+            access = expr_handle{ast.add_node(loc, tag, end, index_expr{access, index, true})};
         } else {
             const identifier_handle member{parser.add_written_identifier(loc, step.member)};
-            access = parser.add_expr<dot_expr>(loc, tag, access, member, step.variant, true);
+            const bool              nested{&step != &name.path.back()};
+            access = expr_handle{
+                ast.add_node(loc, tag, end, dot_expr{access, member, step.variant, true, nested})};
         }
     }
     return access;

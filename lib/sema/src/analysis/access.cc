@@ -1008,11 +1008,35 @@ auto analyzer::elem_place(const place& object, ref index_ref, const source& src,
                                     indexables{*this}.hint_for(type)));
 }
 
+auto analyzer::indexed_module(const module_ref& m, const source& src) -> result<operand> {
+    return comp_.report(
+        u_,
+        src,
+        sema::error::TYPE_MISMATCH,
+        fmt::format("'{0}' is a module, which has names and no items; write `{0}.X`", m.name));
+}
+
+auto analyzer::checked_step(inst_id inst) -> bool {
+    const auto  node{src_of(inst).as_opt<ast::node_id>()};
+    const auto& tree{u_.source->ast};
+    if (!node) { return false; }
+    // Only a list pattern reads by position, which a module or a type has none of
+    const auto why{comp_.reported()[comp_.diagnostic_count() - 1].get_error()};
+    if (const auto index{tree.get_as_opt<ast::index_expr>(*node)}) {
+        return index->is_destructured &&
+               (why == sema::error::TYPE_USED_AS_VALUE || why == sema::error::TYPE_MISMATCH);
+    }
+    const auto dot{tree.get_as_opt<ast::dot_expr>(*node)};
+    if (!dot || !dot->is_nested_step) { return false; }
+    return why == sema::error::UNDECLARED_IDENTIFIER || why == sema::error::ILLEGAL_PRIVATE_ACCESS;
+}
+
 auto analyzer::analyze_elem_val(inst_id inst) -> result<operand> {
     const auto& d{mod().data_of(inst)};
     const auto& src{src_of(inst)};
     const auto  object{TRY(tuples{*this}.resolve_object(d.bin.lhs, src))};
     const auto  origin{break_origin_scope(d.bin.lhs, src)};
+    if (const auto m{object.as_opt<module_ref>()}) { return indexed_module(*m, src); }
     if (const auto pack{object.as_opt<pack_ref>()}) { return pack_elem(*pack, d.bin.rhs, src); }
     if (const auto tuple{tuples{*this}.indexed_tuple(object)}) {
         const auto at{TRY(tuples{*this}.tuple_index(*tuple, d.bin.rhs, src))};
@@ -1087,6 +1111,8 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
     const bool  mutated{(rec.u32_field() & flags::MUTATED) != 0};
     const auto  object{TRY(tuples{*this}.resolve_object(object_ref, src))};
     const auto  origin{break_origin_scope(object_ref, src)};
+
+    if (const auto m{object.as_opt<module_ref>()}) { return indexed_module(*m, src); }
 
     // A pack's element is the value it holds, a slice reached in its slot
     if (const auto pack{object.as_opt<pack_ref>()}) {

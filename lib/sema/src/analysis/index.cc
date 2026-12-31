@@ -19,6 +19,7 @@
 #include "module/module.hh"
 #include "module/sema/index.hh"
 #include "module/sema/side_tables.hh"
+#include "modules.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/uir/uir.hh"
@@ -65,6 +66,8 @@ namespace {
         return ast::node_id{stmt->name};
     }
     if (const auto dot{m.ast.get_as_opt<ast::dot_expr>(*node)}) {
+        // A destructuring's own step is written nowhere, and sits where its binding is declared
+        if (dot->is_destructured) { return stdx::none; }
         return ast::node_id{dot->member};
     }
     if (const auto implicit{m.ast.get_as_opt<ast::implicit_access_expr>(*node)}) {
@@ -329,6 +332,64 @@ auto lsp_index::note_init_field(inst_id init, std::string_view name, types::type
         }
         note_field(source{ast::node_id{*entry.member}}, type, index);
         return;
+    }
+}
+
+auto lsp_index::note_space(const source& pattern, const operand& space) -> void {
+    const auto node{pattern.as_opt<ast::node_id>()};
+    if (!node || !a_.comp_.indexing(a_.u_)) { return; }
+    const auto module{space.as_opt<module_ref>()};
+    a_.u_.source->set_sema_type(
+        *node, module ? a_.comp_.ctx().get_module(*module->target->source) : a_.type_of(space));
+}
+
+auto lsp_index::note_taken_name(const ast::initializer_expr::initializer& entry,
+                                std::string_view                          name,
+                                const operand&                            space) -> void {
+    if (!a_.comp_.indexing(a_.u_) || !entry.member) { return; }
+    const auto note{[&](const mod::module_t& owner, ast::node_id declared) {
+        const ast::node_id written{*entry.member};
+        // `.|name|` shares its name with the binding it declares, so the member is at its `.`
+        if (!entry.shorthand) { return note_member(source{written}, owner, declared, stdx::none); }
+        const auto dot{a_.u_.source->ast.location_of(written)};
+        a_.u_.source->index.add({
+            .written = written,
+            .span    = {dot, {dot.line, dot.column + 1}},
+            .symbol  = sema::index::symbol_ref{.owner = &owner, .name = declared},
+        });
+    }};
+    const auto note_decl{[&](const unit& owner, decl_id decl) {
+        const auto& d{owner.uir->decl_at(decl)};
+        if (!d.node) { return; }
+        const auto& tree{owner.source->ast};
+        if (const auto stmt{tree.get_as_opt<ast::decl_stmt>(*d.node)}) {
+            return note(*owner.source, ast::node_id{stmt->name});
+        }
+        const auto import{tree.get_as_opt<ast::import_stmt>(*d.node)};
+        if (const auto named{import ? import->get_name(tree) : stdx::none}) {
+            note(*owner.source, ast::node_id{named->first});
+        }
+    }};
+    if (const auto module{space.as_opt<module_ref>()}) {
+        if (const auto decl{modules::module_decl(*module, name)}) {
+            note_decl(*module->target, *decl);
+        }
+        return;
+    }
+
+    auto& type{a_.comp_.constants().type_at(space.as<ip::index>())};
+    if (const auto en{type.get_data().as_opt<types::enum_t>()}) {
+        const auto index{index_of(en->variant_names, name)};
+        if (index && *index < en->ast_enumerations.size()) {
+            return note(en->enclosing, ast::node_id{en->ast_enumerations[*index].name});
+        }
+    }
+    const auto n{a_.comp_.nominal_of(type)};
+    const auto ns{n ? n->owner->uir->namespace_of(n->inst) : stdx::none};
+    if (!ns) { return; }
+    for (const auto decl : ns->decls) {
+        const auto& m{*n->owner->uir};
+        if (m.string(m.decl_at(decl).name) == name) { return note_decl(*n->owner, decl); }
     }
 }
 

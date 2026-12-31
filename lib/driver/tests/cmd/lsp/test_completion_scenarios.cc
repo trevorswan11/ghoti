@@ -126,6 +126,11 @@ TEST_CASE("completion answers each scenario of the plan with what's wanted first
         {.typed = "match (p.$here) {}", .wanted = {"x", "y", "dist"}},
         // A struct pattern's `.|` offers the fields its other entries leave out
         {.typed = "let .{ .y = |yy|, .|x$here| } = p;", .wanted = {"x"}, .unwanted = {"y"}},
+        // One of a module or a type offers its names
+        {.typed    = "const .{ .LIMIT = |top|, .|add$here| } = util;",
+         .wanted   = {"add"},
+         .unwanted = {"LIMIT"}},
+        {.typed = "const .{ .Point = .{ .|zero$here| } } = util;", .wanted = {"zero"}},
         // So does a `with`'s override list
         {.typed    = "let moved = p with .{ .x = 3, .y$here = 4 };",
          .wanted   = {"y"},

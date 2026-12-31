@@ -425,6 +425,7 @@ struct dot_expr {
     identifier_handle member;
     bool              is_proven{false}; // a destructuring's step into the variant its match proved
     bool is_destructured{false}; // a destructuring's step, whose match reports a bad name itself
+    bool is_nested_step{false};  // one on the way to what a capture names, which it reads itself
 
     [[nodiscard]] static auto parse(ast::parser& parser, expr_handle outer)
         -> stdx::result<expr_handle, syntax::diagnostic>;

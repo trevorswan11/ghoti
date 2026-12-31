@@ -2785,3 +2785,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.Box([]T)` has a `get()`, as every other box does. Its items are as writable as the box
 - A type that implements `std.ops.Indexable` is indexed, sliced and walked as an array is: `row[0] += 1`, `row[1..]`, `for (row) |&mut x|`. Its `view` gives the slice they work on, and `where T: std.ops.Indexable(Item = u32)` takes any such type (#1747)
 - `std.ArrayList(T)`, `std.Box([]T)`, `std.Box([N]T)`, arrays and slices implement `std.ops.Indexable`, so `list[i]`, `list[a..b]` and `for (list)` go to the items (#1748)
+- A destructuring takes names out of a module or a type: `const .{ .|Option|, .mem = .{ .|Allocator| } } = std;`, at the top of a file and in functions. Each name is as `const Option = std.Option;` would be (#1734)
+- A module can be bound to a local `const`

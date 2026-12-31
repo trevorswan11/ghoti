@@ -529,6 +529,30 @@ class finder {
     std::vector<unused_name>            out_;
 };
 
+// The edit that has the pattern binding the name at `named` bind nothing there, if one does
+[[nodiscard]] auto discarded_capture(const mod::module_t& m, const source_span& named)
+    -> stdx::option<fix_edit> {
+    const auto& tree{m.ast};
+    for (const auto id : tree.nodes_of<ast::initializer_expr>()) {
+        for (const auto& entry : tree.get_as<ast::initializer_expr>(id).initializers) {
+            const auto bound{tree.get_as_opt<ast::capture_pattern_expr>(ast::node_id{entry.value})};
+            if (!bound || tree.location_of(ast::node_id{*bound->capture.payload}) != named.start) {
+                continue;
+            }
+            const auto end{tree.end_location_of(ast::node_id{entry.value})};
+            if (!entry.shorthand || !entry.member) {
+                return fix_edit{.span        = {tree.location_of(ast::node_id{entry.value}), end},
+                                .replacement = "_"};
+            }
+            const auto& member{tree.get_as<ast::implicit_access_expr>(*entry.member).member};
+            return fix_edit{.span        = {tree.location_of(ast::node_id{*entry.member}), end},
+                            .replacement = fmt::format(
+                                ".{} = _", tree.get_as<ast::identifier_expr>(member).name)};
+        }
+    }
+    return stdx::none;
+}
+
 } // namespace
 
 auto unused_names(const mod::module_t& m) -> std::vector<unused_name> {
@@ -578,6 +602,12 @@ auto unused_reports(const mod::module_t& m, gsl::span<const std::string_view> ke
                      error::UNUSED_DECLARATION,
                      found.named};
         d.set_origin(m);
+        // A name a pattern binds goes from the pattern, whatever it is a name of stays
+        if (const auto dropped{discarded_capture(m, found.named)}) {
+            d.with_fix("Discard it with `_`", {*dropped});
+            reports.emplace_back<unused_report>({std::move(d), found.named});
+            continue;
+        }
         if (found.statement != source_span{}) {
             d.with_fix(fmt::format("Remove '{}'", found.name),
                        {{.span = found.statement, .replacement = ""}});
