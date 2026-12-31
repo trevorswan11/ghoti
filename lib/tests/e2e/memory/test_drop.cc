@@ -938,4 +938,27 @@ TEST_CASE("Unwrapping a plain value out of a temporary leaves the rest of it to 
                419));
 }
 
+TEST_CASE("What `if comptime` makes for a statement is dropped once, and what it names isn't") {
+    constexpr const char* DECLS{R"(
+let mut n: i32 = 0;
+const O = struct { x: i32 };
+impl builtin.Drop for O { pub const drop = fn(&mut self): void { _ = self; n += 1; }; }
+const mk = fn(): O { return .{ .x = 1 }; };
+const use = fn(o: &O): i32 { return o.x; };
+const eat = fn(o: O): void { _ = &o; };
+)"};
+    const auto [body, drops]{GENERATE(table<const char*, u32>({
+        {"_ = use(if comptime (true) mk() else mk());", 1},
+        {"_ = (if comptime (true) mk() else mk()).x;", 1},
+        {"_ = use(if comptime (true) (if comptime (false) mk() else mk()) else mk());", 1},
+        {"eat(if comptime (true) mk() else mk());", 1},
+        {"_ = if comptime (false) mk() else mk();", 1},
+        {"let a = mk(); _ = use(if comptime (true) &a else &a);", 1},
+        {"let a = mk(); let b = if comptime (true) move a else mk(); _ = &b;", 1},
+    }))};
+    CAPTURE(body);
+    CHECK(helpers::compile_and_run(fmt::format(
+              "{}pub const main = fn(): i32 {{ {{ {} }} return n; }};\n", DECLS, body)) == drops);
+}
+
 } // namespace ghoti::tests

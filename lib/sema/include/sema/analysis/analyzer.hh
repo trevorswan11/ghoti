@@ -2006,6 +2006,8 @@ class analyzer {
     bool scratch_{false};
     // The rounded values each float match's arms have taken so far, innermost match last
     std::vector<ankerl::unordered_dense::set<ip::index>> float_arms_;
+    // What the arm that each `if comptime` picked gives
+    ankerl::unordered_dense::map<inst_id, inst_id> picked_values_;
     // The values `capture` instructions read, and the type whose namespace holds the body
     std::vector<ip::index> captures_;
     std::vector<u32>       pack_captures_;
