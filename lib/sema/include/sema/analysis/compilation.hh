@@ -970,6 +970,13 @@ class compilation {
         gsl::not_null<const generator_info*> generator;
     };
 
+    // What an impl names that no type it is matched against changes, read once
+    struct impl_names {
+        // The only type that an impl with no parameters is for
+        stdx::option<types::type&> target{};
+        stdx::option<types::type&> interface{};
+    };
+
   private:
     auto begin_probe() -> void;
     // Puts back what the innermost probe changed, and ends it
@@ -1075,12 +1082,6 @@ class compilation {
     // Impls matched to a target, which hold there only once `impl_instances_` says so
     ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
         impl_matches_;
-    // What an impl names that no type it is matched against changes, read once
-    struct impl_names {
-        // The only type that an impl with no parameters is for
-        stdx::option<types::type&> target{};
-        stdx::option<types::type&> interface{};
-    };
     ankerl::unordered_dense::map<gsl::not_null<const impl_entry*>, impl_names> impl_names_;
     // A type's impls as last matched in full
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, gsl::not_null<matched_impls*>>
