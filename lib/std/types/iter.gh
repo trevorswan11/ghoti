@@ -929,47 +929,20 @@ impl(I: type) Iterator for Flatten(I) where I: Iterator {
 impl(I: type) Walks for Flatten(I) where I: Iterator {
     pub const walk_all = fn(self, from: auto, f: auto): @TypeOf(from) {
         const A = @TypeOf(from);
-        const T = Walk(I.Item).Item;
         let .{ .inner = |inner|, .now = |now|, .back = |back| } = move self;
         let mut act = move f;
         let mut all: Held(A) = .{ move from };
-        if (move now) |it| {
-            all = .{
-                fold_all(
-                    move it,
-                    move all.0,
-                    fn(so_far: A, x: T): A |&mut act| {
-                        return act(move so_far, move x);
-                    },
-                ),
-            };
-        }
+        if (move now) |it| all = .{ fold_all(move it, move all.0, &mut act) };
         all = .{
             fold_all(
                 move inner,
                 move all.0,
                 fn(before: A, xs: I.Item): A |&mut act| {
-                    return fold_all(
-                        walk(move xs),
-                        move before,
-                        fn(so_far: A, x: T): A |&mut act| {
-                            return act(move so_far, move x);
-                        },
-                    );
+                    return fold_all(walk(move xs), move before, &mut act);
                 },
             ),
         };
-        if (move back) |it| {
-            all = .{
-                fold_all(
-                    move it,
-                    move all.0,
-                    fn(so_far: A, x: T): A |&mut act| {
-                        return act(move so_far, move x);
-                    },
-                ),
-            };
-        }
+        if (move back) |it| all = .{ fold_all(move it, move all.0, &mut act) };
         return move all.0;
     };
 }

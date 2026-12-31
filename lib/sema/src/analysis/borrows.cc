@@ -5362,11 +5362,15 @@ class borrow_check {
     // Where the function called at `inst` is, which may be in a field of `callee`
     [[nodiscard]] auto callee_place(inst_id inst, ref callee, bool in_field)
         -> stdx::option<lent_place> {
-        auto base{place_of(callee)};
-        if (!in_field || !base) { return base; }
-        auto rec{a_.record(inst)};
-        rec.skip_ref();
-        return field_of(std::move(*base), rec.str_field());
+        auto at{place_of(callee)};
+        if (in_field && at) {
+            auto rec{a_.record(inst)};
+            rec.skip_ref();
+            at = field_of(std::move(*at), rec.str_field());
+        }
+        // One called through a reference is where that leads
+        while (at && at->type->get_kind() == types::type_kind::REFERENCE) { deref(*at); }
+        return at;
     }
 
     // Whether a function given a `type` gives back only what that led to, never changed or remade
@@ -5411,8 +5415,9 @@ class borrow_check {
 
     // What the function called at `inst` holds, which may be a field of `callee`
     [[nodiscard]] auto callee_loans(inst_id inst, ref callee, bool in_field) -> slot_loans {
-        if (in_field) {
-            const auto at{callee_place(inst, callee, true)};
+        const auto type{type_of(callee)};
+        if (in_field || (type && type->get_kind() == types::type_kind::REFERENCE)) {
+            const auto at{callee_place(inst, callee, in_field)};
             if (at && !at->raw && !types::pointee_of(*at->type)) { return loans_at(*at); }
         }
         return loans_of(callee);
@@ -5583,8 +5588,8 @@ class borrow_check {
         if (called && sig && !packed && called.get() == target_of(inst)) {
             const auto fixed{std::min(fixed_params(*called), sig->params.size())};
             while (args.size() < fixed) {
-                args.emplace_back<argument>({
-                    .loans = slot_loans(sig->params[args.size()].slots.size()), .written = {}});
+                args.emplace_back<argument>(
+                    {.loans = slot_loans(sig->params[args.size()].slots.size()), .written = {}});
             }
         }
         if (fn && sig && !packed) { gather_packs(*fn, args); }

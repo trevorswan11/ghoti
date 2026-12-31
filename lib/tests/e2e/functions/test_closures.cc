@@ -1,6 +1,9 @@
 #include <string_view>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <fmt/format.h>
 
 #include "helpers/codegen.hh"
 #include "helpers/sema.hh"
@@ -557,6 +560,49 @@ TEST_CASE("A listed copy takes the environment of a capturing generic it calls")
             return h() * 10 + borrowed();
         };
     )") == 35);
+}
+
+TEST_CASE("A closure is called through a reference to it as it is by name") {
+    const auto closure{GENERATE(as<std::string_view>{},
+                                "fn(x: i32): i32 |v| { return x + v; }",
+                                "fn(x: i32): i32 |&v| { return x + v; }",
+                                "fn(x: auto): i32 |v| { return @as(i32, x) + v; }")};
+    const auto [declared, call]{GENERATE(table<std::string_view, std::string_view>({
+        {"", "let g = &c; return g(5);"},
+        {"", "let g = &c; let h = fn(): i32 |&g| { return g(5); }; return h();"},
+        {"", "let mut k = c; let g = &mut k; return g(5);"},
+        {"const r = fn(f: auto): i32 { return f(5); };", "return r(&c);"},
+        {"const r = fn(f: &auto): i32 { return f(5); };", "return r(&c);"},
+        {"const r = fn(f: auto): i32 { let h = fn(): i32 |&f| { return f(5); }; return h(); };",
+         "return r(&c);"},
+    }))};
+    CAPTURE(closure, declared, call);
+    CHECK(helpers::compile_and_run(
+              fmt::format("{}\npub const main = fn(): i32 {{ let v = 2i32; let c = {}; {} }};\n",
+                          declared,
+                          closure,
+                          call)) == 7);
+}
+
+TEST_CASE("A call through a reference changes what the closure captured, at compile time too") {
+    CHECK(helpers::compile_and_run(R"(
+        const Held = fn(comptime F: type): type { return struct { f: F }; };
+        const twice = fn(f: impl Fn(x: i32): i32): i32 { _ = f(5); return f(5); };
+        const lend = fn(f: auto): i32 { let mut own = f; return twice(&mut own); };
+        pub const main = fn(): i32 {
+            comptime {
+                let v = 2i32;
+                let c = fn(x: i32): i32 |v| { return x + v; };
+                let g = &c;
+                @assert(g(5) == 7);
+            }
+            let mut n = 0i32;
+            let add = fn(x: i32): i32 |&mut n| { n += x; return n; };
+            let g = &add;
+            let held: Held(@TypeOf(g)) = .{ .f = g };
+            return twice(&add) + lend(add) + (held.f)(0) + n;
+        };
+    )") == 70);
 }
 
 } // namespace ghoti::tests

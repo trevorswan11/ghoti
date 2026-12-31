@@ -2873,3 +2873,4 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A value kept from an iterator inside a loop no longer counts as borrowing everything else the iterator does, so `names.iter().copied().extend(&mut list)` works for borrowed items
 - Iterator chains that end in `fold`, `sum`, `product`, `count` or `for_each` compile to the loop they stand for through `map`, `filter`, `copied` and `flatten`, `zip` of two slices and `step_by` over one: 2 to 3.5 times faster in release builds
 - `ghoti analyze` checks every declaration of the program and its packages, and std only where the program reaches it: 0.3 s for a small program, down from 1.4 s
+- A closure can be called through a reference to it, so `f(x)` works where `f` is given `&c` or `&mut c` (#1854)
