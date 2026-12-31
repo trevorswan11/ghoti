@@ -2117,6 +2117,7 @@ class analyzer {
     friend class synthesized;
     friend class tuples;
     friend class comp::conversions;
+    friend class comp::impls;
     friend class comp::races;
     friend class type_checks;
     friend class unwrap;

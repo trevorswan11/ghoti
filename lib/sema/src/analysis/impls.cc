@@ -38,6 +38,7 @@
 #include "markers.hh"
 #include "module/sema/error.hh"
 #include "modules.hh"
+#include "operators.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
 #include "sema/analysis/helpers.hh"
@@ -1426,7 +1427,7 @@ auto comp::impls::match_impls(types::type& target) -> result<gsl::not_null<match
         if (!c_.derived_matches_.contains(impl_key{.entry = &entry, .target = &target})) {
             continue;
         }
-        const auto iface{TRY(impl_interface(entry))};
+        const auto iface{TRY(impl_interface(entry, {}, target))};
         if (!iface) { continue; }
         std::vector<gsl::not_null<types::type*>> required;
         if (const auto n{c_.nominal_of(*iface)}) {
@@ -1599,6 +1600,45 @@ auto comp::impls::impl_for(types::type& target, types::type& iface)
     const auto bound{TRY(interface_bound_impl(target, iface))};
     if (bound && bound->entry->negative) { return stdx::option<impl_instance&>{}; }
     return bound;
+}
+
+auto comp::impls::named_interface(analyzer&                a,
+                                  const impl_entry&        entry,
+                                  gsl::span<const inst_id> body,
+                                  const target_reader&     target,
+                                  const source& src) -> result<gsl::not_null<types::type*>> {
+    if (!is_derived(entry)) { return a.eval_type(body, src); }
+    const auto named{TRY(a.eval_comptime(body))};
+    const auto ctor{named.as_opt<generic_ref>()};
+    if (!ctor) { return a.denoted_type(named, src); }
+    return made_from(a, *ctor->fn, *TRY(target()), src);
+}
+
+auto comp::impls::made_from(analyzer& a, generic_fn& ctor, types::type& of, const source& src)
+    -> result<gsl::not_null<types::type*>> {
+    const auto scope{a.comptime_scope()};
+    const auto made{
+        TRY(a.call_generic(ctor, {call_arg{.value = operand{a.interned_type(of)}}}, src, src))};
+    return a.denoted_type(made, src);
+}
+
+auto comp::impls::wanted_of_field(types::type& iface, types::type& target, types::type& field)
+    -> result<gsl::not_null<types::type*>> {
+    // `Add(V)` for a `V` adds each field to its own kind, so an `f32` in it needs `Add(f32)`
+    const auto n{c_.nominal_of(iface)};
+    if (!n || !n->creator || n->creator->bindings.size() != 1) { return &iface; }
+    const auto& given{n->creator->bindings.front().value};
+    if (!given || !c_.constants().is_type(*given) || &c_.constants().type_at(*given) != &target) {
+        return &iface;
+    }
+    const auto& owner{*n->creator->owner};
+    const auto& d{owner.uir->decl_at(n->creator->decl)};
+    if (!d.node) { return &iface; }
+    const auto made{TRY(comp::decls{c_}.analyze_decl(owner, n->creator->decl, *d.node))};
+    const auto ctor{made.as_opt<generic_ref>()};
+    if (!ctor) { return &iface; }
+    analyzer a{c_, owner};
+    return made_from(a, *ctor->fn, field, owner.uir->src_of(n->inst));
 }
 
 auto comp::impls::targets_of(types::type& iface)
@@ -1983,7 +2023,8 @@ auto comp::impls::check_impl_coherence() -> void {
             const auto clause{bound_impl_stand_ins(a, *entry, stand_ins, false)};
             if (!clause.has_value()) { continue; }
             const auto target{a.eval_type(shape.target, src)};
-            const auto iface{a.eval_type(shape.interface, src)};
+            const auto iface{
+                named_interface(a, *entry, shape.interface, [&] { return target; }, src)};
             if (!target || !iface || (*iface)->get_kind() != types::type_kind::INTERFACE) {
                 continue;
             }
@@ -2627,6 +2668,10 @@ auto comp::impls::derived_fields_hold(impl_instance& applied) -> result<bool> {
     }
 
     const auto kind{target.get_kind()};
+    const bool computes{analysis::operators::is_operator(c_, iface)};
+    if (computes && kind != types::type_kind::STRUCT) {
+        return fail("an operator is derived field by field, which only a struct has");
+    }
     if (kind == types::type_kind::ENUM) { return true; }
     if (kind != types::type_kind::STRUCT && kind != types::type_kind::UNION) {
         return fail("only a struct, union or enum can be derived for");
@@ -2643,13 +2688,19 @@ auto comp::impls::derived_fields_hold(impl_instance& applied) -> result<bool> {
     for (usize i{0}; i < fields.size(); ++i) {
         // A `void` variant has nothing to compare, and a skipped field is left out
         if (!fields[i]) { continue; }
-        if (i < markers.size() && std::ranges::contains(markers[i], skip)) { continue; }
+        // What two values of the type give has every field, whatever they are compared by
+        const bool skipped{i < markers.size() && std::ranges::contains(markers[i], skip)};
+        if (skipped && !computes) { continue; }
         if (shared && TRY(comp::conformance{c_}.implements(*fields[i], *shared))) { continue; }
-        if (TRY(comp::conformance{c_}.implements(*fields[i], iface))) { continue; }
-        return fail(fmt::format("{} `{}` is a '{}', which doesn't implement it",
+        auto& wanted{*TRY(wanted_of_field(iface, target, *fields[i]))};
+        if (TRY(comp::conformance{c_}.implements(*fields[i], wanted))) { continue; }
+        return fail(fmt::format("{} `{}` is a '{}', which doesn't implement {}",
                                 st ? "field" : "variant",
                                 i < names.size() ? names[i] : std::string_view{"?"},
-                                c_.ctx_.type_display_name(*fields[i])));
+                                c_.ctx_.type_display_name(*fields[i]),
+                                &wanted == &iface
+                                    ? std::string{"it"}
+                                    : fmt::format("`{}`", c_.ctx_.type_display_name(wanted))));
     }
     return true;
 }
@@ -2803,7 +2854,9 @@ auto comp::impls::scan_impls(types::type& target) -> result<void> {
     return {};
 }
 
-auto comp::impls::impl_interface(const impl_entry& entry, gsl::span<const ip::index> params)
+auto comp::impls::impl_interface(const impl_entry&          entry,
+                                 gsl::span<const ip::index> params,
+                                 stdx::option<types::type&> target)
     -> result<stdx::option<types::type&>> {
     if (entry.derived_as) { return stdx::option<types::type&>{*entry.derived_as}; }
     const auto& m{*entry.owner->uir};
@@ -2829,7 +2882,18 @@ auto comp::impls::impl_interface(const impl_entry& entry, gsl::span<const ip::in
     for (usize k{0}; k < params.size() && k < shape.params.size(); ++k) {
         bind_impl_param(a, m, shape.params[k], params[k]);
     }
-    auto& interface{*TRY(a.eval_type(shape.interface, m.src_of(entry.inst)))};
+    // Only a derive that names a constructor makes its interface from what it is for
+    auto& interface{*TRY(named_interface(
+        a,
+        entry,
+        shape.interface,
+        [&] -> result<gsl::not_null<types::type*>> {
+            if (entry.derived_for) { return entry.derived_for.raw(); }
+            if (target) { return target.raw(); }
+            if (params.size() < shape.params.size()) { return stdx::err{stop::POISON}; }
+            return a.eval_type(shape.target, src);
+        },
+        src))};
     if (interface.is_poison()) { return stdx::err{stop::POISON}; }
     if (interface.get_kind() != types::type_kind::INTERFACE) {
         return c_.report(*entry.owner,
@@ -3075,6 +3139,10 @@ auto comp::impls::default_method(impl_instance& applied, std::string_view name)
         // An interface local to a function has no declaration to report it under
         const auto owner_decl{iface->declaring_decl.value_or(m.root_namespace().decls.front())};
         const auto value{TRY(c_.declare_function(u, owner_decl, *func, member))};
+        // Messages name the method, not the declaration it is reported under
+        if (const auto made{value.as_opt<function_ref>()}; made && made->fn->source_name.empty()) {
+            made->fn->source_name = method;
+        }
         if (applied.sealed) {
             c_.sealed_defaults_.emplace(std::pair{&applied, i}, value);
         } else {

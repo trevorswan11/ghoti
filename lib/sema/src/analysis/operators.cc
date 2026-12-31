@@ -74,6 +74,22 @@ auto operators::backing_of(tag t) noexcept -> stdx::option<backing> {
     }
 }
 
+auto operators::is_operator(compilation& c, const types::type& iface) -> bool {
+    const auto n{c.nominal_of(iface)};
+    if (!n || !c.is_prelude_source(*n->owner)) { return false; }
+    const auto decl{n->creator ? stdx::option<decl_id>{n->creator->decl} : n->declaring_decl};
+    if (!decl) { return false; }
+    const auto& m{*n->owner->uir};
+    const auto  name{m.string(m.decl_at(*decl).name)};
+    using enum tag;
+    constexpr std::array DEFINED{
+        add, sub, mul, div, mod, bit_and, bit_or, bit_xor, shl, shr, neg, bit_not};
+    return std::ranges::any_of(DEFINED, [&](tag t) {
+        const auto by{*backing_of(t)};
+        return name == by.iface || (!by.is_unary() && name == by.assign_iface);
+    });
+}
+
 auto operators::plain_of(tag t) noexcept -> tag {
     switch (t) {
     case tag::add_wrap:

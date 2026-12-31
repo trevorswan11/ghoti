@@ -2267,6 +2267,13 @@ auto analyzer::field_builtin_place(ref r) -> result<stdx::option<operand>> {
         }
     }
 
+    // One that a compile-time call holds, or was given a reference to
+    if (is_comptime()) {
+        if (const auto memory{TRY(memory_receiver(args[0], at))}) {
+            return stdx::option<operand>{TRY(comptime_field_place(*memory, name, at))};
+        }
+    }
+
     const auto base{TRY(address_of(args[0], at))};
     return stdx::option<operand>{operand{TRY(field_place(base, name, at))}};
 }
