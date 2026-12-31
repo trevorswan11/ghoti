@@ -956,11 +956,18 @@ test {
     import "search.gh";
 }
 
-import "split.gh" as split;
+import "split.gh" as splitting;
 
-pub const split_at = split.split_at;
-pub const Chunks = split.Chunks;
-pub const chunks = split.chunks;
+pub const split_at = splitting.split_at;
+pub const Chunks = splitting.Chunks;
+pub const chunks = splitting.chunks;
+pub const Windows = splitting.Windows;
+pub const windows = splitting.windows;
+pub const Split = splitting.Split;
+pub const split = splitting.split;
+pub const split_once = splitting.split_once;
+pub const Lines = splitting.Lines;
+pub const lines = splitting.lines;
 
 test {
     import "split.gh";

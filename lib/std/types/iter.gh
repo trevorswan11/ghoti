@@ -92,13 +92,13 @@ pub const Adapters = interface : Iterator {
     /// slice of or a reference to what is walked.
     pub const flat_map = fn(self, f: auto): Flatten(Map(@This(), @TypeOf(f))) where
         (can_walk(std.meta.return_type(@TypeOf(f)))) {
-        return .{ .inner = .{ .inner = move self, .f = move f }, .now = .none };
+        return .{ .inner = .{ .inner = move self, .f = move f }, .now = .none, .back = .none };
     };
 
     /// Gives every value of each value, which is an iterator, or a slice of or a reference to what is
     /// walked.
     pub const flatten = fn(self): Flatten(@This()) where (can_walk(@This().Item)) {
-        return .{ .inner = move self, .now = .none };
+        return .{ .inner = move self, .now = .none, .back = .none };
     };
 
     /// Gives `separator` between one value and the next.
@@ -132,6 +132,11 @@ pub const Adapters = interface : Iterator {
     /// ```
     pub const by_ref = fn<'r>(&'r mut self): ByRef<'r>(@This()) {
         return .{ .inner = self };
+    };
+
+    /// Gives the values from the last to the first.
+    pub const rev = fn(self): Rev(@This()) where (goes_back(@This())) {
+        return .{ .inner = move self };
     };
 
     /// Works out one value from all of them: `f(f(f(from, x), y), z)`.
@@ -382,6 +387,13 @@ pub const Collect = interface {
     };
 };
 
+/// Interface for iterators that can be walked from the end as well as from the start, as `rev` does.
+/// Each value is given once, by whichever end reaches it first.
+pub const BackIterator = interface : Iterator {
+    /// Returns the last value that hasn't been given yet.
+    pub const next_back = fn(&mut self): Option(@This().Item);
+};
+
 /// Interface for iterators that know how many values are left, which lets `collect` make room once.
 pub const ExactIterator = interface : Iterator {
     /// Returns the number of values left.
@@ -483,6 +495,15 @@ const walk = fn(x: auto): Walk(@TypeOf(x)) {
     if comptime (@implements(X, Iterator)) return move x;
     if comptime (@typeInfo(X) == .slice) return .{ .rest = x };
     return x.iter();
+};
+
+// Whether an `I` can be walked from its end, saying what is wrong if not.
+const goes_back = fn(comptime I: type): bool {
+    if (@implements(I, BackIterator)) return true;
+    @compileError(
+        "'" ++ @typeName(I) ++ "' only goes forwards, as it doesn't implement " ++
+            "`std.BackIterator`; `collect` it first and walk that from the end",
+    );
 };
 
 // The `T` of the `Option(T)` that an `F` returns.
@@ -825,7 +846,7 @@ impl(I: type) Iterator for StepBy(I) where I: Iterator {
 
 // What is walked now comes from the values `inner` gives, so the two borrow the same
 const Flatten = fn<'r>(comptime I: type): type where I: 'r, Walk(I.Item): 'r {
-    return struct { inner: I, now: Option(Walk(I.Item)) };
+    return struct { inner: I, now: Option(Walk(I.Item)), back: Option(Walk(I.Item)) };
 };
 
 impl(I: type) Iterator for Flatten(I) where I: Iterator {
@@ -836,8 +857,12 @@ impl(I: type) Iterator for Flatten(I) where I: Iterator {
             if (self.now) |&mut it| {
                 if (it.next()) |x| return .some(move x);
             }
-            self.now = .some(walk(self.inner.next()?));
+            let .some(|x|) = self.inner.next() else break;
+            self.now = .some(walk(move x));
         }
+        // What is left is what the other end began on
+        if (self.back) |&mut it| return it.next();
+        return .none;
     };
 }
 
@@ -1031,6 +1056,167 @@ impl(I: type) ExactIterator for Copied(I) where I: ExactIterator, std.meta.Child
     };
 }
 
+const Rev = fn(comptime I: type): type {
+    return struct { inner: I };
+};
+
+impl(I: type) Iterator for Rev(I) where I: BackIterator {
+    const Item = I.Item;
+
+    pub const next = fn(&mut self): Option(Item) {
+        return self.inner.next_back();
+    };
+}
+
+impl(I: type) BackIterator for Rev(I) where I: BackIterator {
+    pub const next_back = fn(&mut self): Option(I.Item) {
+        return self.inner.next();
+    };
+}
+
+impl(I: type) ExactIterator for Rev(I) where I: BackIterator + ExactIterator {
+    pub const len = fn(&self): usize {
+        return self.inner.len();
+    };
+}
+
+impl(I: type, F: type) BackIterator for Map(I, F) where I: BackIterator {
+    pub const next_back = fn(&mut self): Option(std.meta.return_type(F)) {
+        let x = self.inner.next_back()?;
+        return .some((self.f)(move x));
+    };
+}
+
+impl(I: type, F: type) BackIterator for Filter(I, F) where I: BackIterator {
+    pub const next_back = fn(&mut self): Option(I.Item) {
+        while (self.inner.next_back()) |x| {
+            if ((self.keep)(&x)) return .some(move x);
+        }
+        return .none;
+    };
+}
+
+impl(I: type, F: type) BackIterator for FilterMap(I, F) where I: BackIterator {
+    pub const next_back = fn(&mut self): Option(Given(F)) {
+        while (self.inner.next_back()) |x| {
+            if ((self.f)(move x)) |y| return .some(move y);
+        }
+        return .none;
+    };
+}
+
+impl(I: type, F: type) BackIterator for Inspect(I, F) where I: BackIterator {
+    pub const next_back = fn(&mut self): Option(I.Item) {
+        let x = self.inner.next_back()?;
+        (self.f)(&x);
+        return .some(move x);
+    };
+}
+
+impl(I: type) BackIterator for Copied(I) where I: BackIterator, std.meta.Child(I.Item): std.Copy {
+    pub const next_back = fn(&mut self): Option(std.meta.Child(I.Item)) {
+        return .some(*self.inner.next_back()?);
+    };
+}
+
+impl(I: type) BackIterator for ByRef(I) where I: BackIterator {
+    pub const next_back = fn(&mut self): Option(I.Item) {
+        return self.inner.next_back();
+    };
+}
+
+// The ones below find their last value by how many are left.
+
+impl(I: type) BackIterator for Enumerate(I) where I: BackIterator + ExactIterator {
+    pub const next_back = fn(&mut self): Option(struct { usize, I.Item }) {
+        let x = self.inner.next_back()?;
+        return .some(.{ self.at + self.inner.len(), move x });
+    };
+}
+
+impl(I: type) BackIterator for Take(I) where I: BackIterator + ExactIterator {
+    pub const next_back = fn(&mut self): Option(I.Item) {
+        drop_back(&mut self.inner, self.inner.len() -| self.left);
+        if (self.left == 0) return .none;
+        self.left -= 1;
+        return self.inner.next_back();
+    };
+}
+
+impl(I: type) BackIterator for Skip(I) where I: BackIterator + ExactIterator {
+    pub const next_back = fn(&mut self): Option(I.Item) {
+        if (self.len() == 0) return .none;
+        return self.inner.next_back();
+    };
+}
+
+impl(I: type) BackIterator for StepBy(I) where I: BackIterator + ExactIterator {
+    pub const next_back = fn(&mut self): Option(I.Item) {
+        if (self.len() == 0) return .none;
+        let before: usize = if (self.is_begun) 0 else self.step - 1;
+        drop_back(&mut self.inner, (self.inner.len() + before) % self.step);
+        return self.inner.next_back();
+    };
+}
+
+impl(A: type, B: type) BackIterator for Zip(
+    A,
+    B
+) where A: BackIterator + ExactIterator, B: BackIterator + ExactIterator {
+    pub const next_back = fn(&mut self): Option(struct { A.Item, B.Item }) {
+        let left = self.len();
+        drop_back(&mut self.first, self.first.len() - left);
+        drop_back(&mut self.second, self.second.len() - left);
+        let x = self.first.next_back()?;
+        let y = self.second.next_back()?;
+        return .some(.{ move x, move y });
+    };
+}
+
+impl(
+    A: type,
+    B: type
+) BackIterator for Chain(A, B) where A: BackIterator, B: BackIterator + Iterator(Item = A.Item) {
+    pub const next_back = fn(&mut self): Option(A.Item) {
+        if (self.second.next_back()) |x| return .some(move x);
+        if (self.is_past) return .none;
+        return self.first.next_back();
+    };
+}
+
+impl(I: type) BackIterator for Peekable(I) where I: BackIterator {
+    pub const next_back = fn(&mut self): Option(I.Item) {
+        if (self.held) |&x| {
+            if (x.is_none()) return .none;
+        }
+        if (self.inner.next_back()) |x| return .some(move x);
+        return self.held.take().flatten();
+    };
+}
+
+impl(I: type) BackIterator for Flatten(I) where I: BackIterator, Walk(I.Item): BackIterator {
+    pub const next_back = fn(&mut self): Option(Walk(I.Item).Item) {
+        loop {
+            if (self.back) |&mut it| {
+                if (it.next_back()) |x| return .some(move x);
+            }
+            if (self.inner.next_back()) |x| {
+                self.back = .some(walk(move x));
+            } else {
+                if (self.now) |&mut it| return it.next_back();
+                return .none;
+            }
+        }
+    };
+}
+
+// Drops the last `n` values.
+const drop_back = fn(it: &mut auto, n: usize): void {
+    for (0..n) |_| {
+        _ = it.next_back();
+    }
+};
+
 /// What values can be walked one after another, as a list's, a map's or a set's can.
 ///
 /// `iter` gives references that are as writable as what it is called on. What it borrows must not
@@ -1060,6 +1246,14 @@ pub const Items = fn<'r>(comptime R: type): type where R: 'r {
             return .some(&mut? rest[0]);
         };
 
+        /// Returns a reference to the last item left.
+        pub const next_back = fn(&mut self): Option(if (IS_MUT) &'r mut T else &'r T) {
+            let rest = self.rest;
+            if (rest.len == 0) return .none;
+            self.rest = rest[..rest.len - 1];
+            return .some(&mut? rest[rest.len - 1]);
+        };
+
         /// Returns the number of items left.
         pub const len = fn(&self): usize {
             return self.rest.len;
@@ -1072,6 +1266,8 @@ impl(R: type) Iterator for Items(R) {
 }
 
 impl(R: type) ExactIterator for Items(R) {}
+
+impl(R: type) BackIterator for Items(R) {}
 
 impl(C: type) Iterable for C where C: std.ops.Indexable {
     const Element = C.Item;
@@ -1591,4 +1787,84 @@ test Adapters "partition into any two containers" {
     let .{ |low|, |high| } = upto(5).partition(std.HashSet(i32), is_small, testing.allocator)?;
     testing.expect_equal(low.len(), 3)?;
     testing.expect_equal(high.len(), 2)?;
+}
+
+// Whether `it` gives `want` from the front, from the back, and from both ends in turn
+@[testing] const both_ways = fn(it: auto, want: []@TypeOf(it).Item): testing.Check {
+    let mut forwards = it;
+    let mut backwards = it.rev();
+    for (0..want.len) |i| {
+        testing.expect_equal(forwards.next(), .some(want[i]))?;
+        testing.expect_equal(backwards.next(), .some(want[want.len - 1 - i]))?;
+    }
+    testing.expect(forwards.next().is_none() and backwards.next().is_none())?;
+
+    let mut left = move it;
+    let mut lo: usize = 0;
+    let mut hi = want.len;
+    while (lo < hi) {
+        testing.expect_equal(left.next(), .some(want[lo]))?;
+        lo += 1;
+        if (lo == hi) break;
+        hi -= 1;
+        testing.expect_equal(left.next_back(), .some(want[hi]))?;
+    }
+    testing.expect(left.next_back().is_none())?;
+    return testing.expect(left.next().is_none());
+};
+
+@[testing] const from_both_ends = fn(n: usize): testing.Check {
+    let it = counted_to(n).iter().copied();
+    let len = counted_to(n).len;
+    both_ways(it, counted_to(n))?;
+    both_ways(it.map(square), ([_]i32{ 0, 1, 4, 9, 16, 25, 36 })[..len])?;
+    both_ways(it.filter(is_small), counted_to(@min(len, 3)))?;
+    both_ways(it.filter_map(half), counted_to((len + 1) / 2))?;
+    both_ways(it.take(4), counted_to(@min(len, 4)))?;
+    both_ways(it.skip(2), counted_to(len)[@min(len, 2)..])?;
+    both_ways(it.step_by(2), ([_]i32{ 0, 2, 4, 6 })[..(len + 1) / 2])?;
+    both_ways(it.step_by(3), ([_]i32{ 0, 3, 6 })[..(len + 2) / 3])?;
+    both_ways(it.take(3).chain(it.skip(3)), counted_to(len))?;
+    both_ways(it.peekable(), counted_to(len))?;
+    both_ways(
+        it.take(4).flat_map(below).copied(),
+        ([_]i32{ 0, 0, 1, 0, 1, 2 })[..[_]usize{ 0, 0, 1, 3, 6 }[@min(len, 4)]],
+    )?;
+    both_ways(
+        it.enumerate().map(fn(p: struct { usize, i32 }): i32 {
+            return @as(i32, @intCast(p.0)) + p.1;
+        }),
+        ([_]i32{ 0, 2, 4, 6, 8, 10, 12 })[..len],
+    )?;
+    both_ways(
+        it.zip(counted_to(5).iter().copied()).map(fn(p: struct { i32, i32 }): i32 {
+            return p.0 * 10 + p.1;
+        }),
+        ([_]i32{ 0, 11, 22, 33, 44 })[..@min(len, 5)],
+    )?;
+    return .ok;
+};
+
+test BackIterator "gives the same values from either end, or from both" {
+    unroll for (0..8uz) |n| {
+        from_both_ends(n)?;
+    }
+    comptime from_both_ends(5)?;
+}
+
+test Peekable "keeps what it looked at from being taken by the other end" {
+    let mut it = counted_to(2).iter().copied().peekable();
+    testing.expect_equal(*it.peek().unwrap(), 0)?;
+    testing.expect_equal(it.next_back(), .some(1))?;
+    testing.expect_equal(it.next_back(), .some(0))?;
+    testing.expect_equal(it.next(), .none)?;
+}
+
+test Adapters "say that a generator only goes forwards" {
+    comptime testing.expect_equal(
+        @compileErrors({
+            _ = upto(3).rev();
+        }),
+        &.{ .unmet_bound },
+    )?;
 }

@@ -25,6 +25,7 @@ pub const Arc = sync.Arc;
 pub const Iterator = iter.Iterator;
 pub const Iterable = iter.Iterable;
 pub const ExactIterator = iter.ExactIterator;
+pub const BackIterator = iter.BackIterator;
 pub const Adapters = iter.Adapters;
 pub const Peekable = iter.Peekable;
 pub const Collect = iter.Collect;
