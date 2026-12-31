@@ -220,12 +220,17 @@ const R = fn(comptime T: type): type {
     return std.Result(T, Errno);
 };
 
+/// The calling thread's last error
+const last_errno = fn(): Errno {
+    return @fromBackingInt(GetLastError());
+};
+
 /// Write the contents of `buf` to the file, returning the number of written bytes
 pub const write = fn(h: Handle, buf: []u8): R(usize) {
     let mut put: u32 = 0u32;
     let to_write = @intCast(u32, @min(buf.len, DWORD_MAX));
     let ok = WriteFile(h, buf.ptr, to_write, ^mut put, nullptr);
-    return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok(@as(usize, put));
+    return if (ok == 0i32) .err(last_errno()) else .ok(put);
 };
 
 /// Read the contents of the file into `buf`, returning the number of read bytes
@@ -233,14 +238,12 @@ pub const read = fn(h: Handle, buf: []mut u8): R(usize) {
     let mut got: u32 = 0u32;
     let to_read = @intCast(u32, @min(buf.len, DWORD_MAX));
     let ok = ReadFile(h, buf.ptr, to_read, ^mut got, nullptr);
-    if (ok == 0i32) {
-        let e = GetLastError();
-        if (e == @backingInt(Errno.ERROR_BROKEN_PIPE) or e == @backingInt(Errno.ERROR_HANDLE_EOF)) {
-            return .ok(0uz);
-        };
-        return .err(@fromBackingInt(e));
+    if (ok != 0) return .ok(got);
+    let e = last_errno();
+    return match (e) {
+        .ERROR_BROKEN_PIPE, .ERROR_HANDLE_EOF => .ok(0),
+        _ => .err(e),
     };
-    return .ok(@as(usize, got));
 };
 
 /// UTF-8 (NUL-terminated) -> UTF-16 (NUL-terminated), into a caller-provided stack buffer.
@@ -254,7 +257,7 @@ const to_wide = fn(utf8: [:0]u8, out: ^mut [WIDE_MAX]u16): R(i32) {
         @ptrCast(^mut u16, out),
         @intCast(i32, WIDE_MAX),
     );
-    return if (n == 0i32) .err(@fromBackingInt(GetLastError())) else .ok(n);
+    return if (n == 0i32) .err(last_errno()) else .ok(n);
 };
 
 /// Open the file at `path` with the given access, share mode, disposition, and flags.
@@ -280,22 +283,19 @@ pub const open = fn(
 
     // CREATE_ALWAYS / OPEN_ALWAYS succeed on an existing file but leave
     // GetLastError() == ERROR_ALREADY_EXISTS
-    return if (h == INVALID_HANDLE_VALUE) .err(@fromBackingInt(GetLastError())) else .ok(h);
+    return if (h == INVALID_HANDLE_VALUE) .err(last_errno()) else .ok(h);
 };
 
 test open "then read / lseek / close a known file" {
     let path: [:0]u8 = "C:/Windows/System32/kernel32.dll";
-    let r = open(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL);
-    testing.expect(r == .ok)?;
-    let h = match (r) { .ok(|x|) => x, .err => nullptr };
+    let h = open(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL)?;
 
     // Check the DOS/PE magic
     let mut buf: [8]u8 = undefined;
     testing.expect_equal(read(h, buf[..2]), .ok(2uz))?;
-    testing.expect_equal(buf[0], 0x4Du8)?; // 'M'
-    testing.expect_equal(buf[1], 0x5Au8)?; // 'Z'
+    testing.expect_equal(buf[..2], "MZ")?;
 
-    testing.expect(match (lseek(h, 0i64, SEEK_END)) { .ok(|end|) => end > 0i64, .err => false })?;
+    testing.expect(lseek(h, 0, SEEK_END)? > 0)?;
     testing.expect_equal(close(h), .ok)?;
 }
 
@@ -308,15 +308,13 @@ test open "of a missing file reports not-found" {
         FILE_ATTRIBUTE_NORMAL,
     );
 
-    testing.expect(match (r) {
-        .ok => false,
-        .err(|e|) => e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
-    })?;
+    let e = testing.expect_err(r)?;
+    testing.expect(e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND)?;
 }
 
 /// Close the file associated with the given handle
 pub const close = fn(h: Handle): R(void) {
-    return if (CloseHandle(h) == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
+    return if (CloseHandle(h) == 0i32) .err(last_errno()) else .ok;
 };
 
 /// Moves the file pointer of the specified file.
@@ -326,28 +324,26 @@ pub const close = fn(h: Handle): R(void) {
 pub const lseek = fn(h: Handle, off: i64, whence: i32): R(i64) {
     let mut new_pos: i64 = 0i64;
     let ok = SetFilePointerEx(h, off, ^mut new_pos, @intCast(u32, whence));
-    return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok(new_pos);
+    return if (ok == 0i32) .err(last_errno()) else .ok(new_pos);
 };
 
 /// Metadata for an already-open file or directory handle
 pub const fstat = fn(h: Handle): R(Stat) {
     let mut s: Stat = undefined;
     let ok = GetFileInformationByHandle(h, ^mut s);
-    return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok(s);
+    return if (ok == 0i32) .err(last_errno()) else .ok(s);
 };
 
 test fstat "on an open handle sees the file size" {
-    let hr = open(
+    let h = open(
         "C:/Windows/System32/kernel32.dll",
         0u32,
         FILE_SHARE_READ | FILE_SHARE_WRITE,
         OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL,
-    );
-    testing.expect(hr == .ok)?;
-    let h = match (hr) { .ok(|x|) => x, .err => nullptr };
+    )?;
     defer _ = close(h);
-    testing.expect(match (fstat(h)) { .ok(|s|) => s.size() > 0u64, .err => false })?;
+    testing.expect(fstat(h)?.size() > 0)?;
 }
 
 /// Metadata for the file or directory at `path`
@@ -364,15 +360,11 @@ pub const stat = fn(path: [:0]u8): R(Stat) {
 };
 
 test stat "reports a real size for a file and the directory flag for a dir" {
-    testing.expect(match (stat("C:/Windows/System32/kernel32.dll")) {
-        .ok(|s|) => s.size() > 0u64 and !s.is_dir(),
-        .err => false,
-    })?;
-    testing.expect(match (stat("C:/Windows/System32")) { .ok(|s|) => s.is_dir(), .err => false })?;
-    testing.expect(match (stat("C:/Windows/System32/ghoti-no-such-file.xyz")) {
-        .ok => false,
-        .err(|e|) => e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND,
-    })?;
+    let file = stat("C:/Windows/System32/kernel32.dll")?;
+    testing.expect(file.size() > 0 and !file.is_dir())?;
+    testing.expect(stat("C:/Windows/System32")?.is_dir())?;
+    let e = testing.expect_err(stat("C:/Windows/System32/ghoti-no-such-file.xyz"))?;
+    testing.expect(e == .ERROR_FILE_NOT_FOUND or e == .ERROR_PATH_NOT_FOUND)?;
 }
 
 /// Create a directory at the provided path.
@@ -382,26 +374,24 @@ pub const mkdir = fn(path: [:0]u8): R(void) {
     let mut wbuf: [WIDE_MAX]u16 = undefined;
     _ = to_wide(path, ^mut wbuf)?;
     let ok = CreateDirectoryW(@ptrCast(^u16, ^mut wbuf), nullptr);
-    return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
+    return if (ok == 0i32) .err(last_errno()) else .ok;
 };
 
 test mkdir "of an existing directory reports it, not a spurious success" {
-    testing.expect(match (mkdir("C:/Windows")) {
-        .ok => false,
-        .err(|e|) => e == .ERROR_ALREADY_EXISTS or e == .ERROR_ACCESS_DENIED,
-    })?;
+    let e = testing.expect_err(mkdir("C:/Windows"))?;
+    testing.expect(e == .ERROR_ALREADY_EXISTS or e == .ERROR_ACCESS_DENIED)?;
 }
 
 /// Reserve and commit `len` bytes of zero-filled, read-write memory.
 /// The result is page-aligned; `len` is rounded up to a page by the OS.
 pub const alloc = fn(len: usize): R(^mut u8) {
     let p = VirtualAlloc(nullptr, len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    return if (!p) .err(@fromBackingInt(GetLastError())) else .ok(@ptrCast(^mut u8, p));
+    return if (!p) .err(last_errno()) else .ok(@ptrCast(^mut u8, p));
 };
 
 test alloc "gives zero-filled, writable memory that free releases" {
     let n: usize = 8192uz;
-    let p = match (alloc(n)) { .ok(|q|) => q, .err => nullptr };
+    let p = alloc(n)?;
     defer _ = testing.expect(free(p, n) == .ok);
     testing.expect(@intFromPtr(p) != 0)?;
 
@@ -415,7 +405,7 @@ test alloc "gives zero-filled, writable memory that free releases" {
 pub const free = fn(ptr: ^mut u8, _: usize): R(void) {
     // `MEM_RELEASE` frees the whole original reservation and requires the size argument to be zero
     let ok = VirtualFree(@ptrCast(^mut opaque, ptr), 0uz, MEM_RELEASE);
-    return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
+    return if (ok == 0i32) .err(last_errno()) else .ok;
 };
 
 /// Maximum retry count for `alloc_aligned` when another allocation claims the target range
@@ -434,11 +424,10 @@ pub const alloc_aligned = fn(len: usize, alignment: usize): R(^mut u8) {
         "alignment must be a power of two",
     );
     if (alignment <= allocation_granularity()) return alloc(len);
-    let .{ |probe_len|, |probe_len_overflowed| } = @addWithOverflow(len, alignment);
-    if (probe_len_overflowed) return .err(.ERROR_NOT_ENOUGH_MEMORY);
-    for (0uz..ALIGNED_ALLOC_ATTEMPTS) |_| {
+    let .some(|probe_len|) = len.checked_add(alignment) else return .err(.ERROR_NOT_ENOUGH_MEMORY);
+    for (0..ALIGNED_ALLOC_ATTEMPTS) |_| {
         let probe = VirtualAlloc(nullptr, probe_len, MEM_RESERVE, PAGE_NOACCESS);
-        if (!probe) return .err(@fromBackingInt(GetLastError()));
+        if (!probe) return .err(last_errno());
         let addr = std.mem.align_forward(usize, @intFromPtr(probe), alignment);
         _ = VirtualFree(probe, 0uz, MEM_RELEASE);
         let p = VirtualAlloc(
@@ -464,7 +453,7 @@ pub const shrink = fn(ptr: ^mut u8, old_len: usize, new_len: usize): R(void) {
     @assert(new_len < old_len, "new_len must be less than old_len");
     let tail = @ptrFromInt(^mut opaque, @intFromPtr(ptr) + new_len);
     let ok = VirtualFree(tail, old_len - new_len, MEM_DECOMMIT);
-    return if (ok == 0i32) .err(@fromBackingInt(GetLastError())) else .ok;
+    return if (ok == 0i32) .err(last_errno()) else .ok;
 };
 
 /// Whether every page in `[ptr, ptr + len)` is committed. `ptr` must be page-aligned.
@@ -491,7 +480,7 @@ pub const is_mapped = fn(ptr: ^mut u8, len: usize): bool {
 const std_handle = fn(which: u32): R(Handle) {
     let h = GetStdHandle(which);
     if (h == INVALID_HANDLE_VALUE) {
-        return .err(@fromBackingInt(GetLastError()));
+        return .err(last_errno());
     };
 
     // NULL means "this process has no such stream" (e.g. a GUI subsystem).
@@ -844,7 +833,7 @@ pub const create_thread = fn(start: ThreadStart, arg: ^mut opaque, stack_size: u
     const STACK_SIZE_PARAM_IS_A_RESERVATION: u32 = 0x10000;
     let thread =
         CreateThread(nullptr, stack_size, start, arg, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
-    return if (thread == nullptr) .err(@fromBackingInt(GetLastError())) else .ok(thread);
+    return if (thread == nullptr) .err(last_errno()) else .ok(thread);
 };
 
 /// Blocks until the thread or process handle `h` is signaled (exits).
@@ -945,13 +934,12 @@ pub const status_errno = fn(status: u32): Errno {
 /// A new completion port
 pub const completion_port = fn(): R(Handle) {
     let port = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1);
-    return if (port == nullptr) .err(@fromBackingInt(GetLastError())) else .ok(port);
+    return if (port == nullptr) .err(last_errno()) else .ok(port);
 };
 
 /// Associates `h` with `port` and skips signalling the handle event on completion
 pub const associate = fn(port: Handle, h: Handle): R(void) {
-    if (CreateIoCompletionPort(h, port, 0, 0) == nullptr)
-        return .err(@fromBackingInt(GetLastError()));
+    if (CreateIoCompletionPort(h, port, 0, 0) == nullptr) return .err(last_errno());
     _ = SetFileCompletionNotificationModes(h, FILE_SKIP_SET_EVENT_ON_HANDLE);
     return .ok;
 };
@@ -963,19 +951,18 @@ pub const dequeue = fn(
     timeout_ms: std.Option(u32),
 ): R(usize) {
     let mut removed: u32 = 0;
-    let wait = if (timeout_ms) |t| t else INFINITE;
     if (GetQueuedCompletionStatusEx(
         port,
         entries.ptr,
         @intCast(u32, entries.len),
         ^mut removed,
-        wait,
+        timeout_ms.unwrap_or(INFINITE),
         0,
     ) == 0) {
         let e = GetLastError();
         return if (e == WAIT_TIMEOUT) .ok(0) else .err(@fromBackingInt(e));
     }
-    return .ok(@as(usize, removed));
+    return .ok(removed);
 };
 
 /// Posts a synthetic completion packet (with null `Overlapped`) to wake a thread in `dequeue`.
@@ -1155,7 +1142,7 @@ pub const start_read = fn(h: Handle, buf: []mut u8, overlapped: ^mut Overlapped)
         nullptr,
         @ptrCast(^mut opaque, overlapped),
     ) != 0) return .ok;
-    return pending_or(@fromBackingInt(GetLastError()));
+    return pending_or(last_errno());
 };
 
 /// Starts writing from `buf` to an overlapped file or pipe
@@ -1167,7 +1154,7 @@ pub const start_write = fn(h: Handle, buf: []u8, overlapped: ^mut Overlapped): R
         nullptr,
         @ptrCast(^mut opaque, overlapped),
     ) != 0) return .ok;
-    return pending_or(@fromBackingInt(GetLastError()));
+    return pending_or(last_errno());
 };
 
 /// Atomic counter for generating unique named-pipe names across threads.
@@ -1195,7 +1182,7 @@ pub const pipe = fn(): R([2]Handle) {
         0,
         nullptr,
     );
-    if (reader == INVALID_HANDLE_VALUE) return .err(@fromBackingInt(GetLastError()));
+    if (reader == INVALID_HANDLE_VALUE) return .err(last_errno());
     errdefer _ = CloseHandle(reader);
     let writer = CreateFileW(
         ^name[0],
@@ -1206,7 +1193,7 @@ pub const pipe = fn(): R([2]Handle) {
         FILE_FLAG_OVERLAPPED,
         nullptr,
     );
-    if (writer == INVALID_HANDLE_VALUE) return .err(@fromBackingInt(GetLastError()));
+    if (writer == INVALID_HANDLE_VALUE) return .err(last_errno());
     return .ok(.{ reader, writer });
 };
 

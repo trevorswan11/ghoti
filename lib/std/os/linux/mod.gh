@@ -439,13 +439,13 @@ pub const stderr = fn(): R(Handle) {
 /// Write the contents of `buf` to the file, returning the number of written bytes
 pub const write = fn(h: Handle, buf: []u8): R(usize) {
     let ret = syscall3(NR_WRITE, @intCast(usize, h), @intFromPtr(buf.ptr), buf.len);
-    return if (failed(ret)) .err(to_errno(ret)) else .ok(@as(usize, ret));
+    return if (failed(ret)) .err(to_errno(ret)) else .ok(ret);
 };
 
 /// Read the contents of the file into `buf`, returning the number of read bytes
 pub const read = fn(h: Handle, buf: []mut u8): R(usize) {
     let ret = syscall3(NR_READ, @intCast(usize, h), @intFromPtr(buf.ptr), buf.len);
-    return if (failed(ret)) .err(to_errno(ret)) else .ok(@as(usize, ret));
+    return if (failed(ret)) .err(to_errno(ret)) else .ok(ret);
 };
 
 /// Open the file at the provided path with the desired flags and mode.
@@ -498,20 +498,15 @@ const statx_into = fn(dirfd: usize, path: [:0]u8, flags: usize, out: ^mut Statx)
 /// Metadata for the file or directory at `path` (follows symlinks).
 pub const stat = fn(path: [:0]u8): R(Stat) {
     let mut s: Statx = undefined;
-    return match (statx_into(AT_FDCWD, path, 0uz, ^mut s)) {
-        .ok => .ok(s),
-        .err(|e|) => .err(e),
-    };
+    statx_into(AT_FDCWD, path, 0, ^mut s)?;
+    return .ok(s);
 };
 
 /// Metadata for an already-open file or directory handle.
 pub const fstat = fn(h: Handle): R(Stat) {
     let mut s: Statx = undefined;
-    let empty: [:0]u8 = "";
-    return match (statx_into(@intCast(usize, h), empty, AT_EMPTY_PATH, ^mut s)) {
-        .ok => .ok(s),
-        .err(|e|) => .err(e),
-    };
+    statx_into(@intCast(usize, h), "", AT_EMPTY_PATH, ^mut s)?;
+    return .ok(s);
 };
 
 /// Create a directory at the provided path.
@@ -1072,34 +1067,22 @@ let cached_page_size: std.Atomic(usize) = .new(0);
 pub const page_size = fn(): usize {
     let known = cached_page_size.load(.relaxed);
     if (known != 0) return known;
-    let mut size: usize = 0uz;
-    let res = open("/proc/self/auxv", O_RDONLY, 0u16);
-    if (res == .ok) {
-        let h = match (res) { .ok(|fd|) => fd, .err => -1 };
+    let mut size: usize = 0;
+    if (open("/proc/self/auxv", O_RDONLY, 0)) |h| {
         defer _ = close(h);
 
         let mut entry: [2]u64 = undefined;
-        let entry_bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut entry), 16uz);
-        loop {
-            let r = read(h, entry_bytes);
-            if (r != .ok) {
-                break;
-            };
-            let bytes_read = match (r) { .ok(|n|) => n, .err => 0uz };
-            if (bytes_read < 16uz) {
-                break;
-            };
-            if (entry[0] == 0u64) { // AT_NULL
-                break;
-            };
+        let entry_bytes = @sliceFromPtr(@ptrCast(^mut u8, ^mut entry), 16);
+        while (read(h, entry_bytes) == .ok(16)) {
+            if (entry[0] == 0) break; // AT_NULL
             if (entry[0] == AT_PAGESZ) {
-                size = @intCast(usize, entry[1]);
+                size = @intCast(entry[1]);
                 break;
-            };
-        };
-    };
+            }
+        }
+    }
 
-    if (size == 0uz) size = 4096uz;
+    if (size == 0) size = 4096;
     cached_page_size.store(size, .relaxed);
     return size;
 };

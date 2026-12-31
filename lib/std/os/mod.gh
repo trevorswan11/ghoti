@@ -53,12 +53,11 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
         let mut big: [4096]u8 = @splat(0);
         testing.expect_equal(random_bytes(big[..]), .ok)?;
         // Every byte of a 512-byte window staying zero would be a 2^-4096 event
-        for (0uz..8uz) |w| {
-            let mut any = false;
-            for (big[w * 512uz..(w + 1uz) * 512uz]) |byte| {
-                if (byte != 0) any = true;
-            }
-            testing.expect(any, "a window was left unwritten")?;
+        for (std.mem.chunks(u8, big[..], 512)) |window| {
+            testing.expect(
+                std.mem.contains(u8, .not_any, window, "\0"),
+                "a window was left unwritten",
+            )?;
         }
         let mut none: [0]u8 = undefined;
         testing.expect_equal(random_bytes(none[..]), .ok)?;
@@ -131,8 +130,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
 
         // mmap results are page-aligned, so aligning skips at most this much.
         let slack = alignment - ps;
-        let .{ |map_len|, |map_len_overflowed| } = @addWithOverflow(page_len, slack);
-        if (map_len_overflowed) return .err(.ENOMEM);
+        let .some(|map_len|) = page_len.checked_add(slack) else return .err(.ENOMEM);
         let base = backend.alloc(map_len)?;
 
         let base_addr = @intFromPtr(base);
@@ -141,7 +139,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
 
         const unmap_slack = fn(ptr: ^mut u8, length: usize): void {
             if (backend.free(ptr, length) == .err) {
-                @panic("os.alloc_aligned: munmap of alignment slack failed");
+                @panic("munmap of alignment slack failed");
             }
         };
 
@@ -213,7 +211,7 @@ pub const HAS_BACKEND = @cfgValue(os == .macos or os == .windows or
     test "threadlocal storage starts from its initial values" {
         tls_counter += 1;
         testing.expect_equal(tls_counter, 42)?;
-        testing.expect(std.mem.eql(u32, tls_zeroed[..], @splat(@TypeOf(tls_zeroed), 0)[..]))?;
+        testing.expect_equal(tls_zeroed, @splat(0))?;
         tls_zeroed[2] = 7;
         testing.expect_equal(tls_zeroed[2], 7)?;
         testing.expect_equal(tls_aligned, 9)?;

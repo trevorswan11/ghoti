@@ -4,8 +4,7 @@ import std;
 
 const Loop = std.async.Loop;
 const Error = std.io.Error;
-const Option = std.Option;
-const Result = std.Result;
+const .{ .|Option|, .|Result| } = std;
 
 /// An IPv4 address and port
 pub const Ipv4 = struct {
@@ -268,10 +267,7 @@ pub const Address = union(enum) {
                         // Connect completes once writable; `SO_ERROR` reports the result.
                         ev.ready_for(fd, .write).await?;
                         let failed = sys.getsockopt(fd, sys.SOL_SOCKET, sys.SO_ERROR)?;
-                        if (failed != 0) return .err(.from(@fromBackingInt(@intCast(
-                            i32,
-                            failed,
-                        ))));
+                        if (failed != 0) return .err(.from(@fromBackingInt(@intCast(failed))));
                     },
                     .err(|e|) => return .err(.from(e)),
                 }
@@ -646,7 +642,7 @@ pub const Address = union(enum) {
     /// Error set for the echo test, including task allocation failures and failed checks
     @[testing] const EchoError = Error || std.mem.AllocError || testing.Failure;
 
-    @[testing] const echo_client = async fn(ev: &Loop): Result(bool, EchoError) {
+    @[testing] const echo_client = async fn(ev: &Loop): Result(void, EchoError) {
         let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
         let addr = listener.local_address()?;
         testing.expect_not_equal(addr.port(), 0)?;
@@ -658,8 +654,9 @@ pub const Address = union(enum) {
         client.shutdown_write()?;
         let mut got: [64]u8 = undefined;
         let len = client.read_all(got[..]).await?;
-        let echoed = move server.await?;
-        return .ok(echoed == 9 and std.mem.eql(u8, got[..len], "ping pong"));
+        testing.expect_equal(server.await?, 9)?;
+        testing.expect_equal(got[..len], "ping pong")?;
+        return .ok;
     };
 
     /// Accepts `n` connections through `incoming` and counts the lines each sends
@@ -732,7 +729,7 @@ pub const Address = union(enum) {
 
     test TcpStream "echoes over loopback" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        testing.expect(ev.run(echo_client(&mut ev))??)?;
+        ev.run(echo_client(&mut ev))??;
     }
 
     @[testing] const refused = async fn(ev: &Loop): Result(void, Error) {
@@ -750,7 +747,7 @@ pub const Address = union(enum) {
     }
 
     /// Verifies that a timed-out read leaves `buf` intact and a later read receives late data
-    @[testing] const cancelled_read = async fn(ev: &Loop): Result(bool, Error || testing.Failure) {
+    @[testing] const cancelled_read = async fn(ev: &Loop): Result(void, Error || testing.Failure) {
         let mut listener = TcpListener.bind(ev, Address.localhost(0))?;
         let addr = listener.local_address()?;
         let mut client = TcpStream.connect(ev, addr).await?;
@@ -764,31 +761,30 @@ pub const Address = union(enum) {
         std.async.sleep(ev, std.time.Duration.from_millis(5)).await;
         // Confirm the cancelled read did not modify `buf`.
         testing.expect_equal(buf[0], 0xaa)?;
-        let .some(|n|) = client.read(buf[..]).await? else return .ok(false);
-        return .ok(n == 4 and std.mem.eql(u8, buf[..4], "late"));
+        testing.expect_equal(client.read(buf[..]).await?, .some(4))?;
+        testing.expect_equal(buf[..4], "late")?;
+        return .ok;
     };
 
     test TcpStream "a read cancelled by a timeout leaves its buffer, and a later read gets the data" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        testing.expect(ev.run(cancelled_read(&mut ev))??)?;
+        ev.run(cancelled_read(&mut ev))??;
     }
 
-    @[testing] const udp_round = async fn(ev: &Loop): Result(bool, Error) {
+    @[testing] const udp_round = async fn(ev: &Loop): Result(void, Error || testing.Failure) {
         let mut a = UdpSocket.bind(ev, Address.localhost(0))?;
         let mut b = UdpSocket.bind(ev, Address.localhost(0))?;
         let to = b.local_address()?;
         _ = a.send_to("datagram", to).await?;
         let mut buf: [32]u8 = undefined;
         let got = b.recv_from(buf[..]).await?;
-        let from = a.local_address()?;
-        return .ok(
-            got.len == 8 and std.mem.eql(u8, buf[..8], "datagram") and
-                got.from.port() == from.port(),
-        );
+        testing.expect_equal(buf[..got.len], "datagram")?;
+        testing.expect_equal(got.from.port(), a.local_address()?.port())?;
+        return .ok;
     };
 
     test UdpSocket "sends a datagram over loopback" {
         let mut ev = Loop.init(std.testing.allocator)?;
-        testing.expect(ev.run(udp_round(&mut ev))??)?;
+        ev.run(udp_round(&mut ev))??;
     }
 }

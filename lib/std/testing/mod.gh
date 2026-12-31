@@ -176,8 +176,8 @@ test expect_some "gives what the option holds" {
 
 /// Asserts that `option` is `.none`, printing the held value otherwise.
 @[track_caller, testing] pub const expect_none = fn(option: auto): Check {
-    let .some(|value|) = option else return .ok;
-    if (opens_report("expect_none failed: found .some")) show("held:    ", value);
+    let .some(|value|) = move option else return .ok;
+    if (opens_report("expect_none failed: found .some")) show("held:    ", move value);
     return .err(failed());
 };
 
@@ -193,7 +193,7 @@ test expect_none {
 pub const expect_ok = fn(result: auto): std.Result(Held(@TypeOf(result), 0), Failure) {
     match (move result) {
         .ok(|value|) => return .ok(move value),
-        .err(|e|) => if (opens_report("expect_ok failed: found .err")) show("error:   ", e),
+        .err(|e|) => if (opens_report("expect_ok failed: found .err")) show("error:   ", move e),
     }
     return .err(failed());
 };
@@ -210,7 +210,8 @@ test expect_ok "gives the value" {
 pub const expect_err = fn(result: auto): std.Result(Held(@TypeOf(result), 1), Failure) {
     match (move result) {
         .err(|e|) => return .ok(move e),
-        .ok(|value|) => if (opens_report("expect_err failed: found .ok")) show("value:   ", value),
+        .ok(|value|) => if (opens_report("expect_err failed: found .ok"))
+            show("value:   ", move value),
     }
     return .err(failed());
 };
@@ -234,6 +235,15 @@ test expect_err "hands over what a move-only result holds, as `expect_ok` and `e
     let kept: std.Option(Ticket) = .some(.{ .number = 5 });
     let found = expect_some(move kept)?;
     expect_equal(found.number, 5)?;
+}
+
+test expect_err "takes a result whose value is move-only, as `expect_ok` and `expect_none` do" {
+    let refused: std.Result(Ticket, u32) = .err(6);
+    expect_equal(expect_err(move refused)?, 6)?;
+    let granted: std.Result(u32, Ticket) = .ok(7);
+    expect_equal(expect_ok(move granted)?, 7)?;
+    let gone: std.Option(Ticket) = .none;
+    expect_none(move gone)?;
 }
 
 /// Asserts that slice `haystack` contains `needle`.
@@ -327,7 +337,7 @@ const show = fn(comptime label: []u8, value: auto): void {
     const T = @TypeOf(value);
     @cfg (std.os.HAS_BACKEND) {
         if comptime (std.fmt.supports_debug(T)) {
-            report_line("    " ++ label ++ " {:?}", value);
+            report_line("    " ++ label ++ " {:?}", &value);
         } else {
             report_line(
                 "    " ++ label ++ " a '{}', which has no std.fmt.Debug impl to print it",
@@ -495,8 +505,8 @@ extern const __ghoti_test_take_skipped: fn(): bool;
             begin_failure();
             std.io.eprintln("  std.testing.allocator caught {} misuse(s):", misuses)!;
             let shown = @min(misuses, MAX_MISUSE_REPORTS);
-            for (0uz..shown) |i| {
-                print_misuse(misuse_reports[i]);
+            for (misuse_reports[..shown]) |misuse| {
+                print_misuse(misuse);
             }
             if (misuses > shown) {
                 std.io.eprintln("    ... and {} more", misuses - shown)!;
@@ -608,7 +618,7 @@ extern const __ghoti_test_take_skipped: fn(): bool;
     const report = fn(label: []u8, msg: []u8, loc: std.SourceLocation): void {
         let msg_hash = std.hash.Wyhash.hash(0, msg);
         if (loc.line == last_line and loc.column == last_column and msg_hash == last_msg and
-            std.mem.eql(u8, loc.file, last_file)) {
+            loc.file == last_file) {
             repeats += 1;
             return;
         }
@@ -629,20 +639,15 @@ extern const __ghoti_test_take_skipped: fn(): bool;
 
     /// Prints `    at file:line:column`, omitting compiler-generated test function names.
     const print_location = fn(loc: std.SourceLocation): void {
-        let named = match (loc.function) {
-            .some(|function|) => !std.mem.starts_with(u8, function, "__ghoti_test_fn"),
-            .none => false,
-        };
-        if (named) {
-            report_line(
+        match (loc.function) {
+            .some(|name|) if !std.mem.starts_with(u8, name, "__ghoti_test_fn") => report_line(
                 "    at {}:{}:{} in {}",
                 loc.file,
                 loc.line,
                 loc.column,
-                loc.function.unwrap(),
-            );
-        } else {
-            report_line("    at {}:{}:{}", loc.file, loc.line, loc.column);
+                name,
+            ),
+            _ => report_line("    at {}:{}:{}", loc.file, loc.line, loc.column),
         }
     };
 
@@ -732,8 +737,8 @@ extern const __ghoti_test_take_skipped: fn(): bool;
             buf[..],
             fn(): Check {
                 let mut a: [40]u32 = @splat(0);
-                for (0uz..40uz) |i| {
-                    a[i] = @intCast(u32, i);
+                for (&mut a, 0..) |&mut x, i| {
+                    x = @intCast(i);
                 }
                 let mut b = a;
                 b[30] = 99;

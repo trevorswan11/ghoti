@@ -29,7 +29,7 @@ pub const Error = enum : i32 {
 @cfg (std.os.HAS_BACKEND) {
     impl std.From(std.os.Errno) for Error {
         pub const from = fn(errno: std.os.Errno): Error {
-            @cfg (os == .macos) {
+            @cfg (os == .macos or os == .linux) {
                 return match (errno) {
                     .ENOENT => .not_found,
                     .EACCES, .EPERM, .EROFS => .access_denied,
@@ -93,30 +93,6 @@ pub const Error = enum : i32 {
                     => .no_route,
                     .WSAEWOULDBLOCK, .WSAEINPROGRESS => .would_block,
                     .WSAEINTR => .interrupted,
-                    _ => .unexpected,
-                };
-            } else @cfg (os == .linux) {
-                return match (errno) {
-                    .ENOENT => .not_found,
-                    .EACCES, .EPERM, .EROFS => .access_denied,
-                    .EEXIST => .already_exists,
-                    .EPIPE => .broken_pipe,
-                    .EAGAIN, .EINPROGRESS => .would_block,
-                    .EINTR => .interrupted,
-                    .EISDIR => .is_directory,
-                    .ENOTDIR => .not_a_directory,
-                    .EBADF => .bad_fd,
-                    .ENOSPC, .EDQUOT, .EFBIG, .ENOMEM => .no_space,
-                    .EINVAL, .ESPIPE, .ENAMETOOLONG, .EFAULT => .invalid_input,
-                    .EIO => .input_output,
-                    .ECONNREFUSED => .connection_refused,
-                    .ECONNRESET => .connection_reset,
-                    .ECONNABORTED => .connection_aborted,
-                    .EADDRINUSE => .address_in_use,
-                    .EADDRNOTAVAIL => .address_not_available,
-                    .ENOTCONN => .not_connected,
-                    .ETIMEDOUT => .timed_out,
-                    .EHOSTUNREACH, .ENETUNREACH => .no_route,
                     _ => .unexpected,
                 };
             } else {
