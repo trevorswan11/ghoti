@@ -59,4 +59,33 @@ TEST_CASE("A const can't hold the address of a runtime local, and offers `let`")
     CHECK(fixes[0].edits[0].span.start.column == 4);
 }
 
+TEST_CASE("What is borrowed of a local const outlives the function that declares it") {
+    CHECK(helpers::compile_and_run(R"(
+        const smash = fn(k: i32): i32 {
+            let mut a: [64]i32 = @splat(k);
+            a[3] = k;
+            return a[5];
+        };
+        const Pt = struct { x: i32, ys: [2]i32, pub const last = fn(&self): &i32 { return &self.ys[1]; }; };
+        const part = fn(n: usize): []i32 { const xs = [_]i32{ 7, 8, 9 }; return xs[..n]; };
+        const whole = fn(): []i32 { const xs = [_]i32{ 7, 8, 9 }; return xs[..]; };
+        const one = fn(n: usize): &i32 { const xs = [_]i32{ 7, 8, 9 }; return &xs[n]; };
+        const held = fn(): &i32 { const p: Pt = .{ .x = 1, .ys = .{ 4, 20 } }; return p.last(); };
+        const captured = fn(n: usize): []i32 {
+            const xs = [_]i32{ 7, 8, 9 };
+            let g = fn(m: usize): []i32 { return xs[..m]; };
+            return g(n);
+        };
+        pub const main = fn(): i32 {
+            let a = part(2);
+            let b = whole();
+            let c = one(1);
+            let d = held();
+            let e = captured(3);
+            _ = smash(1);
+            return a[1] + b[2] + *c + *d + e[2];
+        };
+    )") == 54);
+}
+
 } // namespace ghoti::tests

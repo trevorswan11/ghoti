@@ -308,7 +308,8 @@ auto comp::bounded_bodies::check_method(const operand& method, bool judged) -> v
 }
 
 auto comp::bounded_bodies::analyze_scratch(instance& fn) -> void {
-    if (fn.analyzed) { return; }
+    // A method these types don't have holds nothing to judge
+    if (fn.analyzed || fn.unmet) { return; }
     fn.queued   = true;
     fn.analyzed = true;
     gir::module_t scratch{*fn.owner->source, c_.arena_, c_.constants()};
@@ -640,7 +641,11 @@ auto bounded_bodies::call_stand_in(const operand&             object,
     stdx::option<nominal&> iface;
     stdx::option<inst_id>  func;
     stdx::option<inst_id>  closure;
-    for (const auto bound : info->bounds) {
+    auto                   providers{info->bounds};
+    std::ranges::copy(
+        TRY(comp::impls{a_.comp_}.given_by_bounds(a_.u_, stand_in, info->bounds, name)),
+        std::back_inserter(providers));
+    for (const auto bound : providers) {
         // `I.f(x)` takes `f` from `I` alone
         if (through && bound.get() != &*through) { continue; }
         const auto n{a_.comp_.nominal_of(*bound)};

@@ -1278,46 +1278,17 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     // A `where` clause holds for these arguments, or the call is reported where it's made
     if (const auto wheres{func_where(m, g.func)}; !wheres.empty() && !placeholder_args_) {
         const auto failed{TRY(where{sig}.failed_where_item(wheres))};
-        const bool given{failed && failed->subject && comp_.reading_requirements() &&
-                         comp::bounded_bodies{comp_}.stand_in_within(*failed->subject)};
-        if (failed && !given) {
-            // Inside a check, a stand-in falling short is the checked body's to answer for
-            const auto stand_in{failed->subject && comp_.checking_bounds()
-                                    ? comp::bounded_bodies{comp_}.stand_in_within(*failed->subject)
-                                    : stdx::none};
-            if (stand_in) {
-                const auto info{comp::bounded_bodies{comp_}.stand_in_of(*stand_in)};
-                if (!info || info->dependent) { return stdx::err{stop::POISON}; }
-                return bounded_bodies{*this}.exceeds_bounds(
-                    *stand_in,
-                    fmt::format("'{}' passes '{}' to '{}', which requires {}",
-                                info->generic,
-                                comp_.ctx().type_display_name(*failed->subject),
-                                g.name,
-                                failed->item),
-                    src);
-            }
-            std::string note{"required by this bound"};
-            if (failed->close) { note = fmt::format("{}; {}", note, *failed->close); }
-            // A default helper calls for whoever left the defaults off, where the call is written
-            const bool                   stands_in{fn_ && fn_->made_at && is_default_helper(*fn_)};
-            const auto&                  written{stands_in ? *fn_->made_at->u : u_};
+        if (failed && !where{*this}.is_given(*failed)) {
             std::vector<diagnostic_note> notes;
-            notes.emplace_back(comp_.located_note(*g.owner, failed->at, std::move(note)));
             for (const auto& defaulted : defaulted_types_ | std::views::drop(defaulted_before)) {
                 notes.emplace_back(defaulted.note);
             }
-            return comp_.report_noted(
-                written,
-                stands_in ? fn_->made_at->src : src,
-                sema::error::UNMET_BOUND,
-                failed->says.empty()
-                    ? fmt::format("'{}' requires {}",
-                                  g.name.contains('#') ? called_name(g) : std::string{g.name},
-                                  failed->item)
-                    : failed->says,
-                std::move(notes),
-                {});
+            return where{*this}.report_unmet(*failed,
+                                             g.name.contains('#') ? called_name(g)
+                                                                  : std::string{g.name},
+                                             *g.owner,
+                                             src,
+                                             std::move(notes));
         }
         // What the return type names by a bounded parameter comes from its bound, as in the body
         const bool made{comp_.has_instance(binding.key)};
@@ -1968,7 +1939,11 @@ auto analyzer::callable_mismatch(const types::type& pattern, const operand& arg)
     }};
     for (usize i{0}; i < want->params.size(); ++i) {
         const auto& have_t{*have->params[i + skip]};
-        if (!matches(*want->params[i], have_t)) {
+        // The call reads a reference to a reference where the function takes a plain one
+        const auto held{types::pointee_of(*want->params[i])};
+        const bool reads{held && held->get_kind() == types::type_kind::REFERENCE &&
+                         have_t.is_constant() && matches(*held, have_t)};
+        if (!reads && !matches(*want->params[i], have_t)) {
             return fmt::format("parameter {} is '{}', not '{}'",
                                i + 1,
                                ctx.type_display_name(have_t),

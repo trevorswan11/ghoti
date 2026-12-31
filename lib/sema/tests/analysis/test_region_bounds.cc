@@ -288,4 +288,35 @@ const N = struct { n: i32, pub const build = fn(self, comptime C: type, a: Alloc
                 "{ let x: i32 = 1; o = n.build(Owner, .{ .at = &x }); } see(&o);") == 1);
 }
 
+TEST_CASE("An item of a type parameter borrows what the parameter does, not who gives it") {
+    constexpr std::string_view STEPS{R"(
+const Step = interface { Item: type; pub const step = fn(&mut self): @This().Item; };
+const Refs = struct<'r> { all: []'r i32 };
+impl<'r> Step for Refs<'r> { const Item = &'r i32; pub const step = fn(&mut self): &'r i32 { return &self.all[0]; }; }
+const Around = fn(comptime I: type): type { return struct { inner: I,
+    pub const go = fn(&mut self): I.Item { return self.inner.step(); };
+}; };
+pub const good = fn(xs: []i32): i32 {
+    let r = blk: { let mut a: Around(Refs) = .{ .inner = .{ .all = xs } }; break :blk a.go(); };
+    return *r;
+};
+)"};
+    const auto                 found{[&](std::string_view more) {
+        mod::memory_loader loader;
+        loader.add(helpers::TEST_FILENAME, fmt::format("{}{}", STEPS, more));
+        return helpers::diagnostics_of(loader, helpers::TEST_FILENAME, {}, {}).errors.size();
+    }};
+    CHECK(found("") == 0);
+    CHECK(found(R"(
+pub const bad = fn(): i32 {
+    let r = blk: {
+        let xs: [2]i32 = .{ 1, 2 };
+        let mut a: Around(Refs) = .{ .inner = .{ .all = xs[..] } };
+        break :blk a.go();
+    };
+    return *r;
+};
+)") == 1);
+}
+
 } // namespace ghoti::tests

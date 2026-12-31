@@ -721,7 +721,30 @@ auto compilation::declare_function(const unit&           u,
         param_types.emplace_back(&type);
     }
 
-    auto&                         written_return{*TRY(sig.signature_type(ret, src))};
+    auto bounds{member.bounds};
+
+    // With no parameter to bind, a `where` clause is checked once, where the function is
+    stdx::option<where_failure> unmet;
+    if (const auto wheres{func_where(m, func)}; !wheres.empty()) {
+        // A method made for one of many types may not hold for this one, where nothing may use it
+        const bool made{member.on_use || !member.symbol_prefix.empty() || !member.symbol.empty() ||
+                        !member.captures.empty()};
+        unmet = TRY(where{sig}.failed_where_item(wheres));
+        if (unmet && !made) {
+            return report(u,
+                          unmet->at,
+                          sema::error::UNMET_BOUND,
+                          unmet->says.empty() ? fmt::format("'{}' requires {}, which doesn't hold",
+                                                            m.string(d.name),
+                                                            unmet->item)
+                                              : unmet->says);
+        }
+        if (!unmet) { bounds = bounds_within(bounds, TRY(where{sig}.held_bounds(wheres))); }
+    }
+
+    // One with no use may ask of its types what they don't have, in its result too
+    auto& written_return{unmet ? ctx_.get_builtin_resolved_type(types::type_kind::VOID_)
+                               : *TRY(sig.signature_type(ret, src))};
     stdx::option<generator_info&> gen;
     if (generator || async_fn) {
         const auto kind{generator && async_fn ? frame_kind::STREAM
@@ -733,25 +756,9 @@ auto compilation::declare_function(const unit&           u,
     auto& return_type{gen ? *gen->type : written_return};
     TRY(type_checks{sig}.check_return(return_type, src));
 
-    auto bounds{member.bounds};
-
-    // With no parameter to bind, a `where` clause is checked once, where the function is
-    if (const auto wheres{func_where(m, func)}; !wheres.empty()) {
-        if (const auto failed{TRY(where{sig}.failed_where_item(wheres))}) {
-            return report(u,
-                          failed->at,
-                          sema::error::UNMET_BOUND,
-                          failed->says.empty() ? fmt::format("'{}' requires {}, which doesn't hold",
-                                                             m.string(d.name),
-                                                             failed->item)
-                                               : failed->says);
-        }
-        bounds = bounds_within(bounds, TRY(where{sig}.held_bounds(wheres)));
-    }
-
     // An `errdefer` runs on a failure, which only a `Rewrappable` result can carry and only an
     // `Unwrappable` one can be tested for
-    if ((fn_flags & flags::HAS_ERRDEFER) != 0 && !written_return.is_generic_value() &&
+    if (!unmet && (fn_flags & flags::HAS_ERRDEFER) != 0 && !written_return.is_generic_value() &&
         written_return.get_kind() != types::type_kind::AUTO) {
         using opt_view = stdx::option<std::string_view>;
         const auto missing{
@@ -854,9 +861,10 @@ auto compilation::declare_function(const unit&           u,
         .bounds        = bounds,
         .attributes    = folded,
         .generator     = gen,
+        .unmet         = std::move(unmet),
     }))};
     if (gen) { comp::generators{*this}.settle_on_demand(fn); }
-    if (!member.on_use) { request_body(fn); }
+    if (!member.on_use && !fn.unmet) { request_body(fn); }
     return function_ref{&fn};
 }
 

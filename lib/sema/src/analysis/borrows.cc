@@ -1589,6 +1589,8 @@ class borrow_check {
     // A function that ends borrows of what its own argument holds has to say so
     auto check_marked(inst_id at, const lent_place& p, ending_kind why) -> void {
         if (!sig_) { return; }
+        // An impl for many types can't say it of only some, so its callers go by its body
+        const bool for_many{a_.fn_ && is_impl_for_many(*a_.fn_)};
         for (const auto& base : p.bases) {
             const auto param{params_.find(base.root)};
             if (base.foreign || base.path.empty() || param == params_.end()) { continue; }
@@ -1598,7 +1600,12 @@ class borrow_check {
                             (!given.type->is_constant() &&
                              (given.type->get_kind() == types::type_kind::REFERENCE ||
                               given.type->get_kind() == types::type_kind::SLICE))};
-            if (!lent || given.ends_contents || !unmarked_.insert(base.root).second) { continue; }
+            if (!lent || given.ends_contents) { continue; }
+            if (for_many) {
+                note_once(own_borrows_.unmarked, static_cast<u32>(param->second));
+                continue;
+            }
+            if (!unmarked_.insert(base.root).second) { continue; }
             const auto name{a_.record(base.root).str_field()};
             a_.comp_.report_borrow(
                 a_.u_,
@@ -1613,6 +1620,11 @@ class borrow_check {
                 {},
                 marking_fixes(base.root));
         }
+    }
+
+    // Whether `fn` meets its interface for more types than one, each by an instance of its own
+    [[nodiscard]] static auto is_impl_for_many(const instance& fn) -> bool {
+        return fn.impl && fn.impl->interface && !fn.impl->params.empty();
     }
 
     [[nodiscard]] auto marks_method(inst_id param) const -> bool {
@@ -4672,8 +4684,16 @@ class borrow_check {
 
         // Giving a union a new value leaves nothing for a borrow of its payload to see
         if (!p->raw) {
+            // What is written through a borrow of the payload is the payload, not the union
+            const auto inside{[&](const loan& l) {
+                return std::ranges::any_of(p->via, [&](const loan_set& by) {
+                    return std::ranges::any_of(
+                        by, [&](u32 id) { return loans_[id].payload == l.payload; });
+                });
+            }};
             end_loans({ending_kind::REPLACED, at}, [&](const loan& l) {
-                return l.payload && std::ranges::any_of(p->bases, [&](const place_base& base) {
+                return l.payload && !inside(l) &&
+                       std::ranges::any_of(p->bases, [&](const place_base& base) {
                            return base.root == l.of.root && base.path.size() <= *l.payload &&
                                   lies_in(l.of.path, base.path);
                        });
@@ -5285,6 +5305,19 @@ class borrow_check {
         bool             packed{false};
     };
 
+    // What the function called at `inst` holds, which may be a field of `callee`
+    [[nodiscard]] auto callee_loans(inst_id inst, ref callee, bool in_field) -> slot_loans {
+        if (in_field) {
+            auto rec{a_.record(inst)};
+            rec.skip_ref();
+            const auto name{rec.str_field()};
+            auto       base{place_of(callee)};
+            const auto at{base ? field_of(std::move(*base), name) : stdx::none};
+            if (at && !at->raw && !types::pointee_of(*at->type)) { return loans_at(*at); }
+        }
+        return loans_of(callee);
+    }
+
     // Whether the operator of the compound assignment that `store` ends has changed its left side
     [[nodiscard]] auto is_done_in_place(inst_id store) const -> bool {
         const auto made{as_inst(mod_.data_of(store).bin.rhs)};
@@ -5484,7 +5517,7 @@ class borrow_check {
             }
         }
         if (sig && !packed && args.size() == sig->params.size()) {
-            end_marked(inst, *sig, args, fn && fn->generator);
+            end_marked(inst, *sig, args, called);
         }
 
         const auto own{as_inst(callee)};
@@ -5516,7 +5549,7 @@ class borrow_check {
                 }
                 return;
             }
-            loan_set all{all_of(loans_of(callee))};
+            loan_set all{all_of(callee_loans(inst, callee, method && !has_receiver))};
             for (usize i{0}; i < args.size(); ++i) {
                 const auto at{i < skipped ? stdx::none : stdx::option<ref>{written[i - skipped]}};
                 if (const auto given{at ? type_of(*at) : stdx::none}) {
@@ -6505,9 +6538,16 @@ class borrow_check {
     auto end_marked(inst_id                        inst,
                     const comp::signature_regions& sig,
                     const std::vector<argument>&   args,
-                    bool                           makes_future) -> void {
+                    stdx::option<instance&>        called) -> void {
+        const bool makes_future{called && called->generator};
+        // What an impl for many types ends is known by its body, or not until that is read
+        const bool asks{called && is_impl_for_many(*called)};
+        const auto by_body{asks && a_.comp_.settle_body(*called)
+                               ? a_.comp_.borrows_of(*called).materialize()
+                               : stdx::none};
         for (usize i{0}; i < args.size(); ++i) {
-            if (!sig.params[i].ends_contents) { continue; }
+            const bool unmarked{by_body && std::ranges::contains(by_body->unmarked, i)};
+            if (!sig.params[i].ends_contents && !unmarked) { continue; }
             const auto& type{sig.params[i].type};
             // A handle taken by value was waited for, which `take_back` sees to
             const bool handle{type && !types::pointee_of(*type) &&
@@ -6551,7 +6591,7 @@ class borrow_check {
                 for (const auto id : args[i].loans.front()) { later_.insert(id); }
                 continue;
             }
-            invalidate(inst, p, ending_kind::INVALIDATED, sig.params[i].invalidates);
+            invalidate(inst, p, ending_kind::INVALIDATED, sig.params[i].invalidates || unmarked);
             // The call was given what it ends itself
             for (usize k{0}; k < args.size(); ++k) {
                 if (k != i) { use(inst, args[k].loans); }

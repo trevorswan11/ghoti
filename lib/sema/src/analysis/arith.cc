@@ -129,8 +129,8 @@ constexpr u64 MAX_COMPTIME_INT_BITS{u64{1} << 24};
                          types::is_same_unqualified(lhs, rhs)};
     switch (cls) {
     case op_class::ARITHMETIC: return numeric;
-    // An enum orders by its values, as its comparison interfaces say
-    case op_class::ORDERING:   return numeric || same_enum;
+    // An enum orders by its values and `false` comes before `true`, as their interfaces say
+    case op_class::ORDERING:   return numeric || (is_bool(lhs) && is_bool(rhs)) || same_enum;
     case op_class::BITWISE:
     case op_class::SHIFT:      return is_int_like(lhs) && is_int_like(rhs);
     case op_class::EQUALITY:   return numeric || (is_bool(lhs) && is_bool(rhs)) || same_enum;
@@ -984,6 +984,10 @@ auto arith::fold_binary(const binary_info& info,
         case instruction_kind::XOR:
         case instruction_kind::NE:  return operand{pool.intern(*lb != *rb, bool_type)};
         case instruction_kind::EQ:  return operand{pool.intern(*lb == *rb, bool_type)};
+        case instruction_kind::LT:  return operand{pool.intern(*lb < *rb, bool_type)};
+        case instruction_kind::LE:  return operand{pool.intern(*lb <= *rb, bool_type)};
+        case instruction_kind::GT:  return operand{pool.intern(*lb > *rb, bool_type)};
+        case instruction_kind::GE:  return operand{pool.intern(*lb >= *rb, bool_type)};
         default:                    return stdx::none;
         }
     }

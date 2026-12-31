@@ -925,6 +925,8 @@ impl(T: type, R: type) std.Iterator for Iter(T, R) {
     const Item = R;
 }
 
+impl(T: type, R: type) std.ExactIterator for Iter(T, R) {}
+
 /// Iterator that removes and returns every element of a `HashTable`, from `HashTable.drain`.
 pub const Drain = fn<'t>(comptime T: type): type {
     return struct {
@@ -952,3 +954,5 @@ pub const Drain = fn<'t>(comptime T: type): type {
 impl(T: type) std.Iterator for Drain(T) {
     const Item = T;
 }
+
+impl(T: type) std.ExactIterator for Drain(T) {}

@@ -44,6 +44,7 @@
 #include "types/kinds.hh"
 #include "types/type.hh"
 #include "unwrap.hh"
+#include "where.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -165,6 +166,7 @@ auto comp::dyn::vtable_for(impl_instance& applied) -> result<std::string_view> {
         }
 
         TRY(comp::entry{c_}.reject_tracked_value(*fn->fn, impl_unit, at_impl));
+        TRY(where{measures}.require_met(*fn->fn, at_impl));
         c_.request_body(*fn->fn);
         vtable.slots.emplace_back(fn->fn->symbol);
     }

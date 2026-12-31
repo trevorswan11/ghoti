@@ -57,6 +57,7 @@
 #include "types/kinds.hh"
 #include "types/type.hh"
 #include "vectors.hh"
+#include "where.hh"
 
 namespace ghoti::sema::analysis {
 
@@ -953,6 +954,7 @@ auto calls::call_with(instance&            target,
                       std::vector<operand> args,
                       const source&        src,
                       bool                 through_member) -> result<operand> {
+    TRY(where{a_}.require_met(target, src));
     const auto env{std::exchange(a_.call_env_, stdx::none)};
     // A method's receiver comes before what the call lists, which is numbered from its own first
     const usize receiver{std::exchange(a_.receiver_first_, false) ? 1U : 0U};

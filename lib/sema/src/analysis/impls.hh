@@ -52,6 +52,12 @@ class impls {
     auto check_own_derives(types::type& target) -> void;
     // The generic `I.f` is as a value, one per interface method
     [[nodiscard]] auto interface_dispatcher(nominal& iface, std::string_view name) -> generic_fn&;
+    // The interfaces with a `name` that blanket impls give `subject` for having `bounds` alone
+    [[nodiscard]] auto given_by_bounds(const unit&                                  user,
+                                       types::type&                                 subject,
+                                       gsl::span<const gsl::not_null<types::type*>> bounds,
+                                       std::string_view                             name)
+        -> result<std::vector<gsl::not_null<types::type*>>>;
     // `impls_naming` for a member read in `user`: only its program's, before the prelude's for all
     [[nodiscard]] auto impls_seen_from(const unit& user, types::type& target, std::string_view name)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;

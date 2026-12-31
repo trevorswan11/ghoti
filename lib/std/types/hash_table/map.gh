@@ -1429,6 +1429,8 @@ impl(K: type, V: type, R: type) std.Iterator for Iter(K, V, R) {
     const Item = struct { &K, ValueRef(R, V) };
 }
 
+impl(K: type, V: type, R: type) std.ExactIterator for Iter(K, V, R) {}
+
 // `Iter` in the impl is the impl's own
 const MapIter = Iter;
 
@@ -1461,6 +1463,8 @@ impl(K: type, V: type) std.Iterator for Keys(K, V) {
     const Item = &K;
 }
 
+impl(K: type, V: type) std.ExactIterator for Keys(K, V) {}
+
 /// Iterator over every value of a `HashMap`, from `HashMap.values`.
 pub const Values = fn<'m>(
     comptime K: type,
@@ -1490,6 +1494,8 @@ impl(K: type, V: type, R: type) std.Iterator for Values(K, V, R) {
     const Item = ValueRef(R, V);
 }
 
+impl(K: type, V: type, R: type) std.ExactIterator for Values(K, V, R) {}
+
 /// Iterator that removes and returns every entry of a `HashMap`, from `HashMap.drain`.
 pub const Drain = fn<'t>(comptime K: type, comptime V: type): type {
     return struct {
@@ -1510,6 +1516,8 @@ pub const Drain = fn<'t>(comptime K: type, comptime V: type): type {
 impl(K: type, V: type) std.Iterator for Drain(K, V) {
     const Item = KeyValue(K, V);
 }
+
+impl(K: type, V: type) std.ExactIterator for Drain(K, V) {}
 
 /// Iterator that removes and returns the entries a predicate selects, from
 /// `HashMap.extract_if`.

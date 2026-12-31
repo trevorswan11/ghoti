@@ -17,6 +17,7 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "conformance.hh"
 #include "dyn.hh"
 #include "impls.hh"
 #include "module/sema/error.hh"
@@ -39,6 +40,13 @@
 namespace ghoti::sema::analysis::comp {
 
 namespace {
+
+// Whether `inst` is the `Item` of a type parameter `I`, written `I.Item`
+[[nodiscard]] auto is_item(const module_t& m, inst_id inst) -> bool {
+    if (m.tag_of(inst) != tag::field_val) { return false; }
+    const auto of{as_inst(*record_reader{m, m.data_of(inst).pl.extra}.ref_field())};
+    return of && (m.tag_of(*of) == tag::capture || m.tag_of(*of) == tag::param);
+}
 
 using slot_kind = region_slot::kind;
 using term_kind = region_term::kind;
@@ -1165,8 +1173,10 @@ auto region_slots::read(const reading&            in,
     const auto start{out.size()};
     fill(term_kind::LOST, t, out);
     const bool called{m.tag_of(*inst) == tag::call || m.tag_of(*inst) == tag::field_call};
+    // The `Item` of a type parameter `I` is no more than `I` says
+    const bool of_param{is_item(m, *inst)};
     for (auto& term : gsl::span{out}.subspan(start)) {
-        if (called) { term.at.emplace(*inst); }
+        if (called || of_param) { term.at.emplace(*inst); }
     }
 }
 
@@ -1293,16 +1303,17 @@ auto region_slots::signature_of(const instance& fn, bool apart) -> signature_reg
     const auto name{fn.owner->uir->string(fn.owner->uir->decl_at(fn.decl).name)};
     // A default does no more to `self` than the impl's own methods, which are marked if they do
     const auto changes_self{[&] {
-        const auto at{fn.owner->uir->src_of(fn.func)};
         return std::ranges::any_of(
             comp::dyn{c_}.interface_methods(*iface), [&](const interface_method& method) {
-                const auto member{impls{c_}.impl_member(*fn.impl, method.name, at)};
-                const auto own{member && *member ? (*member)->as_opt<function_ref>() : stdx::none};
-                return own && own->fn->func != method.func &&
-                       std::ranges::contains(params_marked(*own->fn->owner->uir,
-                                                           own->fn->func,
-                                                           flags::PARAM_ENDS_CONTENTS),
-                                             0UZ);
+                const auto  written{impls::written_in(*fn.impl->entry, method.name)};
+                const auto  body{conformance{c_}.body_method_for(*fn.impl, method.name)};
+                const auto& of{written || !body ? *fn.impl->entry->owner->uir
+                                                : *body->owner->owner->uir};
+                const auto  own{written ? declared_func(of, of.decl_at(*written))
+                                : body  ? stdx::option<inst_id>{body->func}
+                                        : stdx::none};
+                return own && std::ranges::contains(
+                                  params_marked(of, *own, flags::PARAM_ENDS_CONTENTS), 0UZ);
             });
     }};
     for (const auto& method : comp::dyn{c_}.interface_methods(*iface)) {
@@ -1586,7 +1597,10 @@ auto region_slots::signature_of(const written_signature& fn) -> signature_region
         const bool made{term.at && m.tag_of(*term.at) != tag::type_of};
         if (!read.empty() && !names_param(term) && !made && !owns) { return read; }
         // A type of an impl's own, such as an iterator's item, can't name the borrow of `self`
-        if (fn.impl && fn.impl->interface && has_self && !owns && !fn.infers) {
+        const bool of_impl{fn.impl && fn.impl->interface};
+        // Nor can one that another type has, as the `I.Item` of an iterator over an `I`
+        const bool of_other{term.at && is_item(m, *term.at)};
+        if ((of_impl || of_other) && has_self && !owns && !fn.infers) {
             return held_by_arguments();
         }
         // The largest part they share says the most

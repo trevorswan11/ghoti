@@ -20,6 +20,7 @@
 #include "bounded_bodies.hh"
 #include "bounds.hh"
 #include "drops.hh"
+#include "frames.hh"
 #include "gir/checks.hh"
 #include "gir/instruction.hh"
 #include "gir/layout.hh"
@@ -215,6 +216,9 @@ auto analyzer::address_of(ref r, const source& src) -> result<place> {
         const auto symbol{comp_.lasting_name(TRY(global_symbol(*decl, src)))};
         return global_place(symbol, type_of(op), false);
     }
+
+    // So is a local `const`, captured or not, which a borrow of it may leave the function with
+    if (const auto global{TRY(local_constant_place(r, op, src))}) { return *global; }
 
     // A value with no storage is spilled into a slot
     const auto inst{as_inst(r)};
@@ -1208,6 +1212,30 @@ auto analyzer::analyze_elem_ptr(inst_id inst) -> result<operand> {
     return operand{elem};
 }
 
+auto analyzer::local_constant_place(ref r, const operand& op, const source& src)
+    -> result<stdx::option<place>> {
+    const auto local{as_inst(r)};
+    if (!local ||
+        (mod().tag_of(*local) != tag::const_local && mod().tag_of(*local) != tag::capture)) {
+        return stdx::none;
+    }
+    const auto known{comptime_value(op)};
+    if (!known || comp_.constants().is_type(*known)) { return stdx::none; }
+
+    // One that has no form as a global is built where it is used
+    auto& type{type_of(op)};
+    if (!types::is_value_type(type.get_kind()) || types::only_at_comptime(type) ||
+        types::is_vector(type) || holds_types(type) || types::holds_mutable_field(type)) {
+        return stdx::none;
+    }
+    // Heap memory it holds becomes globals too
+    const auto kept{TRY(freeze_heap(*known, src))};
+    if (holds_memory(comp_.constants(), kept) || comp::frames{comp_}.holds_comptime_frame(kept)) {
+        return stdx::none;
+    }
+    return stdx::option<place>{global_place(comp_.local_constant_global(kept, type), type, false)};
+}
+
 auto analyzer::declared_global(ref r) const -> stdx::option<decl_id> {
     const auto inst{as_inst(r)};
     if (!inst || mod().tag_of(*inst) != tag::decl_val) { return stdx::none; }
@@ -1528,11 +1556,14 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
         if ((bits & flags::REBORROW) != 0 && (!is_mut || !type_of(target).is_constant())) {
             return resolve_value(operand_ref, src);
         }
-        return comp_.report(u_,
-                            src,
-                            sema::error::ILLEGAL_REFERENCE_TO_REFERENCE,
-                            "Cannot take a reference to an already-reference-typed value; pass it "
-                            "directly to alias the same referent");
+        // A body made for many types takes one of an `x` that is a reference in some of them
+        if (!is_made_for_types()) {
+            return comp_.report(u_,
+                                src,
+                                sema::error::ILLEGAL_REFERENCE_TO_REFERENCE,
+                                "Cannot take a reference to an already-reference-typed value; pass "
+                                "it directly to alias the same referent");
+        }
     }
 
     // A global's address is a constant

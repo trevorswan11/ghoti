@@ -431,6 +431,17 @@ auto unwrap::comptime_flow(ref                 operand_ref,
                 is_const = false;
             }
         }
+        // A field read is of the memory its place is, which writes reach as far as it lets them
+        if (inst && a_.mod().tag_of(*inst) == tag::field_val && a_.is_comptime()) {
+            auto       rec{a_.record(*inst)};
+            const auto object{*rec.ref_field()};
+            const auto name{rec.str_field()};
+            const auto field{TRY(a_.field_ptr(*inst, object, name, false, src))};
+            if (const auto held{field.as_opt<comptime_place>()}) {
+                place    = *held;
+                is_const = !TRY(a_.writable_place(object, field, src));
+            }
+        }
     }
 
     if (!place) {

@@ -2841,3 +2841,15 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - `std.ExactIterator` is an iterator that knows how many items are left, which lets `collect` make room once
 - A `where (...)` condition that reaches `@compileError` gives that message at the call
 - A result made of nothing but a type parameter is known to use the call's allocator, so it can't outlive it
+- Iterators have `filter_map`, `map_while`, `take_while`, `skip_while`, `step_by`, `flat_map`, `flatten`, `intersperse`, `scan`, `inspect` and `peekable`, and end in `sum`, `product`, `min`, `max`, `min_by`, `max_by`, `last`, `nth`, `position`, `reduce`, `try_fold`, `for_each` and `partition` (#1824)
+- The iterators of `HashMap`, `HashSet` and `HashTable` are `std.ExactIterator`
+- A bounded type has the methods that an impl for every type with its bounds gives: `fn(it: impl std.Iterator): usize { return it.count(); }`
+- A method whose `where` clause its type doesn't meet is an error only where it is used, at each use. For a method of a blanket impl, using any of its other methods reported it
+- A generic body may take `&x` of an `x` that is a reference in some of its instances, and a reference to a reference is accepted where a plain one is expected. `xs.iter().filter(f)` failed to compile
+- The language's own types have the methods of the comparison interfaces they implement: `a.cmp(&b)` works on integers, and in a generic body bounded by `std.cmp.Comparable`
+- `std.math.total_cmp` compares what references refer to
+- `<`, `<=`, `>` and `>=` work on `bool`, with `false` before `true`, so a struct with one can derive an order
+- Fixed: a borrow of a local `const` pointed at the stack, so `fn(n: usize): []i32 { const xs = [_]i32{ 7, 8, 9 }; return xs[..n]; }` gave memory that was gone. Such a constant is kept in the program
+- Fixed: `fold` with a reference as its value wrote what each turn gave through that reference
+- Fixed: `if (self.x) |&mut v|` was an error at compile time, and anywhere, using `v` after writing through it was
+- Fixed: what a function kept in a field gives was taken to borrow all that the field's owner does

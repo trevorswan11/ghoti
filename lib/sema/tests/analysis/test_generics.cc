@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "helpers/analysis_run.hh"
+#include "helpers/codegen.hh"
 #include "helpers/common.hh"
 #include "helpers/gir.hh"
 #include "helpers/sema.hh"
@@ -436,6 +437,57 @@ pub const main = fn(): i32 {
     return @intCast(i32, a + b + c);
 };
 )");
+}
+
+TEST_CASE("a generic body takes a reference to what is a reference in one of its instances") {
+    CHECK(helpers::compile_and_run(R"(
+const Pt = struct { x: i32 };
+const keeps = fn(comptime T: type, x: T, f: auto): bool { return f(&x); };
+const big = fn(x: &i32): bool { return *x > 4; };
+const right = fn(q: &Pt): bool { return q.x > 4; };
+const v: i32 = 5;
+const p: Pt = .{ .x = 6 };
+pub const main = fn(): i32 {
+    comptime @assert(keeps(&i32, &v, big));
+    let some: builtin.Option(&Pt) = .some(&p);
+    @assert(some.is_some_and(right));
+    @assert(keeps(i32, v, big) and keeps(&i32, &v, big) and keeps(&Pt, &p, right));
+    return 0;
+};
+)") == 0);
+    // Outside of one it is a mistake, as there is only one type it can be
+    CHECK(helpers::analysis_diagnostics(R"(
+pub const main = fn(): i32 { let v: i32 = 5; let r = &v; let s = &r; return *s; };
+)")
+              .errors[0]
+              .get_error() == sema::error::ILLEGAL_REFERENCE_TO_REFERENCE);
+}
+
+TEST_CASE("the language's own types have the methods of the comparisons they implement") {
+    CHECK(helpers::compile_and_run(R"(
+@[derive(builtin.Comparable, builtin.Equatable)] const Flag = struct { on: bool };
+const least = fn(comptime T: type, a: T, b: T): T where T: builtin.Comparable + builtin.Copy {
+    return if (a.cmp(&b) == .gt) b else a;
+};
+const ordered = fn(comptime T: type, a: T, b: T): bool where T: builtin.PartialComparable {
+    return a.partial_cmp(&b).is_some();
+};
+pub const main = fn(): i32 {
+    let a: f64 = 1.0;
+    let zero: f64 = 0.0;
+    let word: []u8 = "ab";
+    let next: []u8 = "b";
+    @assert(ordered(f64, a, a) and !ordered(f64, a, zero / zero));
+    @assert(least([]u8, next, word) == word and word.eq(&word) and !word.eq(&next));
+    @assert(least(bool, true, false) == false);
+    comptime @assert(least(u8, 9, 3) == 3);
+    let on: Flag = .{ .on = true };
+    @assert(!(on < Flag{ .on = false }) and false < word.eq(&word));
+    comptime @assert(false < true and !(true <= false) and true > false and true >= true);
+    let n: i32 = 12;
+    return least(i32, 7, 9) + n.clamp(&1, &3);
+};
+)") == 10);
 }
 
 } // namespace ghoti::tests
