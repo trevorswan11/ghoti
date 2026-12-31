@@ -24,7 +24,6 @@
 #include "bounded_bodies.hh"
 #include "bounds.hh"
 #include "callables.hh"
-#include "decls.hh"
 #include "default_args.hh"
 #include "drops.hh"
 #include "dyn.hh"

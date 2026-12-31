@@ -29,7 +29,6 @@
 #include "bounds.hh"
 #include "calls.hh"
 #include "conformance.hh"
-#include "decls.hh"
 #include "default_args.hh"
 #include "drops.hh"
 #include "dyn.hh"
@@ -887,14 +886,14 @@ auto analyzer::promised_default(const promised_method&   promised,
         member.pack_captures = std::move(read.pack_captures);
     }
     analyzer sig{comp_, *promised.iface->owner};
-    sig.enter(std::move(member));
+    sig.enter(member);
     sig.caller_location_ = default_place_;
     for (usize i{0}; i < before.size(); ++i) { sig.bind(params[i], before[i]); }
     record_reader p{m, m.data_of(params[before.size()]).pl.extra};
     const auto&   at{m.src_of(params[before.size()])};
     p.skip_str();
     const auto type_body{p.body_field()};
-    const auto given{TRY(default_of(sig, p.body_field(), src))};
+    auto       given{TRY(default_of(sig, p.body_field(), src))};
     if (written_type(m, type_body) == well_known::auto_type) { return given; }
     auto&      declared{*TRY(sig.signature_type(type_body, at))};
     const auto scope{sig.comptime_scope()};
