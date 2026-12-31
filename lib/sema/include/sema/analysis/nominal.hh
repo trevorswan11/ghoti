@@ -214,6 +214,8 @@ struct interface_requirement {
     gsl::not_null<types::type*> type;
     // Where the interface names it
     source at;
+    // What it was read from, when that names `@This()` and so depends on the implementing type
+    gsl::span<const inst_id> per_type{};
 };
 
 // One method an interface declares, in vtable order

@@ -159,6 +159,15 @@ auto is_derived(const impl_entry& entry) -> bool {
 
 namespace {
 
+// Whether what a type is read from spells `@This()`
+[[nodiscard]] auto names_this(const module_t& m, gsl::span<const inst_id> body) -> bool {
+    return std::ranges::any_of(body, [&](inst_id i) {
+        if (m.tag_of(i) != tag::builtin) { return false; }
+        record_reader call{m, m.data_of(i).pl.extra};
+        return static_cast<syntax::builtin_t>(call.u32_field()) == syntax::builtin_t::THIS;
+    });
+}
+
 // The type bodies of `interface : A + B`, which follow the interface's methods
 [[nodiscard]] auto requirement_bodies(const module_t& m, inst_id iface)
     -> std::vector<gsl::span<const inst_id>> {
@@ -236,9 +245,11 @@ auto comp::conformance::check_impls(types::type&                                
         }
         // Every module shares a tuple's type, so only its interface's module may implement it
         const bool tuple{types::is_tuple(*impl->target)};
-        // An impl for one type may also be where a type its interface is made from is
-        const bool made_here{impl->interface && !comp::impls{c_}.is_blanket(*impl->entry) &&
-                             comp::conversions{c_}.names_type_of(*impl->interface, u)};
+        // Also the module of a type the interface is made from, which a blanket impl makes from `T`
+        const bool made_here{impl->interface &&
+                             (comp::impls{c_}.is_blanket(*impl->entry)
+                                  ? comp::impls{c_}.makes_own_argument(*impl->entry)
+                                  : comp::conversions{c_}.names_type_of(*impl->interface, u))};
         if (impl->interface && !target_here && !made_here && home(*impl->interface) != &u) {
             DISCARD(c_.report(
                 u,
@@ -469,9 +480,14 @@ auto comp::conformance::check_interface(nominal& iface) -> void {
     // An interface reaching itself through its requirements could never be implemented
     std::vector<gsl::not_null<nominal*>> pending;
     std::vector<gsl::not_null<nominal*>> seen;
-    for (const auto& required : interface_requirements(iface)) {
-        if (const auto n{c_.nominal_of(*required.type)}) { pending.emplace_back(n.get()); }
-    }
+    const auto                           follow{[&](nominal& from) {
+        for (const auto& required : interface_requirements(from)) {
+            if (const auto n{c_.nominal_of(types::bound_interface(*required.type))}) {
+                pending.emplace_back(n.get());
+            }
+        }
+    }};
+    follow(iface);
     while (!pending.empty()) {
         auto& next{*pending.back()};
         pending.pop_back();
@@ -485,9 +501,7 @@ auto comp::conformance::check_interface(nominal& iface) -> void {
         }
         if (std::ranges::contains(seen, gsl::not_null{&next})) { continue; }
         seen.emplace_back(&next);
-        for (const auto& required : interface_requirements(next)) {
-            if (const auto n{c_.nominal_of(*required.type)}) { pending.emplace_back(n.get()); }
-        }
+        follow(next);
     }
 
     for (const auto& method : comp::dyn{c_}.interface_methods(iface)) {
@@ -504,17 +518,10 @@ auto comp::conformance::check_interface(nominal& iface) -> void {
         record_reader rec{m, m.data_of(method.func).pl.extra};
         const auto    params{params_of(m, rec.body_field())};
         const auto    ret{rec.body_field()};
-        // `@This()` is the implementing type, which the interface's own scope can't spell
-        const auto names_this{[&](gsl::span<const inst_id> body) {
-            return std::ranges::any_of(body, [&](inst_id i) {
-                if (m.tag_of(i) != tag::builtin) { return false; }
-                record_reader call{m, m.data_of(i).pl.extra};
-                return static_cast<syntax::builtin_t>(call.u32_field()) == syntax::builtin_t::THIS;
-            });
-        }};
-        const auto written{
+        const auto    written{
             [&](gsl::span<const inst_id> body, const source& at) -> stdx::option<types::type&> {
-                if (body.empty() || names_this(body)) { return stdx::none; }
+                // `@This()` is the implementing type, which the interface's own scope can't spell
+                if (body.empty() || names_this(m, body)) { return stdx::none; }
                 const auto type{sig.signature_type(body, at)};
                 return type ? stdx::option<types::type&>{**type} : stdx::none;
             }};
@@ -562,7 +569,7 @@ auto comp::conformance::interface_requirements(nominal& iface)
         const auto type{a.eval_type(body, at)};
         if (!type) { continue; }
         // `!J` requires that an implementer never implement `J`
-        const bool names_interface{(*type)->get_kind() == types::type_kind::INTERFACE ||
+        const bool names_interface{types::is_bound_kind((*type)->get_kind()) ||
                                    types::negated_interface(**type)};
         if (!names_interface) {
             DISCARD(c_.report(*iface.owner,
@@ -573,13 +580,34 @@ auto comp::conformance::interface_requirements(nominal& iface)
                                           c_.ctx_.type_display_name(**type))));
             continue;
         }
-        types.emplace_back<interface_requirement>({.type = *type, .at = at});
+        types.emplace_back<interface_requirement>(
+            {.type     = *type,
+             .at       = at,
+             .per_type = names_this(m, body) ? body : gsl::span<const inst_id>{}});
     }
 
     // Evaluating may have added other interfaces, so the entry is found again
     auto& stored{c_.requirements_[&iface]};
     stored = std::move(types);
     return stored;
+}
+
+auto comp::conformance::requirements_for(nominal& iface, types::type& target)
+    -> std::vector<interface_requirement> {
+    const auto                         known{interface_requirements(iface)};
+    std::vector<interface_requirement> found{known.begin(), known.end()};
+    auto                               context{comp::members::member_context_of(iface)};
+    context.self_type = comp::impls{c_}.subject_of(target);
+    std::erase_if(found, [&](interface_requirement& required) {
+        if (required.per_type.empty()) { return false; }
+        analyzer a{c_, *iface.owner};
+        a.enter(context);
+        const auto type{a.eval_type(required.per_type, required.at)};
+        if (!type) { return true; }
+        required.type = *type;
+        return false;
+    });
+    return found;
 }
 
 auto comp::conformance::comparison_of(const types::type& iface) -> stdx::option<comparison> {
@@ -617,8 +645,8 @@ auto comp::conformance::denial_of(types::type& target, types::type& iface)
             return stdx::option<denial>{denial{.by = by.raw(), .interface = &wanted}};
         }
         if (const auto n{c_.nominal_of(wanted)}) {
-            for (const auto& required : interface_requirements(*n)) {
-                pending.emplace_back(required.type);
+            for (const auto& required : requirements_for(*n, target)) {
+                pending.emplace_back(&types::bound_interface(*required.type));
             }
         }
     }
@@ -710,11 +738,19 @@ auto comp::conformance::implements(types::type& target, types::type& iface) -> r
     // Each interface is asked once, so a cycle of requirements ends
     std::vector<gsl::not_null<types::type*>> pending{&iface};
     std::vector<gsl::not_null<types::type*>> seen;
+    std::vector<gsl::not_null<types::type*>> bindings;
     while (!pending.empty()) {
         auto& wanted{*pending.back()};
         pending.pop_back();
         if (std::ranges::contains(seen, gsl::not_null{&wanted})) { continue; }
         seen.emplace_back(&wanted);
+
+        // What `J(Name = T)` binds is compared once `J` is known to be implemented
+        if (wanted.get_kind() == types::type_kind::BOUND) {
+            bindings.emplace_back(&wanted);
+            pending.emplace_back(&types::bound_interface(wanted));
+            continue;
+        }
 
         // A required `!J` holds as it does anywhere, with nothing of its own to require
         if (types::negated_interface(wanted)) {
@@ -733,10 +769,13 @@ auto comp::conformance::implements(types::type& target, types::type& iface) -> r
             continue;
         }
         if (const auto n{c_.nominal_of(wanted)}) {
-            for (const auto& required : interface_requirements(*n)) {
+            for (const auto& required : requirements_for(*n, target)) {
                 pending.emplace_back(required.type);
             }
         }
+    }
+    for (const auto bound : bindings) {
+        if (TRY(unmet_binding(target, *bound))) { return false; }
     }
     return true;
 }
@@ -1096,17 +1135,38 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
     // A requirement's own requirements are reported at the impl that has them
     const bool derived{is_derived(*applied.entry)};
     if (!derived) {
-        for (const auto& required : interface_requirements(*iface)) {
-            const auto impls{c_.impls_of(*applied.target, *required.type)};
+        for (const auto& required : requirements_for(*iface, *applied.target)) {
+            // `J(Name = T)` asks for an impl of `J`, and then for what it binds
+            auto&      wanted{types::bound_interface(*required.type)};
+            const auto impls{c_.impls_of(*applied.target, wanted)};
             if (!impls) { break; }
-            if (!impls->empty()) { continue; }
+            const auto requires_note{
+                c_.located_note(*iface->owner,
+                                required.at,
+                                fmt::format("`{}` requires `{}` here",
+                                            iface_name,
+                                            c_.ctx_.type_display_name(*required.type)))};
+            if (!impls->empty()) {
+                const auto unmet{unmet_binding(*applied.target, *required.type)};
+                if (!unmet || !*unmet) { continue; }
+                DISCARD(c_.report(u,
+                                  site,
+                                  sema::error::MISSING_REQUIRED_IMPL,
+                                  fmt::format("`{}` implements `{}`, which requires `{}`, but {}",
+                                              target_name,
+                                              iface_name,
+                                              c_.ctx_.type_display_name(*required.type),
+                                              **unmet),
+                                  requires_note));
+                continue;
+            }
 
             // The language's own types meet the comparison interfaces with no impl to find
             if (const auto met{implements(*applied.target, *required.type)}; !met || *met) {
                 continue;
             }
-            const auto required_name{c_.ctx_.type_display_name(*required.type)};
-            if (const auto never{denial_note(*applied.target, *required.type)}) {
+            const auto required_name{c_.ctx_.type_display_name(wanted)};
+            if (const auto never{denial_note(*applied.target, wanted)}) {
                 DISCARD(c_.report(u,
                                   site,
                                   sema::error::IMPL_CONTRADICTS_NEGATIVE,
@@ -1117,12 +1177,8 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
                                   never));
                 continue;
             }
-            const auto requires_note{
-                c_.located_note(*iface->owner,
-                                required.at,
-                                fmt::format("`{}` requires `{}` here", iface_name, required_name))};
             // What the compiler answers from a type's parts is explained by the part in the way
-            const auto shape{comp::markers{c_}.explained(*applied.target, *required.type)};
+            const auto shape{comp::markers{c_}.explained(*applied.target, wanted)};
             if (shape && *shape) {
                 DISCARD(c_.report(u,
                                   site,
@@ -1146,7 +1202,7 @@ auto comp::conformance::check_conformance(impl_instance& applied) -> void {
                                       required_name,
                                       required_name,
                                       target_name,
-                                      types::negated_interface(*required.type) ? " {}" : ""),
+                                      types::negated_interface(wanted) ? " {}" : ""),
                           requires_note));
         }
     }

@@ -84,10 +84,10 @@ class dyn_objects {
     [[nodiscard]] auto fat_dyn_with(const gir::value& data,
                                     const gir::value& table,
                                     types::type&      target) -> gir::value;
-    // The `dyn` ref or ptr of `iface` that a `dyn` of `from` like `object_type` upcasts to
+    // The `dyn` ref or ptr of what `from` `required` that one like `object_type` upcasts to
     [[nodiscard]] auto super_dyn_type(types::type&  object_type,
                                       types::type&  from,
-                                      types::type&  iface,
+                                      types::type&  required,
                                       const source& src) -> result<gsl::not_null<types::type*>>;
     // The interface and bindings of a `dyn_type` or `bound_type`, `what` naming it in errors
     [[nodiscard]] auto assoc_bindings(inst_id inst, std::string_view what)

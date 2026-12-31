@@ -70,12 +70,12 @@ class left_out {
                              usize               unwraps,
                              types::type&        wanted,
                              const source&       src) -> stdx::option<std::vector<ip::index>>;
+    // Whether `type` mentions the parameter `param`, somewhere it can be read off a result
+    [[nodiscard]] auto mentions(types::type& type, ip::index param) -> bool;
 
   private:
     using found_t = std::vector<stdx::option<ip::index>>;
 
-    // Whether `type` mentions the parameter `param`, somewhere it can be read off a result
-    [[nodiscard]] auto mentions(types::type& type, ip::index param) -> bool;
     // Reads each parameter off the place `have` has where `pattern` names it
     auto read(types::type&                     pattern,
               types::type&                     have,

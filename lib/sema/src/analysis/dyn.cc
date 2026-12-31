@@ -19,6 +19,7 @@
 
 #include "ast/expression.hh"
 #include "ast/id.hh"
+#include "calls.hh"
 #include "conformance.hh"
 #include "drops.hh"
 #include "entry.hh"
@@ -193,7 +194,8 @@ auto comp::dyn::vtable_for(impl_instance& applied) -> result<std::string_view> {
     // Then the vtable of each interface it requires
     for (const auto& required : comp::conformance{c_}.interface_requirements(*iface)) {
         std::string table;
-        if (const auto impl{TRY(comp::impls{c_}.impl_for(*applied.target, *required.type))}) {
+        auto&       wanted{types::bound_interface(*required.type)};
+        if (const auto impl{TRY(comp::impls{c_}.impl_for(*applied.target, wanted))}) {
             table = std::string{TRY(vtable_for(*impl))};
         }
         vtable.slots.emplace_back(std::move(table));
@@ -229,7 +231,7 @@ template <typename Wanted>
     const auto enter{[&](nominal& n) -> stdx::option<usize> {
         const auto required{comp::conformance{comp}.interface_requirements(n)};
         for (usize k{0}; k < required.size(); ++k) {
-            const auto r{comp.nominal_of(*required[k].type)};
+            const auto r{comp.nominal_of(types::bound_interface(*required[k].type))};
             if (r && wanted(*r)) { return k; }
         }
         searched.insert(&n);
@@ -242,7 +244,7 @@ template <typename Wanted>
         auto&      top{stack.back()};
         const auto required{comp::conformance{comp}.interface_requirements(*top.iface)};
         while (top.next < required.size()) {
-            const auto r{comp.nominal_of(*required[top.next].type)};
+            const auto r{comp.nominal_of(types::bound_interface(*required[top.next].type))};
             if (r && !searched.contains(&*r)) { break; }
             ++top.next;
         }
@@ -254,7 +256,7 @@ template <typename Wanted>
 
         const auto k{top.next++};
         path.emplace_back(k);
-        if (const auto hit{enter(*comp.nominal_of(*required[k].type))}) {
+        if (const auto hit{enter(*comp.nominal_of(types::bound_interface(*required[k].type)))}) {
             path.emplace_back(*hit);
             return path;
         }
@@ -501,7 +503,16 @@ auto dyn_objects::analyze_dyn_type(inst_id inst) -> result<operand> {
     for (usize i{0}; i < reached.size(); ++i) {
         for (const auto& required :
              comp::conformance{a_.comp_}.interface_requirements(*reached[i])) {
-            const auto more{a_.comp_.nominal_of(*required.type)};
+            if (!required.per_type.empty()) {
+                return a_.comp_.report(
+                    a_.u_,
+                    src,
+                    sema::error::DYN_BY_VALUE_SELF,
+                    fmt::format("`{}` is not `dyn`-safe: it requires an interface made from "
+                                "`@This()`, which is another one for each implementing type",
+                                iface_name));
+            }
+            const auto more{a_.comp_.nominal_of(types::bound_interface(*required.type))};
             if (more && !comp::dyn{a_.comp_}.is_builtin_unit(*more->owner) &&
                 !std::ranges::contains(reached, gsl::not_null{more.get()})) {
                 reached.emplace_back(more.get());
@@ -761,18 +772,27 @@ auto dyn_objects::fat_dyn_with(const gir::value& data, const gir::value& table, 
 
 auto dyn_objects::super_dyn_type(types::type&  object_type,
                                  types::type&  from,
-                                 types::type&  iface,
+                                 types::type&  required,
                                  const source& src) -> result<gsl::not_null<types::type*>> {
     auto&      ctx{a_.comp_.ctx()};
+    auto&      iface{types::bound_interface(required)};
     const auto n{a_.comp_.nominal_of(iface)};
     ASSERT(n, "Sema declares every nominal type it reaches");
 
-    // Each associated type keeps the binding the `dyn` gave it by name, else takes its default
+    // An associated type is what the requirement binds, else the `dyn` by name, else its default
     const auto& names{iface.get_data().as<types::interface_t>().assoc_type_names};
     const auto& from_dyn{from.get_data().as<types::dyn_t>()};
     const auto& from_names{from_dyn.interface.get_data().as<types::interface_t>().assoc_type_names};
     const auto  bindings{ctx.pool.get_many_unsafe(names.size())};
+    const auto  fixed{required.get_data().as_opt<types::bound_t>()};
     for (usize i{0}; i < names.size(); ++i) {
+        if (fixed) {
+            const auto at{std::ranges::find(fixed->names, names[i])};
+            if (at != fixed->names.end()) {
+                bindings[i] = fixed->types[static_cast<usize>(at - fixed->names.begin())];
+                continue;
+            }
+        }
         const auto at{std::ranges::find(from_names, names[i])};
         const auto index{static_cast<usize>(at - from_names.begin())};
         if (at != from_names.end() && index < from_dyn.assoc_bindings.size()) {
@@ -804,8 +824,8 @@ auto dyn_objects::upcast_dyn(const operand& object, gsl::span<const usize> path,
         ASSERT(iface, "Sema declares every nominal type it reaches");
         const auto required{comp::conformance{a_.comp_}.interface_requirements(*iface)};
         ASSERT(step < required.size(), "an upcast path follows the requirements");
-        auto& super{*required[step].type};
-        auto& target{*TRY(super_dyn_type(object_type, dyn, super, src))};
+        auto& super{types::bound_interface(*required[step].type)};
+        auto& target{*TRY(super_dyn_type(object_type, dyn, *required[step].type, src))};
 
         // A requirement the language computes, as `Equatable` for an integer, has no vtable
         const auto super_n{a_.comp_.nominal_of(super)};
@@ -1000,12 +1020,10 @@ auto dyn_objects::call_dyn(inst_id              call,
         auto& param_type{*TRY(sig.signature_type(p.body_field(), m.src_of(params[i + 1])))};
         sig.bind(params[i + 1], operand{gir::value{gir::local_id{}, param_type}});
         param_types.emplace_back(&param_type);
-        const auto arg{TRY(a_.resolve_value(args[i], src))};
-        const auto coerced{TRY(a_.coerce_to(
-            arg,
-            param_type,
-            src,
-            {.what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = slot->name}))};
+        const use_site site{
+            .what = use_site::kind::ARGUMENT, .arg_index = i + 1, .callee = slot->name};
+        const auto arg{TRY(calls{a_}.argument_for(param_type, args[i], site, src))};
+        const auto coerced{TRY(a_.coerce_to(arg, param_type, src, site))};
         values.emplace_back(TRY(a_.as_runtime(coerced, src)));
     }
 

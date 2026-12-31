@@ -102,6 +102,8 @@ class impls {
     [[nodiscard]] auto targets(const impl_entry& entry, nominal& n) -> result<bool>;
     // Whether `entry` targets a parameter outright, as `impl(T: type) I for T` does
     [[nodiscard]] static auto is_blanket(const impl_entry& entry) -> bool;
+    // Whether a blanket impl's module makes an interface argument from `T`, as `Mul(Vec(T)) for T`
+    [[nodiscard]] auto makes_own_argument(const impl_entry& entry) -> bool;
     // Whether `fn` is written for no type in particular: a blanket impl's or an interface's default
     [[nodiscard]] auto is_for_any(const instance& fn) -> bool;
     // Whether `entry` targets a declared struct, union or enum, or a constructor of one
@@ -296,6 +298,10 @@ class impls {
     // The interface's default method `name` instantiated for an impl's target
     [[nodiscard]] auto default_method(impl_instance& applied, std::string_view name)
         -> result<stdx::option<operand>>;
+    // Binds a stand-in to what it stands for, unless that would hold the stand-in itself
+    [[nodiscard]] auto
+    bind_stand_in(types::type& stand_in, types::type& to, const type_set_t& vars, var_vec_t& bound)
+        -> bool;
     // True if `a` and `b` unify, binding stand-ins in `vars` and treating others as rigid
     [[nodiscard]] auto
     unify_patterns(types::type& a, types::type& b, const type_set_t& vars, var_vec_t& bound)

@@ -2801,3 +2801,8 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Breaking: a folder, dependency, `-m` library or generated file named `package` can't be imported by that name. The folder still can be as `import "package/mod.gh" as other;`
 - A build script reads its package's features in `@cfg(feature.name)`, which were all off, and naming one the package doesn't declare is an error
 - Fixed: what a dependency's build script generated had the features of the package being built, not the dependency's
+- What an interface requires can name the implementing type and bind associated types: `interface : Mul(@This())(Output = @This())` (#1788)
+    - Breaking: `@This()` there was the interface itself, which no impl could mean. Such an interface isn't `dyn`-safe
+- `impl(T: type) Mul(Vec(T)) for T` is allowed in the module that declares `Vec`, so a scalar can be written on the left of a generic type
+- Fixed: `Mul(T) for Vec(T)` and `Mul(Vec(T)) for Vec(T)` were a `DUPLICATE_IMPL`, though no type is a `Vec` of itself
+- Fixed: a method called through a `dyn` borrows its arguments as any other call does, so `d.mul(2.0)` works where it takes a `&f32`

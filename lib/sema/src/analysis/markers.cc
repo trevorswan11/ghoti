@@ -372,7 +372,7 @@ auto comp::markers::shape_obstacle(types::type& target, marker what, inquiry& q)
             if (next.get() == &wanted) { return nothing; }
             if (const auto n{c_.nominal_of(*next)}) {
                 for (const auto& more : comp::conformance{c_}.interface_requirements(*n)) {
-                    pending.emplace_back(more.type);
+                    pending.emplace_back(&types::bound_interface(*more.type));
                 }
             }
         }
