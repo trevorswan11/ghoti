@@ -3,6 +3,11 @@ import std;
 @[testing] const testing = std.testing;
 @[testing] const eql = std.mem.eql;
 
+const DelimiterType = std.mem.DelimiterType;
+const Pattern = std.mem.Pattern;
+const find = std.mem.find;
+const rfind = std.mem.rfind;
+
 /// The first `mid` elements of `xs` and the rest, as mutable as `xs`. They never overlap. Asserts
 /// that `mid` is at most the length of `xs`.
 @[disjoint] pub const split_at = fn(
@@ -29,6 +34,15 @@ pub const Chunks = fn(comptime Slice: type): type {
             return .some(chunk);
         };
 
+        /// Returns the last chunk left, or `.none` when there are no elements left.
+        @[disjoint] pub const next_back = fn(&mut self): std.Option(Slice) {
+            let rest = self.rest;
+            if (rest.len == 0) return .none;
+            let start = (rest.len - 1) / self.size * self.size;
+            self.rest = rest[..start];
+            return .some(rest[start..]);
+        };
+
         /// Returns how many chunks are left.
         pub const len = fn(&self): usize {
             return self.rest.len / self.size +
@@ -41,11 +55,206 @@ impl(S: type) std.Iterator for Chunks(S) {
     const Item = S;
 }
 
+impl(S: type) std.ExactIterator for Chunks(S) {}
+
+impl(S: type) std.BackIterator for Chunks(S) {}
+
 /// Iterates over `xs` in slices of `size` elements, as mutable as `xs`. The last is shorter when
 /// `size` doesn't divide the length. They never overlap. Asserts that `size` isn't zero.
 pub const chunks = fn(comptime T: type, xs: []mut? T, size: usize): Chunks([]mut? T) {
     @assert(size != 0, "chunks of no elements");
     return .{ .rest = xs, .size = size };
+};
+
+/// Iterator over the slices that `windows` gives.
+pub const Windows = fn<'w>(comptime T: type): type {
+    return struct {
+        rest: []'w T,
+        size: usize,
+
+        /// Returns the next window.
+        pub const next = fn(&mut self): std.Option([]'w T) {
+            if (self.rest.len < self.size) return .none;
+            let window = self.rest[..self.size];
+            self.rest = self.rest[1..];
+            return .some(window);
+        };
+
+        /// Returns the last window left.
+        pub const next_back = fn(&mut self): std.Option([]'w T) {
+            let rest = self.rest;
+            if (rest.len < self.size) return .none;
+            self.rest = rest[..rest.len - 1];
+            return .some(rest[rest.len - self.size..]);
+        };
+
+        /// Returns how many windows are left.
+        pub const len = fn(&self): usize {
+            return (self.rest.len + 1) -| self.size;
+        };
+    };
+};
+
+impl(T: type) std.Iterator for Windows(T) {
+    const Item = []T;
+}
+
+impl(T: type) std.ExactIterator for Windows(T) {}
+
+impl(T: type) std.BackIterator for Windows(T) {}
+
+/// Iterates over each run of `size` items of `xs` that are side by side, so that one starts an item
+/// after the one before it. There are none if `xs` is shorter. Asserts that `size` isn't zero.
+pub const windows = fn(xs: []auto, size: usize): Windows(std.meta.Elem(@TypeOf(xs))) {
+    @assert(size != 0, "windows of no elements");
+    return .{ .rest = xs, .size = size };
+};
+
+const pattern_of = fn(comptime kind: DelimiterType): Pattern {
+    return match (kind) {
+        .scalar => .scalar,
+        .any => .any,
+        .sequence => .sequence,
+    };
+};
+
+/// Returns what comes before and after the first `delimiter` in `xs`, or `.none` without one. The
+/// delimiter is matched as `tokenize` matches it, and a `.sequence` can't be empty.
+pub const split_once = fn<'b, 'd>(
+    comptime kind: DelimiterType = .scalar,
+    xs: []'b auto,
+    delimiter: match comptime (kind) {
+        .scalar => std.meta.Elem(@TypeOf(xs)),
+        .any, .sequence => []'d std.meta.Elem(@TypeOf(xs)),
+    },
+): std.Option(
+    struct { @TypeOf(xs), @TypeOf(xs) }
+) where std.meta.Elem(@TypeOf(xs)): std.cmp.PartialEquatable {
+    const T = std.meta.Elem(@TypeOf(xs));
+    let at = find(T, comptime pattern_of(kind), xs, delimiter)?;
+    return .some(.{ xs[..at], xs[at + width(kind, delimiter)..] });
+};
+
+// How many items a matched delimiter takes up.
+const width = fn(comptime kind: DelimiterType, delimiter: auto): usize {
+    if comptime (kind != .sequence) return 1;
+    @assert(delimiter.len > 0, "splitting by nothing");
+    return delimiter.len;
+};
+
+/// Iterator over the parts that `split` gives.
+pub const Split = fn<'b, 'd>(comptime T: type, comptime kind: DelimiterType): type {
+    return struct {
+        // `.none` once the last part was given
+        rest: std.Option([]'b T),
+        delimiter: match comptime (kind) {
+            .scalar => T,
+            .any, .sequence => []'d T,
+        },
+
+        /// Returns the next part, which may be empty.
+        pub const next = fn(&mut self): std.Option([]'b T) {
+            let rest = self.rest?;
+            if (split_once(kind, rest, self.delimiter)) |.{ |part|, |after| }| {
+                self.rest = .some(after);
+                return .some(part);
+            }
+            self.rest = .none;
+            return .some(rest);
+        };
+
+        /// Returns the last part left, which may be empty.
+        pub const next_back = fn(&mut self): std.Option([]'b T) where (kind != .sequence) {
+            let rest = self.rest?;
+            if (rfind(T, comptime pattern_of(kind), rest, self.delimiter)) |at| {
+                self.rest = .some(rest[..at]);
+                return .some(rest[at + width(kind, self.delimiter)..]);
+            }
+            self.rest = .none;
+            return .some(rest);
+        };
+    };
+};
+
+impl(T: type, K: DelimiterType) std.Iterator for Split(T, K) {
+    const Item = []T;
+}
+
+// Where one `.sequence` could overlap the next, the parts depend on the end it starts from.
+impl(T: type, K: DelimiterType) std.BackIterator for Split(T, K) where (K != .sequence) {}
+
+/// Returns an iterator over the parts of `xs` between each `delimiter`, which is matched as
+/// `tokenize` matches it. Unlike `tokenize`, it gives the empty parts too, so there is always one
+/// more part than there are delimiters. It can go backwards too, but for a `.sequence`.
+///
+/// ```ghoti
+/// split("a,,b", ',') // "a", "", "b"
+/// ```
+pub const split = fn<'b, 'd>(
+    comptime kind: DelimiterType = .scalar,
+    xs: []'b auto,
+    delimiter: match comptime (kind) {
+        .scalar => std.meta.Elem(@TypeOf(xs)),
+        .any, .sequence => []'d std.meta.Elem(@TypeOf(xs)),
+    },
+): Split<'b, 'd>(
+    std.meta.Elem(@TypeOf(xs)),
+    kind
+) where std.meta.Elem(@TypeOf(xs)): std.cmp.PartialEquatable {
+    return .{ .rest = .some(xs), .delimiter = delimiter };
+};
+
+/// Iterator over the lines that `lines` gives.
+pub const Lines = struct<'t> {
+    rest: []'t u8,
+
+    /// Returns the next line, without what ends it.
+    pub const next = fn(&mut self): std.Option([]'t u8) {
+        let rest = self.rest;
+        if (rest.len == 0) return .none;
+        if (split_once(rest, '\n')) |.{ |line|, |after| }| {
+            self.rest = after;
+            return .some(without_return(line));
+        }
+        self.rest = "";
+        return .some(rest);
+    };
+
+    /// Returns the last line left, without what ends it.
+    pub const next_back = fn(&mut self): std.Option([]'t u8) {
+        let rest = self.rest;
+        if (rest.len == 0) return .none;
+        let is_ended = rest[rest.len - 1] == '\n';
+        let line = if (is_ended) without_return(rest[..rest.len - 1]) else rest;
+        let start = rfind(u8, .scalar, line, '\n').map_or(
+            0uz,
+            fn(at: usize): usize {
+                return at + 1;
+            },
+        );
+        self.rest = rest[..start];
+        return .some(line[start..]);
+    };
+};
+
+const without_return = fn(line: []u8): []u8 {
+    return if (std.mem.ends_with(u8, line, "\r")) line[..line.len - 1] else line;
+};
+
+impl std.Iterator for Lines {
+    const Item = []u8;
+}
+
+impl std.BackIterator for Lines {}
+
+/// Returns an iterator over the lines of `text`, each ended by `\n` or `\r\n`, which isn't part of
+/// it. The end of the last line may be left out, and nothing comes after it.
+///
+/// ```ghoti
+/// lines("a\n\r\nb\n") // "a", "", "b"
+/// ```
+pub const lines = fn<'t>(text: []'t u8): Lines<'t> {
+    return .{ .rest = text };
 };
 
 test split_at {
@@ -86,4 +295,60 @@ test chunks "each chunk can be written" {
         @memset(chunk, n);
     }
     testing.expect(eql(u8, xs[..], &.{ 1, 1, 1, 2 }))?;
+}
+
+@[testing] const both_ways = fn(it: auto, want: [][]u8): testing.Check {
+    let mut forwards = it;
+    let mut backwards = it.rev();
+    for (0..want.len) |i| {
+        testing.expect_equal(forwards.next(), .some(want[i]))?;
+        testing.expect_equal(backwards.next(), .some(want[want.len - 1 - i]))?;
+    }
+    return testing.expect(forwards.next().is_none() and backwards.next().is_none());
+};
+
+test split "keeps the empty parts" {
+    both_ways(split("a,,b,", ','), &.{ "a", "", "b", "" })?;
+    both_ways(split("", ','), &.{ "" })?;
+    both_ways(split(",", ','), &.{ "", "" })?;
+    both_ways(split(.any, "a b,c", " ,"), &.{ "a", "b", "c" })?;
+    both_ways(split(.any, "a b", ""), &.{ "a b" })?;
+    comptime both_ways(split("a:b", ':'), &.{ "a", "b" })?;
+    let mut paths = split(.sequence, "::a:::b", "::");
+    testing.expect_equal(paths.next(), .some(""))?;
+    testing.expect_equal(paths.next(), .some("a"))?;
+    testing.expect_equal(paths.next(), .some(":b"))?;
+    testing.expect_equal(paths.next(), .none)?;
+    comptime testing.expect(!@implements(@TypeOf(paths), std.BackIterator))?;
+    let numbers = [_]i32{ 1, 0, 2, 3 };
+    let mut parts = split(numbers[..], 0);
+    testing.expect_equal(parts.next().unwrap(), &.{ 1 })?;
+    testing.expect_equal(parts.next().unwrap(), &.{ 2, 3 })?;
+}
+
+test split_once {
+    let .{ |key|, |value| } = split_once("key=a=b", '=')?;
+    testing.expect_equal(key, "key")?;
+    testing.expect_equal(value, "a=b")?;
+    testing.expect_equal(split_once(.sequence, "a->", "->")?.1, "")?;
+    testing.expect(split_once(.any, "abc", "xyz").is_none())?;
+}
+
+test lines "end in either way, and the last may have no end" {
+    both_ways(lines("a\n\r\nb\n"), &.{ "a", "", "b" })?;
+    both_ways(lines("a\r\nb"), &.{ "a", "b" })?;
+    both_ways(lines("a\rb\n\n"), &.{ "a\rb", "" })?;
+    both_ways(lines("\n"), &.{ "" })?;
+    both_ways(lines(""), &.{})?;
+    comptime both_ways(lines("x\ny\r"), &.{ "x", "y\r" })?;
+}
+
+test windows "overlap, from either end" {
+    both_ways(windows("abcd", 2), &.{ "ab", "bc", "cd" })?;
+    both_ways(windows("abcd", 4), &.{ "abcd" })?;
+    both_ways(windows("abc", 4), &.{})?;
+    testing.expect_equal(windows("abcd", 3).len(), 2)?;
+    testing.expect_equal(windows("ab", 3).len(), 0)?;
+    both_ways(chunks(u8, "abcde", 2), &.{ "ab", "cd", "e" })?;
+    both_ways(chunks(u8, "abcd", 2), &.{ "ab", "cd" })?;
 }

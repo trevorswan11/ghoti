@@ -912,8 +912,10 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     prepare_pending();
 
     generic_binding binding{.key = {.fn = &g, .args = {}}};
-    const auto      defaulted_before{defaulted_types_.size()};
-    const auto      hold{[&](std::vector<held_bound> held) {
+    // The mutability that the argument of a `&mut? auto` has
+    stdx::option<types::mut::mutability_modifiers> settled_mut;
+    const auto                                     defaulted_before{defaulted_types_.size()};
+    const auto                                     hold{[&](std::vector<held_bound> held) {
         binding.bounds.insert(binding.bounds.end(), held.begin(), held.end());
     }};
     for (usize i{0}; i < params.size(); ++i) {
@@ -1220,6 +1222,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
                    : declared && placeholder_args_ && !holds_auto(*declared) ? *declared
                    : declared ? *TRY(matched_type(*declared, arg, src))
                               : inferred_type(arg)};
+        if (declared && declared->is_poly() && holds_auto(*declared)) {
+            settled_mut.emplace(type.get_key().get_mut());
+        }
 
         for (const auto& bound : bounds) {
             if (bounds_param(bound, i)) {
@@ -1311,7 +1316,9 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
     const auto left{gsl::finally([&] { comp_.leave_return_type(); })};
     auto&      returned{*TRY(sig.signature_type(ret, m.src_of(g.func)))};
     binding.infers_return = returned.get_data().is<types::ctor_pattern>();
-    binding.return_type.emplace(returned);
+    // What a `&mut? auto` was given settles `mut?` for the whole instance
+    binding.return_type.emplace(settled_mut ? *TRY(with_mutability(returned, *settled_mut, src))
+                                            : returned);
     return binding;
 }
 

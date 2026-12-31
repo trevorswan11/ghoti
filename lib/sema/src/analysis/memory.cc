@@ -1956,9 +1956,11 @@ auto analyzer::analyze_const_local(inst_id inst) -> result<operand> {
         const auto scope{comptime_scope()};
         const auto outer{std::exchange(folding_local_, inst)};
         const auto outer_frame{std::exchange(folding_frame_, frame_)};
+        const auto outer_depth{std::exchange(folding_depth_, running_.size())};
         auto       folded{analyze_body(body)};
         folding_local_ = outer;
         folding_frame_ = outer_frame;
+        folding_depth_ = outer_depth;
         return folded;
     }()};
     if (!value && value.error() == stop::RUNTIME) {

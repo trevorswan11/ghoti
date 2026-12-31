@@ -2853,3 +2853,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `fold` with a reference as its value wrote what each turn gave through that reference
 - Fixed: `if (self.x) |&mut v|` was an error at compile time, and anywhere, using `v` after writing through it was
 - Fixed: what a function kept in a field gives was taken to borrow all that the field's owner does
+- `it.rev()` walks an iterator from its end, for those that are the new `std.BackIterator`: over slices, lists and boxes, and what `map`, `filter`, `zip`, `enumerate`, `take`, `chain`, `flat_map` and most others make of them (#1824)
+- `std.mem.split`, `split_once`, `lines` and `windows`. `split` is `tokenize` with the empty parts kept
