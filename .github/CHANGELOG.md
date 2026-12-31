@@ -2792,3 +2792,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - A move-only value is no longer copied out of a reference given where the value is wanted, as in `let x: List = r;`, which dropped it twice. It is `MOVE_ONLY_COPY`, as `*r` is (#1809)
 - Every `std.Iterator` has `map`, `filter`, `take`, `skip`, `enumerate`, `zip`, `chain`, `copied`, `fold`, `count`, `any`, `all`, `find` and `collect`, a `gen fn`'s and a program's own included. Nothing runs until it is asked for, and only `collect` allocates (#1249)
 - `xs.iter()` works on arrays, slices, `ArrayList` and boxes of either, and gives references as writable as `xs`. `std.Iterable` is what generic code asks for, which maps and sets implement too (#1249)
+- Breaking: a command on one file, such as `ghoti test src/geo/mod.gh`, reads the nearest `ghoti.gh` at or above it, so the file has the package's dependencies, features, compile-time seed, and C and link settings. A broken manifest or a feature it doesn't declare fails the command, and the package's build script may run. A file with no `ghoti.gh` above it works as before (#1738)
+    - Flags win over the manifest: `-D` over its defines, and `-m tide,other.gh` over a dependency named `tide`
+    - `build-exe`, `build-lib`, `build-obj` and `analyze` take `--no-default-features`

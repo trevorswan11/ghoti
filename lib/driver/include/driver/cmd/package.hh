@@ -61,8 +61,6 @@ struct options {
     build::raw_options shared{};
     // Arguments handed to the program `run` starts or the tests `test` runs
     std::vector<std::string> program_args{};
-    // Whether the features the package turns on by default are left off
-    bool no_default_features{false};
     // The forms of their code `build` writes beside every artifact, past what each asks for
     std::vector<package::emit_kind> emit{};
 };
