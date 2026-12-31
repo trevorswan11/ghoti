@@ -80,6 +80,27 @@ pub const main = fn(): i32 {
 		<li><code>a</code> is worked out once, so <code>{ "xs[next()] += v" }</code> calls <code>next</code> once</li>
 		<li>In <code>a += a</code> through <code>AddAssign</code> the right side is copied first, since the left one changes under it. For a type that can't be copied it's an error</li>
 	</ul>
+	<h2>Deriving</h2>
+	<p>A struct can have its operators work field by field:</p>
+	<pre>
+		<code class="language-ghoti">
+			{ `@[derive(std.ops.Add, std.ops.Sub, std.ops.Neg)]
+const Point = struct { x: f32, y: f32 };
+
+const midpoint = fn(a: Point, b: Point): Point {
+    let sum = a + b; // .{ .x = a.x + b.x, .y = a.y + b.y }
+    return .{ .x = sum.x / 2, .y = sum.y / 2 };
+};
+` }
+		</code>
+	</pre>
+	<ul>
+		<li><code>std.ops.Add</code> in a derive is <code>Add</code> of the type itself. Any interface constructor that takes one type can be named so</li>
+		<li>Every operator can be derived, the compound assignments included. An empty impl, <code>{ "impl std.ops.Add(Point) for Point {}" }</code>, does the same for one</li>
+		<li>Every field has to have the operator with its own type. One that doesn't is an error at the derive, naming the field. <code>std.cmp.Skip</code> has no effect here</li>
+		<li>Only a struct can derive one, on its own or as what a type constructor returns</li>
+		<li><strong>Field by field is not always what an operator should mean.</strong> A derived <code>*</code> on a matrix multiplies each entry with the one in the same place, which is not the product of the two. Nothing reports it, so write that one by hand</li>
+	</ul>
 	<h2>In generic code</h2>
 	<ul>
 		<li>A bound gives a generic body the operator: <code>{ "T: std.ops.Add(T)(Output = T)" }</code> allows <code>a + b</code>, and says it gives a <code>T</code>, so <code>a += b</code> works too. <code>{ "T: std.ops.AddAssign(T)" }</code> allows only the latter</li>

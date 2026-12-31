@@ -92,6 +92,19 @@ class impls {
     // as `impl(T: type, U: type) Into(U) for T` is for `Into(u64)`
     [[nodiscard]] auto impl_for(types::type& target, types::type& iface)
         -> result<stdx::option<impl_instance&>>;
+    // The interface an impl or a derive names, made from `target` where a derive names only a maker
+    using target_reader = std::function<result<gsl::not_null<types::type*>>()>;
+    [[nodiscard]] auto named_interface(analyzer&                a,
+                                       const impl_entry&        entry,
+                                       gsl::span<const inst_id> body,
+                                       const target_reader&     target,
+                                       const source& src) -> result<gsl::not_null<types::type*>>;
+    // What the interface constructor `ctor` makes from the type `of`
+    [[nodiscard]] auto made_from(analyzer& a, generic_fn& ctor, types::type& of, const source& src)
+        -> result<gsl::not_null<types::type*>>;
+    // What a field of type `field` has to implement for a derive of `iface` for `target`
+    [[nodiscard]] auto wanted_of_field(types::type& iface, types::type& target, types::type& field)
+        -> result<gsl::not_null<types::type*>>;
     // The types the impls of `iface` as it stands are for, whether or not each impl holds
     [[nodiscard]] auto targets_of(types::type& iface)
         -> result<std::vector<gsl::not_null<types::type*>>>;
@@ -156,9 +169,10 @@ class impls {
         -> result<stdx::option<diagnostic_fix>>;
     // Checks each method a parameterized impl writes against the impl's `where` bounds
     auto check_bounded_impl(const impl_entry& entry) -> void;
-    // The interface an impl implements, with its parameters bound to `params` when it has any
+    // The interface an impl implements with its parameters as `params`, or a derive for `target`
     [[nodiscard]] auto impl_interface(const impl_entry&          entry,
-                                      gsl::span<const ip::index> params = {})
+                                      gsl::span<const ip::index> params = {},
+                                      stdx::option<types::type&> target = stdx::none)
         -> result<stdx::option<types::type&>>;
     // Binds an impl's parameters and target in the analyzer of one of its members
     auto enter_impl(impl_instance& applied, analyzer& a) -> void;

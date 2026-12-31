@@ -64,6 +64,9 @@ class operators {
   public:
     explicit operators(analyzer& a) noexcept : a_{a} {}
 
+    // Whether `iface` is behind an operator, a compound assignment included
+    [[nodiscard]] static auto is_operator(compilation& c, const types::type& iface) -> bool;
+
     // `lhs op rhs` where a side's type is a program's own, none when both are the language's
     [[nodiscard]] auto
     binary(inst_id inst, tag t, const operand& lhs, const operand& rhs, const source& src)

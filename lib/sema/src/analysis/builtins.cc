@@ -1363,7 +1363,18 @@ auto analyzer::builtin_field(gsl::span<const ref> args, const source& src) -> re
 
     // `@field` reads a field through a pointer without checking it for null
     const auto field_name{TRY(field_name_of(args[1], src))};
-    auto       value{TRY(field_value(args[0], field_name, src, false))};
+
+    // The field of a compile-time variable is read alone, as others may not be set yet
+    const auto object{as_inst(args[0])};
+    const bool loads{object && is_comptime() && mod().tag_of(*object) == tag::load};
+    const auto held{loads ? TRY(resolve(mod().data_of(*object).un.operand, src)) : operand{}};
+    if (const auto variable{held.as_opt<comptime_place>()};
+        variable && type_of(held).get_kind() == types::type_kind::STRUCT) {
+        const auto field{TRY(comptime_field_place(*variable, field_name, src))};
+        const auto at{field.as_opt<comptime_place>()};
+        return at ? load_comptime(*at) : field;
+    }
+    auto value{TRY(field_value(args[0], field_name, src, false))};
 
     // On a type it reads only static data, never a method to bind
     const auto owner{comptime_value(TRY(resolve(args[0], src)))};

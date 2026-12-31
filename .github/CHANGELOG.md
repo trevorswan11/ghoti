@@ -2816,3 +2816,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: an associated type that defaults to `@This()` was an error where a bound named it, as `(Output = T)` does
 - `a += b` works on your own types, as `a = a + b` where `+` gives the type of `a`. A type that can change itself in place implements `std.ops.AddAssign(Rhs)`, which then runs instead. Each binary operator has such an interface (#1791)
 - Fixed: a `&self` method called on a field of a packed struct read other bits of the struct. It gets a copy of the field, and calling a `&mut self` one is an error, since the field has no address
+- `@[derive(std.ops.Add)]` gives a struct an operator that works field by field, and so does each of the other operators and compound assignments (#1792)
+    - A derive can name an interface constructor that takes one type, which is then made from the type itself
+- Fixed: `@field(x, name) = v` with a computed name, as in an `unroll for` over the fields, was refused at compile time while other fields were unset
