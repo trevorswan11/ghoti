@@ -1516,12 +1516,16 @@ auto compilation::report_hidden_modules() -> void {
                 !ctx_.modules.hidden_module(import.spec, u.source->parent_path)) {
                 continue;
             }
+            const std::string_view given{import.spec == mod::PACKAGE_IMPORT
+                                             ? "the root of this file's package"
+                                             : "the library of that name"};
             report_warning(u,
                            source{import.node},
                            sema::error::HIDDEN_MODULE,
-                           fmt::format("'{0}' is the library of that name, not the folder beside "
-                                       "this file; import \"{0}/{1}\" to name the folder's module",
+                           fmt::format("'{0}' is {1}, not the folder beside this file; import "
+                                       "\"{0}/{2}\" to name the folder's module",
                                        import.spec,
+                                       given,
                                        path_utils::DIRECTORY_MODULE));
         }
     }

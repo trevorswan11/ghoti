@@ -52,6 +52,7 @@ pub import "node.gh" as node; // Public file import with alias` }
 	</ul>
 	<h2>Directory Modules</h2>
 	<ul>
+		<li><code>import package;</code> imports the root of the package the file is in, from any folder of it</li>
 		<li>A folder that holds a <code>mod.gh</code> is a module, and a file beside the folder imports it by name: <code>import geo;</code> is <code>{ "import \"geo/mod.gh\" as geo;" }</code></li>
 		<li>A library of the same name is found first. The <code>hidden-module</code> warning points out a folder that one hides, which is still importable through its path</li>
 		<li>Only the folder of the importing file is looked in, never one above it</li>

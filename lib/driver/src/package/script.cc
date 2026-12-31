@@ -188,6 +188,15 @@ class runner {
         raw.output    = exe.string();
         raw.cache_dir = options_.cache_dir.string();
         raw.module_raw_args.emplace_back(fmt::format("{},{}", SCRIPT_MODULE, helper->string()));
+        // Its files are the package's and read its features, though nothing of it is built yet
+        mod::package_scope scope{
+            package_.declared.name, package_.declared.root, {}, package_.features, {}};
+        for (const auto& each : package_.declared.features) {
+            scope.declared_features.emplace_back(each.name);
+        }
+        scope.no_root_file = "A build script runs before its package is built, so it can't import "
+                             "the package";
+        raw.packages.emplace_back(std::move(scope));
         auto           built{TRY(cmd::build::options::process_raw(
             raw, codegen::output_type::EXECUTABLE, error_stream_))};
         cmd::build_exe compile{std::move(built), error_stream_};
@@ -241,6 +250,13 @@ class runner {
                                           "A generated file is ghoti source the package imports "
                                           "by its name",
                                           at);
+                } else if (path.stem().string() == mod::PACKAGE_IMPORT) {
+                    problems.emplace_back(
+                        sema::error::INVALID_MANIFEST,
+                        fmt::format("'import {0};' is the package itself, so a generated file "
+                                    "can't be named '{0}'",
+                                    mod::PACKAGE_IMPORT),
+                        at);
                 } else if (!std::filesystem::is_regular_file(path, ec)) {
                     problems.emplace_back(
                         sema::error::INVALID_MANIFEST,

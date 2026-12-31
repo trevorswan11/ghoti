@@ -1497,6 +1497,9 @@ auto lsp_server::handle_completion(lsp::json_view message, lsp::analysis_snapsho
     if (context.place == lsp::completion_place::IMPORT_PATH) {
         items = lsp::import_path_completions(*at->module, context);
     }
+    if (items.is_null() && context.import_name) {
+        items = lsp::import_name_completions(snap.manager(), *at->module);
+    }
     if (items.is_null()) {
         // An argument's place ranks the names of the type its parameter takes first
         const auto expected{

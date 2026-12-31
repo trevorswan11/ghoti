@@ -2795,3 +2795,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Breaking: a command on one file, such as `ghoti test src/geo/mod.gh`, reads the nearest `ghoti.gh` at or above it, so the file has the package's dependencies, features, compile-time seed, and C and link settings. A broken manifest or a feature it doesn't declare fails the command, and the package's build script may run. A file with no `ghoti.gh` above it works as before (#1738)
     - Flags win over the manifest: `-D` over its defines, and `-m tide,other.gh` over a dependency named `tide`
     - `build-exe`, `build-lib`, `build-obj` and `analyze` take `--no-default-features`
+- `import package;` gives a file the root of its own package, from any folder of it: the library the package builds, or else its only executable. The root's `pub(package)` names can be used through it. In a library with no manifest, such as one given with `-m`, it is that library's root (#1739)
+    - Breaking: a folder, dependency, `-m` library or generated file named `package` can't be imported by that name. The folder still can be as `import "package/mod.gh" as other;`
+- A build script reads its package's features in `@cfg(feature.name)`, which were all off, and naming one the package doesn't declare is an error
+- Fixed: what a dependency's build script generated had the features of the package being built, not the dependency's

@@ -526,7 +526,7 @@ auto generator::add_import(ast::node_id node, const ast::import_stmt& import) ->
         info.spec       = std::string{ast_.get_as<ast::identifier_expr>(payload).name};
         info.is_library = true;
     }
-    const auto loaded{cx_.modules.try_get_import(ast_, import, mod_.parent_path)};
+    const auto loaded{cx_.modules.try_get_import(mod_, import)};
     if (loaded) {
         info.path.emplace((*loaded)->path);
     } else {

@@ -311,6 +311,12 @@ class decoder {
             if (!is_name(read.name)) {
                 report(where("dependencies", index, "name"),
                        "A dependency's name is letters, digits, '_' and '-'");
+            } else if (read.name == mod::PACKAGE_IMPORT) {
+                report(
+                    where("dependencies", index, "name"),
+                    fmt::format(
+                        "'import {0};' is the package itself, so a dependency can't be named '{0}'",
+                        mod::PACKAGE_IMPORT));
             } else if (out_.find_dependency(read.name)) {
                 report(where("dependencies", index, "name"),
                        fmt::format("The package already has a dependency named '{}'", read.name));
