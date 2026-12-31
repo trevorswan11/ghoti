@@ -370,7 +370,8 @@ impl(I: type) Adapters for I where I: Iterator {}
 /// containers, and a `Result` or an `Option` of any of them.
 ///
 /// A container needs only `Accepts`, `begin` and `accept`. One that can't be added to bit by bit names
-/// another type as its `Builder`, and makes itself of that in `finish`.
+/// another type as its `Builder`, and makes itself of that in `finish`. The impl goes beside the
+/// container.
 pub const Collect = interface {
     /// The type of each value it takes.
     Accepts: type;
@@ -540,56 +541,6 @@ const remaining = fn(it: &auto): usize {
     if comptime (@implements(std.meta.Child(@TypeOf(it)), ExactIterator)) return it.len();
     return 0;
 };
-
-impl(T: type) Collect for std.ArrayList(T) {
-    const Accepts = T;
-
-    pub const begin = fn(allocator: Allocator, expected: usize): std.Result(@This(), AllocError) {
-        return std.ArrayList(T).with_capacity(allocator, expected);
-    };
-
-    pub const accept = fn(@[invalidates] into: &mut @This(), x: T): std.Result(void, AllocError) {
-        return into.push(move x);
-    };
-}
-
-// A pair for each key. Where a key comes twice, the last value stays.
-impl(
-    K: type,
-    V: type,
-    H: type
-) Collect for std.HashMap(K, V, H) where K: std.hash.Hashable, H: std.hash.Hasher {
-    const Accepts = struct { K, V };
-
-    pub const begin = fn(allocator: Allocator, expected: usize): std.Result(@This(), AllocError) {
-        return std.HashMap(K, V, H).with_capacity(allocator, expected);
-    };
-
-    pub const accept = fn(
-        @[invalidates] into: &mut @This(),
-        x: Accepts,
-    ): std.Result(void, AllocError) {
-        let .{ |key|, |value| } = move x;
-        _ = into.insert(move key, move value)?;
-        return .ok({});
-    };
-}
-
-impl(
-    K: type,
-    H: type
-) Collect for std.HashSet(K, H) where K: std.hash.Hashable, H: std.hash.Hasher {
-    const Accepts = K;
-
-    pub const begin = fn(allocator: Allocator, expected: usize): std.Result(@This(), AllocError) {
-        return std.HashSet(K, H).with_capacity(allocator, expected);
-    };
-
-    pub const accept = fn(@[invalidates] into: &mut @This(), x: K): std.Result(void, AllocError) {
-        _ = into.insert(move x)?;
-        return .ok({});
-    };
-}
 
 // Stops at the first `.err`, and gives that in place of the container.
 impl(C: type, E: type) Collect for std.Result(C, E) where C: Collect {

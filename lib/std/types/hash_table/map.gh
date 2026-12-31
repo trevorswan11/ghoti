@@ -1351,6 +1351,21 @@ impl(K: type, V: type, H: type) std.Iterable for HashMap(K, V, H) where K: Hasha
     };
 }
 
+// A pair for each key. Where a key comes twice, the last value stays.
+impl(K: type, V: type, H: type) std.Collect for HashMap(K, V, H) where K: Hashable, H: Hasher {
+    const Accepts = struct { K, V };
+
+    pub const begin = fn(allocator: Allocator, expected: usize): Result(@This(), AllocError) {
+        return HashMap(K, V, H).with_capacity(allocator, expected);
+    };
+
+    pub const accept = fn(@[invalidates] into: &mut @This(), x: Accepts): Result(void, AllocError) {
+        let .{ |key|, |value| } = move x;
+        _ = into.insert(move key, move value)?;
+        return .ok({});
+    };
+}
+
 /// Iterator over every key of a `HashMap`, from `HashMap.keys`.
 pub const Keys = fn<'m>(comptime K: type, comptime V: type): type {
     return struct {

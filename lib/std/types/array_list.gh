@@ -365,6 +365,18 @@ impl(T: type) std.ops.Indexable for ArrayList(T) {
     };
 }
 
+impl(T: type) std.Collect for ArrayList(T) {
+    const Accepts = T;
+
+    pub const begin = fn(allocator: Allocator, expected: usize): std.Result(@This(), AllocError) {
+        return ArrayList(T).with_capacity(allocator, expected);
+    };
+
+    pub const accept = fn(@[invalidates] into: &mut @This(), x: T): std.Result(void, AllocError) {
+        return into.push(move x);
+    };
+}
+
 // Only implement `Clone` when elements are `Clone`; borrowing elements use the
 // inherent `clone` method.
 impl(T: type) std.Clone for ArrayList(T) where T: std.Clone, (clone_.is_item(T)) {}

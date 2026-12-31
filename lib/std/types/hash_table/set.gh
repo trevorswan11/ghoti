@@ -1022,6 +1022,19 @@ impl(K: type, H: type) std.Iterable for HashSet(K, H) where K: Hashable, H: Hash
     };
 }
 
+impl(K: type, H: type) std.Collect for HashSet(K, H) where K: Hashable, H: Hasher {
+    const Accepts = K;
+
+    pub const begin = fn(allocator: Allocator, expected: usize): Result(@This(), AllocError) {
+        return HashSet(K, H).with_capacity(allocator, expected);
+    };
+
+    pub const accept = fn(@[invalidates] into: &mut @This(), x: K): Result(void, AllocError) {
+        _ = into.insert(move x)?;
+        return .ok({});
+    };
+}
+
 /// Iterator that removes and returns every value of a `HashSet`, from `HashSet.drain`.
 pub const Drain = fn<'t>(comptime K: type): type {
     return struct {
