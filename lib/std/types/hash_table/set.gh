@@ -1048,6 +1048,8 @@ impl(K: type) std.Iterator for Iter(K) {
     const Item = &K;
 }
 
+impl(K: type) std.ExactIterator for Iter(K) {}
+
 // `Iter` in the impl is the impl's own
 const SetIter = Iter;
 
@@ -1080,6 +1082,8 @@ pub const Drain = fn<'t>(comptime K: type): type {
 impl(K: type) std.Iterator for Drain(K) {
     const Item = K;
 }
+
+impl(K: type) std.ExactIterator for Drain(K) {}
 
 /// Iterator that removes and returns the values a predicate selects, from
 /// `HashSet.extract_if`.

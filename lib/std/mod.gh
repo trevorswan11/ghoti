@@ -26,6 +26,7 @@ pub const Iterator = iter.Iterator;
 pub const Iterable = iter.Iterable;
 pub const ExactIterator = iter.ExactIterator;
 pub const Adapters = iter.Adapters;
+pub const Peekable = iter.Peekable;
 pub const Collect = iter.Collect;
 pub const Generator = iter.Generator;
 pub const Clone = clone.Clone;
