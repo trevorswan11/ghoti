@@ -3,8 +3,7 @@ import std;
 @[testing] const testing = std.testing;
 
 const Error = std.io.Error;
-const Option = std.Option;
-const Result = std.Result;
+const .{ .|Option|, .|Result| } = std;
 
 /// Asynchronous byte source
 pub const Reader = interface {
@@ -44,7 +43,7 @@ pub const Reader = interface {
     let mut src: Chunks = .{ .data = "split into pieces", .step = 3 };
     let mut buf: [32]u8 = undefined;
     let n = src.read_all(buf[..]).await?;
-    return .ok(std.mem.eql(u8, buf[..n], "split into pieces"));
+    return .ok(buf[..n] == "split into pieces");
 };
 
 test Reader "read_all reads until the end, however small each read is" {
@@ -87,7 +86,7 @@ pub const Writer = interface {
 @[testing] const write_everything = async fn(): Result(bool, Error) {
     let mut sink: Sink = .{ .step = 2 };
     sink.write_all("pairs of bytes").await?;
-    return .ok(std.mem.eql(u8, sink.got[..sink.len], "pairs of bytes") and sink.writes == 7);
+    return .ok(sink.got[..sink.len] == "pairs of bytes" and sink.writes == 7);
 };
 
 test Writer "write_all writes everything, however little each write takes" {
@@ -152,7 +151,7 @@ pub const Blocking = fn<'io>(comptime T: type): type {
 };
 
 /// Wraps a mutable borrow of a synchronous reader or writer as an async stream.
-pub const blocking = fn(inner: &mut auto): Blocking(@typeInfo(@TypeOf(inner)).reference.child) {
+pub const blocking = fn(inner: &mut auto): Blocking(std.meta.Child(@TypeOf(inner))) {
     return .{ .inner = inner };
 };
 
@@ -179,7 +178,7 @@ impl(T: type) Writer for Blocking(T) where T: std.io.Writer(Error = Error) {
     let mut reader = blocking(&mut source);
     let mut got: [16]u8 = undefined;
     let n = reader.read_all(got[..]).await?;
-    return .ok(std.mem.eql(u8, got[..n], "ab\ncd"));
+    return .ok(got[..n] == "ab\ncd");
 };
 
 test Blocking "reads and writes a sync stream as an async one" {
@@ -289,11 +288,11 @@ impl(R: type) Reader for BufferedReader(R) where R: Reader {
     let mut line: [16]u8 = undefined;
     // Each call reuses `line`, so inspect each line before reading the next
     let .some(|a|) = reader.read_line(line[..]).await? else return .ok(false);
-    let first = a.complete and std.mem.eql(u8, a.bytes, "first\n");
+    let first = a.complete and a.bytes == "first\n";
     let .some(|b|) = reader.read_line(line[..]).await? else return .ok(false);
-    let second = b.complete and std.mem.eql(u8, b.bytes, "second\n");
+    let second = b.complete and b.bytes == "second\n";
     let .some(|c|) = reader.read_line(line[..]).await? else return .ok(false);
-    let rest = !c.complete and std.mem.eql(u8, c.bytes, "rest");
+    let rest = !c.complete and c.bytes == "rest";
     let end = reader.read_line(line[..]).await?;
     return .ok(first and second and rest and end.is_none());
 };
@@ -326,12 +325,12 @@ test BufferedReader "lines gives each line to a `for` loop over it" {
     let mut reader = BufferedReader(Chunks).init(&mut src, space[..]);
     let mut line: [8]u8 = undefined;
     for (reader.lines(line[..])) |read| .await {
-        if (!std.mem.eql(u8, read?.bytes, "one\n")) return .ok(false);
+        if (read?.bytes != "one\n") return .ok(false);
         break;
     }
     // Breaking early leaves unread bytes in the buffered reader
     let .some(|rest|) = reader.read_line(line[..]).await? else return .ok(false);
-    return .ok(std.mem.eql(u8, rest.bytes, "two\n"));
+    return .ok(rest.bytes == "two\n");
 };
 
 test BufferedReader "a `for` loop leaving lines early leaves the rest to read" {
@@ -360,9 +359,9 @@ test BufferedReader "many small reads cost one read of its inner reader" {
     let mut reader = BufferedReader(Chunks).init(&mut src, space[..]);
     let mut out: [6]u8 = undefined;
     let .some(|part|) = reader.read_line(out[..]).await? else return .ok(false);
-    let first = !part.complete and std.mem.eql(u8, part.bytes, "a long");
+    let first = !part.complete and part.bytes == "a long";
     let .some(|rest|) = reader.read_line(out[..]).await? else return .ok(false);
-    return .ok(first and rest.complete and std.mem.eql(u8, rest.bytes, " line\n"));
+    return .ok(first and rest.complete and rest.bytes == " line\n");
 };
 
 test BufferedReader "a line longer than its output comes back in parts" {
@@ -435,7 +434,7 @@ impl(W: type) Writer for BufferedWriter(W) where W: Writer {
     _ = writer.write("efghij").await?;
     writer.finish().await?;
     return .ok(
-        before == 0 and sink.writes == 2 and std.mem.eql(u8, sink.got[..sink.len], "abcdefghij"),
+        before == 0 and sink.writes == 2 and sink.got[..sink.len] == "abcdefghij",
     );
 };
 

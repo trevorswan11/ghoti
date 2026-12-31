@@ -4,8 +4,7 @@ import std;
 
 const Loop = std.async.Loop;
 const Error = std.io.Error;
-const Option = std.Option;
-const Result = std.Result;
+const .{ .|Option|, .|Result| } = std;
 
 /// Converts a read count into `.none` on EOF (`0` bytes read into a non-empty buffer)
 const counted = fn(n: usize, buf: []mut u8): Option(usize) {
@@ -312,7 +311,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         ends.writer.close();
         let mut buf: [16]u8 = undefined;
         let len = ends.reader.read_all(buf[..]).await?;
-        return .ok(std.mem.eql(u8, buf[..len], "piped"));
+        return .ok(buf[..len] == "piped");
     };
 
     test PipeEnd "is never copied" {
@@ -338,7 +337,7 @@ const counted = fn(n: usize, buf: []mut u8): Option(usize) {
         for (reader.lines(line[..])) |got| .await {
             count += 1;
             if (count == 2) {
-                if (!std.mem.eql(u8, got?.bytes, "two\n")) return .ok(false);
+                if (got?.bytes != "two\n") return .ok(false);
                 break;
             }
         }

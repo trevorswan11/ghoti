@@ -2,9 +2,7 @@
 import std;
 @[testing] const testing = std.testing;
 
-const Future = std.async.Future;
-const Poll = std.async.Poll;
-const Context = std.async.Context;
+const .{ .|Future|, .|Poll|, .|Context| } = std.async;
 const Option = std.Option;
 
 /// The output of a future of type `F`
@@ -22,11 +20,8 @@ const Outputs = fn(comptime Fs: type, comptime optional: bool): type {
     const fields = @typeInfo(Fs).struct.fields;
     comptime let mut types: [fields.len]type = undefined;
     unroll for (0..fields.len) |i| {
-        if (optional) {
-            types[i] = Option(Output(fields[i].type));
-        } else {
-            types[i] = Output(fields[i].type);
-        }
+        const Out = Output(fields[i].type);
+        types[i] = if (optional) Option(Out) else Out;
     }
     return @Tuple(&types);
 };
@@ -82,13 +77,13 @@ pub const Ready = fn(comptime T: type): type {
 
         @[invalidates] pub const poll = fn(&mut self, cx: &mut Context): Poll(T) {
             _ = cx;
-            return .ready(std.mem.replace(&mut self.value, .none).unwrap());
+            return .ready(self.value.take().unwrap());
         };
 
         /// Already ready before cancellation, so it still returns its value
         @[invalidates] pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(T)) {
             _ = cx;
-            return .ready(std.mem.replace(&mut self.value, .none));
+            return .ready(self.value.take());
         };
     };
 };
@@ -191,7 +186,7 @@ pub const Join = fn(comptime Fs: type): type {
             let slots = ^mut out;
             unroll for (0..count(Fs)) |i| {
                 let slot = ^mut (*slots)[i];
-                *slot = std.mem.replace(&mut self.outputs[i], .none).unwrap();
+                *slot = self.outputs[i].take().unwrap();
             }
             return .some(move out);
         };
@@ -206,14 +201,12 @@ impl(Fs: type) Future for Join(Fs) {
 /// Cancelling cancels each unfinished future.
 pub const join = fn(futures...): Join(@TypeOf(futures)) {
     const Fs = @TypeOf(futures);
-    let finished: [count(Fs)]bool = @splat(false);
-    return .{ .futures = futures, .outputs = no_outputs(Fs), .finished = finished };
+    return .{ .futures = futures, .outputs = no_outputs(Fs), .finished = @splat(false) };
 };
 
 /// Returns `value` after yielding `polls` times
 @[testing] const after = async fn(polls: usize, value: i32): i32 {
-    let mut i: usize = 0;
-    while (i < polls) : (i += 1) {
+    for (0..polls) |_| {
         yield_now().await;
     }
     return value;
@@ -307,11 +300,10 @@ impl(Fs: type) Future for Race(Fs) {
 /// so no output is silently dropped.
 pub const race = fn(futures...): Race(@TypeOf(futures)) {
     const Fs = @TypeOf(futures);
-    let finished: [count(Fs)]bool = @splat(false);
     return .{
         .futures = futures,
         .outputs = no_outputs(Fs),
-        .finished = finished,
+        .finished = @splat(false),
         .decided = false,
     };
 };
@@ -379,7 +371,7 @@ test race "hands on outputs that have something to release, each once" {
             cx.waker.wake();
             return .pending;
         }
-        return .ready(std.mem.replace(&mut self.value, .none).unwrap());
+        return .ready(self.value.take().unwrap());
     };
 
     pub const poll_cancel = fn(&mut self, cx: &mut Context): Poll(Option(Counted)) {
@@ -388,7 +380,7 @@ test race "hands on outputs that have something to release, each once" {
             cx.waker.wake();
             return .pending;
         }
-        return .ready(std.mem.replace(&mut self.value, .none));
+        return .ready(self.value.take());
     };
 }
 
@@ -422,13 +414,9 @@ test join "drops an output it has when the others are cancelled without one" {
         let mut both = join(ready(Counted{ .at = ^mut dropped }), after(5, 1));
         testing.expect(!both.poll(&mut cx).is_ready())?;
         loop {
-            match (both.poll_cancel(&mut cx)) {
-                .ready(|out|) => {
-                    testing.expect(out.is_none())?;
-                    break;
-                },
-                .pending => {},
-            }
+            let .ready(|out|) = both.poll_cancel(&mut cx) else continue;
+            testing.expect(out.is_none())?;
+            break;
         }
         testing.expect_equal(dropped, 0)?;
     }
