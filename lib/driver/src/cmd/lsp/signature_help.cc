@@ -48,6 +48,8 @@ struct signature {
     std::vector<std::string>             parameter_docs;
     std::string                          doc;
     bool                                 variadic{false};
+    // Whether its first parameter is the receiver, which the call writes as an argument
+    bool lists_self{false};
 };
 
 [[nodiscard]] auto location_of(const token_t& token) -> source_location {
@@ -183,6 +185,7 @@ auto written_signature(const mod::module_t&      owner,
     auto out{build_signature(name, std::move(params), owner.source_of(fn.explicit_return_type))};
     out.parameter_docs = std::move(docs);
     out.variadic       = fn.variadic;
+    out.lists_self     = fn.self && !receiver_passed;
     return out;
 }
 
@@ -260,9 +263,8 @@ auto analyzed_signature(const mod::module_t&        module,
     const auto names{declaration ? sema::callable_params(*declaration) : stdx::none};
     const bool named{names && names->size() == fn->params.size()};
     // A method's type lists `self` first, which a receiver passes
-    const usize skip{receiver_passed && named && !names->empty() && names->front().name == "self"
-                         ? usize{1}
-                         : usize{0}};
+    const bool               method{named && !names->empty() && names->front().name == "self"};
+    const usize              skip{receiver_passed && method ? usize{1} : usize{0}};
     std::vector<std::string> params;
     for (usize i{skip}; i < fn->params.size(); ++i) {
         const auto type_text{fn->params[i]->to_string(type_names)};
@@ -280,7 +282,8 @@ auto analyzed_signature(const mod::module_t&        module,
     if (fn->is_variadic) { params.emplace_back("..."); }
     auto out{
         build_signature(ident->name, std::move(params), fn->return_type.to_string(type_names))};
-    out.variadic = fn->is_variadic;
+    out.variadic   = fn->is_variadic;
+    out.lists_self = method && !receiver_passed;
     return out;
 }
 
@@ -645,12 +648,7 @@ auto signature_help(const mod::module_manager&  manager,
         if (!signatures.empty()) {
             // A call that lists `self` itself leaves out what comes after it
             const auto& sig{signatures.front()};
-            const auto  first{sig.parameters.empty()
-                                  ? std::string{}
-                                  : sig.label.substr(sig.parameters.front().first,
-                                                     sig.parameters.front().second -
-                                                         sig.parameters.front().first)};
-            const bool  listed{first.ends_with("self")};
+            const bool  listed{sig.lists_self};
             const bool  on_self{listed && call->active_parameter == 0};
             active = active_in(
                 sig,

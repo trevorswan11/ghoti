@@ -5370,6 +5370,46 @@ class borrow_check {
         return field_of(std::move(*base), rec.str_field());
     }
 
+    // Whether a function given a `type` gives back only what that led to, never changed or remade
+    [[nodiscard]] auto keeps_inside(const types::type& type) -> bool {
+        const auto pointee{borrowed_by(type)};
+        if (!pointee || !type.is_constant() || types::holds_mutable_field(*pointee)) {
+            return false;
+        }
+        std::vector<gsl::not_null<const types::type*>>                  pending{pointee.raw()};
+        ankerl::unordered_dense::set<gsl::not_null<const types::type*>> seen;
+        for (bool first{true}; !pending.empty(); first = false) {
+            const auto at{pending.back()};
+            pending.pop_back();
+            if (!first && types::is_same_unqualified(*at, *pointee)) { return false; }
+            if (!seen.insert(at).second) { continue; }
+            const auto kind{at->get_kind()};
+            if (kind == types::type_kind::DYN || kind == types::type_kind::FUNCTION ||
+                kind == types::type_kind::CLOSURE || kind == types::type_kind::FRAME) {
+                return false;
+            }
+            const auto& data{at->get_data()};
+            if (const auto inner{borrowed_by(*at)}) { pending.emplace_back(inner.raw()); }
+            if (const auto array{data.as_opt<types::array>()}) {
+                pending.emplace_back(&array->underlying);
+            }
+            const auto st{data.as_opt<types::struct_t>()};
+            const auto un{data.as_opt<types::union_t>()};
+            for (const auto field : st ? st->fields : un ? un->fields : decltype(st->fields){}) {
+                if (field) { pending.emplace_back(field.get()); }
+            }
+        }
+        return true;
+    }
+    // What a reference or a slice borrows
+    [[nodiscard]] static auto borrowed_by(const types::type& type)
+        -> stdx::option<const types::type&> {
+        const auto& data{type.get_data()};
+        if (const auto slice{data.as_opt<types::slice>()}) { return slice->underlying; }
+        if (const auto ref{data.as_opt<types::reference>()}) { return ref->underlying; }
+        return stdx::none;
+    }
+
     // What the function called at `inst` holds, which may be a field of `callee`
     [[nodiscard]] auto callee_loans(inst_id inst, ref callee, bool in_field) -> slot_loans {
         if (in_field) {
@@ -5617,12 +5657,14 @@ class borrow_check {
                 if (const auto given{at ? type_of(*at) : stdx::none}) {
                     add_loans(all, allocations_in(inst, args[i].loans, *given, i));
                 }
-                // What is of the result's own type comes back as it was given
+                // What a shared borrow leads to comes back as it was, where fields could be swapped
                 const auto of{at ? type_of(*at) : stdx::none};
-                if (type && of && types::is_same_unqualified(*of, *type) &&
+                if (type && of && types::is_same_unqualified(*of, *type) && keeps_inside(*type) &&
                     args[i].loans.size() == count) {
                     for (usize s{0}; s < count; ++s) {
-                        if (!is_lent(per_call, i, s)) { add_loans(again[s], args[i].loans[s]); }
+                        if (is_lent(per_call, i, s)) { continue; }
+                        add_loans(again[s], args[i].loans[s]);
+                        add_loans(again[0], args[i].loans[s]);
                     }
                     continue;
                 }

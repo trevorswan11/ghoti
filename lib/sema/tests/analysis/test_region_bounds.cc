@@ -537,4 +537,40 @@ TEST_CASE("What a closure captured by value goes when the closure does") {
     CHECK(found.empty() != gone);
 }
 
+TEST_CASE("A function known only by its type may swap what it is given") {
+    constexpr std::string_view SWAPS{R"(
+const Two = struct<'a, 'b> { a: &'a i32, b: &'b i32 };
+const sw = fn<'x>(t: Two<'x, 'x>): Two<'x, 'x> { return .{ .a = t.b, .b = t.a }; };
+const Held = struct { g: fn(t: Two): Two };
+)"};
+    const auto [declared, called, run]{
+        GENERATE(table<std::string_view, std::string_view, std::string_view>({
+            {"g: auto", "g(t)", "let g: fn(t: Two): Two = sw; return run(g);"},
+            {"g: dyn Fn(t: Two): Two", "g(t)", "return run(sw);"},
+            {"h: Held", "(h.g)(t)", "return run(.{ .g = sw });"},
+        }))};
+    CAPTURE(declared);
+    CHECK(raised(fmt::format(
+              "{}const run = fn({}): i32 {{ let o = 1i32; let r = blk: {{ let n = 2i32; "
+              "let t: Two = .{{ .a = &o, .b = &n }}; let u = {}; break :blk u.a; }}; "
+              "return *r; }};\npub const main = fn(): i32 {{ {} }};\n",
+              SWAPS,
+              declared,
+              called,
+              run)) == std::vector{sema::error::BORROW_OUTLIVED});
+}
+
+TEST_CASE("A function known only by its type gives back what a reference led to as it was") {
+    CHECK(raised(R"(
+const Row = struct<'r> { name: []'r i32, n: i32 };
+const same = fn(r: &Row): &Row { return r; };
+const run = fn(f: auto, xs: []i32): i32 {
+    let name = blk: { let row: Row = .{ .name = xs, .n = 1 }; break :blk f(&row).name; };
+    return name[0];
+};
+pub const main = fn(): i32 { let g: fn(r: &Row): &Row = same; return run(g, &.{ 7 }); };
+)")
+              .empty());
+}
+
 } // namespace ghoti::tests

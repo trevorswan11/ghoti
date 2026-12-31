@@ -390,10 +390,33 @@ test fields "of a type without any walk nothing" {
     testing.expect_equal(walked, 0)?;
 }
 
+@[testing] const Counted = struct {
+    n: i32,
+
+    pub const LIMIT = 3;
+};
+
+@[testing] impl std.cmp.PartialEquatable for Counted {}
+
+@[testing] impl std.From(u8) for Counted {
+    pub const from = fn(x: u8): Counted {
+        return .{ .n = x };
+    };
+}
+
+@[testing] impl std.From(bool) for Counted {
+    pub const from = fn(x: bool): Counted {
+        return .{ .n = @intFromBool(x) };
+    };
+}
+
 test field_names "and has_method ask about a type" {
     const names = field_names(Shape);
     testing.expect_equal(names[1], "named")?;
     testing.expect_equal(field_names(enum { a, bc })[1], "bc")?;
     testing.expect_equal(field_names(struct {}).len, 0)?;
     comptime testing.expect(has_method(Shape, "sides") and !has_method(Shape, "area"))?;
+    // By one impl, by several, and a constant, which is no method
+    comptime testing.expect(has_method(Counted, "eq") and has_method(Counted, "from"))?;
+    comptime testing.expect(!has_method(Counted, "LIMIT"))?;
 }

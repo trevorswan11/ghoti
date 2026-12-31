@@ -27,6 +27,8 @@
 #include "module/sema/side_tables.hh"
 #include "sema/declaration.hh"
 #include "support/diagnostic.hh"
+#include "syntax/lexer.hh"
+#include "syntax/token_type.hh"
 #include "types/names.hh"
 #include "types/type.hh"
 
@@ -408,6 +410,21 @@ class hint_writer {
         }
     }
 
+    // Whether the last thing before the `)` of the call at `span` is a comma
+    [[nodiscard]] auto ends_in_comma(const source_span& span) const -> bool {
+        using kind = syntax::token_type_t;
+        const auto    text{module_.source_between(span.start, span.end)};
+        syntax::lexer lexer{text};
+        auto          before{kind::END};
+        auto          last{kind::END};
+        for (auto token{lexer.advance()}; token.type != kind::END; token = lexer.advance()) {
+            const bool comment{token.type == kind::COMMENT || token.type == kind::DOC_COMMENT ||
+                               token.type == kind::MODULE_DOC_COMMENT};
+            if (!comment) { before = std::exchange(last, token.type); }
+        }
+        return before == kind::COMMA;
+    }
+
     // `gather(n)` reads `gather(C: List(u8), n)`, where nothing but a default says what `C` is
     auto defaulted_types(ast::node_id                 id,
                          const ast::call_expr&        call,
@@ -431,9 +448,9 @@ class hint_writer {
             --at.column;
         }
         if (!in_range(at)) { return; }
-        // After the last argument the comma comes first
+        // After the last argument the comma comes first, unless the call has one there
         const bool last{first >= call.arguments.size()};
-        bool       follows{!call.arguments.empty()};
+        bool       follows{!call.arguments.empty() && !(last && ends_in_comma(span_of(id)))};
         for (const auto& [param, value, by_default] : module_.index.settled(callee.get_index())) {
             if (!by_default) { continue; }
             hints_.emplace_back<hint>(

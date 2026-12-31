@@ -640,4 +640,47 @@ TEST_CASE("A call without its defaults may still be left unused, and says how ma
               .contains("Expected 1 or 2 arguments, found 0"));
 }
 
+TEST_CASE("A default copies nothing move-only, and moves nothing twice, however it ends") {
+    constexpr std::string_view OWNER{R"(
+const T = struct { n: i32 };
+impl builtin.Drop for T { pub const drop = fn(&mut self): void { _ = self; }; }
+const use = fn(t: T): void { _ = &t; };
+)"};
+    const auto [declared, call, code]{
+        GENERATE(table<std::string_view, std::string_view, sema::error>({
+            {"const f = fn(a: &T, b: T = a): i32 { return a.n + b.n; };",
+             "let t: T = .{ .n = 1 }; return f(&t);",
+             sema::error::MOVE_ONLY_COPY},
+            {"const f = fn(a: &T, b: T = *a): i32 { return a.n + b.n; };",
+             "let t: T = .{ .n = 1 }; return f(&t);",
+             sema::error::MOVE_ONLY_COPY},
+            {"const f = fn(n: i32 = blk: { let x: T = .{ .n = 1 }; let y = move x; use(move x); "
+             "_ = &y; @panic(\"stop\"); }): i32 { return n; };",
+             "return f();",
+             sema::error::READ_OF_UNDEFINED},
+            {"const f = fn(n: i32 = blk: { let x: T = .{ .n = 1 }; let y = move x; use(move x); "
+             "_ = &y; @panic(\"stop\"); }): i32 { return n; };",
+             "return f(1);",
+             sema::error::READ_OF_UNDEFINED},
+        }))};
+    CAPTURE(declared, call);
+    CHECK(helpers::raised(
+        fmt::format("{}{}\npub const main = fn(): i32 {{ {} }};\n", OWNER, declared, call), code));
+}
+
+TEST_CASE("A pattern's own default settles tags in branches of branches") {
+    CHECK(helpers::compile_and_run(R"(
+        const Maybe = fn(comptime T: type = i32): type {
+            return union(enum) { some: T, none: void };
+        };
+        const take = fn(v: Maybe(auto)): i32 {
+            return match (v) { .some(|x|) => x, .none => 0 };
+        };
+        const go = fn(a: bool, b: bool): i32 {
+            return take(if (a) (if (b) .some(5) else .none) else .none);
+        };
+        pub const main = fn(): i32 { return go(true, true) + go(true, false) + go(false, true); };
+    )") == 5);
+}
+
 } // namespace ghoti::tests

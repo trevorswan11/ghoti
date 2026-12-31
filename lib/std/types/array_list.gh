@@ -402,6 +402,21 @@ test ArrayList "of what must be released is emptied and freed by hand" {
         more.push(.{ .log = &mut ended, .id = 1 }).unwrap();
         more.free_empty();
     }))?;
+    // Nor could giving its memory away, which may fail too
+    testing.expect_equal(
+        @compileErrors({
+            let more: ArrayList(Lease) = .new(testing.allocator);
+            _ = more.into_owned_slice();
+        }),
+        &.{ .unmet_bound },
+    )?;
+    testing.expect_equal(
+        @compileErrors({
+            let more: ArrayList(Lease) = .new(testing.allocator);
+            _ = more.into_box();
+        }),
+        &.{ .unmet_bound },
+    )?;
 }
 
 /// A type that holds a list of its own kind

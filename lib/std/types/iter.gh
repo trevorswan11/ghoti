@@ -353,7 +353,12 @@ pub const Adapters = interface : Iterator {
         while (!C.is_full(&first) or !C.is_full(&second)) {
             let .some(|x|) = it.next() else break;
             let into = if (is_first(&x)) &mut first else &mut second;
-            if (!C.is_full(into)) C.accept(into, move x)?;
+            // What must be released can't be left out, so a full container decides what becomes of it
+            if comptime (@implements(@This().Item, std.MustRelease)) {
+                C.accept(into, move x)?;
+            } else if (!C.is_full(into)) {
+                C.accept(into, move x)?;
+            }
         }
         return .ok(.{ C.finish(move first)?, C.finish(move second)? });
     };
@@ -381,7 +386,8 @@ pub const Collect = interface {
         AllocError
     );
 
-    /// Whether it takes no more values, however many there are.
+    /// Whether it takes no more values, however many there are. `partition` still hands a full one
+    /// each value that must be released, for `accept` to release.
     pub const is_full = fn(into: &Builder): bool {
         _ = into;
         return false;
@@ -1961,7 +1967,8 @@ test Collect "asks for no more once it is full" {
     it.by_ref().extend(&mut full)?;
     testing.expect_equal(full.taken, 2)?;
     testing.expect_equal(it.next(), .some(3))?;
-    let .{ |low|, |high| } = upto(9).partition(
+    let mut rest = upto(9);
+    let .{ |low|, |high| } = rest.by_ref().partition(
         Two,
         a,
         fn(x: &i32): bool {
@@ -1970,6 +1977,54 @@ test Collect "asks for no more once it is full" {
     )?;
     testing.expect_equal(low.sum, 1)?;
     testing.expect_equal(high.sum, 11)?;
+    testing.expect_equal(rest.next(), .some(7))?;
+}
+
+@[testing, must_release] const Ticket = struct {
+    released: ^mut u32,
+
+    pub const release = fn(self): void {
+        *self.released += 1;
+    };
+};
+
+// Takes one ticket, and releases whatever else it is handed
+@[testing] const Desk = struct { taken: usize = 0 };
+
+@[testing] impl Collect for Desk {
+    const Accepts = Ticket;
+
+    pub const begin = fn(allocator: Allocator, expected: usize): std.Result(Desk, AllocError) {
+        _ = allocator;
+        _ = expected;
+        return .ok(.{});
+    };
+
+    pub const accept = fn(into: &mut Desk, x: Ticket): std.Result(void, AllocError) {
+        into.taken += 1;
+        x.release();
+        return .ok;
+    };
+
+    pub const is_full = fn(into: &Desk): bool {
+        return into.taken > 0;
+    };
+}
+
+test Collect "is handed all that must be released by partition, full or not" {
+    let mut released: u32 = 0;
+    let at = ^mut released;
+    let .{ |one|, |other| } = upto(4).map(fn(_: i32): Ticket |at| {
+        return .{ .released = at };
+    }).partition(
+        Desk,
+        testing.allocator,
+        fn(_: &Ticket): bool {
+            return true;
+        },
+    )?;
+    testing.expect_equal(one.taken + other.taken, 4)?;
+    testing.expect_equal(released, 4)?;
 }
 
 test Collect "extends a list of what borrows, and collects an error that owns memory" {

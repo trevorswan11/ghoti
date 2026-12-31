@@ -148,9 +148,11 @@ auto default_args::bind_defaults(gsl::span<const inst_id> params) -> result<void
         }
 
         const auto out{TRY(a_.analyze_body(fallback))};
-        // One that never returns, such as `@panic(...)`, leaves nothing to call with
-        if (!out.yielded) { return {}; }
         ran.emplace_back(fallback);
+        // One that never returns, such as `@panic(...)`, leaves nothing to call with
+        if (!out.yielded) {
+            return a_.check_default_moves(ran, params) ? result<void>{} : stdx::err{stop::POISON};
+        }
         const auto& at{a_.src_of(fallback.back())};
         if (!a_.fn_->sealed) {
             auto& own{a_.fn_->fills->borrows_own};
@@ -191,14 +193,18 @@ auto default_args::check_unused() -> void {
         DISCARD(a_.in_scratch([&] -> result<void> {
             const auto  out{TRY(a_.analyze_body(fallback))};
             const auto& at{a_.src_of(fallback.back())};
-            if (!out.yielded) { return {}; }
+            // Turning it into the parameter's type may copy what it names
+            if (out.yielded) {
+                DISCARD(TRY(a_.coerce_to(*out.yielded,
+                                         *a_.fn_->params[i],
+                                         at,
+                                         {.what = analyzer::use_site::kind::STORE})));
+            }
             DISCARD(a_.check_default_moves(std::array{fallback}, params));
             // What the body borrows is noted apart from this
             const auto kept{a_.fn_->borrows};
             a_.check_borrows(fallback, true);
             a_.fn_->borrows = kept;
-            DISCARD(TRY(a_.coerce_to(
-                *out.yielded, *a_.fn_->params[i], at, {.what = analyzer::use_site::kind::STORE})));
             return {};
         }));
     }

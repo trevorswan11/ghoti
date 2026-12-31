@@ -318,7 +318,8 @@ auto compilation::take_compile_error(const speculation& s) -> stdx::option<std::
     }
     // It starts with the name of the function it is in, which isn't one the caller called
     std::string text{*diagnostics_[s.diagnostics].get_message()};
-    text.erase(0, compile_error_prefix_);
+    // What is said again without it has none to take off
+    text.erase(0, std::exchange(compile_error_prefix_, 0));
     abandon(s);
     --compile_errors_reached_;
     return text;

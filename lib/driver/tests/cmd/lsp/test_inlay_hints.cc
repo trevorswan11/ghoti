@@ -205,7 +205,7 @@ pub const main = fn(): i32 {
     let a = p.take(i32, 4);
     let b = Pool.take(&p, i32, 4);
     let c = Pool.size(&p, 1);
-    return a + b + c + width(u8);
+    return a + b + c + width(u8) + width(u8,);
 };
 )");
     CHECK(hints_of(session, URI) == std::vector<std::string>{
@@ -219,6 +219,8 @@ pub const main = fn(): i32 {
                                         "17:26 count:",
                                         "18:29 Item:",
                                         "18:31 , EXTRA: 4",
+                                        "18:41 Item:",
+                                        "18:44 EXTRA: 4",
                                     });
 }
 

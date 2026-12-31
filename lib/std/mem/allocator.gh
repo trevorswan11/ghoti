@@ -864,7 +864,18 @@ test Allocator "crosses threads as a handle" {
 }
 
 test Allocator "copies a slice of what borrows, which the copy still does" {
-    let names = [_][]u8{ "a", "bc" };
-    let copied = testing.allocator.dupe(names[..])?;
-    testing.expect_equal(copied.items[1], "bc")?;
+    let bytes = [_]u8{ 'a', 'b' };
+    let copied = blk: {
+        let names = [_][]u8{ bytes[..1], bytes[1..] };
+        break :blk testing.allocator.dupe(names[..])?;
+    };
+    testing.expect_equal(copied.items[1], "b")?;
+    testing.expect(!@compiles({
+        let gone = blk: {
+            let own = [_]u8{ 'a', 'b' };
+            let names = [_][]u8{ own[..1] };
+            break :blk testing.allocator.dupe(names[..]).unwrap();
+        };
+        _ = gone.items[0][0];
+    }))?;
 }

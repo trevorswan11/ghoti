@@ -1095,14 +1095,14 @@ auto analyzer::bind_generic(generic_fn& g, gsl::span<const call_arg> args, const
 
         // An `auto` says nothing of a call that waits for its type, which its defaults then give
         // A pattern gives a `.tag(x)` its type itself
-        const auto by_pattern{
-            [](const operand& op) { return op.is<implicit_call>() || op.is<implicit_unwrap>(); }};
-        const auto merged{arg.as_opt<merge_ref>()};
-        const bool of_tags{
-            merged
-                ? std::ranges::any_of(merges_[merged->index].arrivals, by_pattern, &incoming::value)
-                : by_pattern(arg)};
-        if ((is_auto || (declared && holds_auto(*declared) && !of_tags)) && waits_within(arg)) {
+        const auto of_tags{[&](this const auto& self, const operand& op) -> bool {
+            const auto merged{op.as_opt<merge_ref>()};
+            return merged ? std::ranges::any_of(
+                                merges_[merged->index].arrivals, self, &incoming::value)
+                          : op.is<implicit_call>() || op.is<implicit_unwrap>();
+        }};
+        if ((is_auto || (declared && holds_auto(*declared) && !of_tags(arg))) &&
+            waits_within(arg)) {
             arg = TRY(settled(arg, src, written ? as_inst(*written) : stdx::none));
             binding.picked.emplace_back(i, arg);
         }

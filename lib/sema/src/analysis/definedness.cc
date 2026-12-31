@@ -350,6 +350,7 @@ class definedness {
             const bool releases{!evaluated_ && !a_.comp_.ctx().must_release_types.empty()};
             if (releases) { note_released_items(body); }
         }
+        check_implicit_reads();
         if (tracked_.empty() && !copies_matter_) { return a_.comp_.report_count() == reported; }
 
         flow_state state{at_entry()};

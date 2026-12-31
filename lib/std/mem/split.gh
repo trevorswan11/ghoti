@@ -410,6 +410,17 @@ test split "by an item that can't be copied" {
         testing.expect_equal(parts.next()?[0].id, 1)?;
         testing.expect_equal(parts.next_back()?[0].id, 2)?;
         testing.expect(parts.next().is_none())?;
+        let mut last = split(xs[..], Owned{ .id = 0, .dropped = at });
+        testing.expect_equal(last.next_back()?[0].id, 2)?;
+        testing.expect_equal(last.next_back()?[0].id, 1)?;
+        testing.expect(last.next_back().is_none())?;
     }
-    testing.expect_equal(dropped, 4)?;
+    testing.expect_equal(dropped, 5)?;
+}
+
+test windows "count right up to the longest a slice can be" {
+    const MOST = std.math.max_int(usize);
+    let xs = @sliceFromPtr(@ptrFromInt(^u0, 1), MOST);
+    testing.expect_equal(windows(xs, 1).len(), MOST)?;
+    testing.expect_equal(windows(xs, 2).len(), MOST - 1)?;
 }

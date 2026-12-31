@@ -302,4 +302,19 @@ TEST_CASE("A clause reads types and what is known, never a runtime parameter's v
         sema::error::COMPTIME_EVALUATION_FAILED));
 }
 
+TEST_CASE("What a nested clause's `@compileError` says reaches the outer one whole") {
+    const auto found{helpers::analysis_diagnostics(R"(
+const check = fn(comptime T: type): bool { @compileError("bad"); };
+const I = interface { pub const m = fn(&self): i32; };
+impl(T: type) I for T where (check(T)) { pub const m = fn(&self): i32 { return 1; }; }
+const f = fn(comptime T: type): i32 where (@implements(T, I)) { return 1; };
+pub const main = fn(): i32 { return f(i32); };
+)")};
+    REQUIRE_FALSE(found.errors.empty());
+    CHECK(
+        std::ranges::none_of(found.errors, [](const auto& d) { return d.get_message()->empty(); }));
+    CHECK(std::ranges::any_of(found.errors,
+                              [](const auto& d) { return d.get_message()->contains("bad"); }));
+}
+
 } // namespace ghoti::tests

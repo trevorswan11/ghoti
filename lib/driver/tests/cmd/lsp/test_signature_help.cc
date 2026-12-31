@@ -371,4 +371,14 @@ TEST_CASE("signature help counts a partly written prefix, with its receiver writ
     CHECK(active_parameter(help_at(source, {9, 25})) == "value: i32");
 }
 
+TEST_CASE("signature help isn't led to a receiver by a default that ends like one") {
+    const std::string_view source{
+        "const Myself = i32;\n"
+        "const f = fn(comptime T: type = Myself, comptime BASE: i32 = 10, value: i32): T {\n"
+        "    return @intCast(value * BASE);\n"
+        "};\n"
+        "pub const main = fn(): i32 { return f(i32, 4); };\n"};
+    CHECK(active_parameter(help_at(source, {4, 43})) == "value: i32");
+}
+
 } // namespace ghoti::tests
