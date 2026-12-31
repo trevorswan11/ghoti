@@ -114,6 +114,11 @@ class analysis_session {
     auto run_sema(module_roots roots, stdx::option<const std::atomic<bool>&> cancel, bool keep)
         -> void;
 
+    // Whether `module` is one of std's
+    [[nodiscard]] auto in_library(const mod::module_t& module) const -> bool;
+    // Whether an analysis of `roots` takes in std's own tests, as one that starts in std does
+    [[nodiscard]] auto wants_library_tests(module_roots roots) const -> bool;
+
     // Reports the unused names of `library`, a root whose own session left them to this one
     auto report_left_unused(const mod::module_t& library) -> void;
 
@@ -139,6 +144,9 @@ class analysis_session {
     parent_report_map               parent_reports_;
     // Every module an analysis checked in full, which later roots only analyze where reached
     ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> checked_;
+    // Those of std that were, but for their tests
+    ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> untested_;
+    bool                                                              library_tests_;
     // The parent's library roots whose unused names this session reported
     ankerl::unordered_dense::set<gsl::not_null<const mod::module_t*>> unused_reported_;
     // Boxed so a revision reads one while another module's are added

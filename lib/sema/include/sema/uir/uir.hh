@@ -688,21 +688,42 @@ class record_reader {
     [[nodiscard]] auto position() const noexcept -> u32 { return at_; }
 
     // Reads past a field the caller doesn't need, since fields are only reachable in order
-    auto skip_ref() noexcept -> record_reader& { return skip(ref_field()); }
-    auto skip_u32() noexcept -> record_reader& { return skip(u32_field()); }
-    auto skip_index() noexcept -> record_reader& { return skip(index_field()); }
-    auto skip_str() noexcept -> record_reader& { return skip(str_field()); }
-    auto skip_body() noexcept -> record_reader& { return skip(body_field()); }
-    auto skip_refs() noexcept -> record_reader& { return skip(refs_field()); }
+    auto skip_ref() noexcept -> record_reader& { return skip(1); }
+    auto skip_u32() noexcept -> record_reader& { return skip(1); }
+    auto skip_index() noexcept -> record_reader& { return skip(1); }
+    // Where its text starts, and its length
+    auto skip_str() noexcept -> record_reader& { return skip(2); }
+    auto skip_body() noexcept -> record_reader& { return skip(word()); }
+    auto skip_refs() noexcept -> record_reader& { return skip(word()); }
 
   private:
-    template <typename T> auto skip(const T&) noexcept -> record_reader& { return *this; }
-    [[nodiscard]] auto         word() noexcept -> u32 { return mod_.extra()[at_++]; }
+    auto skip(u32 words) noexcept -> record_reader& {
+        at_ += words;
+        return *this;
+    }
+    [[nodiscard]] auto word() noexcept -> u32 { return mod_.extra()[at_++]; }
 
   private:
     const module_t& mod_;
     u32             at_;
 };
+
+inline auto record_reader::words_field() noexcept -> gsl::span<const u32> {
+    const auto len{word()};
+    const auto out{mod_.extra().subspan(at_, len)};
+    at_ += len;
+    return out;
+}
+
+inline auto record_reader::body_field() noexcept -> gsl::span<const inst_id> {
+    const auto words{words_field()};
+    return {reinterpret_cast<const inst_id*>(words.data()), words.size()};
+}
+
+inline auto record_reader::refs_field() noexcept -> gsl::span<const ref> {
+    const auto words{words_field()};
+    return {reinterpret_cast<const ref*>(words.data()), words.size()};
+}
 
 // Builds an `extra` record field by field, in schema order, then appends it
 class record_writer {

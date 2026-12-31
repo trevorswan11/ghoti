@@ -38,6 +38,8 @@ struct analysis_config {
     stdx::option<u64> comptime_seed{};
     // Which C runtime a build would link, the setting's or else the workspace manifest's
     stdx::option<codegen::c_runtime> c_runtime{};
+    // Whether the workspace holds std itself, whose own tests are then worth analyzing
+    bool library_tests{false};
     // The workspace's package and each one it reaches, with its own imports and features
     std::vector<mod::package_scope> packages{};
 

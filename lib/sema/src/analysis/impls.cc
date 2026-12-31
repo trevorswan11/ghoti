@@ -89,6 +89,24 @@ struct impl_shape {
     return as_inst(m.data_of(body.back()).un.operand);
 }
 
+// Whether `body` reads nothing but declarations and their members, so that it always gives the same
+[[nodiscard]] auto names_only(const module_t& m, gsl::span<const inst_id> body) -> bool {
+    return std::ranges::all_of(body, [&](inst_id inst) {
+        const auto t{m.tag_of(inst)};
+        bool       known{t == tag::decl_val || t == tag::decl_ref || t == tag::field_val ||
+                         t == tag::field_ptr || t == tag::load || t == tag::yield};
+        uir::each_operand(
+            m,
+            inst,
+            [&](ref r) {
+                const auto from{as_inst(r)};
+                known = known && (!from || std::ranges::contains(body, *from));
+            },
+            [&](auto) { known = false; });
+        return known;
+    });
+}
+
 constexpr std::string_view REFERENCE_TARGET{
     "An impl can't target a reference: references are transparent, so the impl for `T` already "
     "covers `&T`"};
@@ -193,6 +211,20 @@ constexpr std::string_view REFERENCE_TARGET{
     return pattern;
 }
 
+// Whether a blanket impl of `builtin` holds only where one of its questions about numbers does
+[[nodiscard]] auto is_of_numbers(const module_t& m, inst_id impl) -> bool {
+    const auto wheres{impl_where(m, impl)};
+    if (!blanket_param(m, impl) || wheres.size() != 1 || !wheres.front().subject.empty()) {
+        return false;
+    }
+    const auto call{yielded_inst(m, wheres.front().bound)};
+    if (!call || m.tag_of(*call) != tag::call) { return false; }
+    const auto callee{as_inst(*record_reader{m, m.data_of(*call).pl.extra}.ref_field())};
+    if (!callee || m.tag_of(*callee) != tag::decl_val) { return false; }
+    const auto name{m.string(m.decl_at(decl_id{m.data_of(*callee).un.aux}).name)};
+    return name == "computes" || name == "has_bits" || name == "has_sign";
+}
+
 // Whether an impl written for `built` applies to `target`
 [[nodiscard]] auto covers(const types::type& built, const types::type& target) -> bool {
     if (&built == &target || types::is_same_unqualified(built, target)) { return true; }
@@ -248,10 +280,11 @@ auto comp::impls::register_impl(const unit& u, decl_id decl) -> void {
     const auto  impl{yielded_inst(*u.uir, u.uir->body(d.value_body))};
     if (!impl || u.uir->tag_of(*impl) != tag::impl_decl) { return; }
     c_.impls_.emplace_back(c_.arena_.make<impl_entry>(impl_entry{
-        .owner    = c_.units_[u.index],
-        .decl     = decl,
-        .inst     = *impl,
-        .negative = (impl_flags(*u.uir, *impl) & flags::IMPL_NEGATIVE) != 0,
+        .owner      = c_.units_[u.index],
+        .decl       = decl,
+        .inst       = *impl,
+        .of_numbers = c_.is_prelude_source(u) && is_of_numbers(*u.uir, *impl),
+        .negative   = (impl_flags(*u.uir, *impl) & flags::IMPL_NEGATIVE) != 0,
     }));
 }
 
@@ -584,6 +617,7 @@ auto comp::impls::impl_params_for(const impl_entry&                     entry,
             return c_.report(
                 *entry.owner, src, sema::error::TYPE_MISMATCH, std::string{REFERENCE_TARGET});
         }
+        c_.impl_names_[&entry].target.emplace(**named);
         if (named->get() != &target) { return stdx::option<std::vector<ip::index>>{}; }
         return stdx::option<std::vector<ip::index>>{std::vector<ip::index>{}};
     }
@@ -1395,29 +1429,27 @@ auto comp::impls::chosen_impls(types::type& target, const impl_choice& chosen)
     const auto matched{TRY(match_impls(subject))};
 
     // An index lists every impl a type has, and the inherent ones report what they redeclare
-    std::vector<std::vector<gsl::not_null<impl_instance*>>> held(matched->groups.size());
-    std::vector<bool>                                       taken(matched->groups.size());
-    for (usize i{0}; i < matched->groups.size(); ++i) {
-        taken[i] = chosen(matched->groups[i]);
-        if (!taken[i] && !c_.opts_.index && matched->groups[i].interface) { continue; }
-        held[i] = TRY(settle_impls(subject, matched->groups[i]));
+    std::vector<std::vector<gsl::not_null<impl_instance*>>> taken;
+    for (usize i{0}, count{matched->groups.size()}; i < count; ++i) {
+        auto&      group{matched->groups[i]};
+        const bool wanted{chosen(group)};
+        if (!wanted && !c_.opts_.index && group.interface) { continue; }
+        auto held{TRY(settle_impls(subject, group))};
+        if (wanted && !held.empty()) { taken.emplace_back(std::move(held)); }
     }
 
     std::vector<gsl::not_null<impl_instance*>> found;
+    if (taken.empty()) { return found; }
     for (const auto applied : matched->order) {
-        for (usize i{0}; i < held.size(); ++i) {
-            if (taken[i] && std::ranges::contains(held[i], applied)) {
-                found.emplace_back(applied);
-            }
+        for (const auto& held : taken) {
+            if (std::ranges::contains(held, applied)) { found.emplace_back(applied); }
         }
     }
     // What a derive or the type's own methods bring comes after the impls that were written
-    for (usize i{0}; i < held.size(); ++i) {
-        for (const auto applied : held[i]) {
+    for (const auto& held : taken) {
+        for (const auto applied : held) {
             const auto& entry{*applied->entry};
-            if (taken[i] && (entry.derived_as || entry.met_by_type)) {
-                found.emplace_back(applied);
-            }
+            if (entry.derived_as || entry.met_by_type) { found.emplace_back(applied); }
         }
     }
     return found;
@@ -2534,6 +2566,16 @@ auto comp::impls::match_impl(const impl_entry&          entry,
                              types::type&               target,
                              stdx::option<types::type&> wanted)
     -> result<stdx::option<impl_instance&>> {
+    // The `Add(T)` of every other type would be made only to be ruled out
+    if (entry.of_numbers && !types::is_numeric(target.get_kind()) &&
+        target.get_kind() != types::type_kind::VECTOR) {
+        return stdx::option<impl_instance&>{};
+    }
+    if (const auto names{c_.impl_names_.find(&entry)}; names != c_.impl_names_.end() &&
+                                                       names->second.target &&
+                                                       names->second.target.raw() != &target) {
+        return stdx::option<impl_instance&>{};
+    }
     const impl_key key{
         .entry = &entry, .target = &target, .interface = wanted ? &*wanted : nullptr};
     if (const auto known{c_.impl_matches_.find(key)}; known != c_.impl_matches_.end()) {
@@ -2938,9 +2980,13 @@ auto comp::impls::impl_interface(const impl_entry&          entry,
     const auto& m{*entry.owner->uir};
     const auto  shape{shape_of(m, entry.inst)};
     if (shape.interface.empty()) { return stdx::option<types::type&>{}; }
-    // Which interfaces a type has can't depend on one that naming it would find
     const auto src{m.src_of(entry.inst)};
     const bool derived{is_derived(entry)};
+    const auto known{c_.impl_names_.find(&entry)};
+    if (known != c_.impl_names_.end() && known->second.interface) {
+        return known->second.interface;
+    }
+    // Which interfaces a type has can't depend on one that naming it would find
     if (derived && !c_.reading_derives_.insert(&entry).second) {
         return c_.report(*entry.owner,
                          src,
@@ -2979,6 +3025,9 @@ auto comp::impls::impl_interface(const impl_entry&          entry,
                                      c_.ctx_.type_display_name(interface)));
     }
 
+    if (!derived && names_only(m, shape.interface)) {
+        c_.impl_names_[&entry].interface.emplace(interface);
+    }
     return stdx::option<types::type&>{interface};
 }
 

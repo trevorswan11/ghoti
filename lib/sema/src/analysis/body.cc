@@ -572,7 +572,8 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
 
     // A `dyn` receiver's vtable entry is loaded before the call's arguments
     if (!is_comptime()) {
-        for (const auto inst : body) {
+        for (usize at{0}; at < body.size(); ++at) {
+            const auto inst{body[at]};
             // A call an `if` tests is tried at compile time before it is emitted
             if (mod().tag_of(inst) == tag::condbr || mod().tag_of(inst) == tag::condbr_comptime) {
                 auto rec{record(inst)};
@@ -597,7 +598,6 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             auto rec{record(inst)};
             rec.skip_ref().skip_str().skip_u32().skip_ref().skip_refs();
             DISCARD(rec.words_field());
-            const auto at{static_cast<usize>(std::ranges::find(body, inst) - body.begin())};
             const auto args{arguments_of(body.first(at), rec.inst_field())};
             if (args.empty()) { continue; }
             auto& calls{dyn_receivers_[args.front()]};
@@ -607,7 +607,8 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
 
     note_receiver_reads(body);
     note_exit(body);
-    for (const auto inst : body) {
+    for (usize at{0}; at < body.size(); ++at) {
+        const auto inst{body[at]};
         // A cancelled evaluation unwinds as a failure, which its analysis never reports
         if (is_comptime() && comp_.evaluation_cancelled()) { return stdx::err{stop::POISON}; }
         if (is_comptime() && comp_.over_step_limit()) {
@@ -643,8 +644,7 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
 
         // A block statement among others is a scope of its own, which no hint may lead
         if (mod().tag_of(inst) == tag::block) {
-            const auto at{std::ranges::find(body, inst)};
-            const auto rest{body.subspan(static_cast<usize>(at - body.begin()) + 1)};
+            const auto rest{body.subspan(at + 1)};
             hintless_body_ = !std::ranges::all_of(
                 rest, [&](inst_id after) { return ends_arm(mod().tag_of(after)); });
         }
@@ -708,13 +708,11 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             TRY(drops{*this}.take_apart_known(inst));
         }
         if (!is_comptime() && gir_fn_ && !terminated() && waits_to_call(*value) &&
-            runs_before_use(body,
-                            static_cast<usize>(std::ranges::find(body, inst) - body.begin()))) {
+            runs_before_use(body, at)) {
             keep_place(inst);
         }
         // Compile time runs each call as it comes to it, so the type is found ahead of the use
         if (is_comptime() && !comp_.looking_ahead() && waits_to_call(*value)) {
-            const auto at{static_cast<usize>(std::ranges::find(body, inst) - body.begin())};
             if (runs_before_use(body, at)) {
                 if (const auto wanted{type_used_as(body, at, *value)}) {
                     value =
@@ -724,7 +722,6 @@ auto analyzer::analyze_body(gsl::span<const inst_id> body) -> result<flow> {
             }
         }
         if (!temp_scopes_.empty()) {
-            const auto at{static_cast<usize>(std::ranges::find(body, inst) - body.begin())};
             value = drops{*this}.keep_unused(body, at, std::move(*value));
             if (!value) { return stdx::err{value.error()}; }
         }

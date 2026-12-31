@@ -1100,7 +1100,8 @@ fn addArtifacts(
     }
     try stdx.DepStamp.add(b, ghoti, &(ProjectPaths.driver_deps ++ .{ProjectPaths.ghoti_dir}));
     if (config.auto_install) {
-        b.installArtifact(ghoti);
+        const installed = b.addInstallArtifact(ghoti, .{});
+        b.getInstallStep().dependOn(&installed.step);
         // The MinGW runtime a windows-gnu link brings, found as `lib/libc/mingw` at run time
         const mingw = b.addInstallDirectory(.{
             .source_dir = MingwRuntime.build(b),
@@ -1108,6 +1109,10 @@ fn addArtifacts(
             .install_subdir = "libc/mingw",
         });
         b.getInstallStep().dependOn(&mingw.step);
+
+        const alone = b.step("compiler", "Build and install the compiler alone, without the tests");
+        alone.dependOn(&installed.step);
+        alone.dependOn(&mingw.step);
     }
     if (config.cdb_steps) |cdb_steps| cdb_steps.append(&ghoti.step);
 

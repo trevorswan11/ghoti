@@ -75,6 +75,7 @@ class region_slots;
 class revisions;
 struct signature_regions;
 enum class hidden_borrow : u8;
+struct region_slot;
 class synthesized;
 
 } // namespace comp
@@ -499,6 +500,8 @@ class compilation {
         if (known.size() <= index) { known.resize(index + 1); }
         known[index] = value;
     }
+    // Reads each default of the struct `type`, as a value's name leaves out those it equals
+    auto read_field_defaults(types::type& type) -> void;
     // Sizes the type declared at `name` once analysis ends, if its fields were resolved by then
     auto note_layout(mod::module_t& m, ast::node_id name, const types::type& type) -> void {
         pending_layouts_.emplace_back(&m, name, &type);
@@ -1068,6 +1071,13 @@ class compilation {
     // Impls matched to a target, which hold there only once `impl_instances_` says so
     ankerl::unordered_dense::map<impl_key, stdx::option<impl_instance&>, impl_key_hash>
         impl_matches_;
+    // What an impl names that no type it is matched against changes, read once
+    struct impl_names {
+        // The only type that an impl with no parameters is for
+        stdx::option<types::type&> target{};
+        stdx::option<types::type&> interface{};
+    };
+    ankerl::unordered_dense::map<gsl::not_null<const impl_entry*>, impl_names> impl_names_;
     // A type's impls as last matched in full
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, gsl::not_null<matched_impls*>>
         matched_impls_;
@@ -1163,10 +1173,12 @@ class compilation {
     // Per struct type, the folded default of each field analysis evaluated one for
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>,
                                  std::vector<stdx::option<ip::index>>>
-                                                         field_defaults_;
-    u32                                                  literal_globals_{0};
-    ankerl::unordered_dense::map<ip::index, std::string> local_constant_globals_;
-    std::vector<gsl::not_null<nominal*>>                 nominals_;
+        field_defaults_;
+    // The structs whose every default was read for a name to leave it out
+    ankerl::unordered_dense::set<gsl::not_null<const types::type*>> defaults_read_;
+    u32                                                             literal_globals_{0};
+    ankerl::unordered_dense::map<ip::index, std::string>            local_constant_globals_;
+    std::vector<gsl::not_null<nominal*>>                            nominals_;
     // How many nominals earlier analyses of the context declared, which this one's follow
     u64 nominal_base_{0};
     ankerl::unordered_dense::map<merge_key, gsl::not_null<types::type*>, merge_key_hash> merges_;
@@ -1231,6 +1243,13 @@ class compilation {
     ankerl::unordered_dense::set<gsl::not_null<const generic_fn*>> bounded_seen_;
     std::vector<gsl::not_null<const impl_entry*>>                  bounded_impls_;
     ankerl::unordered_dense::set<gsl::not_null<const impl_entry*>> bounded_impls_seen_;
+    // Each part of a type that borrows or owns memory, once all that the type holds is known
+    ankerl::unordered_dense::map<gsl::not_null<const types::type*>,
+                                 gsl::not_null<const std::vector<comp::region_slot>*>>
+        type_slots_;
+    // Whether the slots being listed may gain some yet, and how many types are being worked out
+    bool open_slots_{false};
+    u32  slots_depth_{0};
     // Whether each struct or union met so far borrows in a field that names no region
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>, comp::hidden_borrow>
         unnamed_borrows_;

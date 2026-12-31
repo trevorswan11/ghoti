@@ -119,6 +119,8 @@ struct impl_entry {
     // The nested or local type that derives it, where a module-level derive names its target
     stdx::option<types::type&> derived_for{};
     // `impl !I for T {}`, by which the types it covers never implement its interface
+    // Whether it is one of the language's own operators, which only numbers and vectors have
+    bool of_numbers{false};
     bool negative{false};
     // Stands for a blanket impl on a type whose own methods meet the interface, and writes nothing
     bool met_by_type{false};

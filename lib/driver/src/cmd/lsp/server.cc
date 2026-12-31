@@ -1173,6 +1173,18 @@ auto lsp_server::load_packages(const stdx::rc<const lsp::analysis_config>& curre
                                    package_problems_));
         }
     }
+    auto stdlib{loaded.config.std_path ? loaded.config.std_path : mod::find_stdlib()};
+    // Workspace folders are canonical, so what is compared with them has to be
+    std::error_code ec;
+    if (auto real{stdlib ? std::filesystem::weakly_canonical(*stdlib, ec)
+                         : std::filesystem::path{}};
+        stdlib && !ec) {
+        stdlib = std::move(real);
+    }
+    loaded.config.library_tests =
+        stdlib && std::ranges::any_of(workspace_roots_, [&](const auto& root) {
+            return path_utils::is_within(*stdlib, root);
+        });
     settings_.analysis = loaded.config == *current
                              ? current
                              : stdx::make_rc<const lsp::analysis_config>(loaded.config);

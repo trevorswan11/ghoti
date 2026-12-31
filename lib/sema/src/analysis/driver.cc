@@ -139,10 +139,10 @@ compilation::compilation(sema::context&     ctx,
       const_functions_{parent.const_functions_}, plain_functions_{parent.plain_functions_},
       local_count_{parent.local_count_}, literal_digits_{parent.literal_digits_},
       generics_{parent.generics_}, impls_{parent.impls_}, impl_instances_{parent.impl_instances_},
-      impl_matches_{parent.impl_matches_}, interface_bound_{parent.interface_bound_},
-      bound_entries_{parent.bound_entries_}, specific_over_{parent.specific_over_},
-      overlapping_{parent.overlapping_}, disjoint_impls_{parent.disjoint_impls_},
-      instances_by_key_{parent.instances_by_key_},
+      impl_matches_{parent.impl_matches_}, impl_names_{parent.impl_names_},
+      interface_bound_{parent.interface_bound_}, bound_entries_{parent.bound_entries_},
+      specific_over_{parent.specific_over_}, overlapping_{parent.overlapping_},
+      disjoint_impls_{parent.disjoint_impls_}, instances_by_key_{parent.instances_by_key_},
       instances_by_symbol_{parent.instances_by_symbol_},
       gir_{*prog.root, ctx.arena, ctx.pool.intern()}, ptr_bits_{parent.ptr_bits_},
       allocs_{parent.allocs_}, memo_{parent.memo_}, limits_{.recursion  = DEFAULT_RECURSION_LIMIT,
@@ -585,6 +585,8 @@ auto compilation::analyze_roots() -> void {
         }
         // A module an earlier analysis checked is analyzed only where something reaches it
         const bool checked{opts_.check_all && !opts_.checked_before.contains(u.source.get())};
+        const bool tests_run{ctx_.testing && (opts_.library_tests || !is_library_unit(u)) &&
+                             (tested[u.index] || (opts_.test_all && checked))};
         for (const auto decl : u.uir->root_namespace().decls) {
             const auto& d{u.uir->decl_at(decl)};
             switch (d.kind) {
@@ -614,9 +616,7 @@ auto compilation::analyze_roots() -> void {
             }
             case decl_kind::IMPORT: break;
             case decl_kind::TEST:
-                if (ctx_.testing && (tested[u.index] || (opts_.test_all && checked))) {
-                    comp::entry{*this}.analyze_test(u, decl);
-                }
+                if (tests_run) { comp::entry{*this}.analyze_test(u, decl); }
                 break;
             case decl_kind::IMPL:
                 if (checked) { comp::impls{*this}.analyze_impl_roots(u, decl); }

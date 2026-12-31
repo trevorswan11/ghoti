@@ -75,6 +75,25 @@ namespace {
     return raw;
 }
 
+// Those of std, whose every declaration is checked only when the program is a part of it
+[[nodiscard]] auto library_modules(const mod::module_manager&                    manager,
+                                   gsl::span<const sema::astgen::lowered_module> lowered,
+                                   const mod::module_t&                          root) {
+    decltype(sema::analyze_options::checked_before) out;
+    const auto library{manager.find_loaded_library_module("std")};
+    if (!library) { return out; }
+    const auto folder{library->path.parent_path()};
+    const auto inside{[&](const mod::module_t& m) {
+        const auto rel{m.path.lexically_relative(folder)};
+        return !rel.empty() && *rel.begin() != "..";
+    }};
+    if (inside(root)) { return out; }
+    for (const auto& item : lowered) {
+        if (inside(*item.source)) { out.insert(item.source.get()); }
+    }
+    return out;
+}
+
 } // namespace
 
 auto parse_optimize_mode(std::string_view name) -> stdx::option<sema::optimize_mode> {
@@ -752,8 +771,10 @@ auto compilation::run_sema(gsl::span<const sema::astgen::lowered_module> lowered
                            bool for_test_executable) -> stdx::result<analyzed_module, clap::error> {
     ctx_.testing = ctx_.testing || for_test_executable;
     const auto root{*manager_.try_get_file_module(opts_.input_path)};
-    auto       out{sema::analyze(
-        ctx_, {.root = root.get(), .modules = lowered}, {.check_all = opts_.check_all})};
+    auto       out{sema::analyze(ctx_,
+                                 {.root = root.get(), .modules = lowered},
+                                 {.check_all      = opts_.check_all,
+                                  .checked_before = library_modules(manager_, lowered, *root)})};
 
     // Each warning is its own module's, printed before any error
     for (auto& w : out.warnings) {

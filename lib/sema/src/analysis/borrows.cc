@@ -933,9 +933,7 @@ class borrow_check {
         if (const auto type{a_.type_held(r)}) { return type; }
         return a_.pack_type(r);
     }
-    [[nodiscard]] auto slot_count(const types::type& t) -> usize {
-        return regions_.slots_of(t).size();
-    }
+    [[nodiscard]] auto slot_count(const types::type& t) -> usize { return regions_.slot_count(t); }
 
     template <typename OnRef, typename OnBody>
     auto each_operand(inst_id inst, const OnRef& on_ref, const OnBody& on_body) const -> void {
