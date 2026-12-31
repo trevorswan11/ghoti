@@ -79,6 +79,8 @@ struct analyze_options {
     bool index{false};
     // Under `check_all`, a test build also analyzes the tests of every module it checks in full
     bool test_all{false};
+    // Whether that includes std's own, which only someone working on std has a use for
+    bool library_tests{true};
     // Whether the outcome holds the program's GIR, which checking alone has no use for
     bool emit{true};
     // Modules an earlier analysis already checked, analyzed only where something reaches them

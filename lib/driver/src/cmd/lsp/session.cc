@@ -40,6 +40,7 @@
 #include "sema/warnings.hh"
 #include "support/diagnostic.hh"
 #include "support/env.hh"
+#include "support/path_utils.hh"
 
 namespace ghoti::lsp {
 
@@ -113,6 +114,8 @@ auto analysis_session::analyze(const std::filesystem::path&           entry_path
     if (!manager_.owns(*root)) { return root; }
     // The editor analyzes whatever parsed, its syntax errors kept in `parse_diagnostics`
     if (root->is_errored()) { root->state = mod::module_state::PARSED; }
+    // One whose tests were left out is analyzed again when it is asked for itself
+    if (untested_.erase(root.get()) != 0) { checked_.erase(root.get()); }
     // Another root reached this one and analyzed all of it, its tests included
     if (checked_.contains(root.get())) { return root; }
     const std::array roots{root};
@@ -180,6 +183,16 @@ auto analysis_session::run_sema(module_roots                           roots,
     DISCARD(freeze(std::move(lowered), roots, cancel));
 }
 
+auto analysis_session::in_library(const mod::module_t& module) const -> bool {
+    const auto library{manager_.find_loaded_library_module("std")};
+    return library && path_utils::is_within(module.path, library->path.parent_path());
+}
+
+auto analysis_session::wants_library_tests(module_roots roots) const -> bool {
+    return library_tests_ &&
+           std::ranges::any_of(roots, [&](const auto root) { return in_library(*root); });
+}
+
 auto analysis_session::tokens_of(const mod::module_t& module) -> const mod::lexed_tokens& {
     auto& tokens{lexed_[&module]};
     if (!tokens) { tokens = stdx::make_nullable_box<mod::lexed_tokens>(mod::lex_tokens(module)); }
@@ -224,14 +237,18 @@ auto analysis_session::revise(gsl::span<const std::filesystem::path> changed,
     }
 
     const std::vector<gsl::not_null<const mod::module_t*>> programs{roots.begin(), roots.end()};
-    const sema::analyze_options                            opts{
-        .check_all = true, .index = true, .test_all = true, .emit = false, .cancel = cancel};
-    sema::layer analyzed{ctx_,
-                         sema::layer_input{.modules = std::move(lowered),
-                                           .roots   = programs,
-                                           .revised = std::move(revisions)},
-                         opts,
-                         under};
+    const sema::analyze_options opts{.check_all     = true,
+                                     .index         = true,
+                                     .test_all      = true,
+                                     .library_tests = wants_library_tests(roots),
+                                     .emit          = false,
+                                     .cancel        = cancel};
+    sema::layer                 analyzed{ctx_,
+                                         sema::layer_input{.modules = std::move(lowered),
+                                                           .roots   = programs,
+                                                           .revised = std::move(revisions)},
+                                         opts,
+                                         under};
     if (analyzed.result().cancelled) { return revised::CANCELLED; }
     if (analyzed.result().misfit) { return revised::MISFIT; }
 
@@ -281,8 +298,12 @@ auto analysis_session::check(std::vector<sema::astgen::lowered_module> lowered,
                              bool                                      keep) -> bool {
     PROFILE_FUNCTION();
     const std::vector<gsl::not_null<const mod::module_t*>> programs{roots.begin(), roots.end()};
-    sema::analyze_options                                  opts{
-        .check_all = true, .index = true, .test_all = true, .emit = false, .cancel = cancel};
+    sema::analyze_options opts{.check_all     = true,
+                               .index         = true,
+                               .test_all      = true,
+                               .library_tests = wants_library_tests(roots),
+                               .emit          = false,
+                               .cancel        = cancel};
     if (!parent_ && !keep) {
         opts.checked_before = checked_;
         auto out{sema::analyze(
@@ -306,10 +327,12 @@ auto analysis_session::check(std::vector<sema::astgen::lowered_module> lowered,
 auto analysis_session::record(sema::outcome&                          out,
                               gsl::span<sema::astgen::lowered_module> lowered,
                               module_roots                            roots) -> void {
+    const bool tested{wants_library_tests(roots)};
     // Names are indexed once Sema typed what they declare, so each use reads that type
     for (auto& item : lowered) {
         sema::astgen::index_names(item);
         checked_.insert(item.source.get());
+        if (!tested && in_library(*item.source)) { untested_.insert(item.source.get()); }
     }
 
     // A parent's module is sealed, so what this analysis found in it is kept beside it

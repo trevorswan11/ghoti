@@ -585,6 +585,8 @@ auto compilation::analyze_roots() -> void {
         }
         // A module an earlier analysis checked is analyzed only where something reaches it
         const bool checked{opts_.check_all && !opts_.checked_before.contains(u.source.get())};
+        const bool tests_all{opts_.test_all && checked &&
+                             (opts_.library_tests || !is_library_unit(u))};
         for (const auto decl : u.uir->root_namespace().decls) {
             const auto& d{u.uir->decl_at(decl)};
             switch (d.kind) {
@@ -614,7 +616,7 @@ auto compilation::analyze_roots() -> void {
             }
             case decl_kind::IMPORT: break;
             case decl_kind::TEST:
-                if (ctx_.testing && (tested[u.index] || (opts_.test_all && checked))) {
+                if (ctx_.testing && (tested[u.index] || tests_all)) {
                     comp::entry{*this}.analyze_test(u, decl);
                 }
                 break;

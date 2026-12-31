@@ -33,7 +33,7 @@ auto analysis_config::operator==(const analysis_config& other) const -> bool {
            comptime_step_limit == other.comptime_step_limit &&
            comptime_heap_limit == other.comptime_heap_limit &&
            comptime_seed == other.comptime_seed && c_runtime == other.c_runtime &&
-           packages == other.packages;
+           library_tests == other.library_tests && packages == other.packages;
 }
 
 auto default_analysis_config() -> const stdx::rc<const analysis_config>& {
