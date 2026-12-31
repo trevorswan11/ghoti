@@ -29,6 +29,7 @@
 #include "gir/layout.hh"
 #include "impls.hh"
 #include "index.hh"
+#include "init.hh"
 #include "method_sets.hh"
 #include "module/module.hh"
 #include "module/sema/error.hh"
@@ -165,6 +166,7 @@ auto compilation::display_value(ip::index value) -> std::string {
     const auto  st{held.type ? held.type->get_data().as_opt<types::struct_t>() : stdx::none};
     if (!aggregate || !st) { return mangle_value(value); }
 
+    read_field_defaults(*held.type);
     const auto               defaults{field_defaults_.find(held.type.get())};
     std::vector<std::string> fields;
     for (usize i{0}; i < aggregate->elements.size(); ++i) {
@@ -177,6 +179,23 @@ auto compilation::display_value(ip::index value) -> std::string {
     }
     if (fields.empty()) { return ".{}"; }
     return fmt::format(".{{ {} }}", fmt::join(fields, ", "));
+}
+
+auto compilation::read_field_defaults(types::type& type) -> void {
+    const auto n{nominal_of(type)};
+    if (!n || n->state != nominal_state::RESOLVED || !defaults_read_.insert(&type).second) {
+        return;
+    }
+    analyzer     a{*this, *n->owner};
+    initializers init{a};
+    const auto   defaults{init.field_defaults(type)};
+    for (usize i{0}; defaults && i < defaults->size(); ++i) {
+        const auto& from{(*defaults)[i]};
+        if (!from.known && from.body.empty()) { continue; }
+        // One that is wrong is reported where it is used
+        const auto before{speculate()};
+        if (!init.field_default(type, i, from, n->owner->uir->src_of(n->inst))) { abandon(before); }
+    }
 }
 
 auto compilation::call_identity(const comptime_frame& frame) -> std::vector<ip::index> {

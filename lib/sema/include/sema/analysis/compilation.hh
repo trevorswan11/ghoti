@@ -500,6 +500,8 @@ class compilation {
         if (known.size() <= index) { known.resize(index + 1); }
         known[index] = value;
     }
+    // Reads each default of the struct `type`, as a value's name leaves out those it equals
+    auto read_field_defaults(types::type& type) -> void;
     // Sizes the type declared at `name` once analysis ends, if its fields were resolved by then
     auto note_layout(mod::module_t& m, ast::node_id name, const types::type& type) -> void {
         pending_layouts_.emplace_back(&m, name, &type);
@@ -1171,10 +1173,12 @@ class compilation {
     // Per struct type, the folded default of each field analysis evaluated one for
     ankerl::unordered_dense::map<gsl::not_null<const types::type*>,
                                  std::vector<stdx::option<ip::index>>>
-                                                         field_defaults_;
-    u32                                                  literal_globals_{0};
-    ankerl::unordered_dense::map<ip::index, std::string> local_constant_globals_;
-    std::vector<gsl::not_null<nominal*>>                 nominals_;
+        field_defaults_;
+    // The structs whose every default was read for a name to leave it out
+    ankerl::unordered_dense::set<gsl::not_null<const types::type*>> defaults_read_;
+    u32                                                             literal_globals_{0};
+    ankerl::unordered_dense::map<ip::index, std::string>            local_constant_globals_;
+    std::vector<gsl::not_null<nominal*>>                            nominals_;
     // How many nominals earlier analyses of the context declared, which this one's follow
     u64 nominal_base_{0};
     ankerl::unordered_dense::map<merge_key, gsl::not_null<types::type*>, merge_key_hash> merges_;
