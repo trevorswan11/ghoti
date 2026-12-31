@@ -1218,6 +1218,23 @@ auto comp::impls::impls_seen_from(const unit& user, types::type& target, std::st
             return !c_.share_program(user, *applied->entry->owner);
         });
     }
+
+    // A program's own interface keeps a name the prelude gives a kind of type, as `add` on numbers
+    const auto given_all{[&](const impl_instance& applied) {
+        return applied.interface && is_blanket(*applied.entry) &&
+               c_.is_prelude_source(*applied.entry->owner);
+    }};
+    const auto alike{[&](const impl_instance& a, const impl_instance& b) {
+        const auto x{c_.nominal_of(*a.interface)};
+        const auto y{c_.nominal_of(*b.interface)};
+        return x && y && x->owner == y->owner && x->inst == y->inst;
+    }};
+    const auto all{found};
+    std::erase_if(found, [&](const auto applied) {
+        return given_all(*applied) && std::ranges::any_of(all, [&](const auto other) {
+                   return other->interface && !given_all(*other) && !alike(*applied, *other);
+               });
+    });
     return found;
 }
 
@@ -2966,12 +2983,11 @@ auto comp::impls::impl_member(impl_instance& applied, std::string_view name, con
             TRY(comp::decls{c_}.analyze_member(*own->owner, own->decl, source{*d.node}))};
     }
     if (auto method{TRY(default_method(applied, name))}) { return method; }
-    return default_associated(applied, name, use);
+    return default_associated(applied, name);
 }
 
-auto comp::impls::default_associated(impl_instance&   applied,
-                                     std::string_view name,
-                                     const source&    use) -> result<stdx::option<operand>> {
+auto comp::impls::default_associated(impl_instance& applied, std::string_view name)
+    -> result<stdx::option<operand>> {
     if (!applied.interface) { return stdx::option<operand>{}; }
     const auto iface{c_.nominal_of(*applied.interface)};
     if (!iface) { return stdx::option<operand>{}; }
@@ -2988,7 +3004,7 @@ auto comp::impls::default_associated(impl_instance&   applied,
             const auto fallback{rec.body_field()};
             if (item != name || fallback.empty()) { continue; }
             return stdx::option<operand>{
-                TRY(comp::dyn{c_}.associated_value(*iface, stdx::none, name, use))};
+                TRY(comp::dyn{c_}.associated_default(*iface, *applied.target, name))};
         }
     }
 

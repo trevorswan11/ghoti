@@ -585,7 +585,7 @@ auto arith::analyze_binary(inst_id inst, tag t) -> result<operand> {
 
     // Two known strings concatenate with `+` and compare by their bytes
     if (const auto folded{string_binary(info, lhs, rhs)}) { return operand{*folded}; }
-    if (const auto standing{TRY(bounded_bodies{a_}.stand_in_binary(t, lhs, rhs, src))}) {
+    if (const auto standing{TRY(bounded_bodies{a_}.stand_in_binary(inst, t, lhs, rhs, src))}) {
         return *standing;
     }
 
@@ -1346,6 +1346,13 @@ auto arith::unary_of(inst_id inst, tag t, const operand& operand_value) -> resul
 
     if (const auto called{TRY(operators{a_}.unary(inst, t, operand_value, src))}) {
         return *called;
+    }
+    const bool negates{t == tag::neg || t == tag::neg_wrap || t == tag::bit_not};
+    if (negates && a_.comp_.checking_bounds()) {
+        bounded_bodies checked{a_};
+        if (const auto standing{TRY(checked.stand_in_unary(inst, t, operand_value, src))}) {
+            return *standing;
+        }
     }
 
     // A lane read from a known vector folds, since the vector's value is still known once built

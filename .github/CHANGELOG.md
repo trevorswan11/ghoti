@@ -2810,3 +2810,7 @@ This is a heavily rust inspired release, sorry if that's not your thing!
     - Both sides are borrowed, so an operator uses up neither, and its result has the impl's `Output` type
     - A literal takes the type of the one impl that takes it, on either side. The sides are never swapped
     - Hover and go to definition on the operator show the method it calls
+- Integers, floats and vectors of them implement the `std.ops` interface of each operator they have, for the same type on both sides, so `T: std.ops.Add(T)(Output = T)` takes an `i32` (#1790)
+- A bounded body can use an operator its bounds give: `a + b` where `T: std.ops.Add(T)(Output = T)`. It was always an error, and now names the bound to add
+- `std.math.Number` is what generic number code asks for: `+`, `-`, `*` and `/` on its own type, an order, copies, `ZERO` and `ONE`. Every integer and float implements it, and your own type can
+- Fixed: an associated type that defaults to `@This()` was an error where a bound named it, as `(Output = T)` does

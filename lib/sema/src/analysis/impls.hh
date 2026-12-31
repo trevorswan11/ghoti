@@ -52,7 +52,7 @@ class impls {
     auto check_own_derives(types::type& target) -> void;
     // The generic `I.f` is as a value, one per interface method
     [[nodiscard]] auto interface_dispatcher(nominal& iface, std::string_view name) -> generic_fn&;
-    // `impls_naming` for member lookup in `user`, ignoring impls from other co-analyzed programs
+    // `impls_naming` for a member read in `user`: only its program's, before the prelude's for all
     [[nodiscard]] auto impls_seen_from(const unit& user, types::type& target, std::string_view name)
         -> result<std::vector<gsl::not_null<impl_instance*>>>;
     // The type whose impls `target` has, seen through a reference or a `mut` view
@@ -86,9 +86,8 @@ class impls {
     [[nodiscard]] auto impl_member(impl_instance& applied, std::string_view name, const source& use)
         -> result<stdx::option<operand>>;
     // The interface's default for an associated type or constant `name` the impl leaves out
-    [[nodiscard]] auto default_associated(impl_instance&   applied,
-                                          std::string_view name,
-                                          const source&    use) -> result<stdx::option<operand>>;
+    [[nodiscard]] auto default_associated(impl_instance& applied, std::string_view name)
+        -> result<stdx::option<operand>>;
     // `target`'s impl of the interface `iface`, including one whose parameters only `iface` fixes,
     // as `impl(T: type, U: type) Into(U) for T` is for `Into(u64)`
     [[nodiscard]] auto impl_for(types::type& target, types::type& iface)

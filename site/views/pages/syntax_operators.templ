@@ -72,4 +72,22 @@ pub const main = fn(): i32 {
 		<li>One on the left takes the type of the one impl { "for" } the right side, as in <code>2.0 * v</code></li>
 		<li>When several fit, it's an error, and a suffix such as <code>2f32</code> picks one</li>
 	</ul>
+	<h2>In generic code</h2>
+	<ul>
+		<li>A bound gives a generic body the operator: <code>{ "T: std.ops.Add(T)(Output = T)" }</code> allows <code>a + b</code>, and says it gives a <code>T</code></li>
+		<li>Integers, floats and vectors of them implement the interface of each operator they have, with the same type on both sides. Unsigned integers have no <code>Neg</code></li>
+		<li><code>std.math.Number</code> asks { "for" } all a number needs at once: <code>+</code>, <code>-</code>, <code>*</code> and <code>/</code> that give back the type, an order, copies, and the values <code>ZERO</code> and <code>ONE</code>. Your own number type can implement it</li>
+	</ul>
+	<pre>
+		<code class="language-ghoti">
+			{ `const sum = fn(comptime T: type, xs: []T): T where T: std.math.Number {
+    let mut total = T.ZERO;
+    for (xs) |x| {
+        total = total + x;
+    }
+    return total;
+};
+` }
+		</code>
+	</pre>
 }

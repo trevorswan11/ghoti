@@ -38,7 +38,10 @@ class bounded_bodies {
         -> result<void>;
     // A binary operator with a stand-in operand, none when neither side is one
     [[nodiscard]] auto
-    stand_in_binary(tag t, const operand& lhs, const operand& rhs, const source& src)
+    stand_in_binary(inst_id inst, tag t, const operand& lhs, const operand& rhs, const source& src)
+        -> result<stdx::option<operand>>;
+    // A unary operator on a stand-in, none when the operand isn't one
+    [[nodiscard]] auto stand_in_unary(inst_id inst, tag t, const operand& value, const source& src)
         -> result<stdx::option<operand>>;
     // Reports a use of a stand-in its bounds don't allow, with a note at the bound and a fix
     [[nodiscard]] auto exceeds_bounds(const types::type&        stand_in,
@@ -56,6 +59,12 @@ class bounded_bodies {
   private:
     using use_site = analyzer::use_site;
 
+    // Reports an operator on a stand-in, saying which bound would allow it when `needed` names one
+    [[nodiscard]] auto exceeds_operator(const types::type&   stand_in,
+                                        const stand_in_info& info,
+                                        tag                  t,
+                                        const std::string&   needed,
+                                        const source&        src) -> stdx::err<stop>;
     // Reports an argument that doesn't meet what the interface's method `func` requires of it
     [[nodiscard]] auto
     check_argument_bounds(analyzer&                                    sig,
@@ -87,6 +96,9 @@ class bounded_bodies {
     [[nodiscard]] auto stand_in_within(types::type& t, u32 depth = 0) -> stdx::option<types::type&>;
     // Records that a type built from a stand-in implements `iface` and what it requires
     auto add_stand_in_fact(types::type& subject, types::type& iface) -> void;
+    // What the clauses in force say `subject` implements
+    [[nodiscard]] auto facts_of(const types::type& subject) const
+        -> std::vector<gsl::not_null<types::type*>>;
     // Bounds a stand-in by `iface`, written at `at`, until `undo_bounds` takes it back
     auto add_bound(stand_in_info& info, types::type& iface, const source& at) -> void;
     // Says whether a check judges `info`'s uses, which an unbounded parameter's it doesn't
