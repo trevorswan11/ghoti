@@ -144,6 +144,10 @@ struct body_borrows {
     bool apart{false};
     // Whether a frame of it that is dropped uses what it held as it was last suspended
     bool cancels_with_held{false};
+    // The parameters that lend a generator or a future it may start, by a bit for each
+    u64 starts{0};
+    // Those that are a generator or a future it only gives to what lets go of it
+    u64 ends{0};
 
     // Each borrow of a capture, by its slot, that it puts into another capture
     struct moving {

@@ -2821,3 +2821,5 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: `@field(x, name) = v` with a computed name, as in an `unroll for` over the fields, was refused at compile time while other fields were unset
 - Breaking: `Duration` adds, subtracts and scales with operators: `a + b`, `a - b`, `d * 3` and `3 * d` replace `plus`, `minus` and `times`. They saturate as those did (#1793)
     - `Instant + Duration`, `Instant - Duration`, and `Instant - Instant`, which gives a `Duration`. `after` and `since` stay
+- Breaking: moving a generator, future or stream that may have started is an error, naming where it started. It compiled and then panicked, or trapped with nothing said in a program without std (#1823)
+    - One counts as started after `next()`, `poll()`, a `for` over `&mut g`, and a function that may do one of those to what it is lent. A `std.Box` of one still moves

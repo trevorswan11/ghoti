@@ -32,6 +32,7 @@
 #include "sema/analysis/operand.hh"
 #include "sema/fixes.hh"
 #include "sema/uir/uir.hh"
+#include "started_frames.hh"
 #include "support/diagnostic.hh"
 #include "syntax/builtins.hh"
 #include "types/aggregates.hh"
@@ -366,6 +367,14 @@ struct path_state {
     loan_set dangling;
     // The fields of what a parameter lends that no longer hold what they did, on any path
     std::vector<std::pair<u32, place_path>> rewritten;
+    // The generators and futures that have started, and where each did
+    struct started_at {
+        started_frames::held_at of;
+        inst_id                 at;
+
+        [[nodiscard]] auto operator==(const started_at&) const -> bool = default;
+    };
+    std::vector<started_at> started;
 
     [[nodiscard]] auto operator==(const path_state&) const -> bool = default;
 };
@@ -519,6 +528,10 @@ template <typename T> auto insert_sorted(std::vector<T>& all, const T& one) -> v
     std::erase_if(a->waited, [&](u32 id) { return !std::ranges::binary_search(b->waited, id); });
     std::erase_if(a->rewritten,
                   [&](const auto& one) { return !std::ranges::contains(b->rewritten, one); });
+    for (const auto& one : b->started) {
+        const bool known{std::ranges::contains(a->started, one.of, &path_state::started_at::of)};
+        if (!known) { a->started.emplace_back(one); }
+    }
     for (const auto& [id, with] : b->running) {
         auto& mine{a->running[id]};
         for (const auto root : with.with) {
@@ -706,6 +719,9 @@ class borrow_check {
     auto run(gsl::span<const inst_id> body) -> void {
         path_state in;
         receive(in);
+        starts_.emplace(a_, body);
+        own_borrows_.starts = starts_->started_params(body);
+        own_borrows_.ends   = starts_->ended_params(body);
         {
             ankerl::unordered_dense::map<inst_id, std::pair<usize, usize>> made;
             std::vector<std::pair<inst_id, usize>>                         open;
@@ -3093,6 +3109,105 @@ class borrow_check {
 
     // Whether anything goes on after `inst`
     [[nodiscard]] auto step(inst_id inst, tag t) -> bool {
+        if (t == tag::move || t == tag::closure) { check_started(inst, t); }
+        // What a loop walks has started in its body as well
+        if (t == tag::for_iter) { note_started(inst, t); }
+        const bool goes_on{step_borrows(inst, t)};
+        note_started(inst, t);
+        return goes_on;
+    }
+
+    // Reports a generator or future that is moved where it may have started
+    auto check_started(inst_id inst, tag t) -> void {
+        if (at_comptime_ || state_.started.empty()) { return; }
+        const auto check{[&](ref moved) {
+            const auto from{starts_->place_of(moved)};
+            const auto type{type_of(moved)};
+            const auto what{type ? starts_->held_in(*type) : std::string_view{}};
+            if (!from || what.empty()) { return; }
+            const auto begun{std::ranges::find_if(
+                state_.started, [&](const auto& one) { return one.of.meets(*from); })};
+            if (begun != state_.started.end()) { report_started(inst, *from, what, begun->at); }
+        }};
+        if (t == tag::move) {
+            // One that has finished may be let go of from anywhere
+            if (!starts_->lets_go(inst)) { check(mod_.data_of(inst).un.operand); }
+            return;
+        }
+        auto rec{a_.record(inst)};
+        rec.skip_ref();
+        for (u32 i{0}, count{rec.count()}; i < count; ++i) {
+            const auto captured{*rec.ref_field()};
+            const bool lent{(rec.u32_field() & flags::CAPTURE_BY_REF) != 0};
+            rec.skip_str();
+            if (!lent) { check(captured); }
+        }
+    }
+
+    auto report_started(inst_id                        at,
+                        const started_frames::held_at& moved,
+                        std::string_view               what,
+                        inst_id                        begun) -> void {
+        if (!reported_moves_.insert(at).second) { return; }
+        const auto  root{mod_.tag_of(moved.root) == tag::alloc_mut ||
+                                 mod_.tag_of(moved.root) == tag::let_value ||
+                                 mod_.tag_of(moved.root) == tag::param
+                             ? a_.record(moved.root).str_field()
+                             : std::string_view{}};
+        const auto& src{mod_.src_of(at)};
+        const auto  name{root.empty() ? std::string{"this"} : fmt::format("`{}`", root)};
+        auto        note{a_.comp_.located_note(
+            a_.u_, mod_.src_of(begun), fmt::format("the {} may start here", what))};
+        DISCARD(a_.comp_.report(
+            a_.u_,
+            src,
+            sema::error::STARTED_FRAME_MOVED,
+            fmt::format(
+                "{} is moved after the {} it holds may have started, which would leave what "
+                "that borrows of itself behind; move it before, lend it with `&mut`, or put "
+                "it in a `std.Box` first, which can be moved at any time",
+                name,
+                what),
+            std::move(note)));
+    }
+
+    // Keeps track of which generators and futures have started
+    auto note_started(inst_id inst, tag t) -> void {
+        if (at_comptime_) { return; }
+        const auto forget{[&](const started_frames::held_at& at) {
+            std::erase_if(state_.started, [&](const auto& one) {
+                return one.of.root == at.root && one.of.path.size() >= at.path.size() &&
+                       one.of.meets(at);
+            });
+        }};
+        switch (t) {
+        // A local declared again, or given another value, holds one that hasn't
+        case tag::let_value:
+        case tag::alloc_mut: return forget({.root = inst});
+        case tag::store:
+            if (state_.started.empty()) { return; }
+            if (const auto to{starts_->place_of(mod_.data_of(inst).bin.lhs)}) { forget(*to); }
+            return;
+        case tag::move:
+            if (state_.started.empty()) { return; }
+            if (const auto from{starts_->place_of(mod_.data_of(inst).un.operand)}) {
+                forget(*from);
+            }
+            return;
+        case tag::call:
+        case tag::field_call:
+        case tag::for_iter:
+        case tag::builtin:    break;
+        default:              return;
+        }
+        for (auto& at : starts_->started_by(inst)) {
+            const bool known{
+                std::ranges::contains(state_.started, at, &path_state::started_at::of)};
+            if (!known) { state_.started.push_back({.of = std::move(at), .at = inst}); }
+        }
+    }
+
+    [[nodiscard]] auto step_borrows(inst_id inst, tag t) -> bool {
         now_ = inst;
         lent_now_.clear();
         const auto& d{mod_.data_of(inst)};
@@ -8847,6 +8962,9 @@ class borrow_check {
     ankerl::unordered_dense::map<inst_id, verdict> verdicts_;
     // The locals that something else may write to, which say nothing
     ankerl::unordered_dense::set<inst_id> lost_verdicts_;
+    // Where the body starts generators and futures, and the moves after that already reported
+    stdx::option<started_frames>          starts_;
+    ankerl::unordered_dense::set<inst_id> reported_moves_;
     // The outcome of the call being walked, once it has one
     std::array<stdx::option<u32>, 2> outcomes_{};
     // The loan of what each call freed that a parameter only holds
