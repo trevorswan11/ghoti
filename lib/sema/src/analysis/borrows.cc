@@ -40,6 +40,7 @@
 #include "types/aggregates.hh"
 #include "types/conversions.hh"
 #include "types/kinds.hh"
+#include "types/ownership.hh"
 #include "types/type.hh"
 
 namespace ghoti::sema::analysis {
@@ -5371,7 +5372,7 @@ class borrow_check {
     }
 
     // Whether a function given a `type` gives back only what that led to, never changed or remade
-    [[nodiscard]] auto keeps_inside(const types::type& type) -> bool {
+    [[nodiscard]] static auto keeps_inside(const types::type& type) -> bool {
         const auto pointee{borrowed_by(type)};
         if (!pointee || !type.is_constant() || types::holds_mutable_field(*pointee)) {
             return false;
@@ -5584,7 +5585,7 @@ class borrow_check {
         if (called && sig && !packed && called.get() == target_of(inst)) {
             const auto fixed{std::min(fixed_params(*called), sig->params.size())};
             while (args.size() < fixed) {
-                args.emplace_back(argument{
+                args.emplace_back<argument>({
                     .loans = slot_loans(sig->params[args.size()].slots.size()), .written = {}});
             }
         }

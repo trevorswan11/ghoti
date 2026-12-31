@@ -4,7 +4,6 @@
 #include <array>
 #include <atomic>
 #include <functional>
-#include <map>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -1112,7 +1111,8 @@ class compilation {
                                                                         instances_by_key_;
     ankerl::unordered_dense::map<std::string, gsl::not_null<instance*>> instances_by_symbol_;
     // The functions that run the defaults a call leaves off, by their target
-    ankerl::unordered_dense::map<const instance*, std::vector<gsl::not_null<instance*>>>
+    ankerl::unordered_dense::map<gsl::not_null<const instance*>,
+                                 std::vector<gsl::not_null<instance*>>>
                                               default_helpers_;
     std::vector<gsl::not_null<instance*>>     queue_;
     gir::module_t                             gir_;

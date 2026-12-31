@@ -1578,13 +1578,13 @@ auto analyzer::waits_within(const operand& op) const -> bool {
     return waits;
 }
 
-auto analyzer::settled(const operand& op, const source& src, const stdx::option<inst_id> from)
+auto analyzer::settled(const operand& op, const source& src, const stdx::option<inst_id>& from)
     -> result<operand> {
     if (!waits_for_type(op)) {
         if (!waits_within(op)) { return op; }
-        const auto made{TRY(concrete(op, src))};
+        auto made{TRY(concrete(op, src))};
         if (!from || !op.is<merge_ref>()) { return made; }
-        const auto kept{TRY(left_out{*this}.keep_made(*from, made))};
+        auto kept{TRY(left_out{*this}.keep_made(*from, made))};
         values_.insert_or_assign(*from, kept);
         return kept;
     }
@@ -1881,7 +1881,7 @@ auto analyzer::settle_arrival(merge_ref m, usize at, const source& src) -> resul
     // The call is made in its own branch, and only once
     builder_.set_segment(*gir_fn_->get_segment(arrival.seg));
     builder_.set_splice(true);
-    const auto made{TRY(concrete(arrival.value, arrival.src))};
+    auto made{TRY(concrete(arrival.value, arrival.src))};
     shift_merge_jump(arrival.seg);
     auto& settled{merges_[m.index].arrivals[at]};
     settled.value = made;

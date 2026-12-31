@@ -13,6 +13,7 @@
 #include "module/module.hh"
 #include "sema/analysis/analyzer.hh"
 #include "sema/analysis/compilation.hh"
+#include "sema/analysis/instance.hh"
 #include "sema/analysis/nominal.hh"
 #include "sema/analysis/operand.hh"
 #include "sema/analysis/result.hh"
@@ -154,7 +155,6 @@ class dyn {
     // The program's root module, whose list of vtables codegen lowers
     [[nodiscard]] auto root_source() -> mod::module_t&;
 
-  private:
   private:
     compilation& c_;
 };
