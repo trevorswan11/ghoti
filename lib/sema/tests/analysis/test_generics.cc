@@ -490,4 +490,63 @@ pub const main = fn(): i32 {
 )") == 10);
 }
 
+TEST_CASE("A `&mut? auto` parameter passes its argument's mutability on to the result") {
+    CHECK(helpers::compile_and_run(R"(
+const Pt = struct { x: i32 };
+const at = fn(p: &mut? auto): &mut? i32 { return &mut? p.x; };
+pub const main = fn(): i32 {
+    let mut p: Pt = .{ .x = 1 };
+    let x = at(&mut p);
+    x += 8;
+    let q: Pt = .{ .x = 3 };
+    return p.x + *at(&q);
+};
+)") == 12);
+    CHECK(helpers::analysis_diagnostics(R"(
+const Pt = struct { x: i32 };
+const at = fn(p: &mut? auto): &mut? i32 { return &mut? p.x; };
+pub const main = fn(): i32 { let p: Pt = .{ .x = 1 }; let x = at(&p); x += 8; return p.x; };
+)")
+              .errors[0]
+              .get_error() == sema::error::ASSIGNMENT_TO_CONST);
+}
+
+TEST_CASE("A field is borrowed through a reference at compile time") {
+    CHECK(helpers::compile_and_run(R"(
+const Pt = struct { x: i32, ys: [2]i32 };
+const x_of = fn(p: &mut? Pt): &mut? i32 { return &mut? p.x; };
+const last = fn(p: &Pt): &i32 { return &p.ys[1]; };
+const U: Pt = .{ .x = 7, .ys = .{ 1, 2 } };
+pub const main = fn(): i32 {
+    const n = blk: { let p: Pt = .{ .x = 3, .ys = .{ 4, 5 } }; break :blk *x_of(&p) + *last(&p); };
+    return n + comptime *x_of(&U);
+};
+)") == 15);
+}
+
+TEST_CASE("Binding an item that only a required interface has says how to") {
+    const auto found{helpers::analysis_diagnostics(R"(
+const Base = interface { Item: type; pub const n = fn(&self): i32; };
+const More = interface : Base { pub const len = fn(&self): i32; };
+const f = fn(t: impl More(Item = u8)): i32 { return t.len(); };
+pub const main = fn(): i32 { return f(1); };
+)")};
+    REQUIRE(!found.errors.empty());
+    CHECK(found.errors[0].get_error() == sema::error::DYN_UNBOUND_ASSOC);
+    CHECK(found.errors[0].get_message() == "`More` has no associated type `Item` of its own; it is "
+                                           "`Base`'s, which `More + Base(Item = ...)` binds");
+}
+
+TEST_CASE("A const's initializer may borrow a local of its own") {
+    CHECK(helpers::compile_and_run(R"(
+const Pt = struct { x: i32 };
+const read = fn(p: &Pt): i32 { return p.x; };
+pub const main = fn(): i32 {
+    const n = blk: { let p: Pt = .{ .x = 7 }; break :blk read(&p); };
+    const m = comptime blk: { let ps = [_]Pt{ .{ .x = 5 } }; break :blk read(&ps[0]); };
+    return n + m;
+};
+)") == 12);
+}
+
 } // namespace ghoti::tests

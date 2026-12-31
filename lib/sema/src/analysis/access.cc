@@ -760,8 +760,11 @@ auto analyzer::field_ptr(inst_id          inst,
         return comptime_field_place(*memory, name, src);
     }
 
-    // A compile-time reference's field is the field of what it holds
-    if (const auto referent{TRY(comptime_referent(object, src))}; referent && !assigned) {
+    // A compile-time reference's field is the field of what it holds, also where one is kept
+    const auto kept{object.as_opt<comptime_place>()};
+    const bool reads{kept && type_of(object).get_kind() == types::type_kind::REFERENCE};
+    const auto held{reads ? load_comptime(*kept) : object};
+    if (const auto referent{TRY(comptime_referent(held, src))}; referent && !assigned) {
         return comptime_field(*referent, name, src);
     }
 
@@ -1423,6 +1426,11 @@ auto analyzer::local_constant_address(ref           operand_ref,
     // A `let` has storage of its own at runtime, whose address a `const` can't hold
     if (mod().tag_of(local->binding) != tag::const_local) {
         if (!folding_local_ || folding_frame_ != frame_) { return stdx::none; }
+        // One declared in the initializer itself exists while that is worked out
+        const bool inside{std::ranges::any_of(
+            gsl::span{running_}.subspan(std::min(folding_depth_, running_.size())),
+            [&](const auto body) { return std::ranges::contains(body, local->binding); })};
+        if (inside) { return stdx::none; }
         std::vector<diagnostic_fix> fixes;
         if (folding_local_) {
             constexpr std::string_view CONST{"const"};
@@ -1519,6 +1527,14 @@ auto analyzer::reference_to(ref operand_ref, u32 bits, bool is_pointer, const so
     if (const auto erased{TRY(reborrowed_dyn(operand_ref, bits, is_pointer, src))}) {
         return *erased;
     }
+    // With no parameter left open, `&mut?` is as mutable as the place it is taken of
+    const bool is_open{
+        (bits & flags::POLY) != 0 &&
+        (!fn_ || std::ranges::any_of(fn_->params, [](const auto& t) { return holds_poly(*t); }))};
+    if ((bits & flags::POLY) != 0 && !is_open) {
+        bits = (bits & ~flags::POLY) | flags::MUT | flags::LENIENT;
+    }
+
     // `&mut?` takes the mutability of what it refers to, so it never requires a mutable place
     auto       target{TRY(addressed_operand(operand_ref, src))};
     const bool is_mut{

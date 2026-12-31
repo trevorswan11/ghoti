@@ -1960,6 +1960,8 @@ class analyzer {
     stdx::option<inst_id> folding_local_;
     // Frame `folding_local_` is folded in, comptime callees do not share it.
     u32 folding_frame_{0};
+    // How many bodies were being analyzed around the one that is folded
+    usize folding_depth_{0};
     // The packed fields a nested packed field's place is reached through
     std::vector<place> packed_parents_;
     // The pattern each opaque pattern node was built from, by its AST node
