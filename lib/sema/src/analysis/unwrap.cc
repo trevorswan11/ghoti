@@ -114,6 +114,11 @@ auto unwrap::unwrap_shape_of(types::type& operand_type, const source& src)
         unwrap_shape{.applied = &*applied, .output = &*output, .residual = &*residual}};
 }
 
+auto unwrap::output_of(types::type& type, const source& src) -> result<stdx::option<types::type&>> {
+    const auto shape{TRY(unwrap_shape_of(type, src))};
+    return shape ? stdx::option<types::type&>{*shape->output} : stdx::none;
+}
+
 auto unwrap::emit_flow(ref                 operand_ref,
                        const operand&      op,
                        const unwrap_shape& shape,
@@ -267,9 +272,12 @@ auto unwrap::analyze_unwrap(inst_id inst) -> result<operand> {
     const auto  op{TRY(a_.resolve_value(operand_ref, src))};
 
     // `.name(args)?` waits for the payload type whose member it calls
-    if (const auto call{op.as_opt<implicit_call>()};
-        call && a_.mod().tag_of(call->inst) == tag::call) {
+    if (const auto call{op.as_opt<implicit_call>()}) {
         return implicit_unwrap{.inst = inst, .call = call->inst};
+    }
+    // One of a call that left arguments out waits for the type unwrapping it gives
+    if (const auto cast{op.as_opt<cast_ref>()}; cast && cast->waiting) {
+        return cast_ref{.inst = inst, .waiting = cast->waiting};
     }
     return unwrap_value(inst, op);
 }

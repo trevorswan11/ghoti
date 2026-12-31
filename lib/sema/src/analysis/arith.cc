@@ -1315,7 +1315,8 @@ auto arith::analyze_int_only(inst_id inst) -> result<operand> {
 
 auto arith::analyze_unary(inst_id inst, tag t) -> result<operand> {
     const auto& d{a_.mod().data_of(inst)};
-    const auto  operand_value{TRY(a_.resolve_value(d.un.operand, a_.src_of(inst)))};
+    auto        operand_value{TRY(a_.resolve_value(d.un.operand, a_.src_of(inst)))};
+    if (t == tag::bool_not) { operand_value = TRY(a_.as_condition(operand_value)); }
 
     // An inferred cast's operand waits for the type the result is used as
     if (operand_value.is<cast_ref>() && t != tag::bool_not) { return cast_ref{inst}; }
@@ -1493,7 +1494,7 @@ auto arith::analyze_bool_op(inst_id inst, bool is_and) -> result<operand> {
     const auto  rhs_body{rec.body_field()};
     // A reference side is read for the `bool` it refers to, as other operators read one
     const auto given{TRY(a_.resolve_value(lhs_ref, src))};
-    auto       lhs{TRY(read_reference(given, src))};
+    auto       lhs{TRY(read_reference(TRY(a_.as_condition(given)), src))};
     auto&      bool_type{a_.builtin(types::type_kind::BOOL)};
 
     // Both sides of a vector `and` / `or` run, combining lane by lane

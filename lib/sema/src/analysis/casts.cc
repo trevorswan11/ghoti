@@ -23,6 +23,7 @@
 #include "gir/layout.hh"
 #include "gir/semantics.hh"
 #include "heap_bytes.hh"
+#include "left_out.hh"
 #include "module/sema/error.hh"
 #include "packed.hh"
 #include "sema/analysis/analyzer.hh"
@@ -149,6 +150,10 @@ auto analyzer::builtin_cast(inst_id inst, builtin_t which, gsl::span<const ref> 
 auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<types::type&> target)
     -> result<operand> {
     const auto& src{src_of(cast.inst)};
+    if (cast.waiting) {
+        return at_place(
+            cast.inst, target, [&] { return left_out{*this}.call_as(cast, target, src); });
+    }
     if (mod().tag_of(cast.inst) != tag::builtin) {
         // A shifted untyped value with no type to take is an `i32`
         const auto t{mod().tag_of(cast.inst)};
@@ -158,6 +163,20 @@ auto analyzer::cast_target_inferred(cast_ref cast, stdx::option<types::type&> ta
         }
 
         if (!target) {
+            // Two calls that left their types out have none to give each other
+            stdx::option<cast_ref> waiting;
+            uir::each_operand(
+                mod(),
+                cast.inst,
+                [&](ref r) {
+                    const auto from{as_inst(r)};
+                    const auto held{from ? values_.find(*from) : values_.end()};
+                    const auto given{held == values_.end() ? stdx::none
+                                                           : held->second.as_opt<cast_ref>()};
+                    if (!waiting && given && given->waiting) { waiting.emplace(*given); }
+                },
+                [](auto) {});
+            if (waiting) { return cast_target_inferred(*waiting, stdx::none); }
             return comp_.report(
                 u_,
                 src,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,13 +47,13 @@ class method_sets {
                             gsl::span<const u32> pack_mask,
                             bool                 on_value,
                             const source&        src) const -> result<stdx::option<types::type&>>;
-    // The interfaces whose method takes `args` and returns `wanted`
-    [[nodiscard]] auto returning(const method_set&    set,
-                                 gsl::span<const ref> args,
-                                 gsl::span<const u32> pack_mask,
-                                 bool                 on_value,
-                                 const types::type&   wanted,
-                                 const source&        src) const -> result<iface_list>;
+    // The interfaces whose method takes `args` and returns what `gives` says yes to
+    [[nodiscard]] auto returning(const method_set&                                set,
+                                 gsl::span<const ref>                             args,
+                                 gsl::span<const u32>                             pack_mask,
+                                 bool                                             on_value,
+                                 const std::function<result<bool>(types::type&)>& gives,
+                                 const source& src) const -> result<iface_list>;
     // The method that is exactly a `signature`
     [[nodiscard]] auto pick_as(const method_set&      set,
                                const types::function& signature,

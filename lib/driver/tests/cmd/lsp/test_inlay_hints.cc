@@ -71,6 +71,39 @@ TEST_CASE("ghoti lsp hints local types, parameter names and capture types") {
                                     });
 }
 
+TEST_CASE("ghoti lsp names the parameters after those a call left out (#1729)") {
+    lsp_session session;
+    session.open(URI, R"(const scaled = fn(comptime T: type, value: i32, factor: i32): T {
+    return @intCast(value * factor);
+};
+
+pub const main = fn(): i32 {
+    let n: i32 = scaled(3, 4);
+    return n;
+};
+)");
+    CHECK(hints_of(session, URI) == std::vector<std::string>{"5:24 value:", "5:27 factor:"});
+}
+
+TEST_CASE("ghoti lsp names the right parameters when `self` is written and a type is left out") {
+    lsp_session session;
+    session.open(URI, R"(const Pool = struct {
+    n: i32,
+    pub const take = fn(&self, comptime Element: type, count: i32): Element {
+        return @intCast(self.n * count);
+    };
+};
+
+pub const main = fn(): i32 {
+    let p: Pool = .{ .n = 2 };
+    let a: i32 = Pool.take(&p, 4);
+    let b: i32 = p.take(4);
+    return a + b;
+};
+)");
+    CHECK(hints_of(session, URI) == std::vector<std::string>{"9:31 count:", "10:24 count:"});
+}
+
 TEST_CASE("ghoti lsp hints a tuple's type and the names a destructuring binds") {
     lsp_session session;
     session.open(URI,

@@ -2205,11 +2205,12 @@ auto comp::impls::interfaces_by_arguments(const unit&                           
     return out;
 }
 
-auto comp::impls::impls_by_result(const unit&      user,
-                                  types::type&     owner,
-                                  std::string_view name,
-                                  types::type&     wanted,
-                                  const source&    use)
+auto comp::impls::impls_by_result(const unit&                                      user,
+                                  types::type&                                     owner,
+                                  std::string_view                                 name,
+                                  types::type&                                     wanted,
+                                  const std::function<result<bool>(types::type&)>& gives,
+                                  const source&                                    use)
     -> result<std::vector<gsl::not_null<impl_instance*>>> {
     std::vector<gsl::not_null<impl_instance*>> found;
     for (const auto entry : TRY(bound_entries(user, impl_subject(c_, owner), name))) {
@@ -2243,8 +2244,7 @@ auto comp::impls::impls_by_result(const unit&      user,
         const auto member{TRY(impl_member(*applied, name, use))};
         const auto fn{member ? member->as_opt<function_ref>() : stdx::none};
         if (!fn) { continue; }
-        const auto& returned{fn->fn->type->get_data().as<types::function>().return_type};
-        if (!types::is_same_unqualified(returned, wanted)) { continue; }
+        if (!TRY(gives(fn->fn->type->get_data().as<types::function>().return_type))) { continue; }
         found.emplace_back(&*applied);
     }
     return found;

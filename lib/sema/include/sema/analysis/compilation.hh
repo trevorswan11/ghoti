@@ -65,6 +65,7 @@ class frames;
 class generators;
 class generics;
 class impls;
+class left_out;
 class members;
 class races;
 class modules;
@@ -732,6 +733,12 @@ class compilation {
         begin_probe();
         return gsl::finally([this] { end_probe(); });
     }
+    // Whether compile time only looks ahead to where a value is used, which looks no further
+    [[nodiscard]] auto looking_ahead() const noexcept -> bool { return looking_ahead_; }
+    [[nodiscard]] auto look_ahead() {
+        looking_ahead_ = true;
+        return gsl::finally([this] { looking_ahead_ = false; });
+    }
     // Analyzes each body the innermost probe reached, and those they reach in turn
     auto analyze_probed_bodies() -> void;
     // Keeps what `alloc` holds for each probe it predates, before a store changes it
@@ -1053,6 +1060,9 @@ class compilation {
     ankerl::unordered_dense::set<impl_key, impl_key_hash> interface_bound_;
     // The impls among them, in the order they were met
     std::vector<gsl::not_null<const impl_entry*>> bound_entries_;
+    // What each generic called with leading arguments left out returns
+    ankerl::unordered_dense::map<gsl::not_null<const generic_fn*>, gsl::not_null<result_shape*>>
+        result_shapes_;
     // Pairs of impls of one interface where the first covers a subset of the second's types
     ankerl::unordered_dense::set<std::pair<const impl_entry*, const impl_entry*>> specific_over_;
     // Pairs of impls already reported as overlapping, which a use doesn't report again
@@ -1170,6 +1180,8 @@ class compilation {
     usize                      checked_calls_{0};
     stdx::option<check_site>   check_site_;
     std::vector<stand_in_fact> stand_in_facts_;
+    // Whether an evaluation only looks ahead to where a value is used
+    bool looking_ahead_{false};
     // Every bound the running check added to a stand-in, oldest first
     std::vector<bound_undo> bound_log_;
     // Generics waiting for their bounded-body check, and every one ever queued
@@ -1255,6 +1267,7 @@ class compilation {
     friend class comp::generators;
     friend class comp::generics;
     friend class comp::impls;
+    friend class comp::left_out;
     friend class comp::members;
     friend class comp::races;
     friend class comp::region_slots;

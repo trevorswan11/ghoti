@@ -251,6 +251,8 @@ struct module_ref {
 // A one-argument cast, whose target is the type it is used as: `let x: u8 = @intCast(y)`
 struct cast_ref {
     inst_id inst;
+    // For a call whose leading `comptime` arguments that type gives, its place among those waiting
+    stdx::option<u32> waiting{};
 };
 
 // `&.{ ... }`, an array literal whose element type comes from the slice it is used as

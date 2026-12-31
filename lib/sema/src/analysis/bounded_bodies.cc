@@ -328,6 +328,23 @@ auto comp::bounded_bodies::with_stand_ins(const std::function<void()>& work) -> 
     c_.bound_log_      = std::move(bounds);
 }
 
+auto comp::bounded_bodies::bound_by_clause(analyzer&                    sig,
+                                           const module_t&              m,
+                                           gsl::span<const where_check> clause) -> bool {
+    for (const auto& item : clause) {
+        if (item.subject.empty()) { continue; }
+        const auto& at{m.src_of(item.bound.back())};
+        const auto  subject{sig.eval_type(item.subject, at)};
+        if (!subject) { return false; }
+        const auto info{stand_in_of(**subject)};
+        if (!info) { continue; }
+        const auto iface{sig.eval_type(item.bound, at)};
+        if (!iface || !is_bound_kind((*iface)->get_kind())) { return false; }
+        add_bound(*info, **iface, at);
+    }
+    return true;
+}
+
 auto bounded_bodies::check_bounded_body(generic_fn& g, bool judged) -> result<void> {
     const auto&   m{*g.owner->uir};
     const auto&   at_fn{m.src_of(g.func)};
@@ -425,16 +442,7 @@ auto bounded_bodies::check_bounded_body(generic_fn& g, bool judged) -> result<vo
 
     // A `where` bound on a stand-in comes first, since a later parameter's `impl` bound may need it
     const auto wheres{func_where(m, g.func)};
-    for (const auto& item : wheres) {
-        if (item.subject.empty()) { continue; }
-        const auto& at{m.src_of(item.bound.back())};
-        const auto& subject{*TRY(sig.eval_type(item.subject, at))};
-        const auto  info{comp::bounded_bodies{a_.comp_}.stand_in_of(subject)};
-        if (!info) { continue; }
-        auto& iface{*TRY(sig.eval_type(item.bound, at))};
-        if (!is_bound_kind(iface.get_kind())) { return {}; }
-        comp::bounded_bodies{a_.comp_}.add_bound(*info, iface, at);
-    }
+    if (!comp::bounded_bodies{a_.comp_}.bound_by_clause(sig, m, wheres)) { return {}; }
 
     // An `impl` bound reads earlier parameters and their bounds, so each is resolved in turn
     usize      prepared{0};

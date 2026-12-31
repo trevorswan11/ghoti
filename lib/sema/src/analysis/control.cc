@@ -71,7 +71,8 @@ auto analyzer::void_value() -> operand {
     return comp_.constants().intern(ip::void_value{}, builtin(types::type_kind::VOID_));
 }
 
-auto analyzer::condition(const operand& op, const source& src) -> result<gir::value> {
+auto analyzer::condition(const operand& given, const source& src) -> result<gir::value> {
+    const auto op{TRY(as_condition(given))};
     auto& type{type_of(op)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
     // A pointer holds when it isn't null
@@ -391,7 +392,7 @@ auto analyzer::analyze_condbr(inst_id inst) -> result<operand> {
     if (is_comptime() && comp_.indexes_branches() && (!given || is_unknown(*given))) {
         return index_branches(then_body, else_body);
     }
-    const auto cond{TRY(given)};
+    const auto cond{TRY(as_condition(TRY(given)))};
     if (is_comptime()) {
         const bool taken{TRY(known_bool(cond, cond_src.value_or(src)))};
         note_arm(inst, taken);
@@ -1043,7 +1044,11 @@ auto analyzer::speculated(const Evaluate& evaluate) -> stdx::option<ip::index> {
     return stdx::option<ip::index>{*index};
 }
 
-auto analyzer::known_bool(const operand& op, const source& src) -> result<bool> {
+auto analyzer::known_bool(const operand& given, const source& src) -> result<bool> {
+    const auto  op{TRY([&] {
+        const auto scope{comptime_scope()};
+        return as_condition(given);
+    }())};
     const auto& type{type_of(op)};
     if (type.is_poison()) { return stdx::err{stop::POISON}; }
     if (type.get_kind() != types::type_kind::BOOL) {

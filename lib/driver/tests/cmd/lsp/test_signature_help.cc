@@ -297,4 +297,38 @@ TEST_CASE("signature help shows a typed pack and keeps it active for every argum
     CHECK(active_parameter(help) == "r: i64...");
 }
 
+TEST_CASE("signature help counts the arguments a call left out (#1729)") {
+    const auto help =
+        help_at("const E = enum { bad };\n"
+                "const parse = fn(comptime T: type, s: []u8, base: u8): builtin.Result(T, E) {\n"
+                "    return .ok(@intCast(s.len * base));\n"
+                "};\n"
+                "pub const main = fn(): i32 {\n"
+                "    let n: u8 = parse(\"a\", 16)!;\n"
+                "    return n;\n"
+                "};\n",
+                {5, 27});
+    REQUIRE_FALSE(help.is_null());
+    CHECK(active_parameter(help) == "base: u8");
+}
+
+TEST_CASE("signature help places what a method left out after its receiver") {
+    const std::string_view source{
+        "const Pool = struct {\n"
+        "    v: i32,\n"
+        "    pub const take = fn(&self, comptime Item: type, more: i32): Item {\n"
+        "        return @intCast(self.v + more);\n"
+        "    };\n"
+        "    pub const make = fn(comptime R: type, v: i32): R { return .{ .v = v }; };\n"
+        "};\n"
+        "pub const main = fn(): i32 {\n"
+        "    let p: Pool = .make(3);\n"
+        "    let n: i32 = Pool.take(&p, 4);\n"
+        "    return n + p.v;\n"
+        "};\n"};
+    CHECK(active_parameter(help_at(source, {8, 24})) == "v: i32");
+    CHECK(active_parameter(help_at(source, {9, 28})) == "&self");
+    CHECK(active_parameter(help_at(source, {9, 32})) == "more: i32");
+}
+
 } // namespace ghoti::tests

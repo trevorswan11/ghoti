@@ -19,6 +19,7 @@
 #include "bounds.hh"
 #include "callables.hh"
 #include "calls.hh"
+#include "drops.hh"
 #include "dyn.hh"
 #include "entry.hh"
 #include "frames.hh"
@@ -134,6 +135,10 @@ auto analyzer::untyped_takes(const operand& op, const types::type& target) const
     // A method call waiting for its result type takes any type that picks an impl
     if (const auto call{op.as_opt<implicit_call>()};
         call && mod().tag_of(call->inst) == tag::field_call) {
+        return kind != type_kind::AUTO && kind != type_kind::UNDEFINED;
+    }
+    if (const auto unwrapped{op.as_opt<implicit_unwrap>()};
+        unwrapped && mod().tag_of(unwrapped->call) == tag::field_call) {
         return kind != type_kind::AUTO && kind != type_kind::UNDEFINED;
     }
     // An impl may give any type a member of that name
@@ -274,8 +279,25 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
     // `x.name(args)` waiting for its result type calls the impl that type picks
     if (const auto by_result{op.as_opt<implicit_call>()};
         by_result && mod().tag_of(by_result->inst) == tag::field_call) {
-        const auto made{TRY(call_by_result(by_result->inst, target, src))};
+        const auto made{TRY(at_place(by_result->inst, target, [&] {
+            return call_by_result(by_result->inst, target, src);
+        }))};
+        drops{*this}.note_released(by_result->inst);
         return operand{TRY(coerce_to(made, target, src, {.what = use_site::kind::STORE}))};
+    }
+
+    // `x.name(args)?` calls the impl whose result unwraps to the type
+    if (const auto by_payload{op.as_opt<implicit_unwrap>()};
+        by_payload && mod().tag_of(by_payload->call) == tag::field_call) {
+        const auto value{TRY(at_place(by_payload->inst, target, [&] -> result<operand> {
+            const auto made{TRY(call_by_result(by_payload->call, target, src, true))};
+            drops{*this}.note_released(by_payload->call);
+            values_.insert_or_assign(by_payload->call, made);
+            const auto written{std::exchange(calling_, stdx::none)};
+            const auto resume{gsl::finally([&] { calling_ = written; })};
+            return unwrap{*this}.unwrap_value(by_payload->inst, made);
+        }))};
+        return operand{TRY(coerce_to(value, target, src, {.what = use_site::kind::STORE}))};
     }
 
     // `.name(args)` calls `target`'s member, and `.name(args)?` unwraps what that call returns
@@ -319,17 +341,22 @@ auto analyzer::coerce(const operand& op, types::type& target, const source& src)
                 return made;
             }
         }
-        const auto member{TRY(bounds{*this}.member_of(target, name, name_src))};
-        lsp_index{*this}.note_resolved_member(name_src, member);
-        auto result{TRY(calls{*this}.call_operand(member, args, call_src, name_src))};
-        // The unwrap reads its operand through the call's instruction, which now has a value
-        if (unwrapped) {
-            values_.insert_or_assign(unwrapped->call, result);
-            // What it calls to take the result apart isn't what was written
-            const auto written{std::exchange(calling_, stdx::none)};
-            const auto resume{gsl::finally([&] { calling_ = written; })};
-            result = TRY(unwrap{*this}.unwrap_value(unwrapped->inst, result));
-        }
+        const auto result{TRY(
+            at_place(call ? call->inst : unwrapped->inst, target, [&] -> analysis::result<operand> {
+                const auto member{TRY(bounds{*this}.member_of(target, name, name_src))};
+                lsp_index{*this}.note_resolved_member(name_src, member);
+                auto result{TRY(calls{*this}.call_operand(member, args, call_src, name_src))};
+                drops{*this}.note_released(call_inst);
+                // The unwrap reads its operand through the call's instruction
+                if (unwrapped) {
+                    values_.insert_or_assign(unwrapped->call, result);
+                    // What it calls to take the result apart isn't what was written
+                    const auto written{std::exchange(calling_, stdx::none)};
+                    const auto resume{gsl::finally([&] { calling_ = written; })};
+                    result = TRY(unwrap{*this}.unwrap_value(unwrapped->inst, result));
+                }
+                return result;
+            }))};
         return operand{TRY(coerce_to(result, target, src, {.what = use_site::kind::STORE}))};
     }
 
@@ -1444,6 +1471,22 @@ auto analyzer::literal_value(const enum_literal& literal) -> ip::index {
     if (literal.named) { return *literal.named; }
     return comp_.constants().intern(ip::enum_value{.name = literal_name(literal), .value = {}},
                                     builtin(types::type_kind::ENUM_LITERAL));
+}
+
+auto analyzer::coerce_known(const operand& op, types::type& target, const source& src)
+    -> result<operand> {
+    const auto cast{op.as_opt<cast_ref>()};
+    if (!cast || !cast->waiting) {
+        return coerce_to(op, target, src, {.what = use_site::kind::STORE});
+    }
+    const auto scope{comptime_scope()};
+    return coerce_to(op, target, src, {.what = use_site::kind::STORE});
+}
+
+auto analyzer::as_condition(const operand& op) -> result<operand> {
+    const auto cast{op.as_opt<cast_ref>()};
+    if (!cast || !cast->waiting) { return op; }
+    return cast_target_inferred(*cast, builtin(types::type_kind::BOOL));
 }
 
 auto analyzer::concrete(const operand& op, const source& src) -> result<operand> {

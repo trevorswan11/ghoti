@@ -31,6 +31,10 @@ class calls {
                                      const source&                           src,
                                      const std::function<result<operand>()>& call)
         -> result<operand>;
+    // Makes `call` with the modifier `how`
+    [[nodiscard]] auto called_as(ast::call_modifier                      how,
+                                 const source&                           src,
+                                 const std::function<result<operand>()>& call) -> result<operand>;
     // A call's arguments with each `rest...` spread into the pack's values
     [[nodiscard]] auto expanded_args(gsl::span<const ref> args,
                                      gsl::span<const u32> pack_mask,
