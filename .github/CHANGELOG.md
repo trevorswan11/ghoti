@@ -2904,3 +2904,6 @@ This is a heavily rust inspired release, sorry if that's not your thing!
 - Fixed: a `break` or `continue` in an `unroll for` whose count isn't known crashed the compiler, as did one in an operand of `@TypeOf` that leaves a block or loop around it
 - Fixed: calling a C-variadic function that returns a type like `comptime_float` crashed the compiler, and is an error now
 - Fixed: an attribute of a generic function whose argument only runtime knows crashed the compiler, and slicing a number at compile time didn't say what was wrong
+- Fixed: an impl whose interface or `where` clause asks for the impls of an ever larger type, as in `impl(T: type) I for T where Wrap(T): I`, crashed the compiler, and is an error now
+- Fixed: a compile-time `while (x) |v|` whose `x` can't be unwrapped crashed the compiler in a generic function's parameter types
+- **Breaking:** a type's name like `i32` can't be a label, as no `break` could name it. `ghoti fmt` refused a file with one on a `comptime` block

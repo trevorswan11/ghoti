@@ -248,7 +248,9 @@ auto iteration::analyze_bind(inst_id inst) -> result<operand> {
         if (a_.is_comptime()) { return drops{a_}.own_known(found->second); }
         return found->second;
     }
-    UNREACHABLE("AstGen only places a binding inside its construct");
+    // A construct that couldn't run has its body read with what it binds unknown
+    ASSERT(a_.comp_.indexes_branches(), "a construct that runs sets what it binds");
+    return stdx::err{stop::POISON};
 }
 
 auto iteration::usize_bound(ref r, const source& src) -> result<gir::value> {

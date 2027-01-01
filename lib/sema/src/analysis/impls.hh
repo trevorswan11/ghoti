@@ -245,6 +245,9 @@ class impls {
     [[nodiscard]] auto
     match_impl(const impl_entry& entry, types::type& target, stdx::option<types::type&> wanted = {})
         -> result<stdx::option<impl_instance&>>;
+    // Counts an impl whose interface or `where` clause is read, which may ask the same of another
+    [[nodiscard]] auto begin_applying(const impl_entry& entry) -> result<void>;
+    auto               end_applying() -> void;
     // Whether a matched impl's `where` clause and a derive's fields let it apply
     [[nodiscard]] auto impl_holds(impl_instance& matched, stdx::option<types::type&> wanted = {})
         -> result<bool>;

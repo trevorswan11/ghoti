@@ -2917,7 +2917,8 @@ auto label_expr::parse(ast::parser& parser, expr_handle name)
     -> stdx::result<expr_handle, syntax::diagnostic> {
     PROFILE_FINE_FUNCTION();
     const auto start_token{parser.get_current_token()};
-    if (!name.is<identifier_expr>()) {
+    // A type's name reads as an identifier, but a `break` couldn't name it as a label
+    if (!name.is<identifier_expr>() || name->get_token_type() != syntax::token_type_t::IDENT) {
         return make_syntax_err(
             "Labels may only be identifiers", syntax::error::ILLEGAL_LABEL, start_token);
     }

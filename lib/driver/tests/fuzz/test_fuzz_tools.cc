@@ -119,6 +119,15 @@ TEST_CASE("Syntax mutations edit nodes and repeat from their seed") {
     CHECK(fuzz::mutate_syntax(PROGRAM, {}, pool, first) == PROGRAM);
 }
 
+TEST_CASE("A case asks for no more compile-time work than it has time for") {
+    CHECK(fuzz::with_affordable_limits("@setEvalUnrollLimit(4294967296); x = 4294967296;") ==
+          "@setEvalUnrollLimit(10000); x = 4294967296;");
+    CHECK(fuzz::with_affordable_limits("@setEvalUnrollLimit( 99999999999999999999 )") ==
+          "@setEvalUnrollLimit( 10000 )");
+    CHECK(fuzz::with_affordable_limits("@setEvalUnrollLimit(5000);") ==
+          "@setEvalUnrollLimit(5000);");
+}
+
 TEST_CASE("Corpus mutants come from its entries") {
     fuzz::corpus evolving{std::filesystem::temp_directory_path() / "ghoti-fuzz-test-corpus"};
     evolving.add({"seed", std::string{PROGRAM}}, 3, false);

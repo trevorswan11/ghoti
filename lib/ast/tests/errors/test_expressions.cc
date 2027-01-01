@@ -137,6 +137,11 @@ TEST_CASE("Malformed initializer key-value") {
 TEST_CASE("Non-ident label") {
     helpers::test_parser_fail(
         "2: {};", syntax::diagnostic{syntax::error::ILLEGAL_LABEL, std::pair{0UZ, 1UZ}});
+    // No `break` could name one of these
+    helpers::test_parser_fail(
+        "i32: {};", syntax::diagnostic{syntax::error::ILLEGAL_LABEL, std::pair{0UZ, 3UZ}});
+    helpers::test_parser_fail(
+        "type: {};", syntax::diagnostic{syntax::error::ILLEGAL_LABEL, std::pair{0UZ, 4UZ}});
 }
 
 TEST_CASE("Illegal label expressions") {

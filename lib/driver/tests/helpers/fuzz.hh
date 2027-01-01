@@ -50,6 +50,9 @@ constexpr std::string_view RELEASE_SUFFIX{"_rf"};
 // a type, literal or qualifier for another
 [[nodiscard]] auto mutate(std::string_view source, std::mt19937_64& rng) -> std::string;
 
+// `source` with each limit it raises on compile-time work kept to what a case has time for
+[[nodiscard]] auto with_affordable_limits(std::string_view source) -> std::string;
+
 // `per_program` mutations of every program, named after the seed, program and mutation index
 [[nodiscard]] auto mutated_cases(const std::vector<fuzz_case>& programs,
                                  u64                           seed,

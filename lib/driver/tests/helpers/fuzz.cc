@@ -46,15 +46,17 @@ namespace ghoti::tests::fuzz {
 
 namespace {
 
-constexpr usize                     MIN_SEED_LENGTH{40};
-constexpr usize                     MAX_SPAN{11};
-constexpr usize                     SIGNATURE_LENGTH{160};
-constexpr usize                     EXIT_LINE_LENGTH{100};
-constexpr usize                     REPORTED_PER_GROUP{4};
-constexpr usize                     BATCH_SIZE{64};
-constexpr usize                     SLOWEST_KEPT{5};
-constexpr usize                     MAX_STACKED_EDITS_LOG2{3};
-constexpr usize                     MAX_MUTANT_LENGTH{static_cast<const usize>(64 * 1'024)};
+constexpr usize MIN_SEED_LENGTH{40};
+constexpr usize MAX_SPAN{11};
+constexpr usize SIGNATURE_LENGTH{160};
+constexpr usize EXIT_LINE_LENGTH{100};
+constexpr usize REPORTED_PER_GROUP{4};
+constexpr usize BATCH_SIZE{64};
+constexpr usize SLOWEST_KEPT{5};
+constexpr usize MAX_STACKED_EDITS_LOG2{3};
+constexpr usize MAX_MUTANT_LENGTH{static_cast<const usize>(64 * 1'024)};
+// The most compile-time work a case may ask for, past the 5000 the feature programs need
+constexpr u64                       MAX_EVAL_LIMIT{10'000};
 constexpr std::chrono::milliseconds CASE_TIMEOUT{std::chrono::seconds{10}};
 constexpr auto COMPILATION_FAILED{static_cast<u32>(clap::error::COMPILATION_FAILED)};
 constexpr auto FORMATTING_FAILED{static_cast<u32>(clap::error::FORMATTING_FAILED)};
@@ -904,6 +906,25 @@ auto mutate(std::string_view source, std::mt19937_64& rng) -> std::string {
     return join(tokens);
 }
 
+auto with_affordable_limits(std::string_view source) -> std::string {
+    std::string      out;
+    std::string_view limit;
+    for (const auto token : tokenize(source)) {
+        if (token.starts_with("@setEval")) {
+            limit = token;
+        } else if (token == ")" || token == ";") {
+            limit = {};
+        } else if (!limit.empty() && is_number(token) &&
+                   string_utils::parse_int<u64>(token).value_or(MAX_EVAL_LIMIT + 1) >
+                       MAX_EVAL_LIMIT) {
+            out += fmt::format("{}", MAX_EVAL_LIMIT);
+            continue;
+        }
+        out += token;
+    }
+    return out;
+}
+
 auto mutated_cases(const std::vector<fuzz_case>& programs, u64 seed, usize per_program)
     -> std::vector<fuzz_case> {
     std::mt19937_64        rng{seed};
@@ -913,7 +934,7 @@ auto mutated_cases(const std::vector<fuzz_case>& programs, u64 seed, usize per_p
         for (usize k{0}; k < per_program; ++k) {
             cases.emplace_back<fuzz_case>({
                 .name   = fmt::format("s{}_{}_{}", seed, program.name, k),
-                .source = mutate(program.source, rng),
+                .source = with_affordable_limits(mutate(program.source, rng)),
             });
         }
     }
@@ -1295,7 +1316,7 @@ auto corpus::mutant(std::mt19937_64& rng, std::string name) -> fuzz_case {
         if (source.size() > MAX_MUTANT_LENGTH) { source.resize(MAX_MUTANT_LENGTH); }
     }
     if (fuzz::pick(rng, 4) == 0) { name += RELEASE_SUFFIX; }
-    return {std::move(name), std::move(source)};
+    return {std::move(name), with_affordable_limits(source)};
 }
 
 auto run_campaign(const harness&                        h,

@@ -1107,6 +1107,9 @@ class compilation {
     bool release_cycle_{false};
     // The targets of the impls being matched right now, whose lists are short of them until then
     std::vector<gsl::not_null<const types::type*>> matching_targets_;
+    // How many impls are being read right now, each to tell whether the one before applies
+    usize applying_depth_{0};
+    bool  applying_overflowed_{false};
     // How often an impl was passed over because its target was still resolving
     usize unresolved_impls_{0};
     // Impls whose parameters a target leaves to the interface asked for, by target

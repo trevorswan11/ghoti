@@ -107,6 +107,9 @@ struct impl_shape {
     });
 }
 
+// How many impls may each depend on the next, through an interface they name or a `where` clause
+constexpr usize MAX_APPLYING_DEPTH{128};
+
 constexpr std::string_view REFERENCE_TARGET{
     "An impl can't target a reference: references are transparent, so the impl for `T` already "
     "covers `&T`"};
@@ -2596,6 +2599,8 @@ auto comp::impls::match_impl(const impl_entry&          entry,
     const auto matched{gsl::finally([&] { c_.matching_targets_.pop_back(); })};
     const auto params{TRY(impl_params_for(entry, target, wanted))};
     if (!params) { return stdx::option<impl_instance&>{}; }
+    TRY(begin_applying(entry));
+    const auto named{gsl::finally([&] { end_applying(); })};
 
     // A derive written for this target brings its requirements along, whatever its fields hold
     if (is_derived(entry) && !entry.derived_as) { c_.derived_matches_.insert(key); }
@@ -2621,6 +2626,24 @@ auto comp::impls::match_impl(const impl_entry&          entry,
     return stdx::option<impl_instance&>{applied};
 }
 
+auto comp::impls::begin_applying(const impl_entry& entry) -> result<void> {
+    // Once too deep, each impl on the way back gives up as well, where it would try the next
+    c_.applying_overflowed_ |= c_.applying_depth_ >= MAX_APPLYING_DEPTH;
+    if (c_.applying_overflowed_) {
+        return c_.report(*entry.owner,
+                         entry.owner->uir->src_of(entry.inst),
+                         sema::error::COMPTIME_RECURSION_LIMIT_EXCEEDED,
+                         "Whether this impl applies to a type depends on the impls of another, "
+                         "whose own depend on those of the next, without end");
+    }
+    ++c_.applying_depth_;
+    return {};
+}
+
+auto comp::impls::end_applying() -> void {
+    if (--c_.applying_depth_ == 0) { c_.applying_overflowed_ = false; }
+}
+
 auto comp::impls::impl_holds(impl_instance& matched, stdx::option<types::type&> wanted)
     -> result<bool> {
     const auto&    entry{*matched.entry};
@@ -2644,7 +2667,9 @@ auto comp::impls::impl_holds(impl_instance& matched, stdx::option<types::type&> 
             return false;
         }
 
-        analyzer a{c_, *entry.owner};
+        TRY(begin_applying(entry));
+        const auto asked{gsl::finally([&] { end_applying(); })};
+        analyzer   a{c_, *entry.owner};
         enter_impl(matched, a);
         if (const auto failed{TRY(where{a}.failed_where_item(wheres))}) {
             // Which types an impl covers is no call's mistake

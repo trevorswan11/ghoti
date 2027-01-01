@@ -652,4 +652,11 @@ TEST_CASE("a jump in an unrolled loop a generic body's check can't run is still 
     CHECK(run.codes() == std::vector{sema::error::UNROLLED_LOOP_COUNT_NOT_STATIC});
 }
 
+TEST_CASE("the body of a compile-time `while` that can't unwrap its condition is still read") {
+    const auto run{helpers::analyze_rejected(
+        "const f = fn(it: impl (while (0) |v| { _ = v; })): i32 { _ = it; return 1; }; "
+        "pub const g = fn(): i32 { return f(2); };")};
+    CHECK_FALSE(run.codes().empty());
+}
+
 } // namespace ghoti::tests
